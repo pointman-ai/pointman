@@ -434,12 +434,29 @@ extension BoardV1 {
         }
     }
 
+    /// A job's params as CreateJob takes them (jobs.proto's JobParams, core's typed/jobparams.py): a built-in kind's in
+    /// its own member, and any other kind's (an extension's command, Resolve's renders) whole in `extension`. Of the
+    /// built-in kinds the apps ask for publish, whose channel and thread are ids, and rescan.
+    static func jobParams(_ kind: String, _ params: [String: JSONValue]) throws -> Components.Schemas.JobParams {
+        var fields = params, member = "extension"
+        switch kind {
+        case "publish":
+            member = kind
+            for (key, typed, prefix) in [("channel_id", "channelId", "ch"), ("thread_id", "threadId", "thr")] {
+                if let n = fields.removeValue(forKey: key)?.int { fields[typed] = .object(["value": .string("\(prefix)_\(n)")]) }
+            }
+        case "rescan":
+            member = kind
+        default:
+            break
+        }
+        return try decode(Components.Schemas.JobParams.self, from: JSONEncoder().encode(JSONValue.object([member: .object(fields)])))
+    }
+
     /// Asks a machine for work (a render, a still, an extension's command). `key` makes a retry the same job.
     func newJob(_ kind: String, params: [String: JSONValue], machine: String? = nil, in ws: String,
                 key: String = UUID().uuidString) async throws -> ReviewRequest {
-        // the params' keys go as /api sent them: snake case ("channel_id")
-        let container = try JSONDecoder().decode(OpenAPIObjectContainer.self, from: API.encoder.encode(params))
-        let job = Components.Schemas.Job(kind: kind, machine: machine.map { .init($0) }, params: container)
+        let job = Components.Schemas.Job(kind: kind, machine: machine.map { .init($0) }, params: try Self.jobParams(kind, params))
         switch try await client.createJob(path: .init(workspace: ws), body: .json(.init(job: job, requestId: key))) {
         case .created(let created):
             let got = try created.body.json

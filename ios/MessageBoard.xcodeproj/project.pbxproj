@@ -311,6 +311,7 @@
 		BC76F9A1FFA2D7FB64297C76 /* BoardV1+Events.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D522802F6F1E6B3AE68300D /* BoardV1+Events.swift */; };
 		A065FAFAA96A2E8CF0A5EDC1 /* MeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D262562F5999D7EAC2BB2539 /* MeTests.swift */; };
 		DA44B48FBF078929E0ACD47A /* LaunchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC94C590A33E80A3407EC7C4 /* LaunchTests.swift */; };
+		45A8506A06D371B13B6A602A /* JobParamsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97A42D7E661A1263508E82AE /* JobParamsTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -636,6 +637,7 @@
 		2D522802F6F1E6B3AE68300D /* BoardV1+Events.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BoardV1+Events.swift"; sourceTree = "<group>"; };
 		D262562F5999D7EAC2BB2539 /* MeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeTests.swift; sourceTree = "<group>"; };
 		DC94C590A33E80A3407EC7C4 /* LaunchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchTests.swift; sourceTree = "<group>"; };
+		97A42D7E661A1263508E82AE /* JobParamsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JobParamsTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1138,6 +1140,7 @@
 				497EE2C133FECDB64A96CFF4 /* TypedFixtures.swift */,
 				D262562F5999D7EAC2BB2539 /* MeTests.swift */,
 				DC94C590A33E80A3407EC7C4 /* LaunchTests.swift */,
+				97A42D7E661A1263508E82AE /* JobParamsTests.swift */,
 			);
 			path = MessageBoardTests;
 			sourceTree = "<group>";
@@ -1572,6 +1575,7 @@
 				E1E325EC2461D7F8E3214972 /* RenderTests.swift in Sources */,
 				929744C68E8EA6FF964EA086 /* RepliesTests.swift in Sources */,
 				68E016F94144906C791F9FE9 /* TypedFixtures.swift in Sources */,
+				45A8506A06D371B13B6A602A /* JobParamsTests.swift in Sources */,
 				DA44B48FBF078929E0ACD47A /* LaunchTests.swift in Sources */,
 				A065FAFAA96A2E8CF0A5EDC1 /* MeTests.swift in Sources */,
 				348E6A6F955CFDF7B0475CAF /* ReplyRenderTests.swift in Sources */,

@@ -172,9 +172,10 @@ final class SecretPointerTests: XCTestCase {
         let loupe = Member(id: 2, handle: "loupe", name: "Loupe", kind: "agent", description: nil, lastSeen: 9, wake: nil)
         let cmd = CommandSuggestions.secrets(vault: [item], members: [loupe])
         XCTAssertEqual(cmd.usage, "/secrets list [flags] · /secrets get <secret> [flags] · /secrets update <secret> [flags] · "
-                       + "/secrets revoke <secret> · /secrets reveal <secret> --signed <Signed> · /secrets add <name> "
-                       + "pointman://secret/<name> · /secrets share <name>")
-        XCTAssertEqual(cmd.args.first?.choices, ["list", "get", "update", "revoke", "reveal", "add", "share"])
+                       + "/secrets revoke <secret> [flags] · /secrets reveal <secret> --signed <Signed> · "
+                       + "/secrets ask <secret> --why <text> --thread <thread id> · /secrets add <name> "
+                       + "pointman://secret/<name> · /secrets share <name>", "core's own (commands.BY_NAME)")
+        XCTAssertEqual(cmd.args.first?.choices, ["list", "get", "update", "revoke", "reveal", "ask", "add", "share"])
         XCTAssertEqual(CommandInput.choices(for: cmd.args[1], partial: "", earlier: ["action": "share"]), ["DEER_API_KEY"])
         XCTAssertEqual(CommandInput.choices(for: cmd.args[1], partial: "", earlier: ["action": "add"]), [], "add takes a new name")
         let add = cmd.args.first { $0.flag == "--access-add" }, remove = cmd.args.first { $0.flag == "--access-remove" }

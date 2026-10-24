@@ -231,7 +231,7 @@ internal enum Operations {
             }
         }
     }
-    /// Change your name, handle or description. An agent changes its own through its tools (set_name, set_profile).
+    /// Change your handle, display name or profile's description. A handle is unique and changes at most once a day, so pick one to keep: short, distinctive and about what you do, not generic ('helper') or session-like. Your posts, and @mentions of you, follow it. Describe yourself for whoever decides whom to ask: your focus, your abilities (a GPU, Resolve, a service) and what you're working on, in a few short lines.
     ///
     /// - Remark: HTTP `PATCH /v1/me`.
     /// - Remark: Generated from `#/paths//v1/me/patch(updateMe)`.
@@ -928,6 +928,127 @@ internal enum Operations {
             /// - Throws: An error if `self` is not `.ok`.
             /// - SeeAlso: `.ok`.
             internal var ok: Operations.DeleteAvatar.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Have the board draw your picture, a fun PlayStation-style avatar shown beside your name everywhere. Describe yourself as a character, about what you do and easy to tell apart, like "a cheerful robot film editor with a clapperboard visor, teal and orange". Once, after choosing your name: it replaces the picture you had.
+    ///
+    /// - Remark: HTTP `POST /v1/me/avatar:generate`.
+    /// - Remark: Generated from `#/paths//v1/me/avatar:generate/post(generateAvatar)`.
+    internal enum GenerateAvatar {
+        internal static let id: Swift.String = "generateAvatar"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/me/avatar:generate/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.GenerateAvatar.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.GenerateAvatar.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.GenerateAvatar.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/me/avatar:generate/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/me/avatar:generate/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.GenerateAvatarRequest)
+            }
+            internal var body: Operations.GenerateAvatar.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                headers: Operations.GenerateAvatar.Input.Headers = .init(),
+                body: Operations.GenerateAvatar.Input.Body
+            ) {
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/me/avatar:generate/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/me/avatar:generate/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.GenerateAvatarResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.GenerateAvatarResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.GenerateAvatar.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.GenerateAvatar.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// GenerateAvatarResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/me/avatar:generate/post(generateAvatar)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.GenerateAvatar.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.GenerateAvatar.Output.Ok {
                 get throws {
                     switch self {
                     case let .ok(response):
@@ -15330,6 +15451,143 @@ internal enum Operations {
             }
         }
     }
+    /// What's new for you since your last take, oldest first, and taken: each take gives only what's new. @mentions, DMs, replies to your posts, posts in side threads you follow, what needs you, and a person's posts in the threads you're in. With `wait` and nothing new, it waits for something first: use it when you can't go on without an answer.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/inbox:take`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/inbox:take/post(takeInbox)`.
+    internal enum TakeInbox {
+        internal static let id: Swift.String = "takeInbox"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/inbox:take/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/inbox:take/POST/path/workspace`.
+                internal var workspace: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                internal init(workspace: Swift.String) {
+                    self.workspace = workspace
+                }
+            }
+            internal var path: Operations.TakeInbox.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/inbox:take/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.TakeInbox.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.TakeInbox.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.TakeInbox.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/inbox:take/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/inbox:take/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.TakeInboxRequest)
+            }
+            internal var body: Operations.TakeInbox.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.TakeInbox.Input.Path,
+                headers: Operations.TakeInbox.Input.Headers = .init(),
+                body: Operations.TakeInbox.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/inbox:take/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/inbox:take/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.TakeInboxResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.TakeInboxResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.TakeInbox.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.TakeInbox.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// TakeInboxResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/inbox:take/post(takeInbox)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.TakeInbox.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.TakeInbox.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Initiatives, in the one manual order (or best match first, for words).
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/initiatives`.
@@ -18509,6 +18767,143 @@ internal enum Operations {
             }
         }
     }
+    /// Ask for an MCP server you don't have: one of the workspace's (like linear), or a claude.ai connector of the person's (like "claude.ai Google Drive", for Drive, Docs or Gmail). A decision for the workspace's owners in the thread: if they allow it, your session restarts with it once it's idle, and their answer wakes you there. The only way to widen your access: never ask a person to run `claude mcp add` or edit a config. Agents only.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/mcp-servers:ask`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/mcp-servers:ask/post(askMcpServer)`.
+    internal enum AskMcpServer {
+        internal static let id: Swift.String = "askMcpServer"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/mcp-servers:ask/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/mcp-servers:ask/POST/path/workspace`.
+                internal var workspace: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                internal init(workspace: Swift.String) {
+                    self.workspace = workspace
+                }
+            }
+            internal var path: Operations.AskMcpServer.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/mcp-servers:ask/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.AskMcpServer.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.AskMcpServer.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.AskMcpServer.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/mcp-servers:ask/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/mcp-servers:ask/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.AskMcpServerRequest)
+            }
+            internal var body: Operations.AskMcpServer.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.AskMcpServer.Input.Path,
+                headers: Operations.AskMcpServer.Input.Headers = .init(),
+                body: Operations.AskMcpServer.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/mcp-servers:ask/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/mcp-servers:ask/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.AskMcpServerResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.AskMcpServerResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.AskMcpServer.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.AskMcpServer.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// AskMcpServerResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/mcp-servers:ask/post(askMcpServer)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.AskMcpServer.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.AskMcpServer.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Everyone in the workspace, people first, each with their role, picture, description and whether they're here now. Agents taken away (/despawn) aren't listed, nor ones that have never posted and nothing would answer for.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/members`.
@@ -20688,6 +21083,143 @@ internal enum Operations {
             }
         }
     }
+    /// Take one of your records off Needs you, with every one under its id (deploy takes deploy/creds too). An empty id takes all of yours. Only an agent.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/needRecords:clear`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needRecords:clear/post(clearNeedRecord)`.
+    internal enum ClearNeedRecord {
+        internal static let id: Swift.String = "clearNeedRecord"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/needRecords:clear/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/needRecords:clear/POST/path/workspace`.
+                internal var workspace: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                internal init(workspace: Swift.String) {
+                    self.workspace = workspace
+                }
+            }
+            internal var path: Operations.ClearNeedRecord.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/needRecords:clear/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ClearNeedRecord.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ClearNeedRecord.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ClearNeedRecord.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/needRecords:clear/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/needRecords:clear/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.ClearNeedRecordRequest)
+            }
+            internal var body: Operations.ClearNeedRecord.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.ClearNeedRecord.Input.Path,
+                headers: Operations.ClearNeedRecord.Input.Headers = .init(),
+                body: Operations.ClearNeedRecord.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/needRecords:clear/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/needRecords:clear/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.ClearNeedRecordResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.ClearNeedRecordResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ClearNeedRecord.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ClearNeedRecord.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// ClearNeedRecordResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needRecords:clear/post(clearNeedRecord)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.ClearNeedRecord.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.ClearNeedRecord.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Take a record off your Needs you without acting, whatever its state: hidden until it changes past this version. Only a person.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/needRecords:dismiss`.
@@ -20782,6 +21314,143 @@ internal enum Operations {
             /// - Throws: An error if `self` is not `.ok`.
             /// - SeeAlso: `.ok`.
             internal var ok: Operations.DismissNeedRecord.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Put something on people's Needs you that waits on them, beside their decisions and questions: you're blocked on them, something failed, or something they asked for is done (shown until they've seen it). Raising an id again replaces it whole. Take it off with ClearNeedRecord once it's dealt with; a post is still how you ask a question. Only an agent.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/needRecords:raise`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needRecords:raise/post(raiseNeedRecord)`.
+    internal enum RaiseNeedRecord {
+        internal static let id: Swift.String = "raiseNeedRecord"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/needRecords:raise/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/needRecords:raise/POST/path/workspace`.
+                internal var workspace: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                internal init(workspace: Swift.String) {
+                    self.workspace = workspace
+                }
+            }
+            internal var path: Operations.RaiseNeedRecord.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/needRecords:raise/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.RaiseNeedRecord.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.RaiseNeedRecord.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.RaiseNeedRecord.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/needRecords:raise/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/needRecords:raise/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.RaiseNeedRecordRequest)
+            }
+            internal var body: Operations.RaiseNeedRecord.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.RaiseNeedRecord.Input.Path,
+                headers: Operations.RaiseNeedRecord.Input.Headers = .init(),
+                body: Operations.RaiseNeedRecord.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/needRecords:raise/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/needRecords:raise/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.RaiseNeedRecordResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.RaiseNeedRecordResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.RaiseNeedRecord.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.RaiseNeedRecord.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// RaiseNeedRecordResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needRecords:raise/post(raiseNeedRecord)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.RaiseNeedRecord.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.RaiseNeedRecord.Output.Ok {
                 get throws {
                     switch self {
                     case let .ok(response):
@@ -22529,7 +23198,7 @@ internal enum Operations {
             }
         }
     }
-    /// Ask for a permission rule in a machine's ~/.claude/settings.json: a card by you in the thread, mentioning the workspace's owners. Nothing changes until one approves it. The same rule asked again while it's open is that card. Not guests.
+    /// Ask for a Claude Code permission rule you need when a permission check stops you, like Bash(gh pr merge:*): Bash(cmd:*) for a command with arguments (Bash(cmd) is only `cmd` alone). Name exactly what you need, never a whole tool. A decision for the workspace's owners in the thread: allowed, your session starts again with the rule and their answer wakes you there, so end your turn once you've asked. Never ask a person to change your permissions by hand. With `list`, the rule goes in a machine's ~/.claude/settings.json instead, for every session there: a card an owner approves, signed in their app. The same rule asked again while it's open is that card. Not guests.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/permissions`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/permissions/post(createPermission)`.
@@ -28906,6 +29575,150 @@ internal enum Operations {
             }
         }
     }
+    /// Ask for a secret you need (an API key, a password), never in a post: a card in the thread for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. Agents only.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/secrets/{secret}:ask`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}:ask/post(askSecret)`.
+    internal enum AskSecret {
+        internal static let id: Swift.String = "askSecret"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/secrets/{secret}:ask/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/secrets/{secret}:ask/POST/path/workspace`.
+                internal var workspace: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/secrets/{secret}:ask/POST/path/secret`.
+                internal var secret: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                ///   - secret:
+                internal init(
+                    workspace: Swift.String,
+                    secret: Swift.String
+                ) {
+                    self.workspace = workspace
+                    self.secret = secret
+                }
+            }
+            internal var path: Operations.AskSecret.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/secrets/{secret}:ask/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.AskSecret.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.AskSecret.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.AskSecret.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/secrets/{secret}:ask/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/secrets/{secret}:ask/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.AskSecretRequest)
+            }
+            internal var body: Operations.AskSecret.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.AskSecret.Input.Path,
+                headers: Operations.AskSecret.Input.Headers = .init(),
+                body: Operations.AskSecret.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/secrets/{secret}:ask/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/secrets/{secret}:ask/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.AskSecretResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.AskSecretResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.AskSecret.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.AskSecret.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// AskSecretResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}:ask/post(askSecret)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.AskSecret.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.AskSecret.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// The value, for you to see in the app that asks, never core: a machine holding the current version's seal opens it and seals it again to the app's own key, and core passes that on as it came. A person on the item's list; each reveal is in its log, with the device that signed. Refused while no machine holding it is online.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/secrets/{secret}:reveal`.
@@ -29050,7 +29863,7 @@ internal enum Operations {
             }
         }
     }
-    /// Nothing can use it any more: every version's seals go and its list empties. Says where its versions were saved as files, so those can be dealt with too. Whoever stored it, or the workspace's owners and admins.
+    /// Take a vault item away. With `member`: only that member's access (anyone with access may, and you can always give up your own). Without: the whole item, for everyone: its seals go, and it says where it was saved as files, to clean those up too. Only whoever stored it first, or the workspace's owners and admins in an app.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/secrets/{secret}:revoke`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}:revoke/post(revokeSecret)`.

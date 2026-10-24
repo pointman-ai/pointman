@@ -446,8 +446,8 @@ enum V1Models {
     /// its id, which says nothing on screen).
     static func job(_ j: Components.Schemas.Job, linked: Linked) -> ReviewRequest? {
         guard let id = j.id?.number, let created = BoardV1.seconds(j.createdAt) else { return nil }
-        return ReviewRequest(id: id, kind: j.kind ?? "", params: object(j.params) ?? [:], status: BoardV1.word(j.state, "STATE_") ?? "",
-                             progress: j.progress, message: j.message, result: object(j.result),
+        return ReviewRequest(id: id, kind: j.kind ?? "", params: jobFields(j.params) ?? [:], status: BoardV1.word(j.state, "STATE_") ?? "",
+                             progress: j.progress, message: j.message, result: jobFields(j.result),
                              createdBy: linked.member(j.requestedBy)?.handle, claimedBy: j.machine?.value,
                              createdAt: created, updatedAt: BoardV1.seconds(j.updatedAt) ?? created)
     }
@@ -625,6 +625,14 @@ enum V1Models {
     static func json<T: Encodable>(_ value: T) -> JSONValue? {
         guard let data = try? JSONEncoder().encode(value) else { return nil }
         return try? JSONDecoder().decode(JSONValue.self, from: data)
+    }
+
+    /// A job's params or result (JobParams, JobResult) as the apps keep them: its kind's own fields, or an extension's
+    /// whole, without the member they're in.
+    static func jobFields<T: Encodable>(_ value: T?) -> [String: JSONValue]? {
+        guard let value, case .object(let all)? = BoardV1.plain(value), all.count == 1,
+              case .object(let fields)? = all.values.first else { return nil }
+        return fields
     }
 
     /// A job's params or result, a version's meta, a note's sync info: its keys camel-cased as the apps

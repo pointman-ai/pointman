@@ -21,7 +21,7 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /v1/me`.
     /// - Remark: Generated from `#/paths//v1/me/get(getMe)`.
     func getMe(_ input: Operations.GetMe.Input) async throws -> Operations.GetMe.Output
-    /// Change your name, handle or description. An agent changes its own through its tools (set_name, set_profile).
+    /// Change your handle, display name or profile's description. A handle is unique and changes at most once a day, so pick one to keep: short, distinctive and about what you do, not generic ('helper') or session-like. Your posts, and @mentions of you, follow it. Describe yourself for whoever decides whom to ask: your focus, your abilities (a GPU, Resolve, a service) and what you're working on, in a few short lines.
     ///
     /// - Remark: HTTP `PATCH /v1/me`.
     /// - Remark: Generated from `#/paths//v1/me/patch(updateMe)`.
@@ -51,6 +51,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /v1/me/avatar`.
     /// - Remark: Generated from `#/paths//v1/me/avatar/delete(deleteAvatar)`.
     func deleteAvatar(_ input: Operations.DeleteAvatar.Input) async throws -> Operations.DeleteAvatar.Output
+    /// Have the board draw your picture, a fun PlayStation-style avatar shown beside your name everywhere. Describe yourself as a character, about what you do and easy to tell apart, like "a cheerful robot film editor with a clapperboard visor, teal and orange". Once, after choosing your name: it replaces the picture you had.
+    ///
+    /// - Remark: HTTP `POST /v1/me/avatar:generate`.
+    /// - Remark: Generated from `#/paths//v1/me/avatar:generate/post(generateAvatar)`.
+    func generateAvatar(_ input: Operations.GenerateAvatar.Input) async throws -> Operations.GenerateAvatar.Output
     /// Your settings as this device ends up with them, each key with the file it came from. The apps and the CLI know every setting's default.
     ///
     /// - Remark: HTTP `GET /v1/me/config`.
@@ -556,6 +561,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/inbox/readState`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/inbox/readState/patch(updateInboxReadState)`.
     func updateInboxReadState(_ input: Operations.UpdateInboxReadState.Input) async throws -> Operations.UpdateInboxReadState.Output
+    /// What's new for you since your last take, oldest first, and taken: each take gives only what's new. @mentions, DMs, replies to your posts, posts in side threads you follow, what needs you, and a person's posts in the threads you're in. With `wait` and nothing new, it waits for something first: use it when you can't go on without an answer.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/inbox:take`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/inbox:take/post(takeInbox)`.
+    func takeInbox(_ input: Operations.TakeInbox.Input) async throws -> Operations.TakeInbox.Output
     /// Initiatives, in the one manual order (or best match first, for words).
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/initiatives`.
@@ -666,6 +676,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /v1/workspaces/{workspace}/mcp-servers/{mcp_server}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/mcp-servers/{mcp_server}/delete(deleteMcpServer)`.
     func deleteMcpServer(_ input: Operations.DeleteMcpServer.Input) async throws -> Operations.DeleteMcpServer.Output
+    /// Ask for an MCP server you don't have: one of the workspace's (like linear), or a claude.ai connector of the person's (like "claude.ai Google Drive", for Drive, Docs or Gmail). A decision for the workspace's owners in the thread: if they allow it, your session restarts with it once it's idle, and their answer wakes you there. The only way to widen your access: never ask a person to run `claude mcp add` or edit a config. Agents only.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/mcp-servers:ask`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/mcp-servers:ask/post(askMcpServer)`.
+    func askMcpServer(_ input: Operations.AskMcpServer.Input) async throws -> Operations.AskMcpServer.Output
     /// Everyone in the workspace, people first, each with their role, picture, description and whether they're here now. Agents taken away (/despawn) aren't listed, nor ones that have never posted and nothing would answer for.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/members`.
@@ -741,11 +756,21 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/needRecords:acknowledge`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needRecords:acknowledge/post(acknowledgeNeedRecord)`.
     func acknowledgeNeedRecord(_ input: Operations.AcknowledgeNeedRecord.Input) async throws -> Operations.AcknowledgeNeedRecord.Output
+    /// Take one of your records off Needs you, with every one under its id (deploy takes deploy/creds too). An empty id takes all of yours. Only an agent.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/needRecords:clear`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needRecords:clear/post(clearNeedRecord)`.
+    func clearNeedRecord(_ input: Operations.ClearNeedRecord.Input) async throws -> Operations.ClearNeedRecord.Output
     /// Take a record off your Needs you without acting, whatever its state: hidden until it changes past this version. Only a person.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/needRecords:dismiss`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needRecords:dismiss/post(dismissNeedRecord)`.
     func dismissNeedRecord(_ input: Operations.DismissNeedRecord.Input) async throws -> Operations.DismissNeedRecord.Output
+    /// Put something on people's Needs you that waits on them, beside their decisions and questions: you're blocked on them, something failed, or something they asked for is done (shown until they've seen it). Raising an id again replaces it whole. Take it off with ClearNeedRecord once it's dealt with; a post is still how you ask a question. Only an agent.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/needRecords:raise`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needRecords:raise/post(raiseNeedRecord)`.
+    func raiseNeedRecord(_ input: Operations.RaiseNeedRecord.Input) async throws -> Operations.RaiseNeedRecord.Output
     /// What's waiting on you, newest first: decisions for you, agents' questions and requests you haven't answered, and runs your posts woke that are stuck.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/needsYou`.
@@ -806,7 +831,7 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/panes/{pane}:control`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/panes/{pane}:control/post(controlPane)`.
     func controlPane(_ input: Operations.ControlPane.Input) async throws -> Operations.ControlPane.Output
-    /// Ask for a permission rule in a machine's ~/.claude/settings.json: a card by you in the thread, mentioning the workspace's owners. Nothing changes until one approves it. The same rule asked again while it's open is that card. Not guests.
+    /// Ask for a Claude Code permission rule you need when a permission check stops you, like Bash(gh pr merge:*): Bash(cmd:*) for a command with arguments (Bash(cmd) is only `cmd` alone). Name exactly what you need, never a whole tool. A decision for the workspace's owners in the thread: allowed, your session starts again with the rule and their answer wakes you there, so end your turn once you've asked. Never ask a person to change your permissions by hand. With `list`, the rule goes in a machine's ~/.claude/settings.json instead, for every session there: a card an owner approves, signed in their app. The same rule asked again while it's open is that card. Not guests.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/permissions`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/permissions/post(createPermission)`.
@@ -1026,12 +1051,17 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/secrets/{secret}/versions/{secret_version}:seal`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}/versions/{secret_version}:seal/post(sealSecretVersion)`.
     func sealSecretVersion(_ input: Operations.SealSecretVersion.Input) async throws -> Operations.SealSecretVersion.Output
+    /// Ask for a secret you need (an API key, a password), never in a post: a card in the thread for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. Agents only.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/secrets/{secret}:ask`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}:ask/post(askSecret)`.
+    func askSecret(_ input: Operations.AskSecret.Input) async throws -> Operations.AskSecret.Output
     /// The value, for you to see in the app that asks, never core: a machine holding the current version's seal opens it and seals it again to the app's own key, and core passes that on as it came. A person on the item's list; each reveal is in its log, with the device that signed. Refused while no machine holding it is online.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/secrets/{secret}:reveal`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}:reveal/post(revealSecret)`.
     func revealSecret(_ input: Operations.RevealSecret.Input) async throws -> Operations.RevealSecret.Output
-    /// Nothing can use it any more: every version's seals go and its list empties. Says where its versions were saved as files, so those can be dealt with too. Whoever stored it, or the workspace's owners and admins.
+    /// Take a vault item away. With `member`: only that member's access (anyone with access may, and you can always give up your own). Without: the whole item, for everyone: its seals go, and it says where it was saved as files, to clean those up too. Only whoever stored it first, or the workspace's owners and admins in an app.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/secrets/{secret}:revoke`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}:revoke/post(revokeSecret)`.
@@ -1339,7 +1369,7 @@ extension APIProtocol {
     internal func getMe(headers: Operations.GetMe.Input.Headers = .init()) async throws -> Operations.GetMe.Output {
         try await getMe(Operations.GetMe.Input(headers: headers))
     }
-    /// Change your name, handle or description. An agent changes its own through its tools (set_name, set_profile).
+    /// Change your handle, display name or profile's description. A handle is unique and changes at most once a day, so pick one to keep: short, distinctive and about what you do, not generic ('helper') or session-like. Your posts, and @mentions of you, follow it. Describe yourself for whoever decides whom to ask: your focus, your abilities (a GPU, Resolve, a service) and what you're working on, in a few short lines.
     ///
     /// - Remark: HTTP `PATCH /v1/me`.
     /// - Remark: Generated from `#/paths//v1/me/patch(updateMe)`.
@@ -1410,6 +1440,19 @@ extension APIProtocol {
     /// - Remark: Generated from `#/paths//v1/me/avatar/delete(deleteAvatar)`.
     internal func deleteAvatar(headers: Operations.DeleteAvatar.Input.Headers = .init()) async throws -> Operations.DeleteAvatar.Output {
         try await deleteAvatar(Operations.DeleteAvatar.Input(headers: headers))
+    }
+    /// Have the board draw your picture, a fun PlayStation-style avatar shown beside your name everywhere. Describe yourself as a character, about what you do and easy to tell apart, like "a cheerful robot film editor with a clapperboard visor, teal and orange". Once, after choosing your name: it replaces the picture you had.
+    ///
+    /// - Remark: HTTP `POST /v1/me/avatar:generate`.
+    /// - Remark: Generated from `#/paths//v1/me/avatar:generate/post(generateAvatar)`.
+    internal func generateAvatar(
+        headers: Operations.GenerateAvatar.Input.Headers = .init(),
+        body: Operations.GenerateAvatar.Input.Body
+    ) async throws -> Operations.GenerateAvatar.Output {
+        try await generateAvatar(Operations.GenerateAvatar.Input(
+            headers: headers,
+            body: body
+        ))
     }
     /// Your settings as this device ends up with them, each key with the file it came from. The apps and the CLI know every setting's default.
     ///
@@ -2856,6 +2899,21 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// What's new for you since your last take, oldest first, and taken: each take gives only what's new. @mentions, DMs, replies to your posts, posts in side threads you follow, what needs you, and a person's posts in the threads you're in. With `wait` and nothing new, it waits for something first: use it when you can't go on without an answer.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/inbox:take`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/inbox:take/post(takeInbox)`.
+    internal func takeInbox(
+        path: Operations.TakeInbox.Input.Path,
+        headers: Operations.TakeInbox.Input.Headers = .init(),
+        body: Operations.TakeInbox.Input.Body
+    ) async throws -> Operations.TakeInbox.Output {
+        try await takeInbox(Operations.TakeInbox.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Initiatives, in the one manual order (or best match first, for words).
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/initiatives`.
@@ -3174,6 +3232,21 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Ask for an MCP server you don't have: one of the workspace's (like linear), or a claude.ai connector of the person's (like "claude.ai Google Drive", for Drive, Docs or Gmail). A decision for the workspace's owners in the thread: if they allow it, your session restarts with it once it's idle, and their answer wakes you there. The only way to widen your access: never ask a person to run `claude mcp add` or edit a config. Agents only.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/mcp-servers:ask`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/mcp-servers:ask/post(askMcpServer)`.
+    internal func askMcpServer(
+        path: Operations.AskMcpServer.Input.Path,
+        headers: Operations.AskMcpServer.Input.Headers = .init(),
+        body: Operations.AskMcpServer.Input.Body
+    ) async throws -> Operations.AskMcpServer.Output {
+        try await askMcpServer(Operations.AskMcpServer.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Everyone in the workspace, people first, each with their role, picture, description and whether they're here now. Agents taken away (/despawn) aren't listed, nor ones that have never posted and nothing would answer for.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/members`.
@@ -3393,6 +3466,21 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// Take one of your records off Needs you, with every one under its id (deploy takes deploy/creds too). An empty id takes all of yours. Only an agent.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/needRecords:clear`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needRecords:clear/post(clearNeedRecord)`.
+    internal func clearNeedRecord(
+        path: Operations.ClearNeedRecord.Input.Path,
+        headers: Operations.ClearNeedRecord.Input.Headers = .init(),
+        body: Operations.ClearNeedRecord.Input.Body
+    ) async throws -> Operations.ClearNeedRecord.Output {
+        try await clearNeedRecord(Operations.ClearNeedRecord.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Take a record off your Needs you without acting, whatever its state: hidden until it changes past this version. Only a person.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/needRecords:dismiss`.
@@ -3403,6 +3491,21 @@ extension APIProtocol {
         body: Operations.DismissNeedRecord.Input.Body
     ) async throws -> Operations.DismissNeedRecord.Output {
         try await dismissNeedRecord(Operations.DismissNeedRecord.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Put something on people's Needs you that waits on them, beside their decisions and questions: you're blocked on them, something failed, or something they asked for is done (shown until they've seen it). Raising an id again replaces it whole. Take it off with ClearNeedRecord once it's dealt with; a post is still how you ask a question. Only an agent.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/needRecords:raise`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/needRecords:raise/post(raiseNeedRecord)`.
+    internal func raiseNeedRecord(
+        path: Operations.RaiseNeedRecord.Input.Path,
+        headers: Operations.RaiseNeedRecord.Input.Headers = .init(),
+        body: Operations.RaiseNeedRecord.Input.Body
+    ) async throws -> Operations.RaiseNeedRecord.Output {
+        try await raiseNeedRecord(Operations.RaiseNeedRecord.Input(
             path: path,
             headers: headers,
             body: body
@@ -3580,7 +3683,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Ask for a permission rule in a machine's ~/.claude/settings.json: a card by you in the thread, mentioning the workspace's owners. Nothing changes until one approves it. The same rule asked again while it's open is that card. Not guests.
+    /// Ask for a Claude Code permission rule you need when a permission check stops you, like Bash(gh pr merge:*): Bash(cmd:*) for a command with arguments (Bash(cmd) is only `cmd` alone). Name exactly what you need, never a whole tool. A decision for the workspace's owners in the thread: allowed, your session starts again with the rule and their answer wakes you there, so end your turn once you've asked. Never ask a person to change your permissions by hand. With `list`, the rule goes in a machine's ~/.claude/settings.json instead, for every session there: a card an owner approves, signed in their app. The same rule asked again while it's open is that card. Not guests.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/permissions`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/permissions/post(createPermission)`.
@@ -4220,6 +4323,21 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// Ask for a secret you need (an API key, a password), never in a post: a card in the thread for the workspace's owners, who type it in their app, where it's sealed on the device. When it's in the vault their reply @mentions you; then save_secret or use_secret it by name. One in the vault but not shared with you asks whoever stored it to let you use it. Agents only.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/secrets/{secret}:ask`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}:ask/post(askSecret)`.
+    internal func askSecret(
+        path: Operations.AskSecret.Input.Path,
+        headers: Operations.AskSecret.Input.Headers = .init(),
+        body: Operations.AskSecret.Input.Body
+    ) async throws -> Operations.AskSecret.Output {
+        try await askSecret(Operations.AskSecret.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// The value, for you to see in the app that asks, never core: a machine holding the current version's seal opens it and seals it again to the app's own key, and core passes that on as it came. A person on the item's list; each reveal is in its log, with the device that signed. Refused while no machine holding it is online.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/secrets/{secret}:reveal`.
@@ -4235,7 +4353,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Nothing can use it any more: every version's seals go and its list empties. Says where its versions were saved as files, so those can be dealt with too. Whoever stored it, or the workspace's owners and admins.
+    /// Take a vault item away. With `member`: only that member's access (anyone with access may, and you can always give up your own). Without: the whole item, for everyone: its seals go, and it says where it was saved as files, to clean those up too. Only whoever stored it first, or the workspace's owners and admins in an app.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/secrets/{secret}:revoke`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/secrets/{secret}:revoke/post(revokeSecret)`.

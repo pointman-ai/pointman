@@ -296,6 +296,76 @@ extension Components {
                 case maxRunsPerHour
             }
         }
+        /// agent.prompt: new posts typed into an agent's session that's already going.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AgentPromptParams`.
+        internal struct AgentPromptParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AgentPromptParams/eyes`.
+            internal var eyes: Components.Schemas.PostId?
+            /// - Remark: Generated from `#/components/schemas/AgentPromptParams/handle`.
+            internal var handle: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentPromptParams/runId`.
+            internal var runId: Components.Schemas.RunId?
+            /// - Remark: Generated from `#/components/schemas/AgentPromptParams/text`.
+            internal var text: Swift.String?
+            /// After it ends (as agent.wake's).
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentPromptParams/thread`.
+            internal var thread: Components.Schemas.ThreadId?
+            /// Creates a new `AgentPromptParams`.
+            ///
+            /// - Parameters:
+            ///   - eyes:
+            ///   - handle:
+            ///   - runId:
+            ///   - text:
+            ///   - thread: After it ends (as agent.wake's).
+            internal init(
+                eyes: Components.Schemas.PostId? = nil,
+                handle: Swift.String? = nil,
+                runId: Components.Schemas.RunId? = nil,
+                text: Swift.String? = nil,
+                thread: Components.Schemas.ThreadId? = nil
+            ) {
+                self.eyes = eyes
+                self.handle = handle
+                self.runId = runId
+                self.text = text
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case eyes
+                case handle
+                case runId
+                case text
+                case thread
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/AgentPromptResult`.
+        internal struct AgentPromptResult: Codable, Hashable, Sendable {
+            /// run_ended: the run it was for had ended, so core wakes the agent again.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentPromptResult/reason`.
+            internal var reason: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentPromptResult/state`.
+            internal var state: Swift.String?
+            /// Creates a new `AgentPromptResult`.
+            ///
+            /// - Parameters:
+            ///   - reason: run_ended: the run it was for had ended, so core wakes the agent again.
+            ///   - state:
+            internal init(
+                reason: Swift.String? = nil,
+                state: Swift.String? = nil
+            ) {
+                self.reason = reason
+                self.state = state
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case reason
+                case state
+            }
+        }
         /// An agent's session: where it runs, and whether it's open. Inside a Member, and on its own (GetAgentSession).
         ///
         /// - Remark: Generated from `#/components/schemas/AgentSession`.
@@ -361,10 +431,637 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/AgentSource`.
         internal typealias AgentSource = Swift.String
+        /// agent.stop: end an agent's run or session.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AgentStopParams`.
+        internal struct AgentStopParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AgentStopParams/handle`.
+            internal var handle: Swift.String?
+            /// Creates a new `AgentStopParams`.
+            ///
+            /// - Parameters:
+            ///   - handle:
+            internal init(handle: Swift.String? = nil) {
+                self.handle = handle
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case handle
+            }
+        }
+        /// An empty object.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AgentStopResult`.
+        internal typealias AgentStopResult = OpenAPIRuntime.OpenAPIObjectContainer
         /// Known values: TOOLS_UNSPECIFIED, TOOLS_BOARD, TOOLS_ALL
         ///
         /// - Remark: Generated from `#/components/schemas/AgentTools`.
         internal typealias AgentTools = Swift.String
+        /// agent.wake: start (or resume) an agent's session for posts that need it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AgentWakeParams`.
+        internal struct AgentWakeParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/allowedTools`.
+            internal var allowedTools: [Swift.String]?
+            /// Its behaviours (extension ids).
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/behaviors`.
+            internal var behaviors: [Swift.String]?
+            /// Its client: claude, codex, or one a manifest adds (client.install).
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/client`.
+            internal var client: Swift.String?
+            /// After it ends, core keeps the post it put 👀 on.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/eyes`.
+            internal var eyes: Components.Schemas.PostId?
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/folder`.
+            internal var folder: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/handle`.
+            internal var handle: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/mcp`.
+            internal var mcp: Components.Schemas.AgentTools?
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/mcpRecords`.
+            internal var mcpRecords: [Components.Schemas.McpRecord]?
+            /// claude.ai connectors it may use.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/mcpServers`.
+            internal var mcpServers: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/missing`.
+            internal var missing: [Components.Schemas.MissingDependency]?
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/model`.
+            internal var model: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/notes`.
+            internal var notes: Swift.String?
+            /// Set by the node's own allowlist, never by core.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/permissionMode`.
+            internal var permissionMode: Swift.String?
+            /// Claude Code permission rules granted it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/permissions`.
+            internal var permissions: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/profile`.
+            internal var profile: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/prompt`.
+            internal var prompt: Swift.String?
+            /// A resident session kept between wakes; false: one `claude -p` run.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/resident`.
+            internal var resident: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/runId`.
+            internal var runId: Components.Schemas.RunId
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/session`.
+            internal var session: Components.Schemas.AgentWakeParamsSession?
+            /// The thread the posts are in: its first post.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/thread`.
+            internal var thread: Components.Schemas.ThreadId?
+            /// Creates a new `AgentWakeParams`.
+            ///
+            /// - Parameters:
+            ///   - allowedTools:
+            ///   - behaviors: Its behaviours (extension ids).
+            ///   - client: Its client: claude, codex, or one a manifest adds (client.install).
+            ///   - eyes: After it ends, core keeps the post it put 👀 on.
+            ///   - folder:
+            ///   - handle:
+            ///   - mcp:
+            ///   - mcpRecords:
+            ///   - mcpServers: claude.ai connectors it may use.
+            ///   - missing:
+            ///   - model:
+            ///   - notes:
+            ///   - permissionMode: Set by the node's own allowlist, never by core.
+            ///   - permissions: Claude Code permission rules granted it.
+            ///   - profile:
+            ///   - prompt:
+            ///   - resident: A resident session kept between wakes; false: one `claude -p` run.
+            ///   - runId:
+            ///   - session:
+            ///   - thread: The thread the posts are in: its first post.
+            internal init(
+                allowedTools: [Swift.String]? = nil,
+                behaviors: [Swift.String]? = nil,
+                client: Swift.String? = nil,
+                eyes: Components.Schemas.PostId? = nil,
+                folder: Swift.String? = nil,
+                handle: Swift.String? = nil,
+                mcp: Components.Schemas.AgentTools? = nil,
+                mcpRecords: [Components.Schemas.McpRecord]? = nil,
+                mcpServers: [Swift.String]? = nil,
+                missing: [Components.Schemas.MissingDependency]? = nil,
+                model: Swift.String? = nil,
+                notes: Swift.String? = nil,
+                permissionMode: Swift.String? = nil,
+                permissions: [Swift.String]? = nil,
+                profile: Swift.String? = nil,
+                prompt: Swift.String? = nil,
+                resident: Swift.Bool? = nil,
+                runId: Components.Schemas.RunId,
+                session: Components.Schemas.AgentWakeParamsSession? = nil,
+                thread: Components.Schemas.ThreadId? = nil
+            ) {
+                self.allowedTools = allowedTools
+                self.behaviors = behaviors
+                self.client = client
+                self.eyes = eyes
+                self.folder = folder
+                self.handle = handle
+                self.mcp = mcp
+                self.mcpRecords = mcpRecords
+                self.mcpServers = mcpServers
+                self.missing = missing
+                self.model = model
+                self.notes = notes
+                self.permissionMode = permissionMode
+                self.permissions = permissions
+                self.profile = profile
+                self.prompt = prompt
+                self.resident = resident
+                self.runId = runId
+                self.session = session
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case allowedTools
+                case behaviors
+                case client
+                case eyes
+                case folder
+                case handle
+                case mcp
+                case mcpRecords
+                case mcpServers
+                case missing
+                case model
+                case notes
+                case permissionMode
+                case permissions
+                case profile
+                case prompt
+                case resident
+                case runId
+                case session
+                case thread
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/AgentWakeParamsSession`.
+        internal struct AgentWakeParamsSession: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParamsSession/how`.
+            internal var how: Components.Schemas.AgentWakeParamsSessionHow?
+            /// A UUID.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParamsSession/id`.
+            internal var id: Swift.String?
+            /// Creates a new `AgentWakeParamsSession`.
+            ///
+            /// - Parameters:
+            ///   - how:
+            ///   - id: A UUID.
+            internal init(
+                how: Components.Schemas.AgentWakeParamsSessionHow? = nil,
+                id: Swift.String? = nil
+            ) {
+                self.how = how
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case how
+                case id
+            }
+        }
+        /// Known values: HOW_UNSPECIFIED, HOW_NEW, HOW_RESUME
+        ///
+        /// - Remark: Generated from `#/components/schemas/AgentWakeParamsSessionHow`.
+        internal typealias AgentWakeParamsSessionHow = Swift.String
+        /// - Remark: Generated from `#/components/schemas/AgentWakeResult`.
+        internal struct AgentWakeResult: Codable, Hashable, Sendable {
+            /// The run already going that took the posts.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentWakeResult/intoRun`.
+            internal var intoRun: Components.Schemas.RunId?
+            /// The tmux pane of a resident session.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentWakeResult/pane`.
+            internal var pane: Swift.String?
+            /// A `claude -p` run's process.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentWakeResult/pid`.
+            internal var pid: Swift.String?
+            /// The session's state: working, idle, blocked.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentWakeResult/state`.
+            internal var state: Swift.String?
+            /// Creates a new `AgentWakeResult`.
+            ///
+            /// - Parameters:
+            ///   - intoRun: The run already going that took the posts.
+            ///   - pane: The tmux pane of a resident session.
+            ///   - pid: A `claude -p` run's process.
+            ///   - state: The session's state: working, idle, blocked.
+            internal init(
+                intoRun: Components.Schemas.RunId? = nil,
+                pane: Swift.String? = nil,
+                pid: Swift.String? = nil,
+                state: Swift.String? = nil
+            ) {
+                self.intoRun = intoRun
+                self.pane = pane
+                self.pid = pid
+                self.state = state
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case intoRun
+                case pane
+                case pid
+                case state
+            }
+        }
+        /// agents.move: an agent's session moved into this machine's node, or out to another machine (three jobs: out on the source, in on the destination, back to the source when that fails).
+        ///
+        /// - Remark: Generated from `#/components/schemas/AgentsMoveParams`.
+        internal struct AgentsMoveParams: Codable, Hashable, Sendable {
+            /// Back: the job that failed to take it in.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/backFrom`.
+            internal var backFrom: Components.Schemas.JobId?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/conversation`.
+            internal var conversation: Components.Schemas.Conversation?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/dryRun`.
+            internal var dryRun: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/folder`.
+            internal var folder: Swift.String?
+            /// In: the machine it comes from, its conversation offered there, and its folder and home there.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/from`.
+            internal var from: Components.Schemas.MachineId?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/fromFolder`.
+            internal var fromFolder: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/fromHome`.
+            internal var fromHome: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/handle`.
+            internal var handle: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/mcp`.
+            internal var mcp: Components.Schemas.AgentTools?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/mcpRecords`.
+            internal var mcpRecords: [Components.Schemas.McpRecord]?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/mcpServers`.
+            internal var mcpServers: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/model`.
+            internal var model: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/permissions`.
+            internal var permissions: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/sessionId`.
+            internal var sessionId: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/signed`.
+            internal var signed: Components.Schemas.Signed?
+            /// Out: the machine it goes to, its approved key, and the folder there.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/to`.
+            internal var to: Components.Schemas.MachineId?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/toFolder`.
+            internal var toFolder: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/toKey`.
+            internal var toKey: Swift.String?
+            /// Creates a new `AgentsMoveParams`.
+            ///
+            /// - Parameters:
+            ///   - backFrom: Back: the job that failed to take it in.
+            ///   - conversation:
+            ///   - dryRun:
+            ///   - folder:
+            ///   - from: In: the machine it comes from, its conversation offered there, and its folder and home there.
+            ///   - fromFolder:
+            ///   - fromHome:
+            ///   - handle:
+            ///   - mcp:
+            ///   - mcpRecords:
+            ///   - mcpServers:
+            ///   - model:
+            ///   - permissions:
+            ///   - sessionId:
+            ///   - signed:
+            ///   - to: Out: the machine it goes to, its approved key, and the folder there.
+            ///   - toFolder:
+            ///   - toKey:
+            internal init(
+                backFrom: Components.Schemas.JobId? = nil,
+                conversation: Components.Schemas.Conversation? = nil,
+                dryRun: Swift.Bool? = nil,
+                folder: Swift.String? = nil,
+                from: Components.Schemas.MachineId? = nil,
+                fromFolder: Swift.String? = nil,
+                fromHome: Swift.String? = nil,
+                handle: Swift.String? = nil,
+                mcp: Components.Schemas.AgentTools? = nil,
+                mcpRecords: [Components.Schemas.McpRecord]? = nil,
+                mcpServers: [Swift.String]? = nil,
+                model: Swift.String? = nil,
+                permissions: [Swift.String]? = nil,
+                sessionId: Swift.String? = nil,
+                signed: Components.Schemas.Signed? = nil,
+                to: Components.Schemas.MachineId? = nil,
+                toFolder: Swift.String? = nil,
+                toKey: Swift.String? = nil
+            ) {
+                self.backFrom = backFrom
+                self.conversation = conversation
+                self.dryRun = dryRun
+                self.folder = folder
+                self.from = from
+                self.fromFolder = fromFolder
+                self.fromHome = fromHome
+                self.handle = handle
+                self.mcp = mcp
+                self.mcpRecords = mcpRecords
+                self.mcpServers = mcpServers
+                self.model = model
+                self.permissions = permissions
+                self.sessionId = sessionId
+                self.signed = signed
+                self.to = to
+                self.toFolder = toFolder
+                self.toKey = toKey
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case backFrom
+                case conversation
+                case dryRun
+                case folder
+                case from
+                case fromFolder
+                case fromHome
+                case handle
+                case mcp
+                case mcpRecords
+                case mcpServers
+                case model
+                case permissions
+                case sessionId
+                case signed
+                case to
+                case toFolder
+                case toKey
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/AgentsMoveResult`.
+        internal struct AgentsMoveResult: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveResult/folder`.
+            internal var folder: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveResult/home`.
+            internal var home: Swift.String?
+            /// Its session goes on in the node.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveResult/lives`.
+            internal var lives: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveResult/machine`.
+            internal var machine: Components.Schemas.MachineId?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveResult/newPane`.
+            internal var newPane: Swift.String?
+            /// Core's: the job that takes it in.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveResult/next`.
+            internal var next: Components.Schemas.JobId?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveResult/offer`.
+            internal var offer: Components.Schemas.AgentsMoveResultOffer?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveResult/pid`.
+            internal var pid: Swift.String?
+            /// Out: the sealed conversation and where to fetch it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveResult/sealed`.
+            internal var sealed: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveResult/sessionId`.
+            internal var sessionId: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveResult/size`.
+            internal var size: Swift.String?
+            /// new, suspended, closed, or in_node.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveResult/state`.
+            internal var state: Swift.String?
+            /// Creates a new `AgentsMoveResult`.
+            ///
+            /// - Parameters:
+            ///   - folder:
+            ///   - home:
+            ///   - lives: Its session goes on in the node.
+            ///   - machine:
+            ///   - newPane:
+            ///   - next: Core's: the job that takes it in.
+            ///   - offer:
+            ///   - pid:
+            ///   - sealed: Out: the sealed conversation and where to fetch it.
+            ///   - sessionId:
+            ///   - size:
+            ///   - state: new, suspended, closed, or in_node.
+            internal init(
+                folder: Swift.String? = nil,
+                home: Swift.String? = nil,
+                lives: Swift.Bool? = nil,
+                machine: Components.Schemas.MachineId? = nil,
+                newPane: Swift.String? = nil,
+                next: Components.Schemas.JobId? = nil,
+                offer: Components.Schemas.AgentsMoveResultOffer? = nil,
+                pid: Swift.String? = nil,
+                sealed: Swift.String? = nil,
+                sessionId: Swift.String? = nil,
+                size: Swift.String? = nil,
+                state: Swift.String? = nil
+            ) {
+                self.folder = folder
+                self.home = home
+                self.lives = lives
+                self.machine = machine
+                self.newPane = newPane
+                self.next = next
+                self.offer = offer
+                self.pid = pid
+                self.sealed = sealed
+                self.sessionId = sessionId
+                self.size = size
+                self.state = state
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case folder
+                case home
+                case lives
+                case machine
+                case newPane
+                case next
+                case offer
+                case pid
+                case sealed
+                case sessionId
+                case size
+                case state
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/AgentsMoveResultOffer`.
+        internal struct AgentsMoveResultOffer: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveResultOffer/addrs`.
+            internal var addrs: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveResultOffer/iroh`.
+            internal var iroh: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveResultOffer/relay`.
+            internal var relay: Swift.String?
+            /// Creates a new `AgentsMoveResultOffer`.
+            ///
+            /// - Parameters:
+            ///   - addrs:
+            ///   - iroh:
+            ///   - relay:
+            internal init(
+                addrs: [Swift.String]? = nil,
+                iroh: Swift.String? = nil,
+                relay: Swift.String? = nil
+            ) {
+                self.addrs = addrs
+                self.iroh = iroh
+                self.relay = relay
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case addrs
+                case iroh
+                case relay
+            }
+        }
+        /// agents.register: agents running here, registered where they run (a person's tap).
+        ///
+        /// - Remark: Generated from `#/components/schemas/AgentsRegisterParams`.
+        internal struct AgentsRegisterParams: Codable, Hashable, Sendable {
+            /// Each one's folder, by handle.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentsRegisterParams/folders`.
+            internal struct FoldersPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: [String: Swift.String]
+                /// Creates a new `FoldersPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: [String: Swift.String] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// Each one's folder, by handle.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentsRegisterParams/folders`.
+            internal var folders: Components.Schemas.AgentsRegisterParams.FoldersPayload?
+            /// - Remark: Generated from `#/components/schemas/AgentsRegisterParams/handles`.
+            internal var handles: [Swift.String]
+            /// Creates a new `AgentsRegisterParams`.
+            ///
+            /// - Parameters:
+            ///   - folders: Each one's folder, by handle.
+            ///   - handles:
+            internal init(
+                folders: Components.Schemas.AgentsRegisterParams.FoldersPayload? = nil,
+                handles: [Swift.String]
+            ) {
+                self.folders = folders
+                self.handles = handles
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case folders
+                case handles
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/AgentsRegisterParamsFoldersEntry`.
+        internal struct AgentsRegisterParamsFoldersEntry: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AgentsRegisterParamsFoldersEntry/key`.
+            internal var key: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentsRegisterParamsFoldersEntry/value`.
+            internal var value: Swift.String?
+            /// Creates a new `AgentsRegisterParamsFoldersEntry`.
+            ///
+            /// - Parameters:
+            ///   - key:
+            ///   - value:
+            internal init(
+                key: Swift.String? = nil,
+                value: Swift.String? = nil
+            ) {
+                self.key = key
+                self.value = value
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case key
+                case value
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/AgentsRegisterResult`.
+        internal struct AgentsRegisterResult: Codable, Hashable, Sendable {
+            /// Why each other one wasn't, by handle.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentsRegisterResult/refused`.
+            internal struct RefusedPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: [String: Swift.String]
+                /// Creates a new `RefusedPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: [String: Swift.String] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// Why each other one wasn't, by handle.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentsRegisterResult/refused`.
+            internal var refused: Components.Schemas.AgentsRegisterResult.RefusedPayload?
+            /// - Remark: Generated from `#/components/schemas/AgentsRegisterResult/registered`.
+            internal var registered: [Swift.String]?
+            /// Creates a new `AgentsRegisterResult`.
+            ///
+            /// - Parameters:
+            ///   - refused: Why each other one wasn't, by handle.
+            ///   - registered:
+            internal init(
+                refused: Components.Schemas.AgentsRegisterResult.RefusedPayload? = nil,
+                registered: [Swift.String]? = nil
+            ) {
+                self.refused = refused
+                self.registered = registered
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case refused
+                case registered
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/AgentsRegisterResultRefusedEntry`.
+        internal struct AgentsRegisterResultRefusedEntry: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AgentsRegisterResultRefusedEntry/key`.
+            internal var key: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentsRegisterResultRefusedEntry/value`.
+            internal var value: Swift.String?
+            /// Creates a new `AgentsRegisterResultRefusedEntry`.
+            ///
+            /// - Parameters:
+            ///   - key:
+            ///   - value:
+            internal init(
+                key: Swift.String? = nil,
+                value: Swift.String? = nil
+            ) {
+                self.key = key
+                self.value = value
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case key
+                case value
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/AnswerDecisionRequest`.
         internal struct AnswerDecisionRequest: Codable, Hashable, Sendable {
             /// The option you choose, from 1.
@@ -1695,6 +2392,74 @@ extension Components {
                 case pick
             }
         }
+        /// - Remark: Generated from `#/components/schemas/AskMcpServerRequest`.
+        internal struct AskMcpServerRequest: Codable, Hashable, Sendable {
+            /// The server: one of the workspace's by name, or "claude.ai <a connector's name>".
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskMcpServerRequest/server`.
+            internal var server: Swift.String?
+            /// The thread you're working in: the decision goes there.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskMcpServerRequest/thread`.
+            internal var thread: Components.Schemas.ThreadId
+            /// What it's for, in a line.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskMcpServerRequest/why`.
+            internal var why: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AskMcpServerRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `AskMcpServerRequest`.
+            ///
+            /// - Parameters:
+            ///   - server: The server: one of the workspace's by name, or "claude.ai <a connector's name>".
+            ///   - thread: The thread you're working in: the decision goes there.
+            ///   - why: What it's for, in a line.
+            ///   - workspace:
+            internal init(
+                server: Swift.String? = nil,
+                thread: Components.Schemas.ThreadId,
+                why: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.server = server
+                self.thread = thread
+                self.why = why
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case server
+                case thread
+                case why
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/AskMcpServerResponse`.
+        internal struct AskMcpServerResponse: Codable, Hashable, Sendable {
+            /// The decision, in the thread.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskMcpServerResponse/post`.
+            internal var post: Components.Schemas.PostId?
+            /// What it asked for, as its full name ("claude.ai Google Drive").
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskMcpServerResponse/server`.
+            internal var server: Swift.String?
+            /// Creates a new `AskMcpServerResponse`.
+            ///
+            /// - Parameters:
+            ///   - post: The decision, in the thread.
+            ///   - server: What it asked for, as its full name ("claude.ai Google Drive").
+            internal init(
+                post: Components.Schemas.PostId? = nil,
+                server: Swift.String? = nil
+            ) {
+                self.post = post
+                self.server = server
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case post
+                case server
+            }
+        }
         /// A permission rule for a machine's settings, approved signed.
         ///
         /// - Remark: Generated from `#/components/schemas/AskPermission`.
@@ -1869,6 +2634,74 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case name
                 case why
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/AskSecretRequest`.
+        internal struct AskSecretRequest: Codable, Hashable, Sendable {
+            /// What the vault calls it, like GRAFANA_API_KEY.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskSecretRequest/secret`.
+            internal var secret: Swift.String?
+            /// The thread you're working in: the card goes there.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskSecretRequest/thread`.
+            internal var thread: Components.Schemas.ThreadId
+            /// What it's for, in a line.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskSecretRequest/why`.
+            internal var why: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AskSecretRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `AskSecretRequest`.
+            ///
+            /// - Parameters:
+            ///   - secret: What the vault calls it, like GRAFANA_API_KEY.
+            ///   - thread: The thread you're working in: the card goes there.
+            ///   - why: What it's for, in a line.
+            ///   - workspace:
+            internal init(
+                secret: Swift.String? = nil,
+                thread: Components.Schemas.ThreadId,
+                why: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.secret = secret
+                self.thread = thread
+                self.why = why
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case secret
+                case thread
+                case why
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/AskSecretResponse`.
+        internal struct AskSecretResponse: Codable, Hashable, Sendable {
+            /// The ask, in the thread.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskSecretResponse/post`.
+            internal var post: Components.Schemas.PostId?
+            /// It's in the vault already: this asks to use it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskSecretResponse/stored`.
+            internal var stored: Swift.Bool?
+            /// Creates a new `AskSecretResponse`.
+            ///
+            /// - Parameters:
+            ///   - post: The ask, in the thread.
+            ///   - stored: It's in the vault already: this asks to use it.
+            internal init(
+                post: Components.Schemas.PostId? = nil,
+                stored: Swift.Bool? = nil
+            ) {
+                self.post = post
+                self.stored = stored
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case post
+                case stored
             }
         }
         /// Known values: STATE_UNSPECIFIED, STATE_OPEN, STATE_ANSWERED, STATE_SETTLED, STATE_DECLINED, STATE_GONE
@@ -3162,6 +3995,58 @@ extension Components {
                 case linked
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ClearNeedRecordRequest`.
+        internal struct ClearNeedRecordRequest: Codable, Hashable, Sendable {
+            /// One of your ids (deploy): it and every one under it. Empty: all of yours.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ClearNeedRecordRequest/id`.
+            internal var id: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ClearNeedRecordRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `ClearNeedRecordRequest`.
+            ///
+            /// - Parameters:
+            ///   - id: One of your ids (deploy): it and every one under it. Empty: all of yours.
+            ///   - workspace:
+            internal init(
+                id: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.id = id
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ClearNeedRecordResponse`.
+        internal struct ClearNeedRecordResponse: Codable, Hashable, Sendable {
+            /// There was something there, now gone.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ClearNeedRecordResponse/cleared`.
+            internal var cleared: Swift.Bool?
+            /// Its whole id, under agents/<your handle>/.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ClearNeedRecordResponse/record`.
+            internal var record: Components.Schemas.NeedRecordId?
+            /// Creates a new `ClearNeedRecordResponse`.
+            ///
+            /// - Parameters:
+            ///   - cleared: There was something there, now gone.
+            ///   - record: Its whole id, under agents/<your handle>/.
+            internal init(
+                cleared: Swift.Bool? = nil,
+                record: Components.Schemas.NeedRecordId? = nil
+            ) {
+                self.cleared = cleared
+                self.record = record
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case cleared
+                case record
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/ClearNeedsYouRequest`.
         internal struct ClearNeedsYouRequest: Codable, Hashable, Sendable {
             /// The post.
@@ -4059,6 +4944,49 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/ControlPaneResponse`.
         internal typealias ControlPaneResponse = OpenAPIRuntime.OpenAPIObjectContainer
+        /// A conversation file offered node to node (moveoffer.rs).
+        ///
+        /// - Remark: Generated from `#/components/schemas/Conversation`.
+        internal struct Conversation: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/Conversation/addrs`.
+            internal var addrs: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/Conversation/iroh`.
+            internal var iroh: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/Conversation/relay`.
+            internal var relay: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/Conversation/sha256`.
+            internal var sha256: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/Conversation/size`.
+            internal var size: Swift.String?
+            /// Creates a new `Conversation`.
+            ///
+            /// - Parameters:
+            ///   - addrs:
+            ///   - iroh:
+            ///   - relay:
+            ///   - sha256:
+            ///   - size:
+            internal init(
+                addrs: [Swift.String]? = nil,
+                iroh: Swift.String? = nil,
+                relay: Swift.String? = nil,
+                sha256: Swift.String? = nil,
+                size: Swift.String? = nil
+            ) {
+                self.addrs = addrs
+                self.iroh = iroh
+                self.relay = relay
+                self.sha256 = sha256
+                self.size = size
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case addrs
+                case iroh
+                case relay
+                case sha256
+                case size
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/CreateAppRequest`.
         internal struct CreateAppRequest: Codable, Hashable, Sendable {
             /// The new app: what it's called. A pairing's own name, when it has one, comes first.
@@ -4941,6 +5869,14 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateJobRequest/requestId`.
             internal var requestId: Swift.String?
+            /// A render shared by every machine running its extension (blender.render): its frames cut into parts, each taken by a machine as it's free, joined into one file at the end and posted in `thread`. The answer is the render; its parts are jobs of its own. Its file a pointman://asset/ link every machine can fetch, no `output`, no machine.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateJobRequest/split`.
+            internal var split: Swift.Bool?
+            /// An extension's command: the thread its result is posted in. (A built-in kind's own params say where it posts.)
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateJobRequest/thread`.
+            internal var thread: Components.Schemas.ThreadId?
             /// - Remark: Generated from `#/components/schemas/CreateJobRequest/workspace`.
             internal var workspace: Components.Schemas.WorkspaceId?
             /// Creates a new `CreateJobRequest`.
@@ -4948,19 +5884,27 @@ extension Components {
             /// - Parameters:
             ///   - job: The job: its kind, what it's given, and the machine it's for.
             ///   - requestId: Send the same one again within a day and the job is made once: a retry gets the first answer.
+            ///   - split: A render shared by every machine running its extension (blender.render): its frames cut into parts, each taken by a machine as it's free, joined into one file at the end and posted in `thread`. The answer is the render; its parts are jobs of its own. Its file a pointman://asset/ link every machine can fetch, no `output`, no machine.
+            ///   - thread: An extension's command: the thread its result is posted in. (A built-in kind's own params say where it posts.)
             ///   - workspace:
             internal init(
                 job: Components.Schemas.Job,
                 requestId: Swift.String? = nil,
+                split: Swift.Bool? = nil,
+                thread: Components.Schemas.ThreadId? = nil,
                 workspace: Components.Schemas.WorkspaceId? = nil
             ) {
                 self.job = job
                 self.requestId = requestId
+                self.split = split
+                self.thread = thread
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
                 case job
                 case requestId
+                case split
+                case thread
                 case workspace
             }
         }
@@ -5435,11 +6379,11 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/CreatePermissionRequest`.
         internal struct CreatePermissionRequest: Codable, Hashable, Sendable {
-            /// Which list in the settings file.
+            /// Which list in the machine's settings file; unset: your own session's rule (agents only).
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePermissionRequest/list`.
             internal var list: Components.Schemas.PermissionList?
-            /// Whose settings: an agent's own machine unless it names one; a person names one.
+            /// With `list`, whose settings: an agent's own machine unless it names one; a person names one.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePermissionRequest/machine`.
             internal var machine: Components.Schemas.MachineId?
@@ -5460,8 +6404,8 @@ extension Components {
             /// Creates a new `CreatePermissionRequest`.
             ///
             /// - Parameters:
-            ///   - list: Which list in the settings file.
-            ///   - machine: Whose settings: an agent's own machine unless it names one; a person names one.
+            ///   - list: Which list in the machine's settings file; unset: your own session's rule (agents only).
+            ///   - machine: With `list`, whose settings: an agent's own machine unless it names one; a person names one.
             ///   - rule: A Claude Code permission rule, like Bash(gh pr merge:*); an autoMode list's in words.
             ///   - thread: The thread the card goes in.
             ///   - why: What it's for, in a line.
@@ -5496,23 +6440,33 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePermissionResponse/linked`.
             internal var linked: Components.Schemas.Linked?
+            /// The rule asked for. Your session's has no id or list: it's decided on its card.
+            ///
             /// - Remark: Generated from `#/components/schemas/CreatePermissionResponse/permission`.
             internal var permission: Components.Schemas.Permission?
+            /// Its card, in the thread.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreatePermissionResponse/post`.
+            internal var post: Components.Schemas.PostId?
             /// Creates a new `CreatePermissionResponse`.
             ///
             /// - Parameters:
             ///   - linked: who asked
-            ///   - permission:
+            ///   - permission: The rule asked for. Your session's has no id or list: it's decided on its card.
+            ///   - post: Its card, in the thread.
             internal init(
                 linked: Components.Schemas.Linked? = nil,
-                permission: Components.Schemas.Permission? = nil
+                permission: Components.Schemas.Permission? = nil,
+                post: Components.Schemas.PostId? = nil
             ) {
                 self.linked = linked
                 self.permission = permission
+                self.post = post
             }
             internal enum CodingKeys: String, CodingKey {
                 case linked
                 case permission
+                case post
             }
         }
         /// - Remark: Generated from `#/components/schemas/CreatePostRequest`.
@@ -5521,10 +6475,18 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/alsoInThread`.
             internal var alsoInThread: Swift.Bool?
-            /// What it says, in order, at least one block: its words are a text block, then tables, charts, a decision…
+            /// What it says, in order, at least one block: its words are a text block, then tables, charts… A decision that's a person's is an Ask block with a choice: 2 to 4 short options and your pick, for whom the post @mentions, the words saying why. Their answer comes as a reply that mentions you.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/blocks`.
             internal var blocks: [Components.Schemas.Block]
+            /// Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board @mentions you once to ask where it stands.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreatePostRequest/expect`.
+            internal var expect: Swift.String?
+            /// People who must do something (run a command, approve, sign in), by handle or id: it stays in their Needs you until they reply in the thread. Ways forward to pick from are a decision instead.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreatePostRequest/needs`.
+            internal var needs: [Components.Schemas.MemberRef]?
             /// The post it answers, in the same thread.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/replyTo`.
@@ -5549,50 +6511,66 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/thread`.
             internal var thread: Components.Schemas.ThreadId
+            /// Whom you're waiting on, by handle or id: the thread's status shows it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreatePostRequest/waitingOn`.
+            internal var waitingOn: [Components.Schemas.MemberRef]?
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/workspace`.
             internal var workspace: Components.Schemas.WorkspaceId?
             /// Creates a new `CreatePostRequest`.
             ///
             /// - Parameters:
             ///   - alsoInThread: With a side thread: shown in the main stream too.
-            ///   - blocks: What it says, in order, at least one block: its words are a text block, then tables, charts, a decision…
+            ///   - blocks: What it says, in order, at least one block: its words are a text block, then tables, charts… A decision that's a person's is an Ask block with a choice: 2 to 4 short options and your pick, for whom the post @mentions, the words saying why. Their answer comes as a reply that mentions you.
+            ///   - expect: Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board @mentions you once to ask where it stands.
+            ///   - needs: People who must do something (run a command, approve, sign in), by handle or id: it stays in their Needs you until they reply in the thread. Ways forward to pick from are a decision instead.
             ///   - replyTo: The post it answers, in the same thread.
             ///   - requestId: The same id on a retry answers with the post it made the first time, never a second one.
             ///   - side: In reply_to's side thread: reply_to's own, or reply_to's when it's in the main stream.
             ///   - sideOf: The main-stream post whose side thread it goes in.
             ///   - task: The task it's about: its id or ref (MB-12). Tasks its text blocks name are found by themselves.
             ///   - thread: The thread.
+            ///   - waitingOn: Whom you're waiting on, by handle or id: the thread's status shows it.
             ///   - workspace:
             internal init(
                 alsoInThread: Swift.Bool? = nil,
                 blocks: [Components.Schemas.Block],
+                expect: Swift.String? = nil,
+                needs: [Components.Schemas.MemberRef]? = nil,
                 replyTo: Components.Schemas.PostId? = nil,
                 requestId: Swift.String? = nil,
                 side: Swift.Bool? = nil,
                 sideOf: Components.Schemas.PostId? = nil,
                 task: Components.Schemas.TaskRef? = nil,
                 thread: Components.Schemas.ThreadId,
+                waitingOn: [Components.Schemas.MemberRef]? = nil,
                 workspace: Components.Schemas.WorkspaceId? = nil
             ) {
                 self.alsoInThread = alsoInThread
                 self.blocks = blocks
+                self.expect = expect
+                self.needs = needs
                 self.replyTo = replyTo
                 self.requestId = requestId
                 self.side = side
                 self.sideOf = sideOf
                 self.task = task
                 self.thread = thread
+                self.waitingOn = waitingOn
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
                 case alsoInThread
                 case blocks
+                case expect
+                case needs
                 case replyTo
                 case requestId
                 case side
                 case sideOf
                 case task
                 case thread
+                case waitingOn
                 case workspace
             }
         }
@@ -6185,6 +7163,8 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTerminalRequest/paneRef`.
             internal var paneRef: Swift.String?
+            /// At most 500 rows, as the node opens it (and stream.proto's resize takes).
+            ///
             /// - Remark: Generated from `#/components/schemas/CreateTerminalRequest/rows`.
             internal var rows: Swift.Int32?
             /// A fresh random 32-byte key, sealed to the machine's key (docs/dev/terminals.md).
@@ -6211,7 +7191,7 @@ extension Components {
             ///   - machine: The machine.
             ///   - openId: A random id the app picks, in its signature: the node binds the terminal to it.
             ///   - paneRef: The layout pane's `ref` this opens, for routing an agent's typing; not signed.
-            ///   - rows:
+            ///   - rows: At most 500 rows, as the node opens it (and stream.proto's resize takes).
             ///   - sealedKey: A fresh random 32-byte key, sealed to the machine's key (docs/dev/terminals.md).
             ///   - signed: Signed by your device: op "terminal.open", kind, handle, folder, open_id and sealed_key_sha256 (of its 92 bytes, lowercase hex); and command, when there's one.
             ///   - workspace:
@@ -6293,7 +7273,7 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/CreateThreadRequest`.
         internal struct CreateThreadRequest: Codable, Hashable, Sendable {
-            /// The first post's blocks: its words are a text block. A title alone starts a thread too.
+            /// The first post's blocks: its words are a text block. A title alone starts a thread too. A decision that's a person's is an Ask block with a choice, as in CreatePost.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateThreadRequest/blocks`.
             internal var blocks: [Components.Schemas.Block]?
@@ -6301,6 +7281,14 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateThreadRequest/channel`.
             internal var channel: Components.Schemas.ChannelId
+            /// Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board @mentions you once to ask where it stands.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateThreadRequest/expect`.
+            internal var expect: Swift.String?
+            /// People who must do something, by handle or id: it stays in their Needs you until they reply in the thread.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateThreadRequest/needs`.
+            internal var needs: [Components.Schemas.MemberRef]?
             /// The same id on a retry answers with the thread it made the first time, never a second one.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateThreadRequest/requestId`.
@@ -6313,38 +7301,54 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateThreadRequest/title`.
             internal var title: Swift.String?
+            /// Whom you're waiting on, by handle or id: the thread's status shows it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateThreadRequest/waitingOn`.
+            internal var waitingOn: [Components.Schemas.MemberRef]?
             /// - Remark: Generated from `#/components/schemas/CreateThreadRequest/workspace`.
             internal var workspace: Components.Schemas.WorkspaceId?
             /// Creates a new `CreateThreadRequest`.
             ///
             /// - Parameters:
-            ///   - blocks: The first post's blocks: its words are a text block. A title alone starts a thread too.
+            ///   - blocks: The first post's blocks: its words are a text block. A title alone starts a thread too. A decision that's a person's is an Ask block with a choice, as in CreatePost.
             ///   - channel: The channel to start it in.
+            ///   - expect: Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board @mentions you once to ask where it stands.
+            ///   - needs: People who must do something, by handle or id: it stays in their Needs you until they reply in the thread.
             ///   - requestId: The same id on a retry answers with the thread it made the first time, never a second one.
             ///   - task: The task it's about: its id or ref (MB-12).
             ///   - title: A short title.
+            ///   - waitingOn: Whom you're waiting on, by handle or id: the thread's status shows it.
             ///   - workspace:
             internal init(
                 blocks: [Components.Schemas.Block]? = nil,
                 channel: Components.Schemas.ChannelId,
+                expect: Swift.String? = nil,
+                needs: [Components.Schemas.MemberRef]? = nil,
                 requestId: Swift.String? = nil,
                 task: Components.Schemas.TaskRef? = nil,
                 title: Swift.String? = nil,
+                waitingOn: [Components.Schemas.MemberRef]? = nil,
                 workspace: Components.Schemas.WorkspaceId? = nil
             ) {
                 self.blocks = blocks
                 self.channel = channel
+                self.expect = expect
+                self.needs = needs
                 self.requestId = requestId
                 self.task = task
                 self.title = title
+                self.waitingOn = waitingOn
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
                 case blocks
                 case channel
+                case expect
+                case needs
                 case requestId
                 case task
                 case title
+                case waitingOn
                 case workspace
             }
         }
@@ -6469,6 +7473,214 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case upload
+            }
+        }
+        /// credential.code: the person's pasted code (fetched by the node, never in the job): finish the sign-in.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CredentialCodeParams`.
+        internal struct CredentialCodeParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CredentialCodeParams/ext`.
+            internal var ext: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CredentialCodeParams/form`.
+            internal var form: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CredentialCodeParams/label`.
+            internal var label: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CredentialCodeParams/signIn`.
+            internal var signIn: Components.Schemas.SignInId
+            /// Creates a new `CredentialCodeParams`.
+            ///
+            /// - Parameters:
+            ///   - ext:
+            ///   - form:
+            ///   - label:
+            ///   - signIn:
+            internal init(
+                ext: Swift.String? = nil,
+                form: Swift.String? = nil,
+                label: Swift.String? = nil,
+                signIn: Components.Schemas.SignInId
+            ) {
+                self.ext = ext
+                self.form = form
+                self.label = label
+                self.signIn = signIn
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case ext
+                case form
+                case label
+                case signIn
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CredentialCodeResult`.
+        internal struct CredentialCodeResult: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CredentialCodeResult/item`.
+            internal var item: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CredentialCodeResult/version`.
+            internal var version: Swift.String?
+            /// Creates a new `CredentialCodeResult`.
+            ///
+            /// - Parameters:
+            ///   - item:
+            ///   - version:
+            internal init(
+                item: Swift.String? = nil,
+                version: Swift.String? = nil
+            ) {
+                self.item = item
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case item
+                case version
+            }
+        }
+        /// credential.sign_in: an extension's account signed in from the apps: its page, then a code or a wait.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CredentialSignInParams`.
+        internal struct CredentialSignInParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CredentialSignInParams/ext`.
+            internal var ext: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CredentialSignInParams/form`.
+            internal var form: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CredentialSignInParams/label`.
+            internal var label: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CredentialSignInParams/person`.
+            internal var person: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CredentialSignInParams/signIn`.
+            internal var signIn: Components.Schemas.SignInId
+            /// Creates a new `CredentialSignInParams`.
+            ///
+            /// - Parameters:
+            ///   - ext:
+            ///   - form:
+            ///   - label:
+            ///   - person:
+            ///   - signIn:
+            internal init(
+                ext: Swift.String? = nil,
+                form: Swift.String? = nil,
+                label: Swift.String? = nil,
+                person: Swift.String? = nil,
+                signIn: Components.Schemas.SignInId
+            ) {
+                self.ext = ext
+                self.form = form
+                self.label = label
+                self.person = person
+                self.signIn = signIn
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case ext
+                case form
+                case label
+                case person
+                case signIn
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CredentialSignInResult`.
+        internal struct CredentialSignInResult: Codable, Hashable, Sendable {
+            /// A code to show while it waits.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/code`.
+            internal var code: Swift.String?
+            /// The vault item it fills.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/item`.
+            internal var item: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/prompt`.
+            internal var prompt: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/url`.
+            internal var url: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/waits`.
+            internal var waits: Swift.Bool?
+            /// Creates a new `CredentialSignInResult`.
+            ///
+            /// - Parameters:
+            ///   - code: A code to show while it waits.
+            ///   - item: The vault item it fills.
+            ///   - prompt:
+            ///   - url:
+            ///   - waits:
+            internal init(
+                code: Swift.String? = nil,
+                item: Swift.String? = nil,
+                prompt: Swift.String? = nil,
+                url: Swift.String? = nil,
+                waits: Swift.Bool? = nil
+            ) {
+                self.code = code
+                self.item = item
+                self.prompt = prompt
+                self.url = url
+                self.waits = waits
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case code
+                case item
+                case prompt
+                case url
+                case waits
+            }
+        }
+        /// credential.wait: wait for the extension's page to say yes, then finish the sign-in.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CredentialWaitParams`.
+        internal struct CredentialWaitParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CredentialWaitParams/ext`.
+            internal var ext: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CredentialWaitParams/form`.
+            internal var form: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CredentialWaitParams/label`.
+            internal var label: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CredentialWaitParams/signIn`.
+            internal var signIn: Components.Schemas.SignInId
+            /// Creates a new `CredentialWaitParams`.
+            ///
+            /// - Parameters:
+            ///   - ext:
+            ///   - form:
+            ///   - label:
+            ///   - signIn:
+            internal init(
+                ext: Swift.String? = nil,
+                form: Swift.String? = nil,
+                label: Swift.String? = nil,
+                signIn: Components.Schemas.SignInId
+            ) {
+                self.ext = ext
+                self.form = form
+                self.label = label
+                self.signIn = signIn
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case ext
+                case form
+                case label
+                case signIn
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CredentialWaitResult`.
+        internal struct CredentialWaitResult: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CredentialWaitResult/item`.
+            internal var item: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CredentialWaitResult/version`.
+            internal var version: Swift.String?
+            /// Creates a new `CredentialWaitResult`.
+            ///
+            /// - Parameters:
+            ///   - item:
+            ///   - version:
+            internal init(
+                item: Swift.String? = nil,
+                version: Swift.String? = nil
+            ) {
+                self.item = item
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case item
+                case version
             }
         }
         /// - Remark: Generated from `#/components/schemas/Custom`.
@@ -6743,6 +7955,110 @@ extension Components {
         internal typealias DeleteTodoResponse = OpenAPIRuntime.OpenAPIObjectContainer
         /// - Remark: Generated from `#/components/schemas/DeleteWorkflowResponse`.
         internal typealias DeleteWorkflowResponse = OpenAPIRuntime.OpenAPIObjectContainer
+        /// A delivery as core keeps it in each of its jobs: the node doesn't read it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/Delivery`.
+        internal struct Delivery: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/Delivery/by`.
+            internal var by: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/Delivery/caption`.
+            internal var caption: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/Delivery/file`.
+            internal var file: Components.Schemas.OfferedFile?
+            /// The first job's, from the second on.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Delivery/id`.
+            internal var id: Components.Schemas.JobId?
+            /// A folder in the inbox.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Delivery/into`.
+            internal var into: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/Delivery/path`.
+            internal var path: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/Delivery/post`.
+            internal var post: Components.Schemas.DeliveryPost?
+            /// @handle or a machine.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Delivery/to`.
+            internal var to: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/Delivery/toMachine`.
+            internal var toMachine: Components.Schemas.MachineId?
+            /// Creates a new `Delivery`.
+            ///
+            /// - Parameters:
+            ///   - by:
+            ///   - caption:
+            ///   - file:
+            ///   - id: The first job's, from the second on.
+            ///   - into: A folder in the inbox.
+            ///   - path:
+            ///   - post:
+            ///   - to: @handle or a machine.
+            ///   - toMachine:
+            internal init(
+                by: Swift.String? = nil,
+                caption: Swift.String? = nil,
+                file: Components.Schemas.OfferedFile? = nil,
+                id: Components.Schemas.JobId? = nil,
+                into: Swift.String? = nil,
+                path: Swift.String? = nil,
+                post: Components.Schemas.DeliveryPost? = nil,
+                to: Swift.String? = nil,
+                toMachine: Components.Schemas.MachineId? = nil
+            ) {
+                self.by = by
+                self.caption = caption
+                self.file = file
+                self.id = id
+                self.into = into
+                self.path = path
+                self.post = post
+                self.to = to
+                self.toMachine = toMachine
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case by
+                case caption
+                case file
+                case id
+                case into
+                case path
+                case post
+                case to
+                case toMachine
+            }
+        }
+        /// Where it's posted once it lands: a thread, or a new one in a channel.
+        ///
+        /// - Remark: Generated from `#/components/schemas/DeliveryPost`.
+        internal struct DeliveryPost: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/DeliveryPost/channelId`.
+            internal var channelId: Components.Schemas.ChannelId?
+            /// - Remark: Generated from `#/components/schemas/DeliveryPost/threadId`.
+            internal var threadId: Components.Schemas.ThreadId?
+            /// - Remark: Generated from `#/components/schemas/DeliveryPost/title`.
+            internal var title: Swift.String?
+            /// Creates a new `DeliveryPost`.
+            ///
+            /// - Parameters:
+            ///   - channelId:
+            ///   - threadId:
+            ///   - title:
+            internal init(
+                channelId: Components.Schemas.ChannelId? = nil,
+                threadId: Components.Schemas.ThreadId? = nil,
+                title: Swift.String? = nil
+            ) {
+                self.channelId = channelId
+                self.threadId = threadId
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case channelId
+                case threadId
+                case title
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/DenyApprovalRequest`.
         internal struct DenyApprovalRequest: Codable, Hashable, Sendable {
             /// The card.
@@ -6906,6 +8222,23 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/DependencyState`.
         internal typealias DependencyState = Swift.String
+        /// despawn: put an agent away on this machine.
+        ///
+        /// - Remark: Generated from `#/components/schemas/DespawnParams`.
+        internal struct DespawnParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/DespawnParams/handle`.
+            internal var handle: Swift.String?
+            /// Creates a new `DespawnParams`.
+            ///
+            /// - Parameters:
+            ///   - handle:
+            internal init(handle: Swift.String? = nil) {
+                self.handle = handle
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case handle
+            }
+        }
         /// One of your devices' keys, made in its Secure Enclave (docs/dev/terminals-signing.md): every machine trusts it once it's in, pinned on a machine (`pointman init`) or let in by one of your devices that's in.
         ///
         /// - Remark: Generated from `#/components/schemas/Device`.
@@ -7328,6 +8661,203 @@ extension Components {
                 case publishedAt
                 case source
                 case title
+            }
+        }
+        /// docs.publish: the repo's docs built and published as pages, those changed since last time.
+        ///
+        /// - Remark: Generated from `#/components/schemas/DocsPublishParams`.
+        internal struct DocsPublishParams: Codable, Hashable, Sendable {
+            /// main, or a commit's sha.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DocsPublishParams/commit`.
+            internal var commit: Swift.String?
+            /// The pages there now, by name.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DocsPublishParams/pages`.
+            internal struct PagesPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: [String: Components.Schemas.DocsPublishParamsPage]
+                /// Creates a new `PagesPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: [String: Components.Schemas.DocsPublishParamsPage] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// The pages there now, by name.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DocsPublishParams/pages`.
+            internal var pages: Components.Schemas.DocsPublishParams.PagesPayload?
+            /// Who publishes them: a handle.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DocsPublishParams/person`.
+            internal var person: Swift.String?
+            /// owner/name.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DocsPublishParams/repo`.
+            internal var repo: Swift.String?
+            /// Creates a new `DocsPublishParams`.
+            ///
+            /// - Parameters:
+            ///   - commit: main, or a commit's sha.
+            ///   - pages: The pages there now, by name.
+            ///   - person: Who publishes them: a handle.
+            ///   - repo: owner/name.
+            internal init(
+                commit: Swift.String? = nil,
+                pages: Components.Schemas.DocsPublishParams.PagesPayload? = nil,
+                person: Swift.String? = nil,
+                repo: Swift.String? = nil
+            ) {
+                self.commit = commit
+                self.pages = pages
+                self.person = person
+                self.repo = repo
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case commit
+                case pages
+                case person
+                case repo
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/DocsPublishParamsPage`.
+        internal struct DocsPublishParamsPage: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/DocsPublishParamsPage/sha`.
+            internal var sha: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/DocsPublishParamsPage/space`.
+            internal var space: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/DocsPublishParamsPage/url`.
+            internal var url: Swift.String?
+            /// Creates a new `DocsPublishParamsPage`.
+            ///
+            /// - Parameters:
+            ///   - sha:
+            ///   - space:
+            ///   - url:
+            internal init(
+                sha: Swift.String? = nil,
+                space: Swift.String? = nil,
+                url: Swift.String? = nil
+            ) {
+                self.sha = sha
+                self.space = space
+                self.url = url
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case sha
+                case space
+                case url
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/DocsPublishParamsPagesEntry`.
+        internal struct DocsPublishParamsPagesEntry: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/DocsPublishParamsPagesEntry/key`.
+            internal var key: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/DocsPublishParamsPagesEntry/value`.
+            internal var value: Components.Schemas.DocsPublishParamsPage?
+            /// Creates a new `DocsPublishParamsPagesEntry`.
+            ///
+            /// - Parameters:
+            ///   - key:
+            ///   - value:
+            internal init(
+                key: Swift.String? = nil,
+                value: Components.Schemas.DocsPublishParamsPage? = nil
+            ) {
+                self.key = key
+                self.value = value
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case key
+                case value
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/DocsPublishResult`.
+        internal struct DocsPublishResult: Codable, Hashable, Sendable {
+            /// The names of those changed.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DocsPublishResult/changed`.
+            internal var changed: [Swift.String]?
+            /// The commit built.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DocsPublishResult/commit`.
+            internal var commit: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/DocsPublishResult/pages`.
+            internal var pages: [Components.Schemas.DocsPublishResultPage]?
+            /// Creates a new `DocsPublishResult`.
+            ///
+            /// - Parameters:
+            ///   - changed: The names of those changed.
+            ///   - commit: The commit built.
+            ///   - pages:
+            internal init(
+                changed: [Swift.String]? = nil,
+                commit: Swift.String? = nil,
+                pages: [Components.Schemas.DocsPublishResultPage]? = nil
+            ) {
+                self.changed = changed
+                self.commit = commit
+                self.pages = pages
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case changed
+                case commit
+                case pages
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/DocsPublishResultPage`.
+        internal struct DocsPublishResultPage: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/DocsPublishResultPage/name`.
+            internal var name: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/DocsPublishResultPage/sha`.
+            internal var sha: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/DocsPublishResultPage/source`.
+            internal var source: OpenAPIRuntime.OpenAPIValueContainer?
+            /// - Remark: Generated from `#/components/schemas/DocsPublishResultPage/space`.
+            internal var space: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/DocsPublishResultPage/title`.
+            internal var title: OpenAPIRuntime.OpenAPIValueContainer?
+            /// - Remark: Generated from `#/components/schemas/DocsPublishResultPage/url`.
+            internal var url: Swift.String?
+            /// Creates a new `DocsPublishResultPage`.
+            ///
+            /// - Parameters:
+            ///   - name:
+            ///   - sha:
+            ///   - source:
+            ///   - space:
+            ///   - title:
+            ///   - url:
+            internal init(
+                name: Swift.String? = nil,
+                sha: Swift.String? = nil,
+                source: OpenAPIRuntime.OpenAPIValueContainer? = nil,
+                space: Swift.String? = nil,
+                title: OpenAPIRuntime.OpenAPIValueContainer? = nil,
+                url: Swift.String? = nil
+            ) {
+                self.name = name
+                self.sha = sha
+                self.source = source
+                self.space = space
+                self.title = title
+                self.url = url
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case name
+                case sha
+                case source
+                case space
+                case title
+                case url
             }
         }
         /// - Remark: Generated from `#/components/schemas/Empty`.
@@ -9357,6 +10887,41 @@ extension Components {
                 case value
             }
         }
+        /// extension.install: install or update an extension (or a client) on the machine.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ExtensionInstallParams`.
+        internal struct ExtensionInstallParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ExtensionInstallParams/id`.
+            internal var id: Swift.String?
+            /// The version core approved.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionInstallParams/version`.
+            internal var version: Swift.String?
+            /// The range to keep it to: "" for the newest; unset: as before.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionInstallParams/want`.
+            internal var want: Swift.String?
+            /// Creates a new `ExtensionInstallParams`.
+            ///
+            /// - Parameters:
+            ///   - id:
+            ///   - version: The version core approved.
+            ///   - want: The range to keep it to: "" for the newest; unset: as before.
+            internal init(
+                id: Swift.String? = nil,
+                version: Swift.String? = nil,
+                want: Swift.String? = nil
+            ) {
+                self.id = id
+                self.version = version
+                self.want = want
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case version
+                case want
+            }
+        }
         /// What installing or removing an extension sent: a job for each node there now.
         ///
         /// - Remark: Generated from `#/components/schemas/ExtensionJob`.
@@ -9580,6 +11145,23 @@ extension Components {
                 case clients
                 case description
                 case model
+            }
+        }
+        /// extension.remove: take an extension (or a client) off the machine.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ExtensionRemoveParams`.
+        internal struct ExtensionRemoveParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ExtensionRemoveParams/id`.
+            internal var id: Swift.String?
+            /// Creates a new `ExtensionRemoveParams`.
+            ///
+            /// - Parameters:
+            ///   - id:
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
             }
         }
         /// Known values: RUNS_IN_UNSPECIFIED, RUNS_IN_CORE, RUNS_IN_NODE
@@ -9971,6 +11553,211 @@ extension Components {
                 case pages
             }
         }
+        /// file.fetch: the receiving machine fetches it, from the sender's node or through core.
+        ///
+        /// - Remark: Generated from `#/components/schemas/FileFetchParams`.
+        internal struct FileFetchParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/FileFetchParams/delivery`.
+            internal var delivery: Components.Schemas.Delivery?
+            /// Direct: the sending machine and its offer.
+            ///
+            /// - Remark: Generated from `#/components/schemas/FileFetchParams/from`.
+            internal var from: Components.Schemas.MachineId?
+            /// - Remark: Generated from `#/components/schemas/FileFetchParams/into`.
+            internal var into: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/FileFetchParams/name`.
+            internal var name: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/FileFetchParams/offer`.
+            internal var offer: Components.Schemas.FileOffer?
+            /// - Remark: Generated from `#/components/schemas/FileFetchParams/sha256`.
+            internal var sha256: Swift.String?
+            /// Required: a fetch without one fails (0 is an empty file).
+            ///
+            /// - Remark: Generated from `#/components/schemas/FileFetchParams/size`.
+            internal var size: Swift.String?
+            /// Through core: a signed path.
+            ///
+            /// - Remark: Generated from `#/components/schemas/FileFetchParams/url`.
+            internal var url: Swift.String?
+            /// Creates a new `FileFetchParams`.
+            ///
+            /// - Parameters:
+            ///   - delivery:
+            ///   - from: Direct: the sending machine and its offer.
+            ///   - into:
+            ///   - name:
+            ///   - offer:
+            ///   - sha256:
+            ///   - size: Required: a fetch without one fails (0 is an empty file).
+            ///   - url: Through core: a signed path.
+            internal init(
+                delivery: Components.Schemas.Delivery? = nil,
+                from: Components.Schemas.MachineId? = nil,
+                into: Swift.String? = nil,
+                name: Swift.String? = nil,
+                offer: Components.Schemas.FileOffer? = nil,
+                sha256: Swift.String? = nil,
+                size: Swift.String? = nil,
+                url: Swift.String? = nil
+            ) {
+                self.delivery = delivery
+                self.from = from
+                self.into = into
+                self.name = name
+                self.offer = offer
+                self.sha256 = sha256
+                self.size = size
+                self.url = url
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case delivery
+                case from
+                case into
+                case name
+                case offer
+                case sha256
+                case size
+                case url
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/FileFetchResult`.
+        internal struct FileFetchResult: Codable, Hashable, Sendable {
+            /// Core's, once it's posted.
+            ///
+            /// - Remark: Generated from `#/components/schemas/FileFetchResult/delivered`.
+            internal var delivered: Components.Schemas.FileFetchResultDelivered?
+            /// - Remark: Generated from `#/components/schemas/FileFetchResult/drops`.
+            internal var drops: Swift.Int64?
+            /// - Remark: Generated from `#/components/schemas/FileFetchResult/fetched`.
+            internal var fetched: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/FileFetchResult/mbS`.
+            internal var mbS: Swift.Double?
+            /// - Remark: Generated from `#/components/schemas/FileFetchResult/next`.
+            internal var next: Components.Schemas.JobId?
+            /// - Remark: Generated from `#/components/schemas/FileFetchResult/path`.
+            internal var path: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/FileFetchResult/ranges`.
+            internal var ranges: Swift.String?
+            /// Failing: false when this machine can't take it at all.
+            ///
+            /// - Remark: Generated from `#/components/schemas/FileFetchResult/relay`.
+            internal var relay: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/FileFetchResult/seconds`.
+            internal var seconds: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/FileFetchResult/sha256`.
+            internal var sha256: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/FileFetchResult/size`.
+            internal var size: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/FileFetchResult/via`.
+            internal var via: Components.Schemas.FileFetchResultVia?
+            /// - Remark: Generated from `#/components/schemas/FileFetchResult/way`.
+            internal var way: Swift.String?
+            /// Creates a new `FileFetchResult`.
+            ///
+            /// - Parameters:
+            ///   - delivered: Core's, once it's posted.
+            ///   - drops:
+            ///   - fetched:
+            ///   - mbS:
+            ///   - next:
+            ///   - path:
+            ///   - ranges:
+            ///   - relay: Failing: false when this machine can't take it at all.
+            ///   - seconds:
+            ///   - sha256:
+            ///   - size:
+            ///   - via:
+            ///   - way:
+            internal init(
+                delivered: Components.Schemas.FileFetchResultDelivered? = nil,
+                drops: Swift.Int64? = nil,
+                fetched: Swift.String? = nil,
+                mbS: Swift.Double? = nil,
+                next: Components.Schemas.JobId? = nil,
+                path: Swift.String? = nil,
+                ranges: Swift.String? = nil,
+                relay: Swift.Bool? = nil,
+                seconds: Swift.String? = nil,
+                sha256: Swift.String? = nil,
+                size: Swift.String? = nil,
+                via: Components.Schemas.FileFetchResultVia? = nil,
+                way: Swift.String? = nil
+            ) {
+                self.delivered = delivered
+                self.drops = drops
+                self.fetched = fetched
+                self.mbS = mbS
+                self.next = next
+                self.path = path
+                self.ranges = ranges
+                self.relay = relay
+                self.seconds = seconds
+                self.sha256 = sha256
+                self.size = size
+                self.via = via
+                self.way = way
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case delivered
+                case drops
+                case fetched
+                case mbS
+                case next
+                case path
+                case ranges
+                case relay
+                case seconds
+                case sha256
+                case size
+                case via
+                case way
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/FileFetchResultDelivered`.
+        internal struct FileFetchResultDelivered: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/FileFetchResultDelivered/assetId`.
+            internal var assetId: Components.Schemas.FileId?
+            /// - Remark: Generated from `#/components/schemas/FileFetchResultDelivered/messageId`.
+            internal var messageId: Components.Schemas.PostId?
+            /// - Remark: Generated from `#/components/schemas/FileFetchResultDelivered/path`.
+            internal var path: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/FileFetchResultDelivered/versionId`.
+            internal var versionId: Components.Schemas.FileVersionId?
+            /// - Remark: Generated from `#/components/schemas/FileFetchResultDelivered/via`.
+            internal var via: Components.Schemas.FileFetchResultVia?
+            /// Creates a new `FileFetchResultDelivered`.
+            ///
+            /// - Parameters:
+            ///   - assetId:
+            ///   - messageId:
+            ///   - path:
+            ///   - versionId:
+            ///   - via:
+            internal init(
+                assetId: Components.Schemas.FileId? = nil,
+                messageId: Components.Schemas.PostId? = nil,
+                path: Swift.String? = nil,
+                versionId: Components.Schemas.FileVersionId? = nil,
+                via: Components.Schemas.FileFetchResultVia? = nil
+            ) {
+                self.assetId = assetId
+                self.messageId = messageId
+                self.path = path
+                self.versionId = versionId
+                self.via = via
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case assetId
+                case messageId
+                case path
+                case versionId
+                case via
+            }
+        }
+        /// Known values: VIA_UNSPECIFIED, VIA_DIRECT, VIA_LOCAL, VIA_RELAY, VIA_ALREADY
+        ///
+        /// - Remark: Generated from `#/components/schemas/FileFetchResultVia`.
+        internal typealias FileFetchResultVia = Swift.String
         /// - Remark: Generated from `#/components/schemas/FileId`.
         internal struct FileId: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/FileId/value`.
@@ -10015,6 +11802,153 @@ extension Components {
         internal typealias FileKind = Swift.String
         /// - Remark: Generated from `#/components/schemas/FileModel`.
         internal typealias FileModel = OpenAPIRuntime.OpenAPIObjectContainer
+        /// How to fetch a file from the node that has it, over iroh.
+        ///
+        /// - Remark: Generated from `#/components/schemas/FileOffer`.
+        internal struct FileOffer: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/FileOffer/addrs`.
+            internal var addrs: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/FileOffer/iroh`.
+            internal var iroh: Swift.String?
+            /// Its one-time key (64 hex): only the receiving node is shown it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/FileOffer/key`.
+            internal var key: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/FileOffer/relay`.
+            internal var relay: Swift.String?
+            /// Creates a new `FileOffer`.
+            ///
+            /// - Parameters:
+            ///   - addrs:
+            ///   - iroh:
+            ///   - key: Its one-time key (64 hex): only the receiving node is shown it.
+            ///   - relay:
+            internal init(
+                addrs: [Swift.String]? = nil,
+                iroh: Swift.String? = nil,
+                key: Swift.String? = nil,
+                relay: Swift.String? = nil
+            ) {
+                self.addrs = addrs
+                self.iroh = iroh
+                self.key = key
+                self.relay = relay
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case addrs
+                case iroh
+                case key
+                case relay
+            }
+        }
+        /// file.offer: the sending machine hashes a file and offers it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/FileOfferParams`.
+        internal struct FileOfferParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/FileOfferParams/delivery`.
+            internal var delivery: Components.Schemas.Delivery?
+            /// Its sender follows it until then (share_file waits); 0: not followed.
+            ///
+            /// - Remark: Generated from `#/components/schemas/FileOfferParams/followedUntil`.
+            internal var followedUntil: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/FileOfferParams/path`.
+            internal var path: Swift.String?
+            /// Creates a new `FileOfferParams`.
+            ///
+            /// - Parameters:
+            ///   - delivery:
+            ///   - followedUntil: Its sender follows it until then (share_file waits); 0: not followed.
+            ///   - path:
+            internal init(
+                delivery: Components.Schemas.Delivery? = nil,
+                followedUntil: Foundation.Date? = nil,
+                path: Swift.String? = nil
+            ) {
+                self.delivery = delivery
+                self.followedUntil = followedUntil
+                self.path = path
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case delivery
+                case followedUntil
+                case path
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/FileOfferResult`.
+        internal struct FileOfferResult: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/FileOfferResult/mime`.
+            internal var mime: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/FileOfferResult/mtime`.
+            internal var mtime: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/FileOfferResult/name`.
+            internal var name: Swift.String?
+            /// Core's: the job that fetches it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/FileOfferResult/next`.
+            internal var next: Components.Schemas.JobId?
+            /// - Remark: Generated from `#/components/schemas/FileOfferResult/offer`.
+            internal var offer: Components.Schemas.FileOffer?
+            /// - Remark: Generated from `#/components/schemas/FileOfferResult/path`.
+            internal var path: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/FileOfferResult/rel`.
+            internal var rel: Swift.String?
+            /// Failing: false when the file can't go by core either.
+            ///
+            /// - Remark: Generated from `#/components/schemas/FileOfferResult/relay`.
+            internal var relay: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/FileOfferResult/sha256`.
+            internal var sha256: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/FileOfferResult/size`.
+            internal var size: Swift.String?
+            /// Creates a new `FileOfferResult`.
+            ///
+            /// - Parameters:
+            ///   - mime:
+            ///   - mtime:
+            ///   - name:
+            ///   - next: Core's: the job that fetches it.
+            ///   - offer:
+            ///   - path:
+            ///   - rel:
+            ///   - relay: Failing: false when the file can't go by core either.
+            ///   - sha256:
+            ///   - size:
+            internal init(
+                mime: Swift.String? = nil,
+                mtime: Foundation.Date? = nil,
+                name: Swift.String? = nil,
+                next: Components.Schemas.JobId? = nil,
+                offer: Components.Schemas.FileOffer? = nil,
+                path: Swift.String? = nil,
+                rel: Swift.String? = nil,
+                relay: Swift.Bool? = nil,
+                sha256: Swift.String? = nil,
+                size: Swift.String? = nil
+            ) {
+                self.mime = mime
+                self.mtime = mtime
+                self.name = name
+                self.next = next
+                self.offer = offer
+                self.path = path
+                self.rel = rel
+                self.relay = relay
+                self.sha256 = sha256
+                self.size = size
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case mime
+                case mtime
+                case name
+                case next
+                case offer
+                case path
+                case rel
+                case relay
+                case sha256
+                case size
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/FileOther`.
         internal typealias FileOther = OpenAPIRuntime.OpenAPIObjectContainer
         /// - Remark: Generated from `#/components/schemas/FilePage`.
@@ -10127,6 +12061,72 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/FileTimeline`.
         internal typealias FileTimeline = OpenAPIRuntime.OpenAPIObjectContainer
+        /// file.upload: the sending machine uploads it to core, for a receiver that can't reach it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/FileUploadParams`.
+        internal struct FileUploadParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/FileUploadParams/delivery`.
+            internal var delivery: Components.Schemas.Delivery?
+            /// - Remark: Generated from `#/components/schemas/FileUploadParams/path`.
+            internal var path: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/FileUploadParams/sha256`.
+            internal var sha256: Swift.String?
+            /// Creates a new `FileUploadParams`.
+            ///
+            /// - Parameters:
+            ///   - delivery:
+            ///   - path:
+            ///   - sha256:
+            internal init(
+                delivery: Components.Schemas.Delivery? = nil,
+                path: Swift.String? = nil,
+                sha256: Swift.String? = nil
+            ) {
+                self.delivery = delivery
+                self.path = path
+                self.sha256 = sha256
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case delivery
+                case path
+                case sha256
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/FileUploadResult`.
+        internal struct FileUploadResult: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/FileUploadResult/relay`.
+            internal var relay: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/FileUploadResult/seconds`.
+            internal var seconds: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/FileUploadResult/sha256`.
+            internal var sha256: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/FileUploadResult/size`.
+            internal var size: Swift.String?
+            /// Creates a new `FileUploadResult`.
+            ///
+            /// - Parameters:
+            ///   - relay:
+            ///   - seconds:
+            ///   - sha256:
+            ///   - size:
+            internal init(
+                relay: Swift.Bool? = nil,
+                seconds: Swift.String? = nil,
+                sha256: Swift.String? = nil,
+                size: Swift.String? = nil
+            ) {
+                self.relay = relay
+                self.seconds = seconds
+                self.sha256 = sha256
+                self.size = size
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case relay
+                case seconds
+                case sha256
+                case size
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/FileVersion`.
         internal struct FileVersion: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/FileVersion/at`.
@@ -10625,6 +12625,38 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/FollowReason`.
         internal typealias FollowReason = Swift.String
+        /// - Remark: Generated from `#/components/schemas/GenerateAvatarRequest`.
+        internal struct GenerateAvatarRequest: Codable, Hashable, Sendable {
+            /// Who to draw: you as a character, what you do, and its colours.
+            ///
+            /// - Remark: Generated from `#/components/schemas/GenerateAvatarRequest/description`.
+            internal var description: Swift.String?
+            /// Creates a new `GenerateAvatarRequest`.
+            ///
+            /// - Parameters:
+            ///   - description: Who to draw: you as a character, what you do, and its colours.
+            internal init(description: Swift.String? = nil) {
+                self.description = description
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case description
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/GenerateAvatarResponse`.
+        internal struct GenerateAvatarResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/GenerateAvatarResponse/avatar`.
+            internal var avatar: Components.Schemas.Avatar?
+            /// Creates a new `GenerateAvatarResponse`.
+            ///
+            /// - Parameters:
+            ///   - avatar:
+            internal init(avatar: Components.Schemas.Avatar? = nil) {
+                self.avatar = avatar
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case avatar
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/GetAgentResponse`.
         internal struct GetAgentResponse: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/GetAgentResponse/agent`.
@@ -12204,6 +14236,210 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/HealthAction`.
         internal typealias HealthAction = Swift.String
+        /// health.check: the node checks its parts again now.
+        ///
+        /// - Remark: Generated from `#/components/schemas/HealthCheckParams`.
+        internal typealias HealthCheckParams = OpenAPIRuntime.OpenAPIObjectContainer
+        /// - Remark: Generated from `#/components/schemas/HealthCheckResult`.
+        internal struct HealthCheckResult: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/HealthCheckResult/parts`.
+            internal var parts: [Components.Schemas.HealthCheckResultPart]?
+            /// Creates a new `HealthCheckResult`.
+            ///
+            /// - Parameters:
+            ///   - parts:
+            internal init(parts: [Components.Schemas.HealthCheckResultPart]? = nil) {
+                self.parts = parts
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case parts
+            }
+        }
+        /// A part of the node, as /v1/node/health has it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/HealthCheckResultPart`.
+        internal struct HealthCheckResultPart: Codable, Hashable, Sendable {
+            /// Whose sign-in it is: a handle.
+            ///
+            /// - Remark: Generated from `#/components/schemas/HealthCheckResultPart/for`.
+            internal var _for: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/HealthCheckResultPart/id`.
+            internal var id: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/HealthCheckResultPart/kind`.
+            internal var kind: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/HealthCheckResultPart/latest`.
+            internal var latest: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/HealthCheckResultPart/name`.
+            internal var name: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/HealthCheckResultPart/needs`.
+            internal var needs: [Components.Schemas.HealthAction]?
+            /// - Remark: Generated from `#/components/schemas/HealthCheckResultPart/parent`.
+            internal var parent: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/HealthCheckResultPart/platform`.
+            internal var platform: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/HealthCheckResultPart/state`.
+            internal var state: Components.Schemas.HealthCheckResultState?
+            /// - Remark: Generated from `#/components/schemas/HealthCheckResultPart/version`.
+            internal var version: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/HealthCheckResultPart/want`.
+            internal var want: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/HealthCheckResultPart/why`.
+            internal var why: Swift.String?
+            /// Creates a new `HealthCheckResultPart`.
+            ///
+            /// - Parameters:
+            ///   - _for: Whose sign-in it is: a handle.
+            ///   - id:
+            ///   - kind:
+            ///   - latest:
+            ///   - name:
+            ///   - needs:
+            ///   - parent:
+            ///   - platform:
+            ///   - state:
+            ///   - version:
+            ///   - want:
+            ///   - why:
+            internal init(
+                _for: Swift.String? = nil,
+                id: Swift.String? = nil,
+                kind: Swift.String? = nil,
+                latest: Swift.String? = nil,
+                name: Swift.String? = nil,
+                needs: [Components.Schemas.HealthAction]? = nil,
+                parent: Swift.String? = nil,
+                platform: Swift.String? = nil,
+                state: Components.Schemas.HealthCheckResultState? = nil,
+                version: Swift.String? = nil,
+                want: Swift.String? = nil,
+                why: Swift.String? = nil
+            ) {
+                self._for = _for
+                self.id = id
+                self.kind = kind
+                self.latest = latest
+                self.name = name
+                self.needs = needs
+                self.parent = parent
+                self.platform = platform
+                self.state = state
+                self.version = version
+                self.want = want
+                self.why = why
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case _for = "for"
+                case id
+                case kind
+                case latest
+                case name
+                case needs
+                case parent
+                case platform
+                case state
+                case version
+                case want
+                case why
+            }
+        }
+        /// Known values: STATE_UNSPECIFIED, STATE_OK, STATE_FAILING, STATE_STOPPED, STATE_UNKNOWN
+        ///
+        /// - Remark: Generated from `#/components/schemas/HealthCheckResultState`.
+        internal typealias HealthCheckResultState = Swift.String
+        /// health.fix: update, sign in again or restart one part.
+        ///
+        /// - Remark: Generated from `#/components/schemas/HealthFixParams`.
+        internal struct HealthFixParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/HealthFixParams/action`.
+            internal var action: Components.Schemas.HealthAction?
+            /// - Remark: Generated from `#/components/schemas/HealthFixParams/force`.
+            internal var force: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/HealthFixParams/kind`.
+            internal var kind: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/HealthFixParams/parent`.
+            internal var parent: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/HealthFixParams/part`.
+            internal var part: Swift.String?
+            /// auth: whose sign-in (else whoever asked).
+            ///
+            /// - Remark: Generated from `#/components/schemas/HealthFixParams/person`.
+            internal var person: Swift.String?
+            /// Creates a new `HealthFixParams`.
+            ///
+            /// - Parameters:
+            ///   - action:
+            ///   - force:
+            ///   - kind:
+            ///   - parent:
+            ///   - part:
+            ///   - person: auth: whose sign-in (else whoever asked).
+            internal init(
+                action: Components.Schemas.HealthAction? = nil,
+                force: Swift.Bool? = nil,
+                kind: Swift.String? = nil,
+                parent: Swift.String? = nil,
+                part: Swift.String? = nil,
+                person: Swift.String? = nil
+            ) {
+                self.action = action
+                self.force = force
+                self.kind = kind
+                self.parent = parent
+                self.part = part
+                self.person = person
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case action
+                case force
+                case kind
+                case parent
+                case part
+                case person
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/HealthFixResult`.
+        internal struct HealthFixResult: Codable, Hashable, Sendable {
+            /// A sign-in form to fill (ext/form), a page to open, or done already.
+            ///
+            /// - Remark: Generated from `#/components/schemas/HealthFixResult/form`.
+            internal var form: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/HealthFixResult/onMachine`.
+            internal var onMachine: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/HealthFixResult/signedIn`.
+            internal var signedIn: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/HealthFixResult/url`.
+            internal var url: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/HealthFixResult/version`.
+            internal var version: Swift.String?
+            /// Creates a new `HealthFixResult`.
+            ///
+            /// - Parameters:
+            ///   - form: A sign-in form to fill (ext/form), a page to open, or done already.
+            ///   - onMachine:
+            ///   - signedIn:
+            ///   - url:
+            ///   - version:
+            internal init(
+                form: Swift.String? = nil,
+                onMachine: Swift.String? = nil,
+                signedIn: Swift.Bool? = nil,
+                url: Swift.String? = nil,
+                version: Swift.String? = nil
+            ) {
+                self.form = form
+                self.onMachine = onMachine
+                self.signedIn = signedIn
+                self.url = url
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case form
+                case onMachine
+                case signedIn
+                case url
+                case version
+            }
+        }
         /// A job a fix or a check sent a node: follow it with GetJob.
         ///
         /// - Remark: Generated from `#/components/schemas/HealthJob`.
@@ -12389,7 +14625,7 @@ extension Components {
                 case why
             }
         }
-        /// Known values: WHY_UNSPECIFIED, WHY_JOB, WHY_NEEDS, WHY_MENTION, WHY_DM, WHY_REPLY, WHY_SIDE
+        /// Known values: WHY_UNSPECIFIED, WHY_JOB, WHY_NEEDS, WHY_MENTION, WHY_DM, WHY_REPLY, WHY_SIDE, WHY_THREAD
         ///
         /// - Remark: Generated from `#/components/schemas/InboxItemWhy`.
         internal typealias InboxItemWhy = Swift.String
@@ -12979,10 +15215,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Job/message`.
             internal var message: Swift.String?
-            /// What it's given. Free-form until each kind's own message is typed with the job kinds (TYPES-6, step 3).
+            /// What it's given: the kind's own message (a terminal's open, an agent's wake), or an extension's command's own.
             ///
             /// - Remark: Generated from `#/components/schemas/Job/params`.
-            internal var params: OpenAPIRuntime.OpenAPIObjectContainer?
+            internal var params: Components.Schemas.JobParams?
             /// How far it's got, 0 to 100.
             ///
             /// - Remark: Generated from `#/components/schemas/Job/progress`.
@@ -12991,10 +15227,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Job/requestedBy`.
             internal var requestedBy: Components.Schemas.MemberId?
-            /// What it gave back. Free-form until the job kinds are typed (TYPES-6, step 3).
+            /// What it gave back, for a kind that gives something.
             ///
             /// - Remark: Generated from `#/components/schemas/Job/result`.
-            internal var result: OpenAPIRuntime.OpenAPIObjectContainer?
+            internal var result: Components.Schemas.JobResult?
             /// - Remark: Generated from `#/components/schemas/Job/state`.
             internal var state: Components.Schemas.JobState?
             /// The node doing it.
@@ -13012,10 +15248,10 @@ extension Components {
             ///   - kind: What to do: a built-in kind (render), or an extension's command (rota.status).
             ///   - machine: The machine it's for; unset: any that can.
             ///   - message: What it says now: frames done, time left, the device.
-            ///   - params: What it's given. Free-form until each kind's own message is typed with the job kinds (TYPES-6, step 3).
+            ///   - params: What it's given: the kind's own message (a terminal's open, an agent's wake), or an extension's command's own.
             ///   - progress: How far it's got, 0 to 100.
             ///   - requestedBy: Who asked for it.
-            ///   - result: What it gave back. Free-form until the job kinds are typed (TYPES-6, step 3).
+            ///   - result: What it gave back, for a kind that gives something.
             ///   - state:
             ///   - takenBy: The node doing it.
             ///   - updatedAt:
@@ -13026,10 +15262,10 @@ extension Components {
                 kind: Swift.String? = nil,
                 machine: Components.Schemas.MachineId? = nil,
                 message: Swift.String? = nil,
-                params: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
+                params: Components.Schemas.JobParams? = nil,
                 progress: Swift.Double? = nil,
                 requestedBy: Components.Schemas.MemberId? = nil,
-                result: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
+                result: Components.Schemas.JobResult? = nil,
                 state: Components.Schemas.JobState? = nil,
                 takenBy: Components.Schemas.NodeId? = nil,
                 updatedAt: Foundation.Date? = nil
@@ -13079,6 +15315,456 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case value
+            }
+        }
+        /// What a job is given, by its kind (TYPES-6): each built-in kind's own message, its name the kind's with dots as underscores (secret.reveal is secret_reveal). Until the switch (TYPES-12) the stream and /v1 carry today's JSON: the same fields under the same names, with ids, times and enums as `v1_form` and its defaults say.
+        ///
+        /// - Remark: Generated from `#/components/schemas/JobParams`.
+        internal struct JobParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/JobParams/agentPrompt`.
+            internal var agentPrompt: Components.Schemas.AgentPromptParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/agentStop`.
+            internal var agentStop: Components.Schemas.AgentStopParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/agentWake`.
+            internal var agentWake: Components.Schemas.AgentWakeParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/agentsMove`.
+            internal var agentsMove: Components.Schemas.AgentsMoveParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/agentsRegister`.
+            internal var agentsRegister: Components.Schemas.AgentsRegisterParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/credentialCode`.
+            internal var credentialCode: Components.Schemas.CredentialCodeParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/credentialSignIn`.
+            internal var credentialSignIn: Components.Schemas.CredentialSignInParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/credentialWait`.
+            internal var credentialWait: Components.Schemas.CredentialWaitParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/despawn`.
+            internal var despawn: Components.Schemas.DespawnParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/docsPublish`.
+            internal var docsPublish: Components.Schemas.DocsPublishParams?
+            /// An extension's own command's (rota.status): what its manifest says it takes, free-form here.
+            ///
+            /// - Remark: Generated from `#/components/schemas/JobParams/extension`.
+            internal var _extension: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// - Remark: Generated from `#/components/schemas/JobParams/extensionInstall`.
+            internal var extensionInstall: Components.Schemas.ExtensionInstallParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/extensionRemove`.
+            internal var extensionRemove: Components.Schemas.ExtensionRemoveParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/fileFetch`.
+            internal var fileFetch: Components.Schemas.FileFetchParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/fileOffer`.
+            internal var fileOffer: Components.Schemas.FileOfferParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/fileUpload`.
+            internal var fileUpload: Components.Schemas.FileUploadParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/healthCheck`.
+            internal var healthCheck: Components.Schemas.HealthCheckParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/healthFix`.
+            internal var healthFix: Components.Schemas.HealthFixParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/mcpChanged`.
+            internal var mcpChanged: Components.Schemas.McpChangedParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/nodePing`.
+            internal var nodePing: Components.Schemas.NodePingParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/oauthCode`.
+            internal var oauthCode: Components.Schemas.OauthCodeParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/oauthStart`.
+            internal var oauthStart: Components.Schemas.OauthStartParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/paneOpen`.
+            internal var paneOpen: Components.Schemas.PaneOpenParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/permissionAdd`.
+            internal var permissionAdd: Components.Schemas.PermissionAddParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/permissionList`.
+            internal var permissionList: Components.Schemas.PermissionListParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/publish`.
+            internal var publish: Components.Schemas.PublishParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/renameAgent`.
+            internal var renameAgent: Components.Schemas.RenameAgentParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/renderJoin`.
+            internal var renderJoin: Components.Schemas.RenderJoinParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/rescan`.
+            internal var rescan: Components.Schemas.RescanParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/secretRead`.
+            internal var secretRead: Components.Schemas.SecretReadParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/secretReseal`.
+            internal var secretReseal: Components.Schemas.SecretResealParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/secretReveal`.
+            internal var secretReveal: Components.Schemas.SecretRevealParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/secretSave`.
+            internal var secretSave: Components.Schemas.SecretSaveParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/sessionAnswer`.
+            internal var sessionAnswer: Components.Schemas.SessionAnswerParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/spawn`.
+            internal var spawn: Components.Schemas.SpawnParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/terminalDrive`.
+            internal var terminalDrive: Components.Schemas.TerminalDriveParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/terminalOpen`.
+            internal var terminalOpen: Components.Schemas.TerminalOpenParams?
+            /// Creates a new `JobParams`.
+            ///
+            /// - Parameters:
+            ///   - agentPrompt:
+            ///   - agentStop:
+            ///   - agentWake:
+            ///   - agentsMove:
+            ///   - agentsRegister:
+            ///   - credentialCode:
+            ///   - credentialSignIn:
+            ///   - credentialWait:
+            ///   - despawn:
+            ///   - docsPublish:
+            ///   - _extension: An extension's own command's (rota.status): what its manifest says it takes, free-form here.
+            ///   - extensionInstall:
+            ///   - extensionRemove:
+            ///   - fileFetch:
+            ///   - fileOffer:
+            ///   - fileUpload:
+            ///   - healthCheck:
+            ///   - healthFix:
+            ///   - mcpChanged:
+            ///   - nodePing:
+            ///   - oauthCode:
+            ///   - oauthStart:
+            ///   - paneOpen:
+            ///   - permissionAdd:
+            ///   - permissionList:
+            ///   - publish:
+            ///   - renameAgent:
+            ///   - renderJoin:
+            ///   - rescan:
+            ///   - secretRead:
+            ///   - secretReseal:
+            ///   - secretReveal:
+            ///   - secretSave:
+            ///   - sessionAnswer:
+            ///   - spawn:
+            ///   - terminalDrive:
+            ///   - terminalOpen:
+            internal init(
+                agentPrompt: Components.Schemas.AgentPromptParams? = nil,
+                agentStop: Components.Schemas.AgentStopParams? = nil,
+                agentWake: Components.Schemas.AgentWakeParams? = nil,
+                agentsMove: Components.Schemas.AgentsMoveParams? = nil,
+                agentsRegister: Components.Schemas.AgentsRegisterParams? = nil,
+                credentialCode: Components.Schemas.CredentialCodeParams? = nil,
+                credentialSignIn: Components.Schemas.CredentialSignInParams? = nil,
+                credentialWait: Components.Schemas.CredentialWaitParams? = nil,
+                despawn: Components.Schemas.DespawnParams? = nil,
+                docsPublish: Components.Schemas.DocsPublishParams? = nil,
+                _extension: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
+                extensionInstall: Components.Schemas.ExtensionInstallParams? = nil,
+                extensionRemove: Components.Schemas.ExtensionRemoveParams? = nil,
+                fileFetch: Components.Schemas.FileFetchParams? = nil,
+                fileOffer: Components.Schemas.FileOfferParams? = nil,
+                fileUpload: Components.Schemas.FileUploadParams? = nil,
+                healthCheck: Components.Schemas.HealthCheckParams? = nil,
+                healthFix: Components.Schemas.HealthFixParams? = nil,
+                mcpChanged: Components.Schemas.McpChangedParams? = nil,
+                nodePing: Components.Schemas.NodePingParams? = nil,
+                oauthCode: Components.Schemas.OauthCodeParams? = nil,
+                oauthStart: Components.Schemas.OauthStartParams? = nil,
+                paneOpen: Components.Schemas.PaneOpenParams? = nil,
+                permissionAdd: Components.Schemas.PermissionAddParams? = nil,
+                permissionList: Components.Schemas.PermissionListParams? = nil,
+                publish: Components.Schemas.PublishParams? = nil,
+                renameAgent: Components.Schemas.RenameAgentParams? = nil,
+                renderJoin: Components.Schemas.RenderJoinParams? = nil,
+                rescan: Components.Schemas.RescanParams? = nil,
+                secretRead: Components.Schemas.SecretReadParams? = nil,
+                secretReseal: Components.Schemas.SecretResealParams? = nil,
+                secretReveal: Components.Schemas.SecretRevealParams? = nil,
+                secretSave: Components.Schemas.SecretSaveParams? = nil,
+                sessionAnswer: Components.Schemas.SessionAnswerParams? = nil,
+                spawn: Components.Schemas.SpawnParams? = nil,
+                terminalDrive: Components.Schemas.TerminalDriveParams? = nil,
+                terminalOpen: Components.Schemas.TerminalOpenParams? = nil
+            ) {
+                self.agentPrompt = agentPrompt
+                self.agentStop = agentStop
+                self.agentWake = agentWake
+                self.agentsMove = agentsMove
+                self.agentsRegister = agentsRegister
+                self.credentialCode = credentialCode
+                self.credentialSignIn = credentialSignIn
+                self.credentialWait = credentialWait
+                self.despawn = despawn
+                self.docsPublish = docsPublish
+                self._extension = _extension
+                self.extensionInstall = extensionInstall
+                self.extensionRemove = extensionRemove
+                self.fileFetch = fileFetch
+                self.fileOffer = fileOffer
+                self.fileUpload = fileUpload
+                self.healthCheck = healthCheck
+                self.healthFix = healthFix
+                self.mcpChanged = mcpChanged
+                self.nodePing = nodePing
+                self.oauthCode = oauthCode
+                self.oauthStart = oauthStart
+                self.paneOpen = paneOpen
+                self.permissionAdd = permissionAdd
+                self.permissionList = permissionList
+                self.publish = publish
+                self.renameAgent = renameAgent
+                self.renderJoin = renderJoin
+                self.rescan = rescan
+                self.secretRead = secretRead
+                self.secretReseal = secretReseal
+                self.secretReveal = secretReveal
+                self.secretSave = secretSave
+                self.sessionAnswer = sessionAnswer
+                self.spawn = spawn
+                self.terminalDrive = terminalDrive
+                self.terminalOpen = terminalOpen
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agentPrompt
+                case agentStop
+                case agentWake
+                case agentsMove
+                case agentsRegister
+                case credentialCode
+                case credentialSignIn
+                case credentialWait
+                case despawn
+                case docsPublish
+                case _extension = "extension"
+                case extensionInstall
+                case extensionRemove
+                case fileFetch
+                case fileOffer
+                case fileUpload
+                case healthCheck
+                case healthFix
+                case mcpChanged
+                case nodePing
+                case oauthCode
+                case oauthStart
+                case paneOpen
+                case permissionAdd
+                case permissionList
+                case publish
+                case renameAgent
+                case renderJoin
+                case rescan
+                case secretRead
+                case secretReseal
+                case secretReveal
+                case secretSave
+                case sessionAnswer
+                case spawn
+                case terminalDrive
+                case terminalOpen
+            }
+        }
+        /// What a job gave back, by its kind, as JobParams: the kinds that give something.
+        ///
+        /// - Remark: Generated from `#/components/schemas/JobResult`.
+        internal struct JobResult: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/JobResult/agentPrompt`.
+            internal var agentPrompt: Components.Schemas.AgentPromptResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/agentStop`.
+            internal var agentStop: Components.Schemas.AgentStopResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/agentWake`.
+            internal var agentWake: Components.Schemas.AgentWakeResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/agentsMove`.
+            internal var agentsMove: Components.Schemas.AgentsMoveResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/agentsRegister`.
+            internal var agentsRegister: Components.Schemas.AgentsRegisterResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/credentialCode`.
+            internal var credentialCode: Components.Schemas.CredentialCodeResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/credentialSignIn`.
+            internal var credentialSignIn: Components.Schemas.CredentialSignInResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/credentialWait`.
+            internal var credentialWait: Components.Schemas.CredentialWaitResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/docsPublish`.
+            internal var docsPublish: Components.Schemas.DocsPublishResult?
+            /// An extension's own command's answer.
+            ///
+            /// - Remark: Generated from `#/components/schemas/JobResult/extension`.
+            internal var _extension: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// - Remark: Generated from `#/components/schemas/JobResult/fileFetch`.
+            internal var fileFetch: Components.Schemas.FileFetchResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/fileOffer`.
+            internal var fileOffer: Components.Schemas.FileOfferResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/fileUpload`.
+            internal var fileUpload: Components.Schemas.FileUploadResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/healthCheck`.
+            internal var healthCheck: Components.Schemas.HealthCheckResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/healthFix`.
+            internal var healthFix: Components.Schemas.HealthFixResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/mcpChanged`.
+            internal var mcpChanged: Components.Schemas.McpChangedResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/nodePing`.
+            internal var nodePing: Components.Schemas.NodePingResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/oauthCode`.
+            internal var oauthCode: Components.Schemas.OauthCodeResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/oauthStart`.
+            internal var oauthStart: Components.Schemas.OauthStartResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/paneOpen`.
+            internal var paneOpen: Components.Schemas.PaneOpenResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/permissionAdd`.
+            internal var permissionAdd: Components.Schemas.PermissionAddResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/permissionList`.
+            internal var permissionList: Components.Schemas.PermissionListResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/publish`.
+            internal var publish: Components.Schemas.PublishResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/renderJoin`.
+            internal var renderJoin: Components.Schemas.RenderJoinResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/rescan`.
+            internal var rescan: Components.Schemas.RescanResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/secretRead`.
+            internal var secretRead: Components.Schemas.SecretReadResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/secretReseal`.
+            internal var secretReseal: Components.Schemas.SecretResealResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/secretReveal`.
+            internal var secretReveal: Components.Schemas.SecretRevealResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/secretSave`.
+            internal var secretSave: Components.Schemas.SecretSaveResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/sessionAnswer`.
+            internal var sessionAnswer: Components.Schemas.SessionAnswerResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/spawn`.
+            internal var spawn: Components.Schemas.SpawnResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/terminalDrive`.
+            internal var terminalDrive: Components.Schemas.TerminalDriveResult?
+            /// - Remark: Generated from `#/components/schemas/JobResult/terminalOpen`.
+            internal var terminalOpen: Components.Schemas.TerminalOpenResult?
+            /// Creates a new `JobResult`.
+            ///
+            /// - Parameters:
+            ///   - agentPrompt:
+            ///   - agentStop:
+            ///   - agentWake:
+            ///   - agentsMove:
+            ///   - agentsRegister:
+            ///   - credentialCode:
+            ///   - credentialSignIn:
+            ///   - credentialWait:
+            ///   - docsPublish:
+            ///   - _extension: An extension's own command's answer.
+            ///   - fileFetch:
+            ///   - fileOffer:
+            ///   - fileUpload:
+            ///   - healthCheck:
+            ///   - healthFix:
+            ///   - mcpChanged:
+            ///   - nodePing:
+            ///   - oauthCode:
+            ///   - oauthStart:
+            ///   - paneOpen:
+            ///   - permissionAdd:
+            ///   - permissionList:
+            ///   - publish:
+            ///   - renderJoin:
+            ///   - rescan:
+            ///   - secretRead:
+            ///   - secretReseal:
+            ///   - secretReveal:
+            ///   - secretSave:
+            ///   - sessionAnswer:
+            ///   - spawn:
+            ///   - terminalDrive:
+            ///   - terminalOpen:
+            internal init(
+                agentPrompt: Components.Schemas.AgentPromptResult? = nil,
+                agentStop: Components.Schemas.AgentStopResult? = nil,
+                agentWake: Components.Schemas.AgentWakeResult? = nil,
+                agentsMove: Components.Schemas.AgentsMoveResult? = nil,
+                agentsRegister: Components.Schemas.AgentsRegisterResult? = nil,
+                credentialCode: Components.Schemas.CredentialCodeResult? = nil,
+                credentialSignIn: Components.Schemas.CredentialSignInResult? = nil,
+                credentialWait: Components.Schemas.CredentialWaitResult? = nil,
+                docsPublish: Components.Schemas.DocsPublishResult? = nil,
+                _extension: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
+                fileFetch: Components.Schemas.FileFetchResult? = nil,
+                fileOffer: Components.Schemas.FileOfferResult? = nil,
+                fileUpload: Components.Schemas.FileUploadResult? = nil,
+                healthCheck: Components.Schemas.HealthCheckResult? = nil,
+                healthFix: Components.Schemas.HealthFixResult? = nil,
+                mcpChanged: Components.Schemas.McpChangedResult? = nil,
+                nodePing: Components.Schemas.NodePingResult? = nil,
+                oauthCode: Components.Schemas.OauthCodeResult? = nil,
+                oauthStart: Components.Schemas.OauthStartResult? = nil,
+                paneOpen: Components.Schemas.PaneOpenResult? = nil,
+                permissionAdd: Components.Schemas.PermissionAddResult? = nil,
+                permissionList: Components.Schemas.PermissionListResult? = nil,
+                publish: Components.Schemas.PublishResult? = nil,
+                renderJoin: Components.Schemas.RenderJoinResult? = nil,
+                rescan: Components.Schemas.RescanResult? = nil,
+                secretRead: Components.Schemas.SecretReadResult? = nil,
+                secretReseal: Components.Schemas.SecretResealResult? = nil,
+                secretReveal: Components.Schemas.SecretRevealResult? = nil,
+                secretSave: Components.Schemas.SecretSaveResult? = nil,
+                sessionAnswer: Components.Schemas.SessionAnswerResult? = nil,
+                spawn: Components.Schemas.SpawnResult? = nil,
+                terminalDrive: Components.Schemas.TerminalDriveResult? = nil,
+                terminalOpen: Components.Schemas.TerminalOpenResult? = nil
+            ) {
+                self.agentPrompt = agentPrompt
+                self.agentStop = agentStop
+                self.agentWake = agentWake
+                self.agentsMove = agentsMove
+                self.agentsRegister = agentsRegister
+                self.credentialCode = credentialCode
+                self.credentialSignIn = credentialSignIn
+                self.credentialWait = credentialWait
+                self.docsPublish = docsPublish
+                self._extension = _extension
+                self.fileFetch = fileFetch
+                self.fileOffer = fileOffer
+                self.fileUpload = fileUpload
+                self.healthCheck = healthCheck
+                self.healthFix = healthFix
+                self.mcpChanged = mcpChanged
+                self.nodePing = nodePing
+                self.oauthCode = oauthCode
+                self.oauthStart = oauthStart
+                self.paneOpen = paneOpen
+                self.permissionAdd = permissionAdd
+                self.permissionList = permissionList
+                self.publish = publish
+                self.renderJoin = renderJoin
+                self.rescan = rescan
+                self.secretRead = secretRead
+                self.secretReseal = secretReseal
+                self.secretReveal = secretReveal
+                self.secretSave = secretSave
+                self.sessionAnswer = sessionAnswer
+                self.spawn = spawn
+                self.terminalDrive = terminalDrive
+                self.terminalOpen = terminalOpen
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agentPrompt
+                case agentStop
+                case agentWake
+                case agentsMove
+                case agentsRegister
+                case credentialCode
+                case credentialSignIn
+                case credentialWait
+                case docsPublish
+                case _extension = "extension"
+                case fileFetch
+                case fileOffer
+                case fileUpload
+                case healthCheck
+                case healthFix
+                case mcpChanged
+                case nodePing
+                case oauthCode
+                case oauthStart
+                case paneOpen
+                case permissionAdd
+                case permissionList
+                case publish
+                case renderJoin
+                case rescan
+                case secretRead
+                case secretReseal
+                case secretReveal
+                case secretSave
+                case sessionAnswer
+                case spawn
+                case terminalDrive
+                case terminalOpen
             }
         }
         /// Known values: STATE_UNSPECIFIED, STATE_QUEUED, STATE_RUNNING, STATE_DONE, STATE_FAILED, STATE_CANCELLED
@@ -15525,6 +18211,260 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/MachineState`.
         internal typealias MachineState = Swift.String
+        /// mcp.changed: the workspace's MCP servers changed for these agents: the node fetches them again.
+        ///
+        /// - Remark: Generated from `#/components/schemas/McpChangedParams`.
+        internal struct McpChangedParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/McpChangedParams/agents`.
+            internal var agents: [Swift.String]
+            /// Creates a new `McpChangedParams`.
+            ///
+            /// - Parameters:
+            ///   - agents:
+            internal init(agents: [Swift.String]) {
+                self.agents = agents
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agents
+            }
+        }
+        /// An empty object.
+        ///
+        /// - Remark: Generated from `#/components/schemas/McpChangedResult`.
+        internal typealias McpChangedResult = OpenAPIRuntime.OpenAPIObjectContainer
+        /// One of the workspace's MCP servers, as an agent's node runs it (mcp_servers.for_node; node mcp_records.rs).
+        ///
+        /// - Remark: Generated from `#/components/schemas/McpRecord`.
+        internal struct McpRecord: Codable, Hashable, Sendable {
+            /// On the node's GET of its servers: the agents given it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpRecord/agents`.
+            internal var agents: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/McpRecord/args`.
+            internal var args: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/McpRecord/auth`.
+            internal var auth: Components.Schemas.McpRecordAuth?
+            /// - Remark: Generated from `#/components/schemas/McpRecord/command`.
+            internal var command: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/McpRecord/env`.
+            internal struct EnvPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: [String: Swift.String]
+                /// Creates a new `EnvPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: [String: Swift.String] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/McpRecord/env`.
+            internal var env: Components.Schemas.McpRecord.EnvPayload?
+            /// Header and environment values, each `secret:NAME`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpRecord/headers`.
+            internal struct HeadersPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: [String: Swift.String]
+                /// Creates a new `HeadersPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: [String: Swift.String] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// Header and environment values, each `secret:NAME`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpRecord/headers`.
+            internal var headers: Components.Schemas.McpRecord.HeadersPayload?
+            /// - Remark: Generated from `#/components/schemas/McpRecord/name`.
+            internal var name: Swift.String?
+            /// Each vault item it names, sealed for this machine; an empty one where this machine has no seal (null today).
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpRecord/secrets`.
+            internal struct SecretsPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: [String: Components.Schemas.McpRecordSeal]
+                /// Creates a new `SecretsPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: [String: Components.Schemas.McpRecordSeal] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// Each vault item it names, sealed for this machine; an empty one where this machine has no seal (null today).
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpRecord/secrets`.
+            internal var secrets: Components.Schemas.McpRecord.SecretsPayload?
+            /// - Remark: Generated from `#/components/schemas/McpRecord/transport`.
+            internal var transport: Components.Schemas.McpServerTransport?
+            /// - Remark: Generated from `#/components/schemas/McpRecord/url`.
+            internal var url: Swift.String?
+            /// Creates a new `McpRecord`.
+            ///
+            /// - Parameters:
+            ///   - agents: On the node's GET of its servers: the agents given it.
+            ///   - args:
+            ///   - auth:
+            ///   - command:
+            ///   - env:
+            ///   - headers: Header and environment values, each `secret:NAME`.
+            ///   - name:
+            ///   - secrets: Each vault item it names, sealed for this machine; an empty one where this machine has no seal (null today).
+            ///   - transport:
+            ///   - url:
+            internal init(
+                agents: [Swift.String]? = nil,
+                args: [Swift.String]? = nil,
+                auth: Components.Schemas.McpRecordAuth? = nil,
+                command: Swift.String? = nil,
+                env: Components.Schemas.McpRecord.EnvPayload? = nil,
+                headers: Components.Schemas.McpRecord.HeadersPayload? = nil,
+                name: Swift.String? = nil,
+                secrets: Components.Schemas.McpRecord.SecretsPayload? = nil,
+                transport: Components.Schemas.McpServerTransport? = nil,
+                url: Swift.String? = nil
+            ) {
+                self.agents = agents
+                self.args = args
+                self.auth = auth
+                self.command = command
+                self.env = env
+                self.headers = headers
+                self.name = name
+                self.secrets = secrets
+                self.transport = transport
+                self.url = url
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agents
+                case args
+                case auth
+                case command
+                case env
+                case headers
+                case name
+                case secrets
+                case transport
+                case url
+            }
+        }
+        /// Known values: AUTH_UNSPECIFIED, AUTH_NONE, AUTH_HEADER, AUTH_OAUTH
+        ///
+        /// - Remark: Generated from `#/components/schemas/McpRecordAuth`.
+        internal typealias McpRecordAuth = Swift.String
+        /// - Remark: Generated from `#/components/schemas/McpRecordEnvEntry`.
+        internal struct McpRecordEnvEntry: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/McpRecordEnvEntry/key`.
+            internal var key: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/McpRecordEnvEntry/value`.
+            internal var value: Swift.String?
+            /// Creates a new `McpRecordEnvEntry`.
+            ///
+            /// - Parameters:
+            ///   - key:
+            ///   - value:
+            internal init(
+                key: Swift.String? = nil,
+                value: Swift.String? = nil
+            ) {
+                self.key = key
+                self.value = value
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case key
+                case value
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/McpRecordHeadersEntry`.
+        internal struct McpRecordHeadersEntry: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/McpRecordHeadersEntry/key`.
+            internal var key: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/McpRecordHeadersEntry/value`.
+            internal var value: Swift.String?
+            /// Creates a new `McpRecordHeadersEntry`.
+            ///
+            /// - Parameters:
+            ///   - key:
+            ///   - value:
+            internal init(
+                key: Swift.String? = nil,
+                value: Swift.String? = nil
+            ) {
+                self.key = key
+                self.value = value
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case key
+                case value
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/McpRecordSeal`.
+        internal struct McpRecordSeal: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/McpRecordSeal/sealed`.
+            internal var sealed: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/McpRecordSeal/secretId`.
+            internal var secretId: Components.Schemas.SecretId?
+            /// Creates a new `McpRecordSeal`.
+            ///
+            /// - Parameters:
+            ///   - sealed:
+            ///   - secretId:
+            internal init(
+                sealed: Swift.String? = nil,
+                secretId: Components.Schemas.SecretId? = nil
+            ) {
+                self.sealed = sealed
+                self.secretId = secretId
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case sealed
+                case secretId
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/McpRecordSecretsEntry`.
+        internal struct McpRecordSecretsEntry: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/McpRecordSecretsEntry/key`.
+            internal var key: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/McpRecordSecretsEntry/value`.
+            internal var value: Components.Schemas.McpRecordSeal?
+            /// Creates a new `McpRecordSecretsEntry`.
+            ///
+            /// - Parameters:
+            ///   - key:
+            ///   - value:
+            internal init(
+                key: Swift.String? = nil,
+                value: Components.Schemas.McpRecordSeal? = nil
+            ) {
+                self.key = key
+                self.value = value
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case key
+                case value
+            }
+        }
         /// One of the workspace's MCP servers, for its agents. Its headers and env name vault secrets (secret:NAME), never values.
         ///
         /// - Remark: Generated from `#/components/schemas/McpServer`.
@@ -16174,6 +19114,37 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case value
+            }
+        }
+        /// An extension an agent's profile needs that isn't on its machine.
+        ///
+        /// - Remark: Generated from `#/components/schemas/MissingDependency`.
+        internal struct MissingDependency: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/MissingDependency/how`.
+            internal var how: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/MissingDependency/id`.
+            internal var id: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/MissingDependency/why`.
+            internal var why: Swift.String?
+            /// Creates a new `MissingDependency`.
+            ///
+            /// - Parameters:
+            ///   - how:
+            ///   - id:
+            ///   - why:
+            internal init(
+                how: Swift.String? = nil,
+                id: Swift.String? = nil,
+                why: Swift.String? = nil
+            ) {
+                self.how = how
+                self.id = id
+                self.why = why
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case how
+                case id
+                case why
             }
         }
         /// A change to an item: of its state, or of its project (MB-625), with who or what made it and on what evidence (a commit that says "Fixes MB-12").
@@ -17237,6 +20208,48 @@ extension Components {
                 case value
             }
         }
+        /// node_ping: the node answers with its name and version, after a wait when asked (so a job can be seen running).
+        ///
+        /// - Remark: Generated from `#/components/schemas/NodePingParams`.
+        internal struct NodePingParams: Codable, Hashable, Sendable {
+            /// How long to wait first: at most ten minutes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodePingParams/delayMs`.
+            internal var delayMs: Swift.String?
+            /// Creates a new `NodePingParams`.
+            ///
+            /// - Parameters:
+            ///   - delayMs: How long to wait first: at most ten minutes.
+            internal init(delayMs: Swift.String? = nil) {
+                self.delayMs = delayMs
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case delayMs
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/NodePingResult`.
+        internal struct NodePingResult: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/NodePingResult/node`.
+            internal var node: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NodePingResult/version`.
+            internal var version: Swift.String?
+            /// Creates a new `NodePingResult`.
+            ///
+            /// - Parameters:
+            ///   - node:
+            ///   - version:
+            internal init(
+                node: Swift.String? = nil,
+                version: Swift.String? = nil
+            ) {
+                self.node = node
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case node
+                case version
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/NodePublishing`.
         internal struct NodePublishing: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/NodePublishing/active`.
@@ -17617,6 +20630,120 @@ extension Components {
                 case value
             }
         }
+        /// oauth_code: the provider sent the person back: the node finishes the sign-in.
+        ///
+        /// - Remark: Generated from `#/components/schemas/OauthCodeParams`.
+        internal struct OauthCodeParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/OauthCodeParams/extension`.
+            internal var _extension: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/OauthCodeParams/person`.
+            internal var person: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/OauthCodeParams/state`.
+            internal var state: Swift.String?
+            /// Creates a new `OauthCodeParams`.
+            ///
+            /// - Parameters:
+            ///   - _extension:
+            ///   - person:
+            ///   - state:
+            internal init(
+                _extension: Swift.String? = nil,
+                person: Swift.String? = nil,
+                state: Swift.String? = nil
+            ) {
+                self._extension = _extension
+                self.person = person
+                self.state = state
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case _extension = "extension"
+                case person
+                case state
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/OauthCodeResult`.
+        internal struct OauthCodeResult: Codable, Hashable, Sendable {
+            /// As the extension says them.
+            ///
+            /// - Remark: Generated from `#/components/schemas/OauthCodeResult/person`.
+            internal var person: OpenAPIRuntime.OpenAPIValueContainer?
+            /// - Remark: Generated from `#/components/schemas/OauthCodeResult/tools`.
+            internal var tools: OpenAPIRuntime.OpenAPIValueContainer?
+            /// Creates a new `OauthCodeResult`.
+            ///
+            /// - Parameters:
+            ///   - person: As the extension says them.
+            ///   - tools:
+            internal init(
+                person: OpenAPIRuntime.OpenAPIValueContainer? = nil,
+                tools: OpenAPIRuntime.OpenAPIValueContainer? = nil
+            ) {
+                self.person = person
+                self.tools = tools
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case person
+                case tools
+            }
+        }
+        /// oauth_start: a person signs in to an MCP server's OAuth: the node starts it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/OauthStartParams`.
+        internal struct OauthStartParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/OauthStartParams/extension`.
+            internal var _extension: Swift.String?
+            /// Whose sign-in, and who started it: handles.
+            ///
+            /// - Remark: Generated from `#/components/schemas/OauthStartParams/person`.
+            internal var person: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/OauthStartParams/startedBy`.
+            internal var startedBy: Swift.String?
+            /// Creates a new `OauthStartParams`.
+            ///
+            /// - Parameters:
+            ///   - _extension:
+            ///   - person: Whose sign-in, and who started it: handles.
+            ///   - startedBy:
+            internal init(
+                _extension: Swift.String? = nil,
+                person: Swift.String? = nil,
+                startedBy: Swift.String? = nil
+            ) {
+                self._extension = _extension
+                self.person = person
+                self.startedBy = startedBy
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case _extension = "extension"
+                case person
+                case startedBy
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/OauthStartResult`.
+        internal struct OauthStartResult: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/OauthStartResult/signedIn`.
+            internal var signedIn: Swift.Bool?
+            /// The page to open, or signed in already.
+            ///
+            /// - Remark: Generated from `#/components/schemas/OauthStartResult/url`.
+            internal var url: Swift.String?
+            /// Creates a new `OauthStartResult`.
+            ///
+            /// - Parameters:
+            ///   - signedIn:
+            ///   - url: The page to open, or signed in already.
+            internal init(
+                signedIn: Swift.Bool? = nil,
+                url: Swift.String? = nil
+            ) {
+                self.signedIn = signedIn
+                self.url = url
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case signedIn
+                case url
+            }
+        }
         /// A link to any object: in text, "waiting on", search results. Replaces today's Ref kind and id strings.
         ///
         /// - Remark: Generated from `#/components/schemas/ObjectId`.
@@ -17786,6 +20913,63 @@ extension Components {
                 case linked
                 case sentTo
                 case thread
+            }
+        }
+        /// A file a node offered: what it is and where it was.
+        ///
+        /// - Remark: Generated from `#/components/schemas/OfferedFile`.
+        internal struct OfferedFile: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/OfferedFile/mime`.
+            internal var mime: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/OfferedFile/mtime`.
+            internal var mtime: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/OfferedFile/name`.
+            internal var name: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/OfferedFile/path`.
+            internal var path: Swift.String?
+            /// Relative to the folder it's sent from.
+            ///
+            /// - Remark: Generated from `#/components/schemas/OfferedFile/rel`.
+            internal var rel: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/OfferedFile/sha256`.
+            internal var sha256: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/OfferedFile/size`.
+            internal var size: Swift.String?
+            /// Creates a new `OfferedFile`.
+            ///
+            /// - Parameters:
+            ///   - mime:
+            ///   - mtime:
+            ///   - name:
+            ///   - path:
+            ///   - rel: Relative to the folder it's sent from.
+            ///   - sha256:
+            ///   - size:
+            internal init(
+                mime: Swift.String? = nil,
+                mtime: Foundation.Date? = nil,
+                name: Swift.String? = nil,
+                path: Swift.String? = nil,
+                rel: Swift.String? = nil,
+                sha256: Swift.String? = nil,
+                size: Swift.String? = nil
+            ) {
+                self.mime = mime
+                self.mtime = mtime
+                self.name = name
+                self.path = path
+                self.rel = rel
+                self.sha256 = sha256
+                self.size = size
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case mime
+                case mtime
+                case name
+                case path
+                case rel
+                case sha256
+                case size
             }
         }
         /// - Remark: Generated from `#/components/schemas/OpenDmRequest`.
@@ -18673,6 +21857,218 @@ extension Components {
                 case tabs
             }
         }
+        /// pane.open: an extension's pane opened for a person, beside a thread.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneOpenParams`.
+        internal struct PaneOpenParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneOpenParams/context`.
+            internal var context: Components.Schemas.PaneOpenParamsContext?
+            /// - Remark: Generated from `#/components/schemas/PaneOpenParams/extension`.
+            internal var _extension: Components.Schemas.ExtensionId
+            /// The manifest's pane.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneOpenParams/open`.
+            internal var open: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneOpenParams/openId`.
+            internal var openId: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneOpenParams/pane`.
+            internal var pane: Components.Schemas.PaneId
+            /// Video and call panes: the app's key sealed for this machine, and its signed open.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneOpenParams/sealedKey`.
+            internal var sealedKey: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneOpenParams/signed`.
+            internal var signed: Components.Schemas.Signed?
+            /// What to open: the extension's own (free-form).
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneOpenParams/target`.
+            internal var target: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// - Remark: Generated from `#/components/schemas/PaneOpenParams/viewer`.
+            internal var viewer: Components.Schemas.PaneOpenParamsViewer?
+            /// Creates a new `PaneOpenParams`.
+            ///
+            /// - Parameters:
+            ///   - context:
+            ///   - _extension:
+            ///   - open: The manifest's pane.
+            ///   - openId:
+            ///   - pane:
+            ///   - sealedKey: Video and call panes: the app's key sealed for this machine, and its signed open.
+            ///   - signed:
+            ///   - target: What to open: the extension's own (free-form).
+            ///   - viewer:
+            internal init(
+                context: Components.Schemas.PaneOpenParamsContext? = nil,
+                _extension: Components.Schemas.ExtensionId,
+                open: Swift.String? = nil,
+                openId: Swift.String? = nil,
+                pane: Components.Schemas.PaneId,
+                sealedKey: Swift.String? = nil,
+                signed: Components.Schemas.Signed? = nil,
+                target: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
+                viewer: Components.Schemas.PaneOpenParamsViewer? = nil
+            ) {
+                self.context = context
+                self._extension = _extension
+                self.open = open
+                self.openId = openId
+                self.pane = pane
+                self.sealedKey = sealedKey
+                self.signed = signed
+                self.target = target
+                self.viewer = viewer
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case context
+                case _extension = "extension"
+                case open
+                case openId
+                case pane
+                case sealedKey
+                case signed
+                case target
+                case viewer
+            }
+        }
+        /// Where it was opened from, as the caller named it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext`.
+        internal struct PaneOpenParamsContext: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext/agent`.
+            internal var agent: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext/end`.
+            internal var end: Swift.Int32?
+            /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext/file`.
+            internal var file: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext/item`.
+            internal var item: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext/line`.
+            internal var line: Swift.Int32?
+            /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext/path`.
+            internal var path: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext/post`.
+            internal var post: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext/thread`.
+            internal var thread: Swift.String?
+            /// Creates a new `PaneOpenParamsContext`.
+            ///
+            /// - Parameters:
+            ///   - agent:
+            ///   - end:
+            ///   - file:
+            ///   - item:
+            ///   - line:
+            ///   - path:
+            ///   - post:
+            ///   - thread:
+            internal init(
+                agent: Swift.String? = nil,
+                end: Swift.Int32? = nil,
+                file: Swift.String? = nil,
+                item: Swift.String? = nil,
+                line: Swift.Int32? = nil,
+                path: Swift.String? = nil,
+                post: Swift.String? = nil,
+                thread: Swift.String? = nil
+            ) {
+                self.agent = agent
+                self.end = end
+                self.file = file
+                self.item = item
+                self.line = line
+                self.path = path
+                self.post = post
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agent
+                case end
+                case file
+                case item
+                case line
+                case path
+                case post
+                case thread
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PaneOpenParamsViewer`.
+        internal struct PaneOpenParamsViewer: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneOpenParamsViewer/device`.
+            internal var device: Swift.String?
+            /// A handle.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneOpenParamsViewer/person`.
+            internal var person: Swift.String?
+            /// Creates a new `PaneOpenParamsViewer`.
+            ///
+            /// - Parameters:
+            ///   - device:
+            ///   - person: A handle.
+            internal init(
+                device: Swift.String? = nil,
+                person: Swift.String? = nil
+            ) {
+                self.device = device
+                self.person = person
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case device
+                case person
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PaneOpenResult`.
+        internal struct PaneOpenResult: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PaneOpenResult/bytesDown`.
+            internal var bytesDown: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneOpenResult/bytesUp`.
+            internal var bytesUp: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneOpenResult/dropped`.
+            internal var dropped: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneOpenResult/inputs`.
+            internal var inputs: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneOpenResult/seconds`.
+            internal var seconds: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneOpenResult/sent`.
+            internal var sent: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneOpenResult/soundDropped`.
+            internal var soundDropped: Swift.String?
+            /// Creates a new `PaneOpenResult`.
+            ///
+            /// - Parameters:
+            ///   - bytesDown:
+            ///   - bytesUp:
+            ///   - dropped:
+            ///   - inputs:
+            ///   - seconds:
+            ///   - sent:
+            ///   - soundDropped:
+            internal init(
+                bytesDown: Swift.String? = nil,
+                bytesUp: Swift.String? = nil,
+                dropped: Swift.String? = nil,
+                inputs: Swift.String? = nil,
+                seconds: Swift.String? = nil,
+                sent: Swift.String? = nil,
+                soundDropped: Swift.String? = nil
+            ) {
+                self.bytesDown = bytesDown
+                self.bytesUp = bytesUp
+                self.dropped = dropped
+                self.inputs = inputs
+                self.seconds = seconds
+                self.sent = sent
+                self.soundDropped = soundDropped
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case bytesDown
+                case bytesUp
+                case dropped
+                case inputs
+                case seconds
+                case sent
+                case soundDropped
+            }
+        }
         /// What a blocks or board pane last showed, kept by core: shown greyed while its node is away.
         ///
         /// - Remark: Generated from `#/components/schemas/PaneSnapshot`.
@@ -18848,6 +22244,122 @@ extension Components {
                 case why
             }
         }
+        /// permission.add: a rule a person approved, written into the machine's Claude Code settings.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PermissionAddParams`.
+        internal struct PermissionAddParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PermissionAddParams/file`.
+            internal var file: Swift.String?
+            /// Who asked for it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PermissionAddParams/handle`.
+            internal var handle: Swift.String?
+            /// permissions.allow, .ask or .deny, autoMode.allow or autoMode.environment.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PermissionAddParams/list`.
+            internal var list: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PermissionAddParams/request`.
+            internal var request: Components.Schemas.PermissionId
+            /// - Remark: Generated from `#/components/schemas/PermissionAddParams/rule`.
+            internal var rule: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PermissionAddParams/signed`.
+            internal var signed: Components.Schemas.Signed?
+            /// - Remark: Generated from `#/components/schemas/PermissionAddParams/thread`.
+            internal var thread: Components.Schemas.ThreadId?
+            /// Creates a new `PermissionAddParams`.
+            ///
+            /// - Parameters:
+            ///   - file:
+            ///   - handle: Who asked for it.
+            ///   - list: permissions.allow, .ask or .deny, autoMode.allow or autoMode.environment.
+            ///   - request:
+            ///   - rule:
+            ///   - signed:
+            ///   - thread:
+            internal init(
+                file: Swift.String? = nil,
+                handle: Swift.String? = nil,
+                list: Swift.String? = nil,
+                request: Components.Schemas.PermissionId,
+                rule: Swift.String? = nil,
+                signed: Components.Schemas.Signed? = nil,
+                thread: Components.Schemas.ThreadId? = nil
+            ) {
+                self.file = file
+                self.handle = handle
+                self.list = list
+                self.request = request
+                self.rule = rule
+                self.signed = signed
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case file
+                case handle
+                case list
+                case request
+                case rule
+                case signed
+                case thread
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PermissionAddResult`.
+        internal struct PermissionAddResult: Codable, Hashable, Sendable {
+            /// False: it was there already.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PermissionAddResult/added`.
+            internal var added: Swift.Bool?
+            /// Added before: this job came again.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PermissionAddResult/again`.
+            internal var again: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/PermissionAddResult/device`.
+            internal var device: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PermissionAddResult/file`.
+            internal var file: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PermissionAddResult/list`.
+            internal var list: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PermissionAddResult/request`.
+            internal var request: Components.Schemas.PermissionId?
+            /// - Remark: Generated from `#/components/schemas/PermissionAddResult/rule`.
+            internal var rule: Swift.String?
+            /// Creates a new `PermissionAddResult`.
+            ///
+            /// - Parameters:
+            ///   - added: False: it was there already.
+            ///   - again: Added before: this job came again.
+            ///   - device:
+            ///   - file:
+            ///   - list:
+            ///   - request:
+            ///   - rule:
+            internal init(
+                added: Swift.Bool? = nil,
+                again: Swift.Bool? = nil,
+                device: Swift.String? = nil,
+                file: Swift.String? = nil,
+                list: Swift.String? = nil,
+                request: Components.Schemas.PermissionId? = nil,
+                rule: Swift.String? = nil
+            ) {
+                self.added = added
+                self.again = again
+                self.device = device
+                self.file = file
+                self.list = list
+                self.request = request
+                self.rule = rule
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case added
+                case again
+                case device
+                case file
+                case list
+                case request
+                case rule
+            }
+        }
         /// A permission rule.
         ///
         /// - Remark: Generated from `#/components/schemas/PermissionId`.
@@ -18869,6 +22381,84 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/PermissionList`.
         internal typealias PermissionList = Swift.String
+        /// permission.list: the machine's five lists, read.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PermissionListParams`.
+        internal typealias PermissionListParams = OpenAPIRuntime.OpenAPIObjectContainer
+        /// - Remark: Generated from `#/components/schemas/PermissionListResult`.
+        internal struct PermissionListResult: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PermissionListResult/file`.
+            internal var file: Swift.String?
+            /// Each list as its file holds it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PermissionListResult/lists`.
+            internal struct ListsPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: [String: [OpenAPIRuntime.OpenAPIValueContainer]]
+                /// Creates a new `ListsPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: [String: [OpenAPIRuntime.OpenAPIValueContainer]] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// Each list as its file holds it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PermissionListResult/lists`.
+            internal var lists: Components.Schemas.PermissionListResult.ListsPayload?
+            /// - Remark: Generated from `#/components/schemas/PermissionListResult/machine`.
+            internal var machine: Components.Schemas.MachineId?
+            /// Creates a new `PermissionListResult`.
+            ///
+            /// - Parameters:
+            ///   - file:
+            ///   - lists: Each list as its file holds it.
+            ///   - machine:
+            internal init(
+                file: Swift.String? = nil,
+                lists: Components.Schemas.PermissionListResult.ListsPayload? = nil,
+                machine: Components.Schemas.MachineId? = nil
+            ) {
+                self.file = file
+                self.lists = lists
+                self.machine = machine
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case file
+                case lists
+                case machine
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PermissionListResultListsEntry`.
+        internal struct PermissionListResultListsEntry: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PermissionListResultListsEntry/key`.
+            internal var key: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PermissionListResultListsEntry/value`.
+            internal var value: [OpenAPIRuntime.OpenAPIValueContainer]?
+            /// Creates a new `PermissionListResultListsEntry`.
+            ///
+            /// - Parameters:
+            ///   - key:
+            ///   - value:
+            internal init(
+                key: Swift.String? = nil,
+                value: [OpenAPIRuntime.OpenAPIValueContainer]? = nil
+            ) {
+                self.key = key
+                self.value = value
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case key
+                case value
+            }
+        }
         /// A rule in a machine's settings file now, as its node read it.
         ///
         /// - Remark: Generated from `#/components/schemas/PermissionRule`.
@@ -19763,6 +23353,159 @@ extension Components {
                 case job
             }
         }
+        /// publish: share_file's: the extension watching the folder (dailies) posts a file. The node adds request_id and by as it hands the job on.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PublishParams`.
+        internal struct PublishParams: Codable, Hashable, Sendable {
+            /// Posted as it is, not converted.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PublishParams/asIs`.
+            internal var asIs: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/PublishParams/by`.
+            internal var by: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PublishParams/caption`.
+            internal var caption: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PublishParams/channelId`.
+            internal var channelId: Components.Schemas.ChannelId?
+            /// What the card's button opens.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PublishParams/link`.
+            internal var link: Components.Schemas.PublishParamsLink?
+            /// The file or folder, relative to the watched folder (or absolute).
+            ///
+            /// - Remark: Generated from `#/components/schemas/PublishParams/path`.
+            internal var path: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PublishParams/requestId`.
+            internal var requestId: Components.Schemas.JobId?
+            /// - Remark: Generated from `#/components/schemas/PublishParams/text`.
+            internal var text: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PublishParams/threadId`.
+            internal var threadId: Components.Schemas.ThreadId?
+            /// A new thread's title.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PublishParams/title`.
+            internal var title: Swift.String?
+            /// Creates a new `PublishParams`.
+            ///
+            /// - Parameters:
+            ///   - asIs: Posted as it is, not converted.
+            ///   - by:
+            ///   - caption:
+            ///   - channelId:
+            ///   - link: What the card's button opens.
+            ///   - path: The file or folder, relative to the watched folder (or absolute).
+            ///   - requestId:
+            ///   - text:
+            ///   - threadId:
+            ///   - title: A new thread's title.
+            internal init(
+                asIs: Swift.Bool? = nil,
+                by: Swift.String? = nil,
+                caption: Swift.String? = nil,
+                channelId: Components.Schemas.ChannelId? = nil,
+                link: Components.Schemas.PublishParamsLink? = nil,
+                path: Swift.String? = nil,
+                requestId: Components.Schemas.JobId? = nil,
+                text: Swift.String? = nil,
+                threadId: Components.Schemas.ThreadId? = nil,
+                title: Swift.String? = nil
+            ) {
+                self.asIs = asIs
+                self.by = by
+                self.caption = caption
+                self.channelId = channelId
+                self.link = link
+                self.path = path
+                self.requestId = requestId
+                self.text = text
+                self.threadId = threadId
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case asIs
+                case by
+                case caption
+                case channelId
+                case link
+                case path
+                case requestId
+                case text
+                case threadId
+                case title
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PublishParamsLink`.
+        internal struct PublishParamsLink: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PublishParamsLink/label`.
+            internal var label: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PublishParamsLink/url`.
+            internal var url: Swift.String?
+            /// Creates a new `PublishParamsLink`.
+            ///
+            /// - Parameters:
+            ///   - label:
+            ///   - url:
+            internal init(
+                label: Swift.String? = nil,
+                url: Swift.String? = nil
+            ) {
+                self.label = label
+                self.url = url
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case label
+                case url
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PublishResult`.
+        internal struct PublishResult: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PublishResult/assetId`.
+            internal var assetId: Components.Schemas.FileId?
+            /// - Remark: Generated from `#/components/schemas/PublishResult/deduped`.
+            internal var deduped: Swift.Bool?
+            /// The extension's words: Queued 3 files.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PublishResult/message`.
+            internal var message: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PublishResult/messageId`.
+            internal var messageId: Components.Schemas.PostId?
+            /// - Remark: Generated from `#/components/schemas/PublishResult/number`.
+            internal var number: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PublishResult/versionId`.
+            internal var versionId: Components.Schemas.FileVersionId?
+            /// Creates a new `PublishResult`.
+            ///
+            /// - Parameters:
+            ///   - assetId:
+            ///   - deduped:
+            ///   - message: The extension's words: Queued 3 files.
+            ///   - messageId:
+            ///   - number:
+            ///   - versionId:
+            internal init(
+                assetId: Components.Schemas.FileId? = nil,
+                deduped: Swift.Bool? = nil,
+                message: Swift.String? = nil,
+                messageId: Components.Schemas.PostId? = nil,
+                number: Swift.String? = nil,
+                versionId: Components.Schemas.FileVersionId? = nil
+            ) {
+                self.assetId = assetId
+                self.deduped = deduped
+                self.message = message
+                self.messageId = messageId
+                self.number = number
+                self.versionId = versionId
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case assetId
+                case deduped
+                case message
+                case messageId
+                case number
+                case versionId
+            }
+        }
         /// A phone's APNs token, so core can notify you: mentions, DMs and decisions.
         ///
         /// - Remark: Generated from `#/components/schemas/PushToken`.
@@ -19947,6 +23690,120 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/QuestionState`.
         internal typealias QuestionState = Swift.String
+        /// - Remark: Generated from `#/components/schemas/RaiseNeedRecordRequest`.
+        internal struct RaiseNeedRecordRequest: Codable, Hashable, Sendable {
+            /// Yours to choose (deploy, deploy/creds): segments of A-Z, a-z, 0-9 and _.+-, kept under agents/<your handle>/.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RaiseNeedRecordRequest/id`.
+            internal var id: Swift.String?
+            /// With blocked: what you're blocked on.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RaiseNeedRecordRequest/kind`.
+            internal var kind: Components.Schemas.NeedRecordKind?
+            /// The button's words, with a link: Open unless you say.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RaiseNeedRecordRequest/label`.
+            internal var label: Swift.String?
+            /// What its button opens: a https:// or pointman:// link.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RaiseNeedRecordRequest/link`.
+            internal var link: Swift.String?
+            /// More, on one line.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RaiseNeedRecordRequest/msg`.
+            internal var msg: Swift.String?
+            /// The people it waits on, by handle or id: the workspace's owners unless you say.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RaiseNeedRecordRequest/people`.
+            internal var people: [Components.Schemas.MemberRef]?
+            /// blocked unless you say; error; or done, which shows until they've seen it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RaiseNeedRecordRequest/state`.
+            internal var state: Components.Schemas.NeedRecordState?
+            /// What it's about, on one line.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RaiseNeedRecordRequest/title`.
+            internal var title: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RaiseNeedRecordRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `RaiseNeedRecordRequest`.
+            ///
+            /// - Parameters:
+            ///   - id: Yours to choose (deploy, deploy/creds): segments of A-Z, a-z, 0-9 and _.+-, kept under agents/<your handle>/.
+            ///   - kind: With blocked: what you're blocked on.
+            ///   - label: The button's words, with a link: Open unless you say.
+            ///   - link: What its button opens: a https:// or pointman:// link.
+            ///   - msg: More, on one line.
+            ///   - people: The people it waits on, by handle or id: the workspace's owners unless you say.
+            ///   - state: blocked unless you say; error; or done, which shows until they've seen it.
+            ///   - title: What it's about, on one line.
+            ///   - workspace:
+            internal init(
+                id: Swift.String? = nil,
+                kind: Components.Schemas.NeedRecordKind? = nil,
+                label: Swift.String? = nil,
+                link: Swift.String? = nil,
+                msg: Swift.String? = nil,
+                people: [Components.Schemas.MemberRef]? = nil,
+                state: Components.Schemas.NeedRecordState? = nil,
+                title: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.id = id
+                self.kind = kind
+                self.label = label
+                self.link = link
+                self.msg = msg
+                self.people = people
+                self.state = state
+                self.title = title
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case kind
+                case label
+                case link
+                case msg
+                case people
+                case state
+                case title
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/RaiseNeedRecordResponse`.
+        internal struct RaiseNeedRecordResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RaiseNeedRecordResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// The record, as the people it's for see it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RaiseNeedRecordResponse/needRecord`.
+            internal var needRecord: Components.Schemas.NeedRecord?
+            /// Whose Needs you it's on.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RaiseNeedRecordResponse/people`.
+            internal var people: [Components.Schemas.MemberId]?
+            /// Creates a new `RaiseNeedRecordResponse`.
+            ///
+            /// - Parameters:
+            ///   - linked:
+            ///   - needRecord: The record, as the people it's for see it.
+            ///   - people: Whose Needs you it's on.
+            internal init(
+                linked: Components.Schemas.Linked? = nil,
+                needRecord: Components.Schemas.NeedRecord? = nil,
+                people: [Components.Schemas.MemberId]? = nil
+            ) {
+                self.linked = linked
+                self.needRecord = needRecord
+                self.people = people
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case linked
+                case needRecord
+                case people
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/RankEpicRequest`.
         internal struct RankEpicRequest: Codable, Hashable, Sendable {
             /// Or just after this one.
@@ -20899,6 +24756,31 @@ extension Components {
                 case url
             }
         }
+        /// rename_agent: an agent's handle changed: its folder's files follow.
+        ///
+        /// - Remark: Generated from `#/components/schemas/RenameAgentParams`.
+        internal struct RenameAgentParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RenameAgentParams/new`.
+            internal var new: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RenameAgentParams/old`.
+            internal var old: Swift.String?
+            /// Creates a new `RenameAgentParams`.
+            ///
+            /// - Parameters:
+            ///   - new:
+            ///   - old:
+            internal init(
+                new: Swift.String? = nil,
+                old: Swift.String? = nil
+            ) {
+                self.new = new
+                self.old = old
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case new
+                case old
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/RenameGithubRepoRequest`.
         internal struct RenameGithubRepoRequest: Codable, Hashable, Sendable {
             /// Its old name: owner/name.
@@ -20992,6 +24874,143 @@ extension Components {
                 case value
             }
         }
+        /// render.join: a render split across machines: its parts joined into one file and published.
+        ///
+        /// - Remark: Generated from `#/components/schemas/RenderJoinParams`.
+        internal struct RenderJoinParams: Codable, Hashable, Sendable {
+            /// Its file: an asset link.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RenderJoinParams/file`.
+            internal var file: Swift.String?
+            /// Its kind (blender.render).
+            ///
+            /// - Remark: Generated from `#/components/schemas/RenderJoinParams/kind`.
+            internal var kind: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RenderJoinParams/name`.
+            internal var name: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RenderJoinParams/parts`.
+            internal var parts: [Components.Schemas.RenderJoinParamsPart]
+            /// The render that was split.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RenderJoinParams/render`.
+            internal var render: Components.Schemas.JobId
+            /// - Remark: Generated from `#/components/schemas/RenderJoinParams/threadId`.
+            internal var threadId: Components.Schemas.ThreadId?
+            /// Creates a new `RenderJoinParams`.
+            ///
+            /// - Parameters:
+            ///   - file: Its file: an asset link.
+            ///   - kind: Its kind (blender.render).
+            ///   - name:
+            ///   - parts:
+            ///   - render: The render that was split.
+            ///   - threadId:
+            internal init(
+                file: Swift.String? = nil,
+                kind: Swift.String? = nil,
+                name: Swift.String? = nil,
+                parts: [Components.Schemas.RenderJoinParamsPart],
+                render: Components.Schemas.JobId,
+                threadId: Components.Schemas.ThreadId? = nil
+            ) {
+                self.file = file
+                self.kind = kind
+                self.name = name
+                self.parts = parts
+                self.render = render
+                self.threadId = threadId
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case file
+                case kind
+                case name
+                case parts
+                case render
+                case threadId
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/RenderJoinParamsPart`.
+        internal struct RenderJoinParamsPart: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RenderJoinParamsPart/folder`.
+            internal var folder: OpenAPIRuntime.OpenAPIValueContainer?
+            /// Its frames: 1-20.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RenderJoinParamsPart/frames`.
+            internal var frames: Swift.String?
+            /// The node that rendered it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RenderJoinParamsPart/machine`.
+            internal var machine: Swift.String?
+            /// Where to fetch it: a signed path on core.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RenderJoinParamsPart/url`.
+            internal var url: Swift.String?
+            /// Creates a new `RenderJoinParamsPart`.
+            ///
+            /// - Parameters:
+            ///   - folder:
+            ///   - frames: Its frames: 1-20.
+            ///   - machine: The node that rendered it.
+            ///   - url: Where to fetch it: a signed path on core.
+            internal init(
+                folder: OpenAPIRuntime.OpenAPIValueContainer? = nil,
+                frames: Swift.String? = nil,
+                machine: Swift.String? = nil,
+                url: Swift.String? = nil
+            ) {
+                self.folder = folder
+                self.frames = frames
+                self.machine = machine
+                self.url = url
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case folder
+                case frames
+                case machine
+                case url
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/RenderJoinResult`.
+        internal struct RenderJoinResult: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RenderJoinResult/assetId`.
+            internal var assetId: Components.Schemas.FileId?
+            /// - Remark: Generated from `#/components/schemas/RenderJoinResult/deduped`.
+            internal var deduped: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/RenderJoinResult/messageId`.
+            internal var messageId: Components.Schemas.PostId?
+            /// - Remark: Generated from `#/components/schemas/RenderJoinResult/number`.
+            internal var number: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RenderJoinResult/versionId`.
+            internal var versionId: Components.Schemas.FileVersionId?
+            /// Creates a new `RenderJoinResult`.
+            ///
+            /// - Parameters:
+            ///   - assetId:
+            ///   - deduped:
+            ///   - messageId:
+            ///   - number:
+            ///   - versionId:
+            internal init(
+                assetId: Components.Schemas.FileId? = nil,
+                deduped: Swift.Bool? = nil,
+                messageId: Components.Schemas.PostId? = nil,
+                number: Swift.String? = nil,
+                versionId: Components.Schemas.FileVersionId? = nil
+            ) {
+                self.assetId = assetId
+                self.deduped = deduped
+                self.messageId = messageId
+                self.number = number
+                self.versionId = versionId
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case assetId
+                case deduped
+                case messageId
+                case number
+                case versionId
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/Rendition`.
         internal struct Rendition: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Rendition/duration`.
@@ -21067,6 +25086,46 @@ extension Components {
                 case streamUrl
                 case url
                 case width
+            }
+        }
+        /// rescan: the extension watching the dailies folder looks through it again.
+        ///
+        /// - Remark: Generated from `#/components/schemas/RescanParams`.
+        internal struct RescanParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RescanParams/by`.
+            internal var by: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RescanParams/requestId`.
+            internal var requestId: Components.Schemas.JobId?
+            /// Creates a new `RescanParams`.
+            ///
+            /// - Parameters:
+            ///   - by:
+            ///   - requestId:
+            internal init(
+                by: Swift.String? = nil,
+                requestId: Components.Schemas.JobId? = nil
+            ) {
+                self.by = by
+                self.requestId = requestId
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case by
+                case requestId
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/RescanResult`.
+        internal struct RescanResult: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RescanResult/message`.
+            internal var message: Swift.String?
+            /// Creates a new `RescanResult`.
+            ///
+            /// - Parameters:
+            ///   - message:
+            internal init(message: Swift.String? = nil) {
+                self.message = message
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case message
             }
         }
         /// - Remark: Generated from `#/components/schemas/RestoreChannelRequest`.
@@ -21287,6 +25346,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/RevokeSecretRequest`.
         internal struct RevokeSecretRequest: Codable, Hashable, Sendable {
+            /// Only this member's access, by id or handle; unset: the whole item.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RevokeSecretRequest/member`.
+            internal var member: Components.Schemas.MemberRef?
             /// The item: its name.
             ///
             /// - Remark: Generated from `#/components/schemas/RevokeSecretRequest/secret`.
@@ -21296,30 +25359,34 @@ extension Components {
             /// Creates a new `RevokeSecretRequest`.
             ///
             /// - Parameters:
+            ///   - member: Only this member's access, by id or handle; unset: the whole item.
             ///   - secret: The item: its name.
             ///   - workspace:
             internal init(
+                member: Components.Schemas.MemberRef? = nil,
                 secret: Swift.String? = nil,
                 workspace: Components.Schemas.WorkspaceId? = nil
             ) {
+                self.member = member
                 self.secret = secret
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
+                case member
                 case secret
                 case workspace
             }
         }
         /// - Remark: Generated from `#/components/schemas/RevokeSecretResponse`.
         internal struct RevokeSecretResponse: Codable, Hashable, Sendable {
-            /// Where its versions were saved as files, as paths on their machines.
+            /// The whole item: where its versions were saved as files, as paths on their machines.
             ///
             /// - Remark: Generated from `#/components/schemas/RevokeSecretResponse/saved`.
             internal var saved: [Swift.String]?
             /// Creates a new `RevokeSecretResponse`.
             ///
             /// - Parameters:
-            ///   - saved: Where its versions were saved as files, as paths on their machines.
+            ///   - saved: The whole item: where its versions were saved as files, as paths on their machines.
             internal init(saved: [Swift.String]? = nil) {
                 self.saved = saved
             }
@@ -22133,6 +26200,235 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/SecretKind`.
         internal typealias SecretKind = Swift.String
+        /// secret_read: the machine reads a file (or some of its .env keys) and seals it for the machines that may hold it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SecretReadParams`.
+        internal struct SecretReadParams: Codable, Hashable, Sendable {
+            /// The asking agent's folder, for a relative path.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretReadParams/cwd`.
+            internal var cwd: Swift.String?
+            /// Only these .env keys; none: the whole file.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretReadParams/keys`.
+            internal var keys: [Swift.String]?
+            /// Every machine that may hold it, this one too.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretReadParams/machines`.
+            internal var machines: [Components.Schemas.MachineId]?
+            /// The file: absolute, ~, or relative to `cwd`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretReadParams/path`.
+            internal var path: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SecretReadParams/secretId`.
+            internal var secretId: Components.Schemas.SecretId
+            /// Creates a new `SecretReadParams`.
+            ///
+            /// - Parameters:
+            ///   - cwd: The asking agent's folder, for a relative path.
+            ///   - keys: Only these .env keys; none: the whole file.
+            ///   - machines: Every machine that may hold it, this one too.
+            ///   - path: The file: absolute, ~, or relative to `cwd`.
+            ///   - secretId:
+            internal init(
+                cwd: Swift.String? = nil,
+                keys: [Swift.String]? = nil,
+                machines: [Components.Schemas.MachineId]? = nil,
+                path: Swift.String? = nil,
+                secretId: Components.Schemas.SecretId
+            ) {
+                self.cwd = cwd
+                self.keys = keys
+                self.machines = machines
+                self.path = path
+                self.secretId = secretId
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case cwd
+                case keys
+                case machines
+                case path
+                case secretId
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SecretReadResult`.
+        internal struct SecretReadResult: Codable, Hashable, Sendable {
+            /// The post announcing it, when there is one.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretReadResult/messageId`.
+            internal var messageId: Components.Schemas.PostId?
+            /// Creates a new `SecretReadResult`.
+            ///
+            /// - Parameters:
+            ///   - messageId: The post announcing it, when there is one.
+            internal init(messageId: Components.Schemas.PostId? = nil) {
+                self.messageId = messageId
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case messageId
+            }
+        }
+        /// secret_reseal: a machine holding a secret seals it for others now approved.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SecretResealParams`.
+        internal struct SecretResealParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SecretResealParams/machines`.
+            internal var machines: [Components.Schemas.MachineId]
+            /// - Remark: Generated from `#/components/schemas/SecretResealParams/secretId`.
+            internal var secretId: Components.Schemas.SecretId
+            /// Creates a new `SecretResealParams`.
+            ///
+            /// - Parameters:
+            ///   - machines:
+            ///   - secretId:
+            internal init(
+                machines: [Components.Schemas.MachineId],
+                secretId: Components.Schemas.SecretId
+            ) {
+                self.machines = machines
+                self.secretId = secretId
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case machines
+                case secretId
+            }
+        }
+        /// An empty object.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SecretResealResult`.
+        internal typealias SecretResealResult = OpenAPIRuntime.OpenAPIObjectContainer
+        /// secret.reveal: a vault item's value, sealed again for the app that asked, on a person's signed request.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SecretRevealParams`.
+        internal struct SecretRevealParams: Codable, Hashable, Sendable {
+            /// The vault item.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretRevealParams/name`.
+            internal var name: Swift.String?
+            /// This machine's seal of it (sensitive).
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretRevealParams/sealed`.
+            internal var sealed: Swift.String?
+            /// Its current version's secret: core sends its number; the node takes its text too.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretRevealParams/secret`.
+            internal var secret: Components.Schemas.SecretId
+            /// - Remark: Generated from `#/components/schemas/SecretRevealParams/signed`.
+            internal var signed: Components.Schemas.Signed?
+            /// - Remark: Generated from `#/components/schemas/SecretRevealParams/version`.
+            internal var version: Swift.String?
+            /// Creates a new `SecretRevealParams`.
+            ///
+            /// - Parameters:
+            ///   - name: The vault item.
+            ///   - sealed: This machine's seal of it (sensitive).
+            ///   - secret: Its current version's secret: core sends its number; the node takes its text too.
+            ///   - signed:
+            ///   - version:
+            internal init(
+                name: Swift.String? = nil,
+                sealed: Swift.String? = nil,
+                secret: Components.Schemas.SecretId,
+                signed: Components.Schemas.Signed? = nil,
+                version: Swift.String? = nil
+            ) {
+                self.name = name
+                self.sealed = sealed
+                self.secret = secret
+                self.signed = signed
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case name
+                case sealed
+                case secret
+                case signed
+                case version
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SecretRevealResult`.
+        internal struct SecretRevealResult: Codable, Hashable, Sendable {
+            /// The signing device's fingerprint.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretRevealResult/device`.
+            internal var device: Swift.String?
+            /// Sealed for the app's one-time key.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretRevealResult/sealed`.
+            internal var sealed: Swift.String?
+            /// Creates a new `SecretRevealResult`.
+            ///
+            /// - Parameters:
+            ///   - device: The signing device's fingerprint.
+            ///   - sealed: Sealed for the app's one-time key.
+            internal init(
+                device: Swift.String? = nil,
+                sealed: Swift.String? = nil
+            ) {
+                self.device = device
+                self.sealed = sealed
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case device
+                case sealed
+            }
+        }
+        /// secret_save: the machine writes a secret it holds into a file.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SecretSaveParams`.
+        internal struct SecretSaveParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SecretSaveParams/cwd`.
+            internal var cwd: Swift.String?
+            /// Replace a file that's there.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretSaveParams/overwrite`.
+            internal var overwrite: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/SecretSaveParams/path`.
+            internal var path: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SecretSaveParams/secretId`.
+            internal var secretId: Components.Schemas.SecretId
+            /// Creates a new `SecretSaveParams`.
+            ///
+            /// - Parameters:
+            ///   - cwd:
+            ///   - overwrite: Replace a file that's there.
+            ///   - path:
+            ///   - secretId:
+            internal init(
+                cwd: Swift.String? = nil,
+                overwrite: Swift.Bool? = nil,
+                path: Swift.String? = nil,
+                secretId: Components.Schemas.SecretId
+            ) {
+                self.cwd = cwd
+                self.overwrite = overwrite
+                self.path = path
+                self.secretId = secretId
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case cwd
+                case overwrite
+                case path
+                case secretId
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SecretSaveResult`.
+        internal struct SecretSaveResult: Codable, Hashable, Sendable {
+            /// Where it went, absolute.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretSaveResult/path`.
+            internal var path: Swift.String?
+            /// Creates a new `SecretSaveResult`.
+            ///
+            /// - Parameters:
+            ///   - path: Where it went, absolute.
+            internal init(path: Swift.String? = nil) {
+                self.path = path
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case path
+            }
+        }
         /// One use of an item.
         ///
         /// - Remark: Generated from `#/components/schemas/SecretUse`.
@@ -22261,6 +26557,82 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/SecretVersionStatus`.
         internal typealias SecretVersionStatus = Swift.String
+        /// session.answer: a person's answer to an agent's question, typed into its session.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SessionAnswerParams`.
+        internal struct SessionAnswerParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SessionAnswerParams/handle`.
+            internal var handle: Swift.String?
+            /// The option's key.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SessionAnswerParams/key`.
+            internal var key: Swift.String?
+            /// The tmux pane, when the app names it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SessionAnswerParams/pane`.
+            internal var pane: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SessionAnswerParams/question`.
+            internal var question: Components.Schemas.QuestionId
+            /// - Remark: Generated from `#/components/schemas/SessionAnswerParams/signed`.
+            internal var signed: Components.Schemas.Signed?
+            /// Creates a new `SessionAnswerParams`.
+            ///
+            /// - Parameters:
+            ///   - handle:
+            ///   - key: The option's key.
+            ///   - pane: The tmux pane, when the app names it.
+            ///   - question:
+            ///   - signed:
+            internal init(
+                handle: Swift.String? = nil,
+                key: Swift.String? = nil,
+                pane: Swift.String? = nil,
+                question: Components.Schemas.QuestionId,
+                signed: Components.Schemas.Signed? = nil
+            ) {
+                self.handle = handle
+                self.key = key
+                self.pane = pane
+                self.question = question
+                self.signed = signed
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case handle
+                case key
+                case pane
+                case question
+                case signed
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SessionAnswerResult`.
+        internal struct SessionAnswerResult: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SessionAnswerResult/key`.
+            internal var key: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SessionAnswerResult/label`.
+            internal var label: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SessionAnswerResult/question`.
+            internal var question: Components.Schemas.QuestionId?
+            /// Creates a new `SessionAnswerResult`.
+            ///
+            /// - Parameters:
+            ///   - key:
+            ///   - label:
+            ///   - question:
+            internal init(
+                key: Swift.String? = nil,
+                label: Swift.String? = nil,
+                question: Components.Schemas.QuestionId? = nil
+            ) {
+                self.key = key
+                self.label = label
+                self.question = question
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case key
+                case label
+                case question
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/SettleDecisionRequest`.
         internal struct SettleDecisionRequest: Codable, Hashable, Sendable {
             /// The option it came to, from 1.
@@ -22574,6 +26946,159 @@ extension Components {
                 case note
                 case state
                 case task
+            }
+        }
+        /// spawn: make an agent on this machine (its folder, its token), from a /spawn card.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SpawnParams`.
+        internal struct SpawnParams: Codable, Hashable, Sendable {
+            /// The spawn card.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnParams/cardId`.
+            internal var cardId: Components.Schemas.PostId?
+            /// - Remark: Generated from `#/components/schemas/SpawnParams/channelId`.
+            internal var channelId: Components.Schemas.ChannelId?
+            /// Its folder: ~ or absolute.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnParams/dir`.
+            internal var dir: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SpawnParams/handle`.
+            internal var handle: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SpawnParams/model`.
+            internal var model: Swift.String?
+            /// The agent profile it's made from, and the version core picked.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnParams/profile`.
+            internal var profile: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SpawnParams/profileVersion`.
+            internal var profileVersion: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SpawnParams/resident`.
+            internal var resident: Swift.Bool?
+            /// Approvals it waits on before it's sent.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnParams/setup`.
+            internal var setup: Components.Schemas.SpawnParamsSetup?
+            /// - Remark: Generated from `#/components/schemas/SpawnParams/spawnedBy`.
+            internal var spawnedBy: Components.Schemas.MemberId?
+            /// Its first task: the card's lines after /spawn.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnParams/task`.
+            internal var task: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SpawnParams/threadId`.
+            internal var threadId: Components.Schemas.ThreadId?
+            /// Its client, as agent.wake's: claude unless it says.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnParams/type`.
+            internal var _type: Swift.String?
+            /// Creates a new `SpawnParams`.
+            ///
+            /// - Parameters:
+            ///   - cardId: The spawn card.
+            ///   - channelId:
+            ///   - dir: Its folder: ~ or absolute.
+            ///   - handle:
+            ///   - model:
+            ///   - profile: The agent profile it's made from, and the version core picked.
+            ///   - profileVersion:
+            ///   - resident:
+            ///   - setup: Approvals it waits on before it's sent.
+            ///   - spawnedBy:
+            ///   - task: Its first task: the card's lines after /spawn.
+            ///   - threadId:
+            ///   - _type: Its client, as agent.wake's: claude unless it says.
+            internal init(
+                cardId: Components.Schemas.PostId? = nil,
+                channelId: Components.Schemas.ChannelId? = nil,
+                dir: Swift.String? = nil,
+                handle: Swift.String? = nil,
+                model: Swift.String? = nil,
+                profile: Swift.String? = nil,
+                profileVersion: Swift.String? = nil,
+                resident: Swift.Bool? = nil,
+                setup: Components.Schemas.SpawnParamsSetup? = nil,
+                spawnedBy: Components.Schemas.MemberId? = nil,
+                task: Swift.String? = nil,
+                threadId: Components.Schemas.ThreadId? = nil,
+                _type: Swift.String? = nil
+            ) {
+                self.cardId = cardId
+                self.channelId = channelId
+                self.dir = dir
+                self.handle = handle
+                self.model = model
+                self.profile = profile
+                self.profileVersion = profileVersion
+                self.resident = resident
+                self.setup = setup
+                self.spawnedBy = spawnedBy
+                self.task = task
+                self.threadId = threadId
+                self._type = _type
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case cardId
+                case channelId
+                case dir
+                case handle
+                case model
+                case profile
+                case profileVersion
+                case resident
+                case setup
+                case spawnedBy
+                case task
+                case threadId
+                case _type = "type"
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SpawnParamsSetup`.
+        internal struct SpawnParamsSetup: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SpawnParamsSetup/approvals`.
+            internal var approvals: [Components.Schemas.ApprovalId]?
+            /// - Remark: Generated from `#/components/schemas/SpawnParamsSetup/ran`.
+            internal var ran: Swift.Bool?
+            /// Creates a new `SpawnParamsSetup`.
+            ///
+            /// - Parameters:
+            ///   - approvals:
+            ///   - ran:
+            internal init(
+                approvals: [Components.Schemas.ApprovalId]? = nil,
+                ran: Swift.Bool? = nil
+            ) {
+                self.approvals = approvals
+                self.ran = ran
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case approvals
+                case ran
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SpawnResult`.
+        internal struct SpawnResult: Codable, Hashable, Sendable {
+            /// Core's, once the agent is ready: its welcome post.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnResult/messageId`.
+            internal var messageId: Components.Schemas.PostId?
+            /// The node's, failing: the profile this machine doesn't have.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnResult/profileMissing`.
+            internal var profileMissing: Swift.String?
+            /// Creates a new `SpawnResult`.
+            ///
+            /// - Parameters:
+            ///   - messageId: Core's, once the agent is ready: its welcome post.
+            ///   - profileMissing: The node's, failing: the profile this machine doesn't have.
+            internal init(
+                messageId: Components.Schemas.PostId? = nil,
+                profileMissing: Swift.String? = nil
+            ) {
+                self.messageId = messageId
+                self.profileMissing = profileMissing
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case messageId
+                case profileMissing
             }
         }
         /// Known values: STATE_UNSPECIFIED, STATE_SPAWNING, STATE_READY, STATE_FAILED, STATE_DESPAWNED, STATE_SETUP
@@ -22890,6 +27415,74 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case value
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/TakeInboxRequest`.
+        internal struct TakeInboxRequest: Codable, Hashable, Sendable {
+            /// How many at most, 1 to 100: 20 unless you say.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TakeInboxRequest/limit`.
+            internal var limit: Swift.Int32?
+            /// With nothing new, wait up to this long for something (at most 55 s); unset: answer at once.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TakeInboxRequest/wait`.
+            internal var wait: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TakeInboxRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `TakeInboxRequest`.
+            ///
+            /// - Parameters:
+            ///   - limit: How many at most, 1 to 100: 20 unless you say.
+            ///   - wait: With nothing new, wait up to this long for something (at most 55 s); unset: answer at once.
+            ///   - workspace:
+            internal init(
+                limit: Swift.Int32? = nil,
+                wait: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.limit = limit
+                self.wait = wait
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case limit
+                case wait
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/TakeInboxResponse`.
+        internal struct TakeInboxResponse: Codable, Hashable, Sendable {
+            /// What's new, oldest first, from every workspace you're in (your inbox has one place): taken now.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TakeInboxResponse/items`.
+            internal var items: [Components.Schemas.InboxItem]?
+            /// the summaries of everything they link, once each
+            ///
+            /// - Remark: Generated from `#/components/schemas/TakeInboxResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// What's still waiting after these: take again for them.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TakeInboxResponse/unread`.
+            internal var unread: Swift.Int32?
+            /// Creates a new `TakeInboxResponse`.
+            ///
+            /// - Parameters:
+            ///   - items: What's new, oldest first, from every workspace you're in (your inbox has one place): taken now.
+            ///   - linked: the summaries of everything they link, once each
+            ///   - unread: What's still waiting after these: take again for them.
+            internal init(
+                items: [Components.Schemas.InboxItem]? = nil,
+                linked: Components.Schemas.Linked? = nil,
+                unread: Swift.Int32? = nil
+            ) {
+                self.items = items
+                self.linked = linked
+                self.unread = unread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case items
+                case linked
+                case unread
             }
         }
         /// - Remark: Generated from `#/components/schemas/TapActionRequest`.
@@ -23459,6 +28052,114 @@ extension Components {
                 case name
             }
         }
+        /// terminal.drive: an agent let into a shell sends to it, reads it, or waits for words on it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TerminalDriveParams`.
+        internal struct TerminalDriveParams: Codable, Hashable, Sendable {
+            /// The agent driving.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TerminalDriveParams/handle`.
+            internal var handle: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TerminalDriveParams/keys`.
+            internal var keys: [Swift.String]?
+            /// read: how many lines.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TerminalDriveParams/lines`.
+            internal var lines: Swift.Int64?
+            /// - Remark: Generated from `#/components/schemas/TerminalDriveParams/op`.
+            internal var op: Components.Schemas.TerminalDriveParamsOp?
+            /// wait: a regular expression, and how long.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TerminalDriveParams/pattern`.
+            internal var pattern: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TerminalDriveParams/terminal`.
+            internal var terminal: Components.Schemas.TerminalId
+            /// send: text, then keys (C-c, Enter, F5).
+            ///
+            /// - Remark: Generated from `#/components/schemas/TerminalDriveParams/text`.
+            internal var text: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TerminalDriveParams/timeout`.
+            internal var timeout: Swift.String?
+            /// Creates a new `TerminalDriveParams`.
+            ///
+            /// - Parameters:
+            ///   - handle: The agent driving.
+            ///   - keys:
+            ///   - lines: read: how many lines.
+            ///   - op:
+            ///   - pattern: wait: a regular expression, and how long.
+            ///   - terminal:
+            ///   - text: send: text, then keys (C-c, Enter, F5).
+            ///   - timeout:
+            internal init(
+                handle: Swift.String? = nil,
+                keys: [Swift.String]? = nil,
+                lines: Swift.Int64? = nil,
+                op: Components.Schemas.TerminalDriveParamsOp? = nil,
+                pattern: Swift.String? = nil,
+                terminal: Components.Schemas.TerminalId,
+                text: Swift.String? = nil,
+                timeout: Swift.String? = nil
+            ) {
+                self.handle = handle
+                self.keys = keys
+                self.lines = lines
+                self.op = op
+                self.pattern = pattern
+                self.terminal = terminal
+                self.text = text
+                self.timeout = timeout
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case handle
+                case keys
+                case lines
+                case op
+                case pattern
+                case terminal
+                case text
+                case timeout
+            }
+        }
+        /// Known values: OP_UNSPECIFIED, OP_SEND, OP_READ, OP_WAIT
+        ///
+        /// - Remark: Generated from `#/components/schemas/TerminalDriveParamsOp`.
+        internal typealias TerminalDriveParamsOp = Swift.String
+        /// - Remark: Generated from `#/components/schemas/TerminalDriveResult`.
+        internal struct TerminalDriveResult: Codable, Hashable, Sendable {
+            /// wait: seen in time.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TerminalDriveResult/matched`.
+            internal var matched: Swift.Bool?
+            /// send: bytes sent.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TerminalDriveResult/sent`.
+            internal var sent: Swift.String?
+            /// The screen.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TerminalDriveResult/text`.
+            internal var text: Swift.String?
+            /// Creates a new `TerminalDriveResult`.
+            ///
+            /// - Parameters:
+            ///   - matched: wait: seen in time.
+            ///   - sent: send: bytes sent.
+            ///   - text: The screen.
+            internal init(
+                matched: Swift.Bool? = nil,
+                sent: Swift.String? = nil,
+                text: Swift.String? = nil
+            ) {
+                self.matched = matched
+                self.sent = sent
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case matched
+                case sent
+                case text
+            }
+        }
         /// Known values: DRIVER_MODE_UNSPECIFIED, DRIVER_MODE_READ, DRIVER_MODE_TYPE
         ///
         /// - Remark: Generated from `#/components/schemas/TerminalDriverMode`.
@@ -23484,6 +28185,186 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/TerminalKind`.
         internal typealias TerminalKind = Swift.String
+        /// terminal.open: an app's terminal on this machine: an agent's session, or a shell.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TerminalOpenParams`.
+        internal struct TerminalOpenParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenParams/cols`.
+            internal var cols: Swift.Int64?
+            /// A shell's command, run at once.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenParams/command`.
+            internal var command: Swift.String?
+            /// An agent let into the shell, until when, and what it may do.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenParams/driver`.
+            internal var driver: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenParams/driverMode`.
+            internal var driverMode: Components.Schemas.TerminalDriverMode?
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenParams/driverUntil`.
+            internal var driverUntil: Foundation.Date?
+            /// A shell's folder.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenParams/folder`.
+            internal var folder: Swift.String?
+            /// A session's agent.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenParams/handle`.
+            internal var handle: Swift.String?
+            /// The app may type (a shell).
+            ///
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenParams/keys`.
+            internal var keys: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenParams/kind`.
+            internal var kind: Components.Schemas.TerminalKind?
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenParams/openId`.
+            internal var openId: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenParams/rows`.
+            internal var rows: Swift.Int64?
+            /// The app's key, sealed for this machine.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenParams/sealedKey`.
+            internal var sealedKey: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenParams/signed`.
+            internal var signed: Components.Schemas.Signed?
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenParams/terminal`.
+            internal var terminal: Components.Schemas.TerminalId
+            /// Creates a new `TerminalOpenParams`.
+            ///
+            /// - Parameters:
+            ///   - cols:
+            ///   - command: A shell's command, run at once.
+            ///   - driver: An agent let into the shell, until when, and what it may do.
+            ///   - driverMode:
+            ///   - driverUntil:
+            ///   - folder: A shell's folder.
+            ///   - handle: A session's agent.
+            ///   - keys: The app may type (a shell).
+            ///   - kind:
+            ///   - openId:
+            ///   - rows:
+            ///   - sealedKey: The app's key, sealed for this machine.
+            ///   - signed:
+            ///   - terminal:
+            internal init(
+                cols: Swift.Int64? = nil,
+                command: Swift.String? = nil,
+                driver: Swift.String? = nil,
+                driverMode: Components.Schemas.TerminalDriverMode? = nil,
+                driverUntil: Foundation.Date? = nil,
+                folder: Swift.String? = nil,
+                handle: Swift.String? = nil,
+                keys: Swift.Bool? = nil,
+                kind: Components.Schemas.TerminalKind? = nil,
+                openId: Swift.String? = nil,
+                rows: Swift.Int64? = nil,
+                sealedKey: Swift.String? = nil,
+                signed: Components.Schemas.Signed? = nil,
+                terminal: Components.Schemas.TerminalId
+            ) {
+                self.cols = cols
+                self.command = command
+                self.driver = driver
+                self.driverMode = driverMode
+                self.driverUntil = driverUntil
+                self.folder = folder
+                self.handle = handle
+                self.keys = keys
+                self.kind = kind
+                self.openId = openId
+                self.rows = rows
+                self.sealedKey = sealedKey
+                self.signed = signed
+                self.terminal = terminal
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case cols
+                case command
+                case driver
+                case driverMode
+                case driverUntil
+                case folder
+                case handle
+                case keys
+                case kind
+                case openId
+                case rows
+                case sealedKey
+                case signed
+                case terminal
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/TerminalOpenResult`.
+        internal struct TerminalOpenResult: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenResult/bytesIn`.
+            internal var bytesIn: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenResult/bytesOut`.
+            internal var bytesOut: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenResult/cols`.
+            internal var cols: Swift.Int64?
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenResult/folder`.
+            internal var folder: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenResult/handle`.
+            internal var handle: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenResult/kind`.
+            internal var kind: Components.Schemas.TerminalKind?
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenResult/pane`.
+            internal var pane: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenResult/rows`.
+            internal var rows: Swift.Int64?
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenResult/seconds`.
+            internal var seconds: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenResult/terminal`.
+            internal var terminal: Components.Schemas.TerminalId?
+            /// Creates a new `TerminalOpenResult`.
+            ///
+            /// - Parameters:
+            ///   - bytesIn:
+            ///   - bytesOut:
+            ///   - cols:
+            ///   - folder:
+            ///   - handle:
+            ///   - kind:
+            ///   - pane:
+            ///   - rows:
+            ///   - seconds:
+            ///   - terminal:
+            internal init(
+                bytesIn: Swift.String? = nil,
+                bytesOut: Swift.String? = nil,
+                cols: Swift.Int64? = nil,
+                folder: Swift.String? = nil,
+                handle: Swift.String? = nil,
+                kind: Components.Schemas.TerminalKind? = nil,
+                pane: Swift.String? = nil,
+                rows: Swift.Int64? = nil,
+                seconds: Swift.String? = nil,
+                terminal: Components.Schemas.TerminalId? = nil
+            ) {
+                self.bytesIn = bytesIn
+                self.bytesOut = bytesOut
+                self.cols = cols
+                self.folder = folder
+                self.handle = handle
+                self.kind = kind
+                self.pane = pane
+                self.rows = rows
+                self.seconds = seconds
+                self.terminal = terminal
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case bytesIn
+                case bytesOut
+                case cols
+                case folder
+                case handle
+                case kind
+                case pane
+                case rows
+                case seconds
+                case terminal
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/TestWorkflowRequest`.
         internal struct TestWorkflowRequest: Codable, Hashable, Sendable {
             /// The event to try, as its trigger would give it: free JSON, as a sender's body is. Default: the last its trigger saw, else a sample.

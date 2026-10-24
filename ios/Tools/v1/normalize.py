@@ -31,4 +31,4 @@ def walk(node):
 
 
 spec = walk(json.load(sys.stdin))
-json.dump(spec, sys.stdout, indent=1, sort_keys=True)
+json.dump(spec, sys.stdout, indent=1, sort_keys=True, ensure_ascii=False)   # an emoji as itself: the generator reads no surrogate pairs

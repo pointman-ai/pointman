@@ -958,8 +958,8 @@ struct API {
     func runCommand(_ kind: String, machine: String?, params: [String: Any] = [:], wait: Duration = .seconds(30)) async throws -> JSONValue {
         let ws = try await ws(), v1 = v1
         // the params as the extension takes them, keys and all
-        let container = try JSONDecoder().decode(OpenAPIObjectContainer.self, from: JSONSerialization.data(withJSONObject: params))
-        let ask = Components.Schemas.Job(kind: kind, machine: machine.map { .init($0) }, params: container)
+        let fields = try JSONDecoder().decode([String: JSONValue].self, from: JSONSerialization.data(withJSONObject: params))
+        let ask = Components.Schemas.Job(kind: kind, machine: machine.map { .init($0) }, params: try BoardV1.jobParams(kind, fields))
         var job: Components.Schemas.Job?
         switch try await v1.client.createJob(path: .init(workspace: ws), body: .json(.init(job: ask, requestId: UUID().uuidString))) {
         case .created(let made): job = try made.body.json.job
@@ -969,7 +969,7 @@ struct API {
         let until = ContinuousClock.now + wait
         while true {
             let state = BoardV1.word(job?.state, "STATE_") ?? ""
-            if state == "done" { return job?.result.flatMap(V1Models.json) ?? .null }
+            if state == "done" { return V1Models.jobFields(job?.result).map(JSONValue.object) ?? .null }
             if ["failed", "cancelled"].contains(state) {
                 throw CommandFailed(message: job?.message ?? "\(kind) \(state).")
             }
