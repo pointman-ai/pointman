@@ -158,12 +158,9 @@ impl Offers {
 /// Where this node offers what it offers: `{iroh, relay, addrs}`, as job 1's result says it.
 pub fn offer(endpoint: &Endpoint) -> agents_move_result::Offer {
     let addr = endpoint.addr();
-    agents_move_result::Offer {
-        iroh: endpoint.id().to_string(),
-        relay: addr.relay_urls().next().map(|u| u.to_string()),
-        addrs: addr.ip_addrs().map(|a| a.to_string()).collect(),
-        ..Default::default()
-    }
+    let relay = addr.relay_urls().next().map(|u| u.to_string());
+    let addrs = addr.ip_addrs().map(|a| a.to_string()).collect();
+    agents_move_result::Offer { iroh: endpoint.id().to_string(), relay, addrs, ..Default::default() }
 }
 
 /// [`offer`] as today's JSON.
