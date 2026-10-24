@@ -53,8 +53,8 @@ def test_a_design_shared_with_its_link_opens_in_claude(env):  # noqa: F811
     v1 = c.get(f"/v1/workspaces/ws_1/files/file_{out['asset_id']}", headers=app_token(env["data"], "james", "x")).json()
     assert v1["latest"]["link"] == {"url": "https://claude.ai/design/p/0f3c", "label": "Open in Claude"}
     text, _ = call(c, scene, "get_file", file=out["asset_id"])
-    assert re.search(r"^latest:\n(  .*\n)*  link:\n    url: https://claude\.ai/design/p/0f3c\n    label: Open in Claude$", text,
-                     re.M), text
+    latest = re.search(r"^latest:\n((?:  .*\n)*)", text, re.M)   # the newest version's link and label
+    assert latest and "link:\n    url: https://claude.ai/design/p/0f3c\n    label: Open in Claude\n" in latest[1], text
 
     # a revision at the same path: v2 of the same card, with its own link
     req2 = share("https://claude.ai/design/p/0f3c?rev=2")
