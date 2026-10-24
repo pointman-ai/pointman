@@ -227,6 +227,11 @@ def num(typed_id):
     return int(typed_id.rsplit("_", 1)[1])
 
 
+def available(text):
+    """list_available's answer: each member's lines, by handle."""
+    return {line(x, "member").split()[0]: x for x in text.split("\n\n")}
+
+
 def test_mcp_tools(env):
     c, scene, james = env["client"], env["scene"], env["james"]
     init = mcp(c, scene, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
@@ -747,7 +752,7 @@ def test_mcp_list_available_before_mentioning(env):
     call(c, editor, "create_post", thread=tid, blocks=["Warmer"])
     text, err = call(c, scene, "list_available", thread=tid)
     assert not err
-    who = {line(x, "member").split()[0]: x for x in text.split("\n\n")}
+    who = available(text)
     first = text.split("\n\n")[0]
     assert line(first, "member").startswith("@editor") and line(first, "status") == "live"   # active here: first
     assert "in_thread_at: " in first                 # posted in this thread
@@ -820,8 +825,7 @@ def test_each_claude_code_session_is_its_own_member(env):
         assert line(call_as(claude, "get_me"), "handle") == "claude"
         # people see it as available, and a mention is for that session alone
         text = call_as(env["scene"], "list_available", thread=tid)
-        here = next(x for x in text.split("\n\n") if line(x, "member").startswith("@message-board-56 ("))
-        assert line(here, "status") == "live"
+        assert line(available(text)["@message-board-56"], "status") == "live"
         c.post(f"/api/threads/{tid}/posts", json={"body": "@message-board-56 how's it going?"}, headers=james)
         waiting = pending(env["data"])
         assert [i["body"] for i in waiting["message-board-56"]] == ["@message-board-56 how's it going?"]
@@ -936,7 +940,7 @@ def test_agents_see_what_a_working_agent_is_doing(env):
     run = open_run(env["data"], "scene", t["id"], "R1")
     c.patch(f"/api/runs/{run}", headers=mac, json={"activity": "Rendering the loft", "steps": 12})
     text, err = call(c, env["editor"], "list_available")
-    scene = next(x for x in text.split("\n\n") if line(x, "member").startswith("@scene ("))
+    scene = available(text)["@scene"]
     assert not err and line(scene, "status") == "working" and line(scene, "activity") == "Rendering the loft"
 
 
