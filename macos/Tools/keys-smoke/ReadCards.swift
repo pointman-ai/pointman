@@ -109,10 +109,10 @@ private struct ReadCardCore: ClientTransport {
     let signedHash = payload.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }?["request_sha256"] as? String
     await settle(0.6)
     check("↩ on a read card asks the owner's check for 12 h, then signs its hash (kind, lasts and asker) and sends Approve",
-          approved?.state == "approved" && approvals("/approvals/apr_30/approve").count == 1
+          approved?.state == "approved" && approvals("/approvals/apr_30:approve").count == 1
           && checksAsked == ["let mac-m4 read as you for 12 h"] && signedHash == reads.requestSHA256
           && reads.card.text.contains(#""kind":"read","lasts":43200"#) && reads.card.text.contains(#""asker":{"at":"#),
-          "state \(String(describing: approved?.state)), sent \(approvals("/approve")), checks \(checksAsked), signed \(String(describing: signedHash))")
+          "state \(String(describing: approved?.state)), sent \(approvals(":approve")), checks \(checksAsked), signed \(String(describing: signedHash))")
     let until = approved.map { ApprovalCard.outcome($0) } ?? ""
     check("approved, the card stays open with how long it reads: until ends_at", window.attachedSheet != nil
           && approved?.ends != nil && until.hasPrefix("Approved: read-only until "), "sheet \(window.attachedSheet != nil), \(until)")
@@ -121,8 +121,8 @@ private struct ReadCardCore: ClientTransport {
     // Escape closes the card, and denies nothing
     if let open = window.attachedSheet { await press("escape", window: open, gap: 0.8) }
     await settle(0.6)
-    check("Escape closes the card and denies nothing", window.attachedSheet == nil && approvals("/deny").isEmpty,
-          "sheet \(window.attachedSheet != nil), denies \(approvals("/deny"))")
+    check("Escape closes the card and denies nothing", window.attachedSheet == nil && approvals(":deny").isEmpty,
+          "sheet \(window.attachedSheet != nil), denies \(approvals(":deny"))")
 
     // ⌫ denies the next, with no check
     model.approvalAsked = ApprovalAsked(id: "apr_31")
@@ -130,9 +130,9 @@ private struct ReadCardCore: ClientTransport {
     if let open = window.attachedSheet { await press("delete", window: open) }
     for _ in 0..<20 where model.approvals.first(where: { $0.id == "apr_31" })?.state != "denied" { await settle(0.25) }
     check("⌫ on a read card denies it, with no check",
-          model.approvals.first { $0.id == "apr_31" }?.state == "denied" && approvals("/approvals/apr_31/deny").count == 1
+          model.approvals.first { $0.id == "apr_31" }?.state == "denied" && approvals("/approvals/apr_31:deny").count == 1
           && checksAsked.count == 1,
-          "state \(String(describing: model.approvals.first { $0.id == "apr_31" }?.state)), sent \(approvals("/deny")), checks \(checksAsked.count)")
+          "state \(String(describing: model.approvals.first { $0.id == "apr_31" }?.state)), sent \(approvals(":deny")), checks \(checksAsked.count)")
     model.approvalAsked = nil
     await settle(0.8)
 
@@ -146,9 +146,9 @@ private struct ReadCardCore: ClientTransport {
     await settle(0.8)
     check("a kind this app doesn't know opens with Approve off and the line to update the app, and Return signs and sends nothing",
           unknown != nil && newerShown?.matchesCard == false && newerShown.flatMap { ApprovalSigning.refusal($0) } == ApprovalSigning.updateApp
-          && approvals("/approvals/apr_32/approve").isEmpty && checksAsked.count == 1
+          && approvals("/approvals/apr_32:approve").isEmpty && checksAsked.count == 1
           && model.approvals.first { $0.id == "apr_32" }?.isPending == true,
-          "sheet \(unknown != nil), matches \(String(describing: newerShown?.matchesCard)), sent \(approvals("/approve")), checks \(checksAsked.count)")
+          "sheet \(unknown != nil), matches \(String(describing: newerShown?.matchesCard)), sent \(approvals(":approve")), checks \(checksAsked.count)")
     model.approvalAsked = nil
     await settle(0.8)
     for id in ["apr_30", "apr_31", "apr_32"] { model.dismissApproval(id) }

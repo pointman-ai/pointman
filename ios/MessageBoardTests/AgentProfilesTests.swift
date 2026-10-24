@@ -320,7 +320,7 @@ final class AgentProfilesTests: XCTestCase {
                 return (200, Data(#"{"agent": {"id": {"value": "mem_12"}, "handle": "ux2", "name": "UX2", "machine": {"value": "mac-m4"}, "folder": "~/agents/ux2", "client": "CLIENT_CLAUDE", "model": "opus", "tools": "TOOLS_BOARD", "resident": false, "profile": {"value": "loupe"}, "notes": "Our brand is blue: #2A6F8F. Never ship a screen without a dark render.", "voiceSpeed": 1.0, "source": "SOURCE_NODE", "wakes": true}}"#.utf8))
             }
             if path.contains("/health") { return (200, Data(PendingProfileTests.health.utf8)) }
-            if path.hasSuffix("/extensions") { return (200, Data(Self.list.utf8)) }
+            if path.components(separatedBy: "?")[0].hasSuffix("/extensions") { return (200, Data(Self.list.utf8)) }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
         let model = AppModel(api: api)

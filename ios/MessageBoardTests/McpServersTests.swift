@@ -255,12 +255,13 @@ final class McpServersTests: XCTestCase {
         XCTAssertEqual(ExtensionRow.machines(.some(["mac-m4", "nixos"])), "mac-m4 and nixos")
     }
 
-    /// An agent's page lists what's granted it, MCP servers first, and offers the rest, not GitHub (in core).
+    /// An agent's page lists what's granted it, MCP servers first, and offers the rest, not GitHub (in core). A grant is
+    /// the agent's member id now, so its handle is the member's, whatever case the grant was made in.
     func testAnAgentsExtensions() throws {
         let list = try extensions("""
         {"extensions": [
           {"id": {"value": "karpathy"}, "name": "Karpathy", "version": "0.1.0", "kind": "KIND_BEHAVIOUR", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "agents": [{"value": "mem_16"}]},
-          {"id": {"value": "linear"}, "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "mcpServer": {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}},
+          {"id": {"value": "linear"}, "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "agents": [{"value": "mem_16"}], "mcpServer": {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}},
           {"id": {"value": "notion"}, "name": "notion", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "mcpServer": {"name": {"value": "notion"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.notion.com/mcp"}},
           {"id": {"value": "github"}, "name": "GitHub", "version": "1", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_CORE", "state": "STATE_AVAILABLE"},
           {"id": {"value": "spacesheep"}, "name": "Spacesheep", "version": "0.6.0", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE"}],
@@ -493,7 +494,7 @@ final class McpServersTests: XCTestCase {
             if path.hasSuffix("/agents/loupe") {
                 return (200, Data(#"{"agent": {"id": {"value": "mem_5"}, "handle": "loupe", "name": "Loupe", "machine": {"value": "mac-m4"}, "folder": "~/Documents/message-board", "client": "CLIENT_CLAUDE", "tools": "TOOLS_BOARD", "resident": true, "mcpServers": ["claude.ai Gmail"], "voiceSpeed": 1.0, "source": "SOURCE_CORE", "wakes": true, "updatedAt": "2026-10-15T00:40:00Z", "updatedBy": {"value": "mem_9"}}, "linked": {"members": [{"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}"#.utf8))
             }
-            if path.hasSuffix("/extensions") { return (200, fixtures) }
+            if path.components(separatedBy: "?")[0].hasSuffix("/extensions") { return (200, fixtures) }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
         let model = AppModel(api: api)
@@ -797,7 +798,7 @@ final class ExtensionKindsTests: XCTestCase {
             if path.hasSuffix("/me") {
                 return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
-            if path.hasSuffix("/extensions") { return (200, Data(Self.list.utf8)) }
+            if path.components(separatedBy: "?")[0].hasSuffix("/extensions") { return (200, Data(Self.list.utf8)) }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
         let model = AppModel(api: api)
@@ -835,7 +836,7 @@ final class ExtensionKindsTests: XCTestCase {
             if path.hasSuffix("/me") {
                 return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
-            if path.hasSuffix("/extensions") { return (200, Data(Self.list.utf8)) }
+            if path.components(separatedBy: "?")[0].hasSuffix("/extensions") { return (200, Data(Self.list.utf8)) }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
         let model = AppModel(api: api)

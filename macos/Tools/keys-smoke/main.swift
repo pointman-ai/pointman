@@ -1945,7 +1945,7 @@ final class MarketSmoke: URLProtocol {
         if path.hasSuffix("/me") {
             return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
-        if method == "GET", path.hasSuffix("/workspaces/ws_1/extensions") {           // ListExtensions
+        if method == "GET", path.components(separatedBy: "?")[0].hasSuffix("/workspaces/ws_1/extensions") {           // ListExtensions
             guard pomodoroOn.withLock({ $0 }) else { return (200, Data("{}".utf8)) }
             return (200, Data(#"{"extensions": [{"id": {"value": "pomodoro"}, "name": "Pomodoro", "version": "0.3.0", "kind": "KIND_EXTENSION", "state": "STATE_READY", "source": {"repo": "jdoe/pointman-pomodoro"}, "nodes": [{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "state": "running", "version": "0.3.0"}]}]}"#.utf8))
         }
@@ -2057,7 +2057,7 @@ final class MarketSmoke: URLProtocol {
 
     // the app back in front (James, thread 9921 [14478]: resolve 0.3.0 in the panel with 0.4.1 out): the panel reads the
     // marketplace's list, its page and the workspace's extensions again
-    func coreReads() -> Int { sent.withLock { $0.filter { $0.hasPrefix("GET") && $0.hasSuffix("/workspaces/ws_1/extensions") }.count } }
+    func coreReads() -> Int { sent.withLock { $0.filter { $0.hasPrefix("GET") && $0.components(separatedBy: "?")[0].hasSuffix("/workspaces/ws_1/extensions") }.count } }
     func indexReads(_ path: String) -> Int { MarketSmoke.lock.withLock { MarketSmoke.asked.filter { URL(string: $0)?.path == path }.count } }
     let list = "/v1/marketplace/extensions", page = "/v1/marketplace/extensions/jdoe/pomodoro"
     await settle(1.0)
@@ -4940,17 +4940,17 @@ Task { @MainActor in
         // stub: GitHub and two servers.
         let mcpAPI = API(baseURL: URL(string: "http://127.0.0.1:9")!, token: "keys-smoke-mcp")
         let mcpLoaded = Locked(0)
-        let mcpList = (try? JSONSerialization.data(withJSONObject: [
-            ["id": "github", "name": "GitHub", "version": "1", "settings": [:], "kind": "extension", "runs_in": "core"],
-            ["id": "linear", "name": "linear", "version": "1", "settings": [:], "kind": "mcp", "url": "https://mcp.linear.app/mcp", "scope": "all"],
-            ["id": "notion", "name": "notion", "version": "1", "settings": [:], "kind": "mcp", "url": "https://mcp.notion.com/mcp",
-             "oauth": true, "scope": ["mac-m4"], "signed_in": ["mac-m4"]],
-        ])) ?? Data()
+        let mcpList = Data("""
+            {"extensions": [
+              {"id": {"value": "github"}, "name": "GitHub", "version": "1", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_CORE", "state": "STATE_AVAILABLE"},
+              {"id": {"value": "linear"}, "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "mcpServer": {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}},
+              {"id": {"value": "notion"}, "name": "notion", "version": "1", "kind": "KIND_MCP", "scope": {"machines": [{"value": "mac-m4"}]}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "mcpServer": {"name": {"value": "notion"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.notion.com/mcp", "oauth": true, "nodes": [{"value": "mac-m4"}], "signedIn": [{"value": "mac-m4"}]}}]}
+            """.utf8)                                                    // as ListExtensions answers it
         BoardV1.answer(mcpAPI, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {
                 return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
-            if path.hasSuffix("/workspaces/ws_1/extensions") {
+            if path.components(separatedBy: "?")[0].hasSuffix("/workspaces/ws_1/extensions") {
                 mcpLoaded.withLock { $0 += 1 }
                 return (200, mcpList)
             }
