@@ -2,7 +2,7 @@
 //! service (`pointman posts create`, `pointman tasks list`), built when the CLI starts from the API's descriptors
 //! (types.rs) and the doors derived from them (doors.rs), not written here: its request's fields its arguments and
 //! flags, their comments its help. A group clap has too (`secrets`) gets them beside its own verbs, which do what only
-//! a machine does for itself (`secrets run`) or what no method does yet (`github watch`). Each calls its method's route
+//! a machine does for itself (`secrets run`) or what no method does yet (`themes new`). Each calls its method's route
 //! in core (under /next until the switch, TYPES-12) in protobuf's standard JSON, and prints core's answer for people to
 //! read (printer.rs), or as it is with --json. Their twins are core's slash commands, from the same doors
 //! (cli_mirror.rs keeps them mirrored).
