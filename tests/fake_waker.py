@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from messageboard.server import agent_registry, board, db, waking
 from messageboard.server.app import create_app
 from tests.test_server import make_token
+from tests.stream_wire import Typed
 
 KINDS = ["agent.wake", "agent.prompt", "agent.stop", "agent.run", "spawn", "despawn", "rename_agent"]
 
@@ -30,8 +31,8 @@ class FakeNode:
         self.held: list[dict] = []           # taken from the stream, not yet asked for
         self.tokens: dict[str, str] = {}     # spawned agents' board tokens, as its token files hold them
         self._ws = http.websocket_connect("/v1/stream", headers=headers)
-        self.ws = self._ws.__enter__()
-        self.ws.send_json({"t": "hello", "protocol": 1, "node": f"{machine}-rs", "machine": machine,
+        self.ws = Typed(self._ws.__enter__())       # protocol 2: stream.proto's frames (tests/stream_wire.py)
+        self.ws.send_json({"t": "hello", "protocol": 2, "node": f"{machine}-rs", "machine": machine,
                            "version": "0.1.0", "kinds": kinds,
                            **({"clients": [{"id": n, "version": "", "how": "cask"} for n in clients]}
                               if clients is not None else {})})

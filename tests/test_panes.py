@@ -13,11 +13,12 @@ from messageboard.server import db, panes
 from messageboard.server.app import create_app
 from tests.test_server import make_token
 from tests.test_terminals import eventually, next_of, rows
+from tests.stream_wire import opened
 
 GITHUB = {"id": "github", "version": "0.1.0", "state": "running"}
-NODE = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
+NODE = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
         "kinds": ["pane.open"], "extensions": [GITHUB]}
-APP = {"t": "hello", "protocol": 1, "kind": "app", "app": "iPhone", "version": "2.0"}
+APP = {"t": "hello", "protocol": 2, "kind": "app", "app": "iPhone", "version": "2.0"}
 PR = {"url": "https://github.com/pointman-ai/pointman/pull/42"}
 BODY = {"extension": "github", "open": "view", "target": PR, "context": {"thread": "thr_4815", "item": "MB-339",
                                                                           "secret": "dropped"}}
@@ -38,7 +39,7 @@ def core(tmp_path, monkeypatch):
 
 @contextmanager
 def stream(c, headers, hello):
-    with c.websocket_connect("/v1/stream", headers=headers) as ws:
+    with opened(c, headers) as ws:
         ws.send_json(hello)
         assert ws.receive_json()["t"] == "welcome"
         yield ws
@@ -533,7 +534,7 @@ def test_a_node_back_within_the_minute_claims_its_panes_and_carries_on(core, mon
     shows. They wait for it; it claims them straight after its hello and sends their content afresh."""
     c, james = core["c"], core["james"]
     listed = lambda: {p["id"]: p["state"] for p in c.get("/v1/workspaces/ws_1/panes", headers=james).json()}  # noqa: E731
-    with c.websocket_connect("/v1/stream", headers=core["mac"]) as ws:     # a node holds its panes for this long
+    with opened(c, core["mac"]) as ws:     # a node holds its panes for this long
         ws.send_json(NODE)
         assert ws.receive_json()["pane_resume"] == panes.RESUME_SECONDS == 60
     with stream(c, james, APP) as app:

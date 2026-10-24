@@ -440,6 +440,15 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             headers.update(origin)
             content = None
             if call.HasField("body"):
+                try:                                   # the body is text inside the frame: its numbers checked too
+                    numbers.loads(call.body)
+                except numbers.Unbounded as e:
+                    where = f"body.{e.why}" if ": " in e.why and not e.why.startswith("[") else f"body{e.why}" \
+                        if e.why.startswith("[") else f"body: {e.why}"
+                    await send({"t": "reply", "id": cid, "status": 400, "body": {"detail": where}})
+                    return
+                except ValueError:
+                    pass                               # not JSON: the route says so, as over HTTPS
                 content = call.body.encode()           # its JSON text, byte for byte
                 headers.setdefault("content-type", "application/json")
             query = jsonout.as_json(call.query) if call.HasField("query") else None

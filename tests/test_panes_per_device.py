@@ -15,8 +15,9 @@ from messageboard.server.app import create_app, hash_token
 from tests.test_board import call
 from tests.test_server import make_token
 from tests.test_terminals import device_key, next_of, rows
+from tests.stream_wire import opened
 
-APP = {"t": "hello", "protocol": 1, "kind": "app", "app": "app", "version": "2.0"}
+APP = {"t": "hello", "protocol": 2, "kind": "app", "app": "app", "version": "2.0"}
 L = "/v1/workspaces/ws_1/layout"
 
 
@@ -49,7 +50,7 @@ def app_token(data, member: str, name: str) -> dict:
 
 @contextmanager
 def stream(c, headers):
-    with c.websocket_connect("/v1/stream", headers=headers) as ws:
+    with opened(c, headers) as ws:
         ws.send_json(APP)
         assert ws.receive_json()["t"] == "welcome"
         yield ws

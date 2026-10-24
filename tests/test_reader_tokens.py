@@ -7,6 +7,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from messageboard.server import admin, db
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
+from tests.stream_wire import opened
 
 
 def test_a_reader_token_reads_and_nothing_else(env):  # noqa: F811
@@ -28,7 +29,7 @@ def test_a_reader_token_reads_and_nothing_else(env):  # noqa: F811
         r = c.request(method, path, json=body, headers=reader)
         assert r.status_code == 403 and r.json()["error"]["message"] == "a read-only token: GET and HEAD only", path
     with pytest.raises(WebSocketDisconnect) as closed:
-        with c.websocket_connect("/v1/stream", headers=reader) as ws:
+        with opened(c, reader) as ws:
             ws.receive_json()
     assert closed.value.code == 4403
     # an ordinary token still writes; and owners can make reader tokens from the apps too

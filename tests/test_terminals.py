@@ -19,10 +19,11 @@ from messageboard.server.app import create_app
 from tests import sealing
 from tests.fake_waker import open_run
 from tests.test_server import make_token
+from tests.stream_wire import opened
 
-NODE = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
+NODE = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
         "kinds": ["terminal.open", "session.answer"]}
-APP = {"t": "hello", "protocol": 1, "kind": "app", "app": "iPhone", "version": "2.0"}
+APP = {"t": "hello", "protocol": 2, "kind": "app", "app": "iPhone", "version": "2.0"}
 OPTIONS = [{"key": "1", "label": "Yes"}, {"key": "2", "label": "Yes, and don't ask again"}, {"key": "3", "label": "No"}]
 
 
@@ -68,7 +69,7 @@ def fast(monkeypatch):
 
 @contextmanager
 def stream(c, headers, hello):
-    with c.websocket_connect("/v1/stream", headers=headers) as ws:
+    with opened(c, headers) as ws:
         ws.send_json(hello)
         welcome = ws.receive_json()
         assert welcome["t"] == "welcome"

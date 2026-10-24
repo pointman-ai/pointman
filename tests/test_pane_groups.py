@@ -17,6 +17,7 @@ from tests.conftest import put_in_catalogue
 from tests.test_extensions import MINIMAL
 from tests.test_server import make_token
 from tests.test_terminals import eventually, next_of, rows
+from tests.stream_wire import opened
 
 TRACE = """
 [extension]
@@ -46,10 +47,10 @@ format = "blocks"
 opens = ["menu"]
 """
 RUNNING = [{"id": "trace", "version": "0.1.0", "state": "running"}]
-STUDIO = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
+STUDIO = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
           "kinds": ["pane.open"], "extensions": RUNNING}
 AIR = {**STUDIO, "node": "air-rs", "machine": "air"}
-APP = {"t": "hello", "protocol": 1, "kind": "app", "app": "iPhone", "version": "2.0"}
+APP = {"t": "hello", "protocol": 2, "kind": "app", "app": "iPhone", "version": "2.0"}
 URL = "/v1/workspaces/ws_1/panes"
 LIVE = {"extension": "trace", "open": "live", "target": {}}
 
@@ -70,7 +71,7 @@ def core(tmp_path, monkeypatch):
 
 @contextmanager
 def stream(c, headers, hello):
-    with c.websocket_connect("/v1/stream", headers=headers) as ws:
+    with opened(c, headers) as ws:
         ws.send_json(hello)
         assert ws.receive_json()["t"] == "welcome"
         yield ws

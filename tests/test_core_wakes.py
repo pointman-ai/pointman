@@ -14,10 +14,11 @@ from messageboard.server import waking
 from messageboard.server.app import create_app
 from tests.fake_waker import on_node, pending
 from tests.test_server import make_token
+from tests.stream_wire import opened
 
 AGENT = {"handle": "scene", "machine": "studio", "folder": "~/scene", "client": "claude", "model": None,
          "mcp": "board", "idle_minutes": 30, "max_runs_per_hour": 12, "behaviors": ["karpathy"]}
-HELLO = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
+HELLO = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
          "kinds": ["agent.wake", "agent.prompt", "agent.stop"]}
 
 
@@ -38,7 +39,7 @@ def core(tmp_path, monkeypatch):
 
 @contextmanager
 def node(c, headers):
-    with c.websocket_connect("/v1/stream", headers=headers) as ws:
+    with opened(c, headers) as ws:
         ws.send_json(HELLO)
         assert ws.receive_json()["t"] == "welcome"
         yield ws

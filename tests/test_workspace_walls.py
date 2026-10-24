@@ -20,6 +20,7 @@ from messageboard.server import db
 from messageboard.server.app import create_app
 from tests import test_board
 from tests.test_server import make_token
+from tests.stream_wire import opened
 
 SEVERITIES = ("wakes", "secrets", "writes", "reads")    # worst first
 
@@ -682,7 +683,7 @@ def test_b_cant_send_jobs_to_as_machine(walls, a_machine):
 
 # ---------------------------------------------------------------- the stream (stream.py, v1/events.py)
 
-APP = {"t": "hello", "protocol": 1, "kind": "app", "app": "iPhone", "version": "2.0"}
+APP = {"t": "hello", "protocol": 2, "kind": "app", "app": "iPhone", "version": "2.0"}
 
 
 def frames_until(ws, done, limit=200) -> list[dict]:
@@ -701,7 +702,7 @@ def test_bs_app_gets_none_of_as_events(walls, a_thread):
     sees only B's."""
     c = walls["c"]
     b = b_thread(walls)
-    with c.websocket_connect("/v1/stream", headers=walls["bea"]) as ws:
+    with opened(c, walls["bea"]) as ws:
         ws.send_json(APP)
         if ws.receive_json()["t"] != "welcome":
             raise Setup("no welcome")
@@ -719,7 +720,7 @@ def test_bs_app_gets_none_of_as_events(walls, a_thread):
 def test_as_app_gets_none_of_bs_events(walls):
     c = walls["c"]
     ch = made(c.post("/api/channels", headers=walls["bea"], json={"name": "bravo-ops"}))["id"]
-    with c.websocket_connect("/v1/stream", headers=walls["ada"]) as ws:
+    with opened(c, walls["ada"]) as ws:
         ws.send_json(APP)
         if ws.receive_json()["t"] != "welcome":
             raise Setup("no welcome")
@@ -1080,7 +1081,7 @@ def test_b_cant_open_a_terminal_on_as_machine(walls, a_machine):
         pairing.mark_device(cx, "bea")
     finally:
         cx.close()
-    hello = {"t": "hello", "protocol": 1, "node": "alpha-rs", "machine": "alpha-mac", "version": "0.1.0",
+    hello = {"t": "hello", "protocol": 2, "node": "alpha-rs", "machine": "alpha-mac", "version": "0.1.0",
              "kinds": ["terminal.open", "session.answer"]}
     key = sealing.seal_terminal_key(b"k" * 32, sealing.public_key(a_machine["key"]), "alpha-mac", "shell")
     with walls["c"].websocket_connect("/v1/stream", headers=walls["anode"]) as ws:
