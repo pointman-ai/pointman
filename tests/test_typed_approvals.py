@@ -8,7 +8,7 @@ from messageboard.server import approvals
 from tests.test_agent_profiles import say
 from tests.test_approvals import ASK, ASKER, READ, james_device, signed
 from tests.test_dependencies import index, world  # noqa: F401  (fixtures)
-from tests.test_profile_upgrades import APPROVE, land, loupe
+from tests.test_profile_upgrades import land, loupe
 from tests.test_terminals import core, sign  # noqa: F401  (core: a fixture)
 
 V1 = "/v1/workspaces/ws_1"
@@ -130,12 +130,12 @@ def test_a_setup_card_approved_through_next_runs_its_plan_on_v1(world):  # noqa:
                   {"id": "karpathy", "kind": "NEED_KIND_NODE", "version": ">=0.3",
                    "state": "NEED_STATE_NOT_IN_CATALOGUE", "action": "NEED_ACTION_ADD"}],
         "rules": ["Bash(xcodebuild:*)"]}
-    assert card["plan"] == [{"method": "POST", "path": f"{V1}/extensions/opendesign/install",
-                             "body": {"nodes": ["studio"]}}]
+    assert card["plan"] == [{"method": "POST", "path": f"{V1}/extensions/opendesign:install",
+                             "body": {"nodes": [{"value": "studio"}]}}]       # InstallExtension, typed
     got = ok(allow(w, card))["approval"]
     assert got["state"] == "STATE_DONE"
     assert [(x["method"], x["path"], x["status"]) for x in got["calls"]] == [
-        ("POST", f"{V1}/extensions/opendesign/install", 202)]
+        ("POST", f"{V1}/extensions/opendesign:install", 200)]
     audit = ok(w.c.get(f"{NEXT}/auditEvents", headers=w.james))
     install = next(x for x in audit["auditEvents"] if x["action"] == "extension.install")
     assert next(m["handle"] for m in audit["linked"]["members"] if m["id"] == install["by"]) == "james"
@@ -151,10 +151,10 @@ def test_an_upgrade_card_approved_through_next(world):  # noqa: F811
     assert card["kind"] == "KIND_UPGRADE"
     assert card["upgrade"] == {"profile": "loupe", "fromVersion": "0.3.0", "toVersion": "0.4.0",
                                "added": {"rules": ["Bash(npm:*)"]}}
-    assert card["plan"] == [{"method": "POST", "path": APPROVE.format("0.4.0")}]   # no body, as the hash has it
+    approve = f"{V1}/extensions/loupe:approve"                                  # ApproveExtension, typed
+    assert card["plan"] == [{"method": "POST", "path": approve, "body": {"version": "0.4.0"}}]
     got = ok(allow(w, card))["approval"]
-    assert got["state"] == "STATE_DONE" and [(x["path"], x["status"]) for x in got["calls"]] == [
-        (APPROVE.format("0.4.0"), 200)]
+    assert got["state"] == "STATE_DONE" and [(x["path"], x["status"]) for x in got["calls"]] == [(approve, 200)]
     newest = ok(w.c.get("/v1/packages/loupe/versions", headers=w.mac))["versions"][0]
     assert (newest["version"], newest["state"]) == ("0.4.0", "STATE_APPROVED")
 
