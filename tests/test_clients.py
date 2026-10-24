@@ -43,10 +43,8 @@ def test_an_extensions_kind_stays_open_in_the_spec(env):  # noqa: F811
     schemas = env["client"].get("/v1/openapi.json").json()["components"]["schemas"]
     kind = schemas["Extension"]["properties"]["kind"]
     kind = schemas[kind["$ref"].rsplit("/", 1)[-1]] if "$ref" in kind else kind
-    # GAP (TYPES-12): the typed spec gives every enum its values (ExtensionKind: KIND_EXTENSION, …, KIND_PROFILE),
-    # so a kind added later is one an app's generated client doesn't know
-    assert kind["type"] == "string" and "enum" not in kind, kind
-    for known in ("extension", "behaviour", "mcp", "client"):
+    assert kind["type"] == "string" and "enum" not in kind, kind          # its known values in its description
+    for known in ("KIND_EXTENSION", "KIND_BEHAVIOUR", "KIND_MCP", "KIND_CLIENT"):
         assert known in kind["description"], known
 
 

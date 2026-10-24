@@ -365,8 +365,6 @@ def test_pointman_core_ext_lists_and_takes_out(gh):
     added = http.post(f"/v1/workspaces/{ws}/extensions", json={"repo": "pointman-ai/mb-rota", "tag": None})
     assert added.status_code < 300 and added.json()["extension"]["source"]["tag"] == "v0.6.0", added.text
     admin = RemoteAdmin("", "", http=http)
-    # GAP (TYPES-12): `pointman core ext` (cli.py's RemoteAdmin: _ws, extensions, remove_extension, and core_ext's
-    # rows) reads today's /v1 JSON: GetMe's workspaces, ListExtensions' and DeleteExtension's answers are typed now
     rows = core_ext(admin, argparse.Namespace(ext_action="list")).splitlines()
     assert any(r.split()[:3] == ["rota", "0.6.0", "pointman-ai/mb-rota"] for r in rows)
     assert any(r.split()[:3] == ["blender", "0.1.1", "pointman-ai/pointman-blender"] for r in rows)   # its own repo's
@@ -522,8 +520,6 @@ def test_githubs_machine_half_comes_from_its_own_repo_and_is_one_github(gh):
     release(c, "pointman-ai/mb-github", "v0.1.0")
     fake.releases["pointman-ai/pointman-github"] = {"v0.1.0": github_files()}
     r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "github"}, headers=james)
-    # GAP (TYPES-12): CreateExtension answers the workspace's GitHub (core's App: no source, core's version), not the
-    # release it added from pointman-ai/pointman-github
     assert r.status_code == 201 and r.json()["extension"]["source"]["repo"] == "pointman-ai/pointman-github", r.text
     assert c.get("/v1/extensions/github/package", headers=mac).status_code == 200
     fake.releases["pointman-ai/pointman-github"]["v0.2.0"] = github_files("0.2.0")
