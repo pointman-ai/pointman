@@ -179,8 +179,10 @@ def typed(d: dict, who: dict) -> blocks_pb2.Block:
         if d.get("lines"):
             raise NoHome("a diff's lines")
         for f in d["files"]:
-            fd = out.code.diff.files.add(path=f["path"], status=f.get("status") or "", patch=f.get("patch") or "",
-                                         additions=f.get("additions") or 0, deletions=f.get("deletions") or 0)
+            fd = out.code.diff.files.add(path=f["path"], status=f.get("status") or "", patch=f.get("patch") or "")
+            for count in ("additions", "deletions"):
+                if f.get(count) is not None:
+                    setattr(fd, count, f[count])
             if f.get("previous_path") is not None:
                 fd.previous_path = f["previous_path"]
     elif kind == "image":
@@ -473,7 +475,8 @@ def block_dict(b: blocks_pb2.Block, handles: dict[str, str] | None = None) -> di
     elif family == "code":
         put("diff", files=[{k: v for k, v in {
             "path": f.path, "previous_path": f.previous_path if f.HasField("previous_path") else None,
-            "status": f.status or None, "additions": f.additions or None, "deletions": f.deletions or None,
+            "status": f.status or None, "additions": f.additions if f.HasField("additions") else None,
+            "deletions": f.deletions if f.HasField("deletions") else None,
             "patch": f.patch or None}.items() if v is not None} for f in b.code.diff.files])
     elif family == "files":
         if len(b.files.files) != 1:

@@ -61,6 +61,9 @@ KINDS = [
     ({"type": "code", "id": "co1", "text": "x", "lines": [5]}, "code"),
     ({"type": "diff", "id": "d", "files": [{"path": "a.py", "previous_path": "b.py", "status": "renamed",
                                             "additions": 3, "deletions": 1, "patch": "@@ -1 +1 @@"}]}, "code"),
+    # a new file's diff: 0 deletions is a count, not left out (typesmovein, 5918 [20069])
+    ({"type": "diff", "id": "d0", "files": [{"path": "new.py", "status": "added", "additions": 12, "deletions": 0,
+                                             "patch": "@@ -0,0 +1 @@"}]}, "code"),
     ({"type": "image", "id": "img", "file": "asset_42", "alt": "the loft", "width": 320, "height": 180}, "files"),
     ({"type": "empty", "id": "e", "title": "Nothing yet", "note": "come back later"}, "empty"),
     # panes.md's, typed in their own views (TYPES-9)

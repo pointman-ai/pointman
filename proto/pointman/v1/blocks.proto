@@ -270,8 +270,8 @@ message Code {
       string path = 1;
       optional string previous_path = 2;
       string status = 3;
-      int32 additions = 4;
-      int32 deletions = 5;
+      optional int32 additions = 4;  // (optional: a 0 comes back as 0, typesmovein [20069])
+      optional int32 deletions = 5;
       string patch = 6;
     }
   }
