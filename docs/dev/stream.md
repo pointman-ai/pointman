@@ -36,7 +36,7 @@ it, rides on it.
 | `gap` | core → app | Too far behind to replay: reload, then follow from its cursor (apps only). |
 | `term` | app ↔ node, through core | A terminal's encrypted bytes, relayed by id ([below](#terminals-on-the-stream)). |
 | `term_ctl` | app ↔ node, through core | A terminal's control: resize, keys, close, reattach (an app's); opened, closed, direct, driver, resumed, resume (a node's); away (core's). |
-| `pane` | node ↔ app, through core | A pane's content and inputs: set, patch, refused, file (the node's); input (an app's) ([panes.md](panes.md#frames)). |
+| `pane` | node ↔ app, through core | A pane's content and inputs: set, edit (or a node before TYPES-9's patch), refused, file (the node's); input (an app's) ([panes.md](panes.md#frames)). |
 | `pane_ctl` | node ↔ app, through core | A pane's control: opened, title, closed, direct, controlled, resume (a node's); context, resend, get (an app's); close (either's); control (core's). |
 | `panes_held` | app → core | The panes it shows now, once per connection: core closes the others its token opened. |
 | `config` | core → node | A person's settings changed (their new `version`): the node reads them again and writes its files. |

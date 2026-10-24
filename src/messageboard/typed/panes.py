@@ -15,7 +15,7 @@ from ..server.v1.models import LayoutIn, LayoutOut, NewPane, PaneControlIn
 from .blocks import block_pb, handles, plain
 from .permissions import signed
 from .routes import Call
-from .v1bits import link, checked, handle_of, members, paged, stamp, value
+from .v1bits import checked, handle_of, link, members, paged, stamp, value
 
 Pane, Layout = panes_pb2.Pane, panes_pb2.PaneLayout
 

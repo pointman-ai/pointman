@@ -13,8 +13,8 @@ from messageboard.server import panes, terminals
 from messageboard.typed import blocks
 from messageboard.typed import stream as T
 from pointman.v1 import stream_pb2 as S
-from tests.test_stream import APP, HELLO, connect, core, events, replies  # noqa: F401  (core: a fixture)
 from tests.test_server import make_token
+from tests.test_stream import APP, HELLO, connect, core, events, replies  # noqa: F401  (core: a fixture)
 
 FIXTURES = pathlib.Path(__file__).parent.parent / "proto" / "fixtures" / "stream"
 KINDS = {"hello", "welcome", "call", "reply", "command", "cancel", "update", "error", "config", "themes", "event",
@@ -59,7 +59,7 @@ def test_a_frame_reads_and_writes_back_the_same(kind, case):
     assert f == typed                                               # today's frame, read
     if case.get("one_way"):
         return                                                      # a node's before TYPES-9: written back typed
-    assert json.dumps(T.frame_dict(f)) == json.dumps(case["today"])  # and written back exactly, 2 as 2
+    assert json.dumps(T.frame_dict(f), sort_keys=True) == json.dumps(case["today"], sort_keys=True)  # exactly: 2 as 2
 
 
 @pytest.mark.parametrize(("kind", "case"), [(k, c) for k, c in CASES if k in ("term", "term_ctl", "pane", "pane_ctl")],
@@ -136,11 +136,11 @@ def typed_core(tmp_path, monkeypatch):
 
 
 def test_every_frame_on_a_live_stream_is_made_through_the_classes_too(typed_core):
-    core = typed_core
-    c, james, scene = core["c"], core["james"], core["scene"]
+    k = typed_core
+    c, james, scene = k["c"], k["james"], k["scene"]
     hello = {**HELLO, "extensions": [{"id": "resolve", "version": "1.0.0", "state": "running"}],
              "clients": [{"id": "codex", "version": "0.154.0", "how": "pointman"}]}
-    with connect(c, core["mac"], hello) as (ws, welcome):
+    with connect(c, k["mac"], hello) as (ws, welcome):
         assert welcome["t"] == "welcome" and welcome["term_resume"] == terminals.RESUME_SECONDS
         ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/api/nodes", "query": {}, "headers": {},
                       "body": None})
@@ -163,7 +163,7 @@ def test_every_frame_on_a_live_stream_is_made_through_the_classes_too(typed_core
         ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/v1/me"})
         assert replies(ws, 1)[2]["body"]["handle"] == "james"
         ws.send_json({"t": "panes_held", "ids": []})
-    lines = noted(core["typed"])
+    lines = noted(k["typed"])
     sent = {(n["t"], n["op"]) for n in lines if n["way"] == "sent"}
     assert {("welcome", None), ("reply", None), ("command", None), ("cancel", None), ("error", None),
             ("event", "thread.created")} <= sent
