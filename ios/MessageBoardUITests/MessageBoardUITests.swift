@@ -1569,10 +1569,10 @@ final class MessageBoardUITests: XCTestCase {
         let line = app.descendants(matching: .any)["side-line"].firstMatch
         if UIDevice.current.userInterfaceIdiom == .pad {   // the iPad's columns open a thread from its link, once it's up
             XCTAssertTrue(app.descendants(matching: .any)["tiles"].firstMatch.waitForExistence(timeout: 60), "the iPad's tiles")
-            sleep(2)
-            for _ in 0..<2 where !line.exists {
+            sleep(5)                                    // the board's saved layout, in: it put back the empty panel
+            for _ in 0..<3 {
                 app.open(URL(string: "messageboard://thread/\(n)")!)
-                _ = line.waitForExistence(timeout: 10)
+                if line.waitForExistence(timeout: 10) { sleep(2); if line.exists { break } }
             }
         }
         XCTAssertTrue(line.waitForExistence(timeout: 15), "the root's line: 14 replies")
@@ -1618,9 +1618,14 @@ final class MessageBoardUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.5)
         shot(app, "side-keys-3-dragged")
 
-        box.tap()
-        box.typeText(XCUIKeyboardKey.delete.rawValue)  // the box empty again, the keyboard up
+        box.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.95)).tap()      // the cursor after the O
+        box.typeText(XCUIKeyboardKey.delete.rawValue)   // the box empty again (an empty box's value is its placeholder),
+        for _ in 0..<3 where (box.value as? String) != "Reply in the side thread" {   // the keyboard up
+            Thread.sleep(forTimeInterval: 0.5)
+            box.typeText(XCUIKeyboardKey.delete.rawValue)
+        }
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertEqual(box.value as? String, "Reply in the side thread", "the box empty")
         Thread.sleep(forTimeInterval: 0.8)
         posts().tap()
         for _ in 0..<10 where keyboard.exists { Thread.sleep(forTimeInterval: 0.3) }
