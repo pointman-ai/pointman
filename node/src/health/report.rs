@@ -659,14 +659,28 @@ impl Health {
                 };
                 return Ok((short(&got["message"], 300).unwrap_or_default(), Some(result)));
             }
-            let ask = json!({"part": own, "action": action, "force": force, "person": person});
+            use crate::extensions::wire::{self, health::Action, HealthFixRequest};
+            let ask = HealthFixRequest {
+                part: own.to_string(),
+                action: match action {
+                    "update" => Action::ACTION_UPDATE,
+                    "auth" => Action::ACTION_AUTH,
+                    "restart" => Action::ACTION_RESTART,
+                    "check" => Action::ACTION_CHECK,
+                    _ => Action::ACTION_UNSPECIFIED,
+                }
+                .into(),
+                force,
+                person: person.filter(|p| !p.is_empty()).map(wire::member).into(),
+                ..Default::default()
+            };
             let got = host
-                .call("health.fix", ask, Duration::from_secs(900), Duration::from_secs(1))
+                .call(&ask, Duration::from_secs(900), Duration::from_secs(1))
                 .await
                 .map_err(|e| e.to_string())?;
-            let url = got["url"].as_str().filter(|u| u.starts_with("https://"));
+            let url = got.url.as_deref().filter(|u| u.starts_with("https://"));
             return Ok((
-                short(&got["message"], 300).unwrap_or_else(|| format!("{action} done for {own}")),
+                short(&json!(got.message), 300).unwrap_or_else(|| format!("{action} done for {own}")),
                 url.map(|u| json!({"url": u})),
             ));
         }

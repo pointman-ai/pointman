@@ -12,7 +12,7 @@ use serde_json::Value;
 
 pub use crate::types::pointman::extension::v1::*;
 pub use crate::types::pointman::v1::{
-    Health, MachineId, MemberRef, PaneContent, PaneContext, PaneEdit, PaneFormat, PaneId, PaneInput, PostId, RunId,
+    health, Health, MachineId, MemberRef, PaneContent, PaneContext, PaneEdit, PaneFormat, PaneId, PaneInput, PostId, RunId,
     SignInId, ThreadId,
 };
 
@@ -303,10 +303,34 @@ pub fn from_value(v: &pb::Value) -> Value {
     serde_json::to_value(v).unwrap_or(Value::Null)
 }
 
+/// A PaneInput from the flat object an app sends or the node makes: its `kind`, and everything else in `fields`.
+pub fn input_of(v: &Value) -> PaneInput {
+    let kind = v.get("kind").and_then(Value::as_str).unwrap_or("").to_string();
+    let mut rest = v.as_object().cloned().unwrap_or_default();
+    rest.remove("kind");
+    PaneInput { kind, fields: to_struct(&Value::Object(rest)).into(), ..Default::default() }
+}
+
+/// A PaneInput as the flat object the apps' and the tests' side writes: `kind` and its fields together.
+pub fn input_json(i: &PaneInput) -> Value {
+    let mut o = i.fields.as_option().map(from_struct).and_then(|v| v.as_object().cloned()).unwrap_or_default();
+    o.insert("kind".into(), Value::String(i.kind.clone()));
+    Value::Object(o)
+}
+
 // ---- Ids: the node holds a pane's, a command's and a run's as their text, a thread's and a post's as their number
 
 pub fn pane_id(id: &str) -> PaneId {
     PaneId { value: id.to_string(), ..Default::default() }
+}
+
+pub fn run_id(n: i64) -> RunId {
+    RunId { value: format!("run_{n}"), ..Default::default() }
+}
+
+/// `run_6296`, the run's number.
+pub fn run_number(r: &RunId) -> Option<i64> {
+    r.value.strip_prefix("run_")?.parse().ok().filter(|n| *n > 0)
 }
 
 pub fn command_id(id: &str) -> CommandId {

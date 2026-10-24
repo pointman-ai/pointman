@@ -1,16 +1,18 @@
 //! One extension's process (docs/dev/extensions.md, "Running an extension"): started, spoken to in
-//! JSON-RPC over stdio, and started again if it dies. The same protocol as the Python node's
-//! extensions/host.py, so the same extensions run on either node.
+//! JSON-RPC over stdio, and started again if it dies. Every message is one of `pointman.extension.v1`'s (TYPES-9,
+//! wire.rs): params and results in protobuf's standard JSON, read into buffa's types where they come in and written
+//! from them where they go out. The same protocol as the Python node's extensions/host.py, so the same extensions
+//! run on either node.
 //!
-//! - **Node to extension:** `initialize`, `command.start`, `command.cancel`, `settings.changed`,
-//!   `shutdown`, and an extension's own methods (`session.prepare`, `credentials.sign_in`, …).
+//! - **Node to extension:** `initialize`, `command.start`, `command.cancel`, `shutdown`, and an extension's own
+//!   methods (`session.prepare`, `credentials.sign_in`, …).
 //! - **Extension to node:** notifications `progress`, `output`, `done`, `failed` (a command's),
 //!   `checkpoint` and `event` (an event its `[[events]]` gives a `key` is kept per that key, for the node's socket
 //!   alone: [`Host::latest_event`]); requests the node answers (`secret.get`, `secret.list`, `files.publish`,
 //!   `files.put`, `files.list`, `files.get`, `core.call`) through [`NodeMethods`], which checks the extension's
 //!   permissions first.
 //! - **Panes** (docs/dev/panes.md): `pane.open` and `pane.input` are requests, `pane.context` and
-//!   `pane.close` notifications; the extension's `pane.set`, `pane.patch`, `pane.title` and
+//!   `pane.close` notifications; the extension's `pane.set`, `pane.edit`, `pane.title` and
 //!   `pane.closed` go, in the order it sent them, to whoever watches that pane ([`Host::watch_pane`]). A video
 //!   pane's `pane.frame`s go to its slot ([`Host::watch_video`]), the newest in place of one not yet taken,
 //!   and its `pane.audio` in order, so neither holds up what the extension says after them (docs/dev/video.md).
@@ -21,6 +23,7 @@
 
 use std::collections::HashMap;
 use std::io::Write as _;
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -34,11 +37,11 @@ use tracing::{debug, info, warn};
 
 use super::manifest::Manifest;
 use super::pyenv;
-use crate::call::Call;
+use super::wire::{self, Call, Note, Notification, Reply, Request};
+use crate::call::Call as CallPane;
+use crate::types::pointman::extension::v1 as ext;
+pub use crate::types::pointman::extension::v1::output_request::Role;
 use crate::video::Video;
-
-/// The protocol both nodes speak to extensions.
-pub const PROTOCOL: u64 = 1;
 
 /// What an extension's process inherits from the node: never the board's tokens.
 const ENV_KEEP: &[&str] = &["PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "PYTHONUTF8"];
@@ -83,9 +86,8 @@ pub trait NodeMethods: Send + Sync {
     fn answer<'a>(
         &'a self,
         manifest: &'a Manifest,
-        method: &'a str,
-        params: Value,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, String>> + Send + 'a>>;
+        call: Call,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Reply, String>> + Send + 'a>>;
 }
 
 /// A file a command made: published by the node when it's the main one (host.py's Output).
@@ -93,8 +95,15 @@ pub trait NodeMethods: Send + Sync {
 pub struct Output {
     pub path: PathBuf,
     pub kind: String,
-    pub role: String,
+    pub role: Role,
     pub meta: Value,
+}
+
+impl Output {
+    /// The one the node publishes: `main`, or no role said.
+    pub fn is_main(&self) -> bool {
+        matches!(self.role, Role::ROLE_UNSPECIFIED | Role::ROLE_MAIN)
+    }
 }
 
 /// A finished command: its outputs and what it answered.
@@ -108,10 +117,12 @@ pub struct Finished {
 /// in the order it sent them, then the process stopping, if it does.
 #[derive(Debug)]
 pub enum PaneNote {
-    /// `pane.set`, `pane.patch`, `pane.title` or `pane.closed`, and its params
-    Note(String, Value),
-    /// The answer to a request asked with [`Host::ask_pane`]
-    Answer(Result<Value, HostError>),
+    Set(ext::PaneSetRequest),
+    Edit(ext::PaneEditRequest),
+    Title(ext::PaneTitleRequest),
+    Closed(ext::PaneClosedRequest),
+    /// The answer to the `pane.open` asked with [`Host::ask_pane`]
+    Answer(Result<ext::PaneOpenResponse, HostError>),
     Stopped(String),
 }
 
@@ -125,11 +136,12 @@ enum Waiter {
     Pane(String),
 }
 
-/// A request sent and not yet answered ([`Host::ask`]).
-pub struct Asked {
+/// A request sent and not yet answered ([`Host::ask`]), whose answer is a `T`.
+pub struct Asked<T> {
     id: u64,
-    method: String,
+    method: &'static str,
     rx: oneshot::Receiver<Result<Value, HostError>>,
+    answer: PhantomData<fn() -> T>,
 }
 
 /// What a running command hears from the extension.
@@ -154,7 +166,7 @@ struct Inner {
     /// video panes, for their frames and sound
     videos: HashMap<String, Arc<Video>>,
     /// call panes, for their sound and events
-    calls: HashMap<String, Arc<Call>>,
+    calls: HashMap<String, Arc<CallPane>>,
     pid: Option<u32>,
     /// why it's kept from starting (its config.toml is wrong, MB-383)
     held: Option<String>,
@@ -489,24 +501,31 @@ impl Host {
                 }
             }
         });
-        let init = json!({
-            "protocol": PROTOCOL, "node": self.launch.node, "machine": self.launch.machine,
-            "settings": self.launch.settings, "work_dir": self.work_dir, "state_dir": self.state_dir,
-            "config_dir": self.launch.config_dir, "roots": self.launch.roots,
-        });
-        let info = match self.request("initialize", init, Duration::from_secs(20)).await {
+        let init = ext::InitializeRequest {
+            protocol: ext::Protocol::PROTOCOL_TYPED.into(),
+            node: self.launch.node.clone(),
+            machine: wire::MachineId { value: self.launch.machine.clone(), ..Default::default() }.into(),
+            settings: wire::to_struct(&self.launch.settings).into(),
+            work_dir: self.work_dir.to_string_lossy().into_owned(),
+            state_dir: self.state_dir.to_string_lossy().into_owned(),
+            config_dir: self.launch.config_dir.to_string_lossy().into_owned(),
+            roots: self.launch.roots.iter().map(|r| r.to_string_lossy().into_owned()).collect(),
+            ..Default::default()
+        };
+        let info = match self.request(&init, Duration::from_secs(20)).await {
             Ok(info) => info,
             Err(e) => {
                 let _ = child.start_kill();
                 return Err(e);
             }
         };
-        if info.get("protocol").and_then(Value::as_u64) != Some(PROTOCOL) {
+        if info.protocol != ext::Protocol::PROTOCOL_TYPED {
             let _ = child.start_kill();
             return Err(HostError::new(format!(
-                "{} speaks protocol {}, the node {PROTOCOL}",
+                "{} speaks protocol {}, the node {}",
                 self.id,
-                info.get("protocol").unwrap_or(&Value::Null)
+                info.protocol.to_i32(),
+                ext::Protocol::PROTOCOL_TYPED as i32
             )));
         }
         {
@@ -520,7 +539,7 @@ impl Host {
     }
 
     async fn shut(&self, child: &mut tokio::process::Child) {
-        let _ = self.request("shutdown", json!({}), Duration::from_secs(2)).await;
+        let _ = self.request(&ext::ShutdownRequest::default(), Duration::from_secs(2)).await;
         self.inner.lock().unwrap().tx = None; // closes its stdin
         if tokio::time::timeout(Duration::from_secs(5), child.wait()).await.is_err() {
             let _ = child.kill().await;
@@ -531,6 +550,7 @@ impl Host {
     pub fn stop(&self) {
         self.stop.send_replace(true);
     }
+
 
     // ------------------------------------------------------------ JSON-RPC
 
@@ -543,27 +563,28 @@ impl Host {
         }
     }
 
-    pub async fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, HostError> {
-        let asked = self.ask(method, params)?;
+    pub async fn request<R: Request>(&self, req: &R, timeout: Duration) -> Result<R::Response, HostError> {
+        let asked = self.ask(req)?;
         self.answer(asked, timeout).await
     }
 
     /// A request sent now, its answer waited for later ([`Host::answer`]): requests asked one after
     /// another reach the extension in that order (a pane's inputs).
-    pub fn ask(&self, method: &str, params: Value) -> Result<Asked, HostError> {
+    pub fn ask<R: Request>(&self, req: &R) -> Result<Asked<R::Response>, HostError> {
         let (tx, rx) = oneshot::channel();
-        let id = self.ask_for(Waiter::Task(tx), method, params)?;
-        Ok(Asked { id, method: method.to_string(), rx })
+        let id = self.ask_for(Waiter::Task(tx), R::METHOD, req)?;
+        Ok(Asked { id, method: R::METHOD, rx, answer: PhantomData })
     }
 
-    /// A request whose answer comes to the pane's watcher ([`Host::watch_pane`]) as [`PaneNote::Answer`],
+    /// The `pane.open` whose answer comes to the pane's watcher ([`Host::watch_pane`]) as [`PaneNote::Answer`],
     /// in order with its notifications: what the extension sent before answering is older than the
     /// answer. [`Host::forget`] it once nothing waits for it.
-    pub fn ask_pane(&self, pane: &str, method: &str, params: Value) -> Result<u64, HostError> {
-        self.ask_for(Waiter::Pane(pane.to_string()), method, params)
+    pub fn ask_pane(&self, pane: &str, req: &ext::PaneOpenRequest) -> Result<u64, HostError> {
+        self.ask_for(Waiter::Pane(pane.to_string()), <ext::PaneOpenRequest as Request>::METHOD, req)
     }
 
-    fn ask_for(&self, waiter: Waiter, method: &str, params: Value) -> Result<u64, HostError> {
+    fn ask_for<R: serde::Serialize>(&self, waiter: Waiter, method: &str, req: &R) -> Result<u64, HostError> {
+        let params = serde_json::to_value(req).expect("a message always encodes");
         let id = self.ids.fetch_add(1, Ordering::Relaxed);
         self.inner.lock().unwrap().pending.insert(id, waiter);
         if let Err(e) = self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})) {
@@ -580,8 +601,12 @@ impl Host {
 
     /// The answer to [`Host::ask`]. Forgotten when this stops waiting, timed out or dropped (a pane
     /// closed while an input waited).
-    pub async fn answer(&self, asked: Asked, timeout: Duration) -> Result<Value, HostError> {
-        let Asked { id, method, rx } = asked;
+    pub async fn answer<T: serde::de::DeserializeOwned>(
+        &self,
+        asked: Asked<T>,
+        timeout: Duration,
+    ) -> Result<T, HostError> {
+        let Asked { id, method, rx, .. } = asked;
         struct Forget<'a>(&'a Host, u64);
         impl Drop for Forget<'_> {
             fn drop(&mut self) {
@@ -589,16 +614,27 @@ impl Host {
             }
         }
         let _forget = Forget(self, id);
-        match tokio::time::timeout(timeout, rx).await {
-            Ok(Ok(answer)) => answer,
-            Ok(Err(_)) => Err(HostError::retry(format!("{} stopped before answering {method}", self.id))),
-            Err(_) => Err(HostError::retry(format!("{} didn't answer {method} in {} s", self.id, timeout.as_secs()))),
-        }
+        let result = match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(answer)) => answer?,
+            Ok(Err(_)) => return Err(HostError::retry(format!("{} stopped before answering {method}", self.id))),
+            Err(_) => {
+                return Err(HostError::retry(format!("{} didn't answer {method} in {} s", self.id, timeout.as_secs())))
+            }
+        };
+        self.read_answer(method, result)
+    }
+
+    /// A result as its method's response message; a missing one is the empty message.
+    fn read_answer<T: serde::de::DeserializeOwned>(&self, method: &str, result: Value) -> Result<T, HostError> {
+        let result = if result.is_null() { json!({}) } else { result };
+        wire::decode(result)
+            .map_err(|e| HostError::new(format!("{} answered {method} with something that isn't its message: {e}", self.id)))
     }
 
     /// A notification to it (`pane.context`, `pane.close`).
-    pub fn notify(&self, method: &str, params: Value) -> Result<(), HostError> {
-        self.send(&json!({"jsonrpc": "2.0", "method": method, "params": params}))
+    pub fn notify<N: Notification>(&self, n: &N) -> Result<(), HostError> {
+        let params = serde_json::to_value(n).expect("a message always encodes");
+        self.send(&json!({"jsonrpc": "2.0", "method": N::METHOD, "params": params}))
     }
 
     /// From now on the pane's notifications come here, in order, and [`PaneNote::Stopped`] if the
@@ -616,7 +652,7 @@ impl Host {
     }
 
     /// From now on the pane's `pane.audio`, `pane.flush` and `pane.event` go to `call`, as they're read.
-    pub fn watch_call(&self, pane: &str, call: Arc<Call>) {
+    pub fn watch_call(&self, pane: &str, call: Arc<CallPane>) {
         self.inner.lock().unwrap().calls.insert(pane.to_string(), call);
     }
 
@@ -652,18 +688,25 @@ impl Host {
                     }
                     Waiter::Pane(pane) => {
                         let tx = self.inner.lock().unwrap().panes.get(&pane).cloned()?;
-                        return Some((tx, PaneNote::Answer(answer)));
+                        let opened = answer.and_then(|v| self.read_answer("pane.open", v));
+                        return Some((tx, PaneNote::Answer(opened)));
                     }
                 }
             }
             (Some(method), Some(id)) => {
                 // it asks the node something: answered off the reading task
                 let me = self.clone();
-                let params = msg.get("params").cloned().unwrap_or_else(|| json!({}));
+                let params = msg.get_mut("params").map(Value::take).filter(|p| !p.is_null()).unwrap_or_else(|| json!({}));
                 tokio::spawn(async move {
-                    let reply = match me.methods.answer(&me.manifest, &method, params).await {
-                        Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
-                        Err(e) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": e}}),
+                    let reply = match wire::call(&method, params) {
+                        Ok(Some(call)) => match me.methods.answer(&me.manifest, call).await {
+                            Ok(reply) => json!({"jsonrpc": "2.0", "id": id, "result": reply.to_json()}),
+                            Err(e) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": e}}),
+                        },
+                        Ok(None) => {
+                            json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("no method {method}")}})
+                        }
+                        Err(why) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": why}}),
                     };
                     let _ = me.send(&reply);
                 });
@@ -671,130 +714,176 @@ impl Host {
             // taken, not copied: a pane's `set` can be a megabyte
             (Some(method), None) => {
                 let params = msg.get_mut("params").map(Value::take).filter(|p| !p.is_null());
-                return self.notification(&method, params.unwrap_or_else(|| json!({})));
+                match wire::note(&method, params.unwrap_or_else(|| json!({}))) {
+                    Ok(Some(note)) => return self.notification(&method, note),
+                    Ok(None) => debug!("extension {}: a notification {method} this node doesn't know, skipped", self.id),
+                    Err(why) => warn!("extension {}: a notification that isn't its message: {why}", self.id),
+                }
             }
             (None, None) => {}
         }
         None
     }
 
-    fn notification(&self, method: &str, p: Value) -> Option<(mpsc::Sender<PaneNote>, PaneNote)> {
-        if let Some(op) = method.strip_prefix("pane.") {
-            if matches!(op, "audio" | "flush" | "event") {
-                let pane = p.get("pane").and_then(Value::as_str).unwrap_or_default();
-                let call = self.inner.lock().unwrap().calls.get(pane).cloned();
+    fn notification(&self, method: &str, note: Note) -> Option<(mpsc::Sender<PaneNote>, PaneNote)> {
+        match note {
+            Note::PaneAudio(p) => {
+                let pane = p.pane.value.clone();
+                let call = self.inner.lock().unwrap().calls.get(&pane).cloned();
                 if let Some(c) = call {
                     // a few hundred bytes sealed: done here, in the order the extension sent them
-                    let sent = match op {
-                        "audio" => c.send_sound(&p).map(|_| ()),
-                        "flush" => {
-                            c.flush();
-                            Ok(())
-                        }
-                        _ => c.send_event(&p).map(|_| ()),
-                    };
-                    if let Err(why) = sent {
+                    if let Err(why) = c.send_sound(&p) {
                         c.refuse(&self.id, method, &why);
                     }
                     return None;
                 }
-                if op != "audio" {
-                    debug!("extension {}: {method} for pane {pane:?}, which isn't a call pane open here", self.id);
-                    return None;
-                }
-            }
-            if op == "frame" || op == "audio" {
-                let pane = p.get("pane").and_then(Value::as_str).unwrap_or_default();
-                let video = self.inner.lock().unwrap().videos.get(pane).cloned();
+                let video = self.inner.lock().unwrap().videos.get(&pane).cloned();
                 match video {
-                    Some(v) if op == "frame" => {
-                        v.frames.put(p);
-                    }
                     Some(v) => v.take_sound(p),
                     None => {
                         debug!("extension {}: {method} for pane {pane:?}, which isn't a video pane open here", self.id)
                     }
                 }
-                return None;
+                None
             }
-            if !matches!(op, "set" | "patch" | "title" | "closed") {
-                return None;
-            }
-            let pane = p.get("pane").and_then(Value::as_str).unwrap_or_default();
-            let tx = self.inner.lock().unwrap().panes.get(pane).cloned();
-            if tx.is_none() {
-                debug!("extension {}: {method} for pane {pane:?}, which isn't open", self.id);
-            }
-            return Some((tx?, PaneNote::Note(method.to_string(), p)));
-        }
-        if method == "event" {
-            let name = p.get("name").and_then(Value::as_str).unwrap_or("");
-            if !name.starts_with(&format!("{}.", self.id)) {
-                return None;
-            }
-            let data = p.get("data").cloned().unwrap_or_else(|| json!({}));
-            if let Some(field) = self.manifest.event(name).and_then(|e| e.key.as_deref()) {
-                // keyed: the node's alone, one per value of its key, never sent to core (which keeps one per name)
-                let key = match data.get(field) {
-                    Some(Value::String(k)) => k.clone(),
-                    Some(k @ Value::Number(_)) => k.to_string(),
-                    _ => {
-                        debug!("extension {}: event {name} has no {field} to keep it by", self.id);
-                        return None;
+            Note::PaneFlush(p) => {
+                let call = self.inner.lock().unwrap().calls.get(&p.pane.value).cloned();
+                match call {
+                    Some(c) => {
+                        c.flush();
                     }
-                };
-                let n = *self.seen.borrow() + 1;
-                let mut i = self.inner.lock().unwrap();
-                i.keyed.insert((name.to_string(), key), (n, data));
-                if i.keyed.len() > KEYED_KEPT {
-                    if let Some(oldest) = i.keyed.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone()) {
-                        i.keyed.remove(&oldest);
-                    }
+                    None => debug!(
+                        "extension {}: {method} for pane {:?}, which isn't a call pane open here",
+                        self.id, p.pane.value
+                    ),
                 }
-            } else {
-                self.inner.lock().unwrap().events.insert(name.to_string(), data);
-                if let Some(tx) = &self.on_event {
-                    let _ = tx.send((self.id.clone(), name.to_string()));
-                }
+                None
             }
-            self.seen.send_modify(|n| *n += 1);
-            return None;
+            Note::PaneEvent(p) => {
+                let call = self.inner.lock().unwrap().calls.get(&p.pane.value).cloned();
+                match call {
+                    Some(c) => {
+                        if let Err(why) = c.send_event(&p) {
+                            c.refuse(&self.id, method, &why);
+                        }
+                    }
+                    None => debug!(
+                        "extension {}: {method} for pane {:?}, which isn't a call pane open here",
+                        self.id, p.pane.value
+                    ),
+                }
+                None
+            }
+            Note::PaneFrame(p) => {
+                let video = self.inner.lock().unwrap().videos.get(&p.pane.value).cloned();
+                match video {
+                    Some(v) => {
+                        v.frames.put(p);
+                    }
+                    None => debug!(
+                        "extension {}: {method} for pane {:?}, which isn't a video pane open here",
+                        self.id, p.pane.value
+                    ),
+                }
+                None
+            }
+            Note::PaneSet(p) => self.pane_note(method, &p.pane.value.clone(), PaneNote::Set(p)),
+            Note::PaneEdit(p) => self.pane_note(method, &p.pane.value.clone(), PaneNote::Edit(p)),
+            Note::PaneTitle(p) => self.pane_note(method, &p.pane.value.clone(), PaneNote::Title(p)),
+            Note::PaneClosed(p) => self.pane_note(method, &p.pane.value.clone(), PaneNote::Closed(p)),
+            Note::Event(e) => {
+                self.event(e);
+                None
+            }
+            Note::Checkpoint(c) => {
+                // kept even if no one's waiting: the command resumes from it
+                let state = c.state.as_option().map(wire::from_value).unwrap_or(Value::Null);
+                self.save_checkpoint(&c.id.value, state);
+                None
+            }
+            Note::Progress(p) => {
+                let msg = RunMsg::Progress(
+                    p.fraction,
+                    p.stage.clone(),
+                    p.detail.as_option().map(wire::from_struct).unwrap_or_else(|| json!({})),
+                );
+                self.to_run(&p.id.value, msg);
+                None
+            }
+            Note::Output(o) => {
+                let msg = RunMsg::Output(Output {
+                    path: PathBuf::from(&o.path),
+                    kind: o.kind.clone(),
+                    role: o.role.as_known().unwrap_or(Role::ROLE_UNSPECIFIED),
+                    meta: o.meta.as_option().map(wire::from_struct).unwrap_or_else(|| json!({})),
+                });
+                self.to_run(&o.id.value, msg);
+                None
+            }
+            Note::Done(d) => {
+                let result = d.result.as_option().map(wire::from_value).unwrap_or(Value::Null);
+                self.to_run(&d.id.value, RunMsg::Done(result));
+                None
+            }
+            Note::Failed(f) => {
+                let msg = RunMsg::Failed(HostError {
+                    message: if f.error.is_empty() { "failed".to_string() } else { f.error.clone() },
+                    retry: f.retry,
+                    cancelled: f.cancelled,
+                    code: f.code.clone().filter(|c| is_code(c)),
+                });
+                self.to_run(&f.id.value, msg);
+                None
+            }
         }
-        let cid = match p.get("id") {
-            Some(Value::String(s)) => s.clone(),
-            Some(other) => other.to_string(),
-            None => return None,
-        };
-        if method == "checkpoint" {
-            // kept even if no one's waiting: the command resumes from it
-            self.save_checkpoint(&cid, p.get("state").cloned().unwrap_or(Value::Null));
-            return None;
+    }
+
+    /// A pane's notification, for whoever watches that pane.
+    fn pane_note(&self, method: &str, pane: &str, note: PaneNote) -> Option<(mpsc::Sender<PaneNote>, PaneNote)> {
+        let tx = self.inner.lock().unwrap().panes.get(pane).cloned();
+        if tx.is_none() {
+            debug!("extension {}: {method} for pane {pane:?}, which isn't open", self.id);
         }
-        let msg = match method {
-            "progress" => RunMsg::Progress(
-                p.get("fraction").and_then(Value::as_f64),
-                p.get("stage").and_then(Value::as_str).map(str::to_string),
-                p.get("detail").cloned().unwrap_or_else(|| json!({})),
-            ),
-            "output" => RunMsg::Output(Output {
-                path: PathBuf::from(p.get("path").and_then(Value::as_str).unwrap_or("")),
-                kind: p.get("kind").and_then(Value::as_str).unwrap_or("").to_string(),
-                role: p.get("role").and_then(Value::as_str).unwrap_or("main").to_string(),
-                meta: p.get("meta").cloned().unwrap_or_else(|| json!({})),
-            }),
-            "done" => RunMsg::Done(p.get("result").cloned().unwrap_or(Value::Null)),
-            "failed" => RunMsg::Failed(HostError {
-                message: p.get("error").and_then(Value::as_str).unwrap_or("failed").to_string(),
-                retry: p.get("retry").and_then(Value::as_bool).unwrap_or(false),
-                cancelled: p.get("cancelled").and_then(Value::as_bool).unwrap_or(false),
-                code: p.get("code").and_then(Value::as_str).filter(|c| is_code(c)).map(str::to_string),
-            }),
-            _ => return None,
-        };
-        if let Some(tx) = self.inner.lock().unwrap().runs.get(&cid) {
+        Some((tx?, note))
+    }
+
+    fn to_run(&self, cid: &str, msg: RunMsg) {
+        if let Some(tx) = self.inner.lock().unwrap().runs.get(cid) {
             let _ = tx.send(msg);
         }
-        None
+    }
+
+    fn event(&self, e: ext::EventRequest) {
+        let name = e.name.as_str();
+        if !name.starts_with(&format!("{}.", self.id)) {
+            return;
+        }
+        let data = e.data.as_option().map(wire::from_struct).unwrap_or_else(|| json!({}));
+        if let Some(field) = self.manifest.event(name).and_then(|ev| ev.key.as_deref()) {
+            // keyed: the node's alone, one per value of its key, never sent to core (which keeps one per name)
+            let key = match data.get(field) {
+                Some(Value::String(k)) => k.clone(),
+                Some(k @ Value::Number(_)) => k.to_string(),
+                _ => {
+                    debug!("extension {}: event {name} has no {field} to keep it by", self.id);
+                    return;
+                }
+            };
+            let n = *self.seen.borrow() + 1;
+            let mut i = self.inner.lock().unwrap();
+            i.keyed.insert((name.to_string(), key), (n, data));
+            if i.keyed.len() > KEYED_KEPT {
+                if let Some(oldest) = i.keyed.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone()) {
+                    i.keyed.remove(&oldest);
+                }
+            }
+        } else {
+            self.inner.lock().unwrap().events.insert(name.to_string(), data);
+            if let Some(tx) = &self.on_event {
+                let _ = tx.send((self.id.clone(), name.to_string()));
+            }
+        }
+        self.seen.send_modify(|n| *n += 1);
     }
 
     fn fail_all(&self, error: HostError) {
@@ -866,12 +955,18 @@ impl Host {
             return Err(HostError::retry(format!("{} isn't running: {why}", self.id)));
         }
         let work = self.work_dir.join(cid);
-        let mut start = json!({"id": cid, "kind": kind, "params": params, "work": work,
-                               "checkpoint": self.checkpoints().get(cid).cloned()});
+        let mut start = ext::CommandStartRequest {
+            id: wire::command_id(cid).into(),
+            kind: kind.to_string(),
+            params: wire::to_struct(&params).into(),
+            work: work.to_string_lossy().into_owned(),
+            checkpoint: self.checkpoints().get(cid).map(wire::to_value).into(),
+            ..Default::default()
+        };
         let (tx, mut rx) = mpsc::unbounded_channel();
         self.inner.lock().unwrap().runs.insert(cid.to_string(), tx.clone());
         let out = async {
-            if let Err(e) = self.request("command.start", start.clone(), Duration::from_secs(30)).await {
+            if let Err(e) = self.request(&start, Duration::from_secs(30)).await {
                 // it died before saying it had the command: once it's back, ask again from its
                 // checkpoint (the id makes a repeat harmless)
                 if !e.retry || !self.wait_ready(start_timeout).await {
@@ -879,8 +974,8 @@ impl Host {
                 }
                 while rx.try_recv().is_ok() {}
                 self.inner.lock().unwrap().runs.insert(cid.to_string(), tx.clone());
-                start["checkpoint"] = self.checkpoints().get(cid).cloned().unwrap_or(Value::Null);
-                self.request("command.start", start.clone(), Duration::from_secs(30)).await?;
+                start.checkpoint = self.checkpoints().get(cid).map(wire::to_value).into();
+                self.request(&start, Duration::from_secs(30)).await?;
             }
             let mut outputs = Vec::new();
             let mut asked_cancel = false;
@@ -902,7 +997,8 @@ impl Host {
                     changed = cancel.changed(), if !asked_cancel => {
                         if changed.is_err() || *cancel.borrow() {
                             asked_cancel = true;
-                            let _ = self.request("command.cancel", json!({"id": cid}), Duration::from_secs(10)).await;
+                            let stop = ext::CommandCancelRequest { id: wire::command_id(cid).into(), ..Default::default() };
+                            let _ = self.request(&stop, Duration::from_secs(10)).await;
                         }
                     }
                 }
@@ -916,18 +1012,17 @@ impl Host {
         out
     }
 
-    /// One of its own methods beyond commands (`session.prepare`, `credentials.sign_in`).
-    pub async fn call(
+    /// One of its own methods beyond commands (`session.prepare`, `credentials.sign_in`), once it's running.
+    pub async fn call<R: Request>(
         &self,
-        method: &str,
-        params: Value,
+        req: &R,
         timeout: Duration,
         start_timeout: Duration,
-    ) -> Result<Value, HostError> {
+    ) -> Result<R::Response, HostError> {
         if !self.wait_ready(start_timeout).await {
             let why = self.error().unwrap_or_else(|| "starting".into());
             return Err(HostError::retry(format!("{} isn't running: {why}", self.id)));
         }
-        self.request(method, params, timeout).await
+        self.request(req, timeout).await
     }
 }
