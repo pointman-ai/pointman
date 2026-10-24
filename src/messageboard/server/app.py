@@ -352,10 +352,6 @@ class SyncPatch(BaseModel):
     backfilled: bool | None = None
 
 
-class EditIn(BaseModel):
-    body: str
-
-
 class ReadIn(BaseModel):
     message_id: int
 
@@ -3414,12 +3410,6 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         root, replies = board.thread(conn, mid)
         out = messages_out(conn, [root, *replies], p.member_id)
         return {"root": out[0], "replies": out[1:]}
-
-    @app.patch("/api/messages/{mid}")
-    def edit_message(mid: int, body: EditIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        with db.transaction(conn):
-            board.edit(conn, mid, p.member_id, body.body, admin=p.admin)
-        return messages_out(conn, [board.message(conn, mid)], p.member_id)[0]
 
     @app.delete("/api/messages/{mid}")
     def delete_message(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
