@@ -1696,7 +1696,7 @@ def test_who_still_calls_api(env):
     # (by this test's own token: on Postgres a flush left running by an earlier test can land here too)
     me = calls[("GET", "/api/me", "james")]
     assert me["count"] == 2 and me["kind"] == "TOKEN_KIND_APP"
-    assert any(k[1] == "/api/agent/heartbeat" and v["kind"] == "TOKEN_KIND_NODE" for k, v in calls.items())
+    assert any(k[1] == "/api/agent/heartbeat" and v.get("kind") == "TOKEN_KIND_NODE" for k, v in calls.items())
     assert not any(k[1].startswith("/v1") for k in calls)
     assert c.get("/v1/workspaces/ws_1/apiCalls", headers=env["scene"]).status_code == 403
 
