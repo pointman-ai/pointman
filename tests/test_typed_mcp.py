@@ -148,6 +148,13 @@ def test_calls_through_the_tools(env):  # noqa: F811
     assert re.search(r"^  - \[block_\d+\] Release 51 is live\.$", text, re.M), text
     text, err = call(c, scene, "create_post", thread=thread, blocks=["On it."], expect="45m")   # a duration in words
     assert not err, text
+    # a channel by its name, and a DM by whom it's with (board.resolve_channel), as post_message took them
+    text, err = call(c, scene, "create_thread", channel="#general", title="By name", blocks=["Found by its name."])
+    assert not err and line(text, "channel").startswith("#general (ch_"), text
+    text, err = call(c, scene, "create_thread", channel="@james", title="Just us", blocks=["A DM by handle."])
+    assert not err and line(text, "channel").startswith("ch_"), text
+    text, err = call(c, scene, "create_thread", channel="#nowhere", title="Lost", blocks=["x"])
+    assert err and "no channel #nowhere" in text, text
     got, err = call(c, james, "get_post", post=int(post.removeprefix("post_")))   # an id's number is the id
     assert not err and line(got, "id") == post
     listed, err = call(c, scene, "list_posts", thread=thread, limit=1)
