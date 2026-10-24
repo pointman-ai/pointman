@@ -100,10 +100,11 @@ struct PaneCallView: View {
         return nil
     }
 
-    /// Leave: the pane closes (the mic stops at once), then its panel.
+    /// Leave: its panel goes first, so the hub closes the pane on core both ways (the stream, and over HTTP should the
+    /// stream be down), then the pane here: the mic stops at once either way.
     private func leave() {
-        pane.close()
         closePanel?()
+        pane.close()
     }
 }
 
