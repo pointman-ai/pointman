@@ -37,11 +37,11 @@ fn verbs(cmd: &Command) -> Vec<String> {
     choices.iter().filter(|v| !v.is_hide_set()).map(|v| v.get_name().to_string()).collect()
 }
 
-/// It takes `--thread`, or each of its own verbs does: a method's (`github get`, typed.rs) is the API's, and runs in
-/// no thread of its own.
+/// It needs `--thread` (an optional one, `secrets add --thread`, isn't running in one), or each of its own verbs does:
+/// a method's (`github get`, typed.rs) is the API's, and runs in no thread of its own.
 fn thread(cmd: &Command, path: &str) -> bool {
     let subs: Vec<&Command> = shown(cmd).filter(|s| !super::typed::is_method(path, s.get_name())).collect();
-    cmd.get_arguments().any(|a| a.get_long() == Some("thread"))
+    cmd.get_arguments().any(|a| a.get_long() == Some("thread") && a.is_required_set())
         || (!subs.is_empty() && subs.iter().all(|s| thread(s, &format!("{path} {}", s.get_name()))))
 }
 
@@ -55,8 +55,8 @@ mod tests {
         let cli = Command::new("pointman")
             .subcommand(
                 Command::new("github")
-                    .subcommand(Command::new("watch").arg(Arg::new("thread").long("thread")))
-                    .subcommand(Command::new("watching").arg(Arg::new("thread").long("thread"))),
+                    .subcommand(Command::new("watch").arg(Arg::new("thread").long("thread").required(true)))
+                    .subcommand(Command::new("watching").arg(Arg::new("thread").long("thread").required(true))),
             )
             .subcommand(Command::new("health").arg(Arg::new("action").value_parser(["show", "check"])))
             .subcommand(Command::new("core").subcommand(Command::new("ext").subcommand(Command::new("list"))))
