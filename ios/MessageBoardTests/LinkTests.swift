@@ -303,7 +303,8 @@ final class TaskLinkTests: XCTestCase {
         XCTAssertEqual(V1Models.thread(thread, linked: Linked(l))?.task?.ref, "PFE-12")
         // drawn from an event too (LivePosts), with the rest of what a post answers
         let e = try Typed.boardEvent(Typed.event("evt_1", "post.created", ["post": Typed.post(703, thread: 700, extra: about)],
-                                                 channel: 3, thread: 700), linked: Typed.linked(tasks: [taskSummary]))
+                                                 channel: 3, thread: 700),
+                                     linked: Typed.linked(threads: [Typed.threadSummary(700, title: "Relay work")], tasks: [taskSummary]))
         XCTAssertEqual(LivePosts.message(e)?.message.task?.id, "item_12")
     }
 
