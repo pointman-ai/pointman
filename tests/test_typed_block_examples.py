@@ -28,5 +28,5 @@ def test_create_post_takes_each_block_its_description_shows(env):  # noqa: F811
         text, err = call(c, scene, "create_post", thread=thread, blocks=["What it shows.", block])
         assert not err, (block, text)
         post = line(text, "id")
-        got = c.get(f"/next/v1/workspaces/ws_1/posts/{post}", headers=scene).json()["post"]["blocks"]
+        got = c.get(f"/v1/workspaces/ws_1/posts/{post}", headers=scene).json()["post"]["blocks"]
         assert len(got) == 2 and next(iter(set(got[1]) - {"id"})) == next(iter(block)), (block, got)

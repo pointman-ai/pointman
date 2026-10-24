@@ -248,7 +248,7 @@ def http_request(context: Context, core) -> Request:
     context at app.state.ctx)."""
     r = getattr(context.request_context, "request", None)
     scope = dict(r.scope) if isinstance(r, Request) else {
-        "type": "http", "method": "POST", "path": "/next/mcp", "headers": [], "query_string": b"", "client": None,
+        "type": "http", "method": "POST", "path": "/mcp", "headers": [], "query_string": b"", "client": None,
         "server": ("localhost", 80), "scheme": "http"}
     scope["app"] = SimpleNamespace(state=SimpleNamespace(ctx=core))
     return Request(scope)
