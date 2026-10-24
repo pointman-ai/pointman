@@ -26,9 +26,9 @@ What only a machine can do for itself has no slash command: `init`, `run`, `node
 
 **Commands from the .proto** (TYPES-8, `typed` in commands.json): each call is `pointman <group> <verb>` and
 `/<group> <verb>`, with the same arguments and flags. `pointman` prints the answer as core's MCP tools give it to
-agents (`field: value` lines, flat lists as tables; `--json` prints the JSON as it is), and a slash reply is its JSON. Their reference is the calls'
-own comments: `pointman <group> <verb> --help`, `/next/openapi.json`, and the generated surfaces page
-(proto/tools/surfaces_page.py); [types.md](types.md) says how they're made. A group that shares a name below
+agents (`field: value` lines, flat lists as tables; `--json` prints the JSON as it is), and a slash reply is its
+JSON. Their reference is the calls' own comments: `pointman <group> <verb> --help`, `/next/openapi.json`, and the
+generated surfaces page (proto/tools/surfaces_page.py); [types.md](types.md) says how they're made. A group that shares a name below
 (`secrets`, `themes`, `github`) has its typed verbs and these hand-written ones.
 
 **One table** (`src/messageboard/server/commands.py`): every board command's name, usage and verbs. The "/" menu
