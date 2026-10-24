@@ -289,7 +289,8 @@ final class TaskLinkTests: XCTestCase {
         ["id": Typed.id("task", n), "ref": ref, "title": title, "state": ["name": state, "category": "CATEGORY_\(category.uppercased())"]]
     }
     private var taskSummary: [String: Any] { summary(12, "PFE-12", "Ship the relay", "In progress", "active") }
-    private var about: [String: Any] { ["about": [["task": Typed.id("task", 12)]]] }
+    /// a post carrying PFE-12, as core sends it: its own task (`item`), first in what it's about
+    private var about: [String: Any] { ["item": ["task": Typed.id("task", 12)], "about": [["task": Typed.id("task", 12)]]] }
 
     /// A post's and a thread's task (what they're about, with its summary in Linked); a post without one has none
     func testAPostsItemIsItsTask() throws {
@@ -328,7 +329,7 @@ final class TaskLinkTests: XCTestCase {
         // its posts elsewhere: one, in Relays
         let relays = Typed.linked(members: [james], threads: [Typed.threadSummary(1, channel: 2, title: "Relays")],
                                   channels: [Typed.channelSummary(2, name: "relays")], tasks: tasks)
-        let about = { (n: Int) -> [String: Any] in ["about": [["task": Typed.id("task", n)]]] }
+        let about = { (n: Int) -> [String: Any] in ["item": ["task": Typed.id("task", n)], "about": [["task": Typed.id("task", n)]]] }
         let page = try BoardV1.decode(Components.Schemas.ListPostsResponse.self, from: Typed.json([
             "posts": [Typed.post(2, thread: 1, author: 1, text: "The Singapore relay is up.", at: "2026-10-19T15:26:11.034Z", extra: about(2))],
             "linked": relays]))
@@ -367,7 +368,7 @@ final class TaskLinkTests: XCTestCase {
         let other = summary(13, "PFE-13", "Docs", "Todo", "todo")
         let root = try XCTUnwrap(try typed(Typed.post(700, thread: 700, extra: about), tasks: [taskSummary]))
         let reply = try XCTUnwrap(try typed(Typed.post(705, thread: 700, extra: about), tasks: [taskSummary]))
-        let elsewhere = try XCTUnwrap(try typed(Typed.post(706, thread: 700, extra: ["about": [["task": Typed.id("task", 13)]]]), tasks: [other]))
+        let elsewhere = try XCTUnwrap(try typed(Typed.post(706, thread: 700, extra: ["item": ["task": Typed.id("task", 13)], "about": [["task": Typed.id("task", 13)]]]), tasks: [other]))
         let none = try XCTUnwrap(try typed(Typed.post(707, thread: 700)))
         XCTAssertNil(root.threadId)
         XCTAssertEqual(PostTask.chip(on: root, threadTask: "item_12")?.ref, "PFE-12", "a thread's first post says what it's about")

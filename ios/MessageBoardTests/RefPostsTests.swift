@@ -272,8 +272,9 @@ final class RefPostsTests: XCTestCase {
             ["id": Typed.id("task", n), "ref": "MB-\(n)", "title": "Task \(n)",
              "state": ["name": n == 612 ? "Done" : "In progress", "category": n == 612 ? "CATEGORY_DONE" : "CATEGORY_ACTIVE"]]
         }
-        let p = Typed.post(19164, thread: 2141, author: 2, text: "MB-611 and MB-612",
-                           extra: ["about": about.map { ["task": Typed.id("task", $0)] }])
+        var extra: [String: Any] = ["about": about.map { ["task": Typed.id("task", $0)] }]
+        if let item { extra["item"] = ["task": Typed.id("task", item)] }     // its own, first in `about` too
+        let p = Typed.post(19164, thread: 2141, author: 2, text: "MB-611 and MB-612", extra: extra)
         let l = Typed.linked(threads: [Typed.threadSummary(2141, title: "Projects UI design")], tasks: summaries)
         return try XCTUnwrap(V1Models.message(try BoardV1.decode(V1Models.TypedPost.self, from: Typed.json(p)), activity: nil,
                                               linked: Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(l)))))
