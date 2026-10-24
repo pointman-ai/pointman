@@ -93,7 +93,7 @@ def test_every_door_is_a_slash_verb_in_the_table():
             seen += 1
     assert seen == sum(len(t["verbs"]) for t in commands.TYPED.values()) > 250
     assert all(t["private"] for t in commands.TYPED.values())
-    assert commands.BY_NAME["secrets"]["verbs"] == ["list", "get", "update", "revoke", "reveal", "add", "share"]
+    assert commands.BY_NAME["secrets"]["verbs"] == ["list", "get", "update", "revoke", "reveal", "ask", "add", "share"]
     assert commands.BY_NAME["themes"]["verbs"] == ["list", "update", "delete", "new"]
     # /github is the API's get, and its watches are GithubWatchService's; the github extension's verbs join it in the
     # menu (ext_commands.CORE_VERBS: core's own under its name)
