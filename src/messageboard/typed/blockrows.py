@@ -805,6 +805,22 @@ def buttons(c, mid: int) -> list[dict]:
             for x in block_dict(b).get("buttons") or []]
 
 
+def reworded(c, mid: int, text: str) -> None:
+    """A words edit from outside the blocks (board.edit: /v1's and /api's edits): its words block takes the new
+    words, its other blocks stay as they are, and a post with none gets one, first. A post whose words are in several
+    blocks changes through them."""
+    blocks = read(c, [mid]).get(mid, [])
+    said = word_blocks(blocks)
+    if len(said) > 1:
+        raise board.BoardError(f"this post's words are in {len(said)} blocks: change them with UpdatePost or "
+                               "UpdateBlock")
+    if said:
+        said[0][0].text.markdown = text.strip()
+    else:
+        blocks.insert(0, B.Block(text=B.Text(markdown=text.strip())))
+    write(c, mid, blocks)
+
+
 def renamed(c, mention, new: str, like: str) -> None:
     """A member renamed: @old becomes @new in every text block's words, as board.rename does in the posts' bodies
     (`mention` finds @old, `like` is its LIKE pattern)."""

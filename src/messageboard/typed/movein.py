@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from collections import Counter, defaultdict
 from contextlib import nullcontext
@@ -20,6 +19,7 @@ from dataclasses import dataclass, field
 
 from pointman.v1 import blocks_pb2
 
+from ..env import env
 from ..server import charts
 from ..server import db as core_db
 from . import blocks as typed_blocks, convert
@@ -256,7 +256,7 @@ def main(argv: list[str] | None = None) -> int:
                                 description="Move every post made before the switch into its block rows, then drop "
                                             "their display blocks from messages.meta. Run it with core stopped; "
                                             "it's safe to run again.")
-    p.add_argument("--db", default=os.environ.get("MB_DATABASE_URL"),
+    p.add_argument("--db", default=env("DATABASE_URL"),
                    help="core's database, postgresql://… (default: MB_DATABASE_URL)")
     p.add_argument("--dry-run", action="store_true", help="count what would move, and write nothing")
     p.add_argument("--batch", type=int, default=500, help="posts a transaction (500)")

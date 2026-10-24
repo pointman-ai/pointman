@@ -255,7 +255,8 @@ def test_tapping_an_extensions_button(tally):  # noqa: F811
                                         {"title": "Reset", "command": "tally.reset"}]}]})
     r = ok(c.post(f"{NEXT}/posts/{p['id']}/actions/1:tap", headers=james))
     assert r["post"]["id"] == {"value": p["id"]}
-    assert r["post"]["blocks"][-1]["empty"]["title"] == "Not shown here yet"   # its buttons come with TYPES-13
+    answer = r["post"]["blocks"][-1]["extensionAnswer"]                      # how it's going: running again
+    assert answer["state"] == "STATE_RUNNING" and answer["tapped"] == "Reset"
     assert c.post(f"{NEXT}/posts/{p['id']}/actions/0:tap", headers=james).status_code == 400   # still busy
     assert c.post(f"{NEXT}/posts/{p['id']}/actions/-1:tap", headers=james).status_code == 422
     assert c.post(f"{NEXT}/posts/{p['id']}/actions/0:tap", headers=tally["mac"]).status_code == 403
