@@ -125,9 +125,9 @@ final class TerminalTests: XCTestCase {
         await session.start(socket: { wire }, open: { request in
             asked = request
             // the node answers before core's reply reaches the app: kept until the id is known
-            wire.push(["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 120, "rows": 40])
-            wire.push(["t": "term", "id": "term_7", "seq": 0, "data": try node.seal(Data("snapshot".utf8), seq: 0, direction: 1)])
-            wire.push(["t": "term", "id": "term_other", "seq": 0, "data": "AAAA"])      // someone else's: ignored
+            wire.push(TermFrame.control("term_7", .init(opened: .init(cols: 120, rows: 40))))
+            wire.push(TermFrame.term("term_7", seq: 0, data: try node.seal(Data("snapshot".utf8), seq: 0, direction: 1)))
+            wire.push(TermFrame.term("term_other", seq: 0, data: "AAAA"))           // someone else's: ignored
             try await Task.sleep(for: .milliseconds(50))
             return "term_7"
         }, sealedKey: try session.sealedKey(to: Self.pub))
@@ -142,22 +142,22 @@ final class TerminalTests: XCTestCase {
 
         session.send(Data("x".utf8))
         session.resized(cols: 90, rows: 20)
-        XCTAssertTrue(wire.sent.filter { $0["t"] as? String != "hello" }.isEmpty, "read-only: no keys, and a session's pane keeps its size")
+        XCTAssertTrue(wire.sent.isEmpty, "read-only: no keys, and a session's pane keeps its size")
 
         session.takeKeys()
         session.send(Data("y\r".utf8))
         session.send(Data("n".utf8))
-        let keys = try XCTUnwrap(wire.sent.first { $0["op"] as? String == "keys" })
-        XCTAssertEqual(keys["on"] as? Bool, true)
-        let typed = wire.sent.filter { $0["t"] as? String == "term" }
-        XCTAssertEqual(typed.compactMap { $0["seq"] as? UInt64 }, [0, 1], "in order, from 0")
-        XCTAssertEqual(try node.open(typed[0]["data"] as! String, seq: 0, direction: TermCipher.fromApp), Data("y\r".utf8))
+        let keys = try XCTUnwrap(wire.sent.first { $0.termCtl?.keys != nil })
+        XCTAssertEqual(keys.termCtl?.keys?.on, true)
+        let typed = wire.sent.filter { $0.term != nil }
+        XCTAssertEqual(typed.compactMap { StreamFrames.number($0.term?.seq) }, [0, 1], "in order, from 0")
+        XCTAssertEqual(try node.open(typed[0].term!.data!, seq: 0, direction: TermCipher.fromApp), Data("y\r".utf8))
 
-        wire.push(["t": "term", "id": "term_7", "seq": 1, "data": try node.seal(Data(" more".utf8), seq: 1, direction: 1)])
+        wire.push(TermFrame.term("term_7", seq: 1, data: try node.seal(Data(" more".utf8), seq: 1, direction: 1)))
         try await waitFor { shown == Data("snapshot more".utf8) }
         XCTAssertEqual(shown, Data("snapshot more".utf8))
 
-        wire.push(["t": "term_ctl", "id": "term_7", "op": "close", "reason": "idle"])
+        wire.push(TermFrame.close("term_7", "idle"))
         try await waitFor { !session.isOpen }
         XCTAssertEqual(session.phase, .closed("Closed after 15 minutes with nothing typed or shown."))
     }
@@ -171,17 +171,17 @@ final class TerminalTests: XCTestCase {
         session.send(Data("ls\r".utf8))                         // typed before it's open: sent once it is
         await session.start(socket: { wire }, open: { _ in "term_8" }, sealedKey: try session.sealedKey(to: Self.pub))
         XCTAssertEqual(session.phase, .opening)
-        wire.push(["t": "term_ctl", "id": "term_8", "op": "opened", "cols": 80, "rows": 24])
+        wire.push(TermFrame.control("term_8", .init(opened: .init(cols: 80, rows: 24))))
         try await waitFor { session.isLive }
-        let first = try XCTUnwrap(wire.sent.first { $0["t"] as? String == "term" })
-        XCTAssertEqual(try TermCipher(key: Self.key).open(first["data"] as! String, seq: 0, direction: 0), Data("ls\r".utf8))
+        let first = try XCTUnwrap(wire.sent.first { $0.term != nil })
+        XCTAssertEqual(try TermCipher(key: Self.key).open(first.term!.data!, seq: 0, direction: 0), Data("ls\r".utf8))
 
         session.resized(cols: 60, rows: 20)
-        let resize = try XCTUnwrap(wire.sent.first { $0["op"] as? String == "resize" })
-        XCTAssertEqual(resize["cols"] as? Int, 60)
+        let resize = try XCTUnwrap(wire.sent.first { $0.termCtl?.resize != nil })
+        XCTAssertEqual(resize.termCtl?.resize?.cols, 60)
         XCTAssertNil(session.paneSize)
 
-        wire.push(["t": "term", "id": "term_8", "seq": 0, "data": try TermCipher().seal(Data("forged".utf8), seq: 0, direction: 1)])
+        wire.push(TermFrame.term("term_8", seq: 0, data: try TermCipher().seal(Data("forged".utf8), seq: 0, direction: 1)))
         try await waitFor { !session.isOpen }
         XCTAssertEqual(session.phase, .closed("A frame didn't open with this terminal's key, so it was closed."))
     }
@@ -199,7 +199,7 @@ final class TerminalTests: XCTestCase {
             let session = TerminalSession(.session("scene", on: "studio"), cipher: TermCipher(key: Self.key))
             session.resized(cols: 80, rows: 24)
             await session.start(socket: { wire }, open: { _ in "term_9" }, sealedKey: try session.sealedKey(to: Self.pub))
-            for seq in seqs { wire.push(["t": "term", "id": "term_9", "seq": seq, "data": try node.seal(Data("x".utf8), seq: seq, direction: 1)]) }
+            for seq in seqs { wire.push(TermFrame.term("term_9", seq: seq, data: try node.seal(Data("x".utf8), seq: seq, direction: 1))) }
             try await Task.sleep(for: .milliseconds(30))
             XCTAssertEqual(session.bytesIn, early, "before the hold: \(seqs)")
             try await waitFor { session.bytesIn == taken }
@@ -219,15 +219,15 @@ final class TerminalTests: XCTestCase {
         let session = TerminalSession(.session("scene", on: "studio"), cipher: TermCipher(key: Self.key))
         session.resized(cols: 80, rows: 24)
         await session.start(socket: { wire }, open: { _ in "term_10" }, sealedKey: try session.sealedKey(to: Self.pub))
-        wire.push(["t": "term_ctl", "id": "term_10", "op": "opened", "cols": 80, "rows": 24])
+        wire.push(TermFrame.control("term_10", .init(opened: .init(cols: 80, rows: 24))))
         try await waitFor { session.isLive }
         try await Task.sleep(for: .milliseconds(120))
-        XCTAssertTrue(wire.sent.filter { $0["t"] as? String == "term" }.isEmpty, "not on screen: nothing")
+        XCTAssertTrue(wire.sent.filter { $0.term != nil }.isEmpty, "not on screen: nothing")
         session.onScreen = true
-        try await waitFor { wire.sent.contains { $0["t"] as? String == "term" } }
-        let beat = try XCTUnwrap(wire.sent.first { $0["t"] as? String == "term" })
-        XCTAssertEqual(beat["seq"] as? UInt64, 0)
-        XCTAssertEqual(try TermCipher(key: Self.key).open(beat["data"] as! String, seq: 0, direction: 0), Data(), "empty, and read-only all the same")
+        try await waitFor { wire.sent.contains { $0.term != nil } }
+        let beat = try XCTUnwrap(wire.sent.first { $0.term != nil })
+        XCTAssertEqual(StreamFrames.number(beat.term?.seq), 0)
+        XCTAssertEqual(try TermCipher(key: Self.key).open(beat.term!.data!, seq: 0, direction: 0), Data(), "empty, and read-only all the same")
         session.close()
     }
 
@@ -257,22 +257,22 @@ final class TerminalTests: XCTestCase {
                             sealedKey: try session.sealedKey(to: Self.pub), openID: "open_abcdefghijklmnop", signature: signature)
         XCTAssertEqual(asked?.openID, "open_abcdefghijklmnop")
         XCTAssertEqual(asked?.signed, signature)
-        wire.push(["t": "term_ctl", "id": "term_11", "op": "opened", "cols": 100, "rows": 30])
+        wire.push(TermFrame.control("term_11", .init(opened: .init(cols: 100, rows: 30))))
         try await waitFor { session.isLive }
 
         session.takeKeys()
         session.send(Data("y".utf8))
         session.close()
-        let sealed = wire.sent.filter { $0["t"] as? String == "term" }
-        let plain = try sealed.map { try node.open($0["data"] as! String, seq: ($0["seq"] as? UInt64) ?? 99, direction: 0) }
-        XCTAssertEqual(sealed.compactMap { $0["seq"] as? UInt64 }, [0, 1, 2])
+        let sealed = wire.sent.filter { $0.term != nil }
+        let plain = try sealed.map { try node.open($0.term!.data!, seq: StreamFrames.number($0.term?.seq) ?? 99, direction: 0) }
+        XCTAssertEqual(sealed.compactMap { StreamFrames.number($0.term?.seq) }, [0, 1, 2])
         XCTAssertEqual(plain[0].first, TerminalSession.controlTag)
         XCTAssertEqual(try JSONSerialization.jsonObject(with: plain[0].dropFirst()) as? NSDictionary, ["op": "keys", "on": true])
         XCTAssertEqual(plain[1], Data([0x00]) + Data("y".utf8), "keystrokes after their tag")
         XCTAssertEqual(try JSONSerialization.jsonObject(with: plain[2].dropFirst()) as? NSDictionary, ["op": "close", "reason": "app"])
-        XCTAssertFalse(wire.sent.contains { $0["t"] as? String == "term_ctl" && $0["op"] as? String == "keys" },
+        XCTAssertFalse(wire.sent.contains { $0.termCtl?.keys != nil },
                        "no plaintext keys: core drops them for a signed terminal")
-        XCTAssertTrue(wire.sent.contains { $0["t"] as? String == "term_ctl" && $0["op"] as? String == "close" },
+        XCTAssertTrue(wire.sent.contains { $0.termCtl?.close != nil },
                       "the plaintext close too, for core to record it")
         XCTAssertEqual(session.bytesOut, 1, "only what was typed counts")
     }
@@ -369,9 +369,9 @@ final class TerminalTests: XCTestCase {
             let session = TerminalSession(.shell(on: "nixos", in: "~/x", command: c.command), cipher: TermCipher(key: Self.key))
             session.resized(cols: 80, rows: 24)
             await session.start(socket: { wire }, open: { _ in "term_9" }, sealedKey: try session.sealedKey(to: Self.pub))
-            wire.push(["t": "term_ctl", "id": "term_9", "op": "opened", "cols": 80, "rows": 24])
+            wire.push(TermFrame.control("term_9", .init(opened: .init(cols: 80, rows: 24))))
             try await waitFor { session.isLive }
-            wire.push(["t": "term_ctl", "id": "term_9", "op": "closed", "reason": c.reason])
+            wire.push(TermFrame.control("term_9", .init(closed: .init(reason: c.reason))))
             try await waitFor { !session.isOpen }
             XCTAssertEqual(session.phase, .closed(c.shown), c.reason)
             XCTAssertEqual(session.ended, c.ended, "\(c.command ?? "a prompt"): \(c.reason)")
@@ -445,7 +445,7 @@ final class TerminalTests: XCTestCase {
         let session = TerminalSession(.shell(on: "nixos", in: nil), cipher: TermCipher(key: Self.key), signed: true)
         session.resized(cols: 80, rows: 24)
         await session.start(socket: { wire }, open: { _ in "term_13" }, sealedKey: try session.sealedKey(to: Self.pub))
-        wire.push(["t": "term_ctl", "id": "term_13", "op": "opened", "cols": 80, "rows": 24])
+        wire.push(TermFrame.control("term_13", .init(opened: .init(cols: 80, rows: 24))))
         try await waitFor { session.isLive }
         XCTAssertTrue(session.canHandOver)
         XCTAssertNil(session.driver)
@@ -454,8 +454,8 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(session.driver?.words, "@panels is reading")
         session.takeBack()
         XCTAssertNil(session.driver)
-        let sealed = wire.sent.filter { $0["t"] as? String == "term" }
-        let controls = try sealed.map { try node.open($0["data"] as! String, seq: TermFrame.seq($0)!, direction: 0) }
+        let sealed = wire.sent.filter { $0.term != nil }
+        let controls = try sealed.map { try node.open($0.term!.data!, seq: StreamFrames.number($0.term?.seq)!, direction: 0) }
         XCTAssertTrue(controls.allSatisfy { $0.first == TerminalSession.controlTag })
         let grant = try XCTUnwrap(try JSONSerialization.jsonObject(with: controls[0].dropFirst()) as? [String: Any])
         XCTAssertEqual(grant["op"] as? String, "driver")
@@ -464,13 +464,14 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual((grant["until"] as? Int).map { abs($0 - Int(Date().timeIntervalSince1970) - 3600) <= 5 }, true, "an hour")
         let back = try XCTUnwrap(try JSONSerialization.jsonObject(with: controls[1].dropFirst()) as? [String: Any])
         XCTAssertTrue(back["handle"] is NSNull, "null takes it back")
-        XCTAssertFalse(wire.sent.contains { $0["t"] as? String == "term_ctl" && $0["op"] as? String == "driver" }, "never in the clear")
+        XCTAssertFalse(wire.sent.contains { $0.termCtl?.driver != nil }, "never in the clear")
 
-        wire.push(["t": "term_ctl", "id": "term_13", "op": "driver", "handle": "panels", "until": 1791344400, "mode": "type"])
+        wire.push(TermFrame.control("term_13", .init(driver: .init(agent: .init(handle: "panels"), mode: "DRIVER_MODE_TYPE",
+                                                                    until: Date(timeIntervalSince1970: 1791344400)))))
         try await waitFor { session.driver != nil }
         XCTAssertEqual(session.driver, TerminalDriver(handle: "panels", until: Date(timeIntervalSince1970: 1791344400), mode: .type))
         XCTAssertEqual(session.driver?.words, "@panels is typing")
-        wire.push(["t": "term_ctl", "id": "term_13", "op": "driver", "handle": NSNull(), "until": NSNull()])
+        wire.push(TermFrame.control("term_13", .init(driver: .init())))
         try await waitFor { session.driver == nil }
         XCTAssertNil(session.driver, "it ran out, or was taken back elsewhere")
         session.close()
@@ -479,7 +480,7 @@ final class TerminalTests: XCTestCase {
         let unsigned = TerminalSession(.shell(on: "nixos", in: nil), cipher: TermCipher(key: Self.key))
         unsigned.resized(cols: 80, rows: 24)
         await unsigned.start(socket: { wire2 }, open: { _ in "term_14" }, sealedKey: try unsigned.sealedKey(to: Self.pub))
-        wire2.push(["t": "term_ctl", "id": "term_14", "op": "opened", "cols": 80, "rows": 24])
+        wire2.push(TermFrame.control("term_14", .init(opened: .init(cols: 80, rows: 24))))
         try await waitFor { unsigned.isLive }
         XCTAssertTrue(unsigned.isLive)
         XCTAssertFalse(unsigned.canHandOver, "a grant needs a sealed control")
@@ -551,7 +552,7 @@ final class TerminalTests: XCTestCase {
         let session = TerminalSession(.shell(on: "nixos", in: nil), cipher: TermCipher(key: Self.key))
         session.resized(cols: 80, rows: 24)
         await session.start(socket: { wire }, open: { _ in "term_20" }, sealedKey: try session.sealedKey(to: Self.pub))
-        wire.push(["t": "term_ctl", "id": "term_20", "op": "opened", "cols": 80, "rows": 24])
+        wire.push(TermFrame.control("term_20", .init(opened: .init(cols: 80, rows: 24))))
         try await waitFor { session.isLive }
         session.wentAway()
         session.cameBack()
@@ -577,7 +578,7 @@ final class TerminalTests: XCTestCase {
         session.output = { shown += $0 }
         session.resized(cols: 80, rows: 24)
         await session.start(socket: { streams.removeFirst() }, open: { _ in "term_21" }, sealedKey: try session.sealedKey(to: Self.pub))
-        first.push(["t": "term_ctl", "id": "term_21", "op": "opened", "cols": 80, "rows": 24])
+        first.push(TermFrame.control("term_21", .init(opened: .init(cols: 80, rows: 24))))
         try await waitFor { session.isLive }
         session.wentAway()
         session.cameBack()
@@ -585,19 +586,18 @@ final class TerminalTests: XCTestCase {
         XCTAssertTrue(session.isLive, "kept: not closed for being away")
 
         first.close()                                                   // the stream drops; back after 1 s
-        try await waitFor({ second.sent.contains { $0["op"] as? String == "reattach" } }, seconds: 4)
-        let ask = try XCTUnwrap(second.sent.first { $0["op"] as? String == "reattach" })
-        XCTAssertEqual(ask["t"] as? String, "term_ctl")
-        XCTAssertEqual(ask["id"] as? String, "term_21")
+        try await waitFor({ second.sent.contains { $0.termCtl?.reattach != nil } }, seconds: 4)
+        let ask = try XCTUnwrap(second.sent.first { $0.termCtl?.reattach != nil })
+        XCTAssertEqual(ask.termCtl?.id?.value, "term_21")
         session.send(Data("ls\r".utf8))
-        XCTAssertFalse(second.sent.contains { $0["t"] as? String == "term" }, "typing waits for the node's word")
+        XCTAssertFalse(second.sent.contains { $0.term != nil }, "typing waits for the node's word")
 
-        second.push(["t": "term_ctl", "id": "term_21", "op": "resumed", "epoch": 1, "screen": true])
-        try await waitFor { second.sent.contains { $0["t"] as? String == "term" } }
+        second.push(TermFrame.control("term_21", .init(resumed: .init(epoch: 1, screen: true))))
+        try await waitFor { second.sent.contains { $0.term != nil } }
         XCTAssertEqual(shown, Data("\u{1b}c".utf8), "the emulator reset, for the snapshot")
-        let typed = try XCTUnwrap(second.sent.first { $0["t"] as? String == "term" })
-        XCTAssertEqual(TermFrame.seq(typed), 0, "counts from 0 in the new epoch")
-        XCTAssertEqual(try TermCipher(key: Self.key).epoch(1).open(typed["data"] as! String, seq: 0, direction: TermCipher.fromApp),
+        let typed = try XCTUnwrap(second.sent.first { $0.term != nil })
+        XCTAssertEqual(StreamFrames.number(typed.term?.seq), 0, "counts from 0 in the new epoch")
+        XCTAssertEqual(try TermCipher(key: Self.key).epoch(1).open(typed.term!.data!, seq: 0, direction: TermCipher.fromApp),
                        Data("ls\r".utf8))
         session.close()
     }
@@ -610,9 +610,9 @@ final class TerminalTests: XCTestCase {
         let session = TerminalSession(.shell(on: "nixos", in: nil), cipher: TermCipher(key: Self.key))
         session.resized(cols: 80, rows: 24)
         await session.start(socket: { wire }, open: { _ in "term_22" }, sealedKey: try session.sealedKey(to: Self.pub))
-        wire.push(["t": "term_ctl", "id": "term_22", "op": "opened", "cols": 80, "rows": 24])
+        wire.push(TermFrame.control("term_22", .init(opened: .init(cols: 80, rows: 24))))
         try await waitFor { session.isLive }
-        wire.push(["t": "term_ctl", "id": "term_22", "op": "closed", "reason": "gone"])
+        wire.push(TermFrame.control("term_22", .init(closed: .init(reason: "gone"))))
         try await waitFor { !session.isOpen }
         guard case .closed(let why) = session.phase else { return XCTFail("still open") }
         XCTAssertEqual(why, "It closed while this device was away.")
@@ -681,9 +681,9 @@ final class TerminalTests: XCTestCase {
 }
 
 /// The stream as a test plays it: what the app sent, and frames pushed to it as core and the node.
-final class FakeStream: TermSocket {
-    private(set) var sent: [[String: Any]] = []
-    /// what its `welcome` said, as StreamSocket keeps it
+final class FakeStream: CoreSocket {
+    private(set) var sent: [Frame] = []
+    /// what its welcome said, as StreamSocket keeps it
     var keepsShells = false
     /// times asked whether it's still there
     private(set) var checks = 0
@@ -692,13 +692,13 @@ final class FakeStream: TermSocket {
         checks += 1
         return !closed
     }
-    private var inbox: [[String: Any]] = []
-    private var waiting: CheckedContinuation<[String: Any], Error>?
+    private var inbox: [Frame] = []
+    private var waiting: CheckedContinuation<Frame, Error>?
     private var closed = false
 
-    func send(_ frame: [String: Any]) { sent.append(frame) }
+    func send(_ frame: Frame) { sent.append(frame) }
 
-    func push(_ frame: [String: Any]) {
+    func push(_ frame: Frame) {
         if let waiting {
             self.waiting = nil
             waiting.resume(returning: frame)
@@ -707,7 +707,7 @@ final class FakeStream: TermSocket {
         }
     }
 
-    func receive() async throws -> [String: Any] {
+    func receive() async throws -> Frame {
         if closed { throw URLError(.networkConnectionLost) }
         if !inbox.isEmpty { return inbox.removeFirst() }
         return try await withCheckedThrowingContinuation { waiting = $0 }
