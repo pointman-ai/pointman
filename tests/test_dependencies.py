@@ -345,8 +345,8 @@ def world(tmp_path, monkeypatch, index):
                      json={"title": "Agents", "body": "More hands"}, headers=james).json()["id"]
         to_catalogue(data, profile_files())
         k, public = device_key()
-        fp = c.post("/v1/me/devices", headers=james, json={"name": "iPhone", "key": public,
-                                                           "kind": "mobile"}).json()["fingerprint"]
+        fp = c.post("/v1/me/devices", headers=james, json={"device": {"name": "iPhone", "key": public,
+                                                                      "kind": "KIND_MOBILE"}}).json()["device"]["fingerprint"]
         pin(c, mac, fp)
         kinds = [*KINDS, spawning.PROFILE_KIND]
         with FakeNode(c, mac, data, kinds=kinds) as node, FakeNode(c, lin, data, machine="linbox", kinds=kinds) as ln:
@@ -355,14 +355,16 @@ def world(tmp_path, monkeypatch, index):
 
 
 def cards(w, who=None, state="pending") -> list[dict]:
-    return w.c.get("/v1/workspaces/ws_1/approvals", params={"state": state} if state else {},
-                   headers=who or w.james).json()["items"]
+    """ListApprovals' cards (typed Approvals), in `state` (every state when it's empty)."""
+    return w.c.get("/v1/workspaces/ws_1/approvals", params={"state": f"STATE_{state.upper()}"} if state else {},
+                   headers=who or w.james).json().get("approvals", [])
 
 
 def allow(w, a):
-    fields = {"op": "approval", "id": a["id"], "request_sha256": a["request_sha256"], "ws": "ws_1",
+    """James's phone allows a card (one of `cards`): ApproveApproval's response."""
+    fields = {"op": "approval", "id": a["id"]["value"], "request_sha256": a["requestSha256"], "ws": "ws_1",
               "machine": a["machine"]}
-    return w.c.post(f"/v1/workspaces/ws_1/approvals/{a['id']}/approve", headers=w.james,
+    return w.c.post(f"/v1/workspaces/ws_1/approvals/{a['id']['value']}:approve", headers=w.james,
                     json={"signed": sign(w.key, w.fp, **fields)})
 
 

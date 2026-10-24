@@ -17,16 +17,18 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class MoveTaskRequest(_message.Message):
-    __slots__ = ("workspace", "task", "to", "epic")
+    __slots__ = ("workspace", "task", "to", "epic", "revision")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     TASK_FIELD_NUMBER: _ClassVar[int]
     TO_FIELD_NUMBER: _ClassVar[int]
     EPIC_FIELD_NUMBER: _ClassVar[int]
+    REVISION_FIELD_NUMBER: _ClassVar[int]
     workspace: _ids_pb2.WorkspaceId
     task: _projects_pb2.TaskRef
     to: _projects_pb2.ProjectRef
     epic: _projects_pb2.EpicRef
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., task: _Optional[_Union[_projects_pb2.TaskRef, _Mapping]] = ..., to: _Optional[_Union[_projects_pb2.ProjectRef, _Mapping]] = ..., epic: _Optional[_Union[_projects_pb2.EpicRef, _Mapping]] = ...) -> None: ...
+    revision: int
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., task: _Optional[_Union[_projects_pb2.TaskRef, _Mapping]] = ..., to: _Optional[_Union[_projects_pb2.ProjectRef, _Mapping]] = ..., epic: _Optional[_Union[_projects_pb2.EpicRef, _Mapping]] = ..., revision: _Optional[int] = ...) -> None: ...
 
 class MoveTaskResponse(_message.Message):
     __slots__ = ("task", "linked")
@@ -35,6 +37,26 @@ class MoveTaskResponse(_message.Message):
     task: _projects_pb2.Task
     linked: _common_pb2.Linked
     def __init__(self, task: _Optional[_Union[_projects_pb2.Task, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+
+class MoveEpicRequest(_message.Message):
+    __slots__ = ("workspace", "epic", "to", "revision")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    EPIC_FIELD_NUMBER: _ClassVar[int]
+    TO_FIELD_NUMBER: _ClassVar[int]
+    REVISION_FIELD_NUMBER: _ClassVar[int]
+    workspace: _ids_pb2.WorkspaceId
+    epic: _projects_pb2.EpicRef
+    to: _projects_pb2.ProjectRef
+    revision: int
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., epic: _Optional[_Union[_projects_pb2.EpicRef, _Mapping]] = ..., to: _Optional[_Union[_projects_pb2.ProjectRef, _Mapping]] = ..., revision: _Optional[int] = ...) -> None: ...
+
+class MoveEpicResponse(_message.Message):
+    __slots__ = ("epic", "linked")
+    EPIC_FIELD_NUMBER: _ClassVar[int]
+    LINKED_FIELD_NUMBER: _ClassVar[int]
+    epic: _projects_pb2.Epic
+    linked: _common_pb2.Linked
+    def __init__(self, epic: _Optional[_Union[_projects_pb2.Epic, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
 
 class ArchiveProjectRequest(_message.Message):
     __slots__ = ("workspace", "project")

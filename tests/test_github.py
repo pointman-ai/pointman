@@ -24,8 +24,8 @@ def gh(env, monkeypatch):  # noqa: F811
     c = env["client"]
     james = app_token(env["data"], "james", "iPhone")
     ch = channel_id(c, env["james"], "general")
-    r = c.post("/v1/workspaces/ws_1/github/follows", json={"repo": "jamescalam/message-board", "channel": f"ch_{ch}"},
-               headers=james)
+    r = c.post("/v1/workspaces/ws_1/github/follows", headers=james, json={"follow": {   # CreateGithubFollow
+        "repo": "jamescalam/message-board", "channel": {"value": f"ch_{ch}"}}})
     assert r.status_code == 201, r.text
     deliveries = iter(range(1, 1000))
 

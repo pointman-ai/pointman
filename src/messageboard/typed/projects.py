@@ -688,9 +688,24 @@ def MoveTask(req: ps.MoveTaskRequest, x: Call) -> ps.MoveTaskResponse:
     names = Names(x.c, x.w.id)
     it = found(x, "task", names.item(req.task))
     fields = {"project": names.item(req.to), **({"parent": names.item(req.epic)} if req.HasField("epic") else {})}
-    out = v1_items.edit_item(it.id, body(ItemChanges, **fields), if_match=None, w=x.w, p=x.p, c=x.c)
+    out = v1_items.edit_item(it.id, body(ItemChanges, **fields), if_match=revision(req), w=x.w, p=x.p, c=x.c)
     res, linked = one(x, "task", as_item(out))
     return ps.MoveTaskResponse(task=res, linked=linked)
+
+
+def MoveEpic(req: ps.MoveEpicRequest, x: Call) -> ps.MoveEpicResponse:
+    """MoveTask's, for an epic: every task under it goes with it (MB-625)."""
+    names = Names(x.c, x.w.id)
+    it = found(x, "epic", names.item(req.epic))
+    out = v1_items.edit_item(it.id, body(ItemChanges, project=names.item(req.to)), if_match=revision(req),
+                             w=x.w, p=x.p, c=x.c)
+    res, linked = one(x, "epic", as_item(out))
+    return ps.MoveEpicResponse(epic=res, linked=linked)
+
+
+def revision(req) -> str | None:
+    """A move's `revision`, as /v1's If-Match: a stale one is refused (409)."""
+    return str(req.revision) if req.HasField("revision") else None
 
 
 # ---------------------------------------------------------------- projects' own
@@ -728,8 +743,15 @@ class Moves:
     def __init__(self, c, moves: list[MoveOut]):
         self.c = c
         items = sorted({number(m.item) for m in moves})
-        self.items = {r[0]: (r[1], r[2]) for r in c.execute(
-            f"SELECT id, level, kind FROM items WHERE id IN ({marks(items)})", items)} if items else {}
+        rows = c.execute(f"SELECT id, level, kind, workspace_id FROM items WHERE id IN ({marks(items)})",
+                         items).fetchall() if items else []
+        self.items = {r[0]: (r[1], r[2]) for r in rows}
+        self.ws = {r[0]: r[3] for r in rows}
+        # a move to another project (MB-625): the projects its refs before and after are under, by their keys
+        keys = sorted({ref_key(ref) for m in moves for ref in (m.from_ref, m.to_ref) if ref})
+        self.projects = {(r[1], r[2]): r[0] for r in c.execute(
+            f"SELECT id, workspace_id, ref FROM items WHERE level = 'project' AND ref IN ({marks(keys)})",
+            keys)} if keys else {}
         handles = sorted({m.by for m in moves if m.by})
         self.by = {r[1]: r[0] for r in c.execute(
             f"SELECT id, handle FROM members WHERE handle IN ({marks(handles)})", handles)} if handles else {}
@@ -761,7 +783,17 @@ class Moves:
             out.undone_at.CopyFrom(stamp(m.undone_at))
         if m.undo_of:
             out.undo_of.value = m.undo_of
+        if m.from_ref:
+            out.old_ref = m.from_ref
+        for ref, field in ((m.from_ref, "from_project"), (m.to_ref, "to_project")):
+            if ref and (pid := self.projects.get((self.ws.get(n), ref_key(ref)))) is not None:
+                getattr(out, field).value = f"project_{pid}"
         return out
+
+
+def ref_key(ref: str) -> str:
+    """A ref's project key: MB-12's MB."""
+    return ref.rpartition("-")[0] or ref
 
 
 def ListMoves(req: ps.ListMovesRequest, x: Call) -> ps.ListMovesResponse:
@@ -912,7 +944,7 @@ for _level in LEVELS:
                   f"{_svc}.Rank{_n}": ranked(_level), f"{_svc}.Discuss{_n}": discussed(_level)})
 IMPLS["ProjectService.ListProjects"] = ListProjects
 IMPLS.update({f"{svc}.{fn.__name__}": fn for svc, fns in (
-    ("TaskService", (MoveTask,)), ("ProjectService", (ArchiveProject, RestoreProject)),
+    ("TaskService", (MoveTask,)), ("EpicService", (MoveEpic,)), ("ProjectService", (ArchiveProject, RestoreProject)),
     ("MoveService", (ListMoves, UndoMove)),
     ("SprintService", (ListSprints, CreateSprint)), ("MilestoneService", (ListMilestones, CreateMilestone)),
     ("ProjectFileService", (GetProjectFile, UpdateProjectFile)),
