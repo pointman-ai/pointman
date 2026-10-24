@@ -1459,10 +1459,8 @@ impl Extensions {
                         q["parent"] = json!(pid);
                         q["version"] = json!(short(&o.version, 40));
                         q["latest"] = json!(short(&o.latest, 40));
-                        q["for"] = json!(o
-                            .person
-                            .as_option()
-                            .map(|m| m.value.chars().take(64).collect::<String>())
+                        q["for"] = json!(wire::handle_of(&o.person)
+                            .map(|h| h.chars().take(64).collect::<String>())
                             .filter(|s| !s.is_empty()));
                         taken.insert(format!("{pid}/{oid}"));
                         out.push(q);

@@ -119,7 +119,7 @@ def handle(meth, p):
         out = []
         for x in [q["handle"] for q in p.get("people") or []]:
             ok = bool(tokens(x))
-            out.append({"id": x, "kind": "sign-in", "person": {"value": x}, "state": "STATE_OK" if ok else "STATE_STOPPED",
+            out.append({"id": x, "kind": "sign-in", "person": {"handle": x}, "state": "STATE_OK" if ok else "STATE_STOPPED",
                         "needs": [] if ok else ["ACTION_AUTH"]})
         return {"parts": out}
     if meth == "shutdown":
