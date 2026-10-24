@@ -60,6 +60,7 @@ def test_a_posts_references_come_back_as_spans_and_refs(env):  # noqa: F811
     assert [(x["ref"], x["title"]) for x in got["linked"]["tasks"]] == [(ref, "Voice picker")]   # its pill's words
     assert refs[2]["object"] == {"post": {"value": f"post_{n}"}}
     assert refs[4]["object"] == {"url": "https://github.com/pointman-ai/pointman/pull/42"}
+    assert refs[4]["label"] == "pointman-ai/pointman#42"                 # its pill's words, where Linked has none
     # an edit finds them again
     edit(c, james, p, "now only @scene")
     assert [(r["start"], r["end"], r["written"]) for r in read(c, james, p)["activity"]["refs"]] == [(9, 15, "@scene")]

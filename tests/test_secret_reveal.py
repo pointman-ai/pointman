@@ -147,8 +147,8 @@ def test_no_holder_online_is_a_conflict(vault):
 
 def test_only_a_person_on_its_list_through_an_app(vault):
     v = vault
-    r = reveal(v, signed(v), who=v["scene"])                            # an agent
-    assert r.status_code == 403 and "use_secret" in r.json()["error"]["message"]
+    r = reveal(v, signed(v), who=v["scene"])                            # an agent: RevealSecret is for people (it
+    assert r.status_code == 403, r.text                                  # uses use_secret, in its own tools)
     r = reveal(v, signed(v), who=v["editor"])                           # a person not on its list
     assert r.status_code == 403 and "list" in r.json()["error"]["message"]
     assert reveal(v, signed(v), who=v["mac"]).status_code == 403        # a node

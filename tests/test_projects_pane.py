@@ -55,6 +55,9 @@ def test_projects_are_listed_connected_and_disconnected(env):  # noqa: F811
     conn = db.connect(env["data"] / "board.db")
     assert [r[0] for r in conn.execute("SELECT action FROM audit WHERE action LIKE 'project.%' OR action = 'item.delete'"
                                        " ORDER BY id")] == ["project.connected", "item.delete"]
+    # core's own goes for good with DeleteProject, as the typed call says (/v1 refused it: 409)
+    ok(c.delete(f"{BASE}/projects/MB", headers=james))
+    assert listed(c, james) == [] and c.get(f"{BASE}/projects/MB", headers=james).status_code == 404
 
 
 def test_each_project_made_or_gone_tells_the_apps(env):  # noqa: F811

@@ -238,11 +238,14 @@ def test_off_unless_the_issuer_is_set(core, issuer, monkeypatch):
     assert issuer.fetches == 0
 
 
-def test_the_route_is_in_the_spec(core):
+def test_the_route_is_served_plain_beside_the_typed_spec(core, issuer):
+    """/v1/auth/grant stays a plain route (server/v1/__init__.py's PLAIN), served with no token; the spec at
+    /v1/openapi.json is the typed calls only, so it's served, not described there."""
+    r = trade(core, issuer.grant())
+    assert r.status_code == 200 and r.json()["token"].startswith("mb_"), r.text
+    assert core["client"].post("/v1/auth/grant", json={}).status_code in (400, 422)        # its own checks, not a 404
     spec = core["client"].get("/v1/openapi.json").json()
-    op = spec["paths"]["/auth/grant"]["post"]
-    assert op["operationId"] == "redeemGrant" and "security" not in op
-    assert {"Grant", "GrantDevice", "Granted", "GrantedMember"} <= set(spec["components"]["schemas"])
+    assert not [p for p in spec["paths"] if "/auth/" in p]
 
 
 def test_cors_lets_the_console_call_v1(core):

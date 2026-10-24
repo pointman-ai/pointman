@@ -71,12 +71,12 @@ def test_renaming_a_channel(env):
     assert r.status_code == 403 and r.json()["error"]["code"] == "forbidden"
     assert rename(look, "look", scene).status_code == 403
     assert ok(rename(hers, "mira", mira))["channel"]["name"] == "mira"
-    # the rules a new channel's name has: the name as sent (the apps make "Look Dev" look-dev before they send it)
-    for bad in ("Look Dev", "!!", ""):
-        r = rename(look, bad)
-        assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "name", (bad, r.text)
-    got = ok(rename(look, "look-dev"))["channel"]
+    # the rules a new channel's name has: taken as people type it ("Look Dev" is look-dev)
+    got = ok(rename(look, "Look Dev"))["channel"]
     assert got["name"] == "look-dev" and got["id"]["value"] == look and got["threadCount"] == 1
+    r = rename(look, "!!")                                          # no name even then
+    assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_request", r.text
+    assert rename(look, "").status_code == 422
     r = rename(look, "general")
     assert r.status_code == 409 and r.json()["error"]["code"] == "conflict"
     assert rename("ch_999", "x").status_code == 404
