@@ -225,7 +225,9 @@ final class MacAppTests: XCTestCase {
         XCTAssertEqual(nav.sidebar, .channel(3))
         XCTAssertNil(nav.thread)
         XCTAssertTrue(nav.detailPath.isEmpty)
-        XCTAssertFalse(nav.handle(URL(string: "https://example.com")!))
+        // a web page is ours too unless links open in the browser (app.links.open, 20e54575): then it isn't, nor is a mail link
+        XCTAssertFalse(nav.handle(URL(string: "https://example.com")!, links: .browser))
+        XCTAssertFalse(nav.handle(URL(string: "mailto:someone@example.com")!))
         XCTAssertTrue(nav.handle(URL(string: "messageboard://member/Shipwright")!))     // a profile, beside the thread
         XCTAssertEqual(nav.detailPath.last, .profile("shipwright"))
         // pointman:// as core will write them (MB-119); the old schemes keep working
