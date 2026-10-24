@@ -46,10 +46,10 @@ def boards(c, who, env) -> dict:  # noqa: F811
     return {"epic": epic, "task": task, "other": other, "there": there}
 
 
-def move(c, who, ref, to, epic=None):
+def move(c, who, ref, to, epic=None, **more):
     """MoveTask: the task to project `to`, under `epic` there if named."""
     return c.post(f"{BASE}/tasks/{ref}:move", headers=who, json={"to": to if isinstance(to, dict) else {"key": to},
-                                                                 **({"epic": {"ref": epic}} if epic else {})})
+                                                                 **({"epic": {"ref": epic}} if epic else {}), **more})
 
 
 def sql(env, query, args=()):  # noqa: F811
@@ -124,11 +124,10 @@ def test_an_epic_moves_with_everything_under_it(env):  # noqa: F811
     b = boards(c, james, env)
     sub = ok(c.post(f"{BASE}/tasks", headers=james, json={"project": {"key": "MB"}, "task": {
         "work": {"title": "Ring tone"}, "parentTask": b["task"]["id"]}}), 201)["task"]
-    # GAP (TYPES-12): no typed call moves an epic to another project (MoveTask takes a task; UpdateEpic has no
-    # project), so this asks today's route, which is gone
-    r = c.patch(f"{BASE}/items/{b['epic']['ref']}", headers=james, json={"project": "voice"})
+    r = c.post(f"{BASE}/epics/{b['epic']['ref']}:move", headers=james, json={"to": {"key": "VOICE"}})
     assert r.status_code == 200, r.text
-    epic = get(c, james, b["epic"]["ref"], level="epic")
+    epic = r.json()["epic"]
+    assert epic == get(c, james, b["epic"]["ref"], level="epic")
     assert epic["ref"] == "VOICE-2" and "parentEpic" not in epic and epic["project"] == get(
         c, james, "VOICE", level="project")["id"]
     task, subtask = get(c, james, "MB-2"), get(c, james, sub["ref"])
@@ -149,9 +148,8 @@ def test_what_a_move_refuses(env):  # noqa: F811
     assert r.status_code == 404 and "no such project" in r.text
     r = move(c, james, "MB-2", "VOICE", epic="MB-1")
     assert r.status_code == 400 and "isn't in VOICE" in r.text
-    # GAP (TYPES-12): MoveTask takes no revision, so a move from a stale read can't be refused; today's If-Match
-    r = c.patch(f"{BASE}/items/MB-2", headers={**james, "If-Match": '"1"'}, json={"project": "VOICE"})
-    assert r.status_code == 409
+    r = move(c, james, "MB-2", "VOICE", revision=1)
+    assert r.status_code == 409, r.text
     new(c, james, "project", "OLD", title="Old")
     ok(c.post(f"{BASE}/projects/OLD:archive", headers=james))
     r = move(c, james, "MB-2", "OLD")

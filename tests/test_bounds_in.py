@@ -79,7 +79,7 @@ def test_an_items_estimate_is_bounded_however_it_comes_in(env):  # noqa: F811
     for raw in ("1e400", "NaN"):
         r = c.patch(f"{BASE}/tasks/{ref}", content=f'{{"changes": {{"estimate": {raw}}}}}',
                     headers={**james, "Content-Type": "application/json"})
-        assert r.status_code in (400, 422), r.text
+        assert r.status_code == 400 and "isn't a finite number" in message(r), r.text
     assert ok(c.get(f"{BASE}/tasks/{ref}", headers=james))["task"]["estimate"] == 1000
     # the MCP tools go the same way
     for bad in (1e19, -1):
