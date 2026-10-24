@@ -232,8 +232,8 @@ extension BoardV1 {
                 case .ok(let ok):
                     let page = try ok.body.json
                     let epics = page.epics ?? []
-                    let plans = await plans(epics.map(\.sprint), epics.map(\.milestone), in: ws)
-                    return (epics.compactMap { Item($0, linked: Linked(page.linked), plans: plans) }, page.page?.next)
+                    let names = await self.plans(epics.map(\.sprint), epics.map(\.milestone), in: ws)
+                    return (epics.compactMap { Item($0, linked: Linked(page.linked), plans: names) }, page.page?.next)
                 case .undocumented(let status, let payload): throw await Failure(status, payload)
                 }
             }
@@ -245,8 +245,8 @@ extension BoardV1 {
                 case .ok(let ok):
                     let page = try ok.body.json
                     let tasks = page.tasks ?? []
-                    let plans = await plans(tasks.map(\.sprint), tasks.map(\.milestone), in: ws)
-                    return (tasks.compactMap { Item($0, linked: Linked(page.linked), plans: plans) }, page.page?.next)
+                    let names = await self.plans(tasks.map(\.sprint), tasks.map(\.milestone), in: ws)
+                    return (tasks.compactMap { Item($0, linked: Linked(page.linked), plans: names) }, page.page?.next)
                 case .undocumented(let status, let payload): throw await Failure(status, payload)
                 }
             }
@@ -620,14 +620,14 @@ extension BoardV1 {
     // MARK: what an answer's item becomes
 
     private func took(task t: Components.Schemas.Task?, _ linked: Components.Schemas.Linked?, in ws: String) async throws -> Item {
-        let plans = await plans([t?.sprint], [t?.milestone], in: ws)
-        guard let t, let item = Item(t, linked: Linked(linked), plans: plans) else { throw Failure.answer("task") }
+        let names = await self.plans([t?.sprint], [t?.milestone], in: ws)
+        guard let t, let item = Item(t, linked: Linked(linked), plans: names) else { throw Failure.answer("task") }
         return item
     }
 
     private func took(epic e: Components.Schemas.Epic?, _ linked: Components.Schemas.Linked?, in ws: String) async throws -> Item {
-        let plans = await plans([e?.sprint], [e?.milestone], in: ws)
-        guard let e, let item = Item(e, linked: Linked(linked), plans: plans) else { throw Failure.answer("epic") }
+        let names = await self.plans([e?.sprint], [e?.milestone], in: ws)
+        guard let e, let item = Item(e, linked: Linked(linked), plans: names) else { throw Failure.answer("epic") }
         return item
     }
 
