@@ -1,8 +1,8 @@
 """The workspace's MCP servers (mcp_servers.py; James, thread 9927 [10559]), extensions of kind mcp (thread 10562
-[10780]): owners make, replace and remove them with PUT and DELETE …/extensions/{name}, and grant them to agents;
-each agent's wake carries those that apply to it, its secrets as seals to its machine; each change is an
-extension.updated event and an mcp.changed job for the nodes with an agent it changes for; the grants from before
-move into a server made under their name."""
+[10780]): owners make, change and remove them (McpServerService: CreateMcpServer, UpdateMcpServer, DeleteMcpServer),
+and grant them to agents (GrantAgentExtension, RevokeAgentExtension); each agent's wake carries those that apply to
+it, its secrets as seals to its machine; each change is an extension.updated event and an mcp.changed job for the
+nodes with an agent it changes for; the grants from before move into a server made under their name."""
 
 import json
 from pathlib import Path
@@ -12,7 +12,10 @@ from tests.fake_waker import general, post, world  # noqa: F401  (world is a fix
 from tests.test_server import make_token
 from tests.test_v1 import app_token
 
+WS = "/v1/workspaces/ws_1"
 LINEAR = {"url": "https://mcp.linear.app/mcp", "headers": {"Authorization": "secret:LINEAR_KEY"}}
+# what an update changes: every one of them replaces the server whole, what it leaves out back to its default
+WHOLE = "transport,url,command,args,oauth,headers,env,nodes"
 
 
 def connect(world):
@@ -40,43 +43,78 @@ def jobs(conn, kind: str = "mcp.changed") -> list[tuple[str, list]]:
             conn.execute("SELECT machine, params FROM requests WHERE kind = ? ORDER BY id", (kind,))]
 
 
+def cursor(c, who) -> str:
+    return c.get(f"{WS}/events", headers=who).json()["next"]["value"]
+
+
 def events(c, who, after: str) -> list[dict]:
-    return [e for e in c.get("/v1/workspaces/ws_1/events", params={"after": after}, headers=who).json()["items"]
-            if e["type"] == "extension.updated"]
+    """The extension.updated events since `after` (ListEvents)."""
+    got = c.get(f"{WS}/events", params={"after": after}, headers=who).json()
+    return [e["extensionUpdated"] for e in got.get("events", []) if "extensionUpdated" in e]
 
 
-def put(c, who, name: str, **body):
-    return c.put(f"/v1/workspaces/ws_1/extensions/{name}", json={"kind": "mcp", **body}, headers=who)
+def server(nodes=None, **fields) -> dict:
+    """An McpServer of these fields: stdio with a command and no url, else http; `nodes` by machine name, or "all"."""
+    out = {"transport": "TRANSPORT_STDIO" if "command" in fields and "url" not in fields else "TRANSPORT_HTTP",
+           **fields}
+    if nodes and nodes != "all":
+        out["nodes"] = [{"value": m} for m in nodes]
+    return out
+
+
+def add(c, who, name: str, **fields):
+    """A new server (CreateMcpServer)."""
+    return c.post(f"{WS}/mcp-servers", json={"name": name, "mcpServer": server(**fields)}, headers=who)
+
+
+def replace(c, who, name: str, **fields):
+    """The server, whole (UpdateMcpServer, every field in its mask): what `fields` leaves out goes back to its
+    default, and its agents stay."""
+    return c.patch(f"{WS}/mcp-servers/{name}", json={"updateMask": WHOLE, "changes": server(**fields)}, headers=who)
 
 
 def grant(c, who, name: str, handle: str, on: bool = True):
-    return (c.put if on else c.delete)(f"/v1/workspaces/ws_1/extensions/{name}/agents/{handle}", headers=who)
+    return c.post(f"{WS}/agents/{handle}/extensions:{'grant' if on else 'revoke'}", json={"name": name}, headers=who)
 
 
 def servers(c, who) -> list[dict]:
-    return [e for e in c.get("/v1/workspaces/ws_1/extensions", headers=who).json() if e["kind"] == "mcp"]
+    """The workspace's MCP servers as ListExtensions has them, each its McpServer with its agents' handles and the
+    entry's summary and state."""
+    got = c.get(f"{WS}/extensions", headers=who).json()
+    handles = {m["id"]["value"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
+    return [{**e["mcpServer"], "agents": [handles[a["value"]] for a in e["mcpServer"].get("agents", [])],
+             "summary": e.get("summary"), "state": e["state"]}
+            for e in got["extensions"] if e["kind"] == "KIND_MCP"]
+
+
+def agent(c, who, handle: str) -> dict:
+    r = c.get(f"{WS}/agents/{handle}", headers=who)
+    assert r.status_code == 200, r.text
+    return r.json()["agent"]
+
+
+def audited(c, who) -> list[dict]:
+    return c.get(f"{WS}/auditEvents", params={"limit": 200}, headers=who).json()["auditEvents"]
 
 
 def test_owners_add_replace_grant_and_remove_a_server(world):
     c, conn = world["client"], connect(world)
     james = app_token(world["data"], "james", "iPhone")
     sid = store(conn, "LINEAR_KEY", {"studio": "sealed-for-studio"})
-    cursor = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]
-    r = put(c, james, "linear", **LINEAR)
-    assert r.status_code == 200, r.text
-    s = r.json()
-    assert (s["id"], s["kind"], s["oauth"], s["agents"], s["scope"], s["signed_in"], s["url"]) == \
-        ("linear", "mcp", False, [], "all", [], "https://mcp.linear.app/mcp")
-    assert s["headers"] == {"Authorization": "secret:LINEAR_KEY"} and s["command"] is None and s["args"] == []
-    assert [x["id"] for x in servers(c, james)] == ["linear"]
+    after = cursor(c, james)
+    r = add(c, james, "linear", **LINEAR)
+    assert r.status_code == 201, r.text
+    # on every node, for no agent, not OAuth, nobody signed in
+    assert r.json()["mcpServer"] == {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", **LINEAR}
+    assert [x["name"]["value"] for x in servers(c, james)] == ["linear"]
     assert jobs(conn) == []                   # for no agent yet
     # granted: scene's node is told to write its config again and restart it when it's idle
-    assert grant(c, james, "linear", "scene").status_code == 204
-    assert grant(c, james, "linear", "scene").status_code == 204          # again: nothing changes
+    assert grant(c, james, "linear", "scene").status_code == 200
+    assert grant(c, james, "linear", "scene").status_code == 200          # again: nothing changes
     assert servers(c, james)[0]["agents"] == ["scene"]
     assert jobs(conn) == [("studio", {"agents": ["scene"]})]
-    assert [e["extension"] for e in events(c, james, cursor)] == [{"id": "linear", "change": "added", "by": None},
-                                                                  {"id": "linear", "change": "granted", "by": None}]
+    assert events(c, james, after) == [{"extension": {"value": "linear"}, "change": "CHANGE_ADDED"},
+                                       {"extension": {"value": "linear"}, "change": "CHANGE_GRANTED"}]
     # its node gets it, the secret sealed to its machine and to no other
     got = c.get("/v1/node/agent/mcp-servers", params={"machine": "studio"}, headers=world["mac"]).json()["servers"]
     assert got == [{"name": "linear", "transport": "http", "url": "https://mcp.linear.app/mcp", "command": None,
@@ -84,25 +122,29 @@ def test_owners_add_replace_grant_and_remove_a_server(world):
                     "secrets": {"LINEAR_KEY": {"secret_id": sid, "sealed": "sealed-for-studio"}},
                     "agents": ["scene"]}]
     assert c.get("/v1/node/agent/mcp-servers", params={"machine": "studio"}, headers=james).status_code == 403
-    # a PUT replaces it whole, grants kept: what it leaves out goes back to the default
-    r = put(c, james, "linear", url="https://mcp.linear.app/mcp", nodes=["studio"])
-    assert r.status_code == 200 and r.json()["agents"] == ["scene"] and r.json()["scope"] == ["studio"]
-    assert r.json()["headers"] == {}
+    # replaced whole, grants kept: what it leaves out goes back to the default
+    r = replace(c, james, "linear", url="https://mcp.linear.app/mcp", nodes=["studio"])
+    assert r.status_code == 200, r.text
+    got = r.json()["mcpServer"]
+    assert got["nodes"] == [{"value": "studio"}] and "headers" not in got
+    assert got["agents"] == [agent(c, james, "scene")["id"]] and servers(c, james)[0]["agents"] == ["scene"]
     assert jobs(conn)[-1] == ("studio", {"agents": ["scene"]})
-    assert put(c, james, "linear", url="https://x.dev", agents=["scene"]).status_code == 422     # never its agents
+    r = c.patch(f"{WS}/mcp-servers/linear", headers=james, json={"updateMask": "agents", "changes": {
+        "agents": [{"value": "mem_1"}]}})
+    assert r.status_code == 400, r.text                                   # never its agents: they're granted
     # revoked, then removed: the agents it was for restart without it
-    assert grant(c, james, "linear", "scene", on=False).status_code == 204
+    assert grant(c, james, "linear", "scene", on=False).status_code == 200
     assert servers(c, james)[0]["agents"] == []
-    assert c.delete("/v1/workspaces/ws_1/extensions/linear", headers=james).status_code == 204
+    assert c.delete(f"{WS}/mcp-servers/linear", headers=james).status_code == 200
     assert servers(c, james) == []
-    assert c.delete("/v1/workspaces/ws_1/extensions/linear", headers=james).status_code == 404
-    assert [e["extension"]["change"] for e in events(c, james, cursor)] == \
-        ["added", "granted", "changed", "revoked", "removed"]
+    assert c.delete(f"{WS}/mcp-servers/linear", headers=james).status_code == 404
+    assert [e["change"] for e in events(c, james, after)] == \
+        ["CHANGE_ADDED", "CHANGE_GRANTED", "CHANGE_CHANGED", "CHANGE_REVOKED", "CHANGE_REMOVED"]
     assert len(jobs(conn)) == 3
-    audit = {a["action"] for a in c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]}
+    audit = {a["action"] for a in audited(c, james)}
     assert {"mcp_server.add", "mcp_server.edit", "mcp_server.remove", "agent.extension"} <= audit
     # the routes from before are gone, with no alias
-    assert c.get("/v1/workspaces/ws_1/mcp-servers", headers=james).status_code in (404, 405)
+    assert c.get(f"{WS}/mcp-servers", headers=james).status_code in (404, 405)
 
 
 def test_what_a_server_may_be(world):
@@ -111,12 +153,10 @@ def test_what_a_server_may_be(world):
     store(conn, "LINEAR_KEY", {"studio": "s"})
     store(conn, "OLIVES", {"studio": "s"}, owner="scene")       # scene's alone: not james's to hand out
 
-    def add(name="x", **body):
-        return put(c, james, name, **body)
-
-    for body, status, said in (
-            ({"url": "https://x.dev/mcp", "headers": {"Authorization": "Bearer abc123"}}, 400, "vault secret"),
-            ({"url": "https://x.dev/mcp", "headers": {"X.Key": "secret:LINEAR_KEY"}}, 400, "isn't a header's name"),
+    for fields, status, said in (
+            # a header and an env value are a vault secret's name, never a value, by the .proto's own rule
+            ({"url": "https://x.dev/mcp", "headers": {"Authorization": "Bearer abc123"}}, 422, "mcp_server.headers"),
+            ({"url": "https://x.dev/mcp", "headers": {"X.Key": "secret:LINEAR_KEY"}}, 422, "mcp_server.headers"),
             ({"url": "http://x.dev/mcp"}, 400, "localhost"),
             ({"url": "https://x.dev/mcp", "oauth": True, "headers": {"A": "secret:LINEAR_KEY"}}, 400, "no headers"),
             ({"command": "npx", "oauth": True}, 400, "an http server"),
@@ -126,28 +166,34 @@ def test_what_a_server_may_be(world):
             ({"url": "https://x.dev/mcp", "nodes": ["mac m4"]}, 400, "machine's name"),
             ({"url": "https://x.dev/mcp", "headers": {"A": "secret:NOPE"}}, 400, "no NOPE in the workspace's vault"),
             ({"url": "https://x.dev/mcp", "headers": {"A": "secret:OLIVES"}}, 400, "isn't shared with you"),
-            ({"url": "https://x.dev/mcp", "colour": "red"}, 422, "")):
-        r = add(**body)
-        assert r.status_code == status and said in r.text, (body, r.text)
-    for name, status in (("pointman", 409), ("pointman-agent-channel", 409), ("message-board", 409), ("Linear", 400),
-                         ("a" * 33, 400), ("blender", 409), ("github", 409)):
-        r = put(c, james, name, url="https://x.dev")
+            ({"url": "https://x.dev/mcp", "colour": "red"}, 400, 'no field named \\"colour\\"')):
+        r = add(c, james, "x", **fields)
+        assert r.status_code == status and said in r.text, (fields, r.text)
+    for name, status in (("pointman", 409), ("pointman-agent-channel", 409), ("message-board", 409), ("Linear", 422),
+                         ("a" * 33, 422), ("blender", 409), ("github", 409)):
+        r = add(c, james, name, url="https://x.dev")
         assert r.status_code == status, (name, r.text)
-    assert c.put("/v1/workspaces/ws_1/extensions/x", json={"url": "https://x.dev"}, headers=james).status_code == 422
+    r = c.post(f"{WS}/mcp-servers", json={"name": "x"}, headers=james)
+    assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "mcp_server", r.text
     # stdio, its env from the vault; a localhost http one; an OAuth one
-    r = add(command="npx", args=["-y", "@sentry/mcp-server"], env={"SENTRY_TOKEN": "secret:LINEAR_KEY"})
-    assert r.status_code == 200 and (r.json()["command"], r.json()["oauth"], r.json()["url"]) == ("npx", False, None)
-    assert r.json()["summary"] == "npx -y @sentry/mcp-server" and r.json()["env"] == {"SENTRY_TOKEN": "secret:LINEAR_KEY"}
-    assert add(name="y", url="http://localhost:3845/mcp").status_code == 200
-    r = add(name="notion", url="https://mcp.notion.com/mcp", oauth=True)
-    assert r.status_code == 200 and r.json()["oauth"] and r.json()["state"] == "needs_sign_in"
-    r = add(url="https://x.dev")                                  # x again: made an http one, the stdio half gone
-    assert r.status_code == 200 and (r.json()["command"], r.json()["args"], r.json()["env"]) == (None, [], {})
+    r = add(c, james, "x", command="npx", args=["-y", "@sentry/mcp-server"], env={"SENTRY_TOKEN": "secret:LINEAR_KEY"})
+    assert r.status_code == 201, r.text
+    got = r.json()["mcpServer"]
+    assert (got["transport"], got["command"], "oauth" in got, "url" in got) == ("TRANSPORT_STDIO", "npx", False, False)
+    assert got["env"] == {"SENTRY_TOKEN": "secret:LINEAR_KEY"}
+    assert next(x for x in servers(c, james) if x["name"]["value"] == "x")["summary"] == "npx -y @sentry/mcp-server"
+    assert add(c, james, "y", url="http://localhost:3845/mcp").status_code == 201
+    r = add(c, james, "notion", url="https://mcp.notion.com/mcp", oauth=True)
+    assert r.status_code == 201 and r.json()["mcpServer"]["oauth"], r.text
+    assert next(x for x in servers(c, james) if x["name"]["value"] == "notion")["state"] == "STATE_NEEDS_SIGN_IN"
+    r = replace(c, james, "x", url="https://x.dev")                 # x again: an http one, the stdio half gone
+    assert r.status_code == 200, r.text
+    assert not {"command", "args", "env"} & set(r.json()["mcpServer"])
     # only owners and admins, and never an agent
     olive = make_token(world["data"], "olive", "member", "human")
     for who in (olive, world["scene"]):
-        assert put(c, who, "z", url="https://z.dev").status_code == 403
-        assert c.delete("/v1/workspaces/ws_1/extensions/x", headers=who).status_code == 403
+        assert add(c, who, "z", url="https://z.dev").status_code == 403
+        assert c.delete(f"{WS}/mcp-servers/x", headers=who).status_code == 403
         assert grant(c, who, "x", "scene").status_code == 403
     # grants: a server, a behaviour or a claude.ai connector, to one of the workspace's agents
     assert grant(c, james, "x", "ghost").status_code == 404
@@ -161,12 +207,12 @@ def test_a_wake_carries_the_servers_that_apply_and_connectors_alone(world):
     sid = store(conn, "LINEAR_KEY", {"studio": "sealed-for-studio"})
     conn.execute("""UPDATE agent_settings SET mcp_servers = '["claude.ai Google Drive","workos"]'
                     WHERE member_id = (SELECT id FROM members WHERE handle = 'scene')""")
-    assert put(c, james, "linear", **LINEAR).status_code == 200
+    assert add(c, james, "linear", **LINEAR).status_code == 201
     for name, nodes in (("linear", None), ("elsewhere", ["laptop"]), ("everyone", "all"), ("nobody", "all")):
         if name != "linear":
-            put(c, james, name, url=f"https://{name}.dev/mcp", nodes=nodes)
+            assert add(c, james, name, url=f"https://{name}.dev/mcp", nodes=nodes).status_code == 201
         if name != "nobody":
-            assert grant(c, james, name, "scene").status_code == 204
+            assert grant(c, james, name, "scene").status_code == 200
     post(c, world["james"], general(c, world["james"]), "@scene the issues, please")
     wake = node.take("agent.wake")["params"]
     # its connector, not the name granted from before servers were the workspace's (no server has it yet)
@@ -180,20 +226,20 @@ def test_the_grants_from_before_move_into_a_server_made_under_their_name(world):
     james = app_token(world["data"], "james", "iPhone")
     conn.execute("""UPDATE agent_settings SET mcp_servers = '["claude.ai Google Drive","workos"]'
                     WHERE member_id = (SELECT id FROM members WHERE handle = 'scene')""")
-    r = put(c, james, "workos", url="https://mcp.workos.com/mcp", oauth=True)
-    assert r.status_code == 200 and r.json()["agents"] == ["scene"]
-    assert c.get("/v1/workspaces/ws_1/agents/scene", headers=james).json()["mcp_servers"] == ["claude.ai Google Drive"]
-    audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
-    assert next(a for a in audit if a["action"] == "mcp_server.add")["detail"]["from_grants"] == ["scene"]
-    # connectors are granted as servers are, onto the agent's own list; an agent's PATCH no longer takes them
-    assert grant(c, james, "claude.ai Gmail", "scene").status_code == 204
-    assert c.get("/v1/workspaces/ws_1/agents/scene", headers=james).json()["mcp_servers"] == \
-        ["claude.ai Google Drive", "claude.ai Gmail"]
-    assert grant(c, james, "claude.ai Google Drive", "scene", on=False).status_code == 204
-    assert c.get("/v1/workspaces/ws_1/agents/scene", headers=james).json()["mcp_servers"] == ["claude.ai Gmail"]
-    for field in ("mcp_servers", "behaviors"):
-        r = c.patch("/v1/workspaces/ws_1/agents/scene", json={field: []}, headers=james)
-        assert r.status_code == 422, (field, r.text)
+    r = add(c, james, "workos", url="https://mcp.workos.com/mcp", oauth=True)
+    assert r.status_code == 201, r.text
+    assert r.json()["mcpServer"]["agents"] == [agent(c, james, "scene")["id"]]
+    assert servers(c, james)[0]["agents"] == ["scene"]
+    assert agent(c, james, "scene")["mcpServers"] == ["claude.ai Google Drive"]
+    assert next(a for a in audited(c, james) if a["action"] == "mcp_server.add")["detail"]["from_grants"] == ["scene"]
+    # connectors are granted as servers are, onto the agent's own list; an agent's update no longer takes them
+    assert grant(c, james, "claude.ai Gmail", "scene").status_code == 200
+    assert agent(c, james, "scene")["mcpServers"] == ["claude.ai Google Drive", "claude.ai Gmail"]
+    assert grant(c, james, "claude.ai Google Drive", "scene", on=False).status_code == 200
+    assert agent(c, james, "scene")["mcpServers"] == ["claude.ai Gmail"]
+    for field in ("mcpServers", "behaviors"):
+        r = c.patch(f"{WS}/agents/scene", json={"updateMask": field, "changes": {}}, headers=james)
+        assert r.status_code == 400 and "isn't a setting an update changes" in r.text, (field, r.text)
 
 
 def test_its_secrets_go_where_it_is_and_a_new_version_reaches_its_agents(world):
@@ -205,8 +251,8 @@ def test_its_secrets_go_where_it_is_and_a_new_version_reaches_its_agents(world):
     c.post("/api/agent/heartbeat", json={"info": {"hostname": "laptop"}}, headers=laptop)     # online, to reseal
     sid = store(conn, "LINEAR_KEY", {"laptop": "sealed-for-laptop"})
     assert vault.holders(conn, sid) == ["laptop"]
-    put(c, james, "linear", **LINEAR, nodes=["studio"])
-    grant(c, james, "linear", "scene")
+    assert add(c, james, "linear", **LINEAR, nodes=["studio"]).status_code == 201
+    assert grant(c, james, "linear", "scene").status_code == 200
     # studio's node will resolve it: laptop, which holds it, is asked to seal it for studio, and the vault counts
     # studio as somewhere it goes
     assert jobs(conn, "secret_reseal") == [("laptop", {"secret_id": sid, "machines": ["studio"]})]
@@ -238,12 +284,14 @@ def test_a_server_keeps_an_agent_taken_away_since(world):
     c, conn = world["client"], connect(world)
     james = app_token(world["data"], "james", "iPhone")
     store(conn, "LINEAR_KEY", {"studio": "s"})
-    put(c, james, "x", command="npx", args=["-y", "x-mcp"], env={"X_KEY": "secret:LINEAR_KEY"})
-    grant(c, james, "x", "scene")
-    # scene is taken away: the server still lists it, and a PUT of the rest goes through
+    r = add(c, james, "x", command="npx", args=["-y", "x-mcp"], env={"X_KEY": "secret:LINEAR_KEY"})
+    assert r.status_code == 201, r.text
+    assert grant(c, james, "x", "scene").status_code == 200
+    scene = agent(c, james, "scene")["id"]
+    # scene is taken away: the server still lists it, and an update of the rest goes through
     conn.execute("UPDATE members SET despawned_at = ? WHERE handle = 'scene'", (db.now(),))
-    r = put(c, james, "x", command="npx", args=["-y", "x-mcp"], nodes=["studio"])
-    assert r.status_code == 200 and r.json()["agents"] == ["scene"], r.text
+    r = replace(c, james, "x", command="npx", args=["-y", "x-mcp"], nodes=["studio"])
+    assert r.status_code == 200 and r.json()["mcpServer"]["agents"] == [scene], r.text
     assert grant(c, james, "x", "scene", on=False).status_code == 404       # no agent @scene here now
 
 def test_a_node_that_asks_gets_its_secrets_sealed(world):
@@ -253,7 +301,7 @@ def test_a_node_that_asks_gets_its_secrets_sealed(world):
     approve(conn, "laptop", "laptop")
     c.post("/api/agent/heartbeat", json={"info": {"hostname": "laptop"}}, headers=laptop)
     sid = store(conn, "LINEAR_KEY", {"laptop": "sealed-for-laptop"})
-    put(c, james, "linear", **LINEAR, nodes=["studio"])
+    assert add(c, james, "linear", **LINEAR, nodes=["studio"]).status_code == 201
     assert jobs(conn, "secret_reseal") == []          # studio has no approved key yet: nothing to seal to
     approve(conn, "studio")
     got = c.get("/v1/node/agent/mcp-servers", params={"machine": "studio"}, headers=world["mac"]).json()["servers"]
@@ -281,8 +329,8 @@ def test_what_core_sends_a_node_is_the_contract_its_tests_read(world):
                        ("notes", {"command": "npx", "args": ["-y", "notes-mcp"], "env": {"NOTES_KEY": "secret:LINEAR_KEY"},
                                   "nodes": ["studio"]}),
                        ("notion", {"url": "https://mcp.notion.com/mcp", "oauth": True})):
-        assert put(c, james, name, **body).status_code == 200
-        assert grant(c, james, name, "scene").status_code == 204
+        assert add(c, james, name, **body).status_code == 201
+        assert grant(c, james, name, "scene").status_code == 200
     post(c, world["james"], general(c, world["james"]), "@scene the notes, please")
     wake = node.take("agent.wake")["params"]
     got = c.get("/v1/node/agent/mcp-servers", params={"machine": "studio"}, headers=world["mac"]).json()
