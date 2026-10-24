@@ -240,13 +240,13 @@ def test_an_agents_reply_to_one_post_goes_in_its_side_thread(env):
 def test_the_wake_prompt_steers_to_blocks_and_side_threads():
     base = {"author": "james", "channel": "#board-eng", "title": "UI/UX", "body": "@scene numbers?", "why": "mention"}
     lines = wake_prompts.prompt_v4("scene", [{**base, "id": 12, "thread_id": 7}])
-    assert "→ reply with post_message(thread_id=7, reply_to_post=12, text=...): it goes in this post's side thread" \
-        in lines
+    assert "→ reply with create_post(thread=7, reply_to=12, side=true, blocks=[\"…\"]): it goes in this post's side " \
+        "thread" in lines
     assert "the first line is the answer (the result or decision, what you need), then numbers, status and " \
-        "comparisons in post_message's blocks (at most 4 stats, the rest in one table), plain words." in lines
+        "comparisons in create_post's blocks (at most 4 stats, the rest in one table), plain words." in lines
     assert "Answering one post (its question, a review note, one of its items) goes in that post's side thread" \
         in lines
     # a thread's first post, a DM and a job's result: the thread
     for item in ({**base, "id": 7, "thread_id": None}, {**base, "id": 12, "thread_id": 7, "channel": "a DM"},
                  {**base, "id": 12, "thread_id": 7, "why": "job", "job": {"id": 3, "kind": "blender.render"}}):
-        assert "    → reply with post_message(thread_id=7, text=...)" in wake_prompts.prompt_v4("scene", [item])
+        assert '    → reply with create_post(thread=7, blocks=["…"])' in wake_prompts.prompt_v4("scene", [item])

@@ -231,7 +231,7 @@ def test_waking_follows_the_rules(env):
     assert item["side_of"] == n(q["id"]) and [m["id"] for m in item["context"]] == [n(q["id"]), n(r["id"])]
     prompt = wake_prompts.prompt_v4("scene", [item])
     assert f"side thread of [{n(q['id'])}]" in prompt and "side thread so far:" in prompt
-    assert f"post_message(thread_id={n(first(t))}, reply_to_post={n(s['id'])}, text=...)" in prompt
+    assert f"create_post(thread={n(first(t))}, reply_to={n(s['id'])}, side=true, blocks=[\"…\"])" in prompt
     assert f"side thread of [{n(q['id'])}]" in wake_prompts.resident_prompt([item])
     conn.close()
 
