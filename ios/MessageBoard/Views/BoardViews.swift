@@ -594,8 +594,6 @@ struct ThreadView: View {
     /// where you'd read up to when the thread opened: the first post after it, and how many came after
     @State private var firstUnread: Int?
     @State private var newCount = 0
-    /// the agents' rows above the reply box, opened from their one line
-    @State private var workingOpen = false
     /// the keyboard is coming up while you're at the newest post: it mustn't cover it
     @State private var keyboardAtBottom = false
     /// a long thread opens on its newest posts (MB-200, ThreadPages.swift): the cursor for the ones
@@ -673,18 +671,12 @@ struct ThreadView: View {
             .sensoryFeedback(.impact(weight: .light), trigger: sent)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
-                    let others = StatusLine.unmatched(status, runs: runs)
-                    if !others.isEmpty {              // waiting on someone, late, offline: a line each
-                        ThreadStatusLines(lines: others, here: threadId)
+                    let atWork = ThreadStatusSet(status: status, runs: runs)
+                    if !atWork.isEmpty {              // agents at work, waiting, late, stuck: one row, or one pill for more
+                        ThreadStatusFold(set: atWork, posts: posts, here: threadId) { run in Task { await stop(run) } }
                             .padding(.top, 8)
                             .frame(maxWidth: .infinity)
                             .background(.bar)
-                    }
-                    if !runs.isEmpty {                // agents at work: just above the reply box, with Stop
-                        WorkingRuns(runs: runs, posts: posts, status: status, open: $workingOpen) { run in Task { await stop(run) } }
-                        .padding(.top, 8)
-                        .frame(maxWidth: .infinity)
-                        .background(.bar)
                     }
                     if answer != nil {
                         AnswerBar(answer: $answer).padding(.horizontal, 12).padding(.top, 8).background(.bar)
@@ -692,7 +684,7 @@ struct ThreadView: View {
                     Composer(text: $text, pending: $pending, placeholder: lead == nil ? "Reply" : "Comment",
                              mentions: MentionContext(thread: threadId, channel: thread?.channelId), sending: false,
                              focusTrigger: replyFocus,
-                             onFocus: { withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { workingOpen = false } },
+                             onFocus: { withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { StatusPills.shared.fold(threadId) } },
                              sendsWhileUploading: true) {
                         var queued: UUID?
                         withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { queued = send() }

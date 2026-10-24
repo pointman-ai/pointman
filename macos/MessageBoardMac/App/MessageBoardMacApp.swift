@@ -160,6 +160,7 @@ struct BoardCommands: Commands {
             item("Copy Link", "thread.copy_link", act)
             item("Rename Thread…", "thread.rename", act)
             item("Stop the Agent Working Here", "thread.stop_agent", act)
+            item("Show or Hide Agents at Work", "thread.status", act)
             Divider()
             item("Mark Channel Read", "thread.mark_channel_read", act)
         }
@@ -242,7 +243,7 @@ struct BoardCommands: Commands {
 
 /// What the Thread menu asks of the open thread.
 enum ThreadCommand {
-    case attach, editLast, jumpToLatest, copyLink, rename, stopAgent, markRead
+    case attach, editLast, jumpToLatest, copyLink, rename, stopAgent, markRead, status
 }
 
 extension Notification.Name {

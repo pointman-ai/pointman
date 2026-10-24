@@ -1517,12 +1517,12 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["Today"].isSelected, "back on Today")
     }
 
-    /// Several agents at work: one line above the reply box that opens their rows; typing closes
+    /// Several agents at work: one pill above the reply box that opens their rows (MB-629); typing closes
     /// it, and dragging the thread down puts the keyboard away. Needs a thread with 2+ running agents.
     func testSeveralAgentsWorking() throws {
         let app = try launch(["-DailiesThread", env["DAILIES_THREAD"] ?? "1"])
-        let summary = app.buttons["working-summary"]
-        XCTAssertTrue(summary.waitForExistence(timeout: 15), "more than one agent: one line")
+        let summary = app.buttons["status-pill"]
+        XCTAssertTrue(summary.waitForExistence(timeout: 15), "more than one agent: one pill")
         XCTAssertFalse(app.buttons["Stop"].exists, "their rows are closed")
         let composer = app.descendants(matching: .any)["composer"]
         let keyboard = app.keyboards.firstMatch

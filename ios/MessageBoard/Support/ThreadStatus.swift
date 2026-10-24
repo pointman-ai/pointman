@@ -92,6 +92,265 @@ struct StatusLine: Codable, Hashable, Identifiable {
     }
 }
 
+/// A line's kind as the pill counts it (MB-629), most urgent first: late with what it said it'd report, gone quiet (maybe
+/// stuck), its machine offline; then waiting on someone; then at work.
+enum StatusKind: Int, CaseIterable, Comparable {
+    case late, stuck, offline, waiting, working
+
+    init(_ state: String) {
+        switch state {
+        case "overdue": self = .late
+        case "quiet": self = .stuck
+        case "offline": self = .offline
+        case "waiting": self = .waiting
+        default: self = .working
+        }
+    }
+
+    /// someone may need to look (StatusLine.warm)
+    var warm: Bool { self < .waiting }
+    var tone: Color { warm ? Tone.warm : Tone.working }
+
+    /// "2 late", "1 offline", "6 working"
+    func count(_ n: Int) -> String {
+        switch self {
+        case .late: "\(n) late"
+        case .stuck: "\(n) stuck"
+        case .offline: "\(n) offline"
+        case .waiting: "\(n) waiting"
+        case .working: "\(n) working"
+        }
+    }
+
+    static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
+}
+
+/// What's going on in a thread above its reply box, as one set (MB-629): the status lines without a run row, and the runs
+/// with their own lines. One shows as its row; more fold into the pill (ThreadStatusFold).
+struct ThreadStatusSet: Equatable {
+    /// the lines without a run row (StatusLine.unmatched), in core's order
+    let lines: [StatusLine]
+    let runs: [AgentRun]
+    /// all the thread's lines, for the runs that have one
+    let status: [StatusLine]
+
+    init(status: [StatusLine], runs: [AgentRun]) {
+        self.status = status
+        self.runs = runs
+        lines = StatusLine.unmatched(status, runs: runs)
+    }
+
+    var count: Int { lines.count + runs.count }
+    var isEmpty: Bool { count == 0 }
+    /// more than one: they fold into the pill
+    var folds: Bool { count > 1 }
+
+    func line(_ run: AgentRun) -> StatusLine? { status.first { $0.run == run.id } }
+
+    /// a run is at work unless its line says it's stuck, offline or late
+    func kind(_ run: AgentRun) -> StatusKind {
+        guard let line = line(run), line.warm else { return .working }
+        return StatusKind(line.state)
+    }
+
+    /// each one as listed (the lines, then the runs): what it is, its kind and whose it is
+    private var all: [(id: String, kind: StatusKind, handle: String)] {
+        lines.map { (id: "line \($0.handle)", kind: StatusKind($0.state), handle: $0.handle) }
+            + runs.map { (id: "run \($0.id)", kind: kind($0), handle: $0.handle) }
+    }
+
+    /// how many of each kind there is, most urgent first
+    var counts: [(kind: StatusKind, n: Int)] {
+        let kinds = all.map { $0.kind }
+        return StatusKind.allCases.compactMap { k -> (kind: StatusKind, n: Int)? in
+            let n = kinds.filter { $0 == k }.count
+            return n > 0 ? (kind: k, n: n) : nil
+        }
+    }
+
+    /// "2 late · 2 waiting · 6 working"
+    var summary: String { counts.map { $0.kind.count($0.n) }.joined(separator: " · ") }
+
+    /// the most urgent kind there is: the pill takes its tint
+    var urgent: StatusKind? { all.map { $0.kind }.min() }
+
+    /// whose faces the pill shows: the most urgent first, each once
+    var handles: [String] {
+        var seen = Set<String>()
+        return all.enumerated().sorted { ($0.element.kind, $0.offset) < ($1.element.kind, $1.offset) }
+            .map { $0.element.handle }.filter { seen.insert($0).inserted }
+    }
+
+    /// which lines there are and the kind of each: an open pill stays open until this changes
+    var key: Set<String> { Set(all.map { "\($0.id) \($0.kind)" }) }
+
+    /// Something new among them, a line or one that's changed its kind, lights the pill; one leaving doesn't.
+    static func lights(_ old: Set<String>, _ new: Set<String>) -> Bool { !new.isSubset(of: old) }
+}
+
+/// Which threads' pills are open, and on which set of lines: one stays open, leaving the thread and coming back, until that
+/// set changes (MB-629). Observed.
+@MainActor @Observable final class StatusPills {
+    static let shared = StatusPills()
+    private var opened: [Int: Set<String>] = [:]
+
+    func isOpen(_ thread: Int, _ set: ThreadStatusSet) -> Bool { set.folds && opened[thread] == set.key }
+
+    func toggle(_ thread: Int, _ set: ThreadStatusSet) {
+        guard set.folds else { return }
+        opened[thread] = isOpen(thread, set) ? nil : set.key
+    }
+
+    func fold(_ thread: Int) { if opened[thread] != nil { opened[thread] = nil } }
+
+    /// the set changed: an open one folds, and stays folded if it comes back as it was
+    func changed(_ thread: Int, to key: Set<String>) { if let was = opened[thread], was != key { opened[thread] = nil } }
+}
+
+/// Everything going on in a thread, just above the reply box (MB-629; James, 649 [20276]: "when multiple agent actions /
+/// stuck / etc are in a single thread they all pile up making it hard to read"). One line shows as its row. More fold into
+/// one pill that counts them by kind, most urgent first ("2 late · 2 waiting · 6 working"), in the most urgent's tint. A tap
+/// opens their rows above it, as they were; a tap on the pill or a swipe down folds them. It stays open until the set of
+/// lines changes, and a new one lights the pill for a moment rather than pushing the thread up.
+struct ThreadStatusFold: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let set: ThreadStatusSet
+    /// the thread's posts, for the runs' estimates
+    let posts: [Message]
+    /// the thread they're in: its pill's open or folded is kept per thread
+    let here: Int
+    /// the side margin, the same as the run rows' (12 on the phone, 16 on the Mac)
+    var inset: CGFloat = 12
+    var onStop: (AgentRun) -> Void
+    /// a tick per new line, and the pill lit by it
+    @State private var lights = 0
+    @State private var lit = false
+
+    /// the most the open rows take before they scroll
+    static let tallest: CGFloat = 420
+
+    var body: some View {
+        let open = StatusPills.shared.isOpen(here, set)
+        VStack(spacing: 6) {
+            if !set.folds {
+                if let run = set.runs.first { row(run) } else { ThreadStatusLines(lines: set.lines, here: here, inset: inset) }
+            } else {
+                if open {
+                    UpTo(most: Self.tallest, withinOffer: true) {   // as tall as the rows, up to a point; then they scroll
+                        ViewThatFits(in: .vertical) {
+                            rows.simultaneousGesture(swipeDown(open))               // rows that fit fold on a swipe down,
+                            ScrollView { rows }.scrollBounceBehavior(.basedOnSize)  // rows that scroll keep the drag to scroll
+                        }
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                pill(open: open)
+            }
+        }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: open)
+        .onChange(of: set.key) { old, new in
+            StatusPills.shared.changed(here, to: new)
+            if set.folds, ThreadStatusSet.lights(old, new) { lights += 1 }
+        }
+        .task(id: lights) {
+            guard lights > 0 else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { lit = true }
+            try? await Task.sleep(for: .seconds(1.2))
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.8)) { lit = false }
+        }
+    }
+
+    /// their rows as they were before the pill: the lines without a run, then the runs, with Stop
+    private var rows: some View {
+        VStack(spacing: 6) {
+            if !set.lines.isEmpty { ThreadStatusLines(lines: set.lines, here: here, inset: inset) }
+            ForEach(set.runs) { run in row(run) }
+        }
+    }
+
+    private func row(_ run: AgentRun) -> some View {
+        WorkingRow(run: run, end: Estimate.end(of: run, posts: posts), status: set.line(run)) { onStop(run) }
+    }
+
+    private func pill(open: Bool) -> some View {
+        let tone = set.urgent?.tone ?? Tone.working
+        let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+        return Button(action: toggle) {
+            HStack(spacing: 8) {
+                ViewThatFits(in: .horizontal) {                 // the faces go first when it's narrow
+                    HStack(spacing: 8) { faces; counts }
+                    counts
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(open ? 180 : 0))
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .frame(minHeight: 40)
+            .contentShape(Rectangle())
+            .statusCard(tone)
+            .background(tone.opacity(lit ? Fill.pulse : 0), in: shape)             // a new line lights it
+            .scaleEffect(lit && !reduceMotion ? 1.02 : 1)
+            .padding(.horizontal, inset)
+        }
+        .buttonStyle(.plain).clickable()
+        .simultaneousGesture(swipeDown(open))
+        #if os(macOS)
+        .help(open ? "Hide them" : "Show each, with Stop")
+        #endif
+        .accessibilityLabel(set.counts.map { $0.kind.count($0.n) }.joined(separator: ", "))
+        .accessibilityHint(open ? "Hides them" : "Shows each, with Stop")
+        .accessibilityIdentifier("status-pill")
+    }
+
+    /// up to three faces, overlapping like a group in Messages, the most urgent first
+    private var faces: some View {
+        HStack(spacing: -6) {
+            ForEach(set.handles.prefix(3), id: \.self) { handle in
+                Avatar(member: model.members.first { $0.handle == handle }, size: 20)
+                    .background(Circle().fill(.background).padding(-1.5))
+            }
+        }
+    }
+
+    /// "⚠ 2 late · 2 waiting · 6 working": what may need a look in the warm tint
+    private var counts: some View {
+        var text = AttributedString()
+        for (i, c) in set.counts.enumerated() {
+            var part = AttributedString((i > 0 ? " · " : "") + c.kind.count(c.n))
+            if c.kind.warm { part.foregroundColor = Tone.warm }
+            text += part
+        }
+        return HStack(spacing: 4) {
+            if set.urgent?.warm == true {
+                Image(systemName: "exclamationmark.circle").font(.caption.weight(.semibold)).foregroundStyle(Tone.warm)
+            }
+            #if os(macOS)
+            Text(text).font(.callout.weight(.medium)).lineLimit(1)
+            #else
+            Text(text).font(.subheadline.weight(.medium)).lineLimit(1)
+            #endif
+        }
+    }
+
+    /// A swipe down pushes the open rows back into the pill: on the pill, and on rows that fit. Not on rows that scroll, where
+    /// a drag back up their list is the same finger moving down (loupe, 649 [20377]).
+    private func swipeDown(_ open: Bool) -> some Gesture {
+        DragGesture(minimumDistance: 20).onEnded { drag in
+            if open, drag.translation.height > 30 { fold() }
+        }
+    }
+
+    private func toggle() {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { StatusPills.shared.toggle(here, set) }
+    }
+
+    private func fold() {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { StatusPills.shared.fold(here) }
+    }
+}
+
 /// The lines without a run row, just above the reply box: an agent waiting on its helpers, one
 /// that's late with what it promised, one whose machine is offline. Each a face and a few words.
 /// A tap opens the thread it's working in, when that's another one, else what its run has been doing.

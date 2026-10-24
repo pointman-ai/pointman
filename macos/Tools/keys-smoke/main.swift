@@ -3673,6 +3673,10 @@ Task { @MainActor in
         await traceNavChecks(model: model, main: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "statuspill" {    // just these: KEYS_SMOKE_ONLY=statuspill
+        await statusPillChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "video" {         // just these: KEYS_SMOKE_ONLY=video
         await videoChecks()
         await videoSoundChecks()
@@ -5490,6 +5494,7 @@ Task { @MainActor in
         await refPostsChecks(model: model, nav: nav, window: window)        // a mention's @N, a post's author and quote by keys (RefPosts.swift, MB-610)
         await threadMenuChecks(model: model)                                // a thread row's menu and keys (ThreadRowMenu.swift, MB-623)
         await pinnedChecks(model: model, nav: nav, window: window)          // pinned posts and Pinned (PinnedKeys.swift, MB-624)
+        await statusPillChecks(model: model, nav: nav, window: window)      // a thread's status lines as one pill, ⌥⌘S (StatusPill.swift, MB-629)
         await projectPanelShots(model: model)
         await vimCursorShots(model: model, nav: nav, window: window)        // last: it changes the theme
 
