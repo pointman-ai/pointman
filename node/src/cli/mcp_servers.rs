@@ -130,7 +130,7 @@ pub(super) fn is_mcp(v: &Value) -> bool {
 }
 
 /// What an update sends whole, as `add` makes it: every field a server has (UpdateMcpServer's `update_mask`).
-const EVERY_FIELD: &str = "transport,url,command,args,oauth,headers,env,nodes";
+const EVERY_FIELD: &str = "transport,url,command,args,oauth,headers,env,scope";
 
 // ------------------------------------------------------------------------------- add, remove
 
@@ -245,13 +245,15 @@ fn merged(now: Option<&Value>, s: &McpShape, nodes: Option<Vec<String>>) -> Resu
         }
         (None, None) => unreachable!("checked above"),
     };
-    // none: every node, ones that join later too
-    let nodes = match nodes {
-        Some(names) => names.into_iter().map(|n| json!({"value": n})).collect(),
-        None => had("nodes").as_array().cloned().unwrap_or_default(),
+    // where it is: none named, every node (ones that join later too); the machines named; no --nodes, as it was
+    // (unset, for a new one: every node)
+    let scope = match nodes {
+        Some(names) if names.is_empty() => json!({"all": true}),
+        Some(names) => json!({"machines": names.into_iter().map(|n| json!({"value": n})).collect::<Vec<_>>()}),
+        None => had("scope"),
     };
-    if !nodes.is_empty() {
-        body["nodes"] = Value::Array(nodes);
+    if !scope.is_null() {
+        body["scope"] = scope;
     }
     Ok(body)
 }
@@ -377,10 +379,13 @@ fn auth_text(v: &Value) -> String {
     }
 }
 
-/// A server's `nodes` (machines' ids): none is every node.
-fn nodes_text(v: &Value) -> String {
-    match list(v) {
-        [] => "all nodes".into(),
+/// A server's `scope`: every node (`all`, or unset), its machines, or none of them.
+fn nodes_text(scope: &Value) -> String {
+    if scope.is_null() || scope["all"] == true {
+        return "all nodes".into();
+    }
+    match list(&scope["machines"]) {
+        [] => "no nodes".into(),
         names => names.iter().map(|n| text(n).to_string()).collect::<Vec<_>>().join(", "),
     }
 }
@@ -396,7 +401,7 @@ fn agents_text(handles: &[String]) -> String {
 /// One line for add, list and import: `https://…, OAuth, on all nodes, for @scene`, of a server (a McpServer) and
 /// the agents it's for.
 fn describe(v: &Value, agents: &[String]) -> String {
-    format!("{}, {}, on {}, for {}", target(v), auth_text(v), nodes_text(&v["nodes"]), agents_text(agents))
+    format!("{}, {}, on {}, for {}", target(v), auth_text(v), nodes_text(&v["scope"]), agents_text(agents))
 }
 
 fn py(v: &Value) -> String {
@@ -813,17 +818,17 @@ mod tests {
     fn a_change_replaces_only_what_is_given() {
         // as ListExtensions has a server: its `mcpServer`, in protobuf's standard JSON
         let now = json!({"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://a/mcp",
-                         "headers": {"Authorization": "secret:A"}, "nodes": [{"value": "mac-m4"}],
+                         "headers": {"Authorization": "secret:A"}, "scope": {"machines": [{"value": "mac-m4"}]},
                          "agents": [{"value": "mem_3"}]});
-        let url = |headers: Value, oauth: bool, nodes: Option<Value>| {
+        let url = |headers: Value, oauth: bool, scope: Option<Value>| {
             let mut v =
                 json!({"transport": "TRANSPORT_HTTP", "oauth": oauth, "url": "https://a/mcp", "headers": headers});
-            if let Some(n) = nodes {
-                v["nodes"] = n;
+            if let Some(n) = scope {
+                v["scope"] = n;
             }
             v
         };
-        let mac = || Some(json!([{"value": "mac-m4"}]));
+        let mac = || Some(json!({"machines": [{"value": "mac-m4"}]}));
         // a header added keeps the others and where it is; one dropped with K=
         let s = McpShape { headers: vec!["X-Team=secret:T".into()], ..shape() };
         assert_eq!(
@@ -832,12 +837,15 @@ mod tests {
         );
         let s = McpShape { headers: vec!["Authorization=".into()], ..shape() };
         assert_eq!(merged(Some(&now), &s, None).unwrap(), url(json!({}), false, mac()));
-        // OAuth needs the headers gone; on, then off again; --nodes replaces where it is (none named: every node)
+        // OAuth needs the headers gone; on, then off again; --nodes replaces where it is (`all`: every node)
         assert!(merged(Some(&now), &McpShape { oauth: true, ..shape() }, None).is_err());
         let s = McpShape { headers: vec!["Authorization=".into()], oauth: true, ..shape() };
-        assert_eq!(merged(Some(&now), &s, Some(vec![])).unwrap(), url(json!({}), true, None));
+        assert_eq!(merged(Some(&now), &s, Some(vec![])).unwrap(), url(json!({}), true, Some(json!({"all": true}))));
         let s = McpShape { headers: vec!["X=secret:X".into()], ..shape() };
-        assert_eq!(merged(Some(&now), &s, Some(vec!["nixos".into()])).unwrap()["nodes"], json!([{"value": "nixos"}]));
+        assert_eq!(
+            merged(Some(&now), &s, Some(vec!["nixos".into()])).unwrap()["scope"],
+            json!({"machines": [{"value": "nixos"}]})
+        );
         let oauth = json!({"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://a/mcp",
                            "oauth": true});
         let s = McpShape { no_oauth: true, ..shape() };
@@ -895,19 +903,20 @@ mod tests {
                 server(
                     "linear",
                     json!({"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP",
-                           "url": "https://mcp.linear.app/mcp", "oauth": true, "agents": [{"value": "mem_3"}],
+                           "url": "https://mcp.linear.app/mcp", "oauth": true, "scope": {"all": true},
+                           "agents": [{"value": "mem_3"}],
                            "signedIn": [{"value": "mac-m4"}]}),
                 ),
                 server(
                     "grafana",
                     json!({"name": {"value": "grafana"}, "transport": "TRANSPORT_STDIO", "command": "uvx",
                            "args": ["mcp-grafana", "--org id"], "env": {"GRAFANA_API_KEY": "secret:GRAFANA_KEY"},
-                           "nodes": [{"value": "mac-m4"}]}),
+                           "scope": {"machines": [{"value": "mac-m4"}]}}),
                 ),
                 server(
                     "new",
                     json!({"name": {"value": "new"}, "transport": "TRANSPORT_HTTP", "url": "https://new.example/mcp",
-                           "oauth": true, "nodes": [{"value": "nixos"}],
+                           "oauth": true, "scope": {"machines": [{"value": "nixos"}]},
                            "agents": [{"value": "mem_3"}, {"value": "mem_9"}]}),
                 ),
             ],
@@ -933,6 +942,8 @@ mod tests {
         );
         let plain = json!({"transport": "TRANSPORT_HTTP", "url": "https://x/mcp", "headers": {"A": "secret:A"}});
         assert_eq!(describe(&plain, &[]), "https://x/mcp, A: secret:A, on all nodes, for no agents yet");
+        let nowhere = json!({"transport": "TRANSPORT_HTTP", "url": "https://x/mcp", "scope": {}});
+        assert_eq!(describe(&nowhere, &[]), "https://x/mcp, no sign-in, on no nodes, for no agents yet");
         // a member the answer didn't link is said by its id
         assert_eq!(all.agents(&json!([{"value": "mem_3"}, {"value": "mem_4"}])), ["scene", "mem_4"]);
     }

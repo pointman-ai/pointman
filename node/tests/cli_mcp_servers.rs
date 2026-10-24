@@ -140,17 +140,18 @@ fn mcp(server: Value) -> Value {
 
 fn linear() -> Value {
     json!({"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp",
-           "oauth": true, "agents": [{"value": "mem_3"}], "signedIn": [{"value": "studio"}]})
+           "oauth": true, "scope": {"all": true}, "agents": [{"value": "mem_3"}], "signedIn": [{"value": "studio"}]})
 }
 
 fn grafana() -> Value {
     json!({"name": {"value": "grafana"}, "transport": "TRANSPORT_STDIO", "command": "uvx", "args": ["mcp-grafana"],
-           "env": {"GRAFANA_API_KEY": "secret:GRAFANA_KEY"}, "nodes": [{"value": "studio"}]})
+           "env": {"GRAFANA_API_KEY": "secret:GRAFANA_KEY"}, "scope": {"machines": [{"value": "studio"}]}})
 }
 
 fn docs() -> Value {
     json!({"name": {"value": "docs"}, "transport": "TRANSPORT_HTTP", "url": "https://docs.example/mcp",
-           "headers": {"Authorization": "secret:DOCS"}, "agents": [{"value": "mem_3"}, {"value": "mem_9"}]})
+           "headers": {"Authorization": "secret:DOCS"}, "scope": {"all": true},
+           "agents": [{"value": "mem_3"}, {"value": "mem_9"}]})
 }
 
 fn rota() -> Value {
@@ -249,7 +250,7 @@ fn add_a_url_and_a_program() {
         json!({"workspace": ws(), "name": "grafana",
                "mcpServer": {"transport": "TRANSPORT_STDIO", "oauth": false, "command": "uvx",
                              "args": ["mcp-grafana", "--debug"], "env": {"GRAFANA_API_KEY": "secret:GRAFANA_KEY"},
-                             "nodes": [{"value": "studio"}]}})
+                             "scope": {"machines": [{"value": "studio"}]}}})
     );
     std::fs::remove_dir_all(home).unwrap();
 }
@@ -370,9 +371,10 @@ fn listed_among_the_extensions_changed_granted_and_removed() {
         got[4].body,
         json!({"workspace": ws(), "mcpServer": {"value": "docs"},
                "changes": {"transport": "TRANSPORT_HTTP", "oauth": false, "url": "https://docs.example/mcp",
-                           "headers": {"Authorization": "secret:DOCS", "X-Team": "secret:TEAM"}},
-               "updateMask": "transport,url,command,args,oauth,headers,env,nodes"}),
-        "the record whole, its grants left to core"
+                           "headers": {"Authorization": "secret:DOCS", "X-Team": "secret:TEAM"},
+                           "scope": {"all": true}},
+               "updateMask": "transport,url,command,args,oauth,headers,env,scope"}),
+        "the record whole, where it is as it was, its grants left to core"
     );
     assert_eq!(got[15].auth, format!("Bearer {TOKEN}"), "removed as this machine's node");
     assert_eq!(got[6].auth, format!("Bearer {PERSON}"), "a grant is yours");
@@ -564,7 +566,7 @@ fn import_says_what_core_refused_and_goes_on() {
         text(&out.stdout)
     );
     assert_eq!(core.got()[3].body["mcpServer"].get("agents"), None, "grants are their own");
-    assert_eq!(core.got()[3].body["mcpServer"].get("nodes"), None, "every node");
+    assert_eq!(core.got()[3].body["mcpServer"].get("scope"), None, "unset when made: every node");
     assert!(
         text(&out.stdout).contains(
             "web: added, https://web.example/mcp, no sign-in, on all nodes, for no agents yet\n  \
