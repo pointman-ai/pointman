@@ -72,9 +72,11 @@ enum V1Models {
         }
         var kind = "message", meta: [String: JSONValue] = [:], files: [Components.Schemas.FilesFileRef] = []
         var asks: [Components.Schemas.Ask] = [], shown: [Components.Schemas.Block] = []
+        var answer: Components.Schemas.ExtensionAnswer?
         for b in blocks {
             if let f = b.files { files += f.files ?? [] }
             else if let ask = b.ask { asks.append(ask) }
+            else if let x = b.extensionAnswer { answer = x }
             else if let s = b.spawn, let card = spawn(s, by: linked.member(p.author)?.handle, linked: linked) {
                 kind = "spawn"
                 meta["spawn"] = card
@@ -102,7 +104,13 @@ enum V1Models {
             else if let r = ask.secret { m.secretRequest = secretRequest(r, ask, linked: linked) }
         }
         let display = shown.compactMap { TypedBlocks.dict($0, linked: linked) }
-        if !display.isEmpty { m.components = PostComponents(.array(display)) }
+        if let answer {
+            // an extension's answer (MB-276): its run, and what it answered drawn in place of its words, as blocks v1
+            m.extensionAnswer = extensionAnswer(answer, linked: linked)
+            m.blocks = display.compactMap(PostBlock.init)
+        } else if !display.isEmpty {
+            m.components = PostComponents(.array(display))
+        }
         m.replyTo = p.replyTo?.number
         if let q = linked.post(p.replyTo), let qid = q.id?.number, let who = linked.member(q.author) {
             m.replyQuote = ReplyQuote(id: qid, handle: who.handle ?? "", name: who.name ?? who.handle ?? "", text: q.preview ?? "")
@@ -110,9 +118,9 @@ enum V1Models {
         m.sideOf = p.sideOf?.number
         m.alsoInThread = p.alsoInThread == true ? true : nil
         m.side = a?.side.flatMap { side($0, linked: linked) }
-        // its own task first, then those its words name (MB-618), as core lists them
+        // its own task (`item`), and every task it's about, its own first, then those its words name (MB-618)
         let tasks = (p.about ?? []).compactMap { linked.task($0.task) }.map(task)
-        m.task = tasks.first
+        m.task = linked.task(p.item?.task).map(task)
         m.items = tasks.isEmpty ? nil : tasks
         if first { m.title = title }
         return m
@@ -125,8 +133,13 @@ enum V1Models {
 
     /// Typed posts with their activity (matched by post) and what they link; a thread's first post with its
     /// title and replies when `t`, the thread they're in, is given.
+    /// What's around each post, by its id.
+    static func activities(_ list: [Activity]?) -> [String: Activity] {
+        Dictionary((list ?? []).compactMap { a in a.post?.value.map { ($0, a) } }, uniquingKeysWith: { x, _ in x })
+    }
+
     static func messages(_ posts: [TypedPost], activity: [Activity]?, linked: Linked, in t: ForumThread? = nil) -> [Message] {
-        let around = Dictionary((activity ?? []).compactMap { a in a.post?.value.map { ($0, a) } }, uniquingKeysWith: { x, _ in x })
+        let around = activities(activity)
         return posts.compactMap { p in
             message(p, activity: p.id?.value.flatMap { around[$0] }, linked: linked, title: t?.title, replies: t?.replyCount ?? 0,
                     lastReplyAt: t?.lastPostAt)
@@ -166,7 +179,7 @@ enum V1Models {
         return channel
     }
 
-    /// A typed thread as the apps list and open it. TYPES-11: the typed Thread has no auto-sync folder yet (`sync`).
+    /// A typed thread as the apps list and open it, with its auto-sync folder.
     static func thread(_ t: Components.Schemas.Thread, linked: Linked) -> ForumThread? {
         guard let id = t.id?.number, let channel = t.channel?.number, let created = BoardV1.seconds(t.createdAt) else { return nil }
         let last = linked.post(t.lastPost).flatMap { p -> LastPost? in
@@ -179,7 +192,9 @@ enum V1Models {
                            lastPostId: t.lastPost?.number, lastPostAt: BoardV1.seconds(t.lastPostAt) ?? created,
                            replyCount: Int(t.replies ?? 0), unread: Int(t.unread ?? 0), mentions: Int(t.mentions ?? 0),
                            preview: t.preview ?? "", lastPost: last, attachments: first.map { [$0] } ?? [],
-                           attachmentCount: Int(t.fileCount ?? 0), sync: nil, task: linked.task(t.item?.task).map(task),
+                           attachmentCount: Int(t.fileCount ?? 0),
+                           sync: t.sync.map { SyncRef(id: $0.id?.number ?? 0, path: $0.path ?? "", paused: $0.paused, threadId: id) },
+                           task: linked.task(t.item?.task).map(task),
                            readThrough: t.readThrough?.number)
     }
 
@@ -220,17 +235,17 @@ enum V1Models {
     // MARK: typed: what's for you
 
     static func inbox(_ page: Components.Schemas.ListInboxResponse) -> InboxPage {
-        let linked = Linked(page.linked)
+        let linked = Linked(page.linked), around = activities(page.activity)
         let items = (page.items ?? []).compactMap { i -> InboxItem? in
-            guard let p = i.post, let m = message(p, activity: nil, linked: linked) else { return nil }
+            guard let p = i.post, let m = message(p, activity: p.id?.value.flatMap { around[$0] }, linked: linked) else { return nil }
             return InboxItem(why: BoardV1.word(i.why, "WHY_") ?? "mention", message: m, unread: i.unread ?? false,
                              threadId: m.threadId ?? m.id, threadTitle: linked.thread(p.thread)?.title, alert: i.alert)
         }
         return InboxPage(items: items, cursor: items.first?.id ?? 0, unread: Int(page.unread ?? 0))
     }
 
-    static func needsYou(_ n: Components.Schemas.NeedsYouItem, linked: Linked) -> NeedsYouItem? {
-        guard let p = n.post, let m = message(p, activity: nil, linked: linked), let t = linked.thread(p.thread),
+    static func needsYou(_ n: Components.Schemas.NeedsYouItem, linked: Linked, activity: [String: Activity] = [:]) -> NeedsYouItem? {
+        guard let p = n.post, let m = message(p, activity: p.id?.value.flatMap { activity[$0] }, linked: linked), let t = linked.thread(p.thread),
               let tid = t.id?.number, let ch = t.channel?.number else { return nil }
         let c = Directory.shared.channel(ch)
         return NeedsYouItem(kind: BoardV1.word(n.kind, "KIND_") ?? "question", message: m, thread: ThreadRef(id: tid, title: t.title ?? ""),
@@ -277,12 +292,13 @@ enum V1Models {
     // MARK: typed: people
 
     /// Someone in the workspace (ListMembers), and for an agent's session where it runs and whether it's open.
-    static func member(_ m: Components.Schemas.Member, agents: [String: BoardV1.Agent]? = nil) -> Member {
+    static func member(_ m: Components.Schemas.Member, agents: [String: BoardV1.Agent]? = nil, linked: Linked = .none) -> Member {
         let handle = m.handle ?? "", kind = BoardV1.word(m.kind, "KIND_") ?? "person"
         var wake = Directory.shared.member(handle)?.wake
         if let agents, kind == "agent", m.session == nil { wake = agents[handle]?.wakes ?? false }
         let session = m.session.map {
-            MemberSession(status: nil, open: $0.open ?? false, cwd: $0.folder, machine: $0.machine?.value, seen: nil, parent: nil)
+            MemberSession(status: nil, open: $0.open ?? false, cwd: $0.folder, machine: $0.machine?.value, seen: nil,
+                          parent: linked.member($0.parent)?.handle)
         }
         return Member(id: m.id?.number ?? 0, handle: handle, name: m.name ?? handle, kind: kind, description: m.description,
                       lastSeen: BoardV1.seconds(m.lastSeenAt), wake: wake, session: session, avatar: avatar(m.avatarUrl))
@@ -335,21 +351,29 @@ enum V1Models {
                  category: BoardV1.word(t.state?.category, "CATEGORY_") ?? "")
     }
 
-    /// A file a post carries: its summary (name, kind, thumbnail). TYPES-11: the summary has no renditions yet, so
-    /// the thumbnail stands for the file until core's Linked carries them (listed for shipwright).
+    /// A file a post carries, as its summary in Linked has it: the version it pins (else the latest), with every
+    /// rendition (role, hash, size, links), so the image cache and the pager key it by content as before.
     static func attachment(_ f: Components.Schemas.FilesFileRef, linked: Linked, at: Double) -> Attachment? {
-        guard let assetId = f.file?.number, let s = linked.file(f.file) else { return nil }
-        let versionId = (f.version ?? s.version)?.number ?? 0
-        let thumb = s.thumbUrl.flatMap(URL.init(string:)).map { url in
-            FileRef(role: "thumb", name: url.lastPathComponent, path: nil, mime: nil, size: nil, width: f.width.map { Int($0) },
-                    height: f.height.map { Int($0) }, duration: nil, sha256: sha256Hex(Data(url.path.utf8)), url: url.absoluteString)
-        }
-        let version = Version(id: versionId, assetId: assetId, number: 1, createdAt: at, caption: nil, publishedBy: nil, source: nil,
-                              meta: [:], timeline: nil, noteCount: 0, files: thumb.map { [$0] } ?? [], pageUrl: nil)
+        guard let assetId = f.file?.number else { return nil }
+        // a file may have a summary for each version a post pins, beside the latest's
+        let all = linked.summaries(of: f.file)
+        guard let s = all.first(where: { f.version != nil && $0.version == f.version }) ?? all.first else { return nil }
+        let number = Int(s.number ?? 1)
+        let version = Version(id: (f.version ?? s.version)?.number ?? 0, assetId: assetId, number: number, createdAt: at, caption: nil,
+                              publishedBy: nil, source: nil, meta: [:], timeline: nil, noteCount: 0,
+                              files: (s.renditions ?? []).map(fileRef), pageUrl: s.pageUrl)
         let asset = Asset(id: assetId, path: s.name ?? "", title: s.name ?? "", kind: s.kind ?? "other",
-                          project: ProjectRef(slug: "", name: ""), createdAt: at, updatedAt: at, versionCount: 1, openNotes: 0,
+                          project: ProjectRef(slug: "", name: ""), createdAt: at, updatedAt: at, versionCount: number, openNotes: 0,
                           latest: version)
         return Attachment(asset: asset, version: version)
+    }
+
+    /// An extension's answer (MB-276), as its card draws it: which command, who asked, how it's going.
+    static func extensionAnswer(_ x: Components.Schemas.ExtensionAnswer, linked: Linked) -> ExtensionAnswer {
+        ExtensionAnswer(id: x._extension?.value ?? "", name: x.name, command: x.command, machine: x.machine?.value,
+                        askedBy: linked.member(x.askedBy)?.handle, status: BoardV1.word(x.state, "STATE_") ?? "running",
+                        error: x.error, problems: x.problems.map { $0.map(JSONValue.string) },
+                        tappedBy: linked.member(x.tappedBy)?.handle)
     }
 
     /// A decision (an Ask with options): who decides as member numbers, the asker's handle, and the answer.
@@ -358,28 +382,26 @@ enum V1Models {
         let answer = ask.answer.map { a in
             DecisionAnswer(memberId: a.by?.number, handle: linked.member(a.by)?.handle, choice: a.choice.map(Int.init), text: a.text,
                            at: BoardV1.seconds(a.at), messageId: a.post?.number,
-                           how: ask.state == "STATE_SETTLED" ? "marked" : "answer")
+                           how: BoardV1.word(a.how, "HOW_") ?? (ask.state == "STATE_SETTLED" ? "marked" : "answer"))
         }
         return Decision(options: c.options ?? [], pick: c.pick.map(Int.init), for: (ask.decides ?? []).compactMap(\.number),
                         asker: linked.member(ask.asker)?.handle, status: BoardV1.word(ask.state, "STATE_") ?? "open", answer: answer)
     }
 
-    /// A session's question (an Ask with a question). TYPES-11: the Ask has no QuestionId, kind, machine or pane yet,
-    /// so the card can't be answered from it (listed for shipwright).
+    /// A session's question (an Ask with a question): what a signed answer names (its id, machine and pane, MB-274).
     static func question(_ q: Components.Schemas.AskQuestion, _ ask: Components.Schemas.Ask, linked: Linked) -> SessionQuestion {
-        SessionQuestion(id: "", text: q.text ?? "", kind: "question",
+        SessionQuestion(id: q.id?.value ?? "", text: q.text ?? "", kind: BoardV1.word(q.kind, "KIND_") ?? "question",
                         options: (q.options ?? []).map { .init(key: $0.key ?? "", label: $0.label ?? "") },
                         state: BoardV1.word(ask.state, "STATE_") ?? "open", answeredBy: linked.member(ask.answer?.by)?.handle,
-                        answer: ask.answer?.text, answeredAt: BoardV1.seconds(ask.answer?.at))
+                        answer: ask.answer?.text, answeredAt: BoardV1.seconds(ask.answer?.at), machine: q.machine?.value, pane: q.pane)
     }
 
-    /// A permission rule asked for (an Ask with a permission). TYPES-11: the Ask has no PermissionId or file yet, so the
-    /// card can't be approved from it (listed for shipwright).
+    /// A permission rule asked for (an Ask with a permission): its id the card approves or declines.
     static func permission(_ r: Components.Schemas.AskPermission, _ ask: Components.Schemas.Ask, linked: Linked) -> PermissionRequest {
-        PermissionRequest(id: "", rule: r.rule ?? "", list: r.list ?? "", machine: r.machine?.value ?? "",
-                          file: "~/.claude/settings.json", why: r.why, askedBy: linked.member(ask.asker)?.handle,
+        PermissionRequest(id: r.id?.value ?? "", rule: r.rule ?? "", list: r.list ?? "", machine: r.machine?.value ?? "",
+                          file: r.file ?? "~/.claude/settings.json", why: r.why, askedBy: linked.member(ask.asker)?.handle,
                           state: BoardV1.word(ask.state, "STATE_") ?? "open", decidedBy: linked.member(ask.answer?.by)?.handle,
-                          result: r.result)
+                          device: r.device, result: r.result)
     }
 
     /// An agent's request for a secret (an Ask with a secret): open until someone stores it.
@@ -390,12 +412,12 @@ enum V1Models {
     }
 
     /// A /spawn's card as `meta["spawn"]` keeps it (SpawnInfo), from its Spawn block: who spawned it is the post's
-    /// author. TYPES-11: the block has no label (its client's words and model) or setup wait yet.
+    /// author; `setup` while its setup card waits, its note saying who.
     static func spawn(_ s: Components.Schemas.Spawn, by: String?, linked: Linked) -> JSONValue? {
         guard let handle = linked.member(s.agent)?.handle else { return nil }
         var card: [String: JSONValue] = ["handle": .string(handle), "status": .string(BoardV1.word(s.state, "STATE_") ?? "spawning")]
-        for (key, value) in [("type", s.client), ("machine", s.machine?.value), ("dir", s.folder), ("note", s.note), ("task", s.task),
-                             ("by", by)] {
+        for (key, value) in [("type", s.client), ("label", s.label), ("machine", s.machine?.value), ("dir", s.folder), ("note", s.note),
+                             ("task", s.task), ("by", by)] {
             if let value { card[key] = .string(value) }
         }
         return .object(card)
