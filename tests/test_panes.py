@@ -647,8 +647,8 @@ def test_opening_a_pane_and_saving_a_layout_stay_quick(core):
             next_of(node, "command")
         assert statements(r) <= 12 and statements(r) <= statements(first) + 1
         saved = c.patch("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout})
-        assert statements(saved) <= 8
-        assert statements(c.get("/v1/workspaces/ws_1/layout", headers=james)) <= 5
+        assert statements(saved) <= 10                    # 8 before Linked looked its saver up again (TYPES-15)
+        assert statements(c.get("/v1/workspaces/ws_1/layout", headers=james)) <= 7       # 5 (TYPES-15)
 
 
 def test_a_manifest_declares_its_panes():

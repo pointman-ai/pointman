@@ -15,10 +15,17 @@ PAGE = {"include_posts": "true", "include_pins": "true", "include_runs": "true"}
 # the most statements each may run: today's count and a little room. Raise one only on purpose (available: 14 for
 # the one query of agents out of usage, unheard.limits: thread 11406; needs-you, with asks: 27 for its posts'
 # references, MB-613: one statement reads a page's, one per kind resolves them, however many posts; then 28, and the
-# thread page 31, for PostOut.pinned, MB-624: one statement for whether you pinned a page's posts, however many).
-BUDGETS = {"me": 6, "channels": 8, "threads": 13, "posts": 11, "inbox": 12, "needs-you": 11, "available": 14,
-           "needs-you, with asks": 28,
-           "thread page": 31}
+# thread page 31, for PostOut.pinned, MB-624: one statement for whether you pinned a page's posts, however many). The
+# typed calls' Linked reads again the members, threads, channels and posts the call read, one statement a kind however
+# long the thread (TYPES-12, thread 20439 [20703]): each raised by that, until TYPES-15 makes `linked` reuse those rows
+# and puts it back.
+BUDGETS = {"me": 6, "inbox": 12, "needs-you": 11,
+           "channels": 9,                  # 8 before Linked (TYPES-15)
+           "threads": 14,                  # 13 (TYPES-15)
+           "posts": 15,                    # 11 (TYPES-15)
+           "available": 17,                # 14 (TYPES-15)
+           "needs-you, with asks": 32,     # 28 (TYPES-15)
+           "thread page": 34}              # 31 (TYPES-15)
 
 
 def handles(got: dict) -> dict[str, str]:
@@ -122,7 +129,7 @@ def test_the_vault_lists_twelve_items_in_as_many_statements_as_two(env):
     few = {who: statements(c, f"{W}/secrets", h) for who, h in (("james", james), ("scene", scene))}
     store(10, 2)
     many = {who: statements(c, f"{W}/secrets", h) for who, h in (("james", james), ("scene", scene))}
-    assert many == few and max(many.values()) <= 10, many
+    assert many == few and max(many.values()) <= 11, many      # 10 before Linked's members (TYPES-15)
     got = c.get(f"{W}/secrets", headers=james).json()
     listed, who = got["secrets"], handles(got)
     assert len(listed) == 12 and [s["name"] for s in c.get(f"{W}/secrets", headers=scene).json()["secrets"]
