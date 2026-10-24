@@ -725,7 +725,7 @@ extension EnvironmentValues {
     }
 
     /// ListPosts' answer for a task: each post with its thread's title, and its place (a side thread's at its root).
-    static func entries(_ page: Components.Schemas.ListPostsResponse) -> [Entry] {
+    nonisolated static func entries(_ page: Components.Schemas.ListPostsResponse) -> [Entry] {
         let linked = Linked(page.linked)
         let shown = Dictionary(V1Models.messages(page.posts ?? [], activity: page.activity, linked: linked).map { ($0.id, $0) },
                                uniquingKeysWith: { first, _ in first })
