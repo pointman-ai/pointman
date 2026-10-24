@@ -3121,8 +3121,9 @@ struct TaskSmokeStub: ClientTransport {
         await settle(0.6)
         await shoot("project-settings", sheet)
         await press("space", window: sheet)
-        // the project's change, of the PATCHes sent (a thread read, PATCH …/readState, is one too since /next)
-        @Sendable func changed() -> [String] { bodies.withLock { $0 }.filter { $0.contains(#""project":"#) } }
+        // the project's change, of the PATCHes sent (a thread read, PATCH …/readState, is one too since /next, and the
+        // layout's save names the project's pane)
+        @Sendable func changed() -> [String] { bodies.withLock { $0 }.filter { $0.contains(#""project":{"id":"#) } }
         for _ in 0..<20 where changed().isEmpty { await settle(0.25) }
         let patched = sent.withLock { $0 }.contains { $0.hasPrefix("PATCH") && $0.hasSuffix(TypedJSON.path("/projects/project_1")) }
         await settle(0.5)
@@ -3248,7 +3249,7 @@ struct TaskSmokeStub: ClientTransport {
     for _ in 0..<20 where bodies.withLock({ $0.count < 2 }) { await settle(0.25) }
     let quoteBody = bodies.withLock { $0.count > 1 ? $0[1] : "" }
     check("Q quotes the selected post in the thread itself, not in a side thread",
-          quoteBody.contains(#""reply_to":"post_1071""#) && !quoteBody.contains("side_of") && quoteBody.contains("quoted"),
+          quoteBody.contains(#""replyTo":{"value":"post_1071"}"#) && !quoteBody.contains("sideOf") && quoteBody.contains("quoted"),
           "body \(quoteBody), focused \(String(describing: nav.panels.focusedPanel?.content))")
 
     // F on the root follows its side thread
