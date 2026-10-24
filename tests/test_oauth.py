@@ -19,7 +19,10 @@ from .fake_vault_node import McpSignIn, Pump
 from .oauth_upstream import Upstream
 from .test_secrets import board  # noqa: F401 - the fixture
 from .test_server import make_token
+from .test_sign_ins import start
 from .test_v1 import app_token
+
+WS = "/v1/workspaces/ws_1"
 
 
 @pytest.fixture
@@ -93,7 +96,8 @@ def test_a_session_signs_in_through_its_node_and_never_sees_a_token(node):
     item = c.get("/api/vault/oauth.sheep.james", headers=node["james"]).json()
     assert item["created_by"] == "james" and item["access"] == ["james"] and item["machines"] == ["studio"]
     assert item["kind"] == "oauth" and {e["action"] for e in item["log"]} >= {"stored", "run"}
-    audit = c.get("/v1/workspaces/ws_1/audit", headers=app_token(node["data"], "james", "iPhone")).json()["items"]
+    audit = c.get(f"{WS}/auditEvents", params={"limit": 200},
+                  headers=app_token(node["data"], "james", "iPhone")).json()["auditEvents"]
     assert any(a["action"] == "oauth.sign_in" and a["detail"]["started_by"] == "scene" for a in audit)
     # nothing in core's database holds the token or the code
     stored = everything_stored(node["data"])
@@ -121,10 +125,10 @@ def test_the_app_signs_in_through_the_extensions_route(node):
     which machines you've signed in on."""
     c, up = node["c"], node["up"]
     app = app_token(node["data"], "james", "iPhone")
-    r = c.post("/v1/workspaces/ws_1/extensions/sheep/sign-in", headers=app, json={"nodes": ["studio"]})
+    r = start(c, app, "sheep", ["studio"])
     assert r.status_code == 201, r.text
-    got = r.json()
-    assert got["state"] == "open" and got["id"] is None and got["job"].startswith("job_")
+    got = r.json()["signIn"]
+    assert got["state"] == "STATE_OPEN" and "id" not in got and got["job"]["value"].startswith("job_")
     assert got["url"].startswith(f"{up.base}/oauth/authorize?")
     assert "Signed in to Sheep" in follow_sign_in(up, c, got["url"])
     assert c.get("/api/vault/oauth.sheep.james", headers=node["james"]).json()["access"] == ["james"]
@@ -140,12 +144,13 @@ def test_with_no_nodes_core_picks_one_running_it(node):
     c, up = node["c"], node["up"]
     app = app_token(node["data"], "james", "iPhone")
     node["running"].clear()
-    r = c.post("/v1/workspaces/ws_1/extensions/sheep/sign-in", headers=app, json={})
+    r = start(c, app, "sheep")
     assert r.status_code == 409 and "sheep is on no machine" in r.text
     node["running"].add("studio")
-    r = c.post("/v1/workspaces/ws_1/extensions/sheep/sign-in", headers=app, json={})
+    r = start(c, app, "sheep")
     assert r.status_code == 201, r.text
-    assert r.json()["state"] == "open" and "Signed in to Sheep" in follow_sign_in(up, c, r.json()["url"])
+    got = r.json()["signIn"]
+    assert got["state"] == "STATE_OPEN" and "Signed in to Sheep" in follow_sign_in(up, c, got["url"])
 
 
 def test_codes_go_once_to_the_machine_that_asked(node, monkeypatch):
@@ -230,12 +235,14 @@ def eventually(check, seconds: float = 10):
     return got
 
 
-def sign_in(t, nodes="all") -> str:
-    """James signs in to sheep from the app; the machine core started it on."""
-    r = t["c"].post("/v1/workspaces/ws_1/extensions/sheep/sign-in", headers=t["app"], json={"nodes": nodes})
-    assert r.status_code == 201 and r.json()["state"] == "open", r.text
-    assert "Signed in to Sheep" in follow_sign_in(t["up"], t["c"], r.json()["url"])
-    return t["conn"].execute("SELECT machine FROM requests WHERE id = ?", (int(r.json()["job"][4:]),)).fetchone()[0]
+def sign_in(t, nodes=()) -> str:
+    """James signs in to sheep from the app (on every machine it's on, unless `nodes`); the machine core started it
+    on."""
+    r = start(t["c"], t["app"], "sheep", nodes)
+    assert r.status_code == 201 and r.json()["signIn"]["state"] == "STATE_OPEN", r.text
+    got = r.json()["signIn"]
+    assert "Signed in to Sheep" in follow_sign_in(t["up"], t["c"], got["url"])
+    return t["conn"].execute("SELECT machine FROM requests WHERE id = ?", (int(got["job"]["value"][4:]),)).fetchone()[0]
 
 
 def save(n, state: str | None = None, person: str = "james"):
@@ -366,34 +373,37 @@ def test_a_sign_in_starts_on_one_of_its_nodes(two, conn, monkeypatch):
     monkeypatch.setattr(routes, "SIGN_IN_WAIT", 0.1)
     c, app = two["c"], two["app"]
     two["pump"].__exit__(None, None, None)             # its jobs stay queued, to see where each went
-    r = c.put("/v1/workspaces/ws_1/extensions/notion", headers=app,
-              json={"kind": "mcp", "url": "https://mcp.notion.com/mcp", "oauth": True, "nodes": ["studio", "laptop"]})
-    assert r.status_code == 200, r.text
+    r = c.post(f"{WS}/mcp-servers", headers=app, json={"name": "notion", "mcpServer": {
+        "transport": "TRANSPORT_HTTP", "url": "https://mcp.notion.com/mcp", "oauth": True,
+        "nodes": [{"value": "studio"}, {"value": "laptop"}]}})
+    assert r.status_code == 201, r.text
 
-    def start(nodes):
-        r = c.post("/v1/workspaces/ws_1/extensions/notion/sign-in", json={"nodes": nodes}, headers=app)
+    def on(nodes=(), ext="notion"):
+        """Where a sign-in to `ext` on `nodes` (every machine it's on, unless named) starts, or why it can't."""
+        r = start(c, app, ext, nodes)
         if r.status_code != 201:
             return r.status_code, r.json()["error"]["message"]
-        assert r.json()["state"] == "starting"
-        return conn.execute("SELECT machine FROM requests WHERE id = ?", (int(r.json()["job"][4:]),)).fetchone()[0]
+        got = r.json()["signIn"]
+        assert got["state"] == "STATE_STARTING"
+        return conn.execute("SELECT machine FROM requests WHERE id = ?", (int(got["job"]["value"][4:]),)).fetchone()[0]
 
     # both there, signed in on neither: the first; or the one named
-    assert start("all") == "studio" and start(["laptop"]) == "laptop"
+    assert on() == "studio" and on(["laptop"]) == "laptop"
     # signed in on studio: laptop
     with db.transaction(conn):
         james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
         sid = oauth.new_tokens(conn, extension="notion", person_id=james, machine="studio")
         vault.ready(conn, sid, {"studio": "sealed"}, {"kind": "oauth"})
-    assert start("all") == "laptop"
+    assert on() == "laptop"
     # laptop's node not there: studio, though signed in there
     conn.execute(f"UPDATE agents SET last_seen = 0 WHERE {db.json_text('info', 'hostname')} = 'laptop'")
-    assert start("all") == "studio"
-    assert start(["nixos"]) == (400, "nodes: notion is on studio, laptop, not nixos")
-    assert start([]) == (400, 'nodes: "all", or at least one machine')
-    # a server whose auth isn't oauth, and one on no machine
-    c.put("/v1/workspaces/ws_1/extensions/plain", headers=app, json={"kind": "mcp", "url": "https://plain.dev/mcp"})
-    r = c.post("/v1/workspaces/ws_1/extensions/plain/sign-in", json={}, headers=app)
-    assert r.status_code == 400 and "its auth is none" in r.text
-    c.put("/v1/workspaces/ws_1/extensions/notion", headers=app,
-          json={"kind": "mcp", "url": "https://mcp.notion.com/mcp", "oauth": True, "nodes": []})
-    assert start("all") == (409, "notion is on no machine: give it nodes first")
+    assert on() == "studio"
+    assert on(["nixos"]) == (400, "nodes: notion is on studio, laptop, not nixos")
+    # a server whose auth isn't oauth, and one on no machine (as a server made before the switch could be: the
+    # typed McpServer's unset nodes are every node)
+    r = c.post(f"{WS}/mcp-servers", headers=app, json={"name": "plain", "mcpServer": {
+        "transport": "TRANSPORT_HTTP", "url": "https://plain.dev/mcp"}})
+    assert r.status_code == 201, r.text
+    assert on(ext="plain") == (400, "plain isn't signed in to: its auth is none")
+    conn.execute("UPDATE mcp_servers SET nodes = '[]' WHERE name = 'notion'")
+    assert on() == (409, "notion is on no machine: give it nodes first")
