@@ -110,7 +110,7 @@ final class VideoPaneTests: XCTestCase {
           {"id": {"value": "cam"}, "name": "Cam", "version": "0.1.0", "panes": [{"id": "live", "title": "Camera", "format": "FORMAT_VIDEO", "opens": ["OPENS_MENU", "OPENS_COMMAND"]}], "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"value": "node_2"}, "machine": {"value": "nixos"}, "via": "VIA_STREAM", "state": "running"}, {"node": {"value": "node_1"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}, {"node": {"value": "node_3"}, "machine": {"value": "studio"}, "via": "VIA_STREAM", "state": "off"}]},
           {"id": {"value": "rota"}, "name": "Rota", "version": "0.10.0", "panes": [{"id": "board", "title": "Rota board", "format": "FORMAT_BLOCKS", "opens": ["OPENS_MENU"]}], "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"value": "node_1"}, "via": "VIA_STREAM", "state": "running"}]}]}
         """#
-        let list = try AgentProfilesTests.extensions(json)
+        let list = BoardV1.Extension.listed(try BoardV1.decode(Components.Schemas.ListExtensionsResponse.self, from: Data(json.utf8)))
         let before = (ExtensionPanes.onLink, ExtensionPanes.menu, ExtensionPanes.formats, ExtensionPanes.running)
         defer { (ExtensionPanes.onLink, ExtensionPanes.menu, ExtensionPanes.formats, ExtensionPanes.running) = before }
         ExtensionPanes.learn(from: list)
@@ -211,7 +211,7 @@ final class VideoPaneTests: XCTestCase {
         {"extensions": [
           {"id": {"value": "screen"}, "name": "Screen", "version": "0.1.0", "panes": [{"id": "live", "title": "Screen", "format": "FORMAT_\(format.uppercased())", "opens": ["OPENS_MENU"]}], "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"value": "node_1"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}]}]}
         """
-        return try AgentProfilesTests.extensions(json)
+        return BoardV1.Extension.listed(try BoardV1.decode(Components.Schemas.ListExtensionsResponse.self, from: Data(json.utf8)))
     }
 
     /// What ExtensionPanes holds, and keeps in UserDefaults, put back after a test
