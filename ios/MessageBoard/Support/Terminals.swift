@@ -934,8 +934,8 @@ final class TerminalSession: Identifiable {
         guard order.skipped > lost else { return }
         lost = order.skipped
         guard target.kind == .shell, outsideApp == nil, isLive, let size = viewSize, size.rows > 1 else { return }
-        control("resize", ["cols": size.cols, "rows": size.rows - 1])
-        control("resize", ["cols": size.cols, "rows": size.rows])
+        control(.resize(cols: size.cols, rows: size.rows - 1))
+        control(.resize(cols: size.cols, rows: size.rows))
     }
 
     private func opened(_ size: Size?) {
