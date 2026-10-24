@@ -584,7 +584,7 @@ impl Host {
     }
 
     fn ask_for<R: serde::Serialize>(&self, waiter: Waiter, method: &str, req: &R) -> Result<u64, HostError> {
-        let params = serde_json::to_value(req).expect("a message always encodes");
+        let params = wire::to_json(req);
         let id = self.ids.fetch_add(1, Ordering::Relaxed);
         self.inner.lock().unwrap().pending.insert(id, waiter);
         if let Err(e) = self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})) {
@@ -633,7 +633,7 @@ impl Host {
 
     /// A notification to it (`pane.context`, `pane.close`).
     pub fn notify<N: Notification>(&self, n: &N) -> Result<(), HostError> {
-        let params = serde_json::to_value(n).expect("a message always encodes");
+        let params = wire::to_json(n);
         self.send(&json!({"jsonrpc": "2.0", "method": N::METHOD, "params": params}))
     }
 

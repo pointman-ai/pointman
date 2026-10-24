@@ -198,7 +198,9 @@ impl Reply {
             Reply::AgentsInterrupt(r) => serde_json::to_value(r),
             Reply::AgentsLeave(r) => serde_json::to_value(r),
         };
-        v.expect("a message always encodes")
+        let mut v = v.expect("a message always encodes");
+        whole_numbers(&mut v);
+        v
     }
 }
 
@@ -288,9 +290,35 @@ pub fn to_struct(v: &Value) -> pb::Struct {
     }
 }
 
-/// A Struct as a JSON object.
+/// A Struct as a JSON object. A Struct's numbers are all doubles, written `3.0` in standard JSON; a whole one is
+/// read back as the integer it was sent as, so what an extension gives core (a result, an event) stays as it was.
 pub fn from_struct(s: &pb::Struct) -> Value {
-    serde_json::to_value(s).unwrap_or_else(|_| Value::Object(Default::default()))
+    let mut v = serde_json::to_value(s).unwrap_or_else(|_| Value::Object(Default::default()));
+    whole_numbers(&mut v);
+    v
+}
+
+/// A message as the JSON line an extension reads: standard JSON, with whole numbers written as integers (a Struct's
+/// numbers are all doubles, `200.0`, which a Python extension can't take for a count; a double field is just as
+/// valid as `30`).
+pub fn to_json<T: Serialize>(m: &T) -> Value {
+    let mut v = serde_json::to_value(m).expect("a message always encodes");
+    whole_numbers(&mut v);
+    v
+}
+
+fn whole_numbers(v: &mut Value) {
+    match v {
+        Value::Number(n) => {
+            if let Some(f) = n.as_f64().filter(|f| n.is_f64() && f.fract() == 0.0 && f.abs() < 9_007_199_254_740_992.0)
+            {
+                *v = Value::from(f as i64);
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(whole_numbers),
+        Value::Object(o) => o.values_mut().for_each(whole_numbers),
+        _ => {}
+    }
 }
 
 /// Any JSON as a Value.
@@ -300,7 +328,9 @@ pub fn to_value(v: &Value) -> pb::Value {
 
 /// A Value as JSON.
 pub fn from_value(v: &pb::Value) -> Value {
-    serde_json::to_value(v).unwrap_or(Value::Null)
+    let mut v = serde_json::to_value(v).unwrap_or(Value::Null);
+    whole_numbers(&mut v);
+    v
 }
 
 /// A PaneInput from the flat object an app sends or the node makes: its `kind`, and everything else in `fields`.

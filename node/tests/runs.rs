@@ -913,7 +913,7 @@ impl WithRota {
         let (state, sdk) = (dir.path("state"), dir.path("sdk"));
         std::fs::create_dir_all(&state).unwrap();
         std::fs::create_dir_all(&sdk).unwrap();
-        let python = ["/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
+        let python = ["/nix/store/xahxrjs30p3mw0a42bqg9ikgkikskw8m-python3-3.14.8/bin/python3", "/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
             .into_iter()
             .map(PathBuf::from)
             .find(|p| p.exists())
@@ -1607,7 +1607,7 @@ async fn run_node_with_prepare(
     let (state, sdk) = (dir.path("state"), dir.path("sdk"));
     std::fs::create_dir_all(&state).unwrap();
     std::fs::create_dir_all(&sdk).unwrap();
-    let python = ["/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
+    let python = ["/nix/store/xahxrjs30p3mw0a42bqg9ikgkikskw8m-python3-3.14.8/bin/python3", "/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
         .into_iter()
         .map(std::path::Path::new)
         .find(|p| p.exists())

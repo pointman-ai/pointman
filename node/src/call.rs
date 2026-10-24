@@ -496,11 +496,11 @@ mod tests {
     }
 
     fn sound(at: u64) -> Value {
-        json!({"pane": "pane_1", "captured_ms": at, "opus": B64.encode([0xfc, 0xff, 0xfe])})
+        json!({"pane": {"value": "pane_1"}, "capturedMs": at.to_string(), "opus": B64.encode([0xfc, 0xff, 0xfe])})
     }
 
     fn event(kind: &str) -> Value {
-        json!({"pane": "pane_1", "event": {"kind": kind, "handle": "cairn"}})
+        json!({"pane": {"value": "pane_1"}, "event": {"kind": kind, "handle": "cairn"}})
     }
 
     /// A path's queues, as a wire's.
@@ -597,11 +597,11 @@ mod tests {
         bad["opus"] = json!(B64.encode(vec![1u8; MAX_OPUS + 1]));
         assert!(call.send_sound(&snd(&bad)).is_err(), "too big");
         let mut bad = sound(1);
-        bad["captured_ms"] = json!("now");
+        bad["capturedMs"] = json!("now");
         assert!(call.send_sound(&snd(&bad)).is_err());
-        assert!(call.send_sound(&snd(&json!({"pane": "pane_1", "aac": "AAAA", "captured_ms": 1}))).is_err());
+        assert!(call.send_sound(&snd(&json!({"pane": {"value": "pane_1"}, "aac": "AAAA", "capturedMs": "1"}))).is_err());
         assert_eq!(call.send_sound(&snd(&sound(2))), Ok(Some(0)));
-        let most = json!({"captured_ms": 3, "opus": B64.encode(vec![1u8; MAX_OPUS])});
+        let most = json!({"capturedMs": "3", "opus": B64.encode(vec![1u8; MAX_OPUS])});
         assert_eq!(call.send_sound(&snd(&most)), Ok(Some(1)), "{MAX_OPUS} bytes is allowed");
     }
 
