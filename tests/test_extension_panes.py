@@ -355,6 +355,25 @@ def test_the_sdk_applies_edits_as_the_node_does(case):
     assert content == t.PaneContent.from_json(case["content"])          # the original is untouched
 
 
+@pytest.mark.parametrize("case", CASES, ids=[c["title"] for c in CASES])
+def test_the_stand_in_applies_edits_as_the_node_does(case):
+    """The stand-in's pane, as an app has it: a list that applies changes it; one that can't is a problem, and the
+    content stays as it was."""
+    from pointman_extension_testing import PaneView
+
+    content = t.PaneContent.from_json(case["content"])
+    fmt = t.PaneFormat.PANE_FORMAT_BOARD if content.board is not None else t.PaneFormat.PANE_FORMAT_BLOCKS
+    view = PaneView(None, "pane_1", "x")
+    view._took("opened", t.PaneOpenResponse(format=fmt, content=content), record=False)
+    view._took("pane.edit", t.PaneEditRequest(pane=t.PaneId(value="pane_1"),
+                                              edits=[t.PaneEdit.from_json(e) for e in case["edits"]]))
+    if case.get("refused"):
+        assert len(view.problems) == 1 and view.problems[0].startswith("edit: edit ")
+        assert view.content.to_json() == case["content"]
+    else:
+        assert view.problems == [] and view.content.to_json() == case["after"]
+
+
 @pytest.mark.parametrize("case", [c for c in CASES if "after" in c], ids=[c["title"] for c in CASES if "after" in c])
 def test_shows_edits_make_what_was_shown_both_ways(case):
     a, b = t.PaneContent.from_json(case["content"]), t.PaneContent.from_json(case["after"])
