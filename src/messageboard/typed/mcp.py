@@ -219,6 +219,22 @@ def touched(req, out) -> int | None:
     return None
 
 
+def said(e: v1_common.ApiError) -> str:
+    """An error as an agent can act on it: its message, then what its `more` says (a file's problems by line, a
+    project's conflicts by field, the revision to read again), as the hand tools said them."""
+    more = getattr(e, "more", None) or {}
+    lines = [e.message]
+    for x in more.get("problems") or ():
+        where = f"line {x['line']}, column {x.get('column', '?')}" if "line" in x else x.get("at") or "the file"
+        lines.append(f"- {where}: {x.get('message', '')}")
+    for x in more.get("conflicts") or ():
+        lines.append(f"- {x.get('ref')} {x.get('field')}: you wrote {x.get('file')!r}, the board now has "
+                     f"{x.get('current')!r} (was {x.get('base')!r})")
+    if more.get("revision") is not None:
+        lines.append(f"Read it again (revision {more['revision']}) and redo your change.")
+    return "\n".join(lines)
+
+
 def http_request(context: Context, core) -> Request:
     """The MCP call's own HTTP request, as the routes' implementations read it (its headers, its client, core's
     context at app.state.ctx)."""
@@ -282,7 +298,7 @@ def tool(door: dict, req_cls, impl: Callable, session, core, name: str = ""):
                     out = await out
                 after(conn, p, context, name, req, out)
             except v1_common.ApiError as e:
-                raise ToolError(e.message) from None
+                raise ToolError(said(e)) from None
             except HTTPException as e:
                 raise ToolError(str(e.detail)) from None
             except ValidationError as e:
