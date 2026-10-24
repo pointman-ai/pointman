@@ -231,7 +231,7 @@ def test_what_the_typed_workflow_routes_refuse(env):  # noqa: F811
 
 
 def test_the_openapi_has_the_workflow_calls(env):  # noqa: F811
-    paths = env["client"].get("/next/openapi.json").json()["paths"]
+    paths = env["client"].get("/v1/openapi.json").json()["paths"]
     assert set(paths["/v1/workspaces/{workspace}/workflows/{workflow}"]) == {"get", "delete"}
     one = "/v1/workspaces/{workspace}/workflows/{workflow}"
     assert {f"{one}:save", f"{one}:test", f"{one}:propose", f"{one}:rekey", f"{one}/senderKey", f"{one}/events",

@@ -3,6 +3,7 @@
 import pytest
 
 from messageboard.server import board, charts, db
+from messageboard.typed import blockrows
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
 
 
@@ -71,6 +72,14 @@ def test_a_chart_holds_numbers_and_sizes_the_apps_can_draw():
         charts.validate_spec(wide)
     assert e.value.code is charts.ChartErrorCode.COLUMN_LIMIT_EXCEEDED
 
+def drawn(env, mid: int) -> tuple[str, dict]:
+    """A chart post's chart, as its block row keeps it: the row's id and the spec."""
+    with db.connect(env["data"] / "board.db") as conn:
+        shown = blockrows.shown_of(conn, mid)
+        at, spec = blockrows.chart_of(shown)
+        return shown[at].id.value, spec
+
+
 def test_chart_posts_and_live_updates(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     general = channel_id(c, james, "general")
@@ -81,8 +90,10 @@ def test_chart_posts_and_live_updates(env):
     posts = c.get(f"/api/channels/{general}/messages", headers=james).json()
     post = next(p for p in (posts["messages"] if isinstance(posts, dict) else posts) if p["id"] == mid)
     assert post["kind"] == "chart" and post["body"] == "Loss by step"
-    assert post["meta"]["chart"]["data"]["rows"][1] == [100, 1.87, "a"]
-    assert post["meta"]["chart"]["options"]["stacked"] is False     # every field is filled in for the apps
+    block, spec = drawn(env, mid)                                   # its chart is a block row, after its words
+    assert spec["data"]["rows"][1] == [100, 1.87, "a"]
+    assert spec["options"]["stacked"] is False                      # every field is filled in for the apps
+    assert "chart" not in (post.get("meta") or {})
 
     text, _ = call(c, james, "read_thread", thread_id=mid)
     assert "📊 line chart “Loss by step” · 3 rows · x=step (quantitative)" in text and "100 | 1.87 | a" in text
@@ -100,7 +111,7 @@ def test_chart_posts_and_live_updates(env):
     with db.connect(env["data"] / "board.db") as conn:
         m = board.message(conn, mid)
     assert m["edited_at"] is None and m["updated_at"]               # redrawn, not "edited"
-    assert db.loads(m["meta"])["chart"]["data"]["rows"][-1] == [200, 1.52, "a"]
+    assert drawn(env, mid)[0] == block and drawn(env, mid)[1]["data"]["rows"][-1] == [200, 1.52, "a"]   # in place
 
     text, err = call(c, james, "update_chart", message_id=mid, append_rows=[[300, 1.4, "a"]])
     assert err and "your own charts" in text

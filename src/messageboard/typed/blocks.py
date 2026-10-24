@@ -11,7 +11,8 @@ it was.
 The same, here, is what the apps read the same: a field left out and one that's null or empty are alike, a number
 is its value (2 and 2.0), a time its instant, and a chart's spec its checked form (charts.validate_spec, as a post
 keeps it). Which Chart a block was: a chart block's spec always says its palette, and the others never do; then a
-ring is a stat drawn as a ring, a meter a stat with a max, a table a table.
+ring is a stat drawn as a ring, a meter a stat with a max, a table a table. A line, bar or any other chart sent
+without a palette is a chart block in the categorical one.
 
 A block's `id` (its name in the post or pane) is the Block's `name`; core's own BlockId comes with TYPES-13. A list
 item's avatar and a timeline event's `who` are handles in /v1 and MemberIds here: `who` maps one to the other, and
@@ -461,7 +462,8 @@ def block_dict(b: blocks_pb2.Block, handles: dict[str, str] | None = None) -> di
             for i in b.list.items])
     elif family == "list":
         lst = b.list
-        put("list", style=STYLE_WORDS[lst.style] if lst.style != B.List.STYLE_ROWS else None,
+        put("list", style=STYLE_WORDS[lst.style] if lst.style not in (B.List.STYLE_ROWS, B.List.STYLE_UNSPECIFIED)
+            else None,   # unset is rows, the apps' own default
             limit=lst.limit if lst.HasField("limit") else None, tap=lst.tap or None, more=lst.more or None,
             items=[item_dict(i, handles) for i in lst.items])
     elif family == "input":
@@ -639,7 +641,7 @@ def chart_spec(c: blocks_pb2.Chart) -> dict:
 def chart_dict(c: blocks_pb2.Chart, put) -> None:
     tone = TONE_WORDS.get(c.tone)
     rows = [plain(r) for r in c.data.rows]
-    if c.palette:
+    if c.palette or c.type not in (B.Chart.TYPE_TABLE, B.Chart.TYPE_STAT):   # (a chart/v1 one, categorical unset)
         put("chart", spec=chart_spec(c))
     elif c.type == B.Chart.TYPE_TABLE:
         if len(c.data.row_ids) != len(rows):

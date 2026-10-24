@@ -11,6 +11,38 @@ from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixt
 from tests.test_server import make_token
 
 
+W = "/v1/workspaces/ws_1"
+
+
+def ok(r, status=200) -> dict:
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def handles(got: dict) -> dict[str, str]:
+    """Each member id an answer names, as its handle (from its Linked)."""
+    return {m["id"]["value"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
+
+
+def availability(c, who) -> dict[str, dict]:
+    """ListAvailable's rows by handle."""
+    got = ok(c.get(f"{W}/available", headers=who))
+    named = handles(got)
+    return {named[m["member"]["value"]]: m for m in got["available"]}
+
+
+def register(c, who, handle, body):
+    """RegisterAgent, from today's registration body ({"machine": "studio", "folder": …})."""
+    return c.post(f"{W}/agents/{handle}:register", headers=who,
+                  json={**body, "machine": {"value": body["machine"]}})
+
+
+def last_audit(c, who) -> dict:
+    got = ok(c.get(f"{W}/auditEvents", headers=who, params={"limit": 1}))
+    (a,) = got["auditEvents"]
+    return {**a, "by": handles(got).get(a.get("by", {}).get("value"))}
+
+
 def ids(conn, *handles):
     return [conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0] for h in handles]
 
@@ -59,10 +91,10 @@ def test_agents_that_post_under_a_name_nothing_wakes_are_listed(env):
     assert got["shipwright"]["member_id"] == ship and got["shipwright"]["open"]
     assert got["scene"]["session_id"] is None and not got["scene"]["open"]
 
-    listed = c.get("/v1/workspaces/ws_1/agents/unregistered", headers=james).json()
-    assert [(a["handle"], a["session"], a["machine"]) for a in listed] == [("scene", False, None),
-                                                                          ("shipwright", True, "studio")]
-    assert listed[1]["folder"] == "/Users/j/message-board" and listed[1]["last_post_at"]
+    listed = ok(c.get(f"{W}/unregistered-agents", headers=james))["agents"]
+    assert [(a["handle"], a.get("session", False), a.get("machine")) for a in listed] == [
+        ("scene", False, None), ("shipwright", True, {"value": "studio"})]
+    assert listed[1]["folder"] == "/Users/j/message-board" and listed[1]["lastPostAt"]
 
 
 def test_an_owner_registers_one_where_it_runs(env):
@@ -72,33 +104,32 @@ def test_an_owner_registers_one_where_it_runs(env):
     (jid,) = ids(conn, "james")
     ship = a_named_session(conn, general, jid, status="closed")
     # not in the registry: no profile there yet
-    assert c.get("/v1/workspaces/ws_1/agents/shipwright", headers=james).status_code == 404
+    assert c.get(f"{W}/agents/shipwright", headers=james).status_code == 404
     body = {"machine": "studio", "folder": "/Users/j/message-board"}
     # owners and admins only, through an app
     olive = make_token(env["data"], "olive", "member", "human")
     for who in (scene, mac, olive):
-        assert c.put("/v1/workspaces/ws_1/agents/shipwright/registration", json=body, headers=who).status_code == 403
+        assert register(c, who, "shipwright", body).status_code == 403
     for bad in ({"machine": "studio", "folder": "relative"}, {"machine": "a/b", "folder": "/x"},
                 {**body, "client": "bash"}):
-        r = c.put("/v1/workspaces/ws_1/agents/shipwright/registration", json=bad, headers=james)
-        assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_request", bad
-    r = c.put("/v1/workspaces/ws_1/agents/shipwright/registration", json=body, headers=james)
-    assert r.status_code == 200, r.text
-    out = r.json()
-    assert (out["machine"], out["folder"], out["client"], out["source"], out["updated_by"]) == \
-        ("studio", "/Users/j/message-board", "claude", "core", "james")
+        r = register(c, james, "shipwright", bad)
+        assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_request", (bad, r.text)
+    r = register(c, james, "shipwright", body)
+    out = ok(r)["agent"]
+    assert (out["machine"], out["folder"], out["client"], out["source"], handles(r.json())[out["updatedBy"]["value"]]) == \
+        ({"value": "studio"}, "/Users/j/message-board", "CLIENT_CLAUDE", "SOURCE_CORE", "james")
     # it wakes from that machine now, as a /spawn's agent does, and it's in the registry like one
     m = conn.execute("SELECT wake, wake_machine FROM members WHERE id = ?", (ship,)).fetchone()
     assert (m["wake"], m["wake_machine"]) == (1, "studio")
     assert waking.resident_agents(conn, every=True)[0]["handle"] == "shipwright"
-    assert "shipwright" in {a["handle"] for a in c.get("/v1/workspaces/ws_1/agents", headers=james).json()}
-    assert c.get("/v1/workspaces/ws_1/agents/shipwright", headers=james).json()["folder"] == "/Users/j/message-board"
-    assert c.get("/v1/workspaces/ws_1/agents/unregistered", headers=james).json() == []
-    audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"][0]
+    assert "shipwright" in {a["handle"] for a in ok(c.get(f"{W}/agents", headers=james))["agents"]}
+    assert ok(c.get(f"{W}/agents/shipwright", headers=james))["agent"]["folder"] == "/Users/j/message-board"
+    assert ok(c.get(f"{W}/unregistered-agents", headers=james)).get("agents", []) == []
+    audit = last_audit(c, james)
     assert audit["action"] == "agent.settings" and audit["detail"]["registered"] and audit["detail"]["before"] == {}
     # an unknown agent, or a person, isn't one to register
-    assert c.put("/v1/workspaces/ws_1/agents/nobody/registration", json=body, headers=james).status_code == 404
-    assert c.put("/v1/workspaces/ws_1/agents/olive/registration", json=body, headers=james).status_code == 404
+    assert register(c, james, "nobody", body).status_code == 404
+    assert register(c, james, "olive", body).status_code == 404
 
 
 def test_a_node_registers_for_the_person_who_tapped(env, monkeypatch):
@@ -134,7 +165,7 @@ def test_a_node_registers_for_the_person_who_tapped(env, monkeypatch):
     r = put("shipwright", mine)
     assert r.status_code == 200, r.text
     assert (r.json()["machine"], r.json()["updated_by"]) == ("studio", "james")
-    audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"][0]
+    audit = last_audit(c, james)
     assert audit["action"] == "agent.settings" and audit["by"] == "james" and audit["detail"]["job"] == mine
     # the node's token speaks for studio (bound by its first call): never for another machine's job
     monkeypatch.setenv("MB_NODE_BINDING", "enforce")
@@ -150,27 +181,26 @@ def test_who_is_available_says_who_nothing_wakes(env, monkeypatch):
     (jid,) = ids(conn, "james")
     a_named_session(conn, general, jid, status="closed")
     c.post("/api/agent/heartbeat", json={"info": {}}, headers=env["mac"])     # its machine is up: still not
-    rows = {m["member"]["handle"]: m for m in c.get("/v1/workspaces/ws_1/available", headers=james).json()}
-    assert rows["shipwright"]["status"] is None and rows["shipwright"]["registered"] is False
+    rows = availability(c, james)
+    assert "status" not in rows["shipwright"] and rows["shipwright"]["registered"] is False
     olive = make_token(env["data"], "olive", "member", "human")
-    rows = {m["member"]["handle"]: m for m in c.get("/v1/workspaces/ws_1/available", headers=olive).json()}
-    assert rows["scene"]["registered"] is False and rows["james"]["registered"] is None
+    rows = availability(c, olive)
+    assert rows["scene"]["registered"] is False and "registered" not in rows["james"]
     text, err = call(c, env["editor"], "who_is_available")
     assert not err and "@shipwright (not registered · " in text, text
 
     # registered, and core wakes agents on studio (its node takes agent.wake and runs): it wakes when mentioned
-    c.put("/v1/workspaces/ws_1/agents/shipwright/registration",
-          json={"machine": "studio", "folder": "/Users/j/message-board"}, headers=james)
+    ok(register(c, james, "shipwright", {"machine": "studio", "folder": "/Users/j/message-board"}))
     monkeypatch.setenv("MB_CORE_WAKES", "1")
     monkeypatch.setattr(waking, "stream_kinds", lambda m: {"agent.wake", "agent.run"} if m == "studio" else set())
-    rows = {m["member"]["handle"]: m for m in c.get("/v1/workspaces/ws_1/available", headers=james).json()}
-    assert rows["shipwright"]["status"] == "wakes" and rows["shipwright"]["registered"] is True
+    rows = availability(c, james)
+    assert rows["shipwright"]["status"] == "STATUS_WAKES" and rows["shipwright"]["registered"] is True
     text, _ = call(c, env["editor"], "who_is_available")
     assert "@shipwright · wakes when mentioned" in text, text
     # its node gone from the stream: nothing wakes it now
     monkeypatch.setattr(waking, "stream_kinds", lambda m: set())
-    rows = {m["member"]["handle"]: m for m in c.get("/v1/workspaces/ws_1/available", headers=james).json()}
-    assert rows["shipwright"]["status"] is None and rows["shipwright"]["registered"] is True
+    rows = availability(c, james)
+    assert "status" not in rows["shipwright"] and rows["shipwright"]["registered"] is True
 
 
 def test_a_session_nothing_hears_isnt_online_however_open_it_last_said_it_was(env):
@@ -183,18 +213,18 @@ def test_a_session_nothing_hears_isnt_online_however_open_it_last_said_it_was(en
     (jid,) = ids(conn, "james")
     ship = a_named_session(conn, general, jid, status="idle")
     conn.execute("UPDATE members SET last_seen = ? WHERE id = ?", (db.now() - 4 * 86400, ship))
-    rows = {m["member"]["handle"]: m for m in c.get("/v1/workspaces/ws_1/available", headers=james).json()}
-    assert rows["shipwright"]["status"] is None
+    rows = availability(c, james)
+    assert "status" not in rows["shipwright"]
     text, _ = call(c, env["editor"], "who_is_available")
     assert "@shipwright · online" not in text and "@shipwright (not registered · " in text, text
     # its channel attached: it hears, so it's online
     conn.execute("UPDATE members SET channel_until = ? WHERE id = ?", (db.now() + 60, ship))
-    rows = {m["member"]["handle"]: m for m in c.get("/v1/workspaces/ws_1/available", headers=james).json()}
-    assert rows["shipwright"]["status"] == "live"
+    rows = availability(c, james)
+    assert rows["shipwright"]["status"] == "STATUS_LIVE"
     # or using the board now
     conn.execute("UPDATE members SET channel_until = NULL, last_seen = ? WHERE id = ?", (db.now(), ship))
-    rows = {m["member"]["handle"]: m for m in c.get("/v1/workspaces/ws_1/available", headers=james).json()}
-    assert rows["shipwright"]["status"] == "live"
+    rows = availability(c, james)
+    assert rows["shipwright"]["status"] == "STATUS_LIVE"
 
 
 def test_needs_you_records_one_per_machine_with_its_register_button():

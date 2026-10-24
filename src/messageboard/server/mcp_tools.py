@@ -489,11 +489,12 @@ def build(ctx) -> MCPServer:
                      f"settled by @{a['handle']}: “{a['text']}”" + (f" [{a['message_id']}]" if a.get("message_id") else "")
                      if d["status"] == "settled" else "open")
             lines.append(f"{indent}  ▸ Decision ({state}): {opts}")
-        chart = (m.get("meta") or {}).get("chart") if m["kind"] == "chart" and not m["deleted"] else None
+        shown = m.get("blocks") or [] if not m["deleted"] else []   # its block rows', as today's (blockrows)
+        chart = next((d["spec"] for d in shown if d.get("type") == "chart"), None) if m["kind"] == "chart" else None
         if chart:
             lines += [f"{indent}  {line}" for line in charts.describe(chart).splitlines()]
-        drawn = (m.get("meta") or {}).get("blocks") if not m["deleted"] else None
-        if drawn and (m.get("meta") or {}).get("blocks_version") == post_blocks.VERSION:
+        drawn = shown if m["kind"] != "chart" and not (m.get("meta") or {}).get("extension") else None
+        if drawn:
             # what the apps draw under its text (post_blocks.py): named here, read whole with get_message
             lines.append(f"{indent}  ▦ blocks: {post_blocks.summary(drawn)}"
                          + ("" if blocks_in_full else f" (get_message({m['id']}) shows them)"))
@@ -547,7 +548,10 @@ def build(ctx) -> MCPServer:
         own = {r[0]: f"item_{r[1]}" for r in conn.execute(
             f"SELECT thread_id, id FROM items WHERE thread_id IN ({','.join('?' * len(roots))})", roots)} \
             if roots else {}
+        from ..typed import blockrows   # (it imports this module's importers) each post's display blocks
+        shown = blockrows.shown_today(conn, rows)
         for m in msgs:
+            m["blocks"] = shown.get(m["id"], [])
             if q := quoted.get(m["id"]):
                 m["quote"] = {**q, "author": handles.get(q["author_id"], "?")}
             m["side"] = sides.get(m["id"])

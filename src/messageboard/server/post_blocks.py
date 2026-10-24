@@ -11,8 +11,8 @@ timelines and headings under a post's text, drawn by the apps with the panes' re
   link) and its size as a pane's, every number within ±2^53 (numbers.py), at most MAX_BYTES as compact
   JSON. A block that doesn't check refuses the post, saying where and why (`blocks[1].value: …`), so its
   author fixes it: nothing is left out quietly.
-- **Kept** in the post's meta as `blocks`, with `blocks_version` VERSION: an app that doesn't know it draws
-  the text. The text stays: it's what notifications, search, previews, older apps and agents read.
+- **Kept** as the post's block rows (typed/blockrows.py, TYPES-12), after its words, which are what
+  notifications, search, previews and agents read.
 """
 
 from __future__ import annotations

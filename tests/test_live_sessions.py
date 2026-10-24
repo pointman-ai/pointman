@@ -211,8 +211,8 @@ def test_a_person_stops_a_call_as_any_run(world):
     root = post(http, james, general(http, james), "Call about the loft")
     pane = call_pane(data)
     rid = live(http, mac, "scene", pane, root["id"]).json()["run_id"]
-    stopped = http.post(f"/v1/workspaces/ws_1/runs/run_{rid}/stop", headers=james)
-    assert stopped.status_code == 200 and stopped.json()["status"] == "cancelling", stopped.text
+    stopped = http.post(f"/v1/workspaces/ws_1/runs/run_{rid}:stop", headers=james)
+    assert stopped.status_code == 200 and stopped.json()["run"]["state"] == "STATE_CANCELLING", stopped.text
     cmd = node.take("agent.stop")
     assert (cmd["params"], cmd["machine"]) == ({"handle": "scene"}, "studio")
     # while it stops, another call waits; once its node says it has, one starts
