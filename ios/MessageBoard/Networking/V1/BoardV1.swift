@@ -11,7 +11,6 @@ import OpenAPIURLSession
 // generated ones change. Shared with the Mac.
 
 struct BoardV1 {
-    typealias Post = OldComponents.Schemas.PostOut
     typealias Launch = Components.Schemas.Launch
 
     /// Who this app is signed in as (GetMe): you, and the workspaces you're in with your role in each.
@@ -53,8 +52,6 @@ struct BoardV1 {
 
     /// The typed calls, from the .proto files (TYPES-11): protobuf's standard JSON, under `typed` until the switch.
     let client: Client
-    /// /v1 as it was, for the calls not yet moved to `client` (removed before the switch, TYPES-12)
-    let old: OldClient
     /// who's asking: the key this token's workspace is kept under (`workspace()`)
     private let token: String
 
@@ -68,7 +65,6 @@ struct BoardV1 {
         let middlewares: [any ClientMiddleware] = [Bearer(token: token), Moved(base: base), CoreReasons(), Pace()]
         client = Client(serverURL: Self.typed.isEmpty ? base : base.appending(path: Self.typed),
                         configuration: .init(dateTranscoder: ProtoDates()), transport: transport, middlewares: middlewares)
-        old = OldClient(serverURL: base.appending(path: "v1"), transport: transport, middlewares: middlewares)
     }
 
     /// The board's client for this API, made once per address and token: each API call made a new
@@ -393,13 +389,13 @@ struct BoardV1 {
         return (got.runs ?? []).compactMap { V1Models.run($0, linked: linked) }
     }
 
-    /// Every file in a thread, first to last and each version once, for the media pager.
-    // TYPES-11: on /v1: ListThreadFiles gives each file's id and its FileSummary (a thumbnail), not the renditions the
-    // pager plays, so a typed pager would need a GetFile per file
+    /// Every file in a thread, first to last and each version once, for the media pager: each version's renditions from
+    /// its summary in Linked.
     func threadFiles(_ id: Int, in ws: String) async throws -> [ThreadMedia] {
-        switch try await old.listThreadFiles(path: .init(thr: "thr_\(id)", ws: ws)) {
-        case .ok(let ok): return try ok.body.json.compactMap(V1Models.media)
-        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a thread's id.")
+        switch try await client.listThreadFiles(path: .init(workspace: ws, thread: "thr_\(id)")) {
+        case .ok(let ok):
+            let got = try ok.body.json, linked = Linked(got.linked)
+            return (got.threadFiles ?? []).compactMap { V1Models.media($0, linked: linked) }
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }

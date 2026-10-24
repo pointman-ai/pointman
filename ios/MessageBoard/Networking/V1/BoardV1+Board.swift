@@ -7,9 +7,6 @@ import OpenAPIRuntime
 // The conversation's calls are typed (TYPES-11): protobuf's JSON through `client`, given back as the apps' own models.
 
 extension BoardV1 {
-    typealias Thread = OldComponents.Schemas.ThreadOut
-    typealias File = OldComponents.Schemas.FileOut
-    typealias PostInThread = OldComponents.Schemas.PostInThread
 
     // MARK: channels and threads (typed: TYPES-11)
 
@@ -600,13 +597,25 @@ extension BoardV1 {
         }
     }
 
-    /// The posts a file is on that you can see, newest first, each with its thread.
-    // TYPES-11: on /v1: ListFilePosts answers each post without `linked`, so its author and files would be missing
-    func filePosts(_ file: String, in ws: String) async throws -> [PostInThread] {
-        switch try await old.filePosts(path: .init(file: file, ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a file's id.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
+    /// The posts a file is on that you can see, newest first, each a thread's first titled by it and with its channel's
+    /// name.
+    func filePosts(_ file: String, in ws: String) async throws -> [Message] {
+        try await Self.everyPage { after in
+            switch try await client.listFilePosts(path: .init(workspace: ws, file: file), query: .init(after: after, limit: Self.most)) {
+            case .ok(let ok):
+                let page = try ok.body.json, found = page.filePosts ?? []
+                // each post's thread as the page gives it, beside what it links
+                let linked = Linked(merging: [page.linked ?? .init(), .init(threads: found.compactMap(\.thread))])
+                let posts = found.compactMap { f -> Message? in
+                    guard var m = f.post.flatMap({ V1Models.message($0, activity: nil, linked: linked, title: f.thread?.title) }) else {
+                        return nil
+                    }
+                    m.channelTitle = Directory.shared.channel(m.channelId)?.title
+                    return m
+                }
+                return (posts, page.page?.next)
+            case .undocumented(let status, let payload): throw await Failure(status, payload)
+            }
         }
     }
 

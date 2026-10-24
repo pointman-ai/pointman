@@ -475,7 +475,7 @@ struct API {
 
     /// The posts that attach this file, newest first.
     func assetMessages(_ id: Int) async throws -> [Message] {
-        try await v1.filePosts("file_\(id)", in: try await ws()).compactMap { V1Models.message($0) }
+        try await v1.filePosts("file_\(id)", in: try await ws())
     }
 
     func deleteAsset(_ id: Int) async throws { try await v1.deleteFile("file_\(id)", in: try await ws()) }
@@ -528,16 +528,13 @@ struct API {
             partSize = u?.partSize.flatMap { Int($0) }
             parts = u?.parts?.map { (number: Int($0.number ?? 0), url: $0.url ?? "") }
         }
+    }
 
-        /// what a piece of bytes sent through core comes back with: that route takes bytes, so it stays /v1's (TYPES-11)
-        init(_ u: OldComponents.Schemas.UploadOut) {
-            id = u.id
-            done = u.done
-            bucket = u.via == "bucket"
-            received = u.received
-            partSize = u.partSize
-            parts = u.parts?.map { (number: $0.number, url: $0.url) }
-        }
+    /// What a piece of bytes sent through core comes back with: how far the upload's got. That route takes bytes, so it
+    /// stays plain, at its own path (shipwright, 5918 [20207]).
+    private struct Piece: Decodable {
+        let done: Bool
+        let received: Int
     }
 
     /// Upload bytes; returns the sha256. Core says how (CreateUpload): through itself (in one request up to 16 MiB,
@@ -574,7 +571,7 @@ struct API {
                     delegate: SentBytes { progress(min(Double(sent + Int($0)) / total, 1)) })
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 0
                 guard (200..<300).contains(code) else { throw APIError.http(code, String(data: body, encoding: .utf8) ?? "") }
-                let now = Upload(try JSONDecoder().decode(OldComponents.Schemas.UploadOut.self, from: body))
+                let now = try JSONDecoder().decode(Piece.self, from: body)
                 if now.done { progress(1); return sha }
                 offset = now.received
             }

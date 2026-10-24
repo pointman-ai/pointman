@@ -299,19 +299,11 @@
 		FD52B71C4B25119C79F84247 /* MacUpdatesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73AB9DA10A17B7C62BDD57C1 /* MacUpdatesTests.swift */; };
 		FE00D713BAAD3BBF0675BC83 /* PaneBlocksViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 472E6B2E53A5687EF4C287BF /* PaneBlocksViewTests.swift */; };
 		FE9A3973A6100D529A831853 /* TodayFake.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44BBB3E9162E16CBCB255FB7 /* TodayFake.swift */; };
-		020AA2607AC2DE691469811A /* OldClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCB054588967EE02F38404A7 /* OldClient.swift */; };
-		6ED3796FF5897066EF24B001 /* OldTypes+Components+Headers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F4E4E63DB29AEBA73CAB4E4 /* OldTypes+Components+Headers.swift */; };
-		43EE270F352AF321EBF62905 /* OldTypes+Components+Parameters.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE954265F646F247CDEE2A38 /* OldTypes+Components+Parameters.swift */; };
-		BB9C6F19254D524149612145 /* OldTypes+Components+RequestBodies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3ADBF4DB83DE13124D10750A /* OldTypes+Components+RequestBodies.swift */; };
-		FBCAAC75A724D91FE14AAF1C /* OldTypes+Components+Responses.swift in Sources */ = {isa = PBXBuildFile; fileRef = 813DE7E0BFEA9EB97C737614 /* OldTypes+Components+Responses.swift */; };
-		7A31BE754EC9DD35C9ACF9E7 /* OldTypes+Components+Schemas.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A8AC719A3E92F006FDAC6F9 /* OldTypes+Components+Schemas.swift */; };
-		370C1FD2E709F43B3C2CE21B /* OldTypes+Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 978E128CB849D3E79DDED20F /* OldTypes+Components.swift */; };
-		8DF6894708B9D48120DB9347 /* OldTypes+Operations.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4DEA4ECDA7EDA06D77C6B90 /* OldTypes+Operations.swift */; };
-		ABEF2AA56841B5369240D1B6 /* OldTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7622C80C349DFE1844A83EF8 /* OldTypes.swift */; };
 		2E4717BE97DC85F3926DAC14 /* Typed.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1CEF9BA1A8D990AA4705F1A /* Typed.swift */; };
 		46C1E32E46F66C149A40FDDB /* TypedIds.swift in Sources */ = {isa = PBXBuildFile; fileRef = 278EFA0563F6342096AC3780 /* TypedIds.swift */; };
 		E48876AB778F3D7A0BD20407 /* TypedBlocks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9926617B19F18C242BD02220 /* TypedBlocks.swift */; };
 		BE70C5D2D16AEAFC3B90522E /* BoardV1+Events.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A212AF831673B766A18A8A /* BoardV1+Events.swift */; };
+		1DEB839F4ABDB0E3A6AB1EC4 /* TypedFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = C883CE278A1E00812AD881DA /* TypedFixtures.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -617,19 +609,11 @@
 		FC3087E6C6561317F3CDAE50 /* Pairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Pairing.swift; path = ../ios/MessageBoard/Support/Pairing.swift; sourceTree = "<group>"; };
 		FD40973993A5DC44796093C4 /* settings */ = {isa = PBXFileReference; lastKnownFileType = folder; name = settings; path = ../settings; sourceTree = SOURCE_ROOT; };
 		FEE6E3E7A5365F2A8DEAC33B /* Keys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Keys.swift; path = ../ios/MessageBoard/Support/Keys.swift; sourceTree = "<group>"; };
-		CCB054588967EE02F38404A7 /* OldClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OldClient.swift; sourceTree = "<group>"; };
-		5F4E4E63DB29AEBA73CAB4E4 /* OldTypes+Components+Headers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "OldTypes+Components+Headers.swift"; sourceTree = "<group>"; };
-		DE954265F646F247CDEE2A38 /* OldTypes+Components+Parameters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "OldTypes+Components+Parameters.swift"; sourceTree = "<group>"; };
-		3ADBF4DB83DE13124D10750A /* OldTypes+Components+RequestBodies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "OldTypes+Components+RequestBodies.swift"; sourceTree = "<group>"; };
-		813DE7E0BFEA9EB97C737614 /* OldTypes+Components+Responses.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "OldTypes+Components+Responses.swift"; sourceTree = "<group>"; };
-		0A8AC719A3E92F006FDAC6F9 /* OldTypes+Components+Schemas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "OldTypes+Components+Schemas.swift"; sourceTree = "<group>"; };
-		978E128CB849D3E79DDED20F /* OldTypes+Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "OldTypes+Components.swift"; sourceTree = "<group>"; };
-		F4DEA4ECDA7EDA06D77C6B90 /* OldTypes+Operations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "OldTypes+Operations.swift"; sourceTree = "<group>"; };
-		7622C80C349DFE1844A83EF8 /* OldTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OldTypes.swift; sourceTree = "<group>"; };
 		A1CEF9BA1A8D990AA4705F1A /* Typed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Typed.swift; sourceTree = "<group>"; };
 		278EFA0563F6342096AC3780 /* TypedIds.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypedIds.swift; sourceTree = "<group>"; };
 		9926617B19F18C242BD02220 /* TypedBlocks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypedBlocks.swift; sourceTree = "<group>"; };
 		A0A212AF831673B766A18A8A /* BoardV1+Events.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BoardV1+Events.swift"; sourceTree = "<group>"; };
+		C883CE278A1E00812AD881DA /* TypedFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypedFixtures.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -723,6 +707,7 @@
 				A6A900ECF1111FE064DABD6B /* ThemeTests.swift */,
 				948C67E2D8E32B7B255A211F /* TodayDoneTests.swift */,
 				7C63D783D661431F5C7B65AB /* TrustedDevicesTests.swift */,
+				C883CE278A1E00812AD881DA /* TypedFixtures.swift */,
 			);
 			name = MessageBoardTests;
 			path = ../ios/MessageBoardTests;
@@ -743,7 +728,6 @@
 				D6FFC8E274DEDC0C952F662D /* ItemRefs.swift */,
 				302B008306C4CC35B48A9957 /* V1Models.swift */,
 				A387BA6ED8B34D279E3BC5A6 /* Generated */,
-				B24F103F19657203F664E96B /* Old */,
 				A1CEF9BA1A8D990AA4705F1A /* Typed.swift */,
 				278EFA0563F6342096AC3780 /* TypedIds.swift */,
 				9926617B19F18C242BD02220 /* TypedBlocks.swift */,
@@ -1157,22 +1141,6 @@
 			path = MessageBoardMac;
 			sourceTree = "<group>";
 		};
-		B24F103F19657203F664E96B /* Old */ = {
-			isa = PBXGroup;
-			children = (
-				CCB054588967EE02F38404A7 /* OldClient.swift */,
-				5F4E4E63DB29AEBA73CAB4E4 /* OldTypes+Components+Headers.swift */,
-				DE954265F646F247CDEE2A38 /* OldTypes+Components+Parameters.swift */,
-				3ADBF4DB83DE13124D10750A /* OldTypes+Components+RequestBodies.swift */,
-				813DE7E0BFEA9EB97C737614 /* OldTypes+Components+Responses.swift */,
-				0A8AC719A3E92F006FDAC6F9 /* OldTypes+Components+Schemas.swift */,
-				978E128CB849D3E79DDED20F /* OldTypes+Components.swift */,
-				F4DEA4ECDA7EDA06D77C6B90 /* OldTypes+Operations.swift */,
-				7622C80C349DFE1844A83EF8 /* OldTypes.swift */,
-			);
-			path = Old;
-			sourceTree = "<group>";
-		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -1342,6 +1310,7 @@
 				266D7DAE50F45D29D658E0D1 /* TerminalLiveTests.swift in Sources */,
 				AE1006FB3432E54C8466596A /* TerminalPanelsTests.swift in Sources */,
 				F31510A6C6ECFAC155D02E66 /* TerminalTests.swift in Sources */,
+				1DEB839F4ABDB0E3A6AB1EC4 /* TypedFixtures.swift in Sources */,
 				D3AEADE78B6A8706947D798B /* ThemeKeysTests.swift in Sources */,
 				727450DF0ACBA370FF23E92B /* ThemeTests.swift in Sources */,
 				5AF147E614F8F9CE0C349944 /* ThisMacNodeHealTests.swift in Sources */,
@@ -1390,15 +1359,6 @@
 				D2269ED63659BE3EA6E8D31F /* ChartView.swift in Sources */,
 				B08D57842C2F4B4FB4A98F3B /* ChartWindow.swift in Sources */,
 				466D3044638BD7E20139AD27 /* Client.swift in Sources */,
-				020AA2607AC2DE691469811A /* OldClient.swift in Sources */,
-				6ED3796FF5897066EF24B001 /* OldTypes+Components+Headers.swift in Sources */,
-				43EE270F352AF321EBF62905 /* OldTypes+Components+Parameters.swift in Sources */,
-				BB9C6F19254D524149612145 /* OldTypes+Components+RequestBodies.swift in Sources */,
-				FBCAAC75A724D91FE14AAF1C /* OldTypes+Components+Responses.swift in Sources */,
-				7A31BE754EC9DD35C9ACF9E7 /* OldTypes+Components+Schemas.swift in Sources */,
-				370C1FD2E709F43B3C2CE21B /* OldTypes+Components.swift in Sources */,
-				8DF6894708B9D48120DB9347 /* OldTypes+Operations.swift in Sources */,
-				ABEF2AA56841B5369240D1B6 /* OldTypes.swift in Sources */,
 				73E1AB0903ECF4AD8A7CB756 /* CodeBoxes.swift in Sources */,
 				2DE39C75328F54A89463A5F8 /* Commands.swift in Sources */,
 				E227A29D712D377C3DDD4EF6 /* ControlledBanner.swift in Sources */,

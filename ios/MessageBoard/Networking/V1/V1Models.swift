@@ -1,55 +1,12 @@
 import Foundation
 
-// API v1's shapes as the apps' own models (Message, Attachment, ForumThread…), so the screens draw
-// from /v1 without changing (docs/dev/apps.md, section 12). Ids become numbers through
-// BoardV1.number while the rest of the apps keep integer ids. Files keep their renditions' content
-// hashes, so the image cache and the file pager work as before. Shared with the Mac.
+// The typed calls' answers as the apps' own models (Message, Attachment, ForumThread…), so the screens draw from
+// them without changing (docs/dev/apps.md, section 12). Ids become numbers through their TypedId while the rest of the
+// apps keep integer ids. Files keep their renditions' content hashes, so the image cache and the file pager work as
+// before. Shared with the Mac.
 
 enum V1Models {
-    typealias File = OldComponents.Schemas.AttachedFileOut
-    typealias Thread = OldComponents.Schemas.ThreadOut
-
-    /// A post as the apps draw it; nil if its ids aren't ones the apps can follow. A thread's first
-    /// post carries the thread's title and reply count.
-    static func message(_ p: BoardV1.Post, thread t: Thread? = nil) -> Message? {
-        message(p, title: t?.title, replies: t?.replies ?? 0, lastReplyAt: BoardV1.seconds(t?.lastPostAt))
-    }
-
-    /// A post in a thread the app already has (an earlier page, ThreadPages.swift): its first post
-    /// with the thread's title and replies, as `detail` gives them.
-    static func message(_ p: BoardV1.Post, in t: ForumThread) -> Message? {
-        message(p, title: t.title, replies: t.replyCount, lastReplyAt: t.lastPostAt)
-    }
-
-    private static func message(_ p: BoardV1.Post, title: String?, replies: Int, lastReplyAt: Double?) -> Message? {
-        guard let id = BoardV1.number(p.id), let thread = BoardV1.number(p.thread),
-              let channel = BoardV1.number(p.channel), let at = BoardV1.seconds(p.createdAt) else { return nil }
-        var meta: [String: JSONValue] = [:]
-        if let chart = p.chart, let value = json(chart) { meta["chart"] = value }
-        if let spawn = p.spawn, let value = json(spawn) { meta["spawn"] = value }   // the spawn card (MB-285)
-        let first = id == thread
-        var m = Message(id: id, channelId: channel, threadId: first ? nil : thread,
-                        author: member(p.author), body: p.text, kind: p.kind ?? "message",
-                        meta: meta, createdAt: at, editedAt: BoardV1.seconds(p.editedAt), deleted: false,
-                        replyCount: first ? replies : 0, lastReplyAt: first ? lastReplyAt : nil,
-                        attachments: (p.files ?? []).compactMap { attachment($0, at: at) },
-                        attachmentCount: p.files?.count ?? 0,
-                        reactions: (p.reactions ?? []).map { Reaction(emoji: $0.emoji, count: $0.count, handles: $0.by, mine: $0.mine) },
-                        mentions: p.mentions ?? [])
-        m.machine = p.machine
-        m.decision = decision(p.decision)
-        m.secretRequest = p.secretRequest.flatMap(secretRequest)
-        m.extensionAnswer = p._extension.flatMap { decoded($0, as: ExtensionAnswer.self) }
-        if p.blocksVersion == PostBlock.version, let raw = p.blocks { m.blocks = raw.compactMap { json($0).flatMap(PostBlock.init) } }
-        m.components = components(p)
-        m.question = p.question.map(question)
-        m.permission = p.permission.map(permission)
-        answers(p, into: &m)
-        if first { m.title = title }
-        return m
-    }
-
-    // MARK: typed posts (TYPES-11)
+    // MARK: posts
 
     typealias TypedPost = Components.Schemas.Post
     typealias Activity = Components.Schemas.PostActivity
@@ -155,7 +112,7 @@ enum V1Models {
                        replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0, reactions: [], mentions: [])
     }
 
-    // MARK: typed channels and threads (TYPES-11)
+    // MARK: channels and threads
 
     /// A typed channel as the sidebar lists it. A DM is titled by who it's with, besides you.
     static func channel(_ c: Components.Schemas.Channel, linked: Linked, me: String?) -> Channel? {
@@ -232,7 +189,7 @@ enum V1Models {
         return ThreadPin(url: url, title: p.title ?? url, pinnedBy: linked.member(p.pinnedBy)?.handle ?? "", pinnedAt: at)
     }
 
-    // MARK: typed: what's for you
+    // MARK: what's for you
 
     static func inbox(_ page: Components.Schemas.ListInboxResponse) -> InboxPage {
         let linked = Linked(page.linked), around = activities(page.activity)
@@ -289,7 +246,7 @@ enum V1Models {
                           unread: Int(f.unread ?? 0), done: f.done ?? false, reason: BoardV1.word(f.reason, "REASON_") ?? "manual")
     }
 
-    // MARK: typed: people
+    // MARK: people
 
     /// Someone in the workspace (ListMembers), and for an agent's session where it runs and whether it's open.
     static func member(_ m: Components.Schemas.Member, agents: [String: BoardV1.Agent]? = nil, linked: Linked = .none) -> Member {
@@ -368,6 +325,15 @@ enum V1Models {
         return Attachment(asset: asset, version: version)
     }
 
+    /// A file in a thread's media list (ListThreadFiles): the post it's on, that version as Linked has it, and a note's
+    /// moment on a video.
+    static func media(_ f: Components.Schemas.ThreadFile, linked: Linked) -> ThreadMedia? {
+        guard let post = f.post?.number, let a = attachment(.init(file: f.file, version: f.version), linked: linked, at: 0) else {
+            return nil
+        }
+        return ThreadMedia(messageId: post, asset: a.asset, version: a.version, timecode: BoardV1.duration(f.timecode))
+    }
+
     /// An extension's answer (MB-276), as its card draws it: which command, who asked, how it's going.
     static func extensionAnswer(_ x: Components.Schemas.ExtensionAnswer, linked: Linked) -> ExtensionAnswer {
         ExtensionAnswer(id: x._extension?.value ?? "", name: x.name, command: x.command, machine: x.machine?.value,
@@ -423,70 +389,9 @@ enum V1Models {
         return .object(card)
     }
 
-    /// What a post answers and where it is (docs/dev/replies.md): its quote, its side thread, and on a
-    /// root, that side thread's replies; and the task it's about (MB-526). Posts drawn from events take them too (LivePosts).
-    static func answers(_ p: BoardV1.Post, into m: inout Message) {
-        m.replyTo = BoardV1.number(p.replyTo)
-        m.replyQuote = p.replyQuote.flatMap(quote)
-        m.sideOf = BoardV1.number(p.sideOf)
-        m.alsoInThread = p.alsoInThread == true ? true : nil
-        m.side = p.side.flatMap(side)
-        m.task = p.item.map(task)
-        m.items = p.items.map { $0.map(task) }
-    }
-
-    /// A post's components (blocks version 2), drawn under its text; none at another version.
-    static func components(_ p: BoardV1.Post) -> PostComponents? {
-        guard p.blocksVersion == PostComponents.version, let raw = p.blocks, !raw.isEmpty else { return nil }
-        return PostComponents(.array(raw.compactMap { json($0) }))
-    }
-
-    /// The task a post or a thread is about (MB-526).
-    static func task(_ i: OldComponents.Schemas.PostItemOut) -> PostTask {
-        PostTask(id: i.id, ref: i.ref, title: i.title, state: i.state, category: i.category)
-    }
-
     /// A task search found, as its chip shows it.
     static func task(_ i: BoardV1.Item) -> PostTask {
         PostTask(id: i.id, ref: i.ref, title: i.title, state: i.state, category: i.category)
-    }
-
-    static func quote(_ q: OldComponents.Schemas.ReplyQuoteOut) -> ReplyQuote? {
-        BoardV1.number(q.id).map { ReplyQuote(id: $0, handle: q.author.handle, name: q.author.name, text: q.text) }
-    }
-
-    /// A root's side thread; nil before its first reply.
-    static func side(_ s: OldComponents.Schemas.SideOut) -> SideInfo? {
-        guard s.count > 0 else { return nil }
-        return SideInfo(count: s.count, lastAt: BoardV1.seconds(s.lastAt), lastId: BoardV1.number(s.lastId),
-                        people: s.people ?? [], unread: s.unread ?? 0)
-    }
-
-    /// A resident session's prompt on its post (MB-259), as a post's events still bring it (/v1's QuestionOut).
-    static func question(_ q: OldComponents.Schemas.QuestionOut) -> SessionQuestion {
-        SessionQuestion(id: q.id, text: q.text, kind: q.kind, options: q.options.map { .init(key: $0.key, label: $0.label) },
-                        state: q.state, answeredBy: q.answeredBy, answer: q.answer, answeredAt: BoardV1.seconds(q.answeredAt),
-                        machine: q.machine, pane: q.pane)
-    }
-
-    /// A permission rule asked for in a machine's ~/.claude/settings.json, on its post (MB-336), as a post's events
-    /// still bring it (/v1's Permission).
-    static func permission(_ p: OldComponents.Schemas.Permission) -> PermissionRequest {
-        PermissionRequest(id: p.id, rule: p.rule, list: p.list, machine: p.machine, file: p.file, why: p.why,
-                          askedBy: p.askedBy, state: p.state, decidedBy: p.decidedBy, device: p.device, result: p.result)
-    }
-
-    /// An agent's request for a secret on its post (core sends it as a plain object).
-    static func secretRequest(_ r: OldComponents.Schemas.PostOut.SecretRequestPayload) -> SecretRequest? {
-        guard let data = try? JSONEncoder().encode(r) else { return nil }
-        return try? JSONDecoder().decode(SecretRequest.self, from: data)
-    }
-
-    /// The member the app knows (with its picture), else one made from the post's author.
-    static func member(_ a: OldComponents.Schemas.AuthorOut) -> Member {
-        Directory.shared.member(a.handle)
-            ?? Member(id: BoardV1.number(a.id) ?? 0, handle: a.handle, name: a.name, kind: a.kind,
-                      description: nil, lastSeen: nil, wake: nil, avatar: avatar(a.avatarUrl))
     }
 
     /// You, as GET /me (and editing yourself) gives you.
@@ -506,50 +411,7 @@ enum V1Models {
                        height: 512, duration: nil, sha256: sha, url: link)
     }
 
-    /// A post with its thread (a link to it, the posts a file is on), with its channel's name.
-    static func message(_ p: BoardV1.PostInThread) -> Message? {
-        guard var m = message(p.post, thread: p.thread) else { return nil }
-        m.channelTitle = Directory.shared.channel(m.channelId)?.title
-        return m
-    }
-
-    /// A file on a post: the version attached, with every rendition (role, hash, size, links).
-    static func attachment(_ f: File, at: Double) -> Attachment? {
-        guard let assetId = BoardV1.number(f.id) else { return nil }
-        let versionId = BoardV1.number(f.version) ?? 0
-        var meta: [String: JSONValue] = [:]
-        if let d = f.duration { meta["duration"] = .number(d) }
-        let version = Version(id: versionId, assetId: assetId, number: f.number ?? 1, createdAt: at, caption: nil,
-                              publishedBy: nil, source: nil, meta: meta, timeline: nil, noteCount: 0,
-                              files: (f.renditions ?? []).map(fileRef), pageUrl: f.pageUrl)
-        let asset = Asset(id: assetId, path: f.name, title: f.name, kind: f.kind, project: ProjectRef(slug: "", name: ""),
-                          createdAt: at, updatedAt: at, versionCount: f.number ?? 1, openNotes: 0, latest: version)
-        return Attachment(asset: asset, version: version)
-    }
-
-    static func fileRef(_ r: OldComponents.Schemas.RenditionOut) -> FileRef {
-        FileRef(role: r.role, name: r.name, path: nil, mime: r.mime, size: r.size, width: r.width,
-                height: r.height, duration: r.duration, sha256: r.sha256, url: r.url, streamUrl: r.streamUrl)
-    }
-
-    /// A file in a thread's media list: the post it's on, and a note's timecode.
-    static func media(_ f: OldComponents.Schemas.ThreadFileOut) -> ThreadMedia? {
-        guard let post = BoardV1.number(f.post), let a = attachment(f.file, at: 0) else { return nil }
-        return ThreadMedia(messageId: post, asset: a.asset, version: a.version, timecode: f.timecode)
-    }
-
-    /// A decision on a post: its options, pick, who decides, and the answer once there is one.
-    static func decision(_ d: OldComponents.Schemas.DecisionOut?) -> Decision? {
-        guard let d else { return nil }
-        let answer = d.answer.map { a in
-            DecisionAnswer(memberId: Directory.shared.member(a.by)?.id, handle: a.by, choice: a.choice,
-                           text: a.text, at: BoardV1.seconds(a.at), messageId: BoardV1.number(a.post), how: a.how)
-        }
-        return Decision(options: d.options, pick: d.pick, for: d._for.compactMap(BoardV1.number), asker: d.asker,
-                        status: d.status, answer: answer)
-    }
-
-    // MARK: what's for you
+    // MARK: who to mention
 
     /// Someone to suggest after "@": whether they'd answer now, and when they were last here (…/available, or a
     /// thread's head): who they are from the response's members.
