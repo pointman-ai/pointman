@@ -278,7 +278,7 @@ def take_rev(conn, workspace_id: int, prefix: str, incarnation: int, rev: int) -
 
 
 def put_one(conn, workspace_id: int, prefix: str, raw: dict, source: str) -> set[int]:
-    """One record, replaced whole (an agent's `raise_need`). The people it changed things for."""
+    """One record, replaced whole (an agent's `raise_need_record`). The people it changed things for."""
     people = people_of(conn, workspace_id)
     r = clean(raw, prefix, people)
     if conn.execute("SELECT COUNT(*) FROM needs_records WHERE workspace_id = ? AND starts_with(id, ?) AND id <> ?",

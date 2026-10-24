@@ -1,6 +1,7 @@
 """Decisions as buttons, and what needs you (thread 649, loupe's step 4).
 
-An agent asks with options, `post_message(..., options=[...], pick=n)`, and the post carries
+An agent asks with an Ask block's choice, `create_post(..., blocks=["…", {"ask": {"choice": {"options": [...],
+"pick": n}}}])`, and the post carries
 meta["decision"] = {options, pick, for, asker, status: "open"}: up to 4 short labels (the post's
 text says why), numbered from 1, and `for` is who decides (the people it @mentions; else the people
 in the thread; else the board's owner). One of them answers with a tap, or in their own words
@@ -10,7 +11,7 @@ the decision records {choice (null for their own words), text, by, at, message_i
 
 Settled in the thread (James, thread 649 [2220]): a decision can be made before anyone taps it, so
 it fills itself in, status "settled", with how:
-- "asker": the agent that asked says so, post_message(settles=<decision>, choice=n) or settle();
+- "asker": the agent that asked says so, settle_decision(decision=<post>, choice=n) or settle();
 - "reply": a person it's for replies in the thread naming an option ("option 2", "2.", its label);
 - "asked_again": the asker asks a new decision in the same thread, which replaces the old one.
 It then shows what was decided, by whom and where, and drops out of Needs you.
@@ -298,7 +299,7 @@ def needs_you(conn, member_id: int, limit: int = 50) -> list[tuple[dict, str]]:
             items[r["id"]] = (r, "decision")
     since = db.now() - QUESTION_DAYS * 86400
     asked: dict[int, tuple] = {}
-    # posts that name what they need from them (post_message(needs=[...]), MB-73)
+    # posts that name what they need from them (create_post(needs=[...]), MB-73)
     for r in conn.execute(f"""SELECT m.* FROM messages m WHERE m.deleted = 0 AND m.created_at > ?
                               AND {db.json_text('meta', 'needs')} IS NOT NULL ORDER BY m.id DESC LIMIT 200""",
                           (since,)):

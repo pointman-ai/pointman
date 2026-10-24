@@ -1,7 +1,7 @@
 """Tasks linked to GitHub issues, in any project, board-only ones too (James, thread 2065 [2188];
 shipwright's shape [2190]).
 
-A task follows an issue when the issue's URL is in its `links` (the apps, `update_item`, the file), or
+A task follows an issue when the issue's URL is in its `links` (the apps, `update_task`, the file), or
 when the issue links itself: an issue whose title names a task (MB-14), or whose body says "Fixes MB-14",
 is added to that task's links. From then on:
 

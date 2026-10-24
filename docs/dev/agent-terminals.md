@@ -66,7 +66,7 @@ routes and refuses early by that record; the node checks again.
 ## `terminal.drive`
 
 A core kind (`terminal.`), so only core makes it, and only the node bound to the terminal's machine and
-workspace gets it, as with `terminal.open`. `run_on_machine` refuses it, and `request_status` doesn't show it.
+workspace gets it, as with `terminal.open`. `create_job` refuses it, and `get_job` doesn't show it.
 
 ```json
 {"terminal": "term_7", "handle": "panels", "op": "send", "text": "ls -la", "keys": ["Enter"]}

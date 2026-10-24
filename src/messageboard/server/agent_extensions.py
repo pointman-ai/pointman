@@ -73,7 +73,7 @@ def may(conn, p, workspace_id: int) -> None:
                         (workspace_id, p.member_id)).fetchone()
     if p.kind != "human" or role is None or role["role"] not in ("owner", "admin"):
         raise PermissionError("only a workspace's owners and admins grant an agent extensions (an agent asks for "
-                              "an MCP server with request_access)")
+                              "an MCP server with ask_mcp_server)")
 
 
 def kind_of(registry, conn, workspace_id: int, name: str) -> str | None:

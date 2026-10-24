@@ -1,7 +1,7 @@
 """Permission rules' calls from permissions_service.proto (TYPES-5, docs/dev/types.md): through /next, over today's
 /v1 routes. A request is a card in its thread; an owner approves it signed by their device, or declines it, through
-an app; a machine's rules are read by its node. Without a list, an agent asks for a rule for its own session, as
-request_permission does (TYPES-7)."""
+an app; a machine's rules are read by its node. Without a list, an agent asks for a rule for its own session
+(TYPES-7)."""
 
 from tests.test_permissions import FILE, NODE, RULE, a_device, in_background, payload, sql
 from tests.test_terminals import core, next_of, sign, stream  # noqa: F401  (core: a fixture)
@@ -106,7 +106,7 @@ def test_an_agent_asks_for_its_own_sessions_rule(core):  # noqa: F811
     card = c.get(f"/v1/workspaces/ws_1/threads/{core['thread']}/posts", headers=james).json()["items"][-1]
     assert r.json()["post"] == {"value": card["id"]} and card["author"]["handle"] == "scene"
     assert card["decision"]["options"] == ["Allow for @scene", "Not now"] and "`Bash(gh pr view:*)`" in card["text"]
-    # request_permission's checks: a bare command, the board's own tools; a machine is only for a settings file
+    # a rule's checks: a bare command, the board's own tools; a machine is only for a settings file
     r = ask(core, rule="Bash(ffmpeg)", list=None)
     assert r.status_code == 400 and "Bash(ffmpeg:*)" in r.json()["error"]["message"]
     assert ask(core, rule="Bash", list=None).status_code == 400

@@ -45,6 +45,20 @@ ROOT = Path(__file__).resolve().parents[2]
 RESULTS = ROOT / "bench" / "results"
 SEED = Path(tempfile.gettempdir()) / "mb-agent-bench-seed"
 CLAUDE = shutil.which("claude") or "/opt/homebrew/bin/claude"
+POSTING = ("mb:create_post", "mb:create_thread")   # the board's tools that post, as the run logs name them
+
+
+def post_words(inp: dict) -> str:
+    """A create_post's (or create_thread's) words, as core reads them from its blocks (typed/blockrows.words): each
+    text block's markdown, a block given as a string being one, headings left out, a blank line between."""
+    blocks = inp.get("blocks") or []
+    out = []
+    for b in blocks if isinstance(blocks, list) else [blocks]:
+        text = {"markdown": b} if isinstance(b, str) else b.get("text") if isinstance(b, dict) else None
+        words = text.get("markdown") if isinstance(text, dict) and "heading" not in text else None
+        if isinstance(words, str) and words.strip():
+            out.append(words.strip())
+    return "\n\n".join(out)
 
 
 # ---------------------------------------------------------------- the seeded board

@@ -600,7 +600,7 @@ ALTER TABLE messages ADD COLUMN IF NOT EXISTS side_last_at double precision;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS side_last_id bigint;
 CREATE INDEX IF NOT EXISTS messages_side ON messages(side_of, id) WHERE side_of IS NOT NULL;
 CREATE INDEX IF NOT EXISTS messages_reply_to ON messages(reply_to) WHERE reply_to IS NOT NULL;
--- the project item a post is about (post_message's task_id, MB-526): a post in an item's own thread is its by default
+-- the project item a post is about (create_post's task, MB-526): a post in an item's own thread is its by default
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS item_id bigint;
 CREATE INDEX IF NOT EXISTS messages_item ON messages(item_id, id) WHERE item_id IS NOT NULL;
 -- decisions put to someone (the inbox's `needs`: board.inbox), as messages_needs is for posts that name them
@@ -1659,7 +1659,7 @@ CREATE INDEX IF NOT EXISTS agent_settings_workspace ON agent_settings(workspace_
 ALTER TABLE agent_settings ADD COLUMN IF NOT EXISTS behaviors text;
 -- MCP servers from its machine's Claude Code config that its runs get too (mcp_access.py): a JSON list
 ALTER TABLE agent_settings ADD COLUMN IF NOT EXISTS mcp_servers text;
--- Claude Code permission rules a person granted it (agent_registry.rule_problem; request_permission): a JSON list
+-- Claude Code permission rules a person granted it (agent_registry.rule_problem; create_permission): a JSON list
 ALTER TABLE agent_settings ADD COLUMN IF NOT EXISTS permissions text;
 -- the agent profile it's from (an extension with [agent]; docs/dev/extensions.md, "Agent profiles"): its id
 ALTER TABLE agent_settings ADD COLUMN IF NOT EXISTS profile text;
@@ -3170,7 +3170,7 @@ END $$;
 CREATE OR REPLACE TRIGGER mb_jobs_changed AFTER INSERT OR UPDATE OR DELETE ON requests
     FOR EACH STATEMENT EXECUTE FUNCTION mb_jobs_changed();
 -- what an inbox can gain from (board.inbox: posts, their mentions, a DM's members), so a session's channel
--- and wait_for_inbox look again for that alone, not for every commit (optimisation sprint, thread 6216)
+-- and take_inbox's wait look again for that alone, not for every commit (optimisation sprint, thread 6216)
 CREATE OR REPLACE FUNCTION mb_inbox_changed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     PERFORM pg_notify('mb_inbox', '');

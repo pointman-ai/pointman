@@ -43,7 +43,7 @@ HAND_WRITTEN: list[dict] = [
                 "which it starts on at once"},
     {"name": "despawn", "usage": "/despawn <name>", "summary": "Remove an agent spawned from the board (its posts stay)"},
     {"name": "pin", "usage": "/pin <link> [title]", "thread": True,
-     "summary": "Pin a link to this thread's title bar (agents see it in read_thread)"},
+     "summary": "Pin a link to this thread's title bar (agents see it in get_thread)"},
     {"name": "unpin", "usage": "/unpin <link or title>", "thread": True, "summary": "Take a pinned link off this thread"},
     {"name": "agent", "usage": "/agent <name> add|remove <extension> · /agent <name> notes <text> · /agent <name> "
                                "profile <id|none> · /agent <name>",

@@ -1,7 +1,7 @@
 """Your own calls from you_service.proto (TYPES-5): outside any workspace (`me/…`), through /next in protobuf's standard
 JSON, each answering what today's /v1 route does and refusing what it refuses: they're a person's, and devices and
-machines are a device's app's. An agent changes its own name and description and has its picture drawn as its tools
-do (set_name, set_profile, generate_avatar: TYPES-7)."""
+machines are a device's app's. An agent changes its own name and description and has its picture drawn (update_me,
+generate_avatar: TYPES-7)."""
 
 import base64
 import io
@@ -70,7 +70,7 @@ def test_who_you_are_and_changing_it(core):  # noqa: F811
 
 
 def test_an_agent_names_and_describes_itself(core):  # noqa: F811
-    # set_name's and set_profile's: board.rename (unique, once a day) and board.set_description
+    # update_me: board.rename (unique, once a day) and board.set_description
     c, scene, james = core["c"], core["scene"], core["james"]
     sql(core, "UPDATE members SET wake_machine = 'studio', name = 'scene' WHERE handle = 'scene'")   # an automatic name
     r = c.patch(ME, headers=scene, json={"changes": {"handle": "loft-lighting",
