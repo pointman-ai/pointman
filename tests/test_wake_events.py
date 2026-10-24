@@ -380,7 +380,7 @@ def test_a_jobs_end_quotes_its_result(core):
         assert body.endswith(f"…\n```\n(cut short: get_job({rid}) has all of it)")
         assert len(body.split("```\n")[1]) == waking.JOB_QUOTE + len("…\n")
         text, err = call(c, scene, "get_job", job=rid)
-        assert not err and json.dumps(long)[1:-1] in text          # all of it, not 800 characters
+        assert not err and long in text          # all of it, not 800 characters
     assert waking.job_quote(1, {"text": "a ``` b"}) == "````\na ``` b\n````"
 
 
