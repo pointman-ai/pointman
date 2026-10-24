@@ -59,8 +59,7 @@ def run(group: str, verb: str, given: list[str], request, c, w, p, root) -> str:
     d, cls, impl = table()[(group, verb)]
     if "anyone" not in d["callers"] and kind_of(p) not in {CALLERS[x] for x in d["callers"] if x in CALLERS}:
         raise ApiError(403, "forbidden", f"/{group} {verb} is for {' and '.join(d['callers'])}")
-    if (p.name or "").startswith(approvals.TOKEN_PREFIX) and d["path"] and \
-            any(approvals._overlaps(approvals._segments(d["path"]), n) for n in approvals.NEVER):
+    if (p.name or "").startswith(approvals.TOKEN_PREFIX) and d["path"] and approvals.never(d["path"]):
         # a card never carries a route that makes a device, a pairing or a token, so never its command either
         raise ApiError(403, "forbidden", f"/{group} {verb} is the apps' own: an approval never runs it")
     if impl is None:

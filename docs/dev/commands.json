@@ -254,6 +254,7 @@
         "deny"
       ],
       "thread": false,
+      "app": true,
       "typed": true
     },
     {
@@ -1023,6 +1024,7 @@
         "create"
       ],
       "thread": false,
+      "app": true,
       "typed": true
     },
     {
@@ -1050,6 +1052,7 @@
         "leave"
       ],
       "thread": false,
+      "app": true,
       "typed": true
     },
     {
