@@ -13,6 +13,7 @@ from tests.test_permissions import NODE, in_background
 from tests.test_terminals import core, next_of, rows, stream  # noqa: F401  (core: a fixture)
 
 NEXT = "/v1/workspaces/ws_1"
+RUN_ROUTE = "/v1/workspaces/ws_1/commands/{command}:run"     # RunCommand, as a card names it: any command
 CLI_DOC = Path(commands.__file__).resolve().parents[3] / "docs" / "dev" / "cli.md"
 
 
@@ -163,8 +164,8 @@ def test_thread_bound_ones_run_in_the_thread_named(core):  # noqa: F811
     assert said(r).startswith("📌 Pinned") and r.json()["post"]["value"].startswith("post_")
     pins = core["c"].get(f"{NEXT}/threads/{core['thread']}/pins", headers=core["james"]).json()["threadPins"]
     assert [(p["url"], p["title"]) for p in pins] == [("https://example.com/spec", "Spec")]
-    # an agent, as its own posted /unpin would; the thread by its number too
-    assert said(run(core, "/unpin Spec", who="scene", thread=core["n"])).startswith("Unpinned [Spec]")
+    # an agent, as its own posted /unpin would (a thread is its id now: thr_12, never its bare number)
+    assert said(run(core, "/unpin Spec", who="scene", thread=core["thread"])).startswith("Unpinned [Spec]")
     assert run(core, "/pin https://example.com/x", thread="thr_999999").status_code == 404
     # the post is the record, as one posted is
     assert rows(core, "SELECT body FROM messages WHERE id = ?", (post_n(r),))[0]["body"] == said(r)
@@ -437,6 +438,8 @@ def test_permission_rules_through_its_node_and_a_request_as_a_card(core):  # noq
         "--machine is missing: usage: /permission-rules list --machine <machine id>"
     with stream(c, core["mac"], NODE) as node:
         t, out = in_background(lambda: run(core, "/permission-rules list --machine studio"))
+        t.join(1)                                         # an answer before the node is asked is a refusal: say it
+        assert "r" not in out, out["r"].text
         cmd = next_of(node, "command")
         assert cmd["kind"] == "permission.list"
         node.send_json({"t": "call", "id": 1, "method": "PATCH", "path": f"/v1/node/requests/{cmd['id']}",
@@ -499,16 +502,17 @@ def test_a_card_runs_only_the_command_it_names(core):  # noqa: F811
     a = c.post("/v1/node/approvals", headers=mac, json={
         "machine": "studio", "command": f"pointman pin https://example.com/spec Spec --thread {core['n']}",
         "summary": "Run /pin https://example.com/spec Spec",
-        "routes": [{"method": "POST", "path": "/v1/workspaces/ws_1/commands/run"}], "limit": 5}).json()
-    assert c.post(f"/v1/workspaces/ws_1/approvals/{a['id']}/approve", headers=james,
-                  json=signed(k, fp, a)).status_code == 200
+        "routes": [{"method": "POST", "path": RUN_ROUTE}], "limit": 5}).json()
+    assert c.post(f"{NEXT}/approvals/{a['id']}:approve", headers=james, json=signed(k, fp, a)).status_code == 200
     for text in ("/secrets allow DEER_API_KEY @scene", "/token create sneaky admin", "/unpin Spec"):
-        r = call(c, mac, a, "POST", "/v1/workspaces/ws_1/commands/run", {"text": text})
+        name, _, args = text.removeprefix("/").partition(" ")
+        r = call(c, mac, a, "POST", f"{NEXT}/commands/{name}:run", {"args": args})
         assert r.json()["status"] == 403, (text, r.text)
-    r = call(c, mac, a, "POST", "/v1/workspaces/ws_1/commands/run",
-             {"text": "/pin https://example.com/spec Spec", "thread": core["n"]})
+    r = call(c, mac, a, "POST", f"{NEXT}/commands/pin:run",
+             {"args": "https://example.com/spec Spec", "thread": {"value": core["thread"]}})
     assert r.json()["status"] == 200 and r.json()["body"]["reply"].startswith("📌 Pinned"), r.text
-    assert c.get("/v1/workspaces/ws_1/secrets/DEER_API_KEY", headers=james).json()["access"] == ["james"]
+    james_id = f"mem_{rows(core, 'SELECT id FROM members WHERE handle = ?', ('james',))[0]['id']}"
+    assert c.get(f"{NEXT}/secrets/DEER_API_KEY", headers=james).json()["secret"]["access"] == [{"value": james_id}]
 
 
 def test_a_card_never_runs_a_typed_verb_whose_route_it_couldnt_carry(core, monkeypatch):  # noqa: F811
@@ -519,12 +523,11 @@ def test_a_card_never_runs_a_typed_verb_whose_route_it_couldnt_carry(core, monke
     k, fp = james_device(core)
     a = c.post("/v1/node/approvals", headers=mac, json={
         "machine": "studio", "command": "pointman pairings create", "summary": "Run /pairings create",
-        "routes": [{"method": "POST", "path": "/v1/workspaces/ws_1/commands/run"}], "limit": 5}).json()
-    assert c.post(f"/v1/workspaces/ws_1/approvals/{a['id']}/approve", headers=james,
-                  json=signed(k, fp, a)).status_code == 200
-    r = call(c, mac, a, "POST", "/v1/workspaces/ws_1/commands/run", {"text": "/pairings create"})
+        "routes": [{"method": "POST", "path": RUN_ROUTE}], "limit": 5}).json()
+    assert c.post(f"{NEXT}/approvals/{a['id']}:approve", headers=james, json=signed(k, fp, a)).status_code == 200
+    r = call(c, mac, a, "POST", f"{NEXT}/commands/pairings:run", {"args": "create"})
     assert r.json()["status"] == 403 and "needs a card of its own" in r.text, r.text      # the apps' command
     monkeypatch.delitem(commands.BY_NAME["pairings"], "app")                                # were it not marked
-    r = call(c, mac, a, "POST", "/v1/workspaces/ws_1/commands/run", {"text": "/pairings create"})
+    r = call(c, mac, a, "POST", f"{NEXT}/commands/pairings:run", {"args": "create"})
     assert r.json()["status"] == 403 and "an approval never runs it" in r.text, r.text      # the route's own check
     assert rows(core, "SELECT COUNT(*) AS n FROM pairings") == [{"n": 0}]
