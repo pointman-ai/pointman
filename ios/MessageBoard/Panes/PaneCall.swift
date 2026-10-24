@@ -452,8 +452,10 @@ final class CallFeed {
     /// this app's two ways up
     @ObservationIgnored private var micSeq = CallSeq()
     @ObservationIgnored private var controlSeq = CallSeq()
-    /// controls sealed while no path was attached: sent when one is
-    @ObservationIgnored private var waitingControls: [Data] = []
+    /// mute and hand were said by this person: each path that attaches hears where they are now, so one sent on a path
+    /// that died on the way still arrives
+    @ObservationIgnored private var muteSaid = false
+    @ObservationIgnored private var handSaid = false
     @ObservationIgnored private var sound: CallSoundIO?
     @ObservationIgnored private let player = CallPlayerSink()
 
@@ -515,6 +517,7 @@ final class CallFeed {
     func setMuted(_ on: Bool) {
         guard on != muted else { return }
         muted = on
+        muteSaid = true
         sound?.muted = on
         sendControl(["kind": "mute", "on": on])
     }
@@ -523,24 +526,29 @@ final class CallFeed {
     func setHand(_ up: Bool) {
         guard up != hand else { return }
         hand = up
+        handSaid = true
         sendControl(["kind": "hand", "up": up])
     }
 
-    /// A control, sealed once with the next seq: on the path, or kept for the next one (the last few).
+    /// A control, sealed once with the next seq, on the path; with none attached it waits for one (`resay`).
     private func sendControl(_ object: [String: Any]) {
-        guard !stopped, let wire = try? CallFrame.sealJSON(object, direction: CallFrame.control, seq: controlSeq.take(), key: key) else { return }
-        if let link { link.sendFrame(wire) } else {
-            waitingControls.append(wire)
-            if waitingControls.count > 16 { waitingControls.removeFirst() }
-        }
+        guard !stopped, let link,
+              let wire = try? CallFrame.sealJSON(object, direction: CallFrame.control, seq: controlSeq.take(), key: key) else { return }
+        link.sendFrame(wire)
+    }
+
+    /// A path just attached: where mute and hand are now, if this person ever said (cairn, 17032 [20412]).
+    private func resay() {
+        if muteSaid { sendControl(["kind": "mute", "on": muted]) }
+        if handSaid { sendControl(["kind": "hand", "up": hand]) }
     }
 
     // MARK: the mic (direction 3)
 
-    /// One Opus packet from the mic: sealed once with the next seq, sent on the path. Muted, or with no path, it goes
-    /// nowhere and spends no seq.
+    /// One Opus packet from the mic: sealed once with the next seq, sent on the path. Muted, with no path, or after the
+    /// call ended, it goes nowhere and spends no seq.
     func mic(_ opus: Data, capturedMs: UInt64) {
-        guard !stopped, !muted, let link, !opus.isEmpty, opus.count <= CallFrame.mostOpus else { return }
+        guard !stopped, !muted, room.ended == nil, let link, !opus.isEmpty, opus.count <= CallFrame.mostOpus else { return }
         let seq = micSeq.take()
         guard let wire = try? CallFrame.sealSound(CallFrame.Sound(capturedMs: capturedMs, seq: seq, opus: opus), direction: CallFrame.mic, key: key)
         else { return }
@@ -601,8 +609,7 @@ final class CallFeed {
         noPathClock?.cancel()
         noPathClock = nil
         if since == nil { since = Date() }
-        for wire in waitingControls { socket.sendFrame(wire) }             // what was said while no path was attached
-        waitingControls = []
+        resay()                                                          // what was said while no path, or a dying one, had it
         let heard = VideoHeard(), key = key, soundGate = soundGate, eventGate = eventGate, player = player
         let taken: @Sendable ([String: Any]) -> Void = { [weak self] event in Task { @MainActor in self?.take(event) } }
         reading = Task.detached { [weak self] in
@@ -666,6 +673,11 @@ final class CallFeed {
         if event["kind"] as? String == "floor", let me, let hands = event["hands"] as? [Any] {
             hand = hands.contains { $0 as? String == me }
         }
+        if room.ended != nil, let sound {                                 // ended: the mic and voices stop now (cairn, [20412])
+            sound.stop()
+            self.sound = nil
+            player.jitter = nil
+        }
     }
 
     /// The path ended, went silent or brought what doesn't open: look for one again.
@@ -673,6 +685,7 @@ final class CallFeed {
         guard link === socket else { return }
         link = nil
         path = nil
+        room.hush()                                                      // no path, no voice: no face stays lit
         reading?.cancel()
         watching?.cancel()
         socket.close()
@@ -818,6 +831,9 @@ protocol CallSocket: FrameSocket {
 enum CallAsk {
     static var window: TimeInterval = 120
     private static var at: Date?
+    /// the panels whose call was refused: a view of one drawn again (a tab switched back, a panel moved) doesn't take a
+    /// later ask meant for another; only its Join does
+    static var refused: Set<UUID> = []
 
     static func arm(now: Date = Date()) { at = now }
 

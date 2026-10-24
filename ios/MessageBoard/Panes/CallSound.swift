@@ -135,8 +135,21 @@ struct MicClock {
 private final class MicWork: @unchecked Sendable {
     let encoder: OpusEncoder
     var clock = MicClock()
+    /// the tap's buffer size last logged
+    private var frames: AVAudioFrameCount = 0
+    static let log = Logger(subsystem: "ai.aurelio.messageboard", category: "call")
 
     init(_ encoder: OpusEncoder) { self.encoder = encoder }
+
+    /// How big the tap's buffers come, and so how many packets go up at once: logged when it changes. The tap asks for
+    /// 20 ms, but AVAudioNode.h allows 100 to 400 ms; past 20 ms the mic goes up in bursts (cairn, 17032 [20412]), which a
+    /// real call measures here ("CALL mic …" in the log).
+    func measure(_ buffer: AVAudioPCMBuffer, packets: Int) {
+        guard buffer.frameLength != frames, buffer.format.sampleRate > 0 else { return }
+        frames = buffer.frameLength
+        let ms = Int((Double(frames) / buffer.format.sampleRate * 1000).rounded())
+        Self.log.notice("CALL mic \(frames, privacy: .public)-frame buffers (\(ms, privacy: .public) ms) at \(Int(buffer.format.sampleRate), privacy: .public) Hz: \(packets, privacy: .public) packets went up together")
+    }
 }
 
 /// The sound card in a call: AVAudioEngine with voice processing (echo cancelling) on its input, the voices pulled
@@ -149,6 +162,8 @@ final class CallSound: CallSoundIO {
     private let engine = AVAudioEngine()
     private var source: AVAudioSourceNode?
     private var tapped = false
+    /// the microphone was allowed: the input is tapped, now and after a device change
+    private var mic = false
     private let micQueue = DispatchQueue(label: "ai.aurelio.messageboard.call.mic", qos: .userInteractive)
     private var started = false
     private var stopped = false
@@ -197,6 +212,7 @@ final class CallSound: CallSoundIO {
             return
         }
         #endif
+        self.mic = mic
         do {
             if mic { try engine.inputNode.setVoiceProcessingEnabled(true) }        // echo cancelling, on both ends
             try play()
@@ -254,20 +270,19 @@ final class CallSound: CallSoundIO {
             queue.async {
                 let packets = work.encoder.encode(copy)
                 let times = work.clock.times(packets.count, buffer: at)
+                work.measure(copy, packets: packets.count)
                 guard !muted.withLock({ $0 }) else { return }               // muted: nothing goes up, no seq is spent
                 for (packet, t) in zip(packets, times) { ends.mic(packet, t) }
             }
         }
     }
 
-    /// The device changing under it (headphones in, another output picked): the engine starts again.
+    /// The device changing under it (AirPods, headphones in, another input or output) or an interruption ending (iOS):
+    /// built again for the device there is now.
     private func watch() {
         let centre = NotificationCenter.default
         watching.append(centre.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, !self.stopped else { return }
-                try? self.engine.start()
-            }
+            Task { @MainActor in self?.rebuild() }
         })
         #if os(iOS)
         watching.append(centre.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
@@ -275,10 +290,29 @@ final class CallSound: CallSoundIO {
             Task { @MainActor in
                 guard ended, let self, !self.stopped else { return }
                 try? AVAudioSession.sharedInstance().setActive(true)
-                try? self.engine.start()
+                self.rebuild()
             }
         })
         #endif
+    }
+
+    /// After a configuration change the engine has stopped, and the input chain follows the hardware's rate now
+    /// (AVAudioEngine.h), so the old tap and its encoder are for a format that's gone: the tap comes off, the input's
+    /// format is read again with a new encoder for it, and the engine starts again. One that won't start is said, not
+    /// left silent (cairn, 17032 [20412]).
+    private func rebuild() {
+        guard !stopped, started else { return }
+        if tapped {
+            engine.inputNode.removeTap(onBus: 0)
+            tapped = false
+        }
+        do {
+            if mic { try record() }
+            engine.prepare()
+            try engine.start()
+        } catch {
+            ends.failed("The call's sound stopped when the audio device changed: \(error.localizedDescription)")
+        }
     }
 
     func stop() {

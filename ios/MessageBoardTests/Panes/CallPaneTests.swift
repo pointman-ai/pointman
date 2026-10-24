@@ -323,7 +323,6 @@ final class CallPaneTests: XCTestCase {
         XCTAssertNil(plain.call)
     }
 
-    /// The manifest says call: it opens with its own key (kind `call`), not plain or as video
     /// The manifest says call, and this device asked for one: it opens with its own key (kind `call`), not plain or as
     /// video, and the ask is used up by it.
     func testACallPaneOpensAsACall() async throws {
@@ -485,6 +484,52 @@ final class CallPaneTests: XCTestCase {
         XCTAssertEqual(controls.map { ($0.object["on"] ?? $0.object["up"]) as? Bool }, [true, true, false, false])
         XCTAssertEqual(feed.micSent, 3)
         feed.stop()
+    }
+
+    /// A control sent on a path that dies on the way is lost, so each path that attaches hears where mute and hand are
+    /// now, with fresh seqs (cairn, 17032 [20412]); one never said isn't sent. A path that goes leaves no face lit, and
+    /// `ended` stops the sound card at once: no mic after the call is over.
+    func testANewPathHearsWhereMuteAndHandAreAndEndedStopsTheSound() async throws {
+        CallFeed.ownAddresses = { [] }
+        let net = FakeCallNet(key: Self.key, pane: "pane_40")
+        net.set("192.168.1.20", .attaches)
+        let feed = feed(net)
+        feed.opened(Self.opened(addrs: ["192.168.1.20"]))
+        try await waitFor { feed.path != nil }
+        let first = try XCTUnwrap(net.attached.first)
+        XCTAssertTrue(first.frames.isEmpty, "nothing said yet: nothing sent")
+        feed.setMuted(true)
+        first.push(try Self.event(0, ["kind": "speaking", "handle": "loupe", "on": true]))
+        try await waitFor { feed.room.speaking == ["loupe"] }
+        first.push(Data(count: 27))                                     // not a frame: the path goes
+        try await waitFor { first.closed && feed.path == nil }
+        XCTAssertEqual(feed.room.speaking, [], "no path, no voice: no face stays lit")
+        try await waitFor(seconds: 5) { net.attached.count == 2 && feed.path != nil }
+        let second = try XCTUnwrap(net.attached.last)
+        try await waitFor { !second.frames.isEmpty }
+        let resaid = try second.frames.map { try CallFrame.openJSON($0, direction: CallFrame.control, key: Self.key) }
+        XCTAssertEqual(resaid.map(\.seq), [1], "a fresh seq, after the mute on the first path (0)")
+        XCTAssertEqual(resaid.first?.object["kind"] as? String, "mute")
+        XCTAssertEqual(resaid.first?.object["on"] as? Bool, true, "where it is now; the hand, never said, isn't sent")
+
+        let sound = try XCTUnwrap(FakeCallSound.made.first)
+        XCTAssertFalse(sound.stopped)
+        second.push(try Self.event(1, ["kind": "ended", "reason": "ended", "by": "james"]))
+        try await waitFor { sound.stopped }
+        XCTAssertTrue(sound.stopped, "ended: the mic and voices stop before the node closes the pane")
+        feed.mic(Self.packet, capturedMs: 1)
+        XCTAssertTrue(second.frames.count == 1, "and nothing more goes up from it")
+        feed.stop()
+    }
+
+    /// A post's buttons keep the command each runs, so only a voice post's Join (or call) asks for a call here
+    func testAPostButtonKeepsItsCommand() throws {
+        let block = PostBlock(.object(["type": .string("actions"), "buttons": .array([
+            .object(["title": .string("Join"), "command": .string("voice.join"), "params": .object(["call": .string("call-1")])]),
+            .object(["title": .string("Voices"), "command": .string("voice.voices")])])]))
+        guard case .actions(let buttons)? = block else { return XCTFail("an actions block") }
+        XCTAssertEqual(buttons.map(\.command), ["voice.join", "voice.voices"])
+        XCTAssertEqual(PostBlock(block!.json), block, "and through its JSON again")
     }
 
     /// What ends a path, not the pane: a frame that doesn't open, one of the app's own directions, text. It looks again.

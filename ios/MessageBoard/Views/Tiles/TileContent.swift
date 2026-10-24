@@ -245,7 +245,7 @@ struct PaneTile: View {
                     }
                     .transition(.opacity)
             } else if notJoined {
-                CallNotJoinedView(join: { CallAsk.arm(); Task { await open() } },
+                CallNotJoinedView(join: { CallAsk.refused.remove(panel.id); CallAsk.arm(); Task { await open() } },
                                   close: { withAnimation(.snappy(duration: 0.2)) { tiles.close(panel.id) } })
             } else if let problem {
                 ContentUnavailableView("Couldn't open this pane", systemImage: "exclamationmark.triangle", description: Text(problem))
@@ -265,6 +265,10 @@ struct PaneTile: View {
             return
         }
         if let s = hub.session(panel.id), s.request == r { return }
+        if CallAsk.refused.contains(panel.id) {                         // its call was refused: only Join opens it
+            notJoined = true
+            return
+        }
         do {
             try await hub.open(r, in: panel.id)
             problem = nil
@@ -273,6 +277,7 @@ struct PaneTile: View {
             return
         } catch {
             notJoined = error is CallNotJoined
+            if notJoined { CallAsk.refused.insert(panel.id) }
             problem = LoadFailure(error).message
         }
     }
