@@ -277,16 +277,6 @@ enum JumpBoard {
 /// from a stand-in core answering autoproj/core's shape (thread 14876 [14903], [14908], [14916]).
 @MainActor
 final class TaskLinkTests: XCTestCase {
-    private let task = #"{"id": "item_12", "ref": "PFE-12", "title": "Ship the relay", "state": "In progress", "category": "active"}"#
-
-    nonisolated private func post(_ id: Int, thread: Int = 700, text: String = "On it", extra: String = "") -> String {
-        #"{"id": "post_\#(id)", "thread": "thr_\#(thread)", "channel": "ch_3", "author": {"id": "mem_2", "handle": "loupe", "name": "Loupe", "kind": "agent"}, "text": "\#(text)", "created_at": "2026-10-19T14:\#(String(format: "%02d", id % 60)):00Z"\#(extra)}"#
-    }
-
-    private func decoded<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
-        try JSONDecoder().decode(T.self, from: Data(json.utf8))
-    }
-
     /// A typed post as /next sends it, with what it links: the task (PFE-12) and the thread it's in.
     private func typed(_ p: [String: Any], tasks: [[String: Any]] = []) throws -> Message? {
         let post = try BoardV1.decode(V1Models.TypedPost.self, from: Typed.json(p))
@@ -310,10 +300,10 @@ final class TaskLinkTests: XCTestCase {
                                                                                                       replies: 2, extra: ["item": ["task": Typed.id("task", 12)]])))
         let l = try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(Typed.linked(tasks: [taskSummary])))
         XCTAssertEqual(V1Models.thread(thread, linked: Linked(l))?.task?.ref, "PFE-12")
-        // drawn from an event too (LivePosts, /v1's until TYPES-6), with the rest of what a post answers
-        var live = try XCTUnwrap(V1Models.message(try decoded(BoardV1.Post.self, post(703))))
-        V1Models.answers(try decoded(BoardV1.Post.self, post(703, extra: #", "item": \#(task)"#)), into: &live)
-        XCTAssertEqual(live.task?.id, "item_12")
+        // drawn from an event too (LivePosts), with the rest of what a post answers
+        let e = try Typed.boardEvent(Typed.event("evt_1", "post.created", ["post": Typed.post(703, thread: 700, extra: about)],
+                                                 channel: 3, thread: 700), linked: Typed.linked(tasks: [taskSummary]))
+        XCTAssertEqual(LivePosts.message(e)?.message.task?.id, "item_12")
     }
 
     /// core's own answers, as /next gives them for what autoproj/core a7c53adc made on a local core (19 Oct: a post about

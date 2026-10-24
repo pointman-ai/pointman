@@ -259,18 +259,6 @@ final class RefPostsTests: XCTestCase {
 
     // MARK: a post's tasks (MB-618)
 
-    /// a post as /v1's events still carry it (until TYPES-6): `item` its task_id's, `items` every task it's about; `items:
-    /// nil` as a core before MB-618
-    private func eventPost(item: Int?, items: [Int]?) throws -> Message {
-        func task(_ n: Int) -> String {
-            #"{"id": "item_\#(n)", "ref": "MB-\#(n)", "title": "Task \#(n)", "state": "\#(n == 612 ? "Done" : "In progress")", "category": "\#(n == 612 ? "done" : "active")"}"#
-        }
-        let fields = [item.map { #""item": \#(task($0))"# }, items.map { #""items": [\#($0.map(task).joined(separator: ", "))]"# }]
-            .compactMap { $0 }.joined(separator: ", ")
-        let json = #"{"id": "post_19164", "thread": "thr_2141", "channel": "ch_3", "author": {"id": "mem_6", "handle": "loupe", "name": "Loupe", "kind": "agent"}, "text": "MB-611 and MB-612", "created_at": "2026-10-23T02:30:00Z"\#(fields.isEmpty ? "" : ", " + fields)}"#
-        return try XCTUnwrap(V1Models.message(JSONDecoder().decode(BoardV1.Post.self, from: Data(json.utf8))))
-    }
-
     /// a typed post as core sends it: `about` the tasks it's about, its own first, then those its words name (MB-618),
     /// each with its summary in Linked
     private func post(item: Int?, items: [Int]) throws -> Message {
@@ -319,16 +307,13 @@ final class RefPostsTests: XCTestCase {
         XCTAssertTrue(PostTask.chips(on: m, threadTask: nil).isEmpty)
     }
 
-    /// from a core before MB-618 (no `items`), its one `item`, as before; a reply in its own task's thread leaves it off
-    /// (/v1's events, until TYPES-6)
-    func testAnOlderCoresPostShowsItsItem() throws {
-        let m = try eventPost(item: 610, items: nil)
-        XCTAssertNil(m.items)
-        XCTAssertEqual(PostTask.chips(on: m, threadTask: nil).map(\.ref), ["MB-610"])
-        XCTAssertTrue(PostTask.chips(on: m, threadTask: "item_610").isEmpty, "a reply about its thread's own task")
+    /// a reply in its own task's thread leaves that task off, and keeps the others it names
+    func testAReplyLeavesItsThreadsTaskOff() throws {
+        let own = try post(item: 610, items: [])
+        XCTAssertEqual(PostTask.chips(on: own, threadTask: nil).map(\.ref), ["MB-610"])
+        XCTAssertTrue(PostTask.chips(on: own, threadTask: "item_610").isEmpty, "a reply about its thread's own task")
         let named = try post(item: 610, items: [610, 611])
         XCTAssertEqual(PostTask.chips(on: named, threadTask: "item_610").map(\.ref), ["MB-611"], "its thread's task off, the named one on")
-        XCTAssertEqual(try eventPost(item: 610, items: [610, 611]).items?.map(\.ref), named.items?.map(\.ref), "an event's post the same")
     }
 
     // MARK: renders
