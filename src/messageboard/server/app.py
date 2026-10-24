@@ -1434,6 +1434,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         with db.transaction(conn):
             conn.execute("DELETE FROM notes WHERE asset_id = ?", (asset_id,))
             conn.execute("DELETE FROM message_attachments WHERE asset_id = ?", (asset_id,))
+            from ..typed import blockrows   # the posts' files blocks drop it too
+            blockrows.unfiled(conn, asset_id)
             conn.execute("DELETE FROM files WHERE version_id IN (SELECT id FROM versions WHERE asset_id = ?)",
                          (asset_id,))
             conn.execute("DELETE FROM versions WHERE asset_id = ?", (asset_id,))
