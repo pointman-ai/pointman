@@ -369,6 +369,20 @@ pub fn fixture(kind: &str) -> Value {
     serde_json::from_slice(&std::fs::read(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()))).unwrap()
 }
 
+/// That job's params as the stream carries them to the node: its typed JobParams' member, in the standard JSON
+/// (proto.rs's Command.params).
+#[cfg(test)]
+pub fn fixture_params(kind: &str) -> Value {
+    crate::jobparams::params_of(&serde_json::from_value(fixture(kind)["typed"].clone()).unwrap())
+}
+
+/// A test's job params in today's JSON as the stream carries them, through core's mapping (jobparams::params_pb): what
+/// isn't its type left out, as core never sends it.
+#[cfg(test)]
+pub fn wire(kind: &str, today: &Value) -> Value {
+    crate::jobparams::params_of(&crate::jobparams::params_pb(kind, today).unwrap())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -449,7 +463,7 @@ mod tests {
         let save = Command {
             id: 3,
             kind: "secret_save".into(),
-            params: json!({"secret_id": 1, "path": "~/x"}),
+            params: wire("secret_save", &json!({"secret_id": 1, "path": "~/x"})),
             machine: None,
             created_at: None,
             created_by: None,
@@ -465,7 +479,7 @@ mod tests {
     async fn the_fixtures_ping() {
         let job = fixture("node_ping");
         let ping =
-            Command { id: 1, kind: "node_ping".into(), params: job["params"].clone(), machine: None, created_at: None, created_by: None };
+            Command { id: 1, kind: "node_ping".into(), params: fixture_params("node_ping"), machine: None, created_at: None, created_by: None };
         let t = Instant::now();
         let out = perform(&ctx(), &ping).await;
         assert!(t.elapsed() >= Duration::from_millis(1500));
@@ -474,7 +488,7 @@ mod tests {
         want["version"] = json!(VERSION);
         assert_eq!(out.result, Some(want));
         // a delay that isn't a number is no delay, as before
-        let bad = Command { params: json!({"delay_ms": "soon"}), ..ping };
+        let bad = Command { params: json!({"delayMs": "soon"}), ..ping };
         let out = perform(&ctx(), &bad).await;
         assert_eq!(out.status, "done", "{}", out.message);
     }
@@ -484,7 +498,7 @@ mod tests {
         let ping = Command {
             id: 1,
             kind: "node_ping".into(),
-            params: json!({"delay_ms": 120}),
+            params: wire("node_ping", &json!({"delay_ms": 120})),
             machine: None,
             created_at: None,
             created_by: None,

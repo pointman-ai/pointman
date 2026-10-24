@@ -796,7 +796,14 @@ Which colour should the button be?
         );
         let mut params = crate::jobs::fixture("session.answer")["params"].clone();
         let cmd =
-            |params: Value| Command { id: 4, kind: "session.answer".into(), params, machine: None, created_at: None, created_by: None };
+            |today: Value| Command {
+                id: 4,
+                kind: "session.answer".into(),
+                params: crate::jobs::wire("session.answer", &today),
+                machine: None,
+                created_at: None,
+                created_by: None,
+            };
         let out = q.answer(&cmd(params.clone())).await;
         assert_eq!(out.status, "failed");
         assert!(out.message.contains("no device pinned"), "{}", out.message);

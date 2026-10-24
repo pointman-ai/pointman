@@ -547,11 +547,9 @@ impl Stream {
         .map_err(|_| anyhow!("no welcome from core in {CONNECT_TIMEOUT:?}"))??;
 
         let ping = ping_interval(welcome.ping.as_option().map(frames::secs));
-        let ms = |d: &buffa::MessageField<buffa_types::google::protobuf::Duration>| {
-            d.as_option().map(frames::secs).filter(|s| s.is_finite() && *s > 0.0).map_or(0, |s| (s.min(600.0) * 1000.0) as u64)
-        };
-        self.pane_resume.store(ms(&welcome.pane_resume), Ordering::Relaxed);
-        self.term_resume.store(ms(&welcome.term_resume), Ordering::Relaxed);
+        let ms = |s: Option<f64>| s.filter(|s| s.is_finite() && *s > 0.0).map_or(0, |s| (s.min(600.0) * 1000.0) as u64);
+        self.pane_resume.store(ms(welcome.pane_resume.as_option().map(frames::secs)), Ordering::Relaxed);
+        self.term_resume.store(ms(welcome.term_resume.as_option().map(frames::secs)), Ordering::Relaxed);
         let dead = ping * DEAD_AFTER_PINGS;
         if welcome.protocol != PROTOCOL {
             warn!("core answered with protocol {}; this node speaks {PROTOCOL}", welcome.protocol);

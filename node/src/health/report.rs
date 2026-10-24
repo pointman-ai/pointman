@@ -1159,6 +1159,7 @@ mod tests {
             kind: "health.check".into(),
             params: json!({}),
             machine: Some("studio".into()),
+            created_at: None,
             created_by: Some("loupe".into()),
         };
         let out = h.perform(&cmd).await;
@@ -1191,7 +1192,8 @@ mod tests {
         assert_eq!(fake.pids(), [501]);
         // and a newer build out besides: its update quits the old one too
         fake.web.lock().unwrap().insert(appswap::FEED.into(), appswap::Fake::list("300"));
-        let cmd = Command { id: 8, kind: "health.check".into(), params: json!({}), machine: None, created_by: None };
+        let cmd =
+            Command { id: 8, kind: "health.check".into(), params: json!({}), machine: None, created_at: None, created_by: None };
         let parts = h.perform(&cmd).await.result.unwrap()["parts"].as_array().unwrap().clone();
         assert_eq!(
             (parts[0]["needs"].clone(), parts[0]["latest"].clone()),
@@ -1265,9 +1267,11 @@ mod tests {
     async fn the_fixtures_jobs() {
         let d = scratch("fixtures");
         let h = health(&d);
-        let job =
+        // as the stream carries them: the standard JSON as given, or a job in today's through core's mapping
+        let raw =
             |kind: &str, params: Value| Command { id: 7, kind: kind.into(), params, machine: None, created_at: None, created_by: None };
-        let out = h.perform(&job("health.check", job_fixture("health.check")["params"].clone())).await;
+        let job = |kind: &str, today: Value| raw(kind, crate::jobs::wire(kind, &today));
+        let out = h.perform(&raw("health.check", crate::jobs::fixture_params("health.check"))).await;
         assert_eq!(out.status, "done", "{}", out.message);
         let result = out.result.unwrap();
         let ids: Vec<&str> = result["parts"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap()).collect();
@@ -1283,17 +1287,18 @@ mod tests {
             json!({"id": "client/codex", "kind": "client", "parent": "node", "state": "unknown"})
         );
 
-        let out = h.perform(&job("health.fix", job_fixture("health.fix")["params"].clone())).await;
+        let out = h.perform(&raw("health.fix", crate::jobs::fixture_params("health.fix"))).await;
         assert!(out.status == "failed" && out.message.contains("doesn't run extensions"), "{}", out.message);
         let out = h.perform(&job("health.fix", json!({"part": "printer/x", "action": "restart", "force": true}))).await;
         assert!(out.message.contains("studio has no part \"printer/x\""), "{}", out.message);
         // an action that isn't one, or one that isn't a fix
-        let out = h.perform(&job("health.fix", json!({"part": "node", "action": "reboot"}))).await;
-        assert_eq!(out.message, r#"action: "reboot" isn't one of update, auth, restart, check"#);
+        let out = h.perform(&raw("health.fix", json!({"part": "node", "action": "REBOOT"}))).await;
+        assert!(out.message.starts_with("HealthFixParams: "), "{}", out.message);
         let out = h.perform(&job("health.fix", json!({"part": "node", "action": "check"}))).await;
         assert!(out.message.starts_with("no action \"check\""), "{}", out.message);
-        let out = h.perform(&job("health.fix", json!({"part": 7}))).await;
-        assert_eq!((out.status, out.message.as_str()), ("failed", "part: 7 isn't text"));
+        let out = h.perform(&raw("health.fix", json!({"part": 7}))).await;
+        assert_eq!(out.status, "failed");
+        assert!(out.message.starts_with("HealthFixParams: "), "{}", out.message);
         // what fixes give back, as HealthFixResult
         for r in [
             json!({"form": "elevenlabs/key"}),

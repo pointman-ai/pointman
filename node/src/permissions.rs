@@ -577,7 +577,7 @@ mod tests {
         Command {
             id,
             kind: KIND.into(),
-            params,
+            params: crate::jobs::wire(KIND, &params),
             machine: Some("studio".into()),
             created_at: None,
             created_by: Some("james".into()),
@@ -742,13 +742,20 @@ mod tests {
     #[tokio::test]
     async fn the_fixtures_jobs() {
         let add = job_fixture(KIND);
-        let p: PermissionAddParams = jobparams::params(&add["params"]).unwrap();
+        let p: PermissionAddParams = jobparams::params(&crate::jobs::fixture_params(KIND)).unwrap();
         let today = jobparams::value(&p);
         for k in ["request", "rule", "list", "file", "thread", "handle", "signed"] {
             assert_eq!(today[k], add["params"][k], "{k}");
         }
         let f = fixture("fixtures");
-        let cmd = Command { id: 1, kind: KIND.into(), params: add["params"].clone(), machine: None, created_at: None, created_by: None };
+        let cmd = Command {
+            id: 1,
+            kind: KIND.into(),
+            params: crate::jobs::fixture_params(KIND),
+            machine: None,
+            created_at: None,
+            created_by: None,
+        };
         let out = f.perms.perform(&cmd).await;
         assert!(out.status == "failed" && out.message.contains("hasn't joined"), "{}", out.message);
         let done = PermissionAddResult {
@@ -763,9 +770,10 @@ mod tests {
             }
         };
         assert_eq!(jobparams::value(&done), add["result"]);
-        let bad = Command { params: json!({"request": "perm_1", "rule": ["Read"]}), ..cmd };
+        let bad = Command { params: json!({"request": {"value": "perm_1"}, "rule": ["Read"]}), ..cmd };
         let out = f.perms.perform(&bad).await;
-        assert_eq!((out.status, out.message.as_str()), ("failed", r#"rule: ["Read"] isn't text"#));
+        assert_eq!(out.status, "failed");
+        assert!(out.message.starts_with("PermissionAddParams: "), "{}", out.message);
 
         let list = job_fixture(LIST_KIND);
         let settings = f.dir.join("home/.claude/settings.json");
@@ -773,8 +781,14 @@ mod tests {
         let text = r#"{"permissions": {"allow": ["Bash(git status:*)", "Read"], "deny": ["Bash(rm -rf:*)"]},
                        "autoMode": {"allow": ["$defaults"]}, "env": {"TOKEN": "x"}}"#;
         std::fs::write(&settings, text).unwrap();
-        let cmd =
-            Command { id: 2, kind: LIST_KIND.into(), params: list["params"].clone(), machine: None, created_at: None, created_by: None };
+        let cmd = Command {
+            id: 2,
+            kind: LIST_KIND.into(),
+            params: crate::jobs::fixture_params(LIST_KIND),
+            machine: None,
+            created_at: None,
+            created_by: None,
+        };
         let out = f.perms.perform(&cmd).await;
         assert_eq!(out.result, Some(list["result"].clone()), "{}", out.message);
     }

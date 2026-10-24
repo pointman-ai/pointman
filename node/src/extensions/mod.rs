@@ -107,13 +107,14 @@ const SIGN_IN_WAIT: Duration = Duration::from_secs(14 * 60);
 /// `rescan` go to the extension that publishes the dailies folder.
 const BARE_KINDS: &[&str] = &["publish", "rescan"];
 
-/// One of [`BARE_KINDS`]' params checked against its message (PublishParams, RescanParams): they're handed on whole,
-/// since the apps send fields of their own.
-fn check_bare(kind: &str, params: &Value) -> Result<(), String> {
+/// A job's params as its extension takes them. One of [`BARE_KINDS`]' is read as its message (PublishParams,
+/// RescanParams) and handed on in today's JSON, as the Python node passed it on; an extension's own kind's is its
+/// object, as it came.
+fn ext_params(kind: &str, params: &Value) -> Result<Value, String> {
     match kind {
-        "publish" => jobparams::params::<PublishParams>(params).map(drop),
-        "rescan" => jobparams::params::<RescanParams>(params).map(drop),
-        _ => Ok(()),
+        "publish" => jobparams::params::<PublishParams>(params).map(|p| jobparams::value(&p)),
+        "rescan" => jobparams::params::<RescanParams>(params).map(|p| jobparams::value(&p)),
+        _ => Ok(params.clone()),
     }
 }
 
@@ -122,8 +123,8 @@ fn check_bare(kind: &str, params: &Value) -> Result<(), String> {
 /// isn't its message goes on as it is, said in the log; an extension's own kind's goes as it is.
 fn bare_result(kind: &str, result: Value) -> Value {
     let checked = match kind {
-        "publish" => jobparams::params::<PublishResult>(&result).map(drop),
-        "rescan" => jobparams::params::<RescanResult>(&result).map(drop),
+        "publish" => jobparams::v1::<PublishResult>(&result).map(drop),
+        "rescan" => jobparams::v1::<RescanResult>(&result).map(drop),
         _ => Ok(()),
     };
     if let Err(e) = checked {
@@ -1597,9 +1598,10 @@ impl Extensions {
         if cmd.kind == splits::JOIN {
             return self.join(cmd).await;
         }
-        if let Err(message) = check_bare(&cmd.kind, &cmd.params) {
-            return Outcome { status: "failed", message, result: None };
-        }
+        let mut params = match ext_params(&cmd.kind, &cmd.params) {
+            Ok(params) => params,
+            Err(message) => return Outcome { status: "failed", message, result: None },
+        };
         let Some((host, kind)) = self.host_for(&cmd.kind) else {
             return Outcome {
                 status: "failed",
@@ -1617,7 +1619,6 @@ impl Extensions {
         let path = format!("/v1/node/requests/{}", cmd.id);
         self.patch(&path, json!({"message": format!("starting in {name}")})).await;
         let failed = |message: String| Outcome { status: "failed", message, result: None };
-        let mut params = cmd.params.clone();
         // one part of a render split across machines (splits.py)
         let part = params.as_object_mut().and_then(|p| p.remove("part"));
         if let Some(link) = params["file"].as_str().filter(|f| splits::asset_link(f).is_some()).map(str::to_string) {
@@ -2900,10 +2901,10 @@ for line in sys.stdin:
         let job =
             |kind: &str, params: Value| Command { id: 1, kind: kind.into(), params, machine: None, created_at: None, created_by: None };
         for kind in SIGN_IN_KINDS {
-            let out = x.perform(&job(kind, job_fixture(kind)["params"].clone())).await;
+            let out = x.perform(&job(kind, crate::jobs::fixture_params(kind))).await;
             assert_eq!((out.status, out.message.as_str()), ("failed", "elevenlabs isn't running on studio"), "{kind}");
             let out = x.perform(&job(kind, json!({"ext": "elevenlabs", "form": 7}))).await;
-            assert_eq!((out.status, out.message.as_str()), ("failed", "form: 7 isn't text"), "{kind}");
+            assert!(out.status == "failed" && out.message.starts_with("Credential"), "{kind}: {}", out.message);
         }
         let started = CredentialSignInResult {
             url: "https://elevenlabs.io/app/settings/api-keys".into(),
@@ -2921,14 +2922,17 @@ for line in sys.stdin:
 
         for kind in BARE_KINDS {
             let fixture = job_fixture(kind);
-            let out = x.perform(&job(kind, fixture["params"].clone())).await;
+            let out = x.perform(&job(kind, crate::jobs::fixture_params(kind))).await;
             assert_eq!(out.message, format!("no extension here takes {kind} jobs"));
             assert_eq!(bare_result(kind, fixture["result"].clone()), fixture["result"], "{kind}");
+            // its extension is handed today's JSON, as the fixture has it
+            let handed = ext_params(kind, &crate::jobs::fixture_params(kind)).unwrap();
+            assert_eq!(handed, fixture["params"], "{kind}");
         }
         let out = x.perform(&job("publish", json!({"path": ["a.png"]}))).await;
-        assert_eq!((out.status, out.message.as_str()), ("failed", r#"path: ["a.png"] isn't text"#));
-        // the apps' own fields go on: checking reads, it doesn't trim
-        assert!(check_bare("publish", &json!({"path": "a.png", "post_as": "scene"})).is_ok());
+        assert!(out.status == "failed" && out.message.starts_with("PublishParams: "), "{}", out.message);
+        // an extension's own kind's go as they came
+        assert_eq!(ext_params("rota.status", &json!({"week": 43})).unwrap(), json!({"week": 43}));
         // the extension's answer goes on whole: what it says beyond core's fields, and one that isn't its message
         let echo = json!({"text": "echo", "kind": "demo.publish", "asset_id": 5120});
         assert_eq!(bare_result("publish", echo.clone()), echo);

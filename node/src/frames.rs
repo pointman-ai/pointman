@@ -1288,6 +1288,7 @@ pub fn secs(d: &Duration) -> f64 {
 mod tests {
     use super::*;
     use crate::proto::{allowed_headers, TodaySection, VERSION};
+    use crate::types::pointman::v1::block;
     use serde_json::value::RawValue;
 
     /// Every case in proto/fixtures/stream: (its file, the case).
@@ -1369,7 +1370,8 @@ mod tests {
         assert_eq!(serde_json::to_value(frame(pb::NodeHelloFrame::from(&hello))).unwrap(), want);
 
         let c = case("update.json", "update");
-        let update = Update::new(&offer_of(&c["today"]));
+        let offer = offer_of(&c["today"]);
+        let update = Update::new(&offer);
         assert_eq!(serde_json::to_value(frame(pb::UpdateFrame::from(&update))).unwrap(), c["typed"]);
 
         // a Today section's target goes as a Struct

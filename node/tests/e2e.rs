@@ -51,7 +51,7 @@ async fn hello_then_ping_jobs_are_done_and_reported() {
     let (_, hello, auth, ctl) = core.hello(5.0).await.expect("hello");
     assert_eq!(auth.as_deref(), Some(format!("Bearer {TOKEN}").as_str()));
     assert_eq!(hello["t"], "hello");
-    assert_eq!(hello["protocol"], 1);
+    assert_eq!(hello["protocol"], 2);
     assert_eq!(hello["node"], "testnode");
     assert_eq!(hello["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(hello["kinds"], json!(["node_ping"]));
@@ -78,6 +78,34 @@ async fn hello_then_ping_jobs_are_done_and_reported() {
     let log = node.log_text();
     assert!(!log.contains(TOKEN), "the token leaked into the log:\n{log}");
     assert!(log.contains("PATCH /v1/node/requests/412 200"), "{log}");
+}
+
+/// What the node writes on the stream is stream.proto's Frames in the standard JSON (protocol 2, TYPES-12), read
+/// here off the raw wire rather than through the stand-in's converter: its hello, and a job's report as a call
+/// whose body is JSON text.
+#[tokio::test]
+async fn the_nodes_wire_is_frames() {
+    let dir = Scratch::new("wire");
+    let mut core = Mock::start(Opts::default()).await;
+    let _node = Node::start(&dir, &core.url(), TOKEN, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 412, "kind": "node_ping", "params": {}}))).unwrap();
+    core.call(5.0, |f| f["path"] == "/v1/node/requests/412").await.expect("a report");
+    let wire: Vec<Value> = core.wire.lock().unwrap().iter().map(|t| serde_json::from_str(t).unwrap()).collect();
+    for f in &wire {
+        let kinds: Vec<&String> = f.as_object().expect("a Frame is an object").keys().collect();
+        assert_eq!(kinds.len(), 1, "one of Frame's kinds: {f}");
+        assert!(f.get("t").is_none(), "no protocol 1: {f}");
+    }
+    let hello = &wire[0]["nodeHello"];
+    assert_eq!((hello["protocol"].clone(), hello["node"].clone()), (json!(2), json!("testnode")));
+    assert_eq!(hello["offer"]["kinds"], json!(["node_ping"]));
+    assert!(hello["machine"]["value"].as_str().is_some_and(|m| !m.is_empty()), "{hello}");
+    let report = wire.iter().map(|f| &f["call"]).find(|c| c["path"] == "/v1/node/requests/412").expect("its report");
+    assert_eq!(report["method"], "PATCH");
+    assert!(report["id"].as_str().is_some_and(|id| id.parse::<u64>().is_ok()), "a uint64 is a string: {report}");
+    let body: Value = serde_json::from_str(report["body"].as_str().expect("the body is JSON text")).unwrap();
+    assert_eq!((body["status"].clone(), body["message"].clone()), (json!("done"), json!("pong from testnode")));
 }
 
 /// Only the kinds the node said it takes run: a node started with node_ping alone never runs a
@@ -594,7 +622,17 @@ async fn a_refused_token_or_protocol_is_retried_with_backoff() {
     let node = Node::start(&dir, &core.url(), TOKEN, &[]);
     core.hello(5.0).await.unwrap();
     core.hello(5.0).await.expect("tries again");
-    assert!(node.log_text().contains("core refused hello: core speaks protocol [2]"));
+    assert!(node.log_text().contains("core refused hello: core speaks protocol [3]"), "{}", node.log_text());
+    drop(node);
+
+    // a core from before the switch says so in protocol 1's JSON, which the node tells apart
+    let dir = Scratch::new("oldcore");
+    let mut core = Mock::start(Opts { old_core: true, ..Opts::default() }).await;
+    let node = Node::start(&dir, &core.url(), TOKEN, &[]);
+    core.hello(5.0).await.unwrap();
+    core.hello(5.0).await.expect("tries again");
+    let log = node.log_text();
+    assert!(log.contains("core speaks the old stream protocol; update core (it said: core speaks protocol [1]"), "{log}");
 }
 
 /// `pointman-node mcp` relays a session's JSON-RPC to the node and back.
