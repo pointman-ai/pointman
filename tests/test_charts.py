@@ -158,7 +158,7 @@ def test_a_chart_post_core_makes_is_its_rows_redrawn_in_place(env):
 
     mid, warnings = as_scene(lambda conn, who: board.post_chart(conn, general, who, loss_spec()))
     assert warnings == []
-    thread = c.get(f"/v1/workspaces/ws_1/threads/thr_{mid}", headers=james).json()
+    thread = c.get(f"/v1/workspaces/ws_1/threads/thr_{mid}", headers=james).json()["thread"]
     assert thread["title"] == "Loss by step"                       # a new thread is titled after the chart
 
     posts = c.get(f"/api/channels/{general}/messages", headers=james).json()
