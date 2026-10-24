@@ -5,9 +5,9 @@ timelines and headings under a post's text, drawn by the apps with the panes' re
 - **What a post may carry:** the display blocks of docs/dev/panes.md's blocks v2 (DISPLAY). Nothing that
   takes input: not `tabs`, `checklist`, `form`, `credential` or `actions`, and no `tap`, `more` or `swipe`,
   since no extension answers a post (loupe, [16416]: a button nobody answers is a dead end; a choice is a
-  decision, options=). Extensions' answers keep their own version 1 blocks and buttons (ext_commands.py).
+  decision, an Ask block with a choice). Extensions' answers keep their own version 1 blocks and buttons (ext_commands.py).
 - **Checked whole, and refused whole:** each block's fields as the apps read them (PaneBlocks.swift), ids
-  unique in the post, a chart's spec as post_chart's, an image's file in the post's workspace (or an https
+  unique in the post, a chart's spec as charts.validate_spec checks it, an image's file in the post's workspace (or an https
   link) and its size as a pane's, every number within ±2^53 (numbers.py), at most MAX_BYTES as compact
   JSON. A block that doesn't check refuses the post, saying where and why (`blocks[1].value: …`), so its
   author fixes it: nothing is left out quietly.
@@ -105,11 +105,11 @@ EVENT = {"id": (True, TEXT), "at": (False, TEXT), "who": (False, TEXT), "kind": 
          "markdown": (False, TEXT)}
 # why each block that takes input isn't one a post can have
 NOT_IN_POSTS = {
-    "actions": "a post's blocks can't have buttons: ask with options= (a decision) instead",
+    "actions": "a post's blocks can't have buttons: ask a decision (an Ask block with a choice) instead",
     "tabs": "a post's blocks can't have tabs: nothing answers a tap on a post. Put each part under a heading",
     "checklist": "a post's blocks can't have a checklist: nothing answers a tick on a post. Use a list",
-    "form": "a post's blocks can't have a form: nothing answers it on a post. Ask in the text, or with options=",
-    "credential": "a post's blocks can't ask for a credential: request_secret does",
+    "form": "a post's blocks can't have a form: nothing answers it on a post. Ask in the text, or with a decision",
+    "credential": "a post's blocks can't ask for a credential: ask_secret does",
     "review": "a post's blocks can't have a review: it's a pane's (docs/dev/review.md). Show the change as a diff, "
               "and open the review with /review",
     "waterfall": "a post's blocks can't have a waterfall: it's a pane's (docs/dev/panes.md). Open the trace with "

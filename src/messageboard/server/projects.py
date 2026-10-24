@@ -626,14 +626,14 @@ def thread_for(conn, it: dict, by: int, *, first: str | None = None, meta: dict 
 
 
 def task_id(conn, workspace_id: int, key: str | int) -> int:
-    """The item a post says it's about (post_message's task_id, /v1's `item`, `pointman post --task`): a ref
+    """The item a post says it's about (create_post's task, /v1's `item`, `pointman post --task`): a ref
     (PFE-12) or an id (item_412, 412), in this workspace; else ProjectError, in a sentence to show as it is."""
     raw = str(key).strip()
     try:
         return item(conn, workspace_id, int(raw) if raw.isdigit() else raw)["id"]
     except LookupError:
-        raise ProjectError(f"no task {raw} in this workspace: give a ref like MB-12 (find_items finds one by its "
-                           "words or number)") from None
+        raise ProjectError(f"no task {raw} in this workspace: give a ref like MB-12 (list_tasks(query=…) finds "
+                           "one by its words or number)") from None
 
 
 def linked(conn, item_ids) -> dict[int, dict]:
@@ -649,8 +649,8 @@ def linked(conn, item_ids) -> dict[int, dict]:
 
 def about(ids: list[int]) -> tuple[str, list]:
     """The posts about these items, as (item_id, post_id) rows and their arguments: each post that carries one
-    (post_message's task_id, /v1's `item`, its own thread's) or names one in its text (text_refs; MB-618, James,
-    thread 1018 [19146]: agents name tasks in their words more often than they pass task_id). A post that does
+    (create_post's task, /v1's `item`, its own thread's) or names one in its text (text_refs; MB-618, James,
+    thread 1018 [19146]: agents name tasks in their words more often than they pass a task). A post that does
     both is there once. A post only names an item of its own workspace (text_refs.find), so of its poster's."""
     marks = ",".join("?" * len(ids))
     return (f"""SELECT item_id, id AS post_id FROM messages WHERE item_id IN ({marks})

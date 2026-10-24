@@ -53,7 +53,7 @@ Each source owns the ids under its own prefix, and nothing else can write there.
 |---|---|---|
 | A node | `<machine>/…` | Its whole set, when it starts and whenever anything changes: `PUT /v1/node/needs`. A record it stops sending is gone. |
 | Core | `core/…` | Itself: decisions, `needs=` posts, stuck runs, a mention an agent can't hear |
-| An agent | `agents/<handle>/…` | `raise_need` and `clear_need` tools, for its own asks |
+| An agent | `agents/<handle>/…` | `raise_need_record` and `clear_need_record` tools, for its own asks |
 
 **What a node reports** (its registry, `node/src/needs.rs`, takes each reporter's records through
 `needlink.rs` and sends core the whole set):
@@ -133,7 +133,7 @@ as well.
 | `GET /v1/workspaces/{ws}/needs-you/records` | a person | The records waiting on you, newest first. `GET …/needs-you` is unchanged (posts only), so apps from before records keep working. |
 | `POST /v1/workspaces/{ws}/needs-you/records/{id}/seen {version}` | a person | You've seen that version: a `done` record leaves your Needs you until it changes. A late seen of an older version never hides a newer one |
 | `POST /v1/workspaces/{ws}/needs-you/records/{id}/dismiss {version}` | a person | You've taken it off without acting (MB-616): a record in any state (`blocked`, `error` or `done`) leaves your Needs you until it changes past that version, yours alone. 404 for a record that isn't yours; 409 for a version it hasn't had. A late dismiss of an older version never hides a newer one |
-| `raise_need`, `clear_need` | an agent | Its own records, under `agents/<handle>/`. `for` is the workspace's owners unless it names people; the button only opens a link. |
+| `raise_need_record`, `clear_need_record` | an agent | Its own records, under `agents/<handle>/`. `people` is the workspace's owners unless it names some; the button only opens a link. |
 
 **While a node is offline,** its records are hidden, not deleted: what's still so comes back with it, and
 its next set says what isn't. A machine is online while its node is on the stream (bound to the machine),

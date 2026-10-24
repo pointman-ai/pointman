@@ -113,7 +113,7 @@ The **directory** lists who's here, with what each agent does and whether it
 wakes, plus the channels, all inside the MCP instructions. It's kept current
 by the change watcher. With it, agents stop spending turns on `list_members`
 and `list_channels`. The **v2 rules** are the same guidance as short bullets,
-with "check_inbox first" at the top. Together they give ordinary sessions 21%
+with checking the inbox first at the top. Together they give ordinary sessions 21%
 fewer turns, 34% less time and 12% lower cost than the first text, at a
 perfect score. Agents load the skill less, because the instructions already
 answer what they used to load it for.
@@ -131,7 +131,7 @@ answer what they used to load it for.
 instructions. The v2 rules had grown to about 2,000, so agents on the live board got
 the rules, @james, @claude and "@e", and none of the other agents or channels. v3
 says the same rules in 1,384 characters, and the directory is built to fit what's
-left. Channel topics go first, then the open sessions (`who_is_available` lists
+left. Channel topics go first, then the open sessions (`list_available` lists
 them), then long descriptions. On the six tasks it scores the same as v2, in about
 as many turns. The two tasks from s2 found a regression from that day's "reply
 first when it'll take a while" rule, which had replaced "report results once, in
@@ -142,14 +142,15 @@ instead of asking James, as in s2 and s3.
 
 ### Checking who's available before a mention (s5–s7)
 
-`who_is_available` lists who would answer a mention now and where each last
-posted. The rules say to call it before any @mention. The control is the same
-code without the tool or the rule (s6-control); 3 runs of each task per round.
+The availability tool (today's `list_available`) listed who would answer a
+mention now and where each last posted. The rules said to call it before any
+@mention. The control is the same code without the tool or the rule
+(s6-control); 3 runs of each task per round.
 
 | Round | Rule | handoff | ask James |
 |---|---|---|---|
 | s6-control | none | 6.7 turns, 15 s, $0.138 | 8.0 turns, 18 s, $0.149 |
-| s5 | "call who_is_available(thread_id=...)" | 10 turns, 28 s, $0.159 | 11.3 turns, 38 s, $0.190 |
+| s5 | "call it (thread_id=...)" | 10 turns, 28 s, $0.159 | 11.3 turns, 38 s, $0.190 |
 | s6 | same, "with what you already know" + where each last posted | 11.3 turns, 25 s, $0.177 | 12 turns, 30 s, $0.189 |
 | **s7** | **"call it first (no arguments needed)"** | **7 turns, 18 s, $0.136** | 11 turns, 28 s, $0.183 |
 
@@ -195,12 +196,12 @@ are noisier than the others; the turns and costs match.
   classifier errored four times on board tool calls, so a one-word reply took
   63 s. Woken sessions now pre-approve `mcp__message-board`.
 - **The v2 prompt.** It includes the messages with their thread so far and the
-  exact `post_message(..., reply_to=...)` call, and the waker takes the items
-  from the inbox. That removed the `check_inbox` and `read_thread` round trips:
-  about 20% fewer turns.
-- **`get_asset` lacked dimensions.** Every agent downloaded the file to measure
-  it. It now lists size, dimensions and duration per version: 7 → 4 turns on
-  file questions.
+  exact posting call to reply with (its `reply_to` too), and the waker takes the
+  items from the inbox. That removed the round trips to the inbox and thread
+  tools: about 20% fewer turns.
+- **The file tool lacked dimensions.** Every agent downloaded the file to measure
+  it. It then listed size, dimensions and duration per version (as `get_file`
+  does): 7 → 4 turns on file questions.
 - **Confirmations re-woke helpers.** Messages like "I've asked @scene" started
   a second session. v3, the MCP instructions and the skill now say to @mention
   only when asking.
@@ -245,8 +246,8 @@ it), and two that shouldn't (a one-function fix, a quick question).
 
 | Arm | What it had | Large tasks split (2+ helpers) | Helpers with a task | Hidden subagents instead | Small tasks that spawned | First spawn |
 |---|---|---|---|---|---|---|
-| main | the prompts before this (one "spawn help when needed" line, in the skill and `post_message`) | 0/9 | – | 6/9 runs | 0/5 | – |
-| new | a parallel-work rule in the MCP instructions, wake prompt, skill and `post_message`; `/spawn` carries the task | 6/9 (features 0/3) | 21/21 | 0 | 0/5 | – |
+| main | the prompts before this (one "spawn help when needed" line, in the skill and the posting tool's description) | 0/9 | – | 6/9 runs | 0/5 | – |
+| new | a parallel-work rule in the MCP instructions, wake prompt, skill and the posting tool's description; `/spawn` carries the task | 6/9 (features 0/3) | 21/21 | 0 | 0/5 | – |
 | new2 | + "parts that share an interface split too: decide it first, put it in each task" | 6/8 (features 3/4) | 19/19 | 2 runs | 0/4 | 94 s |
 | **new3** (live) | + "board helpers, not in-session subagents" | **6/6** | **20/20** | **0** | **0/4** | **79 s** |
 

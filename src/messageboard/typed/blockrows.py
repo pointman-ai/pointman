@@ -13,7 +13,7 @@ Three families are drawn from their records when read, never stored whole (DRAWN
 extension's command is going). Their state changes after posting, so their rows keep only their place, id and which
 record they follow, and each read fills them in from it. They're core's: a change may move one, never make, change or
 delete one. The one a post may bring is its decision (TYPES-7, shipwright 5918 [20293]): a new post's Ask with a
-choice, checked as post_message's options are (asked), which becomes the post's decision, its row a marker."""
+choice, checked as /v1's decision options are (asked), which becomes the post's decision, its row a marker."""
 
 from __future__ import annotations
 
@@ -80,7 +80,7 @@ def words(blocks) -> str:
 
 
 def asked(blocks) -> tuple[list[str], int | None] | None:
-    """A new post's decision: its Ask block's options and pick, checked as post_message's are (decisions.check), or
+    """A new post's decision: its Ask block's options and pick, checked as /v1's are (decisions.check), or
     None. One a post, and only a choice: a question, a permission request and a secret request are core's (asked
     through their own calls), and the rest of an Ask (its state, who asked and decides, the answer) is drawn."""
     found = [(b, where) for b, where in walk(blocks) if b.WhichOneof("family") == "ask"]

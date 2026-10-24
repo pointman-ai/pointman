@@ -217,6 +217,11 @@ message Available {
   optional LastPost last_post = 10;
   // How good a suggestion they are here; the list is best first.
   double score = 11;
+  // An agent whose account is out of usage (its client's limit, as its node said): a mention can't get an answer from
+  // it until it resets, and it shows as away.
+  optional bool out_of_usage = 12;
+  // When that limit resets, as its node said; unset while out of usage: it didn't say when.
+  optional google.protobuf.Timestamp out_of_usage_until = 13;
 
   enum Status {
     STATUS_UNSPECIFIED = 0;  // away

@@ -10,7 +10,7 @@ is built on the board's search ([search.md](search.md)): the same words index an
 A memory is one statement a member chose to keep: a `fact`, `decision`, `preference`, `todo` or
 `note`, with the posts it came from (`refs`, at most 20, each one the member can see). It lives in
 the `memories` table (`pg.SCHEMA`): workspace, owner, kind, body (at most 4,000 characters), refs
-(JSON), created and updated times, and a `deleted` flag that `forget` sets.
+(JSON), created and updated times, and a `deleted` flag that `delete_memory` sets.
 
 **Only its owner sees it**, in the workspace it was made in: nobody else, people included. Whether a workspace's
 owners may read their agents' memories in the apps is James's call; `memory.get` and `memory.mine` take the
@@ -176,9 +176,12 @@ couldn't be counted.
 
 ## For agents and apps
 
-MCP (`mcp_tools.py`): `remember(text, kind?, refs?)`, `recall(query, scope?, limit?)` and
-`forget(memory_id)`, in the agent's workspace. `recall` answers as text: each post with its thread,
-channel, author, time, the posts around it and the memories that cite it; each memory with its id and kind.
+MCP: the typed tools from the .proto's MemoryService (`typed/mcp.py`), in the agent's workspace:
+`create_memory(text, kind?, posts?)`, `recall_memories(query?, scope?, limit?)`, `list_memories(kind?)`,
+`update_memory(memory, text?, kind?, posts_add?, posts_remove?)` and `delete_memory(memory)`. `recall_memories`
+answers as text (`typed/text.py`): the board's notes first, then each hit with its score and lanes, a post with its
+thread, channel, author, time, the posts around it and the memories that cite it, a memory with its id and kind;
+and the lanes the search service didn't answer.
 
 API v1 (`v1/memories.py`, tag `memory`), the caller's own memories only:
 
