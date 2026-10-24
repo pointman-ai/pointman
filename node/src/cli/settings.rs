@@ -377,3 +377,27 @@ pub(crate) fn open_in_editor(file: &std::path::Path) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A Config in standard JSON, which leaves out a 0 and what's empty, read as /v1/node/config gives it.
+    #[test]
+    fn a_typed_config_as_the_node_reads_it() {
+        let typed = json!({"version": 4, "values": {"app.panes.bar": "hover"},
+            "layers": [{"values": {"app.panes.bar": "hover"}}, {"on": "mobile", "values": {"app.panes.bar": "always"}}],
+            "groups": [{"name": "work", "devices": ["ipad"]}],
+            "devices": [{"name": "ipad", "kind": "KIND_MOBILE"}, {"name": "nixos", "kind": "KIND_DESKTOP"}]});
+        let node = as_node(&typed);
+        assert_eq!(node["devices"], json!([{"name": "ipad", "kind": "mobile"}, {"name": "nixos", "kind": "desktop"}]));
+        let layers = Layers::of(&node).unwrap();
+        assert_eq!(layers.version, 4);
+        assert_eq!(layers.layer(Some("mobile")).unwrap()["app.panes.bar"], json!("always"));
+        assert_eq!(layers.groups, vec![("work".to_string(), vec!["ipad".to_string()])]);
+        // nothing set yet: version 0, no values, no layers
+        let none = as_node(&json!({}));
+        assert_eq!(none, json!({"version": 0, "values": {}, "groups": [], "layers": [], "devices": []}));
+        assert!(Layers::of(&none).is_ok(), "an empty list isn't an older core's");
+    }
+}

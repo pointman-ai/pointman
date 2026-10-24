@@ -187,7 +187,7 @@ fn add_seals_here_to_each_machine_and_core_never_has_the_value() {
             "GET /v1/me",
             "POST /v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions",
             "POST /v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions/sec_412:seal",
-            "POST /v1/workspaces/ws_1/commands/run"
+            "POST /v1/workspaces/ws_1/commands/secrets:run"
         ]
     );
     let got = core.got();
@@ -205,11 +205,15 @@ fn add_seals_here_to_each_machine_and_core_never_has_the_value() {
         cards[0]["routes"],
         json!([{"method": "POST", "path": "/v1/workspaces/ws_1/secrets/{secret}/versions"},
                {"method": "POST", "path": "/v1/workspaces/ws_1/secrets/{secret}/versions/{secret_version}:seal"},
-               {"method": "POST", "path": "/v1/workspaces/ws_1/commands/run"}])
+               {"method": "POST", "path": "/v1/workspaces/ws_1/commands/secrets:run"}])
     );
     assert_eq!((cards[0]["limit"].clone(), cards[0]["calls"].as_array().unwrap().len()), (json!(3), 3));
     // then said as /secrets add says it, by its pointer (thread 7431 [13774])
-    assert_eq!(got[3].body, json!({"text": "/secrets add GRAFANA_API_KEY pointman://secret/GRAFANA_API_KEY"}));
+    assert_eq!(
+        got[3].body,
+        json!({"workspace": {"value": "ws_1"}, "command": "secrets",
+               "args": "add GRAFANA_API_KEY pointman://secret/GRAFANA_API_KEY"})
+    );
     assert!(!cards[0].to_string().contains(VALUE), "the value went on the card");
     let ws = json!({"value": "ws_1"});
     assert_eq!(
@@ -281,7 +285,7 @@ fn add_says_it_in_a_thread_by_its_pointer() {
         me(),
         new_k(),
         sealed("K", 1),
-        (200, json!({"reply": "🔑 **K** is in the vault", "post": "post_77"})),
+        (200, json!({"reply": "🔑 **K** is in the vault", "post": {"value": "post_77"}})),
         me(),
         new_k(),
         sealed("K", 1),
@@ -294,7 +298,11 @@ fn add_says_it_in_a_thread_by_its_pointer() {
         text(&out.stdout),
         "Stored K (version 1), sealed to studio. Core never had the value.\n🔑 K is in the vault\n"
     );
-    assert_eq!(core.got()[3].body, json!({"text": "/secrets add K pointman://secret/K", "thread": "thr_812"}));
+    assert_eq!(
+        core.got()[3].body,
+        json!({"workspace": {"value": "ws_1"}, "command": "secrets", "args": "add K pointman://secret/K",
+               "thread": {"value": "thr_812"}})
+    );
     let out = pointman(&dir, &["secrets", "add", "K", VALUE, "--thread", "9"], "");
     assert_eq!(out.status.code(), Some(1));
     assert!(
