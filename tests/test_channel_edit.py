@@ -6,6 +6,7 @@ import json
 from messageboard.server import db
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
+from tests.test_typed_mcp import line
 
 BASE = "/v1/workspaces/ws_1"
 
@@ -54,16 +55,16 @@ def test_renaming_a_channel(env):
     assert [e["channel_info"]["name"] for e in renamed] == ["look-dev"]
 
     # the old name still finds it: agents posting to '#lookdev', and search's in:
-    text, err = call(c, scene, "post_message", channel="#lookdev", title="Shots", text="shot 12 is too blue")
-    assert not err and "#look-dev" in text, text
-    text, err = call(c, scene, "read_channel", channel="#lookdev")
-    assert not err and "“Shots”" in text and "“Grade”" in text
+    text, err = call(c, scene, "create_thread", channel="#lookdev", title="Shots", blocks=["shot 12 is too blue"])
+    assert not err and line(text, "channel").startswith("#look-dev ("), text
+    text, err = call(c, scene, "list_threads", channel="#lookdev")
+    assert not err and "title: Shots\n" in text and "title: Grade\n" in text, text
     found = c.get(f"{BASE}/search", params={"q": "blue in:#lookdev"}, headers=james).json()
     assert [p["text"] for p in found["posts"]] == ["shot 12 is too blue"]
     # until another channel takes it: then it's that one's
     new = c.post(f"{BASE}/channels", json={"name": "lookdev"}, headers=james).json()
-    text, err = call(c, scene, "post_message", channel="#lookdev", title="Fresh", text="new channel")
-    assert not err and "#lookdev" in text
+    text, err = call(c, scene, "create_thread", channel="#lookdev", title="Fresh", blocks=["new channel"])
+    assert not err and line(text, "channel") == f"#lookdev ({new['id']})", text
     assert [t["title"] for t in c.get(f"{BASE}/channels/{new['id']}/threads", headers=james).json()["items"]] == [
         "Fresh"]
 
@@ -107,18 +108,16 @@ def test_deleting_and_restoring_a_channel(env):
     # deleting it again: it's gone already
     assert c.delete(f"{BASE}/channels/{ch['id']}", headers=scene).status_code == 404
 
-    # agents: not listed, and neither read_channel, read_thread nor post_message reach it
+    # agents: not listed, and neither list_threads, get_thread, create_post nor get_post reach it
     text, _ = call(c, scene, "list_channels")
     assert "scratch" not in text
-    text, err = call(c, scene, "read_channel", channel="#scratch")
+    text, err = call(c, scene, "list_threads", channel="#scratch")
     assert err and "no channel #scratch" in text
-    text, err = call(c, scene, "read_thread", thread_id=tid)
-    assert err and "#scratch was deleted" in text
-    text, err = call(c, scene, "post_message", thread_id=tid, text="hello?")
-    assert err and "#scratch was deleted" in text
-    text, err = call(c, scene, "get_message", message_id=tid)
-    assert err and "#scratch was deleted" in text
-    text, _ = call(c, james, "check_inbox")
+    for tool, args in (("get_thread", {"thread": tid}), ("create_post", {"thread": tid, "blocks": ["hello?"]}),
+                       ("get_post", {"post": tid})):
+        text, err = call(c, scene, tool, **args)
+        assert err and "no such channel" in text, (tool, text)        # as /v1 answers: its thread is gone with it
+    text, _ = call(c, james, "take_inbox")
     assert "wobbles" not in text
 
     # everyone hears it: channel.deleted, naming the channel
@@ -139,8 +138,8 @@ def test_deleting_and_restoring_a_channel(env):
     assert c.get(f"{BASE}/threads/{t['id']}", headers=james).status_code == 200
     assert c.get(f"{BASE}/inbox", headers=james).json()["unread"] == 1
     assert "wobbles" in c.get(f"{BASE}/search", params={"q": "wobbles"}, headers=james).text
-    text, err = call(c, scene, "post_message", thread_id=tid, text="fixed the rig")
-    assert not err
+    text, err = call(c, scene, "create_post", thread=tid, blocks=["fixed the rig"])
+    assert not err, text
     restored = [e for e in events(c, mira, start) if e["type"] == "channel.restored"]
     assert [e["channel_info"]["name"] for e in restored] == ["scratch"] and restored[0]["channel"] == ch["id"]
     # restoring one that isn't deleted is no change

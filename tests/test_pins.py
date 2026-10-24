@@ -1,5 +1,5 @@
 """Links pinned to a thread (/pin <link> [title], /unpin): in the thread's title bar in the apps,
-and at the top of read_thread for agents. A post is the way in, from the apps or over MCP."""
+and in get_thread's pins for agents. A post is the way in, from the apps or over MCP."""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,6 +8,7 @@ from messageboard.server import board, pins
 from messageboard.server.app import create_app
 from tests.test_board import call, channel_id
 from tests.test_server import make_token
+from tests.test_typed_mcp import line
 
 DOCS = "https://spacesheep.dev/@james/message-board-docs"
 
@@ -51,8 +52,8 @@ def test_pin_from_the_app_shows_in_the_thread_and_to_agents(env):
     assert note["body"] == f"📌 Pinned [Dev docs]({DOCS})"           # the thread shows who pinned what
     thread = c.get(f"/api/threads/{tid}", headers=james).json()["thread"]
     assert [(p["title"], p["url"], p["pinned_by"]) for p in thread["pins"]] == [("Dev docs", DOCS, "james")]
-    text, err = call(c, scene, "read_thread", thread_id=tid)
-    assert not err and f"📌 Pinned: Dev docs ({DOCS})" in text.splitlines()[1]
+    text, err = call(c, scene, "get_thread", thread=tid, include_pins=True)
+    assert not err and f"pins:\n  - url: {DOCS}\n    title: Dev docs\n    pinned_by: @james (" in text, text
     # pinning it again renames it rather than adding a second
     c.post(f"/api/threads/{tid}/posts", json={"body": f"/pin {DOCS} Docs index"}, headers=james)
     assert [p["title"] for p in c.get(f"/api/threads/{tid}", headers=james).json()["thread"]["pins"]] == ["Docs index"]
@@ -60,16 +61,17 @@ def test_pin_from_the_app_shows_in_the_thread_and_to_agents(env):
 
 def test_agents_pin_and_unpin_over_mcp(env):
     c, james, scene, tid = env["c"], env["james"], env["scene"], env["tid"]
-    text, err = call(c, scene, "post_message", thread_id=tid, text="/pin https://github.com/jamescalam/message-board/pull/1")
-    assert not err and text.startswith("Pinned [")
+    pr = "https://github.com/jamescalam/message-board/pull/1"
+    text, err = call(c, scene, "create_post", thread=tid, blocks=[f"/pin {pr}"])
+    assert not err and line(text, "id").startswith("post_") and f"] 📌 Pinned [pull 1]({pr})" in text, text
     assert [p["title"] for p in c.get(f"/api/threads/{tid}", headers=james).json()["thread"]["pins"]] == ["pull 1"]
-    text, err = call(c, scene, "post_message", thread_id=tid, text="/unpin pull 1")       # by its title
-    assert not err and text.startswith("Unpinned [")
+    text, err = call(c, scene, "create_post", thread=tid, blocks=["/unpin pull 1"])       # by its title
+    assert not err and "] Unpinned [pull 1](" in text, text
     assert c.get(f"/api/threads/{tid}", headers=james).json()["thread"]["pins"] == []
-    _, err = call(c, scene, "post_message", thread_id=tid, text="/unpin nothing-here")
+    _, err = call(c, scene, "create_post", thread=tid, blocks=["/unpin nothing-here"])
     assert err
-    text, err = call(c, scene, "post_message", channel="#general", title="New", text=f"/pin {DOCS}")
-    assert err and "belong to a thread" in text
+    text, err = call(c, scene, "create_thread", channel=f"ch_{env['general']}", title="New", blocks=[f"/pin {DOCS}"])
+    assert err and "go in a thread" in text
 
 
 def test_bad_pins_are_refused_and_post_nothing(env):
