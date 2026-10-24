@@ -262,12 +262,15 @@ def test_the_calls_that_put_required_ones_in_place():
         {"id": "github", "kind": "core", "required": True, "state": "unconnected", "tier": None, "action": "connect"},
         {"id": "karpathy", "kind": "node", "required": False, "state": "missing", "tier": None, "action": "install"},
     ]
+    # the typed calls (TYPES-12): CreateExtension, InstallExtension, GrantAgentExtension
     assert dependencies.plan(needs, "ws_1", "studio", "ux2") == [
         {"method": "POST", "path": "/v1/workspaces/ws_1/extensions",
-         "body": {"repo": "acme/pointman-tickets", "allow_unverified": True}},
-        {"method": "POST", "path": "/v1/workspaces/ws_1/extensions/tickets/install", "body": {"nodes": ["studio"]}},
-        {"method": "POST", "path": "/v1/workspaces/ws_1/extensions/opendesign/install", "body": {"nodes": ["studio"]}},
-        {"method": "PUT", "path": "/v1/workspaces/ws_1/extensions/linear/agents/ux2", "body": None}]
+         "body": {"repo": "acme/pointman-tickets", "allowUnverified": True}},
+        {"method": "POST", "path": "/v1/workspaces/ws_1/extensions/tickets:install",
+         "body": {"nodes": [{"value": "studio"}]}},
+        {"method": "POST", "path": "/v1/workspaces/ws_1/extensions/opendesign:install",
+         "body": {"nodes": [{"value": "studio"}]}},
+        {"method": "POST", "path": "/v1/workspaces/ws_1/agents/ux2/extensions:grant", "body": {"name": "linear"}}]
     assert dependencies.plan([n for n in needs if n["action"] == "connect"], "ws_1", "studio", "ux2") == []
 
 
