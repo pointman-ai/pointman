@@ -618,6 +618,28 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(why, "It closed while this device was away.")
     }
 
+    /// The stream comes back to a core that turns this app down (it needs an update): the terminal says core's words
+    /// and stops, rather than asking again every few seconds.
+    @MainActor
+    func testARefusedStreamIsNotAskedAgain() async throws {
+        let wire = FakeStream()
+        var dials = 0
+        let session = TerminalSession(.shell(on: "nixos", in: nil), cipher: TermCipher(key: Self.key))
+        session.resized(cols: 80, rows: 24)
+        await session.start(socket: {
+            dials += 1
+            if dials == 1 { return wire }
+            throw StreamRefused(message: "Pointman needs an update to talk to this server.")
+        }, open: { _ in "term_23" }, sealedKey: try session.sealedKey(to: Self.pub))
+        wire.push(TermFrame.control("term_23", .init(opened: .init(cols: 80, rows: 24))))
+        try await waitFor { session.isLive }
+        wire.close()                                                    // dropped; back after 1 s, and turned down
+        try await waitFor({ !session.isOpen }, seconds: 4)
+        XCTAssertEqual(session.phase, .closed("Pointman needs an update to talk to this server."))
+        try await Task.sleep(for: .seconds(3.5))
+        XCTAssertEqual(dials, 2, "asked once more, not again")
+    }
+
     /// A closed terminal offers the commands its reason names, to copy (4841 [5169]): the node's words for
     /// a device it doesn't trust yet (node/src/signed.rs `untrusted`).
     func testTheFixToCopy() {

@@ -113,13 +113,13 @@ final class SentBytes: @unchecked Sendable {
 
 /// Core's stream for one terminal, as its opener sees it: the node's `opened` for term_1, a pane bigger than any panel
 /// (an agent's session, 200 × 60), then nothing, and what's sent goes nowhere. A terminal that's live without a core (8f).
-final class OpenedSocket: TermSocket {
+final class OpenedSocket: CoreSocket {
     private var said = false
-    func send(_ frame: [String: Any]) {}
-    func receive() async throws -> [String: Any] {
+    func send(_ frame: Frame) {}
+    func receive() async throws -> Frame {
         if !said {
             said = true
-            return ["t": "term_ctl", "id": "term_1", "op": "opened", "cols": 200, "rows": 60]
+            return TermFrame.control("term_1", .init(opened: .init(cols: 200, rows: 60)))
         }
         while true { try await Task.sleep(for: .seconds(3600)) }
     }
@@ -127,9 +127,9 @@ final class OpenedSocket: TermSocket {
 }
 
 /// A stream that's open and says nothing: rota's pane in the drop check, opened by its hub's own `open`.
-final class QuietSocket: TermSocket {
-    func send(_ frame: [String: Any]) {}
-    func receive() async throws -> [String: Any] {
+final class QuietSocket: CoreSocket {
+    func send(_ frame: Frame) {}
+    func receive() async throws -> Frame {
         while true { try await Task.sleep(for: .seconds(3600)) }
     }
     func close() {}
