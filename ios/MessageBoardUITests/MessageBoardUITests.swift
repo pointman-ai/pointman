@@ -1564,7 +1564,12 @@ final class MessageBoardUITests: XCTestCase {
         for n in 1...14 {
             try api(try v1("threads/\(id)/posts"), ["text": "Side reply \(n) of 14: a line to scroll through.", "reply_to": root, "side_of": root])
         }
-        let app = try launch(["-DailiesThread", String(id.split(separator: "_").last ?? "")])
+        let n = String(id.split(separator: "_").last ?? "")
+        let app = try launch(["-DailiesThread", n])
+        if UIDevice.current.userInterfaceIdiom == .pad {   // the iPad's columns open a thread from its link
+            sleep(3)
+            app.open(URL(string: "messageboard://thread/\(n)")!)
+        }
         let line = app.descendants(matching: .any)["side-line"].firstMatch
         XCTAssertTrue(line.waitForExistence(timeout: 15), "the root's line: 14 replies")
         line.tap()

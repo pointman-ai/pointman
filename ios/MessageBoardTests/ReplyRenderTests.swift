@@ -408,7 +408,8 @@ extension ReplyRenderTests {
             XCTAssertNil(SideThreads.typingIn, "taken once, as it opened")
             let scroll = try XCTUnwrap(views.compactMap { $0 as? UIScrollView }.filter { $0.bounds.height > 300 }
                 .max { $0.bounds.height < $1.bounds.height }, "the side thread's scroll view")
-            XCTAssertTrue([.interactive, .interactiveWithAccessory].contains(scroll.keyboardDismissMode),
+            let interactive: [UIScrollView.KeyboardDismissMode] = [.interactive, .interactiveWithAccessory]
+            XCTAssertTrue(interactive.contains(scroll.keyboardDismissMode),
                           "dragging its posts down puts the keyboard away (\(scroll.keyboardDismissMode.rawValue))")
             window.endEditing(true)
             window.isHidden = true
