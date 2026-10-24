@@ -176,11 +176,14 @@ def test_a_bad_state_never_reaches_github(env, fake):  # noqa: F811
 
 
 def connect(made) -> None:
+    """James installs the App on the account (ConnectGithubInstallations, then GitHub's redirect back)."""
     c = made["client"]
-    links = c.post("/v1/workspaces/ws_1/github/installations", headers=made["james"]).json()
-    assert links["url"].startswith("https://github.com/apps/message-board/installations/new?state=")
+    r = c.post("/v1/workspaces/ws_1/github/installations:connect", headers=made["james"])
+    assert r.status_code == 200, r.text
+    url = r.json()["links"]["installUrl"]
+    assert url.startswith("https://github.com/apps/message-board/installations/new?state=")
     r = c.get("/v1/github/installed", params={"code": "good-code", "installation_id": 77, "setup_action": "install",
-                                              "state": state_of(links["url"])})
+                                              "state": state_of(url)})
     assert r.status_code == 200, r.text
 
 
