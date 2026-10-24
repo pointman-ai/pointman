@@ -259,7 +259,7 @@ The node reads a live session's output every 20 ms (150 ms for a run), so its wo
 | Method | From | Params |
 |---|---|---|
 | `pane.open` | node | as for every pane; answer `{format: "call", title, call: {down, up}}` |
-| `pane.audio` | extension | `{pane, captured_ms, opus}`: one packet, base64, at most 4000 bytes |
+| `pane.audio` | extension | `{pane, capturedMs, opus}`: one packet, base64, at most 4000 bytes |
 | `pane.mic` | node | `{pane, seq, captured_ms, opus}`: one packet, base64, in order |
 | `pane.flush` | extension | `{pane}`: a barge-in. The node drops queued sound and sends `flush` |
 | `pane.event` | extension | `{pane, event}`: a JSON object, at most 64 KiB, sealed to the app |

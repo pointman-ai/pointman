@@ -26,10 +26,8 @@ import tempfile
 import time
 from pathlib import Path
 
-try:
-    from pointman_extension import Cancelled, Extension, Retry
-except ImportError:                 # a node from before the rename (thread 2255 [3561])
-    from mb_extension import Cancelled, Extension, Retry  # type: ignore[no-redef]
+import pointman_extension_types as types
+from pointman_extension import Cancelled, Extension, Retry
 
 from . import media
 from .bridge import ResolveBridge, ResolveUnavailable, hid_idle_seconds, snapshot_digest
@@ -106,11 +104,10 @@ def unavailable(e: ResolveUnavailable) -> Retry:
 
 def core(method: str, path: str, body=None):
     """A call to core through the node: its answer's body, or RuntimeError."""
-    params = {"method": method, "path": path, **({"body": body} if body is not None else {})}
-    r = ext.request("core.call", params, 60) or {}
-    if int(r.get("status") or 0) >= 400:
-        raise RuntimeError(f"{method} {path} -> {r.get('status')}: {str(r.get('body'))[:300]}")
-    return r.get("body")
+    r = ext.request(types.CoreCallRequest(method=method, path=path, body=body), 60)
+    if r.status >= 400:
+        raise RuntimeError(f"{method} {path} -> {r.status}: {str(r.body)[:300]}")
+    return r.body
 
 
 def publishes() -> bool:
@@ -135,7 +132,7 @@ def publish(build: media.Build, *, project: dict, asset_path: str, title: str, c
               "width": f.width, "height": f.height, "duration": f.duration} for f in build.files]
     body = {"project": project, "asset": {"path": asset_path, "title": title, "kind": kind or build.kind},
             "caption": caption, "meta": build.meta, "files": files, "by": "resolve", "post": post}
-    return ext.request("files.publish", {"body": body}, PUBLISH_WAIT) or {}
+    return ext.request(types.FilesPublishRequest(body=body), PUBLISH_WAIT).to_json()
 
 
 def project_for(resolve_project: str) -> dict:

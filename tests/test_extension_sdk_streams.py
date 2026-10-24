@@ -18,6 +18,7 @@ SDK = Path(__file__).resolve().parents[1] / "src" / "messageboard" / "extensions
 sys.path.insert(0, str(SDK))
 
 import pointman_extension  # noqa: E402
+import pointman_extension_types as types  # noqa: E402
 from pointman_extension import Extension, stream_key  # noqa: E402
 from pointman_extension_testing import StandInNode  # noqa: E402
 
@@ -46,20 +47,21 @@ lock = threading.Lock()
 
 
 @ext.method("agents.text")
-def text(params):
-    seq = params["seq"]
-    if params.get("boom"):
+def text(req):                      # an AgentsTextRequest; its text says how to behave: boom, or sleep=<s>
+    seq, live = req.seq, req.live.value
+    if req.text == "boom":
         raise RuntimeError("a bad piece")
-    time.sleep(params.get("sleep", 0.002 * (40 - seq) if seq < 40 else 0))   # early pieces slowest
+    sleep = float(req.text[6:]) if req.text.startswith("sleep=") else 0.002 * (40 - seq) if seq < 40 else 0
+    time.sleep(sleep)               # early pieces slowest
     with lock:
-        seen.setdefault(params["live"], []).append(seq)
-        threads.setdefault(params["live"], set()).add(threading.current_thread().name)
+        seen.setdefault(live, []).append(seq)
+        threads.setdefault(live, set()).add(threading.current_thread().name)
 
 
 @ext.method("pane.mic")
-def mic(params):
+def mic(req):
     with lock:
-        seen.setdefault("pane:" + params["pane"], []).append(params["seq"])
+        seen.setdefault("pane:" + req.pane.value, []).append(req.seq)
 
 
 @ext.method("streams.seen")
@@ -83,6 +85,14 @@ def ext_root(tmp_path: Path) -> Path:
     return root
 
 
+def text(live: str, seq: int, words: str = "") -> types.AgentsTextRequest:
+    return types.AgentsTextRequest(live=types.RunId(value=live), seq=seq, text=words or f"piece {seq}")
+
+
+def mic(pane: str, seq: int) -> types.PaneMicRequest:
+    return types.PaneMicRequest(pane=types.PaneId(value=pane), seq=seq, opus=b"\xfc")
+
+
 def wait_for(node: StandInNode, test, timeout: float = 10) -> dict:
     end = time.monotonic() + timeout
     while True:
@@ -95,7 +105,7 @@ def wait_for(node: StandInNode, test, timeout: float = 10) -> dict:
 def test_one_lives_notifications_run_in_the_order_they_came_on_one_thread(ext_root):
     with StandInNode(ext_root) as node:
         for seq in range(50):
-            node.notify("agents.text", {"live": "call-1", "seq": seq, "text": f"piece {seq}"})
+            node.notify(text("call-1", seq))
         got = wait_for(node, lambda g: len(g["seen"].get("call-1", [])) == 50)
     # with a thread each, the early (slowest) pieces would land last
     assert got["seen"]["call-1"] == list(range(50))
@@ -104,10 +114,10 @@ def test_one_lives_notifications_run_in_the_order_they_came_on_one_thread(ext_ro
 
 def test_a_slow_stream_never_holds_up_another(ext_root):
     with StandInNode(ext_root) as node:
-        node.notify("agents.text", {"live": "slow", "seq": 0, "sleep": 3})
+        node.notify(text("slow", 0, "sleep=3"))
         for seq in range(5):
-            node.notify("agents.text", {"live": "fast", "seq": seq, "sleep": 0})
-        node.notify("pane.mic", {"pane": "pane_1", "seq": 0})
+            node.notify(text("fast", seq, "sleep=0"))
+        node.notify(mic("pane_1", 0))
         got = wait_for(node, lambda g: len(g["seen"].get("fast", [])) == 5 and "pane:pane_1" in g["seen"], 2)
     assert got["seen"]["fast"] == [0, 1, 2, 3, 4]
     assert got["seen"]["pane:pane_1"] == [0]
@@ -116,8 +126,8 @@ def test_a_slow_stream_never_holds_up_another(ext_root):
 
 def test_a_failing_notification_is_logged_and_its_stream_goes_on(ext_root):
     with StandInNode(ext_root) as node:
-        node.notify("agents.text", {"live": "call-2", "seq": 0, "boom": True})
-        node.notify("agents.text", {"live": "call-2", "seq": 1, "sleep": 0})
+        node.notify(text("call-2", 0, "boom"))
+        node.notify(text("call-2", 1, "sleep=0"))
         got = wait_for(node, lambda g: g["seen"].get("call-2") == [1])
         log = node.log
     assert got["seen"]["call-2"] == [1]
@@ -130,9 +140,12 @@ def test_requests_still_get_an_answer_each(ext_root):
 
 
 def test_which_stream_a_notification_is_in():
-    assert stream_key("agents.text", {"live": "call-1", "pane": "pane_1"}) == "live:call-1"
+    # its ids as the typed protocol has them (a RunId, a PaneId: {"value": …}), or bare
+    assert stream_key("agents.text", {"live": {"value": "call-1"}, "pane": {"value": "pane_1"}}) == "live:call-1"
+    assert stream_key("pane.mic", {"pane": {"value": "pane_1"}}) == "pane:pane_1"
     assert stream_key("pane.mic", {"pane": "pane_1"}) == "pane:pane_1"
     assert stream_key("pane.mic", {"pane": 7}) == "pane:7"
+    assert stream_key("x.y", {"live": {}, "pane": {"value": ""}}) == "method:x.y"
     assert stream_key("x.y", {"live": True, "pane": ""}) == "method:x.y"
     assert stream_key("x.y", ["not", "a", "dict"]) == "method:x.y"
     assert stream_key("x.y", {}) == "method:x.y"
@@ -145,11 +158,11 @@ def test_an_idle_stream_stops_its_thread_and_the_next_notification_starts_one(tm
     got: list[int] = []
     done = threading.Event()
 
-    def take(params):
-        got.append(params["seq"])
+    def take(req):
+        got.append(req.seq)
         done.set()
 
-    ext._notified("agents.text", take, {"live": "c", "seq": 1})
+    ext._notified("agents.text", take, text("c", 1).to_json())
     assert done.wait(2)
     deadline = time.monotonic() + 2
     while time.monotonic() < deadline and ("live:c" in ext._streams
@@ -158,7 +171,7 @@ def test_an_idle_stream_stops_its_thread_and_the_next_notification_starts_one(tm
     assert "live:c" not in ext._streams
     assert not [t for t in threading.enumerate() if t.name == "stream-live:c"]
     done.clear()
-    ext._notified("agents.text", take, {"live": "c", "seq": 2})
+    ext._notified("agents.text", take, text("c", 2).to_json())
     assert done.wait(2)
     assert got == [1, 2]
 
@@ -174,6 +187,7 @@ PANE_MAIN = """
 import threading
 import time
 
+import pointman_extension_types as types
 from pointman_extension import Extension
 
 ext = Extension()
@@ -186,21 +200,22 @@ def call(pane):
     @pane.on_input
     def control(event):
         with lock:
-            log.append(event["kind"])
+            log.append(event.kind)
 
     @pane.on_close
     def closed(reason):
         with lock:
             log.append("closed")
 
-    return {"title": "Call", "blocks": [{"type": "text", "id": "t", "markdown": "In a call"}]}
+    return types.PaneOpenResponse(title="Call", content=types.PaneContent(blocks=[
+        types.Block(name="t", text=types.Text(markdown="In a call"))]))
 
 
 @ext.method("pane.mic")
-def mic(params):
+def mic(req):
     time.sleep(0.05)
     with lock:
-        log.append(f"mic{params['seq']}")
+        log.append(f"mic{req.seq}")
 
 
 @ext.method("callpane.log")
@@ -223,9 +238,9 @@ def test_an_open_panes_notifications_keep_their_order_with_its_inputs_and_close(
     with StandInNode(root) as node:
         view = node.open_pane("call")
         for seq in range(5):
-            node.notify("pane.mic", {"pane": view.id, "seq": seq})
+            node.notify(mic(view.id, seq))
         view.input("mute")
-        node.notify("pane.mic", {"pane": view.id, "seq": 5})
+        node.notify(mic(view.id, 5))
         view.close()
         end = time.monotonic() + 10
         while "closed" not in (got := node.call("callpane.log")) and time.monotonic() < end:
@@ -242,7 +257,7 @@ def test_a_notification_as_an_idle_stream_stops_is_neither_lost_nor_reordered(tm
     got: list[int] = []
     gaps = random.Random(67)
     for seq in range(300):
-        ext._notified("pane.mic", lambda p: got.append(p["seq"]), {"pane": "pane_9", "seq": seq})
+        ext._notified("pane.mic", lambda p: got.append(p.seq), mic("pane_9", seq).to_json())
         time.sleep(gaps.uniform(0, 0.01))
     end = time.monotonic() + 5
     while len(got) < 300 and time.monotonic() < end:
@@ -258,11 +273,11 @@ def call(pane):
 @ext.pane("call")
 def call(pane):
     opened.append(pane)
-''').replace('''def mic(params):
+''').replace('''def mic(req):
     time.sleep(0.05)
-''', '''def mic(params):
+''', '''def mic(req):
     time.sleep(0.2)
-    if params["seq"] == 2:
+    if req.seq == 2:
         opened[0].close("ended")            # the call ends from the extension's side
 ''')
 
@@ -278,12 +293,12 @@ def test_frames_after_the_extension_closes_its_own_pane_are_dropped(tmp_path):
     with StandInNode(root) as node:
         view = node.open_pane("call")
         for seq in range(5):
-            node.notify("pane.mic", {"pane": view.id, "seq": seq})
+            node.notify(mic(view.id, seq))
         end = time.monotonic() + 10
         while "mic2" not in node.call("callpane.log") and time.monotonic() < end:
             time.sleep(0.02)
-        node.notify("pane.mic", {"pane": view.id, "seq": 5})   # mic3 and mic4 are still queued
-        node.notify("pane.mic", {"pane": view.id, "seq": 6})
+        node.notify(mic(view.id, 5))   # mic3 and mic4 are still queued
+        node.notify(mic(view.id, 6))
         while "closed" not in (got := node.call("callpane.log")) and time.monotonic() < end:
             time.sleep(0.05)
         time.sleep(0.5)                                         # time enough for mic5 and mic6, were they run

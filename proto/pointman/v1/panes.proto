@@ -13,6 +13,8 @@ import "google/protobuf/timestamp.proto";
 import "pointman/v1/blocks.proto";
 import "pointman/v1/ids.proto";
 import "pointman/v1/people.proto";
+import "pointman/v1/traces.proto";
+import "pointman/v1/waterfall.proto";
 
 // What a pane draws.
 enum PaneFormat {
@@ -140,4 +142,92 @@ message PaneLayout {
       AXIS_V = 2;  // one above another
     }
   }
+}
+
+// A blocks or board pane's whole content (docs/dev/panes.md): what an extension's pane.open answers and pane.set sends
+// (extension/v1/protocol.proto), and what the stream's pane frame carries to the apps as it is.
+message PaneContent {
+  // A blocks pane's. Each block's `name` is its own, unique in the pane: edits and inputs say it.
+  repeated Block blocks = 1;
+  // A board pane's: its project, states and items as the extension's tracker gives them. Free-form on purpose until
+  // boards are typed (as Pane.Snapshot's).
+  optional google.protobuf.Struct board = 2;
+}
+
+// One change to a pane's content (TYPES-9; shipwright, 5918 [19936]): a block by its name, as BlockService edits a
+// post's, or the items of a block that has them, by their ids, so a waterfall's tick sends its new spans, not all of
+// it. An extension sends them in pane.edit, and the stream's pane frame carries them to the apps as they are. They
+// apply in order, all or none: a list with one that can't (a name or item that isn't there, a name twice, an item of
+// the wrong kind) is dropped whole by the node, so the apps only get lists that apply. messageboard/typed/
+// pane_edits.py is how they apply, and proto/fixtures/panes/edits.json holds the cases every side checks.
+message PaneEdit {
+  oneof edit {
+    Insert insert = 1;
+    Replace replace = 2;
+    // A block's name: it goes, with what it holds.
+    string remove = 3;
+    Move move = 4;
+    Items put_items = 5;
+    ItemIds remove_items = 6;
+  }
+
+  // A new block.
+  message Insert {
+    Block block = 1;
+    // The stack it goes in, by name, or a tab, by its id; unset: the top.
+    optional string parent = 2;
+    // The block it follows there, by name; unset: first.
+    optional string after = 3;
+  }
+  // A block by its name, wherever it is: replaced whole. With keep_items, only its own fields (a waterfall's totals
+  // and state), and its items stay as they are.
+  message Replace {
+    Block block = 1;
+    bool keep_items = 2;
+  }
+  message Move {
+    // The block, by name.
+    string block = 1;
+    optional string parent = 2;
+    optional string after = 3;
+  }
+  // Items of one block, each by its id: replaced whole, or added at the end when it has none with that id.
+  message Items {
+    // The block, by name; unset: a board's items.
+    optional string block = 1;
+    repeated Item items = 2 [(buf.validate.field).repeated.min_items = 1];
+  }
+  message ItemIds {
+    optional string block = 1;
+    repeated string ids = 2 [(buf.validate.field).repeated.min_items = 1];
+  }
+  // One item, of the kind its block holds.
+  message Item {
+    oneof kind {
+      // A list's or a timeline's.
+      List.Item list = 1;
+      // A table's.
+      Row row = 2;
+      WaterfallView.Span span = 3;
+      TracesView.Row trace = 4;
+      // A board's, free-form as the board is: its `id` says which.
+      google.protobuf.Struct board = 5;
+    }
+  }
+  // A table's row: its id and its cells, in the table's columns.
+  message Row {
+    string id = 1 [(buf.validate.field).string.min_len = 1];
+    google.protobuf.ListValue cells = 2;
+  }
+}
+
+// Something done in a pane, for its extension: the stream's pane frame brings it from the apps, and pane.input passes it
+// on (docs/dev/panes.md lists each kind's fields).
+message PaneInput {
+  // tap, submit, select, scroll_end, resize, more; a board's move, rank, open, edit, create, comment; a video's hint; a
+  // call's mute and hand; a remote control's pointer, scroll, key, text; a page's own. An open list.
+  string kind = 1 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  // The rest of it: the block or item it's on, its value, as its kind has them. Free-form on purpose, as a page's
+  // own kinds are.
+  google.protobuf.Struct fields = 2;
 }

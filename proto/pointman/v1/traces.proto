@@ -1,0 +1,38 @@
+// The traces block's view (docs/dev/panes.md, "The traces block"; EXT-70, typed in TYPES-9): a row per thread agents
+// worked in on a machine over the last days, for the trace navigator. A pane's only, never a post's.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/people.proto";
+import "pointman/v1/waterfall.proto";
+
+message TracesView {
+  // How far back it lists.
+  int32 days = 1 [(buf.validate.field).int32 = {gte: 1, lte: 366}];
+  // This machine has older rows than it's sent: the `more` input brings them.
+  bool more = 2;
+  // It's still reading its run logs the first time.
+  bool loading = 3;
+  // Running rows first, newest started first, then the rest, newest last activity first. A pane edit puts one by its
+  // id.
+  repeated Row items = 4 [(buf.validate.field).repeated.max_items = 1000];
+
+  message Row {
+    string id = 1 [(buf.validate.field).string = {min_len: 1, max_len: 128}];
+    ThreadId thread = 2;
+    string title = 3;
+    WaterfallView.State state = 4;
+    // Its first and last agent activity; no end while it's live.
+    google.protobuf.Timestamp start = 5;
+    optional google.protobuf.Timestamp end = 6;
+    // Every agent that worked in it, the first to start first.
+    repeated MemberRef agents = 7;
+    // The machine the row is from; merged rows join theirs.
+    repeated MachineId machines = 8;
+    WaterfallView.Totals totals = 9;
+  }
+}

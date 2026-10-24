@@ -63,9 +63,22 @@ KINDS = [
                                             "additions": 3, "deletions": 1, "patch": "@@ -1 +1 @@"}]}, "code"),
     ({"type": "image", "id": "img", "file": "asset_42", "alt": "the loft", "width": 320, "height": 180}, "files"),
     ({"type": "empty", "id": "e", "title": "Nothing yet", "note": "come back later"}, "empty"),
-    ({"type": "waterfall", "id": "wf", "title": "Run", "state": "live", "spans": [{"id": "s1", "start_ms": 0}]}, "view"),
+    # panes.md's, typed in their own views (TYPES-9)
+    ({"type": "waterfall", "id": "wf", "title": "Security check, 22 Oct", "state": "live",
+      "started": "2026-10-22T02:18:00Z", "compact": True, "thread": 17979, "machine": "mac-m4",
+      "totals": {"ms": 4512000, "cost_usd": 69.41, "tokens": 2460000, "tokens_cached": 216000000, "llm_calls": 514,
+                 "tool_calls": 590, "errors": 15},
+      "spans": [{"id": "a:pm-cli", "parent": None, "kind": "agent", "name": "@pm-cli", "agent": "pm-cli",
+                 "model": "claude-opus-5-5", "start_ms": 108724, "end_ms": None, "cost_usd": 7.11, "state": "running"},
+                {"id": "l:1", "parent": "a:pm-cli", "kind": "llm", "name": "Model call", "detail": "Bash, Read",
+                 "agent": "pm-cli", "start_ms": 109566, "end_ms": 114908, "cost_usd": None, "tokens_in": 1407,
+                 "tokens_out": 7, "tokens_cached": 649347, "state": "ok", "input": "ls", "output": "a.py"}]}, "view"),
     ({"type": "review", "id": "rv", "review": "rev_1", "files": [], "threads": []}, "view"),
-    ({"type": "traces", "id": "tr", "days": 7, "items": []}, "view"),
+    ({"type": "traces", "id": "tr", "days": 7, "more": True, "loading": False, "items": [
+        {"id": "17979", "thread": 17979, "title": "agent-visualizers", "state": "live",
+         "start": "2026-10-23T01:12:00Z", "end": None, "agents": ["loupe", "patchbay"], "machines": ["mac-m4"],
+         "totals": {"ms": 79295386, "cost_usd": 160.09, "tokens": 5270532, "tokens_cached": 560382139,
+                    "llm_calls": 1204, "tool_calls": 1238, "errors": 16}}]}, "view"),
 ]
 
 
@@ -88,7 +101,9 @@ def test_the_shapes_a_family_cant_hold_stay_whole_as_custom():
               {"type": "list", "id": "l", "items": [{"id": "i", "title": "x", "badge": 3}]},  # a number for a badge
               {"type": "list", "id": "l2", "items": [{"id": "i", "title": "x", "avatar": "nobody"}]},  # unknown handle
               {"type": "sparkline", "id": "s", "points": [1, 2, 3]},              # a kind with no family yet
-              {"type": "diff", "id": "d", "files": [], "lines": [1, 2]}):          # a diff's lines
+              {"type": "diff", "id": "d", "files": [], "lines": [1, 2]},           # a diff's lines
+              {"type": "waterfall", "id": "w", "title": "Run", "state": "live",    # a span with no kind or name
+               "spans": [{"id": "s1", "start_ms": 0}]}):
         b = block_pb(d, WHO)
         assert b.WhichOneof("family") == "custom" and b.custom.type == d["type"], d
         assert block_dict(b, HANDLES) == d                                         # whole, exactly

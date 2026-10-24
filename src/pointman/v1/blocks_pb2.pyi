@@ -7,6 +7,8 @@ from google.protobuf import struct_pb2 as _struct_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
+from pointman.v1 import traces_pb2 as _traces_pb2
+from pointman.v1 import waterfall_pb2 as _waterfall_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
@@ -692,9 +694,9 @@ class View(_message.Message):
     WATERFALL_FIELD_NUMBER: _ClassVar[int]
     TRACES_FIELD_NUMBER: _ClassVar[int]
     review: _struct_pb2.Struct
-    waterfall: _struct_pb2.Struct
-    traces: _struct_pb2.Struct
-    def __init__(self, review: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., waterfall: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., traces: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
+    waterfall: _waterfall_pb2.WaterfallView
+    traces: _traces_pb2.TracesView
+    def __init__(self, review: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., waterfall: _Optional[_Union[_waterfall_pb2.WaterfallView, _Mapping]] = ..., traces: _Optional[_Union[_traces_pb2.TracesView, _Mapping]] = ...) -> None: ...
 
 class Custom(_message.Message):
     __slots__ = ("type", "value", "fallback")

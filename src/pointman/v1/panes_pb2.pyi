@@ -8,6 +8,8 @@ from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import blocks_pb2 as _blocks_pb2
 from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import people_pb2 as _people_pb2
+from pointman.v1 import traces_pb2 as _traces_pb2
+from pointman.v1 import waterfall_pb2 as _waterfall_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
@@ -168,3 +170,94 @@ class PaneLayout(_message.Message):
     updated_by: _ids_pb2.MemberId
     device: PaneDevice
     def __init__(self, version: _Optional[int] = ..., windows: _Optional[_Iterable[_Union[PaneLayout.Window, _Mapping]]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., device: _Optional[_Union[PaneDevice, _Mapping]] = ...) -> None: ...
+
+class PaneContent(_message.Message):
+    __slots__ = ("blocks", "board")
+    BLOCKS_FIELD_NUMBER: _ClassVar[int]
+    BOARD_FIELD_NUMBER: _ClassVar[int]
+    blocks: _containers.RepeatedCompositeFieldContainer[_blocks_pb2.Block]
+    board: _struct_pb2.Struct
+    def __init__(self, blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., board: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
+
+class PaneEdit(_message.Message):
+    __slots__ = ("insert", "replace", "remove", "move", "put_items", "remove_items")
+    class Insert(_message.Message):
+        __slots__ = ("block", "parent", "after")
+        BLOCK_FIELD_NUMBER: _ClassVar[int]
+        PARENT_FIELD_NUMBER: _ClassVar[int]
+        AFTER_FIELD_NUMBER: _ClassVar[int]
+        block: _blocks_pb2.Block
+        parent: str
+        after: str
+        def __init__(self, block: _Optional[_Union[_blocks_pb2.Block, _Mapping]] = ..., parent: _Optional[str] = ..., after: _Optional[str] = ...) -> None: ...
+    class Replace(_message.Message):
+        __slots__ = ("block", "keep_items")
+        BLOCK_FIELD_NUMBER: _ClassVar[int]
+        KEEP_ITEMS_FIELD_NUMBER: _ClassVar[int]
+        block: _blocks_pb2.Block
+        keep_items: bool
+        def __init__(self, block: _Optional[_Union[_blocks_pb2.Block, _Mapping]] = ..., keep_items: _Optional[bool] = ...) -> None: ...
+    class Move(_message.Message):
+        __slots__ = ("block", "parent", "after")
+        BLOCK_FIELD_NUMBER: _ClassVar[int]
+        PARENT_FIELD_NUMBER: _ClassVar[int]
+        AFTER_FIELD_NUMBER: _ClassVar[int]
+        block: str
+        parent: str
+        after: str
+        def __init__(self, block: _Optional[str] = ..., parent: _Optional[str] = ..., after: _Optional[str] = ...) -> None: ...
+    class Items(_message.Message):
+        __slots__ = ("block", "items")
+        BLOCK_FIELD_NUMBER: _ClassVar[int]
+        ITEMS_FIELD_NUMBER: _ClassVar[int]
+        block: str
+        items: _containers.RepeatedCompositeFieldContainer[PaneEdit.Item]
+        def __init__(self, block: _Optional[str] = ..., items: _Optional[_Iterable[_Union[PaneEdit.Item, _Mapping]]] = ...) -> None: ...
+    class ItemIds(_message.Message):
+        __slots__ = ("block", "ids")
+        BLOCK_FIELD_NUMBER: _ClassVar[int]
+        IDS_FIELD_NUMBER: _ClassVar[int]
+        block: str
+        ids: _containers.RepeatedScalarFieldContainer[str]
+        def __init__(self, block: _Optional[str] = ..., ids: _Optional[_Iterable[str]] = ...) -> None: ...
+    class Item(_message.Message):
+        __slots__ = ("list", "row", "span", "trace", "board")
+        LIST_FIELD_NUMBER: _ClassVar[int]
+        ROW_FIELD_NUMBER: _ClassVar[int]
+        SPAN_FIELD_NUMBER: _ClassVar[int]
+        TRACE_FIELD_NUMBER: _ClassVar[int]
+        BOARD_FIELD_NUMBER: _ClassVar[int]
+        list: _blocks_pb2.List.Item
+        row: PaneEdit.Row
+        span: _waterfall_pb2.WaterfallView.Span
+        trace: _traces_pb2.TracesView.Row
+        board: _struct_pb2.Struct
+        def __init__(self, list: _Optional[_Union[_blocks_pb2.List.Item, _Mapping]] = ..., row: _Optional[_Union[PaneEdit.Row, _Mapping]] = ..., span: _Optional[_Union[_waterfall_pb2.WaterfallView.Span, _Mapping]] = ..., trace: _Optional[_Union[_traces_pb2.TracesView.Row, _Mapping]] = ..., board: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
+    class Row(_message.Message):
+        __slots__ = ("id", "cells")
+        ID_FIELD_NUMBER: _ClassVar[int]
+        CELLS_FIELD_NUMBER: _ClassVar[int]
+        id: str
+        cells: _struct_pb2.ListValue
+        def __init__(self, id: _Optional[str] = ..., cells: _Optional[_Union[_struct_pb2.ListValue, _Mapping]] = ...) -> None: ...
+    INSERT_FIELD_NUMBER: _ClassVar[int]
+    REPLACE_FIELD_NUMBER: _ClassVar[int]
+    REMOVE_FIELD_NUMBER: _ClassVar[int]
+    MOVE_FIELD_NUMBER: _ClassVar[int]
+    PUT_ITEMS_FIELD_NUMBER: _ClassVar[int]
+    REMOVE_ITEMS_FIELD_NUMBER: _ClassVar[int]
+    insert: PaneEdit.Insert
+    replace: PaneEdit.Replace
+    remove: str
+    move: PaneEdit.Move
+    put_items: PaneEdit.Items
+    remove_items: PaneEdit.ItemIds
+    def __init__(self, insert: _Optional[_Union[PaneEdit.Insert, _Mapping]] = ..., replace: _Optional[_Union[PaneEdit.Replace, _Mapping]] = ..., remove: _Optional[str] = ..., move: _Optional[_Union[PaneEdit.Move, _Mapping]] = ..., put_items: _Optional[_Union[PaneEdit.Items, _Mapping]] = ..., remove_items: _Optional[_Union[PaneEdit.ItemIds, _Mapping]] = ...) -> None: ...
+
+class PaneInput(_message.Message):
+    __slots__ = ("kind", "fields")
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    FIELDS_FIELD_NUMBER: _ClassVar[int]
+    kind: str
+    fields: _struct_pb2.Struct
+    def __init__(self, kind: _Optional[str] = ..., fields: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...

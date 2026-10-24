@@ -37,7 +37,9 @@ pub mod install;
 pub mod local; // EXT-23
 pub mod manifest;
 pub mod mcp;
+pub mod content; // TYPES-9
 pub mod outputs; // MB-353
+pub mod pane_edits; // TYPES-9
 pub mod panes;
 pub mod pyenv; // MB-379
 pub mod schema; // EXT-23
@@ -45,6 +47,7 @@ pub mod sdk; // MB-379
 pub mod settings; // MB-383
 pub mod splits; // MB-356
 pub mod version;
+pub mod wire; // TYPES-9
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
@@ -65,6 +68,12 @@ use crate::secrets::Vault;
 use crate::stream::Stream;
 use host::{Host, Launch, NodeMethods};
 use manifest::Manifest;
+use wire::{
+    agents_join_request, AgentsJoinResponse, AgentsSessionsResponse, BoardPostResponse, Call, CommandCancelRequest,
+    CoreCallResponse, CredentialsCodeRequest, CredentialsSignInRequest, CredentialsWaitRequest, FilesGetRequest,
+    FilesGetResponse, FilesListRequest, FilesListResponse, FilesPublishResponse, FilesPutRequest, FilesPutResponse,
+    OwnFile, Reply, RunId, SecretGetResponse, SecretListResponse, SessionEndedRequest, SessionPrepareRequest,
+};
 
 pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -130,13 +139,17 @@ const OWN_POSTS_KEPT: usize = 5000;
 const FILE_PATH_MAX: usize = 200;
 const FILE_TEXT_MAX: usize = 256 << 10;
 
-/// The agents this node runs, each `{handle, client, session_id, thread_id}`, for extensions' `agents.sessions`.
-pub type AgentSessions = Arc<dyn Fn() -> Vec<Value> + Send + Sync>;
+/// The agents this node runs, each with its latest session, for extensions' `agents.sessions`.
+pub type AgentSessions = Arc<dyn Fn() -> Vec<wire::AgentSessionOnMachine> + Send + Sync>;
 
 /// Agents' live sessions in voice calls, for the extension calls `agents.join`, `agents.say`, `agents.interrupt`
 /// and `agents.leave` (docs/dev/call.md "Live sessions"; VOICE-6): the waker's (wakes.rs).
 pub trait LiveCalls: Send + Sync {
-    fn join(&self, j: crate::wakes::LiveJoin, out: crate::runs::LiveOut) -> BoxFuture<'_, Result<Value, String>>;
+    fn join(
+        &self,
+        j: crate::wakes::LiveJoin,
+        out: crate::runs::LiveOut,
+    ) -> BoxFuture<'_, Result<AgentsJoinResponse, String>>;
     fn say(&self, live: i64, text: String) -> BoxFuture<'_, Result<(), String>>;
     fn interrupt(&self, live: i64) -> BoxFuture<'_, Result<(), String>>;
     fn leave(&self, live: i64, why: String) -> BoxFuture<'_, Result<(), String>>;
@@ -546,9 +559,9 @@ impl Extensions {
     }
 
     /// A live session of `ext`'s: refused for one it didn't join.
-    fn own_live(&self, ext: &str, p: &Value) -> Result<(Arc<dyn LiveCalls>, i64), String> {
+    fn own_live(&self, ext: &str, live: &RunId) -> Result<(Arc<dyn LiveCalls>, i64), String> {
         let calls = self.live.lock().unwrap().clone().ok_or("this node runs no live sessions")?;
-        let live = p.get("live").and_then(Value::as_i64).ok_or("live: the session's id, from agents.join")?;
+        let live = wire::run_number(live).ok_or("live: the session's id, from agents.join")?;
         match self.lives.lock().unwrap().get(&live) {
             Some((owner, _)) if owner == ext => Ok((calls, live)),
             Some(_) => Err(format!("live session {live} is another extension's")),
@@ -559,46 +572,78 @@ impl Extensions {
     /// One of `ext`'s calls on agents' live sessions (docs/dev/call.md "Live sessions"; VOICE-6). An agent joins
     /// in the thread of one of `ext`'s own open call panes; what its session says goes to `ext` alone, and only `ext`
     /// speaks to it, interrupts it or takes it out.
-    async fn live_call(&self, ext: &str, method: &str, p: Value) -> Result<Value, String> {
-        let text = |k: &str| p.get(k).and_then(Value::as_str).map(str::to_string);
-        if method != "agents.join" {
-            let (calls, live) = self.own_live(ext, &p)?;
-            return match method {
-                "agents.say" => {
-                    let said = text("text").filter(|t| !t.trim().is_empty()).ok_or("agents.say needs the text")?;
-                    if said.len() > MAX_SAY {
-                        return Err(format!("agents.say's text is over {} KiB", MAX_SAY >> 10));
-                    }
-                    calls.say(live, said).await.map(|_| json!({}))
+    async fn live_call(&self, ext: &str, call: Call) -> Result<Reply, String> {
+        let join = match call {
+            Call::AgentsSay(r) => {
+                let (calls, live) = self.own_live(ext, &r.live)?;
+                let said = Some(r.text).filter(|t| !t.trim().is_empty()).ok_or("agents.say needs the text")?;
+                if said.len() > MAX_SAY {
+                    return Err(format!("agents.say's text is over {} KiB", MAX_SAY >> 10));
                 }
-                "agents.interrupt" => calls.interrupt(live).await.map(|_| json!({})),
-                _ => calls.leave(live, format!("{ext} took it out of the call")).await.map(|_| json!({})),
-            };
-        }
+                return calls.say(live, said).await.map(|_| Reply::AgentsSay(Default::default()));
+            }
+            Call::AgentsInterrupt(r) => {
+                let (calls, live) = self.own_live(ext, &r.live)?;
+                return calls.interrupt(live).await.map(|_| Reply::AgentsInterrupt(Default::default()));
+            }
+            Call::AgentsLeave(r) => {
+                let (calls, live) = self.own_live(ext, &r.live)?;
+                return calls
+                    .leave(live, format!("{ext} took it out of the call"))
+                    .await
+                    .map(|_| Reply::AgentsLeave(Default::default()));
+            }
+            Call::AgentsJoin(join) => join,
+            other => return Err(format!("no method {}", other.method())),
+        };
         let calls = self.live.lock().unwrap().clone().ok_or("this node runs no live sessions")?;
-        let agent = text("agent").filter(|a| !a.is_empty()).ok_or("agents.join needs the agent")?;
-        let pane = text("pane").ok_or("agents.join needs the call's pane")?;
+        let agent = wire::handle_of(&join.agent).filter(|a| !a.is_empty()).ok_or("agents.join needs the agent")?;
+        let pane = Some(join.pane.value.clone()).filter(|p| !p.is_empty()).ok_or("agents.join needs the call's pane")?;
         let thread = self.panes.call_thread(&pane, ext)?;
-        let instructions = text("instructions");
+        let instructions = join.instructions.clone();
         if instructions.as_ref().is_some_and(|i| i.len() > MAX_INSTRUCTIONS) {
             return Err(format!("agents.join's instructions are over {} KiB", MAX_INSTRUCTIONS >> 10));
         }
         let host = self.hosts.lock().unwrap().get(ext).cloned().ok_or_else(|| format!("{ext} isn't running"))?;
         let lives = self.lives.clone();
-        let out: crate::runs::LiveOut = Arc::new(move |method: &'static str, params: Value| {
-            if method == "agents.left" {
-                if let Some(live) = params["live"].as_i64() {
-                    lives.lock().unwrap().remove(&live);
+        let out: crate::runs::LiveOut = Arc::new(move |note: crate::runs::LiveNote| {
+            use crate::runs::LiveNote;
+            match note {
+                LiveNote::Text(n) => host.notify(&n),
+                LiveNote::Tool(n) => host.notify(&n),
+                LiveNote::Turn(n) => host.notify(&n),
+                LiveNote::Left(n) => {
+                    if let Some(live) = wire::run_number(&n.live) {
+                        lives.lock().unwrap().remove(&live);
+                    }
+                    host.notify(&n)
                 }
             }
-            host.notify(method, params).is_ok()
+            .is_ok()
         });
-        let join = crate::wakes::LiveJoin { agent, pane: pane.clone(), thread, instructions, effort: text("effort") };
+        let effort = join.effort.and_then(|e| e.as_known()).and_then(|e| {
+            use agents_join_request::Effort;
+            Some(match e {
+                Effort::EFFORT_LOW => "low",
+                Effort::EFFORT_MEDIUM => "medium",
+                Effort::EFFORT_HIGH => "high",
+                Effort::EFFORT_XHIGH => "xhigh",
+                Effort::EFFORT_MAX => "max",
+                Effort::EFFORT_UNSPECIFIED => return None,
+            })
+        });
+        let join = crate::wakes::LiveJoin {
+            agent: agent.to_string(),
+            pane: pane.clone(),
+            thread,
+            instructions,
+            effort: effort.map(str::to_string),
+        };
         let joined = calls.join(join, out).await?;
-        if let Some(live) = joined["live"].as_i64() {
+        if let Some(live) = wire::run_number(&joined.live) {
             self.lives.lock().unwrap().insert(live, (ext.to_string(), pane));
         }
-        Ok(joined)
+        Ok(Reply::AgentsJoin(joined))
     }
 
     fn ext_state(&self) -> PathBuf {
@@ -1378,45 +1423,45 @@ impl Extensions {
             out.push(p);
             let mut taken = BTreeSet::new();
             if state == "ok" {
-                if let Ok(Value::Array(own)) = host
-                    .call("health.check", self.health_params(host), Duration::from_secs(120), Duration::from_secs(1))
-                    .await
-                {
-                    for o in own.into_iter().take(50) {
-                        let Some(oid) = o.get("id").and_then(Value::as_str).filter(|x| {
-                            (1..=64).contains(&x.len()) && x.chars().all(|c| c.is_alphanumeric() || "_.@+-".contains(c))
-                        }) else {
+                let ask = self.health_params(host);
+                if let Ok(own) = host.call(&ask, Duration::from_secs(120), Duration::from_secs(1)).await {
+                    for o in own.parts.into_iter().take(50) {
+                        let oid = o.id.as_str();
+                        if !((1..=64).contains(&oid.len())
+                            && oid.chars().all(|c| c.is_alphanumeric() || "_.@+-".contains(c)))
+                        {
                             continue;
+                        }
+                        use wire::health::{part::State, Action};
+                        let st = match o.state.as_known() {
+                            Some(State::STATE_OK) => "ok",
+                            Some(State::STATE_FAILING) => "failing",
+                            Some(State::STATE_STOPPED) => "stopped",
+                            _ => "unknown",
                         };
-                        let st = o
-                            .get("state")
-                            .and_then(Value::as_str)
-                            .filter(|x| ["ok", "failing", "stopped", "unknown"].contains(x))
-                            .unwrap_or("unknown");
                         let needs: Vec<&str> = o
-                            .get("needs")
-                            .and_then(Value::as_array)
-                            .map(|a| a.iter().filter_map(Value::as_str).collect())
-                            .unwrap_or_default();
-                        let short = |k: &str, n: usize| {
-                            o.get(k).and_then(|v| match v {
-                                Value::String(s) if !s.is_empty() => Some(s.chars().take(n).collect::<String>()),
-                                Value::Number(x) => Some(x.to_string()),
+                            .needs
+                            .iter()
+                            .filter_map(|a| match a.as_known()? {
+                                Action::ACTION_UPDATE => Some("update"),
+                                Action::ACTION_AUTH => Some("auth"),
+                                Action::ACTION_RESTART => Some("restart"),
                                 _ => None,
                             })
+                            .collect();
+                        let short = |v: &Option<String>, n: usize| {
+                            v.as_deref().filter(|s| !s.is_empty()).map(|s| s.chars().take(n).collect::<String>())
                         };
                         let kind: String =
-                            o.get("kind").and_then(Value::as_str).unwrap_or("item").chars().take(24).collect();
-                        let pname = short("name", 80).unwrap_or_else(|| format!("{name} {oid}"));
-                        let mut q = part(&format!("{pid}/{oid}"), &kind, &pname, None, st, &needs, short("why", 200));
+                            Some(o.kind.as_str()).filter(|k| !k.is_empty()).unwrap_or("item").chars().take(24).collect();
+                        let pname = short(&o.name, 80).unwrap_or_else(|| format!("{name} {oid}"));
+                        let mut q = part(&format!("{pid}/{oid}"), &kind, &pname, None, st, &needs, short(&o.why, 200));
                         q["parent"] = json!(pid);
-                        q["version"] = json!(short("version", 40));
-                        q["latest"] = json!(short("latest", 40));
-                        q["for"] = json!(o
-                            .get("for")
-                            .and_then(Value::as_str)
-                            .filter(|s| !s.is_empty())
-                            .map(|s| s.chars().take(64).collect::<String>()));
+                        q["version"] = json!(short(&o.version, 40));
+                        q["latest"] = json!(short(&o.latest, 40));
+                        q["for"] = json!(wire::handle_of(&o.person)
+                            .map(|h| h.chars().take(64).collect::<String>())
+                            .filter(|s| !s.is_empty()));
                         taken.insert(format!("{pid}/{oid}"));
                         out.push(q);
                     }
@@ -1628,7 +1673,7 @@ impl Extensions {
             }
             Ok(done) => {
                 let mut result = done.result.clone();
-                let mains: Vec<&host::Output> = done.outputs.iter().filter(|o| o.role == "main").collect();
+                let mains: Vec<&host::Output> = done.outputs.iter().filter(|o| o.is_main()).collect();
                 if !mains.is_empty() {
                     match self.publish_outputs(&host, cmd, &done).await {
                         Ok(Some(published)) => result = published,
@@ -1708,53 +1753,65 @@ impl Extensions {
     /// `files.put`, `files.list` and `files.get`: the extension's own files, versioned in the workspace (core's
     /// extfiles.py, EXT-62), so it reads back what it kept from any node it runs on. `id` is the extension the node
     /// runs, never one it names; a bad path or too much text is refused before core is asked.
-    async fn own_files(&self, id: &str, method: &str, p: &Value) -> Result<Value, String> {
-        let said = |status: u16, body: &Value| {
-            let why = body["error"]["message"].as_str().or(body["detail"].as_str());
-            why.map_or_else(|| format!("core answered {status}"), str::to_string)
-        };
+    fn own_files_query(&self) -> Map<String, Value> {
         let mut q = Map::new();
         q.insert("machine".into(), json!(self.opts.machine));
-        if method == "files.list" {
-            let prefix = p.get("prefix").and_then(Value::as_str).unwrap_or("");
-            file_path(prefix, "prefix")?;
-            q.insert("prefix".into(), json!(prefix));
-            let (status, body) = self.core("GET", &format!("/v1/node/extfiles/{id}"), q, None).await?;
-            if status != 200 {
-                return Err(said(status, &body));
-            }
-            return Ok(json!({"files": body.get("files").cloned().unwrap_or_else(|| json!([]))}));
+        q
+    }
+
+    async fn own_file_list(&self, id: &str, r: FilesListRequest) -> Result<Reply, String> {
+        file_path(&r.prefix, "prefix")?;
+        let mut q = self.own_files_query();
+        q.insert("prefix".into(), json!(r.prefix));
+        let (status, body) = self.core("GET", &format!("/v1/node/extfiles/{id}"), q, None).await?;
+        if status != 200 {
+            return Err(core_said(status, &body));
         }
-        let path = p.get("path").and_then(Value::as_str).ok_or_else(|| format!("{method} needs the file's path"))?;
-        file_path(path, "path")?;
-        let at = format!("/v1/node/extfiles/{id}/{path}");
-        if method == "files.put" {
-            let text = p.get("text").and_then(Value::as_str).ok_or("files.put needs the text to keep")?;
-            if text.len() > FILE_TEXT_MAX {
-                return Err(format!("text: at most 256 KiB, and this is {} bytes", text.len()));
-            }
-            let (status, body) = self.core("PUT", &at, q, Some(json!({"text": text}))).await?;
-            if status != 200 {
-                return Err(said(status, &body));
-            }
-            return Ok(json!({"path": path, "version": body["version"]}));
+        let files = body.get("files").and_then(Value::as_array).cloned().unwrap_or_default();
+        Ok(Reply::FilesList(FilesListResponse {
+            files: files.iter().filter_map(|f| own_file(f, None)).collect(),
+            ..Default::default()
+        }))
+    }
+
+    async fn own_file_put(&self, id: &str, r: FilesPutRequest) -> Result<Reply, String> {
+        file_path(&r.path, "path")?;
+        if r.text.len() > FILE_TEXT_MAX {
+            return Err(format!("text: at most 256 KiB, and this is {} bytes", r.text.len()));
         }
-        let version = match p.get("version") {
-            None | Some(Value::Null) => None,
-            Some(v) => Some(v.as_i64().filter(|n| *n > 0).ok_or("files.get's version is a number from 1")?),
-        };
-        if let Some(v) = version {
+        let at = format!("/v1/node/extfiles/{id}/{}", r.path);
+        let (status, body) = self.core("PUT", &at, self.own_files_query(), Some(json!({"text": r.text}))).await?;
+        if status != 200 {
+            return Err(core_said(status, &body));
+        }
+        let version = body["version"].as_i64().and_then(|v| i32::try_from(v).ok()).unwrap_or(0);
+        Ok(Reply::FilesPut(FilesPutResponse { path: r.path, version, ..Default::default() }))
+    }
+
+    async fn own_file_get(&self, id: &str, r: FilesGetRequest) -> Result<Reply, String> {
+        file_path(&r.path, "path")?;
+        if r.path.is_empty() {
+            return Err("files.get needs the file's path".into());
+        }
+        let mut q = self.own_files_query();
+        if let Some(v) = r.version {
+            if v < 1 {
+                return Err("files.get's version is a number from 1".into());
+            }
             q.insert("version".into(), json!(v.to_string()));
         }
-        let (status, body) = self.core("GET", &at, q, None).await?;
+        let (status, body) = self.core("GET", &format!("/v1/node/extfiles/{id}/{}", r.path), q, None).await?;
         if status == 404 {
-            return Err(version.map_or_else(|| format!("no file {path}"), |v| format!("no file {path} at version {v}")));
+            return Err(r.version.map_or_else(
+                || format!("no file {}", r.path),
+                |v| format!("no file {} at version {v}", r.path),
+            ));
         }
         if status != 200 {
-            return Err(said(status, &body));
+            return Err(core_said(status, &body));
         }
-        Ok(json!({"path": path, "version": body["version"], "text": body["text"], "updated_at": body["updated_at"],
-                  "by": body["by"]}))
+        let file = own_file(&body, Some(&r.path)).ok_or("core gave no version of that file")?;
+        Ok(Reply::FilesGet(FilesGetResponse { file: file.into(), ..Default::default() }))
     }
 
     async fn patch(&self, path: &str, body: Value) {
@@ -1820,51 +1877,40 @@ impl Extensions {
 
     /// What the extensions with `[sessions]` add to a run before it starts: {env, account}. Only the
     /// variables each one's manifest names are kept, and one that fails or is slow changes nothing.
-    pub async fn prepare_session(&self, info: Value) -> crate::runs::Prepared {
-        let client = info.get("client").and_then(Value::as_str).unwrap_or("").to_string();
+    pub async fn prepare_session(&self, info: SessionPrepareRequest) -> crate::runs::Prepared {
+        let client = info.client.clone();
         let mut out_env: BTreeMap<String, String> = BTreeMap::new();
         let mut account = None;
         // all asked at once, each run's start waiting on the slowest rather than on them all in turn (rota
         // and github each may ask core for their vault items first), and taken in order as before
         let hosts = self.session_hosts(&client);
         let asks = hosts.iter().map(|host| {
-            let info = info.clone();
+            let info = &info;
             async move {
                 let started = Instant::now();
-                let got = host.call("session.prepare", info, PREPARE_WAIT, Duration::from_secs(1)).await;
+                let got = host.call(info, PREPARE_WAIT, Duration::from_secs(1)).await;
                 (got, started.elapsed())
             }
         });
         let answers = futures_util::future::join_all(asks).await;
         for (host, (got, took)) in hosts.iter().zip(answers) {
             if took >= SLOW_PREPARE {
-                info!(
-                    "{} took {:.1} s to prepare run {}",
-                    host.id,
-                    took.as_secs_f64(),
-                    info.get("run").unwrap_or(&serde_json::Value::Null)
-                );
+                info!("{} took {:.1} s to prepare run {}", host.id, took.as_secs_f64(), info.run.value.trim_start_matches("run_"));
             }
             let got = match got {
                 Ok(v) => v,
                 Err(e) => {
-                    warn!(
-                        "{} couldn't prepare run {}: {e}",
-                        host.id,
-                        info.get("run").unwrap_or(&serde_json::Value::Null)
-                    );
+                    warn!("{} couldn't prepare run {}: {e}", host.id, info.run.value.trim_start_matches("run_"));
                     continue;
                 }
             };
             let allowed = host.manifest.sessions.as_ref().map(|s| s.env.clone()).unwrap_or_default();
-            if let Some(env) = got.get("env").and_then(Value::as_object) {
-                for (k, v) in env {
-                    if let (true, Some(v)) = (allowed.contains(k), v.as_str()) {
-                        out_env.insert(k.clone(), v.to_string());
-                    }
+            for (k, v) in got.env {
+                if allowed.contains(&k) {
+                    out_env.insert(k, v);
                 }
             }
-            if let Some(a) = got.get("account").and_then(Value::as_str) {
+            if let Some(a) = got.account {
                 account = Some(a.chars().take(64).collect());
             }
         }
@@ -1872,19 +1918,12 @@ impl Extensions {
     }
 
     /// Tells them how a run ended, with its account's limits as Claude Code last reported them.
-    pub fn session_ended(&self, info: Value) {
-        let client = info.get("client").and_then(Value::as_str).unwrap_or("").to_string();
-        for host in self.session_hosts(&client) {
+    pub fn session_ended(&self, info: SessionEndedRequest) {
+        for host in self.session_hosts(&info.client) {
             let info = info.clone();
             tokio::spawn(async move {
-                if let Err(e) =
-                    host.call("session.ended", info.clone(), Duration::from_secs(30), Duration::from_secs(1)).await
-                {
-                    warn!(
-                        "{} wasn't told run {} ended: {e}",
-                        host.id,
-                        info.get("run").unwrap_or(&serde_json::Value::Null)
-                    );
+                if let Err(e) = host.call(&info, Duration::from_secs(30), Duration::from_secs(1)).await {
+                    warn!("{} wasn't told run {} ended: {e}", host.id, info.run.value.trim_start_matches("run_"));
                 }
             });
         }
@@ -1983,25 +2022,29 @@ impl Extensions {
     /// `credential.sign_in`: the extension starts its sign-in and gives the link (agent/sign_in.py).
     async fn sign_in(&self, p: &Value) -> Result<(String, Value), String> {
         let (host, form, item) = self.sign_in_form(p)?;
-        let ask = json!({"form": form.id, "label": p.get("label").and_then(Value::as_str).unwrap_or("").to_lowercase(),
-                         "person": p.get("person"), "session": p.get("sign_in").and_then(Value::as_str).unwrap_or("")});
-        let got = host
-            .call("credentials.sign_in", ask, Duration::from_secs(90), Duration::from_secs(30))
-            .await
-            .map_err(|e| e.message)?;
-        let url = got.get("url").and_then(Value::as_str).filter(|u| u.starts_with("https://"));
+        let person = p.get("person").and_then(Value::as_str).filter(|h| !h.is_empty()).map(wire::member);
+        let ask = CredentialsSignInRequest {
+            form: form.id.clone(),
+            label: p.get("label").and_then(Value::as_str).unwrap_or("").to_lowercase(),
+            person: person.into(),
+            session: wire::SignInId { value: p.get("sign_in").and_then(Value::as_str).unwrap_or("").to_string(), ..Default::default() }
+                .into(),
+            ..Default::default()
+        };
+        let got = host.call(&ask, Duration::from_secs(90), Duration::from_secs(30)).await.map_err(|e| e.message)?;
+        let url = Some(got.url.as_str()).filter(|u| u.starts_with("https://"));
         let url = url.ok_or_else(|| format!("{} didn't give a sign-in link", host.manifest.extension.name))?;
         let prompt: String = got
-            .get("prompt")
-            .and_then(Value::as_str)
+            .prompt
+            .as_deref()
             .unwrap_or("Sign in, then paste the code the page shows.")
             .chars()
             .take(200)
             .collect();
         let mut out = json!({"url": url, "prompt": prompt, "item": item});
         // one that finishes by itself (EXT-69): the code the person enters on the page, and nothing to paste back
-        if got.get("waits").and_then(Value::as_bool) == Some(true) {
-            let code: String = got.get("code").and_then(Value::as_str).unwrap_or("").chars().take(64).collect();
+        if got.waits {
+            let code: String = got.code.as_deref().unwrap_or("").chars().take(64).collect();
             if code.is_empty() {
                 return Err(format!("{} said its sign-in waits but gave no code", host.manifest.extension.name));
             }
@@ -2016,11 +2059,13 @@ impl Extensions {
     async fn sign_in_wait(&self, p: &Value) -> Result<(String, Value), String> {
         let (host, form, item) = self.sign_in_form(p)?;
         let sign_in = p.get("sign_in").and_then(Value::as_str).unwrap_or("").to_string();
-        let got = host
-            .call("credentials.wait", json!({"form": form.id, "session": sign_in}), SIGN_IN_WAIT, Duration::from_secs(30))
-            .await
-            .map_err(|e| e.message)?;
-        let value = got.get("value").and_then(Value::as_str).filter(|v| !v.is_empty());
+        let ask = CredentialsWaitRequest {
+            form: form.id.clone(),
+            session: wire::SignInId { value: sign_in.clone(), ..Default::default() }.into(),
+            ..Default::default()
+        };
+        let got = host.call(&ask, SIGN_IN_WAIT, Duration::from_secs(30)).await.map_err(|e| e.message)?;
+        let value = Some(got.value.as_str()).filter(|v| !v.is_empty());
         let value = value.ok_or_else(|| format!("{} didn't give a value", host.manifest.extension.name))?;
         self.store_signed_in(&sign_in, &item, value).await
     }
@@ -2037,16 +2082,14 @@ impl Extensions {
         if status >= 300 || code.is_empty() {
             return Err("no code to give it: paste the code the page showed in the app".into());
         }
-        let got = host
-            .call(
-                "credentials.code",
-                json!({"form": form.id, "session": sign_in, "code": code}),
-                Duration::from_secs(180),
-                Duration::from_secs(30),
-            )
-            .await
-            .map_err(|e| e.message)?;
-        let value = got.get("value").and_then(Value::as_str).filter(|v| !v.is_empty());
+        let ask = CredentialsCodeRequest {
+            form: form.id.clone(),
+            session: wire::SignInId { value: sign_in.clone(), ..Default::default() }.into(),
+            code: code.to_string(),
+            ..Default::default()
+        };
+        let got = host.call(&ask, Duration::from_secs(180), Duration::from_secs(30)).await.map_err(|e| e.message)?;
+        let value = Some(got.value.as_str()).filter(|v| !v.is_empty());
         let value = value.ok_or_else(|| format!("{} didn't give a value", host.manifest.extension.name))?;
         self.store_signed_in(&sign_in, &item, value).await
     }
@@ -2123,30 +2166,31 @@ impl Drop for CancelOnDrop {
         if self.armed {
             let (host, cid) = (self.host.clone(), self.cid.clone());
             tokio::spawn(async move {
-                let _ = host.request("command.cancel", json!({"id": cid}), Duration::from_secs(10)).await;
+                let stop = CommandCancelRequest { id: wire::command_id(&cid).into(), ..Default::default() };
+                let _ = host.request(&stop, Duration::from_secs(10)).await;
             });
         }
     }
 }
 
 impl crate::runs::Hooks for Extensions {
-    fn prepare(&self, info: Value) -> BoxFuture<'_, crate::runs::Prepared> {
+    fn prepare(&self, info: SessionPrepareRequest) -> BoxFuture<'_, crate::runs::Prepared> {
         Box::pin(self.prepare_session(info))
     }
-    fn ended(&self, info: Value) -> BoxFuture<'_, ()> {
+    fn ended(&self, info: SessionEndedRequest) -> BoxFuture<'_, ()> {
         Box::pin(async move { self.session_ended(info) })
     }
 }
 
 impl NodeMethods for Extensions {
-    fn answer<'a>(&'a self, manifest: &'a Manifest, method: &'a str, p: Value) -> BoxFuture<'a, Result<Value, String>> {
+    fn answer<'a>(&'a self, manifest: &'a Manifest, call: Call) -> BoxFuture<'a, Result<Reply, String>> {
         Box::pin(async move {
             let id = manifest.id();
-            match method {
-                "secret.list" => {
+            match call {
+                Call::SecretList(r) => {
                     // under its own prefix or one its permissions cover (`github.` for `github.*`), and only the
                     // names it may open: so it learns nothing it couldn't already open (EXT-36)
-                    let prefix = p.get("prefix").and_then(Value::as_str).unwrap_or("").to_string();
+                    let prefix = r.prefix;
                     if !manifest.lists_secrets(&prefix) {
                         let may: Vec<String> = manifest.secret_prefixes().iter().map(|p| format!("\"{p}\"")).collect();
                         return Err(format!("secret.list takes a prefix {id} may list: {}", may.join(", ")));
@@ -2155,84 +2199,77 @@ impl NodeMethods for Extensions {
                         self.vault_names(&prefix).await?.into_iter().filter(|n| manifest.allows_secret(n)).collect();
                     names.sort();
                     names.dedup();
-                    Ok(json!({"names": names}))
+                    Ok(Reply::SecretList(SecretListResponse { names, ..Default::default() }))
                 }
-                "secret.get" => {
-                    let name = p.get("name").and_then(Value::as_str).unwrap_or("");
-                    if !manifest.allows_secret(name) {
+                Call::SecretGet(r) => {
+                    let name = r.name;
+                    if !manifest.allows_secret(&name) {
                         return Err(format!("{id} may not use the secret {name:?}: it isn't in its permissions"));
                     }
-                    let value = self.open_secret(name).await?;
+                    let value = self.open_secret(&name).await?;
                     info!("extension {id} used the secret {name}");
-                    Ok(json!({"value": value}))
+                    Ok(Reply::SecretGet(SecretGetResponse { value, ..Default::default() }))
                 }
-                "files.publish" => {
+                Call::FilesPublish(r) => {
                     let files = self.files.lock().unwrap().clone().ok_or("this node can't publish files yet")?;
                     let mut roots: Vec<PathBuf> = manifest.permissions.folders.iter().map(|f| expand(f)).collect();
                     roots.push(self.ext_state().join(id));
-                    let body = p.get("body").cloned().unwrap_or(p);
+                    let body = r.body.as_option().map(wire::from_struct).unwrap_or_else(|| json!({}));
                     let published = files.publish(body, &roots).await.map_err(|e| format!("{e:#}"))?;
                     if let Some(message) = published.get("message_id").and_then(Value::as_i64) {
                         self.keep_own_post(id, message);
                     }
-                    Ok(published)
+                    Ok(Reply::FilesPublish(published_as_reply(&published)))
                 }
-                "files.put" | "files.list" | "files.get" => self.own_files(id, method, &p).await,
-                "agents.sessions" => {
+                Call::FilesPut(r) => self.own_file_put(id, r).await,
+                Call::FilesList(r) => self.own_file_list(id, r).await,
+                Call::FilesGet(r) => self.own_file_get(id, r).await,
+                Call::AgentsSessions(_) => {
                     if !manifest.permissions.agents {
                         return Err(format!(
                             "{id} may not list this node's agents: its permissions have no agents = true"
                         ));
                     }
                     let agents = self.agents.lock().unwrap().clone().ok_or("this node runs no agents")?;
-                    Ok(json!({"agents": agents()}))
+                    Ok(Reply::AgentsSessions(AgentsSessionsResponse { agents: agents(), ..Default::default() }))
                 }
-                "agents.join" | "agents.say" | "agents.interrupt" | "agents.leave" => {
+                call @ (Call::AgentsJoin(_) | Call::AgentsSay(_) | Call::AgentsInterrupt(_) | Call::AgentsLeave(_)) => {
                     if !manifest.permissions.agents {
                         return Err(format!(
                             "{id} may not have agents join calls: its permissions have no agents = true"
                         ));
                     }
-                    self.live_call(id, method, p).await
+                    self.live_call(id, call).await
                 }
-                "board.post" => {
+                Call::BoardPost(r) => {
                     if !manifest.permissions.post {
                         return Err(format!("{id} may not post on the board: its permissions have no post = true"));
                     }
-                    let thread = p
-                        .get("thread_id")
-                        .and_then(Value::as_i64)
-                        .filter(|t| *t > 0)
-                        .ok_or("board.post needs the thread_id to post in")?;
-                    let text = p.get("text").and_then(Value::as_str).filter(|t| !t.trim().is_empty());
+                    let thread = wire::thread_number(&r.thread)
+                        .ok_or("board.post needs the thread to post in (thr_<number>)")?;
+                    let text = Some(r.text.as_str()).filter(|t| !t.trim().is_empty());
                     let text = text.ok_or("board.post needs the text to post")?;
                     if text.trim_start().starts_with('/') {
                         // core would run one (`/pin`, `/github watch`) as the machine
                         return Err("board.post posts text, never a slash command".into());
                     }
                     // stats, tables, charts… under the text, as agents' posts have (James, thread 649 [16650])
-                    let blocks = match p.get("blocks") {
-                        None | Some(Value::Null) => None,
-                        Some(b) if b.is_array() => Some(b.clone()),
-                        Some(_) => return Err("board.post's blocks are a list of blocks".into()),
-                    };
+                    let blocks = (!r.blocks.is_empty()).then(|| serde_json::to_value(&r.blocks).expect("encodes"));
                     let message = self.post_in(thread, text, blocks).await?;
                     self.keep_own_post(id, message);
                     info!("extension {id} posted [{message}] in thread {thread}");
-                    Ok(json!({"message_id": message}))
+                    Ok(Reply::BoardPost(BoardPostResponse { post: wire::post_id(message).into(), ..Default::default() }))
                 }
-                "core.call" => {
-                    let m = p.get("method").and_then(Value::as_str).unwrap_or("GET").to_uppercase();
-                    let full = p.get("path").and_then(Value::as_str).unwrap_or("");
+                Call::CoreCall(r) => {
+                    let m = if r.method.is_empty() { "GET".to_string() } else { r.method.to_uppercase() };
+                    let full = r.path.as_str();
                     let (path, query_string) = full.split_once('?').unwrap_or((full, ""));
                     if let Some(message) =
                         path.strip_prefix(OWN_POST).filter(|_| m == "GET").and_then(|n| n.parse::<i64>().ok())
                     {
                         if !self.own_posts(id).contains(&message) {
                             let why = format!("{id} made no post {message}");
-                            return Ok(
-                                json!({"status": 404, "body": {"error": {"code": "not_found", "message": why}}}),
-                            );
+                            return Ok(core_reply(404, &json!({"error": {"code": "not_found", "message": why}})));
                         }
                         let (status, body) = self.core("GET", path, Map::new(), None).await?;
                         let body = match body {
@@ -2241,15 +2278,15 @@ impl NodeMethods for Extensions {
                             ),
                             other => other,
                         };
-                        return Ok(json!({"status": status, "body": body}));
+                        return Ok(core_reply(status, &body));
                     }
                     let ok = CORE_CALLS.iter().any(|(cm, prefix)| *cm == m && path.starts_with(prefix))
                         && !path.contains("..");
                     if !ok {
                         return Err(format!("{id} may not call {m} {path} on core"));
                     }
-                    let body = p.get("body").cloned();
-                    let (status, body) = if p.get("gzip").and_then(Value::as_bool) == Some(true) {
+                    let body = r.body.as_option().map(wire::from_value);
+                    let (status, body) = if r.gzip {
                         let files =
                             self.files.lock().unwrap().clone().ok_or("this node can't send gzipped calls yet")?;
                         files
@@ -2257,22 +2294,72 @@ impl NodeMethods for Extensions {
                             .await
                             .map_err(|e| format!("{e:#}"))?
                     } else {
-                        let mut query = p.get("query").and_then(Value::as_object).cloned().unwrap_or_default();
+                        let mut query = r.query.as_option().map(wire::from_struct).and_then(|q| match q {
+                            Value::Object(o) => Some(o),
+                            _ => None,
+                        });
+                        let mut query = query.take().unwrap_or_default();
                         for pair in query_string.split('&').filter(|x| !x.is_empty()) {
                             let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
                             query.insert(unescape(k), json!(unescape(v)));
                         }
                         self.core(&m, path, query, body).await?
                     };
-                    Ok(json!({"status": status, "body": body}))
+                    Ok(core_reply(status, &body))
                 }
-                "oauth.load" | "oauth.save" | "oauth.people" if manifest.mcp.is_some() => {
-                    self.oauth(manifest, method, p).await
+                call @ (Call::OauthLoad(_) | Call::OauthSave(_) | Call::OauthPeople(_)) if manifest.mcp.is_some() => {
+                    self.oauth(manifest, call).await
                 }
-                other => Err(format!("no method {other}")),
+                other => Err(format!("no method {}", other.method())),
             }
         })
     }
+}
+
+/// core's answer to a published file as `files.publish` gives it: the file, its version and the post it made.
+fn published_as_reply(published: &Value) -> FilesPublishResponse {
+    let number = |k: &str| published.get(k).and_then(Value::as_i64).filter(|n| *n > 0);
+    FilesPublishResponse {
+        file: number("asset_id").map(|n| crate::types::pointman::v1::FileId { value: format!("file_{n}"), ..Default::default() }).into(),
+        version: number("version_id")
+            .map(|n| crate::types::pointman::v1::FileVersionId { value: format!("ver_{n}"), ..Default::default() })
+            .into(),
+        post: number("message_id").map(wire::post_id).into(),
+        ..Default::default()
+    }
+}
+
+/// core's answer to an extension's `core.call`.
+fn core_reply(status: u16, body: &Value) -> Reply {
+    Reply::CoreCall(CoreCallResponse {
+        status: i32::from(status),
+        body: Some(wire::to_value(body)).into(),
+        ..Default::default()
+    })
+}
+
+/// What core said was wrong in an answer that wasn't what was asked for.
+fn core_said(status: u16, body: &Value) -> String {
+    let why = body["error"]["message"].as_str().or(body["detail"].as_str());
+    why.map_or_else(|| format!("core answered {status}"), str::to_string)
+}
+
+/// One of an extension's own files as core's extfiles route gives it (`updated_at`, `by`, and `text` for one file's
+/// own answer), as `pointman.extension.v1.OwnFile`.
+fn own_file(f: &Value, path: Option<&str>) -> Option<OwnFile> {
+    let mut o = Map::new();
+    o.insert("path".into(), f.get("path").cloned().or_else(|| path.map(|p| json!(p)))?);
+    o.insert("version".into(), f.get("version")?.clone());
+    if let Some(at) = f.get("updated_at").filter(|v| v.is_string()) {
+        o.insert("updatedAt".into(), at.clone());
+    }
+    if let Some(by) = f.get("by").and_then(Value::as_str) {
+        o.insert("by".into(), json!({"value": by}));
+    }
+    if let Some(text) = f.get("text").filter(|v| v.is_string()) {
+        o.insert("text".into(), text.clone());
+    }
+    wire::decode(Value::Object(o)).ok()
 }
 
 /// A path of an extension's own file (or a prefix of them, which may be empty), as core's extfiles.py takes one:
@@ -2805,11 +2892,11 @@ for line in sys.stdin:
         let host = x.hosts.lock().unwrap().get("demo").cloned().unwrap();
         assert!(host.started(Duration::from_secs(10)).await, "{:?}", host.error());
 
-        let got = x.prepare_session(json!({"run": 1, "handle": "scene", "client": "claude"})).await;
+        let got = x.prepare_session(wire::decode(json!({"run": {"value": "run_1"}, "handle": {"handle": "scene"}, "client": "claude"})).unwrap()).await;
         assert_eq!(got.env, vec![("DEMO_TOKEN".to_string(), "t-scene".to_string())]);
         assert_eq!(got.account.as_deref(), Some("work"));
         // a codex run: not one of its clients
-        let none = x.prepare_session(json!({"run": 2, "handle": "scene", "client": "codex"})).await;
+        let none = x.prepare_session(wire::decode(json!({"run": {"value": "run_2"}, "handle": {"handle": "scene"}, "client": "codex"})).unwrap()).await;
         assert!(none.env.is_empty() && none.account.is_none());
         x.stop();
         let _ = std::fs::remove_dir_all(&dir);
