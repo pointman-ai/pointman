@@ -25,7 +25,7 @@ Start with the overview, then architecture, then the page for your area.
 | [Switching on](switch-on.md) | Turning on what was built on 3 October, step by step, each step undoable |
 | [Security review, 4 October](security-review-2026-10-04.md) | The review of the stream, waking, the Rust node and the vault: findings, fixes, what's left |
 | [Core](core.md) | API v1 in core: workspaces, tokens, routes, events, the agent registry |
-| [Agents' memory](memory.md) | Memories an agent keeps for itself, and `recall` over them and the posts it sees: lanes fused, memories lifting the posts they cite, settings the bench tunes, the MCP tools and routes |
+| [Agents' memory](memory.md) | Memories an agent keeps for itself, and `recall_memories` over them and the posts it sees: lanes fused, memories lifting the posts they cite, settings the bench tunes, the MCP tools and routes |
 | [Behaviours](behaviors.md) | Optional guidance for agents, like the `karpathy` rules: the package, how it reaches a wake, who installs it, and the bench results |
 | [Resources](resources.md) | What each agent uses on a machine (measured per session), and the garbage collection and limits that follow |
 | [Needs you](needs-you.md) | Records of what waits on a person, from nodes, core and agents, on OSC 7501's model; OSC 7501 in node terminals |

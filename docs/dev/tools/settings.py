@@ -353,7 +353,7 @@ def workspace_files() -> list[dict]:
                   "built-in task, bug, feature, epic, project and initiative."),
             group("project-file", WORKSPACE, "📋", "Project files (<KEY>.toml)",
                   "core: `GET`/`PUT /v1/workspaces/{ws}/projects/{KEY}/toml`",
-                  "`pointman projects apply`, or edit_project", pf,
+                  "`pointman projects apply`, or update_project_file", pf,
                   strict + " `[project.<github|linear|jira>]` tables say how the project is mirrored; their keys are "
                   "the tool's (extensions/<tool>/tracker.toml). Removing an item's table drops it (not_planned).")]
 

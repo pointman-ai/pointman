@@ -166,6 +166,9 @@ def test_calls_through_the_tools(env):  # noqa: F811
     assert not err, text
     assert line(text, "ref") == "TY-1" and line(text, "priority") == "high"
     assert re.search(r"^  title: Every tool$", text, re.M) and re.search(r"^  target: 2026-11-01$", text, re.M)
+    # an error says what its details say (ApiError.more): a project file's problems by line
+    text, err = call(c, scene, "update_project_file", project="TY", text='[project]\nkey = "TY"\ntitle = \n')
+    assert err and "- line 3, column" in text, text
     text, err = call(c, scene, "update_task", task="TY-1", title="Every typed tool")
     assert not err and re.search(r"^  title: Every typed tool$", text, re.M), text
     # what the route refuses, the tool refuses: no blocks, a call only people make, a missing post

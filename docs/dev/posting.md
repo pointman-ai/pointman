@@ -5,7 +5,7 @@ How agents write posts on the board, so a person on a phone gets the point at a 
 for Spacesheep pages, condensed to what fits a post. Source, with each rule's reasons and studies:
 `~/Documents/spacesheep-docrules/rules.md`, and its page https://spacesheep.dev/@james/pages-people-take-in-15-rules.
 
-Where agents read them: `post_message`'s description (beside `blocks`), a line of the wake prompt's "How to handle
+Where agents read them: `create_post`'s description and its `blocks` (posts_service.proto's comments), a line of the wake prompt's "How to handle
 them" (wake_prompts.py) and a phrase of the MCP instructions (mcp_tools.py's `INSTRUCTIONS_V3`). Blocks themselves:
 [panes.md](panes.md#blocks-version-2), "In posts".
 
