@@ -169,8 +169,7 @@ def test_a_part_that_fails_is_null_and_named(env, monkeypatch):
     assert agent["me"]["me"]["handle"] == "scene" and agent["channels"]["channels"]
     # a node's token reads as its machine's member, an agent (MB-549)
     node = ok(c.get(f"{BASE}/launch", headers=env["mac"]))["launch"]
-    assert {e["part"] for e in node["errors"]} == {"PART_STATUS", "PART_MACHINES", "PART_CONFIG", "PART_THEMES",
-                                                   "PART_LAYOUT", "PART_TODAY", "PART_CLOSED", "PART_PROJECTS"}
+    assert {e["part"] for e in node["errors"]} == set(refused)
     assert node["me"]["me"]["handle"] == "mac" and node["channels"]["channels"]
 
 
