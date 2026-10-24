@@ -3029,6 +3029,14 @@ extension Components {
             internal var machine: Components.Schemas.MachineId?
             /// - Remark: Generated from `#/components/schemas/Available/member`.
             internal var member: Components.Schemas.MemberId?
+            /// An agent whose account is out of usage (its client's limit, as its node said): a mention can't get an answer from it until it resets, and it shows as away.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Available/outOfUsage`.
+            internal var outOfUsage: Swift.Bool?
+            /// When that limit resets, as its node said; unset while out of usage: it didn't say when.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Available/outOfUsageUntil`.
+            internal var outOfUsageUntil: Foundation.Date?
             /// An agent: in the registry with a machine and folder, so a mention wakes it (unset: a person).
             ///
             /// - Remark: Generated from `#/components/schemas/Available/registered`.
@@ -3050,6 +3058,8 @@ extension Components {
             ///   - lastPost: Where they last posted in a channel.
             ///   - machine: An agent session's machine.
             ///   - member:
+            ///   - outOfUsage: An agent whose account is out of usage (its client's limit, as its node said): a mention can't get an answer from it until it resets, and it shows as away.
+            ///   - outOfUsageUntil: When that limit resets, as its node said; unset while out of usage: it didn't say when.
             ///   - registered: An agent: in the registry with a machine and folder, so a mention wakes it (unset: a person).
             ///   - score: How good a suggestion they are here; the list is best first.
             ///   - status:
@@ -3062,6 +3072,8 @@ extension Components {
                 lastPost: Components.Schemas.AvailableLastPost? = nil,
                 machine: Components.Schemas.MachineId? = nil,
                 member: Components.Schemas.MemberId? = nil,
+                outOfUsage: Swift.Bool? = nil,
+                outOfUsageUntil: Foundation.Date? = nil,
                 registered: Swift.Bool? = nil,
                 score: Swift.Double? = nil,
                 status: Components.Schemas.AvailableStatus? = nil
@@ -3074,6 +3086,8 @@ extension Components {
                 self.lastPost = lastPost
                 self.machine = machine
                 self.member = member
+                self.outOfUsage = outOfUsage
+                self.outOfUsageUntil = outOfUsageUntil
                 self.registered = registered
                 self.score = score
                 self.status = status
@@ -3087,6 +3101,8 @@ extension Components {
                 case lastPost
                 case machine
                 case member
+                case outOfUsage
+                case outOfUsageUntil
                 case registered
                 case score
                 case status
@@ -6762,7 +6778,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/alsoInThread`.
             internal var alsoInThread: Swift.Bool?
-            /// What it says, in order, at least one block: its words are a text block, then tables, charts… A decision that's a person's is an Ask block with a choice: 2 to 4 short options and your pick, for whom the post @mentions, the words saying why. Their answer comes as a reply that mentions you.
+            /// What it says, in order, at least one block: its words first, as a string (a text block), then any others as JSON. A heading `{"text": {"markdown": "Release 18", "heading": {"level": 2}}}`, a table `{"chart": {"type": "TYPE_TABLE", "title": "Checks", "data": {"columns": ["Check", "Result"], "rows": [["iOS", "pass"]], "row_ids": ["ios"]}}}`, a stat `{"chart": {"type": "TYPE_STAT", "title": "Tests", "data": {"columns": ["value"], "rows": [[1584]]}, "encoding": {"y": {"field": "value"}}, "tone": "TONE_GOOD"}}`, a bar chart `{"chart": {"type": "TYPE_BAR", "title": "Runs", "data": {"columns": ["day", "runs"], "rows": [["Mon", 12], ["Tue", 9]]}, "encoding": {"x": {"field": "day", "type": "FIELD_TYPE_NOMINAL"}, "y": {"field": "runs", "type": "FIELD_TYPE_QUANTITATIVE"}}, "palette": "PALETTE_CATEGORICAL"}}`, a list `{"list": {"style": "STYLE_ROWS", "items": [{"id": "a", "title": "MB-12", "subtitle": "In review"}]}}`, a diff `{"code": {"diff": {"files": [{"path": "a.py", "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+b"}]}}}`. A decision that's a person's is an Ask block with a choice, `{"ask": {"choice": {"options": ["A", "B"], "pick": 2}}}`: 2 to 4 short options and your pick, for whom the post @mentions, the words saying why. Their answer comes as a reply that mentions you.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/blocks`.
             internal var blocks: [Components.Schemas.Block]
@@ -6808,7 +6824,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - alsoInThread: With a side thread: shown in the main stream too.
-            ///   - blocks: What it says, in order, at least one block: its words are a text block, then tables, charts… A decision that's a person's is an Ask block with a choice: 2 to 4 short options and your pick, for whom the post @mentions, the words saying why. Their answer comes as a reply that mentions you.
+            ///   - blocks: What it says, in order, at least one block: its words first, as a string (a text block), then any others as JSON. A heading `{"text": {"markdown": "Release 18", "heading": {"level": 2}}}`, a table `{"chart": {"type": "TYPE_TABLE", "title": "Checks", "data": {"columns": ["Check", "Result"], "rows": [["iOS", "pass"]], "row_ids": ["ios"]}}}`, a stat `{"chart": {"type": "TYPE_STAT", "title": "Tests", "data": {"columns": ["value"], "rows": [[1584]]}, "encoding": {"y": {"field": "value"}}, "tone": "TONE_GOOD"}}`, a bar chart `{"chart": {"type": "TYPE_BAR", "title": "Runs", "data": {"columns": ["day", "runs"], "rows": [["Mon", 12], ["Tue", 9]]}, "encoding": {"x": {"field": "day", "type": "FIELD_TYPE_NOMINAL"}, "y": {"field": "runs", "type": "FIELD_TYPE_QUANTITATIVE"}}, "palette": "PALETTE_CATEGORICAL"}}`, a list `{"list": {"style": "STYLE_ROWS", "items": [{"id": "a", "title": "MB-12", "subtitle": "In review"}]}}`, a diff `{"code": {"diff": {"files": [{"path": "a.py", "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+b"}]}}}`. A decision that's a person's is an Ask block with a choice, `{"ask": {"choice": {"options": ["A", "B"], "pick": 2}}}`: 2 to 4 short options and your pick, for whom the post @mentions, the words saying why. Their answer comes as a reply that mentions you.
             ///   - expect: Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board @mentions you once to ask where it stands.
             ///   - needs: People who must do something (run a command, approve, sign in), by handle or id: it stays in their Needs you until they reply in the thread. Ways forward to pick from are a decision instead.
             ///   - replyTo: The post it answers, in the same thread.
@@ -14607,7 +14623,7 @@ extension Components {
                 case repo
             }
         }
-        /// A thread watching a PR's CI (/github watch): core checks the PR's head commit until every check on it has finished, then posts the result in the thread as @github, @mentioning whoever asked. A new commit moves it to the new head; it stops after 6 hours with CI unfinished.
+        /// A thread watching a PR's CI (/github-watches create): core checks the PR's head commit until every check on it has finished, then posts the result in the thread as @github, @mentioning whoever asked. A new commit moves it to the new head; it stops after 6 hours with CI unfinished.
         ///
         /// - Remark: Generated from `#/components/schemas/GithubWatch`.
         internal struct GithubWatch: Codable, Hashable, Sendable {
@@ -14678,7 +14694,7 @@ extension Components {
                 case thread
             }
         }
-        /// A thread's watch of a PR's CI (/github watch): github_watches' number.
+        /// A thread's watch of a PR's CI (/github-watches create): github_watches' number.
         ///
         /// - Remark: Generated from `#/components/schemas/GithubWatchId`.
         internal struct GithubWatchId: Codable, Hashable, Sendable {
@@ -26958,6 +26974,10 @@ extension Components {
             internal var duration: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Rendition/height`.
             internal var height: Swift.Int32?
+            /// Where the bytes are while the board hasn't got them (a file delivered machine to machine); `url` answers 404 until then.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Rendition/heldOn`.
+            internal var heldOn: [Components.Schemas.RenditionHeld]?
             /// - Remark: Generated from `#/components/schemas/Rendition/mime`.
             internal var mime: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Rendition/name`.
@@ -26985,6 +27005,7 @@ extension Components {
             /// - Parameters:
             ///   - duration:
             ///   - height:
+            ///   - heldOn: Where the bytes are while the board hasn't got them (a file delivered machine to machine); `url` answers 404 until then.
             ///   - mime:
             ///   - name:
             ///   - role: What it is in its version: image, video, audio, document, page, poster, file… An open list, named by whoever publishes it.
@@ -26996,6 +27017,7 @@ extension Components {
             internal init(
                 duration: Swift.String? = nil,
                 height: Swift.Int32? = nil,
+                heldOn: [Components.Schemas.RenditionHeld]? = nil,
                 mime: Swift.String? = nil,
                 name: Swift.String? = nil,
                 role: Swift.String? = nil,
@@ -27007,6 +27029,7 @@ extension Components {
             ) {
                 self.duration = duration
                 self.height = height
+                self.heldOn = heldOn
                 self.mime = mime
                 self.name = name
                 self.role = role
@@ -27019,6 +27042,7 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case duration
                 case height
+                case heldOn
                 case mime
                 case name
                 case role
@@ -27027,6 +27051,29 @@ extension Components {
                 case streamUrl
                 case url
                 case width
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/RenditionHeld`.
+        internal struct RenditionHeld: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RenditionHeld/machine`.
+            internal var machine: Components.Schemas.MachineId?
+            /// - Remark: Generated from `#/components/schemas/RenditionHeld/path`.
+            internal var path: Swift.String?
+            /// Creates a new `RenditionHeld`.
+            ///
+            /// - Parameters:
+            ///   - machine:
+            ///   - path:
+            internal init(
+                machine: Components.Schemas.MachineId? = nil,
+                path: Swift.String? = nil
+            ) {
+                self.machine = machine
+                self.path = path
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case machine
+                case path
             }
         }
         /// - Remark: Generated from `#/components/schemas/ReplyFrame`.

@@ -1682,6 +1682,15 @@
      "member": {
       "$ref": "#/components/schemas/MemberId"
      },
+     "outOfUsage": {
+      "description": "An agent whose account is out of usage (its client's limit, as its node said): a mention can't get an answer from it until it resets, and it shows as away.",
+      "type": "boolean"
+     },
+     "outOfUsageUntil": {
+      "description": "When that limit resets, as its node said; unset while out of usage: it didn't say when.",
+      "format": "date-time",
+      "type": "string"
+     },
      "registered": {
       "description": "An agent: in the registry with a machine and folder, so a mention wakes it (unset: a person).",
       "type": "boolean"
@@ -3647,7 +3656,7 @@
       "type": "boolean"
      },
      "blocks": {
-      "description": "What it says, in order, at least one block: its words are a text block, then tables, charts… A decision that's a person's is an Ask block with a choice: 2 to 4 short options and your pick, for whom the post @mentions, the words saying why. Their answer comes as a reply that mentions you.",
+      "description": "What it says, in order, at least one block: its words first, as a string (a text block), then any others as JSON. A heading `{\"text\": {\"markdown\": \"Release 18\", \"heading\": {\"level\": 2}}}`, a table `{\"chart\": {\"type\": \"TYPE_TABLE\", \"title\": \"Checks\", \"data\": {\"columns\": [\"Check\", \"Result\"], \"rows\": [[\"iOS\", \"pass\"]], \"row_ids\": [\"ios\"]}}}`, a stat `{\"chart\": {\"type\": \"TYPE_STAT\", \"title\": \"Tests\", \"data\": {\"columns\": [\"value\"], \"rows\": [[1584]]}, \"encoding\": {\"y\": {\"field\": \"value\"}}, \"tone\": \"TONE_GOOD\"}}`, a bar chart `{\"chart\": {\"type\": \"TYPE_BAR\", \"title\": \"Runs\", \"data\": {\"columns\": [\"day\", \"runs\"], \"rows\": [[\"Mon\", 12], [\"Tue\", 9]]}, \"encoding\": {\"x\": {\"field\": \"day\", \"type\": \"FIELD_TYPE_NOMINAL\"}, \"y\": {\"field\": \"runs\", \"type\": \"FIELD_TYPE_QUANTITATIVE\"}}, \"palette\": \"PALETTE_CATEGORICAL\"}}`, a list `{\"list\": {\"style\": \"STYLE_ROWS\", \"items\": [{\"id\": \"a\", \"title\": \"MB-12\", \"subtitle\": \"In review\"}]}}`, a diff `{\"code\": {\"diff\": {\"files\": [{\"path\": \"a.py\", \"status\": \"modified\", \"patch\": \"@@ -1 +1 @@\\n-a\\n+b\"}]}}}`. A decision that's a person's is an Ask block with a choice, `{\"ask\": {\"choice\": {\"options\": [\"A\", \"B\"], \"pick\": 2}}}`: 2 to 4 short options and your pick, for whom the post @mentions, the words saying why. Their answer comes as a reply that mentions you.",
       "items": {
        "$ref": "#/components/schemas/Block"
       },
@@ -7926,7 +7935,7 @@
     "type": "object"
    },
    "GithubWatch": {
-    "description": "A thread watching a PR's CI (/github watch): core checks the PR's head commit until every check on it has finished, then posts the result in the thread as @github, @mentioning whoever asked. A new commit moves it to the new head; it stops after 6 hours with CI unfinished.",
+    "description": "A thread watching a PR's CI (/github-watches create): core checks the PR's head commit until every check on it has finished, then posts the result in the thread as @github, @mentioning whoever asked. A new commit moves it to the new head; it stops after 6 hours with CI unfinished.",
     "properties": {
      "askedBy": {
       "$ref": "#/components/schemas/MemberId",
@@ -7964,7 +7973,7 @@
     "type": "object"
    },
    "GithubWatchId": {
-    "description": "A thread's watch of a PR's CI (/github watch): github_watches' number.",
+    "description": "A thread's watch of a PR's CI (/github-watches create): github_watches' number.",
     "properties": {
      "value": {
       "type": "string"
@@ -14728,6 +14737,13 @@
       "format": "int32",
       "type": "integer"
      },
+     "heldOn": {
+      "description": "Where the bytes are while the board hasn't got them (a file delivered machine to machine); `url` answers 404 until then.",
+      "items": {
+       "$ref": "#/components/schemas/RenditionHeld"
+      },
+      "type": "array"
+     },
      "mime": {
       "type": "string"
      },
@@ -14756,6 +14772,17 @@
      "width": {
       "format": "int32",
       "type": "integer"
+     }
+    },
+    "type": "object"
+   },
+   "RenditionHeld": {
+    "properties": {
+     "machine": {
+      "$ref": "#/components/schemas/MachineId"
+     },
+     "path": {
+      "type": "string"
      }
     },
     "type": "object"
