@@ -1,11 +1,11 @@
 //! An agent's `/secrets add NAME <value>` (James, thread 7431 [13773]: "we simply (node-side) strip those values
 //! out, replacing them with pointers to the actual vault data"; loupe, [13774]: the value is taken out where it's
-//! typed, before it leaves that machine). A create_post call on its way through this node's socket whose first block
-//! starts with one has its value stored in the vault first, as store_secret stores a file: the node writes it to a
-//! private file here, the agent's own store_secret (its token, its session) has core ask this machine to read and
-//! seal it, and the file goes. Then the post goes on with `pointman://secret/NAME` in the value's place, which the
-//! apps draw as a hidden secret. A value that can't be stored never goes on: the agent is told why. Core refuses a
-//! raw value too, as a backstop.
+//! typed, before it leaves that machine). A create_post or create_thread call on its way through this node's socket
+//! (a new thread's first post too) whose first block starts with one has its value stored in the vault first, as
+//! store_secret stores a file: the node writes it to a private file here, the agent's own store_secret (its token,
+//! its session) has core ask this machine to read and seal it, and the file goes. Then the post goes on with
+//! `pointman://secret/NAME` in the value's place, which the apps draw as a hidden secret. A value that can't be
+//! stored never goes on: the agent is told why. Core refuses a raw value too, as a backstop.
 //!
 //! Nothing here logs or reports a value.
 
@@ -22,7 +22,7 @@ use zeroize::Zeroizing;
 
 use crate::stream::Stream;
 
-/// A `/secrets add` with a value, found in a create_post call.
+/// A `/secrets add` with a value, found in a create_post or create_thread call.
 pub struct Found {
     pub name: String,
     value: Zeroizing<String>,
@@ -59,8 +59,8 @@ pub fn pointer(name: &str) -> String {
     format!("pointman://secret/{name}")
 }
 
-/// What `body` (a session's JSON-RPC line to core's /mcp) is: a create_post whose first block starts with
-/// `/secrets add NAME <value>` is stored, unless its value is the pointer already, or none is given.
+/// What `body` (a session's JSON-RPC line to core's /mcp) is: a create_post or create_thread whose first block
+/// starts with `/secrets add NAME <value>` is stored, unless its value is the pointer already, or none is given.
 pub fn plan(body: Option<&RawValue>) -> Plan {
     let Some(raw) = body.filter(|b| b.get().contains("/secrets")) else { return Plan::Untouched };
     let Ok(call) = serde_json::from_str::<Value>(raw.get()) else { return Plan::Untouched };
@@ -76,7 +76,8 @@ pub fn plan(body: Option<&RawValue>) -> Plan {
 }
 
 fn plan_one(call: Value) -> Plan {
-    if call["method"] != "tools/call" || call["params"]["name"] != "create_post" {
+    let posts = matches!(call["params"]["name"].as_str(), Some("create_post" | "create_thread"));
+    if call["method"] != "tools/call" || !posts {
         return Plan::Untouched;
     }
     // a command is the post's first block, as plain words or a text block
@@ -392,6 +393,18 @@ mod tests {
             sent["params"]["arguments"]["blocks"],
             json!([{"text": {"markdown": "/secrets add K pointman://secret/K"}}, chart])
         );
+        // a new thread's first post: create_thread, with the same blocks
+        let thread = to_raw_value(&json!({"jsonrpc": "2.0", "id": 8, "method": "tools/call",
+            "params": {"name": "create_thread", "arguments": {"channel": "#ops", "title": "Grafana",
+                                                               "blocks": [format!("/secrets add K {VALUE}")]}}}))
+        .unwrap();
+        let Plan::Store(f) = plan(Some(&thread)) else { panic!("create_thread's command") };
+        let sent = f.without_value();
+        assert!(!sent.get().contains(VALUE));
+        let sent: Value = serde_json::from_str(sent.get()).unwrap();
+        assert_eq!(sent["params"]["name"], "create_thread");
+        assert_eq!(sent["params"]["arguments"]["blocks"], json!(["/secrets add K pointman://secret/K"]));
+        assert_eq!(sent["params"]["arguments"]["title"], "Grafana", "the rest of the call as it was");
     }
 
     #[test]
