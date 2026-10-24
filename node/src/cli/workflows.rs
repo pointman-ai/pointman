@@ -63,9 +63,7 @@ impl Client {
     /// It saves, so it needs a token of its own (see the module).
     fn connect(token: Option<String>, server: Option<String>) -> Result<Client> {
         let from_env = |k: &str| config::env(k).map(|v| v.to_string_lossy().into_owned()).filter(|v| !v.is_empty());
-        let Some(token) = token.filter(|t| !t.is_empty()).or_else(|| from_env("TOKEN")) else {
-            bail!("{NEEDS_TOKEN}")
-        };
+        let Some(token) = token.filter(|t| !t.is_empty()).or_else(|| from_env("TOKEN")) else { bail!("{NEEDS_TOKEN}") };
         let server = match server.filter(|s| !s.is_empty()).or_else(|| from_env("SERVER")) {
             Some(s) => s,
             None => super::board()?.server,

@@ -154,14 +154,6 @@ pub fn all() -> &'static [Key] {
     })
 }
 
-/// A key's value in core's config: what's set, else its default (core no longer fills those in).
-pub fn value<'a>(config: &'a Value, k: &'a Key) -> &'a Value {
-    match config["values"].get(&k.key) {
-        Some(v) if is_set(config, &k.key) => v,
-        _ => &k.default,
-    }
-}
-
 /// Whether the person set `key` (core's `set`; else whether `values` has it).
 pub fn is_set(config: &Value, key: &str) -> bool {
     match config["set"].as_array() {
@@ -183,110 +175,9 @@ pub fn find<'a>(keys: &'a [Key], typed: &str) -> Result<&'a Key, String> {
     let last = typed.rsplit('.').next().unwrap_or(typed);
     let near: Vec<&str> = keys.iter().map(|k| k.key.as_str()).filter(|k| k.rsplit('.').next() == Some(last)).collect();
     Err(match near.as_slice() {
-        [] => format!("no setting {typed}: `pointman config list --docs` lists them"),
+        [] => format!("no setting {typed}: app.toml lists them all, each with what it does"),
         _ => format!("no setting {typed}; did you mean {}?", near.join(" or ")),
     })
-}
-
-/// A value typed on the command line, as the key's type takes it: an enum's or a string's as it is,
-/// true/false (yes/no, on/off) for a bool, a number for a number; else JSON if it parses. Then [`check`]ed.
-pub fn coerce(key: &Key, typed: &str) -> Result<Value, String> {
-    check(key, &typed_value(key, typed)?)
-}
-
-fn typed_value(key: &Key, typed: &str) -> Result<Value, String> {
-    let t = typed.trim();
-    match key.kind.as_str() {
-        "enum" => {
-            if key.values.is_empty() || key.values.iter().any(|v| v == t) {
-                Ok(json!(t))
-            } else {
-                Err(format!("{}: one of {}", key.key, key.values.join(", ")))
-            }
-        }
-        "string" | "str" => Ok(json!(typed)),
-        // agents' handles: "loupe,cairn", "@loupe @cairn", a JSON list, or "" / "none" for none
-        "handles" => {
-            if t.starts_with('[') {
-                return serde_json::from_str::<Vec<String>>(t)
-                    .map(|v| json!(v.iter().map(|h| h.trim_start_matches('@')).collect::<Vec<_>>()))
-                    .map_err(|_| format!("{}: handles, like loupe,cairn", key.key));
-            }
-            if t.is_empty() || t == "none" {
-                return Ok(json!([]));
-            }
-            let handles: Vec<&str> = t
-                .split(|c: char| c == ',' || c.is_whitespace())
-                .map(|h| h.trim_start_matches('@'))
-                .filter(|h| !h.is_empty())
-                .collect();
-            if handles.iter().all(|h| h.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')) {
-                Ok(json!(handles))
-            } else {
-                Err(format!("{}: handles, like loupe,cairn", key.key))
-            }
-        }
-        "bool" | "boolean" => match t.to_ascii_lowercase().as_str() {
-            "true" | "yes" | "on" | "1" => Ok(json!(true)),
-            "false" | "no" | "off" | "0" => Ok(json!(false)),
-            _ => Err(format!("{}: true or false", key.key)),
-        },
-        "int" | "integer" => t.parse::<i64>().map(|n| json!(n)).map_err(|_| format!("{}: a whole number", key.key)),
-        "number" | "float" => {
-            let range = match (key.min, key.max) {
-                (Some(lo), Some(hi)) => format!(" from {lo} to {hi}"),
-                _ => String::new(),
-            };
-            let n = t.parse::<f64>().ok().filter(|n| n.is_finite()).ok_or_else(|| format!("{}: a number{range}", key.key))?;
-            if key.min.is_some_and(|lo| n < lo) || key.max.is_some_and(|hi| n > hi) {
-                return Err(format!("{}: a number{range}, not {t}", key.key));
-            }
-            Ok(json!(n))
-        }
-        // Today's sections in order: "rings,todos,ext:rota/accounts", a JSON list, or "" / "none" for none; an
-        // `enums`' values the same way ("projects,channels")
-        "sections" | "enums" => {
-            if t.starts_with('[') {
-                let like = match key.kind.as_str() {
-                    "sections" => "sections, like rings,needs_you,todos".to_string(),
-                    _ => format!("any of {}, like {}", key.values.join(", "), key.values.join(",")),
-                };
-                return serde_json::from_str::<Vec<String>>(t)
-                    .map(|v| json!(v))
-                    .map_err(|_| format!("{}: {like}", key.key));
-            }
-            if t.is_empty() || t == "none" {
-                return Ok(json!([]));
-            }
-            Ok(json!(t.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty()).collect::<Vec<_>>()))
-        }
-        // an action's keys (keys/keys.toml): "cmd+d", "cmd+d,opt+cmd+d", a JSON list, or "" / "none" for none
-        "keys" => {
-            let typed: Vec<String> = if t.starts_with('[') {
-                serde_json::from_str(t).map_err(|_| format!("{}: keys, like cmd+d", key.key))?
-            } else if t.is_empty() || t == "none" {
-                vec![]
-            } else {
-                t.split(|c: char| c == ',' || c.is_whitespace()).filter(|k| !k.is_empty()).map(String::from).collect()
-            };
-            Ok(json!(typed))
-        }
-        // `auto`, or a theme's id ([`check`] says whether there's one by that name)
-        "theme" => {
-            let id = t.to_ascii_lowercase();
-            let ok = id == "auto"
-                || (id.len() >= 2
-                    && id.len() <= 32
-                    && id.starts_with(|c: char| c.is_ascii_lowercase())
-                    && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'));
-            if ok { Ok(json!(id)) } else { Err(format!("{}: auto, or a theme's id like miami", key.key)) }
-        }
-        // the sidebar's groups of channels: JSON only
-        "channel_groups" => serde_json::from_str(t).map_err(|_| {
-            format!("{}: JSON, like [{{\"name\": \"Work\", \"channels\": [3, 5]}}] ([] for none)", key.key)
-        }),
-        _ => Ok(serde_json::from_str(t).unwrap_or_else(|_| json!(typed))),
-    }
 }
 
 /// What core keeps of a value (James, thread 649 [7053]): a list of at most this many strings, …
@@ -1693,48 +1584,43 @@ pub mod tests {
         assert!(text.contains("# version 3 "), "{text}");
         let back = parse(&text, all(), None).unwrap();
         assert_eq!(Value::Object(back), json!({"app.panes.terminal.on_exit": "retry"}));
-        assert_eq!(value(&config, key("app.panes.terminal.on_exit")), &json!("retry"));
-        assert_eq!(value(&config, key("app.panes.agents")), &json!(true));
     }
 
     #[test]
-    fn finds_and_coerces_keys_as_typed() {
+    fn finds_and_checks_keys() {
         let all = all();
         assert_eq!(find(all, "panes.terminal.on_exit").unwrap().key, "app.panes.terminal.on_exit");
-        assert!(find(all, "app.panes.terminal.on_exits").unwrap_err().contains("list --docs"));
+        assert!(find(all, "app.panes.terminal.on_exits").unwrap_err().contains("app.toml lists them all"));
         assert!(find(all, "app.terminal.on_exit").unwrap_err().contains("did you mean app.panes.terminal.on_exit"));
         let on_exit = key("app.panes.terminal.on_exit");
-        assert_eq!(coerce(on_exit, "retry").unwrap(), json!("retry"));
-        assert!(coerce(on_exit, "quit").unwrap_err().contains("close, retry"));
+        assert_eq!(check(on_exit, &json!("retry")).unwrap(), json!("retry"));
+        assert!(check(on_exit, &json!("quit")).unwrap_err().contains("close, retry"));
         let agents = key("app.panes.agents");
-        assert_eq!(coerce(agents, "off").unwrap(), json!(false));
-        assert!(coerce(agents, "maybe").is_err());
+        assert_eq!(check(agents, &json!(false)).unwrap(), json!(false));
+        assert!(check(agents, &json!("maybe")).is_err());
         // handles as core kept them: no @, lowercase, sorted, once each
         let blocked = key("app.panes.blocked");
-        assert_eq!(coerce(blocked, "loupe, @cairn,Loupe").unwrap(), json!(["cairn", "loupe"]));
-        assert_eq!(coerce(blocked, r#"["@scene"]"#).unwrap(), json!(["scene"]));
-        assert_eq!(coerce(blocked, "none").unwrap(), json!([]));
-        assert!(coerce(blocked, "lou pe!").is_err());
+        assert_eq!(check(blocked, &json!(["loupe", " @cairn", "Loupe"])).unwrap(), json!(["cairn", "loupe"]));
+        assert_eq!(check(blocked, &json!(["@scene"])).unwrap(), json!(["scene"]));
+        assert_eq!(check(blocked, &json!([])).unwrap(), json!([]));
         let many: Vec<String> = (0..65).map(|n| format!("a{n}")).collect();
-        assert!(coerce(blocked, &many.join(",")).unwrap_err().contains("at most 64 strings"));
+        assert!(check(blocked, &json!(many)).unwrap_err().contains("at most 64 strings"));
     }
 
     #[test]
     fn numbers_keep_to_their_range_and_a_theme_is_auto_or_one_there_is() {
         // James, thread 5827 [6494]: the panes' opacity and the terminal's theme
         let opacity = key("app.panes.terminal.opacity");
-        assert_eq!(coerce(opacity, "0.6").unwrap(), json!(0.6));
-        assert_eq!(coerce(opacity, "1").unwrap(), json!(1.0));
-        assert!(coerce(opacity, "0.05").unwrap_err().contains("from 0.1 to 1"));
-        assert!(coerce(opacity, "NaN").is_err());
+        assert_eq!(check(opacity, &json!(0.6)).unwrap(), json!(0.6));
+        assert!(check(opacity, &json!(0.05)).unwrap_err().contains("from 0.1 to 1"));
         assert_eq!(check(opacity, &json!(1)).unwrap(), json!(1.0), "a whole number in app.toml is a float");
         assert!(check(opacity, &json!(true)).unwrap_err().contains("is a number from 0.1 to 1, not true"));
         let theme = key("app.panes.terminal.theme");
-        assert_eq!(coerce(theme, "Miami").unwrap(), json!("miami"));
-        assert_eq!(coerce(theme, "auto").unwrap(), json!("auto"));
-        assert!(coerce(theme, "miami!").is_err());
+        assert_eq!(check(theme, &json!("miami")).unwrap(), json!("miami"));
+        assert_eq!(check(theme, &json!("auto")).unwrap(), json!("auto"));
+        assert!(check(theme, &json!("miami!")).is_err());
         assert_eq!(
-            coerce(theme, "nosuch-theme").unwrap_err(),
+            check(theme, &json!("nosuch-theme")).unwrap_err(),
             "app.panes.terminal.theme: there's no theme called nosuch-theme (`pointman themes new --help` names the built-in ones, `pointman themes list` yours)"
         );
         let text = render(all(), &json!({"version": 1, "values": {}, "set": []}));
@@ -1756,17 +1642,17 @@ pub mod tests {
         };
         assert_eq!(check(&k, &k.default).unwrap(), k.default);
         assert_eq!(
-            coerce(&k, "todos, ext:rota/accounts rings,todos").unwrap(),
+            check(&k, &json!(["todos", "ext:rota/accounts", "rings", "todos"])).unwrap(),
             json!(["todos", "ext:rota/accounts", "rings"]),
             "never sorted"
         );
         assert_eq!(
-            coerce(&k, r#"["done", "ext:github/pr-reviews"]"#).unwrap(),
+            check(&k, &json!(["done", "ext:github/pr-reviews"])).unwrap(),
             json!(["done", "ext:github/pr-reviews"])
         );
-        assert_eq!(coerce(&k, "none").unwrap(), json!([]));
+        assert_eq!(check(&k, &json!([])).unwrap(), json!([]));
         for bad in ["working", "ext:rota", "ext:Rota/accounts", "ext:rota/", "ext:r/accounts", "ext:rota/Accounts"] {
-            assert!(coerce(&k, bad).unwrap_err().contains("isn't one of Today's sections"), "{bad}");
+            assert!(check(&k, &json!([bad])).unwrap_err().contains("isn't one of Today's sections"), "{bad}");
         }
         assert!(check(&k, &json!("rings")).unwrap_err().contains("a list of Today's sections"));
         let text = render(std::slice::from_ref(&k), &json!({"version": 1, "values": {}, "set": []}));
@@ -1774,34 +1660,38 @@ pub mod tests {
     }
 
     /// James, thread 649 [11146]: the sidebar's folded sections (an `enums`) and its groups of channels (a
-    /// `channel_groups`), as the CLI types them and as they're checked.
+    /// `channel_groups`), as they're checked.
     #[test]
     fn the_sidebar_s_folds_and_groups_are_checked() {
         let folded = key("app.sidebar.folded");
-        assert_eq!(coerce(folded, "board, projects,board").unwrap(), json!(["board", "projects"]), "in order, once each");
-        assert_eq!(coerce(folded, r#"["projects"]"#).unwrap(), json!(["projects"]));
-        assert_eq!(coerce(folded, "none").unwrap(), json!([]));
-        assert_eq!(coerce(folded, "").unwrap(), json!([]));
-        assert_eq!(coerce(folded, "agents").unwrap_err(), "app.sidebar.folded: \"agents\" isn't one of projects, board");
-        assert!(coerce(folded, "[1]").unwrap_err().contains("any of projects, board, like projects,board"));
+        assert_eq!(
+            check(folded, &json!(["board", "projects", "board"])).unwrap(),
+            json!(["board", "projects"]),
+            "in order, once each"
+        );
+        assert_eq!(check(folded, &json!(["projects"])).unwrap(), json!(["projects"]));
+        assert_eq!(check(folded, &json!([])).unwrap(), json!([]));
+        assert_eq!(
+            check(folded, &json!(["agents"])).unwrap_err(),
+            "app.sidebar.folded: \"agents\" isn't one of projects, board"
+        );
         assert!(check(folded, &json!("projects")).unwrap_err().contains("a list of any of projects, board"));
 
         // the sidebar's items keep the order written: it's the order they're shown in (James, thread 9921 [12920])
         let items = key("app.sidebar.items");
         assert_eq!(items.default, json!(["today", "needs_you", "extensions", "board"]));
-        assert_eq!(coerce(items, "board, today,board").unwrap(), json!(["board", "today"]));
-        assert_eq!(coerce(items, "channels").unwrap_err(),
+        assert_eq!(check(items, &json!(["board", "today", "board"])).unwrap(), json!(["board", "today"]));
+        assert_eq!(check(items, &json!(["channels"])).unwrap_err(),
                    "app.sidebar.items: \"channels\" isn't one of today, needs_you, inbox, extensions, board, projects, usage, machines, workflows");
 
         let groups = key("app.sidebar.groups");
         let typed = r#"[{"name": " Work ", "folded": true, "channels": [3, 5]}, {"name": "Later", "channels": []}]"#;
         assert_eq!(
-            coerce(groups, typed).unwrap(),
+            check(groups, &serde_json::from_str(typed).unwrap()).unwrap(),
             json!([{"name": "Work", "channels": [3, 5], "folded": true}, {"name": "Later", "channels": []}]),
             "names trimmed; folded only when given"
         );
-        assert_eq!(coerce(groups, "[]").unwrap(), json!([]));
-        assert!(coerce(groups, "Work").unwrap_err().contains("JSON, like [{\"name\": \"Work\", \"channels\": [3, 5]}]"));
+        assert_eq!(check(groups, &json!([])).unwrap(), json!([]));
         for (bad, says) in [
             (r#"[{"name": "Work", "channels": [3]}, {"name": "work", "channels": [4]}]"#, "\"Work\" and \"work\" are one name"),
             (r#"[{"name": "Work", "channels": [3]}, {"name": "Later", "channels": [5, 3]}]"#, "channel 3 is in Work and Later: a channel is in one group only"),
@@ -1816,7 +1706,8 @@ pub mod tests {
             (r#"[{"name": "Work", "channels": [], "folded": "yes"}]"#, "Work's folded is true or false"),
             (r#"["Work"]"#, "each group is a table"),
         ] {
-            assert!(coerce(groups, bad).unwrap_err().contains(says), "{bad}: {:?}", coerce(groups, bad));
+            let got = check(groups, &serde_json::from_str(bad).unwrap());
+            assert!(got.as_ref().unwrap_err().contains(says), "{bad}: {got:?}");
         }
         let name = |n: usize| json!([{"name": "x".repeat(n), "channels": []}]);
         assert!(check(groups, &name(64)).is_ok() && check(groups, &name(65)).is_err());
@@ -1922,24 +1813,29 @@ pub mod tests {
     #[test]
     fn keys_are_kept_as_core_keeps_them() {
         // James, thread 5827 [6735]: every app key a setting (keys/keys.toml), each as core's keybindings writes it
+        // a list of keys, as app.toml writes it: "a,b" here for short
+        let keys = |t: &str| json!(t.split(',').map(str::trim).filter(|k| !k.is_empty()).collect::<Vec<_>>());
         let list = key("app.keys.list.next");
-        assert_eq!(coerce(list, "n,shift+/").unwrap(), json!(["n", "shift+/"]));   // a place's key on its own
+        assert_eq!(check(list, &keys("n,shift+/")).unwrap(), json!(["n", "shift+/"])); // a place's key on its own
         let k = key("app.keys.panels.split_right");
-        assert!(coerce(k, "n").unwrap_err().contains("only the keys of the thread list"));
-        assert!(coerce(k, "ctrl+a>b>c>d").is_err());
-        assert_eq!(coerce(k, "cmd+shift+e").unwrap(), json!(["shift+cmd+e"]));
-        assert_eq!(coerce(k, "cmd+e, opt+cmd+e,cmd+e").unwrap(), json!(["cmd+e", "opt+cmd+e"]));
-        assert_eq!(coerce(k, r#"["ctrl+cmd+="]"#).unwrap(), json!(["ctrl+cmd+="]));
-        assert_eq!(coerce(k, "none").unwrap(), json!([]));
-        assert_eq!(coerce(k, "cmd+/").unwrap(), json!(["cmd+/"]));
-        assert_eq!(coerce(k, "ctrl+f12").unwrap(), json!(["ctrl+f12"]));
-        assert_eq!(coerce(k, "ctrl+w>shift+V, f2").unwrap_err(), "app.keys.panels.split_right: ctrl+w>shift+V: a letter is lowercase; add shift for a capital");
-        assert_eq!(coerce(k, "ctrl+w>v,f2").unwrap(), json!(["ctrl+w>v", "f2"]));   // Neovim's sequence; a function key alone
-        assert_eq!(coerce(list, "g>g").unwrap(), json!(["g>g"]));
+        assert!(check(k, &keys("n")).unwrap_err().contains("only the keys of the thread list"));
+        assert!(check(k, &keys("ctrl+a>b>c>d")).is_err());
+        assert_eq!(check(k, &keys("cmd+shift+e")).unwrap(), json!(["shift+cmd+e"]));
+        assert_eq!(check(k, &keys("cmd+e, opt+cmd+e,cmd+e")).unwrap(), json!(["cmd+e", "opt+cmd+e"]));
+        assert_eq!(check(k, &json!(["ctrl+cmd+="])).unwrap(), json!(["ctrl+cmd+="]));
+        assert_eq!(check(k, &keys("")).unwrap(), json!([]));
+        assert_eq!(check(k, &keys("cmd+/")).unwrap(), json!(["cmd+/"]));
+        assert_eq!(check(k, &keys("ctrl+f12")).unwrap(), json!(["ctrl+f12"]));
+        assert_eq!(
+            check(k, &keys("ctrl+w>shift+V, f2")).unwrap_err(),
+            "app.keys.panels.split_right: ctrl+w>shift+V: a letter is lowercase; add shift for a capital"
+        );
+        assert_eq!(check(k, &keys("ctrl+w>v,f2")).unwrap(), json!(["ctrl+w>v", "f2"])); // Neovim's sequence; a function key alone
+        assert_eq!(check(list, &keys("g>g")).unwrap(), json!(["g>g"]));
         for (bad, says) in [("shift+d", "ctrl, opt or cmd"), ("cmd+D", "lowercase"), ("super+d", "isn't a modifier"),
                             ("cmd++", "+ joins"), ("cmd+cmd+d", "twice"), ("cmd+f13", "isn't a key"), ("cmd+a,cmd+b,cmd+c,cmd+d,cmd+e", "at most 4"),
                             ("g>g", "starts with ctrl, opt or cmd"), ("ctrl+w>", "> joins"), ("ctrl+a>b>c>d", "at most 3")] {
-            assert!(coerce(k, bad).unwrap_err().contains(says), "{bad}");
+            assert!(check(k, &keys(bad)).unwrap_err().contains(says), "{bad}");
         }
         // from app.toml: a list, written as core writes it
         assert_eq!(check(k, &json!(["cmd+shift+e"])).unwrap(), json!(["shift+cmd+e"]));

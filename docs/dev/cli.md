@@ -17,7 +17,7 @@ and manage people, tokens and machines. `pointman --help` lists the commands, an
   page and the "/" menu say both.
 
 What only a machine can do for itself has no slash command: `init`, `run`, `node`, `restart`, `gc`, `hook`,
-`allow`, `channel`, `machine fingerprint|key`, `devices add|remove`, `import-mcp` (this machine's ~/.claude.json),
+`allow`, `channel`, `machine fingerprint|key`, `devices list|add|remove`, `import-mcp` (this machine's ~/.claude.json),
 `push` (this machine's files), `post` (what you type is the post), `mcp` (Claude Code starts it),
 `agents restart|export|add|remove` (this node's sessions and wake.toml), `secrets run` (a ticket, used here),
 `permissions add|remove` (this machine's settings file), `config edit` and `themes check` (files here),
@@ -98,7 +98,7 @@ Your machine
   pointman gc [--dry-run]               collect what agents left behind now, as the node does every 6 h
   pointman node service install|remove  its background service
   pointman allow                        what it lets agents and the apps do here
-  pointman devices add|remove           let a device in from here (sudo), unpin one
+  pointman devices list|add|remove      your devices, and whether this machine trusts them; sudo … add lets one in
   pointman permissions …                Claude Code permission rules for agents' runs
 
 Extensions (MCP servers too)
@@ -236,24 +236,28 @@ for the rest (James, thread 649 [12181]): agents run in any folder, the apps ope
 extension and MCP server added runs, and the apps may update and restart the node. An old `folders`,
 `extensions`, `terminals`, `upkeep` or `mcp_stdio` in the file is ignored.
 
-### `pointman devices add|remove`
+### `pointman devices list|add|remove`
 
 Your phones, Macs and machines, each **In** or **Waiting**. They're one network: a device that's in opens
 terminals and answers questions on every machine. Each machine trusts the network through your network's
 first device, which `pointman init` pins after you check its fingerprint, so core can't add a device.
 
 ```bash
+pointman devices list                         # each one In (and who let it in) or Waiting
 sudo pointman devices add "James's iPad"      # let it in from this machine: its name or fingerprint
 pointman devices remove 3F2A-91C0-77DE-1B44   # unpin a device pinned here
 ```
+
+- **`list`** reads `GET /v1/node/devices` with this machine's token. It says if this machine doesn't pin your
+  first device yet, or that which it is isn't settled, and shows a pinned key core no longer has (an old key
+  after a reinstall), with the command that removes it. It's written here, not the API's `devices list` (a
+  person's own call, from their app), as it reads what this machine trusts.
 
 - **`add`** lets a waiting device in from this machine, as **Let in** does on a phone or Mac. It signs
   `device.join` with the machine's key (`pointman machine key`), so it needs sudo, and sudo's password is
   the check. The machine must be in itself. A device pinned on every machine, like the first device, is
   never let in: it lets the others in.
 - **`remove`** only unpins here: to take a device out everywhere, Remove it under Settings › Devices.
-- **`pointman devices list`** (the API's call, below) lists your devices as core has them, each in or waiting.
-  The ones this machine pins are in `~/.config/pointman/node-allow.toml`.
 
 Like `allow`, agents can't run these without asking.
 
@@ -664,7 +668,7 @@ no other name for it:
 | `workflows list`, `show`, `test`, `runs` | `workflows list`, `workflows get`, `workflows test`, `workflow-runs list --workflow` |
 | `config`, `config list`, `get` | `config get` |
 | `config set`, `unset` of an `app.*` key | `config update --values <key>=<value>` |
-| `devices`, `devices list` | `devices list` |
+| `devices` | `devices list` (still written here: it shows what this machine trusts) |
 | `permissions request`, `list` | `permissions create`, `permission-rules list --machine` |
 | `secrets list`, `remove` | `secrets list`, `secrets revoke` |
 | `secrets allow`, `disallow` | `secrets update --access-add`, `--access-remove` |

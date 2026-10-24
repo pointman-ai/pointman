@@ -323,27 +323,50 @@ fn letting_in_from_a_machine_needs_sudo() {
     assert!(core.got().is_empty(), "core was never asked");
 }
 
-/// James, thread 4551 [5364]: `devices remove` unpins a device pinned here, without asking core.
+/// James, thread 4551 [5364]: `pointman devices list` shows core's devices, each in or waiting (thread 8284 [8585]),
+/// and `remove` unpins one pinned here.
 #[test]
-fn devices_remove_unpins_one_pinned_here() {
+fn devices_list_and_remove() {
     use base64::Engine;
-    let sk = p256::ecdsa::SigningKey::from_slice(&[7; 32]).unwrap();
-    let mac = base64::engine::general_purpose::STANDARD.encode(sk.verifying_key().to_encoded_point(false).as_bytes());
-    let fp = pointman_fingerprint(&mac);
-    let core = Core::start(vec![]);
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let key_of = |seed: u8| {
+        let sk = p256::ecdsa::SigningKey::from_slice(&[seed; 32]).unwrap();
+        b64.encode(sk.verifying_key().to_encoded_point(false).as_bytes())
+    };
+    let (mac, phone, ipad) = (key_of(7), key_of(8), key_of(9));
+    let fp_of = |k: &str| pointman_fingerprint(k);
+    let listed = json!({"ws": "ws_1", "devices": [
+        {"fingerprint": "", "key": mac, "name": "Mac", "handle": "james", "state": "root", "approved_by": null,
+         "roots_on": ["studio"]},
+        {"fingerprint": "", "key": phone, "name": "iPhone", "handle": "james", "state": "joined",
+         "approved_by": fp_of(&mac), "roots_on": []},
+        {"fingerprint": "", "key": ipad, "name": "iPad", "handle": "james", "state": "waiting",
+         "approved_by": null, "roots_on": []}]});
+    let core = Core::start(vec![(200, listed)]);
     let dir = scratch("devices", &core);
     let allow = dir.join("allow.toml");
     let a = allow.to_str().unwrap();
     std::fs::write(
         &allow,
-        format!("workspace = \"ws_1\"\n[[devices]]\nname = \"Mac\"\nkey = \"{mac}\"\nfingerprint = \"{fp}\"\nhandle = \"james\"\n"),
+        format!(
+            "workspace = \"ws_1\"\n[[devices]]\nname = \"Mac\"\nkey = \"{mac}\"\nfingerprint = \"{}\"\nhandle = \"james\"\n",
+            fp_of(&mac)
+        ),
     )
     .unwrap();
-    let out = pointman(&dir, &["devices", "remove", &fp, "--allow-file", a]);
+    let out = pointman(&dir, &["devices", "list", "--allow-file", a]);
+    let said = text(&out.stdout);
+    assert!(said.contains(&format!("{}  Mac (@james)  In, your network's first device", fp_of(&mac))), "{said}");
+    assert!(said.contains(&format!("{}  iPhone (@james)  In, let in by Mac", fp_of(&phone))), "{said}");
+    assert!(said.contains(&format!("{}  iPad (@james)  Waiting:", fp_of(&ipad))), "{said}");
+    assert!(!said.contains("root") && !said.contains("studio"), "{said}");
+    let got = core.got();
+    assert_eq!((got[0].method.as_str(), got[0].path.as_str()), ("GET", "/v1/node/devices"));
+    assert_eq!(got[0].auth, format!("Bearer {TOKEN}"), "asked with this machine's own token");
+    let out = pointman(&dir, &["devices", "remove", &fp_of(&mac), "--allow-file", a]);
     assert!(text(&out.stdout).contains("is no longer pinned here (0 left)"), "{}", text(&out.stdout));
-    let out = pointman(&dir, &["devices", "remove", &fp, "--allow-file", a]);
+    let out = pointman(&dir, &["devices", "remove", &fp_of(&mac), "--allow-file", a]);
     assert!(!out.status.success() && text(&out.stderr).contains("no device"));
-    assert!(core.got().is_empty(), "core was never asked");
 }
 
 fn pointman_fingerprint(key: &str) -> String {

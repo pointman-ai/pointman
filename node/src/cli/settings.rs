@@ -282,7 +282,11 @@ fn local(cmd: &ConfigCmd, id: &str, key: Option<&str>) -> Result<()> {
         (ConfigCmd::Edit { .. }, Some(_), _) => {
             bail!("edit takes the extension: pointman config edit {}{id}", ext::SCOPE)
         }
-        _ => bail!("which setting: {}{id}.<key> (`pointman config edit {}{id}` opens its file, which lists them)", ext::SCOPE, ext::SCOPE),
+        _ => bail!(
+            "which setting: {}{id}.<key> (`pointman config edit {}{id}` opens its file, which lists them)",
+            ext::SCOPE,
+            ext::SCOPE
+        ),
     }
     Ok(())
 }
