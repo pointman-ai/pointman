@@ -17,9 +17,10 @@ enum V1Models {
     /// card; one chart alone its chart; the rest its components (blocks version 2, TypedBlocks). A thread's first
     /// post carries the thread's title and reply count.
     static func message(_ p: TypedPost, activity a: Activity?, linked: Linked, title: String? = nil, replies: Int = 0,
-                        lastReplyAt: Double? = nil) -> Message? {
+                        lastReplyAt: Double? = nil, channel known: Int? = nil) -> Message? {
+        // its channel from its thread's summary, else from the thread the caller has (GetThread's own isn't linked)
         guard let id = p.id?.number, let thread = p.thread?.number, let at = BoardV1.seconds(p.createdAt),
-              let channel = linked.thread(p.thread)?.channel?.number else { return nil }
+              let channel = linked.thread(p.thread)?.channel?.number ?? known else { return nil }
         let first = id == thread
         var blocks = p.blocks ?? []
         var body = ""
@@ -85,7 +86,8 @@ enum V1Models {
 
     /// A typed post in a thread the app has (an earlier page): its first post with the thread's title and replies.
     static func message(_ p: TypedPost, activity a: Activity?, linked: Linked, in t: ForumThread) -> Message? {
-        message(p, activity: a, linked: linked, title: t.title, replies: t.replyCount, lastReplyAt: t.lastPostAt)
+        message(p, activity: a, linked: linked, title: t.title, replies: t.replyCount, lastReplyAt: t.lastPostAt,
+                channel: p.thread?.number == t.id ? t.channelId : nil)
     }
 
     /// Typed posts with their activity (matched by post) and what they link; a thread's first post with its
@@ -96,10 +98,10 @@ enum V1Models {
     }
 
     static func messages(_ posts: [TypedPost], activity: [Activity]?, linked: Linked, in t: ForumThread? = nil) -> [Message] {
-        let around = activities(activity)
+        let around = activities(activity), linked = linked.holding(posts: posts)   // a reply's quote may be on this page
         return posts.compactMap { p in
             message(p, activity: p.id?.value.flatMap { around[$0] }, linked: linked, title: t?.title, replies: t?.replyCount ?? 0,
-                    lastReplyAt: t?.lastPostAt)
+                    lastReplyAt: t?.lastPostAt, channel: t.flatMap { p.thread?.number == $0.id ? $0.channelId : nil })
         }
     }
 
@@ -157,7 +159,7 @@ enum V1Models {
 
     /// A typed thread's head and its posts, as the thread screen shows them, with the links pinned to it.
     static func detail(_ got: Components.Schemas.GetThreadResponse) -> ThreadDetail? {
-        let linked = Linked(got.linked)
+        let linked = Linked(got.linked).holding(threads: got.thread.map { [$0] } ?? [])
         guard let t = got.thread, var thread = thread(t, linked: linked) else { return nil }
         thread.pins = (got.pins ?? []).compactMap { pin($0, linked: linked) }
         var detail = ThreadDetail(thread: thread, posts: messages(got.posts ?? [], activity: got.activity, linked: linked, in: thread),
@@ -192,7 +194,7 @@ enum V1Models {
     // MARK: what's for you
 
     static func inbox(_ page: Components.Schemas.ListInboxResponse) -> InboxPage {
-        let linked = Linked(page.linked), around = activities(page.activity)
+        let linked = Linked(page.linked).holding(posts: (page.items ?? []).compactMap(\.post)), around = activities(page.activity)
         let items = (page.items ?? []).compactMap { i -> InboxItem? in
             guard let p = i.post, let m = message(p, activity: p.id?.value.flatMap { around[$0] }, linked: linked) else { return nil }
             return InboxItem(why: BoardV1.word(i.why, "WHY_") ?? "mention", message: m, unread: i.unread ?? false,
@@ -224,7 +226,7 @@ enum V1Models {
 
     /// Search's posts, the threads they're in (each with its matching posts), files by name, and tasks in core's order.
     static func search(_ s: Components.Schemas.SearchPostsResponse) -> SearchResults {
-        let linked = Linked(s.linked)
+        let linked = Linked(s.linked).holding(threads: s.threads ?? [])
         let posts = messages(s.posts ?? [], activity: s.activity, linked: linked)
         let threads = (s.threads ?? []).compactMap { t -> SearchThread? in
             guard let id = t.id?.number, let ch = t.channel?.number else { return nil }

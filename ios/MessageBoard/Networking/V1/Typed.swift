@@ -109,6 +109,20 @@ struct Linked {
 
     static let none = Linked(nil)
 
+    /// These summaries with what an answer holds whole added: core links only what an answer doesn't carry in full
+    /// (convert.linked's `found - present`), so GetThread's own thread, a search's threads and a page's own posts aren't
+    /// in its Linked, though a post names its thread and a reply the post it answers.
+    func holding(threads more: [Components.Schemas.Thread] = [], posts held: [Components.Schemas.Post] = []) -> Linked {
+        guard !more.isEmpty || !held.isEmpty else { return self }
+        func preview(_ p: Components.Schemas.Post) -> String? { (p.blocks ?? []).lazy.compactMap { $0.text?.markdown }.first }
+        return Linked(Components.Schemas.Linked(
+            channels: Array(channels.values), epics: Array(epics.values), files: fileVersions.values.flatMap { $0 },
+            members: Array(members.values),
+            posts: Array(posts.values) + held.map { .init(author: $0.author, createdAt: $0.createdAt, id: $0.id, preview: preview($0), thread: $0.thread) },
+            projects: Array(projects.values), tasks: Array(tasks.values),
+            threads: Array(threads.values) + more.map { .init(channel: $0.channel, id: $0.id, title: $0.title) }))
+    }
+
     func member(_ id: Components.Schemas.MemberId?) -> Components.Schemas.MemberSummary? { id?.value.flatMap { members[$0] } }
     func thread(_ id: Components.Schemas.ThreadId?) -> Components.Schemas.ThreadSummary? { id?.value.flatMap { threads[$0] } }
     func channel(_ id: Components.Schemas.ChannelId?) -> Components.Schemas.ChannelSummary? { id?.value.flatMap { channels[$0] } }
