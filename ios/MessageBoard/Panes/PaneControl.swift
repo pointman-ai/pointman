@@ -5,7 +5,7 @@ import Foundation
 // Control on, the app signs `{op: "pane.control", ws, machine, extension, pane, until, ts, nonce}` with this
 // device's key, as a video pane's open is signed (Support/TerminalSigning.swift), and posts it to
 // `POST …/panes/{pane}/control`; off posts `{signed: null}`. Core can't make a grant. The node checks it,
-// tells the extension, and says `pane_ctl controlled {until, by}` (until null when it ends, with `reason`
+// tells the extension, and says `pane_ctl controlled {until, by}` (no `until` when it ends, with `reason`
 // when it couldn't start: the extension's Accessibility note, say), which is what the switch shows. While
 // it holds, the pointer, scroll, keys and pastes over the picture go to the node as pane inputs through
 // core: x and y are 0–1 of the picture shown, moves and scrolls at most 30 a second. ⌃⌘R, or Esc twice,
