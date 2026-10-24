@@ -227,7 +227,9 @@ def listening(c) -> list[str]:
 
 
 def run(url: str, dry_run: bool = False, batch: int = 500) -> tuple[int, dict | str]:
-    """The move-in as the deploy step: (0, its counts), or (1, why it didn't run) while core is up."""
+    """The move-in as the deploy step: (0, its counts), or (1, why it didn't run) while core is up. A database from
+    before the switch has no post_blocks yet: the move brings it to this version's schema first (db.migrate, as
+    core's start does), and a dry run, which writes nothing, says so."""
     from ..server import pg
 
     c = pg.connect(url)
@@ -235,6 +237,12 @@ def run(url: str, dry_run: bool = False, batch: int = 500) -> tuple[int, dict | 
         if up := listening(c):
             return 1, ("core is up (it's listening to the change feed: " + "; ".join(up) + "). Stop it, then run "
                        "the move-in again.")
+        if not dry_run:
+            core_db.migrate(c)
+        elif c.execute("SELECT to_regclass('post_blocks')").fetchone()[0] is None:
+            return 1, ("this database is from before the switch (it has no post_blocks): a dry run writes nothing, "
+                       "so it can't bring it to this version's schema. Run it on a copy this version's core has "
+                       "started on, or without --dry-run.")
         return 0, move_all(c, dry_run=dry_run, batch=batch)
     finally:
         c.close()

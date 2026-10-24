@@ -512,3 +512,36 @@ def test_the_move_in_runs_with_core_stopped_and_can_run_again(tmp_path, monkeypa
     out = capsys.readouterr().out
     assert out.startswith(f"Moved 0 of {n} posts; 0 failed; 0 posts' meta display blocks dropped.") and \
         f"skipped, has rows: {n}" in out
+
+
+def test_a_database_from_before_the_switch_gets_its_schema_first(tmp_path, monkeypatch, capsys):
+    """Production before the switch has no post_blocks: the move brings it to this version's schema first, as core's
+    start does, and then moves every post; a dry run, which writes nothing, says it can't."""
+    monkeypatch.setenv("MB_STORAGE", "local")
+    url = db.postgres_url(tmp_path / "board.db")
+    table = {"type": "table", "id": "t", "columns": ["a"], "rows": [{"id": "r", "cells": ["1"]}]}
+    with TestClient(create_app(tmp_path)) as c:
+        james = make_token(tmp_path, "james", "member", "human")
+        thr = new_thread(c, james, "Old", "Old words")["id"]["value"]
+        typed_post(c, james, thr, "Counts", json_format.MessageToDict(block_pb(table)))
+    conn = connect(tmp_path)
+    try:
+        old = [f"post_{r[0]}" for r in conn.execute("SELECT id FROM messages WHERE deleted = 0 ORDER BY id")]
+        for _ in range(50):                  # core's feed connection closes as it stops
+            if not movein.listening(conn):
+                break
+            time.sleep(0.1)
+    finally:
+        conn.close()
+    before_the_switch(tmp_path, *old)
+    conn = connect(tmp_path)
+    try:
+        conn.execute("DROP TABLE post_blocks CASCADE")
+    finally:
+        conn.close()
+    assert movein.main(["--db", url, "--dry-run"]) == 1
+    assert "from before the switch (it has no post_blocks)" in capsys.readouterr().err
+    assert movein.main(["--db", url]) == 0
+    n = len(old)
+    assert capsys.readouterr().out.startswith(f"Moved {n} of {n} posts; 0 failed; 1 posts' meta display blocks dropped.")
+    assert all(rows(tmp_path, p) for p in old) and displayed(tmp_path, old[-1]) == set()

@@ -114,7 +114,8 @@ struct TodayRing: View {
             }
             // the name on one line, a little smaller where a ring's cell is narrow (the Mac's middle column beside the
             // sidebar): wrapped, "Agents / at work" sat a line lower than its neighbours. Its line keeps its words, on two
-            // lines if it must
+            // lines if it must. Only the width shrinks them: offered just their own height in a stack, the names and
+            // lines shrank too (a long Today at the largest text, drawn at its size, came out 19.5 pt short)
             VStack(spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold)).multilineTextAlignment(.center)
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.75)
@@ -123,6 +124,7 @@ struct TodayRing: View {
                         .minimumScaleFactor(0.85)
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
