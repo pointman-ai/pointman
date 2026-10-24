@@ -129,6 +129,25 @@ final class StatusPillTests: XCTestCase {
         XCTAssertFalse(ThreadStatusSet.lights(james.key, later.key), "only their words moved on")
     }
 
+    /// open, a few rows take their own height above the pill, not all of the most they may take before they scroll (a frame's
+    /// maxHeight took all 420 pt, the rows floating that far above the pill on the Mac)
+    func testOpenRowsTakeTheirHeightNotTheCap() {
+        let model = AppModel()
+        let three = ThreadStatusSet(status: Array(lines.prefix(3)), runs: [])
+        let pills = StatusPills.shared
+        func height() -> CGFloat {
+            UIHostingController(rootView: ThreadStatusFold(set: three, posts: [], here: 4242) { _ in }.environment(model))
+                .sizeThatFits(in: CGSize(width: 402, height: 2000)).height
+        }
+        pills.fold(4242)
+        let folded = height()
+        pills.toggle(4242, three)
+        let open = height()
+        pills.fold(4242)
+        XCTAssertGreaterThan(open - folded, 3 * 32, "its three rows")
+        XCTAssertLessThan(open - folded, 3 * 70, "and no more")
+    }
+
     // MARK: renders
 
     /// The bottom of James's thread on the iPhone: the pill folded, then open, and one agent working on its own, light and

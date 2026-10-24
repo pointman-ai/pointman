@@ -237,11 +237,12 @@ struct ThreadStatusFold: View {
                 if let run = set.runs.first { row(run) } else { ThreadStatusLines(lines: set.lines, here: here, inset: inset) }
             } else {
                 if open {
-                    ViewThatFits(in: .vertical) {
-                        rows
-                        ScrollView { rows }.scrollBounceBehavior(.basedOnSize)
+                    UpTo(height: Self.tallest) {               // as tall as the rows, up to a point; then they scroll
+                        ViewThatFits(in: .vertical) {
+                            rows
+                            ScrollView { rows }.scrollBounceBehavior(.basedOnSize)
+                        }
                     }
-                    .frame(maxHeight: Self.tallest)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 pill(open: open)
@@ -341,6 +342,21 @@ struct ThreadStatusFold: View {
 
     private func fold() {
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { StatusPills.shared.fold(here) }
+    }
+}
+
+/// Its content at the height it takes, but no taller than `height`, where it's offered that height. (A frame with a
+/// maxHeight took all of it, the open rows floating that far above the pill on the Mac.)
+private struct UpTo: Layout {
+    let height: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let offered = ProposedViewSize(width: proposal.width, height: min(proposal.height ?? height, height))
+        return subviews.first?.sizeThatFits(offered) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 
