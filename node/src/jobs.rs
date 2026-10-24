@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use buffa::EnumValue;
 use serde_json::{json, value::to_raw_value, Value};
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
@@ -21,7 +20,7 @@ use crate::secrets::{is_secret_kind, Vault};
 use crate::spawns::{is_spawn_kind, Spawns};
 use crate::stream::Stream;
 use crate::terminals::{is_terminal_kind, Terminals};
-use crate::types::pointman::v1::{Client, NodePingParams, NodePingResult};
+use crate::types::pointman::v1::{NodePingParams, NodePingResult};
 use crate::wakes::{is_wake_kind, Waker};
 
 /// How many reports a job tries before giving up (a report waits up to 30 s for the stream each
@@ -197,12 +196,8 @@ pub async fn perform(ctx: &Ctx, cmd: &Command) -> Outcome {
     let name = &*ctx.name;
     match cmd.kind.as_str() {
         "node_ping" => {
-            let p: NodePingParams = match jobparams::params(&cmd.params) {
-                Ok(p) => p,
-                Err(e) => {
-                    return Outcome { status: "failed", message: format!("node_ping's params: {e}"), result: None }
-                }
-            };
+            // read as it always was: a delay that isn't a number is no delay
+            let p: NodePingParams = jobparams::lenient(&cmd.params);
             // today's milliseconds: a wait below none is none
             let ms = p.delay_ms.as_option().map(|d| d.seconds.saturating_mul(1000) + i64::from(d.nanos) / 1_000_000);
             if let Some(ms) = ms.and_then(|ms| u64::try_from(ms).ok()) {
@@ -365,14 +360,6 @@ pub async fn patch(stream: &Stream, path: &str, body: &Value, what: &str) -> boo
 /// Core's number in an id's text, as today's JSON has it (`run_3301` is 3301).
 pub fn id_number(text: &str) -> Option<i64> {
     text.rsplit_once('_').and_then(|(_, n)| n.parse().ok())
-}
-
-/// A client as the node names them (clientspec.rs): `claude` unless it says.
-pub fn client_name(c: Option<EnumValue<Client>>) -> &'static str {
-    match c.and_then(|c| c.as_known()) {
-        Some(Client::CLIENT_CODEX) => "codex",
-        _ => crate::clientspec::DEFAULT,
-    }
 }
 
 /// One job of `kind` as proto/fixtures/jobs has it: its `params` and `result` in today's JSON (jobparams.rs).

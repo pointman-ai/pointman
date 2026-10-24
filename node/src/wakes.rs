@@ -452,7 +452,7 @@ pub fn wake_of(p: AgentWakeParams) -> Result<Wake, String> {
     let thread = p.thread.as_option().and_then(|t| jobs::id_number(&t.value));
     let thread = thread.and_then(|t| u64::try_from(t).ok()).ok_or("no thread")?;
     let folder = p.folder.filter(|f| !f.is_empty()).ok_or("no folder")?;
-    let client = jobs::client_name(p.client).to_string();
+    let client = p.client.clone().unwrap_or_else(|| crate::clientspec::DEFAULT.to_string());
     let model = match p.model {
         None => None,
         Some(m) if valid_model(&m) => Some(m),

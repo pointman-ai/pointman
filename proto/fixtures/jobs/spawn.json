@@ -24,7 +24,7 @@
   "typed": {
     "spawn": {
       "handle": "typesjobs",
-      "type": "CLIENT_CLAUDE",
+      "type": "claude",
       "dir": "~/Documents",
       "threadId": {
         "value": "thr_5918"

@@ -95,7 +95,7 @@ impl Spawns {
                 };
                 let profile = p.profile.as_deref().filter(|id| !id.is_empty());
                 let from = profile.map(|id| (id, p.profile_version.as_deref()));
-                self.spawn(cmd.id, &p.handle, Some(crate::jobs::client_name(p.r#type)), &p.dir, from).await
+                self.spawn(cmd.id, &p.handle, p.r#type.as_deref(), &p.dir, from).await
             }
             "despawn" => match jobparams::params::<DespawnParams>(&cmd.params) {
                 Ok(p) => self.despawn(&p.handle).await,
@@ -427,7 +427,7 @@ mod tests {
         assert_eq!((out.status, out.message.as_str()), ("done", "no @typesjob on this node"));
         // a handle that isn't text isn't the kind's
         let bad = Command { params: serde_json::json!({"handle": 7}), ..job("despawn") };
-        assert!(s.perform(&bad).await.message.starts_with("despawn's params: DespawnParams"));
+        assert_eq!(s.perform(&bad).await.message, "despawn's params: handle: 7 isn't text");
         std::fs::remove_dir_all(&d).ok();
     }
 

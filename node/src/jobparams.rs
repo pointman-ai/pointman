@@ -164,8 +164,16 @@ fn standard_value(f: &FieldDescriptor, kind: SingularKind, v: &Value, path: &str
                     _ => bad(path, v, "a time", strict),
                 },
                 "google.protobuf.Duration" => {
-                    let Some(x) = v.as_f64() else { return bad(path, v, "a number of seconds", strict) };
-                    let (seconds, nanos) = if form(f) == V1Form::V1_FORM_MILLISECONDS as i32 {
+                    let ms = form(f) == V1Form::V1_FORM_MILLISECONDS as i32;
+                    let Some(x) = v.as_f64() else {
+                        return bad(
+                            path,
+                            v,
+                            if ms { "a number of milliseconds" } else { "a number of seconds" },
+                            strict,
+                        );
+                    };
+                    let (seconds, nanos) = if ms {
                         let ms = x as i64;
                         (ms.div_euclid(1000), (ms.rem_euclid(1000) * 1_000_000) as i32)
                     } else {
@@ -390,6 +398,12 @@ pub fn result_value(r: &JobResult) -> Value {
 pub fn params<T: DeserializeOwned + MessageName>(today: &Value) -> Result<T, String> {
     let standard = standard_in(message(T::FULL_NAME), today, "", true)?;
     serde_json::from_value(standard).map_err(|e| format!("{}: {e}", T::NAME))
+}
+
+/// One kind's own message from today's JSON, read as a whole job is: what isn't its type left out, never refused. For
+/// a reader that has always skipped what it can't read (node_ping's delay).
+pub fn lenient<T: DeserializeOwned + MessageName + Default>(today: &Value) -> T {
+    serde_json::from_value(standard(message(T::FULL_NAME), today)).unwrap_or_default()
 }
 
 /// One kind's own message as today's JSON: a result to report, or params to send on.

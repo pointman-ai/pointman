@@ -413,7 +413,7 @@ class AgentWakeParams(_message.Message):
     handle: str
     thread: _ids_pb2.ThreadId
     folder: str
-    client: _agents_pb2.Client
+    client: str
     model: str
     mcp: _agents_pb2.Agent.Tools
     session: AgentWakeParams.Session
@@ -429,7 +429,7 @@ class AgentWakeParams(_message.Message):
     permission_mode: str
     allowed_tools: _containers.RepeatedScalarFieldContainer[str]
     eyes: _ids_pb2.PostId
-    def __init__(self, run_id: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., handle: _Optional[str] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., folder: _Optional[str] = ..., client: _Optional[_Union[_agents_pb2.Client, str]] = ..., model: _Optional[str] = ..., mcp: _Optional[_Union[_agents_pb2.Agent.Tools, str]] = ..., session: _Optional[_Union[AgentWakeParams.Session, _Mapping]] = ..., behaviors: _Optional[_Iterable[str]] = ..., mcp_servers: _Optional[_Iterable[str]] = ..., mcp_records: _Optional[_Iterable[_Union[McpRecord, _Mapping]]] = ..., permissions: _Optional[_Iterable[str]] = ..., profile: _Optional[str] = ..., notes: _Optional[str] = ..., missing: _Optional[_Iterable[_Union[MissingDependency, _Mapping]]] = ..., prompt: _Optional[str] = ..., resident: _Optional[bool] = ..., permission_mode: _Optional[str] = ..., allowed_tools: _Optional[_Iterable[str]] = ..., eyes: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ...) -> None: ...
+    def __init__(self, run_id: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., handle: _Optional[str] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., folder: _Optional[str] = ..., client: _Optional[str] = ..., model: _Optional[str] = ..., mcp: _Optional[_Union[_agents_pb2.Agent.Tools, str]] = ..., session: _Optional[_Union[AgentWakeParams.Session, _Mapping]] = ..., behaviors: _Optional[_Iterable[str]] = ..., mcp_servers: _Optional[_Iterable[str]] = ..., mcp_records: _Optional[_Iterable[_Union[McpRecord, _Mapping]]] = ..., permissions: _Optional[_Iterable[str]] = ..., profile: _Optional[str] = ..., notes: _Optional[str] = ..., missing: _Optional[_Iterable[_Union[MissingDependency, _Mapping]]] = ..., prompt: _Optional[str] = ..., resident: _Optional[bool] = ..., permission_mode: _Optional[str] = ..., allowed_tools: _Optional[_Iterable[str]] = ..., eyes: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ...) -> None: ...
 
 class AgentWakeResult(_message.Message):
     __slots__ = ("state", "pane", "pid", "into_run")
@@ -498,7 +498,7 @@ class SpawnParams(_message.Message):
     TASK_FIELD_NUMBER: _ClassVar[int]
     SETUP_FIELD_NUMBER: _ClassVar[int]
     handle: str
-    type: _agents_pb2.Client
+    type: str
     dir: str
     thread_id: _ids_pb2.ThreadId
     channel_id: _ids_pb2.ChannelId
@@ -510,7 +510,7 @@ class SpawnParams(_message.Message):
     resident: bool
     task: str
     setup: SpawnParams.Setup
-    def __init__(self, handle: _Optional[str] = ..., type: _Optional[_Union[_agents_pb2.Client, str]] = ..., dir: _Optional[str] = ..., thread_id: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., channel_id: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., spawned_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., card_id: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., model: _Optional[str] = ..., profile: _Optional[str] = ..., profile_version: _Optional[str] = ..., resident: _Optional[bool] = ..., task: _Optional[str] = ..., setup: _Optional[_Union[SpawnParams.Setup, _Mapping]] = ...) -> None: ...
+    def __init__(self, handle: _Optional[str] = ..., type: _Optional[str] = ..., dir: _Optional[str] = ..., thread_id: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., channel_id: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., spawned_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., card_id: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., model: _Optional[str] = ..., profile: _Optional[str] = ..., profile_version: _Optional[str] = ..., resident: _Optional[bool] = ..., task: _Optional[str] = ..., setup: _Optional[_Union[SpawnParams.Setup, _Mapping]] = ...) -> None: ...
 
 class SpawnResult(_message.Message):
     __slots__ = ("message_id", "profile_missing")

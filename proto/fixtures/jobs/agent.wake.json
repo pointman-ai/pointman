@@ -64,7 +64,7 @@
         "value": "thr_18120"
       },
       "folder": "~/agents/scene",
-      "client": "CLIENT_CLAUDE",
+      "client": "claude",
       "mcp": "TOOLS_BOARD",
       "session": {
         "id": "6f1c2a1e-8b0d-5c3e-9a4f-2d7e8b9c0a1b",
@@ -86,13 +86,13 @@
           },
           "auth": "AUTH_HEADER",
           "secrets": {
+            "spare": {},
             "docs_token": {
               "secretId": {
                 "value": "sec_77"
               },
               "sealed": "c2VhbGVkLWZvci1zdHVkaW8="
-            },
-            "spare": {}
+            }
           }
         }
       ],
