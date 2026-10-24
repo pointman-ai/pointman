@@ -1,0 +1,18 @@
+{
+ "kind": "config",
+ "frames": [
+  {
+   "name": "config",
+   "from": "core",
+   "today": {
+    "t": "config",
+    "version": 14
+   },
+   "typed": {
+    "config": {
+     "version": 14
+    }
+   }
+  }
+ ]
+}

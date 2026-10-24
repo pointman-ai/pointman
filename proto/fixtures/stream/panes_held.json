@@ -1,0 +1,39 @@
+{
+ "kind": "panes_held",
+ "frames": [
+  {
+   "name": "panes_held",
+   "from": "app",
+   "today": {
+    "t": "panes_held",
+    "ids": [
+     "pane_12",
+     "pane_159"
+    ]
+   },
+   "typed": {
+    "panesHeld": {
+     "ids": [
+      {
+       "value": "pane_12"
+      },
+      {
+       "value": "pane_159"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "none",
+   "from": "app",
+   "today": {
+    "t": "panes_held",
+    "ids": []
+   },
+   "typed": {
+    "panesHeld": {}
+   }
+  }
+ ]
+}

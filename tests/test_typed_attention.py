@@ -46,10 +46,10 @@ def test_the_inbox_and_its_read_state(env):  # noqa: F811
     assert (item["why"], item["unread"], item["alert"]) == ("WHY_MENTION", True, True)
     assert item["post"]["blocks"][0]["text"]["markdown"] == "Release 50 is live @scene"
     assert got["unread"] == 2
-    # the thread's title and the author's pill come once each, beside the posts
+    # the thread's title and the pills of the author and whom the posts @mention come once each, beside the posts
     assert got["linked"]["threads"] == [{"id": {"value": thr}, "title": "Types", "channel": {"value": general(c, james)}}]
-    [author] = got["linked"]["members"]
-    assert (author["handle"], author["kind"]) == ("james", "KIND_PERSON")
+    author, mentioned = got["linked"]["members"]
+    assert (author["handle"], author["kind"], mentioned["handle"]) == ("james", "KIND_PERSON", "scene")
     # paged as /v1 pages it, and only what's arrived since a time
     one = ok(c.get(f"{NEXT}/inbox", params={"limit": 1}, headers=scene))
     assert [i["post"]["id"]["value"] for i in one["items"]] == [second] and one["page"]["next"]
@@ -127,7 +127,7 @@ def test_needs_you_and_clearing_it(env):  # noqa: F811
         [("KIND_" + i["kind"].upper(), i["post"]["id"]) for i in c.get(f"{V1}/needs-you", headers=james).json()] == \
         [("KIND_REQUEST", ask), ("KIND_QUESTION", q)]
     assert got["linked"]["threads"][0]["title"] == "Tonight"
-    assert [m["handle"] for m in got["linked"]["members"]] == ["scene"]
+    assert [m["handle"] for m in got["linked"]["members"]] == ["james", "scene"]   # whom they @mention, who asked
     # cleared: complete unless it says, or dismissed; each kept as /v1 keeps it
     assert ok(c.post(f"{NEXT}/needsYou:clear", json={"post": {"value": q}}, headers=james)) == {}
     assert ok(c.post(f"{NEXT}/needsYou:clear", json={"post": {"value": ask}, "reason": "REASON_DISMISSED"},

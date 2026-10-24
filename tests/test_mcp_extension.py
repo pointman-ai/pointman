@@ -10,8 +10,10 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
+from google.protobuf import json_format
 
 from messageboard.extensions.host import ExtensionError, ExtensionHost
+from messageboard.typed.jsonout import as_json
 
 from .oauth_upstream import Upstream
 
@@ -50,12 +52,12 @@ class Vault:
         self.items: dict[str, dict] = {}
         self.saves = 0
 
-    def load(self, p):
-        return {"data": self.items.get(p["person"])}
+    def load(self, p):            # an OauthLoadRequest; this machine refreshes them, as the only one
+        return {"data": self.items.get(p.person.handle), "refresh": True}
 
     def save(self, p):
         self.saves += 1
-        self.items[p["person"]] = p["data"]
+        self.items[p.person.handle] = as_json(p.data)
         return {}
 
 
@@ -77,8 +79,17 @@ def ext(tmp_path, upstream):
     host.stop()
 
 
+def call(ext, method: str, timeout: float = 30, **params) -> dict:
+    """One of the protocol's requests, its person by handle; its answer as a dict by the .proto's names, every
+    field there."""
+    if "person" in params:
+        params["person"] = {"handle": params["person"]}
+    got = ext.call(method, params, timeout=timeout)
+    return json_format.MessageToDict(got, preserving_proto_field_name=True, always_print_fields_with_no_presence=True)
+
+
 def sign_in(ext, person="james"):
-    started = ext.call("oauth.start", {"person": person, "redirect_uri": CALLBACK}, timeout=60)
+    started = call(ext, "oauth.start", person=person, redirect_uri=CALLBACK, timeout=60)
     # the person opens the link; the server sends them back to core with a code
     r = httpx.get(started["url"], follow_redirects=False)
     assert r.status_code == 302
@@ -86,23 +97,23 @@ def sign_in(ext, person="james"):
     assert f"{back.scheme}://{back.netloc}{back.path}" == CALLBACK
     q = parse_qs(back.query)
     assert q["state"][0] == started["state"]
-    return ext.call("oauth.callback", {"state": q["state"][0], "code": q["code"][0]}, timeout=90)
+    return call(ext, "oauth.callback", state=q["state"][0], code=q["code"][0], timeout=90)
 
 
 def test_sign_in_then_call(ext, upstream):
-    assert ext.call("mcp.list_tools", {"person": "james"}) == {"signed_in": False, "tools": []}
+    assert call(ext, "mcp.list_tools", person="james") == {"signed_in": False, "tools": []}
     done = sign_in(ext)
-    assert done == {"signed_in": True, "person": "james", "tools": 1}
+    assert done == {"signed_in": True, "person": {"handle": "james"}, "tools": 1}
     kept = ext.vault.items["james"]
     assert kept["tokens"]["access_token"] in upstream.access and kept["client_info"]["client_id"] in upstream.clients
     assert kept["client_info"]["redirect_uris"] == [CALLBACK]
 
-    tools = ext.call("mcp.list_tools", {"person": "james"})
+    tools = call(ext, "mcp.list_tools", person="james")
     assert tools["signed_in"] and [t["name"] for t in tools["tools"]] == ["publish"]
     assert set(tools["tools"][0]) <= {"name", "title", "description", "inputSchema", "outputSchema",
                                       "annotations", "icons", "_meta"}
-    out = ext.call("mcp.call_tool", {"person": "james", "name": "publish",
-                                     "arguments": {"name": "notes", "html": "<p>hi</p>"}}, timeout=60)
+    out = call(ext, "mcp.call_tool", person="james", name="publish", arguments={"name": "notes", "html": "<p>hi</p>"},
+               timeout=60)["result"]
     assert "published notes (9 bytes)" in out["content"][0]["text"] and not out.get("isError")
     assert upstream.calls == ["notes"]
 
@@ -110,9 +121,9 @@ def test_sign_in_then_call(ext, upstream):
 def test_tokens_are_each_persons_own(ext, upstream):
     sign_in(ext, "james")
     with pytest.raises(ExtensionError, match="isn't signed in"):
-        ext.call("mcp.call_tool", {"person": "ana", "name": "publish", "arguments": {"name": "x", "html": ""}})
-    assert ext.call("mcp.status", {"person": "ana"})["signed_in"] is False
-    assert ext.call("mcp.status", {"person": "james"})["signed_in"] is True
+        call(ext, "mcp.call_tool", person="ana", name="publish", arguments={"name": "x", "html": ""})
+    assert call(ext, "mcp.status", person="ana")["signed_in"] is False
+    assert call(ext, "mcp.status", person="james")["signed_in"] is True
 
 
 def test_an_expired_token_is_refreshed_not_asked_for_again(ext, upstream):
@@ -121,16 +132,16 @@ def test_an_expired_token_is_refreshed_not_asked_for_again(ext, upstream):
     saves = ext.vault.saves
     upstream.expire_all()
     ext.vault.items["james"]["expires_at"] = 1.0          # as if it came from the vault, long ago
-    ext.call("mcp.list_tools", {"person": "james", "fresh": True})   # a new provider reads it again
-    out = ext.call("mcp.call_tool", {"person": "james", "name": "publish", "arguments": {"name": "a", "html": ""}},
-                   timeout=60)
+    call(ext, "mcp.list_tools", person="james", fresh=True)   # a new provider reads it again
+    out = call(ext, "mcp.call_tool", person="james", name="publish", arguments={"name": "a", "html": ""},
+               timeout=60)["result"]
     assert "published a" in out["content"][0]["text"]
     assert ext.vault.items["james"]["tokens"]["access_token"] != first and ext.vault.saves > saves
 
 
 def test_a_code_for_no_sign_in_is_refused(ext):
     with pytest.raises(ExtensionError, match="no sign-in is waiting"):
-        ext.call("oauth.callback", {"state": "nope", "code": "x"})
+        call(ext, "oauth.callback", state="nope", code="x")
 
 
 def test_a_revoked_sign_in_stops_working(tmp_path, upstream):
@@ -143,9 +154,9 @@ def test_a_revoked_sign_in_stops_working(tmp_path, upstream):
     try:
         assert host.wait_ready()
         sign_in(host)
-        assert host.call("mcp.list_tools", {"person": "james"})["signed_in"] is True
+        assert call(host, "mcp.list_tools", person="james")["signed_in"] is True
         vault.items.pop("james")                    # revoked in the vault
-        assert host.call("mcp.list_tools", {"person": "james"}) == {"signed_in": False, "tools": []}
+        assert call(host, "mcp.list_tools", person="james") == {"signed_in": False, "tools": []}
     finally:
         host.stop()
 
@@ -166,25 +177,26 @@ class Core:
         self.move_on_save: str | None = None                    # where the lease goes as the next refresh comes
 
     def methods(self, machine: str) -> dict:
-        def load(p):
+        def load(p):                    # each gets its request message: an OauthLoadRequest, …
             self.loads.append(machine)
-            data = self.items.get(p["person"])
-            return {"data": copy.deepcopy(data), "refresh": self.refresher.get(p["person"]) == machine}
+            data = self.items.get(p.person.handle)
+            return {"data": copy.deepcopy(data), "refresh": self.refresher.get(p.person.handle) == machine}
 
         def save(p):
-            person = p["person"]
-            if not p.get("state") and self.move_on_save:
+            person, state = p.person.handle, p.state if p.HasField("state") else None
+            if not state and self.move_on_save:
                 self.refresher[person], self.move_on_save = self.move_on_save, None
-            if not p.get("state") and self.refresher.get(person, machine) != machine:
+            if not state and self.refresher.get(person, machine) != machine:
                 self.refused.append(machine)
                 raise RuntimeError(f"{machine} doesn't refresh @{person}'s sheep sign-in (another machine does)")
             self.refresher[person] = machine
-            self.saves.append((machine, person, p.get("state")))
-            self.items[person] = copy.deepcopy(p["data"])
+            self.saves.append((machine, person, state))
+            self.items[person] = as_json(p.data)
             return {}
 
         def people(p):
-            return {"people": sorted(x for x, m in self.refresher.items() if m == machine and self.looking)}
+            return {"people": [{"handle": x} for x in sorted(x for x, m in self.refresher.items()
+                                                             if m == machine and self.looking)]}
 
         return {"oauth.load": load, "oauth.save": save, "oauth.people": people}
 
@@ -216,9 +228,8 @@ def wait_for(done, secs: float = 20):
 
 
 def publish(ext, name: str) -> str:
-    out = ext.call("mcp.call_tool", {"person": "james", "name": "publish", "arguments": {"name": name, "html": ""}},
-                   timeout=60)
-    return out["content"][0]["text"]
+    out = call(ext, "mcp.call_tool", person="james", name="publish", arguments={"name": name, "html": ""}, timeout=60)
+    return out["result"]["content"][0]["text"]
 
 
 def test_only_the_refresher_refreshes_and_the_others_load_its_version(two, upstream):

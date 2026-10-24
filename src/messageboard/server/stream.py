@@ -14,6 +14,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import secrets
 import time
 from collections.abc import Awaitable, Callable
@@ -252,6 +253,13 @@ def _command(row) -> dict:
 
 def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, Streams]:
     streams = Streams()
+    # MB_STREAM_TYPED=<file>: each frame is also made and checked through stream.proto's classes (typed/stream.py,
+    # TYPES-6), and noted there, beside the dicts that go on the wire; off unless set (tests and audits)
+    typed = None
+    if path := os.environ.get("MB_STREAM_TYPED"):
+        from ..typed import stream as typed_stream
+        typed = SimpleNamespace(note=lambda msg, way: typed_stream.note(path, msg, way),
+                                events=lambda *a: typed_stream.note_events(path, *a))
     streams.terminals = terminals.Relay(streams, db_path)
     streams.panes = panes.Relay(streams, db_path)
     r = APIRouter()
@@ -352,6 +360,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             """A frame to the node or app; once it's gone, nothing (a call finishing after a disconnect)."""
             if gone.closed:
                 return
+            if typed is not None and obj.get("t") != "event":     # an event's typed frame comes from its EventOut
+                typed.note(obj, "sent")
             async with send_lock:
                 try:
                     await ws.send_text(json.dumps(obj, separators=(",", ":")))
@@ -366,6 +376,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             return
         if first.get("type") == "websocket.disconnect" or not isinstance(hello, dict):
             return
+        if typed is not None:
+            typed.note(hello, "taken")
         if hello.get("t") != "hello" or hello.get("protocol") not in ACCEPTS:
             await send({"t": "error", "error": f"core speaks protocol {sorted(ACCEPTS)}; say hello with one of them"})
             await ws.close(code=4400)
@@ -587,6 +599,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     continue
                 except (ValueError, RecursionError):     # not JSON, or nested past Python's limit: dropped
                     continue
+                if typed is not None:
+                    typed.note(msg, "taken")
                 if isinstance(msg, dict) and msg.get("t") in ("term", "term_ctl"):
                     await streams.terminals.from_node(node, msg)    # relayed, never opened (terminals.py)
                     continue
@@ -679,6 +693,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 events, last, gap = await asyncio.to_thread(batch, cursor)
                 if gap:
                     await send({"t": "gap", "cursor": f"evt_{last}"})
+                if typed is not None and events:
+                    await asyncio.to_thread(typed.events, db_path, p, ws.app.state.ctx, events)
                 for e in events:
                     await send(_event(e))
                 cursor = last
@@ -713,6 +729,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     continue
                 except (ValueError, RecursionError):     # not JSON, or nested past Python's limit: dropped
                     continue
+                if typed is not None:
+                    typed.note(msg, "taken")
                 if isinstance(msg, dict) and msg.get("t") in ("term", "term_ctl"):
                     await streams.terminals.from_app(app_conn, msg)  # relayed, never opened (terminals.py)
                     continue

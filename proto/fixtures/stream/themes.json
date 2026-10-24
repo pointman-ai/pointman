@@ -1,0 +1,18 @@
+{
+ "kind": "themes",
+ "frames": [
+  {
+   "name": "themes",
+   "from": "core",
+   "today": {
+    "t": "themes",
+    "version": 3
+   },
+   "typed": {
+    "themes": {
+     "version": 3
+    }
+   }
+  }
+ ]
+}

@@ -50,95 +50,110 @@ def send(o):
 def note(method, **params):
     send({"jsonrpc": "2.0", "method": method, "params": params})
 
-state_dir, counts = ".", {}
+def stat(n, name="count"):
+    return {"name": name, "chart": {"type": "TYPE_STAT", "title": "Taps", "data": {"columns": ["value"], "rows": [[n]]}}}
+
+def text(name, markdown):
+    return {"name": name, "text": {"markdown": markdown}}
+
+def too_many_buttons(name):
+    return {"name": name, "input": {"actions": {"buttons": [{"id": str(n), "title": "x"} for n in range(7)]}}}
+
+def pane(pid):
+    return {"value": pid}
+
+state_dir, counts, board = ".", {}, {}
 for line in sys.stdin:
     m = json.loads(line)
     meth, p, i = m.get("method"), m.get("params") or {}, m.get("id")
     ok = lambda r: send({"jsonrpc": "2.0", "id": i, "result": r})
     err = lambda why: send({"jsonrpc": "2.0", "id": i, "error": {"code": -32000, "message": why}})
     if meth == "initialize":
-        state_dir = p["state_dir"]
-        ok({"protocol": 1})
+        state_dir = p["stateDir"]
+        ok({"protocol": "PROTOCOL_TYPED", "id": "demo", "version": "0.3.0"})
     elif meth == "pane.open":
-        pid, t = p["pane"], p.get("target") or {}
+        pid, t = p["pane"]["value"], p.get("target") or {}
         if p["open"] == "counter":
             if t.get("fail"):
                 err("no such counter")
                 continue
             counts[pid] = 0
-            blocks = [{"type": "stat", "id": "count", "label": "Taps", "value": 0},
-                      {"type": "text", "id": "seen", "markdown": "Looking at " + str((p.get("context") or {}).get("thread"))},
-                      {"type": "actions", "id": "plus", "buttons": [{"id": "plus", "title": "+"}]}]
+            thread = ((p.get("context") or {}).get("thread") or {}).get("value")
+            blocks = [stat(0), text("seen", "Looking at " + str(thread)),
+                      {"name": "plus", "input": {"actions": {"buttons": [{"id": "plus", "title": "+"}]}}}]
             if t.get("bad"):
-                blocks.append({"type": "stat", "id": "broken"})
+                blocks.append(too_many_buttons("broken"))
             if t.get("slow"):
                 time.sleep(t["slow"])
-            answer = {"format": t.get("format", "blocks"), "title": "Counter", "blocks": blocks}
+            answer = {"format": "PANE_FORMAT_" + t.get("format", "blocks").upper(), "title": "Counter",
+                      "content": {"blocks": blocks}}
             if t.get("early"):
                 # older than the answer: dropped, but for a title the answer doesn't give
-                note("pane.set", pane=pid, blocks=[{"type": "text", "id": "old", "markdown": "old"}])
-                note("pane.patch", pane=pid, patch=[{"op": "add", "path": "/b/count/value", "value": 41}])
-                note("pane.title", pane=pid, title="Early")
+                note("pane.set", pane=pane(pid), content={"blocks": [text("old", "old")]})
+                note("pane.edit", pane=pane(pid), edits=[{"replace": {"block": stat(41)}}])
+                note("pane.title", pane=pane(pid), title="Early")
                 del answer["title"]
             ok(answer)
-            note("pane.title", pane=pid, title="Counter from 0")   # sent while opening: it follows the answer
+            note("pane.title", pane=pane(pid), title="Counter from 0")   # sent while opening: it follows the answer
         elif p["open"] == "board":
-            ok({"format": "board", "title": "Spark", "board": {
+            board = {"lin_1": {"id": "lin_1", "ref": "ALA-1", "title": "One", "state": "In Progress", "category": "active"},
+                     "lin_parent": {"id": "lin_parent", "ref": "ALA-2", "title": "Parent", "state": "In Progress",
+                                    "category": "active"}}
+            ok({"format": "PANE_FORMAT_BOARD", "title": "Spark", "content": {"board": {
                 "project": {"key": "ALA", "title": "Spark", "leading_tool": "linear"},
                 "states": [{"name": "In Progress", "category": "active"}, {"name": "Done", "category": "done"}],
-                "items": [{"id": "lin_1", "ref": "ALA-1", "title": "One", "state": "In Progress", "category": "active"},
-                          {"id": "lin_parent", "ref": "ALA-2", "title": "Parent", "state": "In Progress", "category": "active"}]}})
+                "items": list(board.values())}}})
         else:
-            answer = {"format": "page", "title": "A page", "path": t.get("path", "pages/index.html")}
+            page = {"path": t.get("path", "pages/index.html")}
             if t.get("folder"):
                 f = t["folder"]
-                answer["folder"] = state_dir + f[len("state"):] if f.startswith("state") else f
-            ok(answer)
+                page["folder"] = state_dir + f[len("state"):] if f.startswith("state") else f
+            ok({"format": "PANE_FORMAT_PAGE", "title": "A page", "page": page})
     elif meth == "pane.input":
-        pid, ev = p["pane"], p["event"]
-        block = ev.get("block")
+        pid, ev = p["pane"]["value"], p["event"]
+        fields = ev.get("fields") or {}
+        block = fields.get("block")
         if ev.get("kind") == "move":
-            if ev["item"] == "lin_parent" and ev["to"] == "Done":
+            if fields["item"] == "lin_parent" and fields["to"] == "Done":
                 err("Linear decides when parents close")
             else:
-                note("pane.patch", pane=pid, patch=[{"op": "add", "path": "/i/%s/state" % ev["item"], "value": ev["to"]},
-                                                    {"op": "add", "path": "/i/%s/category" % ev["item"], "value": "done"}])
+                board[fields["item"]].update({"state": fields["to"], "category": "done"})
+                note("pane.edit", pane=pane(pid), edits=[{"putItems": {"items": [{"board": board[fields["item"]]}]}}])
                 ok({})
         elif block == "plus":
             counts[pid] += 1
-            note("pane.patch", pane=pid, patch=[{"op": "add", "path": "/b/count/value", "value": counts[pid]}])
+            note("pane.edit", pane=pane(pid), edits=[{"replace": {"block": stat(counts[pid])}}])
             ok({})
         elif block == "flood":
             ok({})
-            for n in range(ev.get("value") or 200):
-                note("pane.set", pane=pid, blocks=[{"type": "text", "id": "t", "markdown": "%d %s" % (n, "x" * (900 << 10))}])
+            for n in range(fields.get("value") or 200):
+                note("pane.set", pane=pane(pid), content={"blocks": [text("t", "%d %s" % (n, "x" * (900 << 10)))]})
             open(os.path.join(state_dir, "flooded.txt"), "w").write("done")
         elif block == "big":
-            note("pane.set", pane=pid, blocks=[{"type": "text", "id": "t", "markdown": "x" * (1 << 20)}])
+            note("pane.set", pane=pane(pid), content={"blocks": [text("t", "x" * (1 << 20))]})
             ok({})
         elif block == "badblock":
-            note("pane.set", pane=pid, blocks=[{"type": "text", "id": "kept", "markdown": "kept"}, {"type": "stat", "id": "bad"}])
+            note("pane.set", pane=pane(pid), content={"blocks": [text("kept", "kept"), too_many_buttons("bad")]})
             ok({})
-        elif block == "badpatch":
-            note("pane.patch", pane=pid, patch=[{"op": "add", "path": "/b/count/value", "value": 99},
-                                                {"op": "replace", "path": "/b/missing/value", "value": 1}])
+        elif block == "badedit":
+            note("pane.edit", pane=pane(pid), edits=[{"replace": {"block": stat(99)}}, {"remove": "missing"}])
             ok({})
-        elif block == "move":
-            note("pane.patch", pane=pid, patch=[{"op": "move", "from": "/b/count", "path": "/b/plus"}])
+        elif block == "dupname":
+            note("pane.edit", pane=pane(pid), edits=[{"insert": {"block": text("plus", "again")}}])
             ok({})
         elif block == "stop":
             ok({})
-            note("pane.closed", pane=pid, reason="stopped")
+            note("pane.closed", pane=pane(pid), reason="stopped")
         elif block == "die":
             sys.exit(3)
         else:
             err("only + works here")
     elif meth == "pane.context":
-        note("pane.patch", pane=p["pane"], patch=[{"op": "add", "path": "/b/seen/markdown",
-                                                   "value": "Looking at " + str(p["context"].get("thread"))}])
+        thread = (p["context"].get("thread") or {}).get("value")
+        note("pane.edit", pane=p["pane"], edits=[{"replace": {"block": text("seen", "Looking at " + str(thread))}}])
     elif meth == "pane.close":
         with open(os.path.join(state_dir, "closes.txt"), "a") as f:
-            f.write("%s %s\n" % (p["pane"], p["reason"]))
+            f.write("%s %s\n" % (p["pane"]["value"], p["reason"]))
     elif meth == "shutdown":
         ok({})
         break
@@ -147,7 +162,7 @@ for line in sys.stdin:
 "#;
 
 fn python() -> &'static str {
-    ["/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
+    ["/nix/store/xahxrjs30p3mw0a42bqg9ikgkikskw8m-python3-3.14.8/bin/python3", "/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
         .into_iter()
         .find(|p| Path::new(p).exists())
         .expect("a python3 for the stand-in extension")
@@ -274,18 +289,16 @@ async fn a_blocks_pane_opens_takes_inputs_and_closes() {
     assert_eq!(opened, json!({"t": "pane_ctl", "id": p, "op": "opened", "format": "blocks", "title": "Counter"}));
     let set = next(&mut core, &node, p).await;
     assert_eq!((set["op"].as_str(), set["seq"].as_u64()), (Some("set"), Some(0)), "{set}");
-    assert_eq!(set["blocks"][1]["markdown"], "Looking at thr_1");
+    assert_eq!(set["blocks"][1]["text"]["markdown"], "Looking at thr_1");
     let title = next(&mut core, &node, p).await;
     assert_eq!(title, json!({"t": "pane_ctl", "id": p, "op": "title", "title": "Counter from 0"}));
 
-    // an input that applies: its patch is the answer
+    // an input that applies: its edit is the answer
     input(&ctl, p, 0, tap("plus"));
-    let patch = next(&mut core, &node, p).await;
-    assert_eq!(
-        patch,
-        json!({"t": "pane", "id": p, "seq": 1, "op": "patch",
-               "patch": [{"op": "add", "path": "/b/count/value", "value": 1}]})
-    );
+    let edit = next(&mut core, &node, p).await;
+    assert_eq!((edit["op"].as_str(), edit["seq"].as_u64()), (Some("edit"), Some(1)), "{edit}");
+    assert_eq!(edit["edits"][0]["replace"]["block"]["name"], "count");
+    assert_eq!(edit["edits"][0]["replace"]["block"]["chart"]["data"]["rows"][0][0].as_f64(), Some(1.0), "{edit}");
     // the same seq again is dropped, never reaching the extension; one it refuses says why
     input(&ctl, p, 0, tap("plus"));
     input(&ctl, p, 1, tap("minus"));
@@ -295,14 +308,15 @@ async fn a_blocks_pane_opens_takes_inputs_and_closes() {
         json!({"t": "pane", "id": p, "seq": 2, "op": "refused", "input": 1, "reason": "only + works here"})
     );
 
-    // context goes to the extension, whose patch comes back
+    // context goes to the extension, whose edit comes back
     pane_ctl(&ctl, p, "context", json!({"context": {"thread": "thr_9"}}));
-    let patch = next(&mut core, &node, p).await;
-    assert_eq!((patch["seq"].as_u64(), &patch["patch"][0]["value"]), (Some(3), &json!("Looking at thr_9")));
+    let edit = next(&mut core, &node, p).await;
+    assert_eq!(edit["seq"].as_u64(), Some(3));
+    assert_eq!(edit["edits"][0]["replace"]["block"]["text"]["markdown"], "Looking at thr_9");
 
-    // a patch that doesn't apply, or uses an op panes don't take, is dropped whole
-    input(&ctl, p, 2, tap("badpatch"));
-    input(&ctl, p, 3, tap("move"));
+    // edits that don't apply, or name a block the pane has, are dropped whole
+    input(&ctl, p, 2, tap("badedit"));
+    input(&ctl, p, 3, tap("dupname"));
     // a set over the limit is dropped too
     input(&ctl, p, 4, tap("big"));
     quiet(&mut core, p).await;
@@ -310,18 +324,18 @@ async fn a_blocks_pane_opens_takes_inputs_and_closes() {
     pane_ctl(&ctl, p, "resend", json!({}));
     let again = next(&mut core, &node, p).await;
     assert_eq!((again["op"].as_str(), again["seq"].as_u64()), (Some("set"), Some(4)), "{again}");
-    assert_eq!(again["blocks"][0]["value"], 1);
-    assert_eq!(again["blocks"][1]["markdown"], "Looking at thr_9");
+    assert_eq!(again["blocks"][0]["chart"]["data"]["rows"][0][0].as_f64(), Some(1.0));
+    assert_eq!(again["blocks"][1]["text"]["markdown"], "Looking at thr_9");
     assert_eq!(again["blocks"].as_array().unwrap().len(), 3);
     // the first is logged; the next few seconds' are only counted (shipwright, 5179 [5294])
     let log = node.log_text();
-    assert!(log.contains("demo's patch dropped: replace /b/missing/value: no block"), "{log}");
-    assert!(!log.contains("demo's patch dropped: \"move\"") && !log.contains("demo's set dropped"), "{log}");
+    assert!(log.contains("demo's edit dropped: edit 2: no block \"missing\""), "{log}");
+    assert!(!log.contains("demo's edit dropped: edit 1: there's a block") && !log.contains("demo's set dropped"), "{log}");
 
     // a block that doesn't check is left out of a set, and the rest goes
     input(&ctl, p, 5, tap("badblock"));
     let set = next(&mut core, &node, p).await;
-    assert_eq!(set["blocks"], json!([{"type": "text", "id": "kept", "markdown": "kept"}]));
+    assert_eq!(set["blocks"], json!([{"name": "kept", "text": {"markdown": "kept"}}]));
     assert_eq!(set["seq"], 5);
 
     // closed in the app: the extension hears it, and the job ends
@@ -350,8 +364,8 @@ async fn a_board_pane_moves_and_refuses() {
     assert_eq!(set["board"]["items"].as_array().unwrap().len(), 2, "{set}");
 
     input(&ctl, p, 0, json!({"kind": "move", "item": "lin_1", "to": "Done"}));
-    let patch = next(&mut core, &node, p).await;
-    assert_eq!(patch["patch"][0], json!({"op": "add", "path": "/i/lin_1/state", "value": "Done"}));
+    let edit = next(&mut core, &node, p).await;
+    assert_eq!(edit["edits"][0]["putItems"]["items"][0]["board"]["state"], "Done", "{edit}");
     input(&ctl, p, 1, json!({"kind": "move", "item": "lin_parent", "to": "Done"}));
     let refused = next(&mut core, &node, p).await;
     assert_eq!((refused["op"].as_str(), refused["input"].as_u64()), (Some("refused"), Some(1)));
@@ -395,7 +409,7 @@ async fn opens_that_fail_say_why() {
     next(&mut core, &node, "pane_6").await;
     let set = next(&mut core, &node, "pane_6").await;
     assert_eq!(set["blocks"].as_array().unwrap().len(), 3, "{set}");
-    assert!(node.log_text().contains("demo sent stat block \"broken\": label must be text; left out"));
+    assert!(node.log_text().contains("demo sent actions block \"broken\": buttons must be at most 6; left out"));
 
     // a page opens with its file
     open(&ctl, 807, "pane_7", "page", json!({}));
@@ -435,7 +449,8 @@ async fn opening_keeps_the_answers_content() {
     assert_eq!(opened["title"], "Early", "{opened}");
     let set = next(&mut core, &node, "pane_40").await;
     assert_eq!((set["op"].as_str(), set["seq"].as_u64()), (Some("set"), Some(0)), "{set}");
-    assert_eq!((&set["blocks"][0]["id"], &set["blocks"][0]["value"]), (&json!("count"), &json!(0)), "{set}");
+    assert_eq!(set["blocks"][0]["name"], "count", "{set}");
+    assert_eq!(set["blocks"][0]["chart"]["data"]["rows"][0][0].as_f64(), Some(0.0), "{set}");
     assert_eq!(next(&mut core, &node, "pane_40").await["title"], "Counter from 0");
     quiet(&mut core, "pane_40").await;
 
@@ -446,8 +461,9 @@ async fn opening_keeps_the_answers_content() {
     assert_eq!(next(&mut core, &node, "pane_41").await["op"], "opened");
     assert_eq!(next(&mut core, &node, "pane_41").await["seq"], 0);
     assert_eq!(next(&mut core, &node, "pane_41").await["op"], "title");
-    let patch = next(&mut core, &node, "pane_41").await;
-    assert_eq!((patch["seq"].as_u64(), &patch["patch"][0]["value"]), (Some(1), &json!(1)), "{patch}");
+    let edit = next(&mut core, &node, "pane_41").await;
+    assert_eq!(edit["seq"].as_u64(), Some(1), "{edit}");
+    assert_eq!(edit["edits"][0]["replace"]["block"]["chart"]["data"]["rows"][0][0].as_f64(), Some(1.0), "{edit}");
 }
 
 /// Closed while it opens, cancelled, and no more than MAX_OPEN at once.
@@ -572,7 +588,7 @@ async fn a_pane_held_through_a_short_drop_is_resumed_with_its_content() {
     assert_eq!(next(&mut core, &node, "pane_20").await["op"], "set");
     assert_eq!(next(&mut core, &node, "pane_20").await["op"], "title");
     input(&ctl, "pane_20", 0, tap("plus"));
-    assert_eq!(next(&mut core, &node, "pane_20").await["op"], "patch");
+    assert_eq!(next(&mut core, &node, "pane_20").await["op"], "edit");
 
     ctl.send(Ctl::Close).unwrap();
     let (_, _, _, ctl) = core.hello(10.0).await.expect("the node comes back");
@@ -587,11 +603,12 @@ async fn a_pane_held_through_a_short_drop_is_resumed_with_its_content() {
     // core takes it back and asks for all of it, which comes with the count kept
     pane_ctl(&ctl, "pane_20", "resend", json!({}));
     let set = next(&mut core, &node, "pane_20").await;
-    assert_eq!((set["op"].as_str(), &set["blocks"][0]["value"]), (Some("set"), &json!(1)), "{set}");
+    assert_eq!(set["op"], "set", "{set}");
+    assert_eq!(set["blocks"][0]["chart"]["data"]["rows"][0][0].as_f64(), Some(1.0), "{set}");
     // still open: the next tap counts on
     input(&ctl, "pane_20", 1, tap("plus"));
-    let patch = next(&mut core, &node, "pane_20").await;
-    assert_eq!(patch["patch"][0]["value"], 2, "{patch}");
+    let edit = next(&mut core, &node, "pane_20").await;
+    assert_eq!(edit["edits"][0]["replace"]["block"]["chart"]["data"]["rows"][0][0].as_f64(), Some(2.0), "{edit}");
     let closed = std::fs::read_to_string(dir.path("state/extensions/demo/closes.txt")).unwrap_or_default();
     assert!(!closed.contains("pane_20"), "{closed}");
 }

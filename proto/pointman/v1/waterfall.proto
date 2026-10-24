@@ -1,0 +1,88 @@
+// The waterfall block's view (docs/dev/panes.md, "The waterfall block"; EXT-54, typed in TYPES-9): agents' work as
+// timed bars, a tree of agents, their runs, and each run's model and tool calls. A pane's only, never a post's.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/people.proto";
+
+message WaterfallView {
+  string title = 1 [(buf.validate.field).string.min_len = 1];
+  State state = 2;
+  // When it starts: every span's start_ms and end_ms count from it.
+  google.protobuf.Timestamp started = 3;
+  // The stat tiles.
+  Totals totals = 4;
+  // The Live pane's (EXT-55): no stat tiles, a one-line header, folded to agents.
+  bool compact = 5;
+  // The thread it's the trace of: ↩ on a compact one's header opens its full trace.
+  optional ThreadId thread = 6;
+  // Sorted by start, each after its parent, and only appended to, so a span keeps its place. A pane edit puts one by
+  // its id.
+  repeated Span spans = 7 [(buf.validate.field).repeated.max_items = 10000];
+  // Where its runs were: a pane that opens on every machine sends one from each, and the apps merge them (EXT-65).
+  optional MachineId machine = 8;
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_LIVE = 1;  // it's still growing
+    STATE_DONE = 2;
+  }
+
+  // The numbers at the top of a waterfall, and of a traces block's row (summed over the thread's runs).
+  message Totals {
+    int64 ms = 1 [(buf.validate.field).int64.gte = 0];
+    double cost_usd = 2 [(buf.validate.field).double.gte = 0];
+    int64 tokens = 3 [(buf.validate.field).int64.gte = 0];
+    int64 tokens_cached = 4 [(buf.validate.field).int64.gte = 0];
+    int64 llm_calls = 5 [(buf.validate.field).int64.gte = 0];
+    int64 tool_calls = 6 [(buf.validate.field).int64.gte = 0];
+    int64 errors = 7 [(buf.validate.field).int64.gte = 0];
+  }
+
+  message Span {
+    // Unique among the waterfall's spans.
+    string id = 1 [(buf.validate.field).string = {min_len: 1, max_len: 128}];
+    // A span before it; unset: at the top.
+    optional string parent = 2;
+    Kind kind = 3;
+    // What it is. A model call is "Model call", with the tools it asked for as its detail ("Bash, Read").
+    string name = 4 [(buf.validate.field).string.min_len = 1];
+    optional string detail = 5;
+    // Whose span it is, and its model or service, for its icon.
+    optional MemberRef agent = 6;
+    optional string model = 7;
+    optional string service = 8;
+    int64 start_ms = 9 [(buf.validate.field).int64.gte = 0];
+    // Unset while it runs.
+    optional int64 end_ms = 10 [(buf.validate.field).int64.gte = 0];
+    // Unset when it isn't known.
+    optional double cost_usd = 11 [(buf.validate.field).double.gte = 0];
+    // A model call's.
+    optional int64 tokens_in = 12 [(buf.validate.field).int64.gte = 0];
+    optional int64 tokens_out = 13 [(buf.validate.field).int64.gte = 0];
+    optional int64 tokens_cached = 14 [(buf.validate.field).int64.gte = 0];
+    State state = 15;
+    // Only once asked for (an `open` input on the span).
+    optional string input = 16 [(buf.validate.field).string.max_len = 300];
+    optional string output = 17 [(buf.validate.field).string.max_len = 300];
+
+    enum Kind {
+      KIND_UNSPECIFIED = 0;
+      KIND_AGENT = 1;
+      KIND_RUN = 2;
+      KIND_LLM = 3;   // a model call
+      KIND_TOOL = 4;
+      KIND_TASK = 5;  // a sub-agent
+    }
+    enum State {
+      STATE_UNSPECIFIED = 0;
+      STATE_RUNNING = 1;
+      STATE_OK = 2;
+      STATE_ERROR = 3;
+    }
+  }
+}

@@ -29,6 +29,7 @@ import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/attention.proto";
 import "pointman/v1/common.proto";
+import "pointman/v1/conversations.proto";
 import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
 import "pointman/v1/people.proto";
@@ -148,6 +149,8 @@ message ListInboxResponse {
   int32 unread = 2;
   Linked linked = 3;  // the summaries of everything they link, once each
   PageInfo page = 4;
+  // What's around each item's post (reactions, its side thread, what its words name), in the items' order.
+  repeated PostActivity activity = 5;
 }
 
 message TakeInboxRequest {
@@ -215,6 +218,8 @@ message ListNeedsYouRequest {
 message ListNeedsYouResponse {
   repeated NeedsYouItem items = 1;
   Linked linked = 2;  // the summaries of everything they link, once each
+  // What's around each item's post (reactions, its side thread, what its words name), in the items' order.
+  repeated PostActivity activity = 3;
 }
 
 message ClearNeedsYouRequest {

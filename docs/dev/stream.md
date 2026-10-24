@@ -35,7 +35,18 @@ it, rides on it.
 | `event` | core → app | Something happened in its person's workspaces (apps only). |
 | `gap` | core → app | Too far behind to replay: reload, then follow from its cursor (apps only). |
 | `term` | app ↔ node, through core | A terminal's encrypted bytes, relayed by id ([below](#terminals-on-the-stream)). |
-| `term_ctl` | app ↔ node, through core | A terminal's control: resize, keys, reattach, opened, resumed, closed, close. |
+| `term_ctl` | app ↔ node, through core | A terminal's control: resize, keys, close, reattach (an app's); opened, closed, direct, driver, resumed, resume (a node's); away (core's). |
+| `pane` | node ↔ app, through core | A pane's content and inputs: set, edit (or a node before TYPES-9's patch), refused, file (the node's); input (an app's) ([panes.md](panes.md#frames)). |
+| `pane_ctl` | node ↔ app, through core | A pane's control: opened, title, closed, direct, controlled, resume (a node's); context, resend, get (an app's); close (either's); control (core's). |
+| `panes_held` | app → core | The panes it shows now, once per connection: core closes the others its token opened. |
+| `config` | core → node | A person's settings changed (their new `version`): the node reads them again and writes its files. |
+| `themes` | core → node | The same for their themes. |
+
+Every frame and op is typed in [proto/pointman/v1/stream.proto](../../proto/pointman/v1/stream.proto) (TYPES-6): one
+`Frame`, with `hello` and `welcome` a node's or an app's message each. Until the switch (TYPES-12) the wire is these
+`{"t": …}` objects; core's typed/stream.py and the node's frames.rs read and write them as Frames beside the code that
+sends them, held to the same frames by proto/fixtures/stream/. With `MB_STREAM_TYPED=<file>` core also makes every
+frame it sends or takes through the classes and notes in that file whether it came back the same.
 
 ### hello and welcome
 
@@ -134,8 +145,9 @@ is refused before the upgrade.
 - **cancel:** a job this node has was cancelled (from the phone, or by whoever asked for it). The node
   stops it and reports it with `PATCH /v1/node/requests/{id}`.
 - **update:** what the node takes changed without reconnecting, e.g. an extension started, stopped or
-  failed, or a client was installed or removed (the node looks every 10 s, and right after `pm add`). Any
-  field may be left out. Core starts sending the new kinds' jobs at once.
+  failed, or a client was installed or removed (the node looks every 10 s, and right after `pm add`). The node
+  sends all three; core keeps what one leaves out, but from the switch an update is the whole offer
+  (stream.proto's UpdateFrame). Core starts sending the new kinds' jobs at once.
 
 ## Liveness
 

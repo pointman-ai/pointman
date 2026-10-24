@@ -115,6 +115,9 @@ def test_the_openapi_of_the_typed_routes(env):  # noqa: F811
     assert query["thread"] == {"type": "string"} and "$ref" in query["order"]
     assert schemas["Custom"]["properties"]["value"]["required"] == ["@type"]
     assert schemas["Date"]["properties"].keys() == {"year", "month", "day"}
+    # a Date in a query is its text, as core reads it (?day=2026-10-11; typesapps, [20158])
+    todos = {q["name"]: q["schema"] for q in d["paths"]["/v1/me/todos"]["get"]["parameters"]}
+    assert todos["day"] == {"type": "string", "format": "date"}
 
 
 def test_what_next_leaves_out_it_says(env):  # noqa: F811

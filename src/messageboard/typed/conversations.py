@@ -4,7 +4,7 @@ function underneath, its answer as the .proto's messages with the summaries of w
 
 from __future__ import annotations
 
-from pointman.v1 import conversations_pb2, conversations_service_pb2 as cs, ids_pb2
+from pointman.v1 import blocks_pb2, conversations_pb2, conversations_service_pb2 as cs, ids_pb2
 from pointman.v1 import posts_service_pb2 as ps
 
 from ..server import db as core_db
@@ -16,7 +16,7 @@ from . import blockrows, convert
 from .agents import available_pb, run_pb
 from .v1bits import checked
 from .convert import number, stamp
-from .posts import ask_pb, extras, item_key, posts_pb
+from .posts import extras, item_key, posts_pb
 from .routes import Call
 
 
@@ -345,6 +345,11 @@ def CreateReaction(req: ps.CreateReactionRequest, x: Call) -> ps.CreateReactionR
 def DeleteReaction(req: ps.DeleteReactionRequest, x: Call) -> ps.DeleteReactionResponse:
     v1_conv.remove_reaction(req.post.value, req.emoji, w=x.w, p=x.p, c=x.c)
     return ps.DeleteReactionResponse()
+
+
+def ask_pb(c, d) -> blocks_pb2.Ask:
+    """/v1's DecisionOut as an Ask block's (blockrows.decision_ask, as a post's drawn decision reads)."""
+    return blockrows.decision_ask(d, convert.members_by_handle(c, [d.asker, *([d.answer.by] if d.answer else [])]))
 
 
 def AnswerDecision(req: ps.AnswerDecisionRequest, x: Call) -> ps.AnswerDecisionResponse:

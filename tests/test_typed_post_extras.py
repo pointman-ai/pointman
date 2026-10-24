@@ -63,15 +63,16 @@ def test_a_decision_is_an_ask_block_with_a_choice(env):  # noqa: F811
                                       for i in ok(c.get(f"{NEXT}/needsYou", headers=james))["items"]]
     assert ok(c.get(f"{V1}/posts/{pid}", headers=james))["post"]["decision"]["options"] == ["SDXL", "FLUX"]
 
-    # changed, it stays as asked: sent back as read, it's kept; changed or gone, refused
+    # changed, it stays as asked: sent back as read, it's kept; changed or gone, refused (it's drawn from its record,
+    # as typesmovein's drawn blocks are: it changes through DecisionService)
     got = ok(c.patch(f"{NEXT}/posts/{pid}", headers=scene, json={
         "blocks": [{"id": said["id"], **words("@james Which model, SDXL or FLUX?")}, ask]}))["post"]
     assert got["blocks"][1] == ask and got["blocks"][0]["text"]["markdown"].endswith("SDXL or FLUX?")
     for blocks in ([said, {"id": ask["id"], **choice("SDXL", "FLUX", "Both")}], [said]):
         r = c.patch(f"{NEXT}/posts/{pid}", headers=scene, json={"blocks": blocks})
-        assert r.status_code == 422 and "decision is asked when it's posted" in r.text, r.text
+        assert r.status_code == 422 and "DecisionService" in r.text, r.text
     r = c.post(f"{NEXT}/posts/{pid}/blocks", headers=scene, json={"block": choice("A", "B")})
-    assert r.status_code == 422 and "one decision" in r.text, r.text
+    assert r.status_code == 422 and "decision is asked when it's posted" in r.text, r.text
     moved = ok(c.post(f"{NEXT}/posts/{pid}/blocks/{ask['id']['value']}:move", headers=scene, json={}))["post"]
     assert [b["id"] for b in moved["blocks"]] == [ask["id"], said["id"]]
     # answered, the block says so: it's the decision as it is now

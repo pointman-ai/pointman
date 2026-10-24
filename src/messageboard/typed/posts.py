@@ -26,9 +26,11 @@ def text_block(post_id: str) -> ids_pb2.BlockId:
     return blockrows.placeholder(convert.number(post_id), 1)
 
 
-def post_pb(q, about: dict[int, ids_pb2.ObjectId] | None = None, rows: list | None = None) -> conversations_pb2.Post:
-    """Today's PostOut as a Post: its ids, author, times, what it's about, and its blocks: its `rows`, or for a post
-    made through /v1, its words as one text block."""
+def post_pb(q, about: dict[int, ids_pb2.ObjectId] | None = None, rows: list | None = None,
+            by_handle: dict[str, int] | None = None) -> conversations_pb2.Post:
+    """Today's PostOut as a Post: its ids, author, times, what it's about (its own item too), and its blocks: its
+    `rows` (the drawn ones filled in from its records), or for a post made through /v1, its words as one text block,
+    its files, and an extension's answer (`by_handle`: members' ids by handle, for who asked, answered or tapped)."""
     out = conversations_pb2.Post(id=ids_pb2.PostId(value=q.id), thread=ids_pb2.ThreadId(value=q.thread),
                                  author=ids_pb2.MemberId(value=q.author.id), created_at=stamp(q.created_at))
     if q.edited_at:
@@ -43,8 +45,11 @@ def post_pb(q, about: dict[int, ids_pb2.ObjectId] | None = None, rows: list | No
     for i in q.items if about else []:   # its own item first, then those its words name (MB-618)
         if convert.number(i.id) in about:
             out.about.append(about[convert.number(i.id)])
+    if q.item and about and convert.number(q.item.id) in about:   # its own: carried, or its thread's
+        out.item.CopyFrom(about[convert.number(q.item.id)])
     if rows is not None:
         out.blocks.extend(rows)
+        blockrows.draw(out.blocks, q, by_handle or {})
         return out
     number = convert.number(q.id)
     if q.text:   # its words and files; the ids are placeholders until the switch moves its blocks into rows (types.md)
@@ -52,57 +57,57 @@ def post_pb(q, about: dict[int, ids_pb2.ObjectId] | None = None, rows: list | No
     if q.files:
         out.blocks.append(blocks_pb2.Block(id=blockrows.placeholder(number, 2), files=blocks_pb2.Files(
             files=[blocks_pb2.Files.FileRef(file=ids_pb2.FileId(value=f.id)) for f in q.files])))
+    if q.extension:
+        out.blocks.append(blocks_pb2.Block(id=blockrows.placeholder(number, 3),
+                                           extension_answer=extension_answer(q.extension, by_handle or {})))
     left = [k for k, here in (("blocks", q.blocks), ("a chart", q.chart), ("a decision", q.decision),
-                              ("a secret request", q.secret_request), ("an extension's answer", q.extension)) if here]
+                              ("a secret request", q.secret_request)) if here]
     if left:     # what /v1 has of it and the switch brings: said, not dropped silently
         out.blocks.append(blocks_pb2.Block(id=blockrows.placeholder(number, 99), empty=blocks_pb2.Empty(
             title="Not shown here yet", note=f"This post also has {', '.join(left)}, read through /v1 until the switch.")))
     return out
 
 
+ANSWER_STATES = {"running": blocks_pb2.ExtensionAnswer.STATE_RUNNING, "done": blocks_pb2.ExtensionAnswer.STATE_DONE,
+                 "failed": blocks_pb2.ExtensionAnswer.STATE_FAILED}
+
+
+def extension_answer(e: dict, by_handle: dict[str, int]) -> blocks_pb2.ExtensionAnswer:
+    """A post's extension answer as /v1 keeps it (ext_commands.py: meta's `extension`) as its block."""
+    out = blocks_pb2.ExtensionAnswer(extension=ids_pb2.ExtensionId(value=e.get("id") or ""), name=e.get("name") or "",
+                                     command=e.get("command") or "", state=ANSWER_STATES.get(e.get("status"), 0),
+                                     problems=[str(p) for p in e.get("problems") or []])
+    if e.get("machine"):
+        out.machine.value = e["machine"]
+    for field, handle in (("asked_by", e.get("asked_by")), ("tapped_by", e.get("tapped_by"))):
+        if handle and handle.lower() in by_handle:
+            getattr(out, field).value = f"mem_{by_handle[handle.lower()]}"
+    if e.get("error"):
+        out.error = str(e["error"])
+    if e.get("job"):
+        out.job.value = f"job_{e['job']}"
+    if e.get("tapped"):
+        out.tapped = str(e["tapped"])
+    if e.get("asked_on"):
+        out.asked_on.value = f"dev_{e['asked_on']}"
+    if isinstance(e.get("pane"), dict):
+        out.pane.open, out.pane.at = str(e["pane"].get("open") or ""), str(e["pane"].get("at") or "")
+    return out
+
+
 def posts_pb(c, qs) -> tuple[list, list]:
     """/v1's posts as Posts, and what's around each (PostActivity), in three lookups however many."""
     about = convert.items(c, convert.items_of(qs))
-    by_handle = convert.members_by_handle(c, convert.handles_of(qs))
     rows = blockrows.read(c, [convert.number(q.id) for q in qs])
-    posts = [post_pb(q, about, rows.get(convert.number(q.id))) for q in qs]
+    by_handle = convert.members_by_handle(c, convert.handles_of(qs) | blockrows.record_handles(
+        [q for q in qs if convert.number(q.id) in rows]))
+    posts = [post_pb(q, about, rows.get(convert.number(q.id)), by_handle) for q in qs]
     activity = [convert.activity_pb(q, by_handle, about, None if convert.number(q.id) in rows else
                                     text_block(q.id) if q.text else None) for q in qs]
     for q, post, a in zip(qs, posts, activity):
         if convert.number(q.id) in rows:
             placed(post, a)
-            if q.decision:   # its Ask block as the decision is now: its row keeps only the choice
-                live = ask_pb(c, q.decision)
-                for b, _ in blockrows.walk(post.blocks):
-                    if b.WhichOneof("family") == "ask":
-                        b.ask.CopyFrom(live)
     return posts, activity
-
-
-ASK = {"open": blocks_pb2.Ask.STATE_OPEN, "answered": blocks_pb2.Ask.STATE_ANSWERED,
-       "settled": blocks_pb2.Ask.STATE_SETTLED}
-
-
-def ask_pb(c, d) -> blocks_pb2.Ask:
-    """/v1's DecisionOut as an Ask block's: its options, state, who asked and decides, and the answer."""
-    by_handle = convert.members_by_handle(c, [d.asker, *([d.answer.by] if d.answer else [])])
-    out = blocks_pb2.Ask(state=ASK.get(d.status, blocks_pb2.Ask.STATE_UNSPECIFIED),
-                         decides=[ids_pb2.MemberId(value=m) for m in d.for_],
-                         choice=blocks_pb2.Ask.Choice(options=d.options, **({"pick": d.pick} if d.pick else {})))
-    if d.asker.lstrip("@").lower() in by_handle:
-        out.asker.CopyFrom(convert.member(by_handle[d.asker.lstrip("@").lower()]))
-    if d.answer:
-        a = out.answer
-        a.text = d.answer.text
-        if d.answer.at:
-            a.at.CopyFrom(stamp(d.answer.at))
-        if d.answer.by.lower() in by_handle:
-            a.by.CopyFrom(convert.member(by_handle[d.answer.by.lower()]))
-        if d.answer.choice is not None:
-            a.choice = d.answer.choice
-        if d.answer.post:
-            a.post.value = d.answer.post
-    return out
 
 
 def units(s: str) -> int:

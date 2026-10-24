@@ -37,6 +37,9 @@ def test_the_generated_types_are_current(tmp_path):
                     walk(sub, f"{at}{name}/")
         walk(cmp, f"src/{pkg}/")
         assert not stale, f"run proto/tools/gen.sh: {stale}"
+    # the Python SDK's standard-library types (TYPES-9)
+    sdk = "messageboard/extensions/sdk/pointman_extension_types.py"
+    assert (tmp_path / sdk).read_text() == (ROOT / "src" / sdk).read_text(), f"run proto/tools/gen.sh: src/{sdk}"
 
 
 def post_request(**over):

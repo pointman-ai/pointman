@@ -1,4 +1,5 @@
 from google.protobuf import struct_pb2 as _struct_pb2
+from pointman.v1 import stream_pb2 as _stream_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import message as _message
@@ -601,5 +602,35 @@ class SocketUpdateRequest(_message.Message):
     ID_FIELD_NUMBER: _ClassVar[int]
     UPDATE_FIELD_NUMBER: _ClassVar[int]
     id: _struct_pb2.Value
-    update: _struct_pb2.Struct
-    def __init__(self, id: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ..., update: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
+    update: SocketOfferChange
+    def __init__(self, id: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ..., update: _Optional[_Union[SocketOfferChange, _Mapping]] = ...) -> None: ...
+
+class SocketOfferChange(_message.Message):
+    __slots__ = ("kinds", "extensions")
+    KINDS_FIELD_NUMBER: _ClassVar[int]
+    EXTENSIONS_FIELD_NUMBER: _ClassVar[int]
+    kinds: SocketKindList
+    extensions: SocketExtensionList
+    def __init__(self, kinds: _Optional[_Union[SocketKindList, _Mapping]] = ..., extensions: _Optional[_Union[SocketExtensionList, _Mapping]] = ...) -> None: ...
+
+class SocketKindList(_message.Message):
+    __slots__ = ("kinds",)
+    KINDS_FIELD_NUMBER: _ClassVar[int]
+    kinds: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, kinds: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class SocketExtensionList(_message.Message):
+    __slots__ = ("extensions",)
+    EXTENSIONS_FIELD_NUMBER: _ClassVar[int]
+    extensions: _containers.RepeatedCompositeFieldContainer[_stream_pb2.NodeOffer.Extension]
+    def __init__(self, extensions: _Optional[_Iterable[_Union[_stream_pb2.NodeOffer.Extension, _Mapping]]] = ...) -> None: ...
+
+class SocketUpdateBody(_message.Message):
+    __slots__ = ("kinds", "extensions", "sent")
+    KINDS_FIELD_NUMBER: _ClassVar[int]
+    EXTENSIONS_FIELD_NUMBER: _ClassVar[int]
+    SENT_FIELD_NUMBER: _ClassVar[int]
+    kinds: _containers.RepeatedScalarFieldContainer[str]
+    extensions: _containers.RepeatedCompositeFieldContainer[_stream_pb2.NodeOffer.Extension]
+    sent: bool
+    def __init__(self, kinds: _Optional[_Iterable[str]] = ..., extensions: _Optional[_Iterable[_Union[_stream_pb2.NodeOffer.Extension, _Mapping]]] = ..., sent: _Optional[bool] = ...) -> None: ...

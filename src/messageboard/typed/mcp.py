@@ -53,7 +53,7 @@ def server(ctx, session, impls: dict[str, Callable] | None = None) -> MCPServer:
 
 def register(server, ctx, impls: dict[str, Callable], session) -> list[str]:
     """Add a tool for each call in `impls` that agents may make; `ctx` is core's. Returns the tools' names."""
-    services = {svc.name: svc for f in descriptors().file for svc in f.service}
+    services = {svc.name: svc for f in descriptors().file if f.package == "pointman.v1" for svc in f.service}
     names = []
     for s in doors(descriptors())["services"]:
         for door in s["methods"]:
