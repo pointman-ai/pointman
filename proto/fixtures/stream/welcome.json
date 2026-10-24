@@ -6,7 +6,7 @@
    "from": "core",
    "today": {
     "t": "welcome",
-    "protocol": 1,
+    "protocol": 2,
     "core": "0.1.0",
     "node": "studio",
     "ping": 20,
@@ -15,7 +15,7 @@
    },
    "typed": {
     "nodeWelcome": {
-     "protocol": 1,
+     "protocol": 2,
      "core": "0.1.0",
      "node": "studio",
      "ping": "20s",
@@ -29,7 +29,7 @@
    "from": "core",
    "today": {
     "t": "welcome",
-    "protocol": 1,
+    "protocol": 2,
     "core": "0.1.0",
     "app": "iPhone",
     "cursor": "evt_90233",
@@ -38,7 +38,7 @@
    },
    "typed": {
     "appWelcome": {
-     "protocol": 1,
+     "protocol": 2,
      "core": "0.1.0",
      "app": "iPhone",
      "cursor": {

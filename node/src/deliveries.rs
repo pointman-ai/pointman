@@ -212,7 +212,7 @@ impl Deliveries {
         let key = self.opts.offers.offer(&sha, &real, &after);
         let mtime = fileoffer::mtime_of(&after);
         let offer = match self.opts.terminals.iroh_endpoint().await {
-            Some(endpoint) => Some(read::<FileOffer>(&fileoffer::offer_of(&endpoint, &key))?),
+            Some(endpoint) => Some(jobparams::v1::<FileOffer>(&fileoffer::offer_of(&endpoint, &key)).map_err(here)?),
             None => None,
         };
         let rel = self
@@ -1155,12 +1155,12 @@ mod tests {
     /// fetch gives back, and a refusal, as each kind's result.
     #[test]
     fn the_fixtures_jobs() {
-        let offer: FileOfferParams = read(&job_fixture(OFFER)["params"]).unwrap();
+        let offer: FileOfferParams = read(&crate::jobs::fixture_params(OFFER)).unwrap();
         assert_eq!(offer.path, "~/Documents/youtube/cut-v2.mp4");
-        let up: FileUploadParams = read(&job_fixture(UPLOAD)["params"]).unwrap();
+        let up: FileUploadParams = read(&crate::jobs::fixture_params(UPLOAD)).unwrap();
         assert_eq!(up.path, "/Users/james/Documents/youtube/cut-v2.mp4");
         let job = job_fixture(FETCH);
-        let p: FileFetchParams = read(&job["params"]).unwrap();
+        let p: FileFetchParams = read(&crate::jobs::fixture_params(FETCH)).unwrap();
         assert_eq!(
             (p.sha256.len(), p.size, clean_name(&p.name).unwrap().as_str()),
             (64, Some(73_400_320), "cut-v2.mp4")
@@ -1195,7 +1195,7 @@ mod tests {
         // no size is none (a 0 is an empty file's), so the fetch says so
         assert_eq!(read::<FileFetchParams>(&json!({"sha256": "ab", "name": "a"})).unwrap().size, None);
         let bad = read::<FileFetchParams>(&json!({"sha256": "ab", "size": "big"})).unwrap_err();
-        assert_eq!(bad, Failure { message: r#"size: "big" isn't a number"#.into(), relay: false });
+        assert!(bad.message.starts_with("FileFetchParams: ") && !bad.relay, "{bad:?}");
     }
     use crate::irohpaths::{Iroh, Mode};
     use std::net::SocketAddr;

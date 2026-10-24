@@ -15,7 +15,7 @@ from tests.test_node_sessions import command, node
 from tests.test_server import make_token, upload
 
 KINDS = ["file.offer", "file.fetch", "file.upload"]
-STUDIO = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0", "kinds": KINDS}
+STUDIO = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0", "kinds": KINDS}
 MAC = {**STUDIO, "node": "mac-m4-rs", "machine": "mac-m4"}
 # where studio's node offers a file: its iroh endpoint, and the offer's own key (node/src/fileoffer.rs)
 OFFER = {"iroh": "5e" * 32, "relay": "https://euc1-1.relay.n0.iroh.link./", "addrs": ["192.168.1.20:41641"],

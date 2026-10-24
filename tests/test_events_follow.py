@@ -6,6 +6,7 @@ import time
 from messageboard.server import db
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
+from tests.stream_wire import opened
 
 E = "/v1/workspaces/ws_1/events"
 
@@ -101,9 +102,9 @@ def test_a_node_coming_going_or_changing_what_it_runs_is_an_event(tmp_path, monk
         def nodes(after):
             return [e["nodeUpdated"]["node"] for e in since(env, after, kinds={"nodeUpdated"})]
 
-        hello = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.9.0",
+        hello = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.9.0",
                  "kinds": ["pane.open"], "extensions": [{"id": "github", "version": "0.1.0", "state": "running"}]}
-        with c.websocket_connect("/v1/stream", headers=env["mac"]) as ws:
+        with opened(c, env["mac"]) as ws:
             ws.send_json(hello)
             assert ws.receive_json()["t"] == "welcome"
             eventually(lambda: nodes(start) and nodes(start)[-1].get("online")

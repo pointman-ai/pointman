@@ -106,18 +106,28 @@ fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
 
+/// GetAgent's answer.
 fn loupe() -> Value {
-    json!({"id": "mem_7", "handle": "loupe", "name": "Loupe", "client": "claude", "model": "opus", "resident": true,
-           "folder": "~/Documents/message-board", "description": "Product designer and UI/UX engineer.",
-           "behaviors": ["karpathy"], "mcp_servers": [], "permissions": ["Bash(xcodebuild:*)"]})
+    json!({"agent": {"id": {"value": "mem_7"}, "handle": "loupe", "name": "Loupe", "client": "CLIENT_CLAUDE",
+           "model": "opus", "resident": true, "folder": "~/Documents/message-board",
+           "description": "Product designer and UI/UX engineer.", "behaviors": [{"value": "karpathy"}],
+           "permissions": ["Bash(xcodebuild:*)"]}})
 }
 
 #[test]
 fn an_agent_becomes_a_profile_repo() {
     let core = Core::start(vec![
-        (200, json!({"handle": "studio", "workspaces": [{"id": "ws_1"}]})),
-        (200, json!([{"handle": "loupe", "kind": "agent", "avatar_url": "/media/abc/avatar.webp?e=1&s=sig"}])),
-        (200, json!([{"id": "linear", "kind": "mcp", "agents": ["loupe"]}, {"id": "rota", "kind": "extension"}])),
+        (200, json!({"me": {"handle": "studio", "workspaces": [{"id": {"value": "ws_1"}}]}})),
+        (
+            200,
+            json!({"members": [{"id": {"value": "mem_7"}, "handle": "loupe", "kind": "KIND_AGENT",
+                                  "avatarUrl": "/media/abc/avatar.webp?e=1&s=sig"}]}),
+        ),
+        (
+            200,
+            json!({"extensions": [{"id": {"value": "linear"}, "kind": "KIND_MCP", "agents": [{"value": "mem_7"}]},
+                                    {"id": {"value": "rota"}, "kind": "KIND_EXTENSION"}]}),
+        ),
         (200, loupe()),
         (200, json!(FACE)),
     ]);
@@ -155,7 +165,7 @@ fn an_agent_becomes_a_profile_repo() {
         calls,
         [
             "GET /v1/me",
-            "GET /v1/workspaces/ws_1/members",
+            "GET /v1/workspaces/ws_1/members?limit=200",
             "GET /v1/workspaces/ws_1/extensions",
             "GET /v1/workspaces/ws_1/agents/loupe",
             "GET /media/abc/avatar.webp?e=1&s=sig"
@@ -167,16 +177,16 @@ fn an_agent_becomes_a_profile_repo() {
     let card = &node.cards()[0];
     assert_eq!(card["command"], "pointman agents export @loupe --publisher pointman-ai");
     assert_eq!(card["summary"], "Read @loupe's settings, to export it as an agent profile");
-    assert_eq!(card["routes"], json!([{"method": "GET", "path": "/v1/workspaces/ws_1/agents/{handle}"}]));
+    assert_eq!(card["routes"], json!([{"method": "GET", "path": "/v1/workspaces/ws_1/agents/{agent}"}]));
     assert_eq!(card["limit"], 1);
 }
 
 #[test]
 fn it_never_writes_over_a_folder_or_exports_a_stranger() {
     let core = Core::start(vec![
-        (200, json!({"workspaces": [{"id": "ws_1"}]})),
-        (200, json!([])),
-        (200, json!([])),
+        (200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})),
+        (200, json!({"members": []})),
+        (200, json!({"extensions": []})),
         (404, json!({"error": {"code": "not_found", "message": "agent"}})),
     ]);
     let (dir, _node) = scratch(&core);

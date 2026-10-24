@@ -8,6 +8,7 @@ from starlette.websockets import WebSocketDisconnect
 from messageboard.server import admin, db
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_project_files import BASE, FILE, put, put_ws
+from tests.stream_wire import opened
 
 REFUSED = "a projects token: only the workspace and project files (and who it is, and the items list)"
 
@@ -45,7 +46,7 @@ def test_a_projects_token_applies_project_files_and_nothing_else(env):  # noqa: 
         r = c.request(method, path, json=body, headers=projects)
         assert r.status_code == 403 and r.json()["error"]["message"] == REFUSED, (method, path, r.status_code)
     with pytest.raises(WebSocketDisconnect) as closed:
-        with c.websocket_connect("/v1/stream", headers=projects) as ws:
+        with opened(c, projects) as ws:
             ws.receive_json()
     assert closed.value.code == 4403
 

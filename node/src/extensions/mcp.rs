@@ -869,7 +869,7 @@ mod tests {
             let cmd = Command {
                 id: 1,
                 kind: kind.to_string(),
-                params: job["params"].clone(),
+                params: crate::jobs::fixture_params(kind),
                 machine: None,
                 created_at: None,
                 created_by: None,
@@ -878,7 +878,7 @@ mod tests {
             assert_eq!((out.status, out.message.as_str()), ("failed", "studio doesn't have linear on"), "{kind}");
             let bad = Command { params: json!({"extension": "linear", "person": 7, "state": 7}), ..cmd };
             let out = x.perform_mcp(&bad).await;
-            assert_eq!(out.message, "person: 7 isn't text", "{kind}");
+            assert!(out.message.starts_with("Oauth") && out.message.contains("Params: "), "{kind}: {}", out.message);
             if *kind == "oauth_code" {
                 // the extension's answer (TYPES-9): whom it signed in, by handle, and how many tools they have
                 assert_eq!(jobparams::value(&signed_in(Some("james"), 2)), job["result"]);

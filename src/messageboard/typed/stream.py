@@ -1,36 +1,33 @@
-"""The stream's frames (docs/dev/stream.md) as stream.proto's Frame, and back (TYPES-6, docs/dev/types.md).
+"""The stream's frames (docs/dev/stream.md, protocol 2) as stream.proto's Frame (TYPES-6; the wire from TYPES-12).
 
-Until the switch (TYPES-12) the wire is today's `{"t": …}` objects, which stream.py, terminals.py and panes.py build
-and check as dicts. Here each frame is made and checked through the generated classes beside them: `frame_pb` reads
-one of today's frames as a Frame, `frame_dict` writes a Frame as today's frame, and `check` holds it to the .proto's
-rules. A frame comes back the same as it went in (proto/fixtures/stream/, which the node's tests read too), the same
-here being what its readers take alike: a field left out, null or empty, and a number by its value (2 and 2.0).
+Every frame on the stream is a Frame in protobuf's standard JSON: `loads` reads one, `dumps` writes one, and `check`
+holds it to the .proto's rules. Inside core, the relays (stream.py, terminals.py, panes.py) still check a frame as a
+dict of its fields: `frame_dict` gives that dict from a Frame, and `frame_pb` makes the Frame from it, so every frame
+core sends is made through the classes. proto/fixtures/stream/ holds each kind both ways; the node's tests read it too.
 
-- **hello and welcome** are a node's or an app's, two messages each: an app's hello says `kind: "app"`, an app's
-  welcome names its `app`.
+- **hello and welcome** are a node's or an app's, two messages each: as a dict, an app's hello says `kind: "app"`, an
+  app's welcome names its `app`.
 - **Lists stay open:** a kind or an op this side doesn't know is None (skipped), never an error.
 - **Ids** are their messages (`term_7` a TerminalId, a command's 412 the JobId `job_412`), times Timestamps (a
   command's `created_at`, a driver's `until`) and Durations (welcome's `ping`, `pane_resume`, `term_resume`, in
-  seconds today), a terminal's and a page's bytes `bytes` (base64 in both).
-- **A command's params** are its kind's message (jobs.proto's JobParams, through typed/jobparams.py), an extension's
-  command's whole; they come back as that message carries them (a null or empty field as left out).
+  seconds as a dict), a terminal's and a page's bytes `bytes` (base64 in both).
+- **A command's params** are its kind's message (jobs.proto's JobParams). Core keeps a job's params in its rows as
+  before, and typed/jobparams.py maps them to the message and back.
 - **Bodies are JSON text:** a call's and a reply's body is another API's own JSON, which the stream only carries, so
   it's a string kept byte for byte (as node_socket.proto's bodies are), never a Value whose writers turn 3 into 3.0.
-- **What stays free-form:** a call's query, a board, a patch's values, a pane input's fields, an extension's target.
-  Their whole numbers come back as ints (typed/jsonout.py).
+- **What stays free-form:** a call's query, a board, a pane input's fields, an extension's target. Their whole
+  numbers come back as ints (typed/jsonout.py).
 - **An event frame** is made from its EventOut (`event_frame`, through typed/events.py), one way: an Event holds ids
   where EventOut holds whole objects.
-- **A pane's content** is panes.proto's PaneContent, its changes PaneEdits (`edit`, TYPES-9). A `set` from a node on
-  the typed protocol has blocks.proto's blocks in their JSON, and is written back so; one from a node before it has
-  today's block dicts, read through typed/blocks.py (one way), as is its JSON Patch (`patch`, both ways)."""
+- **A pane's content** is panes.proto's PaneContent (blocks.proto's blocks, or a board), its changes PaneEdits
+  (`edit`)."""
 
 from __future__ import annotations
 
 import base64
-import json
 import binascii
+import json
 import math
-import pathlib
 from datetime import datetime, timedelta, timezone
 
 import protovalidate
@@ -39,7 +36,7 @@ from google.protobuf import duration_pb2, json_format, struct_pb2, timestamp_pb2
 from pointman.v1 import blocks_pb2, ids_pb2, panes_pb2, people_pb2, signed_pb2, terminals_pb2
 from pointman.v1 import stream_pb2 as S
 
-from . import blocks, jobparams
+from . import jobparams
 from .jsonout import as_json, ints
 
 Frame = S.Frame
@@ -181,11 +178,6 @@ def _handle(v, what: str) -> people_pb2.MemberRef:
     return people_pb2.MemberRef(handle=_str(v, what))
 
 
-def _typed(blocks_: list) -> bool:
-    """A set's blocks as blocks.proto's JSON, not today's block dicts: none says its `type` (server/panes.typed)."""
-    return bool(blocks_) and all(isinstance(b, dict) and "type" not in b for b in blocks_)
-
-
 def _direct(v) -> S.DirectPath:
     if not isinstance(v, dict):
         raise Bad("direct: an object")
@@ -200,8 +192,10 @@ def _direct(v) -> S.DirectPath:
 
 
 def _direct_out(d: S.DirectPath) -> dict:
-    """As terminals._direct passes it on: the listener as port and addrs, or neither."""
-    out: dict = {"port": d.port, "addrs": list(d.addrs)} if d.HasField("port") else {}
+    """As terminals._direct passes it on: the listener as port and addrs, or neither; addresses without a port as they
+    came, which the relays refuse."""
+    out: dict = {"port": d.port, "addrs": list(d.addrs)} if d.HasField("port") else {"addrs": list(d.addrs)} if d.addrs \
+        else {}
     for k in ("iroh", "relay"):
         if d.HasField(k):
             out[k] = getattr(d, k)
@@ -367,20 +361,11 @@ def _pane(d: dict) -> Frame | None:
         else:
             if not isinstance(d.get("blocks"), list):
                 raise Bad("blocks: a list")
-            if _typed(d["blocks"]):            # a node on the typed protocol sends blocks.proto's (TYPES-9)
-                out.set.blocks.extend(json_format.ParseDict(b, blocks_pb2.Block(), ignore_unknown_fields=True)
-                                      for b in d["blocks"])
-            else:                              # one before it, today's block dicts
-                out.set.blocks.extend(blocks.block_pb(b) for b in d["blocks"])
+            if not all(isinstance(b, dict) for b in d["blocks"]):
+                raise Bad("blocks: blocks.proto's, each an object")
+            out.set.blocks.extend(json_format.ParseDict(b, blocks_pb2.Block()) for b in d["blocks"])
     elif op == "edit":
-        out.edit.edits.extend(json_format.ParseDict(e, panes_pb2.PaneEdit(), ignore_unknown_fields=True)
-                              for e in _list(d.get("edits"), "edits"))
-    elif op == "patch":
-        out.patch.SetInParent()
-        for o in _list(d["patch"], "patch"):
-            p = out.patch.ops.add(op=_str(o["op"], "patch.op"), path=_str(o["path"], "patch.path"))
-            if "value" in o:
-                p.value.CopyFrom(_value(o["value"]))
+        out.edit.edits.extend(json_format.ParseDict(e, panes_pb2.PaneEdit()) for e in _list(d.get("edits"), "edits"))
     elif op == "input":
         event = d["event"]
         if not isinstance(event, dict):
@@ -538,9 +523,13 @@ def event_frame(x, out) -> Frame | None:
 
 def frame_dict(f: Frame) -> dict | None:
     """A Frame as today's frame, its fields as today's senders write them; None for a kind this side doesn't know,
-    and for an event (one way: see event_frame)."""
+    for an event (one way: see event_frame), and for one it can't write so (a value of a later build's, read as unset).
+    Never raises: it runs in the stream's receive loop, where an exception would drop the whole stream."""
     kind = f.WhichOneof("kind")
-    return _OUT[kind](getattr(f, kind)) if kind in _OUT else None
+    try:
+        return _OUT[kind](getattr(f, kind)) if kind in _OUT else None
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return None
 
 
 def _offer_out(o: S.NodeOffer) -> dict:
@@ -627,7 +616,7 @@ def _term_ctl_out(f: S.TermCtlFrame) -> dict | None:
             out["direct"] = _direct_out(x.direct)
     elif op == "driver":
         if x.HasField("agent"):
-            out.update(handle=x.agent.handle, until=x.until.seconds, mode=MODE_WORDS[x.mode])
+            out.update(handle=x.agent.handle, until=x.until.seconds, mode=MODE_WORDS.get(x.mode))
         else:
             out.update(handle=None, until=None, mode=None)
     elif op == "resumed":
@@ -648,13 +637,10 @@ def _pane_out(f: S.PaneFrame) -> dict | None:
     if op == "set":
         if x.HasField("board"):
             out["board"] = as_json(x.board)
-        else:                                  # as the node sends them now: blocks.proto's, in their JSON
+        else:
             out["blocks"] = [as_json(b) for b in x.blocks]
     elif op == "edit":
         out["edits"] = [as_json(e) for e in x.edits]
-    elif op == "patch":
-        out["patch"] = [{"op": o.op, "path": o.path, **({"value": as_json(o.value)} if o.HasField("value") else {})}
-                        for o in x.ops]
     elif op == "input":
         out["event"] = {"kind": x.kind, **as_json(x.fields)}
     elif op == "refused":
@@ -677,7 +663,7 @@ def _pane_ctl_out(f: S.PaneCtlFrame) -> dict | None:
     out["op"] = op
     x = getattr(f, op)
     if op == "opened":
-        out["format"] = FORMAT_WORDS[x.format]
+        out["format"] = FORMAT_WORDS.get(x.format)
         if x.HasField("path"):
             out["path"] = x.path
         if x.HasField("video"):
@@ -763,10 +749,42 @@ def loads(text: str | bytes) -> Frame | None:
     """A frame in the standard JSON (from the switch): a field or kind this side doesn't know is skipped."""
     out = Frame()
     try:
-        json_format.Parse(text, out, ignore_unknown_fields=True)
-    except json_format.ParseError:
+        js = json.loads(text)
+        if not _shaped(js, Frame.DESCRIPTOR):
+            return None
+        json_format.ParseDict(js, out, ignore_unknown_fields=True)
+    except (ValueError, json_format.ParseError):
         return None
     return out
+
+
+def _shaped(js, d) -> bool:
+    """Every message in this JSON an object, and no float a bool, as the standard JSON writes them. Told to skip
+    unknown fields, protobuf's parser reads a string where a message goes as a message with nothing set (each of its
+    characters a field it doesn't know), and it reads true as a float's 1: `"call": "opus"` would be a call pane's
+    sound, empty, and `"width": true` an image 1 px wide. The well-known types write their own way."""
+    if not isinstance(js, dict):
+        return False
+    for key, v in js.items():
+        f = d.fields_by_camelcase_name.get(key) or d.fields_by_name.get(key)
+        if f is not None and f.type in (f.TYPE_DOUBLE, f.TYPE_FLOAT) \
+                and any(isinstance(x, bool) for x in (v if isinstance(v, list) else [v])):
+            return False
+        if f is None or v is None or f.message_type is None or f.message_type.full_name.startswith("google.protobuf."):
+            continue
+        if f.message_type.GetOptions().map_entry:
+            value = f.message_type.fields_by_name["value"].message_type
+            if not isinstance(v, dict):
+                return False
+            if value is not None and not value.full_name.startswith("google.protobuf.") \
+                    and not all(x is None or _shaped(x, value) for x in v.values()):
+                return False
+        elif f.is_repeated:
+            if not isinstance(v, list) or not all(x is None or _shaped(x, f.message_type) for x in v):
+                return False
+        elif not _shaped(v, f.message_type):
+            return False
+    return True
 
 
 def dumps(f: Frame) -> str:
@@ -782,81 +800,3 @@ def check(f) -> list[str]:
         return [f"{'.'.join(el.field_name for el in v.proto.field.elements) or 'frame'}: {v.proto.message}"
                 for v in e.violations]
     return []
-
-
-# ---------------------------------------------------------------- beside the wire (MB_STREAM_TYPED)
-
-
-def _why(err: Exception) -> str:
-    """An error as noted: what, and where it was raised."""
-    import traceback
-
-    where = traceback.extract_tb(err.__traceback__)[-1] if err.__traceback__ else None
-    at = f" at {pathlib.Path(where.filename).name}:{where.lineno}" if where else ""
-    return f"{type(err).__name__}: {err}{at}"
-
-
-def _noted(path: str, line: dict) -> None:
-    import json
-
-    with open(path, "a") as out:
-        out.write(json.dumps(line, default=str) + "\n")
-
-
-def note(path: str, msg, way: str) -> None:
-    """One frame core sent or took, made through the classes too: one JSON line in `path` saying whether it came
-    back exactly, or alike (what its readers take as the same), and what the rules found. A frame core took that
-    isn't one of these (a test's bad frame) is noted as such. Never raises: this runs beside the wire."""
-    t = msg.get("t") if isinstance(msg, dict) else None
-    line: dict = {"way": way, "t": t, "op": msg.get("op") if isinstance(msg, dict) else None}
-    try:
-        f = frame_pb(msg)
-        back = frame_dict(f) if f is not None else None
-        if back is not None and t == "pane" and msg.get("op") == "set" and isinstance(msg.get("blocks"), list) \
-                and not _typed(msg["blocks"]):        # a node's before TYPES-9: its blocks come back as blocks.py has them
-            back["blocks"] = [blocks.block_dict(b) for b in f.pane.set.blocks]
-        if back is not None and t == "command":     # its params as their kind's message has them (null, [] = absent)
-            msg, back = {**msg, "params": jobparams.bare(msg.get("params") or {})}, \
-                {**back, "params": jobparams.bare(back["params"])}
-        line.update(kind=f.WhichOneof("kind") if f else None, exact=back == msg,
-                    alike=back is not None and blocks.same(back, msg), rules=check(f) if f is not None else [])
-        if not line["exact"]:
-            line.update(frame=msg, back=back)
-    except Exception as err:  # noqa: BLE001 - noted, never raised
-        line.update(kind=None, exact=False, alike=False, rules=[], error=_why(err), frame=msg)
-    try:
-        _noted(path, line)
-    except OSError:
-        pass
-
-
-def note_events(path: str, db_path, p, ctx, outs) -> None:
-    """The events an app is sent, each as its typed frame (event_frame), noted as `note` does: whether it's made,
-    its id is the frame's cursor and its payload the frame's type, and what the rules found. Never raises."""
-    from types import SimpleNamespace
-
-    from ..server import db
-    from ..server.v1.common import decode
-
-    try:
-        c = db.connect(db_path)
-    except Exception as err:  # noqa: BLE001 - noted, never raised
-        _noted(path, {"way": "sent", "t": "event", "exact": False, "error": _why(err)})
-        return
-    try:
-        for e in outs:
-            line: dict = {"way": "sent", "t": "event", "op": getattr(e, "type", None)}
-            try:
-                w = SimpleNamespace(id=decode("workspace", e.workspace)) if getattr(e, "workspace", None) else None
-                f = event_frame(SimpleNamespace(c=c, p=p, ctx=ctx, w=w), e)
-                line.update(kind="event" if f else None, rules=check(f) if f is not None else [],
-                            exact=bool(f and f.event.event.id.value == e.cursor
-                                       and f.event.event.WhichOneof("payload") == e.type.replace(".", "_")))
-            except Exception as err:  # noqa: BLE001 - noted, never raised
-                line.update(kind=None, exact=False, rules=[], error=_why(err))
-            line["alike"] = line["exact"]
-            _noted(path, line)
-    except OSError:
-        pass
-    finally:
-        c.close()

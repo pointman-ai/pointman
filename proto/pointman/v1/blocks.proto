@@ -244,8 +244,10 @@ message Files {
     FileId file = 1;
     optional FileVersionId version = 2;  // pinned; the latest when unset
     optional string alt = 3;
-    optional double width = 4;   // an image's, in points
-    optional double height = 5;
+    // An image's size, in points: 1 to 4096 a side, as the apps draw it (a width of 5e18 trapped their image cache:
+    // iobugs, thread 7376).
+    optional double width = 4 [(buf.validate.field).double = {gte: 1, lte: 4096}];
+    optional double height = 5 [(buf.validate.field).double = {gte: 1, lte: 4096}];
   }
 }
 

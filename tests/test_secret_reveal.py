@@ -23,7 +23,7 @@ TO = base64.b64encode(os.urandom(32)).decode()          # the app's own key, for
 
 
 def hello(machine):
-    return {"t": "hello", "protocol": 1, "node": f"{machine}-rs", "machine": machine, "version": "0.1.0",
+    return {"t": "hello", "protocol": 2, "node": f"{machine}-rs", "machine": machine, "version": "0.1.0",
             "kinds": ["secret.reveal"]}
 
 

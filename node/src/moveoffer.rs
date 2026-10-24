@@ -172,7 +172,7 @@ pub fn offer_of(endpoint: &Endpoint) -> Value {
 /// [`fetch_offered`] for a conversation in today's JSON, read through its message.
 #[cfg(test)]
 pub async fn fetch(endpoint: &Endpoint, conversation: &Value) -> Result<Vec<u8>, String> {
-    fetch_offered(endpoint, &crate::jobparams::params(conversation).map_err(|e| format!("conversation: {e}"))?).await
+    fetch_offered(endpoint, &crate::jobparams::v1(conversation).map_err(|e| format!("conversation: {e}"))?).await
 }
 
 /// The conversation core said is on offer (`{sha256, size, iroh, relay, addrs}`), fetched from that node

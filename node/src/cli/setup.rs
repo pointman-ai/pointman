@@ -1380,8 +1380,8 @@ pub fn spawn(a: &Spawn, w: SpawnWith, m: &mut dyn Machine, out: &mut dyn Write) 
     if let Some(p) = a.profile.filter(|p| !p.is_empty()) {
         words.extend(["--profile".to_string(), p.to_string()]);
     }
-    let said = match (w.run_command)(&words.join(" ")) {
-        Ok(said) => said,
+    let answer = match (w.run_command)(&words.join(" ")) {
+        Ok(answer) => answer,
         // core knows this machine by another name: it picks, as /spawn does
         Err(e) if node.is_none() && e.to_string().contains("no machine called") => {
             let words: Vec<&str> = words.iter().map(String::as_str).filter(|x| *x != w.here).collect();
@@ -1389,20 +1389,11 @@ pub fn spawn(a: &Spawn, w: SpawnWith, m: &mut dyn Machine, out: &mut dyn Write) 
         }
         Err(e) => return Err(e),
     };
-    let (said, setup) = (said["reply"].as_str().unwrap_or_default(), &said["setup"]);
+    let said = answer["reply"].as_str().unwrap_or_default();
     writeln!(out, "{}", said.replace("**", ""))?;
-    if setup.is_object() {
-        // core holds it until an owner allows what its profile needs (thread 7431 [13370], [13381]); its reply says
-        // whose card it is ("First, its setup waits for @james to approve it: …"), else this line does
-        let who: Vec<&str> = setup["for"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-        if who.is_empty() || !who.iter().all(|w| said.contains(w)) {
-            let with = match who.as_slice() {
-                [] => "the workspace's owners".to_string(),
-                [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-                _ => who.join(""),
-            };
-            writeln!(out, "@{handle} waits on its setup card, with {with}: it's spawned once they allow it.")?;
-        }
+    if answer["setup"].is_object() {
+        // core holds it until an owner allows what its profile needs (thread 7431 [13370], [13381]), and its reply
+        // says whose card it is ("First, its setup waits for @james to approve it: …"): nothing opens yet
         return Ok(());
     }
     if !said.contains(&format!(" on {},", w.here)) || a.no_open || !m.tty() {
@@ -1426,8 +1417,8 @@ pub fn run_command(core: &Core, text: &str) -> Result<String> {
     Ok(command(core, text)?["reply"].as_str().unwrap_or_default().to_string())
 }
 
-/// [`run_command`], core's answer whole (CommandResult): its `reply`, and a spawn's `setup` {approval, for} when it
-/// waits on its setup card (AP4, MB-402).
+/// [`run_command`], core's answer whole (RunCommandResponse): its `reply`, and a spawn's `setup` {approval, decides}
+/// when it waits on its setup card (AP4, MB-402).
 pub fn command(core: &Core, text: &str) -> Result<Value> {
     super::slash::send(core, text, None)
 }
@@ -1786,7 +1777,7 @@ pub fn spawn_here(a: &Spawn) -> Result<()> {
         if person.is_none() {
             // twice at most: once more without this machine's name, if core knows it by another
             let card =
-                api::Card::new(format!("Run {}", text.trim()), 2).route("POST", "/v1/workspaces/{ws}/commands/run");
+                api::Card::new(format!("Run {}", text.trim()), 2).route("POST", &super::slash::run_route("spawn"));
             person = Some(board.as_person(card)?);
         }
         command(person.as_ref().expect("set above"), text)
@@ -1798,7 +1789,7 @@ pub fn spawn_here(a: &Spawn) -> Result<()> {
 
 pub fn despawn_here(name: &str) -> Result<()> {
     let h = name.trim_start_matches('@').to_lowercase();
-    let card = api::Card::new(format!("Run /despawn {h}"), 1).route("POST", "/v1/workspaces/{ws}/commands/run");
+    let card = api::Card::new(format!("Run /despawn {h}"), 1).route("POST", &super::slash::run_route("despawn"));
     println!("{}", despawn(&super::board()?.as_person(card)?, name)?);
     Ok(())
 }
@@ -2910,7 +2901,7 @@ mod tests {
         here_now.set(false);
         let r = go(Spawn { name: "docs", rest: &[], profile: None, node: None, no_open: true }, &mut m, &|t| {
             if t.contains("studio") {
-                Err(anyhow!("POST /v1/workspaces/ws_1/commands/run: 400 no machine called 'studio'"))
+                Err(anyhow!("server: no machine called 'studio'"))
             } else {
                 Ok("Spawning docs: Claude Code on mac".into())
             }
@@ -2972,7 +2963,7 @@ mod tests {
     /// A spawn from a profile that needs setting up first (AP4, MB-402): core holds it on its setup card, so the
     /// command says who has the card and ends, with nothing to wait for or open here.
     #[test]
-    fn a_spawn_waiting_on_its_setup_card_says_who_has_it() {
+    fn a_spawn_waiting_on_its_setup_card_says_so_and_opens_nothing() {
         let opened = std::cell::Cell::new(false);
         let go = |answer: Value| {
             let on = || false;
@@ -2987,22 +2978,11 @@ mod tests {
             spawn(&a, with, &mut m, &mut out).unwrap();
             (text(out), m.slept)
         };
-        let reply = "Spawning **ux2** from Loupe on studio, once its setup card is allowed";
-        let (said, slept) = go(json!({"reply": reply, "setup": {"approval": "apr_3", "for": ["@james"]}}));
-        assert_eq!(
-            said,
-            "Spawning ux2 from Loupe on studio, once its setup card is allowed\n\
-             @ux2 waits on its setup card, with @james: it's spawned once they allow it.\n"
-        );
-        assert_eq!((slept, opened.get()), (Duration::ZERO, false));
-        let (said, _) = go(json!({"reply": reply, "setup": {"approval": "apr_3", "for": ["@james", "@ana", "@bo"]}}));
-        assert!(said.ends_with("with @james, @ana and @bo: it's spawned once they allow it.\n"), "{said}");
-        let (said, _) = go(json!({"reply": reply, "setup": {"approval": "apr_3"}}));
-        assert!(said.ends_with("with the workspace's owners: it's spawned once they allow it.\n"), "{said}");
-        // core's reply says whose card it is (spawning.from_terminal): said once, not again
+        // core's reply says whose card it is (spawning.from_terminal), and nothing opens yet
         let reply = "Spawning **ux2** from the loupe profile: Claude Code on studio, working in `~/agents/ux2`.\n\n\
                      First, its setup waits for @james and @ana to approve it: install opendesign on studio.";
-        let (said, slept) = go(json!({"reply": reply, "setup": {"approval": "apr_3", "for": ["@james", "@ana"]}}));
+        let setup = json!({"approval": {"value": "apr_3"}, "decides": [{"value": "mem_1"}, {"value": "mem_4"}]});
+        let (said, slept) = go(json!({"reply": reply, "setup": setup}));
         assert_eq!(said, format!("{}\n", reply.replace("**", "")));
         assert_eq!((slept, opened.get()), (Duration::ZERO, false));
     }

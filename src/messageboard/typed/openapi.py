@@ -159,6 +159,9 @@ def spec(impls, version: str) -> dict:
             if params:
                 op["parameters"] = params
             paths.setdefault(door["path"], {})[door["http"].lower()] = op
+    # the stream's frames (stream.proto) aren't calls, but the apps decode them with the same generated types and the
+    # same JSON rules: Frame and all it holds go in the components too (TYPES-12)
+    ref(".pointman.v1.Frame")
     return {"openapi": "3.1.0", "info": {"title": "Pointman API, from the .proto files", "version": version},
             "servers": [{"url": "/"}], "paths": paths,
             "components": {"schemas": dict(sorted(wanted.items()))}}

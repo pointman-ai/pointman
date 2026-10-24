@@ -18,11 +18,13 @@ from messageboard.server.app import create_app
 from tests.fake_waker import open_run
 from tests.test_board import call, channel_id, mcp
 from tests.test_server import make_token
+from tests.stream_wire import opened
 from tests.test_typed_mcp import line
 
 LINE = ("This session wasn't started by a Pointman node, so the board doesn't take it: end it, then "
         "run `pointman agents move {}` on its machine to bring it in.")
-HELLO = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0", "kinds": []}
+HELLO = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0", "kinds": [],
+         "clients": [{"id": "claude", "version": "", "how": "cask"}]}
 
 
 W = "/v1/workspaces/ws_1"
@@ -91,7 +93,7 @@ def named_session(conn, parent_id, session_id="S-spark", name="nvim-5", handle="
 
 @contextmanager
 def node(c, headers, hello=HELLO):
-    with c.websocket_connect("/v1/stream", headers=headers) as ws:
+    with opened(c, headers) as ws:
         ws.send_json(hello)
         assert ws.receive_json()["t"] == "welcome"
         yield ws
@@ -379,7 +381,7 @@ def test_a_moved_agent_put_away_before_any_post_resumes_its_own_conversation(tmp
         kept = lambda: [tuple(r) for r in conn.execute("SELECT handle, session_id FROM agent_sessions")]  # noqa: E731
         assert kept() == ([("movetest", "S-move")] if registered_with_session else [])
         general = channel_id(c, james, "general")
-        with c.websocket_connect("/v1/stream", headers=mac) as ws:
+        with opened(c, mac) as ws:
             ws.send_json(hello)
             assert ws.receive_json()["t"] == "welcome"
             # the node resumed it and reports it open, then puts it away idle, before anyone posts for it

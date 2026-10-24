@@ -63,7 +63,10 @@ COUNT = (lambda v: _whole(v) and v >= 1, "a whole number from 1")
 LINE = (lambda v: _whole(v) and v >= 1, "a line's number, from 1")
 LINES = (lambda v: isinstance(v, list) and 1 <= len(v) <= 2 and all(_whole(x) and x >= 1 for x in v)
          and v[-1] >= v[0], "[from, to], line numbers from 1")
-SIDE = (lambda v: _number(v) and 1 <= v <= panes.IMAGE_SIDE, f"1 to {panes.IMAGE_SIDE} (pixels)")
+# a display image's size, as blocks.proto's FileRef rule has it: here too, since an image at a link has no FileRef
+# (typed/blocks.py makes it a Custom block, which no rule reaches)
+IMAGE_SIDE = 4096
+SIDE = (lambda v: _number(v) and 1 <= v <= IMAGE_SIDE, f"1 to {IMAGE_SIDE} (pixels)")
 AXIS = (lambda v: v in ("v", "h"), "v or h")
 STYLE = (lambda v: v in ("rows", "cards", "lines"), "rows, cards or lines")
 TONE = (lambda v: v in TONES, ", ".join(TONES[:-1]) + " or " + TONES[-1])
