@@ -11,6 +11,7 @@ from messageboard.projects.evidence import Ref
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_linear_mirror import again, spark  # noqa: F401  (spark is a fixture)
 from tests.test_server import make_token
+from tests.test_typed_mcp import line
 from tests.test_typed_projects import member, ok
 
 BASE = "/v1/workspaces/ws_1"
@@ -227,9 +228,10 @@ def test_the_slash_command_and_mcp_move_it(env):  # noqa: F811
     assert get(c, james, "VOICE-2")["epic"] == get(c, james, "VOICE-1", level="epic")["id"]
     r = run("move MB-3")
     assert "usage: /tasks move" in r.text
-    text, err = call(c, scene, "update_item", ref="MB-3", changes={"project": "VOICE"})
+    text, err = call(c, scene, "move_task", task="MB-3", to="VOICE")
     assert not err, text
-    assert "VOICE-3" in text and get(c, james, "MB-3")["ref"] == "VOICE-3"
+    assert (line(text, "ref"), line(text, "past_refs")) == ("VOICE-3", "MB-3") and get(c, james, "MB-3")["ref"] == \
+        "VOICE-3"
 
 
 def test_linear_lets_a_moved_task_go_and_picks_one_up(spark):  # noqa: F811

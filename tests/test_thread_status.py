@@ -172,15 +172,15 @@ def test_the_clock_says_when_a_threads_status_changes(env):
     assert events[1]["threadStatus"].get("status", []) == []
 
 
-def test_agents_promise_through_post_message(env):
+def test_agents_promise_through_create_post(env):
     c, james, conn, ids, root = setup(env)
-    text, err = call(c, env["scene"], "post_message", thread_id=root, text="Handing the grade to editor.",
+    text, err = call(c, env["scene"], "create_post", thread=root, blocks=["Handing the grade to editor."],
                      expect="45m", waiting_on=["@editor"])
     assert not err, text
     line = thread(c, james, root)[0]
     assert line["state"] == "STATE_WAITING" and line["expectBy"]
-    text, err = call(c, env["scene"], "post_message", thread_id=root, text="x", expect="soon")
-    assert err and "45m" in text
+    text, err = call(c, env["scene"], "create_post", thread=root, blocks=["x"], expect="soon")
+    assert err and "expect: a duration, such as 45m" in text, text          # what a duration is, as before
     assert board.message(conn, root)["id"] == root
 
 

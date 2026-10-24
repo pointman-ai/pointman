@@ -8,6 +8,7 @@ from messageboard.server import splits
 from tests.fake_ext_node import publish
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
+from tests.test_typed_mcp import line
 from tests.test_v1 import app_token
 
 SHA = "a" * 64
@@ -41,10 +42,11 @@ def farm(env):  # noqa: F811
 
 
 def ask(farm, **params):
-    text, err = call(farm["client"], farm["scene"], "run_on_machine", command="blender.render", split=True,
-                     thread_id=farm["thread"], params={"file": "messageboard://asset/5", "frames": "1-50", **params})
+    text, err = call(farm["client"], farm["scene"], "create_job", kind="blender.render", split=True,
+                     thread=farm["thread"],
+                     params={"extension": {"file": "messageboard://asset/5", "frames": "1-50", **params}})
     assert not err, text
-    return int(text.split("Request ")[1].split(":")[0]), text
+    return int(line(text, "id").removeprefix("job_")), text
 
 
 def claim(farm, machine, kinds=("blender.render",)):
@@ -65,7 +67,7 @@ def request(farm, rid):
 def test_a_render_shared_by_two_machines_and_joined(farm, tmp_path):
     c = farm["client"]
     rid, text = ask(farm)
-    assert "split into 10 parts" in text and "nixos, studio" in text
+    assert line(text, "message") == "split into 10 parts for nixos, studio", text
     render = request(farm, rid)
     assert render["status"] == "running" and render["message"] == "split into 10 parts for nixos, studio"
 
@@ -127,8 +129,8 @@ def test_a_render_shared_by_two_machines_and_joined(farm, tmp_path):
     render = request(farm, rid)
     assert (render["status"], render["progress"]) == ("done", 100)
     assert render["result"]["asset_id"] == published["asset_id"]
-    text, _ = call(c, farm["scene"], "request_status", request_id=rid)
-    assert f"published: pointman://asset/{published['asset_id']}" in text
+    text, _ = call(c, farm["scene"], "get_job", job=rid)
+    assert line(text, "file") == f"loft (file_{published['asset_id']})", text
 
 
 def test_a_pointman_link_reaches_nodes_in_the_form_they_read(farm):
@@ -168,10 +170,10 @@ def test_what_a_split_needs(farm):
     for params, why in (({"file": "/loft/shot.blend", "frames": "1-50"}, "share_file(as_is=True)"),
                         ({"file": "messageboard://asset/5"}, "give the frames"),
                         ({"file": "messageboard://asset/5", "frames": "1-50", "output": "/x"}, "leave out output")):
-        text, err = call(c, scene, "run_on_machine", command="blender.render", split=True, params=params)
+        text, err = call(c, scene, "create_job", kind="blender.render", split=True, params={"extension": params})
         assert err and why in text, text
-    text, err = call(c, scene, "run_on_machine", command="blender.render", split=True, machine="nixos",
-                     params={"file": "messageboard://asset/5", "frames": "1-50"})
-    assert err and "leave out machine" in text
-    text, err = call(c, scene, "run_on_machine", command="resolve.render", split=True, params={})
-    assert err and "can be split" in text
+    text, err = call(c, scene, "create_job", kind="blender.render", split=True, machine="nixos",
+                     params={"extension": {"file": "messageboard://asset/5", "frames": "1-50"}})
+    assert err and "leave out job.machine" in text, text
+    text, err = call(c, scene, "create_job", kind="resolve.render", split=True, params={"extension": {}})
+    assert err and "can be split" in text, text

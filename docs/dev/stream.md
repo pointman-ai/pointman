@@ -103,7 +103,7 @@ answer that isn't JSON is a JSON string of its text). Its numbers are still chec
   token: the same checks, the same answers, the same code. The stream is a transport, so no endpoint
   has two implementations. The Python node could move onto it with no new endpoints, and `/v1` routes
   join as paths as they land.
-- **Calls run side by side.** A long one (`wait_for_inbox` waits up to five minutes) never holds up
+- **Calls run side by side.** A long one (`take_inbox` with `wait`, up to 55 s) never holds up
   the others. Replies come back in whatever order calls finish, matched by `id`.
 - **Headers a call may carry:** `authorization` (a session's own token, for `/mcp`), `x-mb-session`,
   `x-mb-machine`, `accept`, `content-type`, `mcp-protocol-version`, `mcp-session-id`. Others are
@@ -308,7 +308,7 @@ From the Mac in Bali to core in Nuremberg, 3 October, production (build log thre
 | | Over the stream | Today, `mb mcp` over HTTPS |
 |---|---|---|
 | Open the connection and say hello | 838 ms, once per node | each session opens its own |
-| A session's first tool call (`whoami`) | 213 ms | 664 ms |
+| A session's first tool call (who it is) | 213 ms | 664 ms |
 | Later tool calls | 210 ms median | 212 ms median |
 | A job end to end (`node_ping`: queued, sent down, done) | 525 ms | (polled) |
 

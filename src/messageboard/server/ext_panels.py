@@ -79,7 +79,7 @@ def specs(registry, conn, workspace_id: int, wanted: list[str]) -> dict[str, dic
 
 
 def spec_of(result) -> dict | None:
-    """A panel's chart from its command's answer: the first chart block, else `spec`. Checked as post_chart's."""
+    """A panel's chart from its command's answer: the first chart block, else `spec`. Checked by charts.validate_spec."""
     if not isinstance(result, dict):
         return None
     blocks = result.get("blocks") if isinstance(result.get("blocks"), list) else []

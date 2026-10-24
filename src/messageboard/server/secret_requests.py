@@ -1,7 +1,7 @@
 """An agent asking for a secret it needs (MB-67; James, thread 2332 [2332], loupe [2333]).
 
 An agent never asks for a key in a post, where it would be pasted into the thread. It calls
-`request_secret(name, why, thread_id)`: a post in its thread, @mentioning the workspace's owners, with
+`ask_secret(secret, why, thread)`: a post in its thread, @mentioning the workspace's owners, with
 `secret_request` {name, why, by, status} that the apps draw as a card with "Add it", and in their Needs
 you until they reply. "Add it" opens the app's sheet, which stores the secret sealed on the device
 (POST …/secrets with `request`, MB-62). When that version goes live, the agent is given access, the
@@ -25,10 +25,10 @@ def request(conn, agent_id: int, name: str, why: str, thread_id: int) -> int:
     """The agent's request, as a post in its thread (inside the caller's transaction). Returns its id."""
     agent = board.member(conn, agent_id)
     if agent["kind"] != "agent":
-        raise board.BoardError("request_secret is for agents; a person adds a secret with /secrets add in the apps")
+        raise board.BoardError("ask_secret is for agents; a person adds a secret with /secrets add in the apps")
     if shared(conn, agent_id):
         raise board.BoardError(f"you're posting as @{agent['handle']}, which other sessions share: a secret given "
-                               "to it is everyone's. Ask under your own name (set_name), then ask again")
+                               "to it is everyone's. Ask under your own name (update_me(handle=…)), then ask again")
     name = str(name or "").strip()
     if not vault.ITEM_NAME.match(name):
         raise board.BoardError("name: what the secret is called in the vault, like GRAFANA_API_KEY "

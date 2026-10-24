@@ -12,6 +12,7 @@ from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_needs import bind, cursor, mine, report
 from tests.test_replies import first, inbox, n, say, start
 from tests.test_server import make_token, publish, upload
+from tests.test_typed_mcp import line
 from tests.test_v1 import png
 
 W = "/v1/workspaces/ws_1"
@@ -45,13 +46,13 @@ def test_a_post_notifies_you_only_when_its_for_you(env):  # noqa: F811
     called = say(c, scene, t["id"], "@james done, see above", reply_to=first(t))   # a reply that mentions him
     dm = c.post(f"{W}/dms:open", json={"members": [{"handle": "@james"}]}, headers=scene).json()["channel"]
     dm_thread = start(c, scene, "hi", "a word", channel=dm["id"]["value"])
-    text, err = call(c, scene, "post_message", text="please approve the deploy", thread_id=n(first(t)), needs=["james"])
+    text, err = call(c, scene, "create_post", thread=n(first(t)), blocks=["please approve the deploy"], needs=["james"])
     assert not err, text
-    needed = f"post_{text.split('[')[1].split(']')[0]}"
-    text, err = call(c, scene, "post_message", text="@james which model?", thread_id=n(first(t)),
-                     options=["SDXL", "FLUX"], pick=2)
+    needed = line(text, "id")
+    text, err = call(c, scene, "create_post", thread=n(first(t)),
+                     blocks=["@james which model?", {"ask": {"choice": {"options": ["SDXL", "FLUX"], "pick": 2}}}])
     assert not err, text
-    decision = f"post_{text.split('[')[1].split(']')[0]}"
+    decision = line(text, "id")
 
     assert alerts(c, james) == {
         reply["id"]["value"]: ("WHY_REPLY", False), side["id"]["value"]: ("WHY_REPLY", False),
@@ -71,8 +72,7 @@ def test_everything_in_needs_you_notifies(env):  # noqa: F811
     asked = say(c, scene, t["id"], "@james which model?")
     question = say(c, editor, t["id"], "@james should I render the loft tonight?")
     request = say(c, editor, t["id"], "@james please sign in to Figma on the studio Mac")
-    text, err = call(c, scene, "post_message", text="the key for the render farm", thread_id=n(first(t)),
-                     needs=["james"])
+    text, err = call(c, scene, "create_post", thread=n(first(t)), blocks=["the key for the render farm"], needs=["james"])
     assert not err, text
     conn = db.connect(env["data"] / "board.db")
     try:

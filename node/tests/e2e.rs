@@ -447,8 +447,8 @@ async fn an_agents_secret_in_a_post_goes_into_the_vault_from_here() {
     let mut c = Client::connect(&node.socket).await;
     let headers = json!({"Authorization": "Bearer agent-token", "X-MB-Session": "sess-1", "Mcp-Session-Id": "m-1"});
     let post = |id: i64, text: &str| {
-        let args = json!({"thread_id": 812, "text": text});
-        json!({"id": id, "headers": headers, "body": rpc(json!(id), "tools/call", json!({"name": "post_message", "arguments": args}))})
+        let args = json!({"thread": 812, "blocks": [text]});
+        json!({"id": id, "headers": headers, "body": rpc(json!(id), "tools/call", json!({"name": "create_post", "arguments": args}))})
     };
     c.send(post(1, &format!("/secrets add GRAFANA_API_KEY {VALUE} --access @scene\nFor the dashboards."))).await;
     let a = c.recv(15.0).await;
@@ -816,7 +816,7 @@ async fn mcp_relay_keeps_tools_for_when_core_is_away() {
     assert_eq!(got[0]["result"]["instructions"], "Mock instructions.");
     assert_eq!(got[1]["result"]["tools"], tools);
     assert_eq!(got[2], json!({"jsonrpc": "2.0", "id": 3, "result": {}}));
-    let (got, _) = ask(&mut relay, &[rpc(json!(4), "tools/call", json!({"name": "whoami"}))], 1).await;
+    let (got, _) = ask(&mut relay, &[rpc(json!(4), "tools/call", json!({"name": "get_me"}))], 1).await;
     assert!(got[0]["error"]["message"].as_str().unwrap().contains("isn't running"));
     drop(relay);
 
@@ -851,7 +851,7 @@ async fn mcp_relay_without_a_node_answers_with_an_error() {
     stdin.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n").await.unwrap();
     for i in 2..6 {
         stdin
-            .write_all(format!("{}\n", rpc(json!(i), "tools/call", json!({"name": "whoami"}))).as_bytes())
+            .write_all(format!("{}\n", rpc(json!(i), "tools/call", json!({"name": "get_me"}))).as_bytes())
             .await
             .unwrap();
     }

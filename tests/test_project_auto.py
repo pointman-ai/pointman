@@ -1,7 +1,8 @@
 """Projects drive agents (MB-526, MB-528; James, thread 14876 [14886]): a project's auto mode tells a task's agent
 it's ready once its blockers are done and the agent has nothing else in progress there, and posts say which task
-they're about (post_message's task_id, /v1's `item`, `pointman post --task`), listed on the task."""
+they're about (create_post's and create_thread's task, /v1's `item`, `pointman post --task`), listed on the task."""
 
+import re
 import threading
 import time
 
@@ -14,7 +15,9 @@ from messageboard.server.project_evidence import apply
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_core_wakes import general, node, queue, thread  # noqa: F401
 from tests.test_core_wakes import core  # noqa: F401  (a fixture)
+from tests.test_projects_tools import project_file
 from tests.test_server import make_token
+from tests.test_typed_mcp import line
 from tests.test_typed_projects import ok
 from tests.test_wake_events import done, said, wakes, warm, woken
 
@@ -123,7 +126,7 @@ def alerts(env) -> list[tuple[str, list[str], str, str]]:
 
 
 def said_ready(ref, closed, start="In progress", finish="Done when it's finished") -> str:
-    return (f"**{ref}** is ready: {closed}. Move it to {start}, pass task_id=\"{ref}\" on your posts about it, and "
+    return (f"**{ref}** is ready: {closed}. Move it to {start}, pass task=\"{ref}\" on your posts about it, and "
             f"move it to {finish}.")
 
 
@@ -148,7 +151,7 @@ def test_a_three_task_chain_runs_by_itself_in_auto_mode(env):
     assert posts[0]["item"] == {"task": item["id"]} and [t for t in listed["linked"]["tasks"] if t["ref"] == b] == [
         {"id": item["id"], "ref": b, "title": "Grade it", "state": {"kind": "task", "name": "Todo",
                                                                      "category": "CATEGORY_TODO"}}]
-    text, _ = call(c, scene, "check_inbox")
+    text, _ = call(c, scene, "take_inbox")
     assert f"**{b}** is ready" in text
 
     move(c, scene, b, "In progress")
@@ -156,7 +159,7 @@ def test_a_three_task_chain_runs_by_itself_in_auto_mode(env):
     # C has a reviewer: its agent is told to move it to In review
     reviewed = said_ready(cc, f"{b} is done", finish="In review when it's finished (it has reviewers)")
     assert alerts(env)[1:] == [(cc, ["editor"], "board", f"@editor {reviewed}")]
-    assert "is ready" in call(c, editor, "check_inbox")[0]
+    assert "is ready" in call(c, editor, "take_inbox")[0]
 
 
 def test_a_commit_that_fixes_the_blocker_tells_the_next_tasks_agent(env):
@@ -332,9 +335,8 @@ def test_switching_auto_on_tells_what_is_ready_already(env):
     blocker = task(c, james, "Blocker", key="SR", doers=["james"])
     ready = task(c, james, "Ready", key="SR", doers=["scene"], needs=[blocker])
     move(c, james, blocker, "Done")
-    text, _ = call(c, scene, "read_project", key="SR")
-    revision = int(text.split("\n", 1)[0].rsplit(" ", 1)[1])
-    text, err = call(c, scene, "edit_project", key="SR", revision=revision,
+    text, revision = project_file(call(c, scene, "get_project_file", project="SR")[0])
+    text, err = call(c, scene, "update_project_file", project="SR", revision=revision,
                      text=text.replace('title = "Projects first"', 'title = "Projects first"\nauto = true'))
     assert not err, text
     assert alerts(env)[-1][:2] == (ready, ["scene"])
@@ -401,20 +403,20 @@ def test_auto_mode_is_set_on_the_project_in_the_api_and_its_file(env):
     assert c.post(f"{BASE}/tasks", headers=james, json={"project": {"key": "PFE"}, "task": {
         "work": {"title": "x"}, "auto": True}}).status_code == 400
     assert ok(auto(c, james, True))["project"]["auto"] is True
-    text, err = call(c, scene, "read_project", key="PFE")
-    assert not err and "\nauto = true\n" in text
-    revision = int(text.split("\n", 1)[0].rsplit(" ", 1)[1])
-    text, err = call(c, scene, "edit_project", key="PFE", text=text.replace("auto = true", "auto = false"),
+    text, err = call(c, scene, "get_project_file", project="PFE")
+    assert not err, text
+    toml, revision = project_file(text)
+    assert "\nauto = true\n" in toml
+    text, err = call(c, scene, "update_project_file", project="PFE", text=toml.replace("auto = true", "auto = false"),
                      revision=revision)
-    assert not err and "auto =" not in text
+    assert not err and "auto = true" not in project_file(text)[0], text
     assert "auto" not in get(c, james, "PFE", "project")
-    text, err = call(c, scene, "read_project", key="PFE")
-    revision = int(text.split("\n", 1)[0].rsplit(" ", 1)[1])
-    text, err = call(c, scene, "edit_project", key="PFE", revision=revision,
-                     text=text.replace('title = "Projects first"', 'title = "Projects first"\nauto = true'))
+    toml, revision = project_file(call(c, scene, "get_project_file", project="PFE")[0])
+    text, err = call(c, scene, "update_project_file", project="PFE", revision=revision,
+                     text=toml.replace('title = "Projects first"', 'title = "Projects first"\nauto = true'))
     assert not err and get(c, james, "PFE", "project")["auto"] is True
-    text, err = call(c, scene, "edit_project", key="PFE", text=text.split("\n", 1)[1].replace("auto = true",
-                                                                                         'auto = "yes"'))
+    text, err = call(c, scene, "update_project_file", project="PFE",
+                     text=project_file(text)[0].replace("auto = true", 'auto = "yes"'))
     assert err and "auto should be true or false" in text
 
 
@@ -432,9 +434,10 @@ def test_an_unknown_task_id_is_refused(env):
     finally:
         conn.close()
     before = sql(env["data"], "SELECT COUNT(*) FROM messages")[0][0]
-    for bad in ("PFE-999", "ZZ-1", f"item_{theirs}", str(theirs)):
-        text, err = call(c, scene, "post_message", channel="#general", title="About it", text="hi", task_id=bad)
-        assert err and (f"Not posted: no task {bad} in this workspace: give a ref like MB-12 (find_items finds one "
+    for bad, named in (("PFE-999", "PFE-999"), ("ZZ-1", "ZZ-1"), (f"task_{theirs}", f"item_{theirs}"),
+                       (str(theirs), f"item_{theirs}"), (theirs, f"item_{theirs}")):
+        text, err = call(c, scene, "create_thread", channel="#general", title="About it", blocks=["hi"], task=bad)
+        assert err and (f"no task {named} in this workspace: give a ref like MB-12 (list_tasks(query=…) finds one "
                         "by its words or number)") in text, text
     general_id = channel_id(c, james, "general")
     r = c.post(f"{BASE}/threads", headers=james, json={"channel": {"value": f"ch_{general_id}"}, "title": "t",
@@ -446,8 +449,8 @@ def test_an_unknown_task_id_is_refused(env):
 
 
 def test_a_post_in_an_items_thread_links_itself_and_the_task_lists_its_posts(env):
-    """task_id on post_message, `item` on /v1 and `pointman post --task` link a post; one in the item's own thread
-    is linked without it. The item lists them (elsewhere: outside its thread) and counts those, and a DM's post
+    """task on create_post and create_thread, /v1's task and `pointman post --task` link a post; one in the item's own
+    thread is linked without it. The item lists them (elsewhere: outside its thread) and counts those, and a DM's post
     carries it without being listed."""
     c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
     project(c, james, auto=False)
@@ -459,29 +462,30 @@ def test_a_post_in_an_items_thread_links_itself_and_the_task_lists_its_posts(env
     assert reply["post"]["item"] == {"task": tid}
     assert [x["state"]["category"] for x in reply["linked"]["tasks"] if x["id"] == tid] == ["CATEGORY_TODO"]
     assert ok(c.get(f"{BASE}/threads/{own}", headers=james))["thread"]["item"] == {"task": tid}
-    text, err = call(c, scene, "post_message", thread_id=int(own.split("_")[1]), text="halfway")
-    assert not err
+    text, err = call(c, scene, "create_post", thread=own, blocks=["halfway"])
+    assert not err, text
 
-    # elsewhere: a new thread with task_id, a reply with its task, the CLI's --task (by ref, id or number)
-    text, err = call(c, scene, "post_message", channel="#general", title="Grading notes", text="LUT picked",
-                     task_id=t)
-    assert not err
-    root = int(text.split("[")[1].split("]")[0])
+    # elsewhere: a new thread with its task, a reply with its task, the CLI's --task (by ref, id or number)
+    text, err = call(c, scene, "create_thread", channel="#general", title="Grading notes", blocks=["LUT picked"],
+                     task=t)
+    assert not err, text
+    root = line(text, "id")
     post = lambda words, **more: c.post(f"{BASE}/posts", headers=james, json={  # noqa: E731
-        "thread": {"value": f"thr_{root}"}, "blocks": [{"text": {"markdown": words}}], **more})
+        "thread": {"value": root}, "blocks": [{"text": {"markdown": words}}], **more})
     assert post("nice", task={"ref": t.lower()}).status_code == 422     # (a ref is capitals, by design: [20823])
     reply2 = ok(post("nice", task={"ref": t}), 201)
     assert reply2["post"]["item"] == {"task": tid}
     plain = ok(post("not about it"), 201)["post"]
     assert "item" not in plain                       # (only the item's own thread links by default)
-    general_id = int(ok(c.get(f"{BASE}/threads/thr_{root}", headers=james))["thread"]["channel"]["value"][3:])
+    general_id = int(ok(c.get(f"{BASE}/threads/{root}", headers=james))["thread"]["channel"]["value"][3:])
     n = int(tid["value"].split("_")[1])
     cli = c.post(f"/v1/node/channels/{general_id}/messages", headers=mac,
-                 json={"body": "render done", "thread_id": root, "item": f"item_{n}"}).json()
+                 json={"body": "render done", "thread_id": int(root.removeprefix("thr_")), "item": f"item_{n}"}).json()
     assert cli["item"]["ref"] == t
-    text, err = call(c, scene, "post_message", channel="@james", title="Psst", text="about the grade", task_id=t)
-    assert not err
-    dm = int(text.split("[")[1].split("]")[0])
+    text, err = call(c, scene, "create_thread", channel="@james", title="Psst", blocks=["about the grade"], task=t)
+    assert not err, text
+    text, err = call(c, scene, "get_thread", thread=line(text, "id"), include_posts=True)
+    dm = int(re.search(r"^  - id: post_(\d+)$", text, re.M).group(1))     # its first post
     assert sql(env["data"], "SELECT item_id FROM messages WHERE id = ?", (dm,))[0][0] == n
 
     item = get(c, james, t)
@@ -498,18 +502,19 @@ def test_a_post_in_an_items_thread_links_itself_and_the_task_lists_its_posts(env
                                                             "after": elsewhere["page"]["next"]}))
     assert [words(p) for p in rest["posts"]] == ["LUT picked"] and not rest.get("page", {}).get("next")
 
-    # agents see it: the task on posts outside its thread, and the count in find_items and read_project
-    text, _ = call(c, scene, "read_thread", thread_id=root)
-    assert f"· task {t}:" in text and "not about it" in text
-    text, _ = call(c, scene, "read_thread", thread_id=int(own.split("_")[1]))
-    assert "· task " not in text
-    assert "3 posts about it elsewhere" in call(c, scene, "find_items", query=t)[0]
-    text, _ = call(c, scene, "read_project", key="PFE")
-    head, posts, rest_ = text.split("\n", 2)
-    assert head.startswith("# PFE · revision ") and posts == f"# PFE · posts about its items: {t} 3"
-    revision = int(head.rsplit(" ", 1)[1])
-    text, err = call(c, scene, "edit_project", key="PFE", text=text, revision=revision)    # sent back whole
-    assert not err and "posts about its items" not in text
+    # agents see it: the task on posts outside its thread, and the count on the task
+    text, err = call(c, scene, "get_thread", thread=root, include_posts=True)
+    assert not err, text
+    # (each post by its first block's words: `- [block_N] words`)
+    posts = {p.split("\n      - [", 1)[1].split("] ", 1)[1].split("\n", 1)[0]: p
+             for p in text.split("\n  - id: post_")[1:]}
+    assert f"task: {t} “Grade it”" in posts["LUT picked"].split("item:", 1)[1], text
+    assert "task: " not in posts["not about it"], text
+    assert line(call(c, scene, "list_tasks", query=t)[0], "post_count") == "3"
+    assert line(call(c, scene, "get_task", task=t)[0], "post_count") == "3"
+    toml, revision = project_file(call(c, scene, "get_project_file", project="PFE")[0])
+    text, err = call(c, scene, "update_project_file", project="PFE", text=toml, revision=revision)  # sent back whole
+    assert not err and project_file(text)[0] == toml, text
 
 
 def test_the_alert_wakes_its_agent_and_the_loop_guard_doesnt_count_it(core):
@@ -529,7 +534,7 @@ def test_the_alert_wakes_its_agent_and_the_loop_guard_doesnt_count_it(core):
         wake = woken(core, ws)
         assert wake["kind"] == "agent.wake", queue(core, wake)       # its one run this hour from agents' posts
         done(c, mac, wake)
-        text, err = call(c, editor, "update_item", ref=a, state="Done")          # an agent's move
+        text, err = call(c, editor, "transition_task", task=a, to="Done")         # an agent's move
         assert not err, text
         wake = woken(core, ws)
         assert wake["kind"] == "agent.wake" and f"**{b}** is ready" in said(wake), queue(core, wake)

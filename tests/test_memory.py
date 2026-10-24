@@ -7,6 +7,14 @@ import pytest
 from messageboard.server import board, db, memory, search
 from messageboard.server.settings import SettingError
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
+from tests.test_typed_mcp import line
+
+
+def a_post(c, who, words: str) -> str:
+    """A new thread in #general, "Memory": its first post."""
+    text, err = call(c, who, "create_thread", channel="#general", title="Memory", blocks=[words])
+    assert not err, text
+    return line(text, "id").replace("thr_", "post_")
 
 
 class FakeService:
@@ -304,31 +312,33 @@ def test_settings(monkeypatch):
 
 def test_mcp_tools(env):
     c, scene, editor = env["client"], env["scene"], env["editor"]
-    text, err = call(c, scene, "post_message", channel="#general", title="Memory",
-                     text="We keep Qdrant on core for now")
-    post = int(text.split("[")[1].split("]")[0])
-    text, err = call(c, scene, "remember", text="Qdrant stays on core for now", kind="decision", refs=[post])
-    assert not err and text.startswith("Remembered: memory ")
-    mid = int(text.split("memory ")[1].rstrip("."))
+    post = a_post(c, scene, "We keep Qdrant on core for now")
+    text, err = call(c, scene, "create_memory", text="Qdrant stays on core for now", kind="decision", posts=[post])
+    assert not err and line(text, "kind") == "decision" and f"  - post: {post}\n" in text, text
+    mid = line(text, "id")
+    assert mid.startswith("memo_")
     # the memory cites the post: the post comes back, saying so
-    text, err = call(c, scene, "recall", query="qdrant core")
-    assert not err and f"[{post}] @scene in #general › “Memory”" in text and f"· cited by memory {mid}" in text
-    text, _ = call(c, editor, "recall", query="qdrant", scope="mine")
-    assert text == "Nothing matches 'qdrant'."
-    text, err = call(c, scene, "remember", text="x", kind="rumour")
-    assert err and "kind is one of" in text
-    text, err = call(c, editor, "forget", memory_id=mid)
-    assert err and f"no memory {mid} of yours" in text
-    text, err = call(c, scene, "forget", memory_id=mid)
-    assert not err and text == f"Forgot memory {mid}."
-    assert f"memory {mid}" not in call(c, scene, "recall", query="qdrant core")[0]
+    text, err = call(c, scene, "recall_memories", query="qdrant core")
+    assert not err, text
+    hit = text.split("\n\n")[0]
+    assert line(hit, "id") == post and line(hit, "author").startswith("@scene (") and \
+        line(hit, "channel").startswith("#general (") and line(hit, "thread").startswith("“Memory” (")
+    assert f"  memories:\n    - id: {mid}\n" in hit, hit
+    text, _ = call(c, editor, "recall_memories", query="qdrant", scope="mine")
+    assert text == "None."
+    text, err = call(c, scene, "create_memory", text="x", kind="rumour")
+    assert err and "'fact', 'decision', 'preference', 'todo' or 'note'" in text, text
+    text, err = call(c, editor, "delete_memory", memory=mid)
+    assert err and "no such memory" in text
+    text, err = call(c, scene, "delete_memory", memory=mid)
+    assert not err and text == "Done."
+    assert mid not in call(c, scene, "recall_memories", query="qdrant core")[0]
 
 
 def test_v1_routes(env):
     c, scene, editor = env["client"], env["scene"], env["editor"]
     ws = "/v1/workspaces/ws_1"
-    text, _ = call(c, scene, "post_message", channel="#general", title="Memory", text="Qdrant on core")
-    post = f"post_{int(text.split('[')[1].split(']')[0])}"
+    post = a_post(c, scene, "Qdrant on core")
     r = c.post(f"{ws}/memories", headers=scene, json={"text": "Qdrant stays on core", "kind": "KIND_DECISION",
                                                       "posts": [{"value": post}]})
     assert r.status_code == 201, r.text

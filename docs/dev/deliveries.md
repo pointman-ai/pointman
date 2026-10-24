@@ -92,8 +92,9 @@ When the last fetch is done, core (as the job's member, the sender):
   `{role: file, sha256, name, size, mime}`, `source: {path, size, mtime, host: S}` and `meta.delivered: {to,
   machine: D, path, via, seconds, mb_s}`. A file delivered again at the same path is the asset's next version.
 - **Direct, the bytes aren't on the board:** the blob's row says where they are, `blobs.held_on = [{machine: D,
-  path}, {machine: S, path}]`, and `/media` answers 404 with that. An upload of the same sha256 later (a push, or
-  a relay) stores it and clears `held_on`. Held blobs don't count as stored bytes.
+  path}, {machine: S, path}]`, and `/media` answers 404 with that; get_file's renditions say it as `held_on`
+  (`Rendition.held_on` in files.proto). An upload of the same sha256 later (a push, or a relay) stores it and clears
+  `held_on`. Held blobs don't count as stored bytes.
 - posts it, attached, in the thread: `@editor <caption>` and `→ mac-m4:~/Pointman/Inbox/renders/C0028.mov ·
   12.0 GB · direct, 112 MB/s`. The mention is what wakes the agent (PFE-21); nothing else is needed.
 - A delivery that fails posts `couldn't deliver <name> to editor on mac-m4: <why>` in its thread, with no

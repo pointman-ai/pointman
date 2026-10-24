@@ -771,7 +771,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 try:
                     if n := await asyncio.to_thread(extension_releases.fill, db_path):
                         log.info("extensions: %d default extension(s) joined workspaces' catalogues", n)
-                        await asyncio.to_thread(ctx.refresh_instructions)      # run_on_machine's commands
+                        await asyncio.to_thread(ctx.refresh_instructions)      # create_job's commands
                 except Exception:  # noqa: BLE001 - one bad pass mustn't stop it
                     log.exception("extensions: filling workspaces' default extensions failed")
             await fill()
@@ -984,7 +984,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         asyncio.get_running_loop().run_in_executor(None, own_deploy)
         # the MCP app is mounted, and mounted apps don't get lifespan events: run its manager here
         try:
-            async with app.state.mcp.session_manager.run(), app.state.mcp.typed.session_manager.run():
+            async with app.state.mcp.session_manager.run():
                 try:
                     yield
                 finally:
@@ -1285,7 +1285,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.patch("/api/me")
     def rename_me(body: NameIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
         """Your handle (unique, at most once a day) and display name, and your profile's description
-        (any time); agents use set_name and set_profile over MCP."""
+        (any time); agents use update_me over MCP."""
         with db.transaction(conn):
             if body.handle:
                 board.rename(conn, p.member_id, body.handle, body.name)
@@ -3778,18 +3778,12 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         # place in its OpenAPI spec anyway; docs/dev/stream.md is the stream's contract)
         app.include_router(stream_router, prefix="/v1")
     app.state.streams = streams
-    # the calls' MCP tools at /next/mcp (TYPES-7) until typesmcp's switch moves them to /mcp (TYPES-12)
-    next_app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
-    next_app.router.routes.extend(mcp_server.typed.streamable_http_app(
-        streamable_http_path="/mcp", stateless_http=True, json_response=True,
-        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False)).routes)
-    app.mount("/next", next_app)
     ctx.streams = streams      # for /v1's nodes: who's on the stream now (Streams.list())
     vault.stream_kinds = streams.kinds_on   # a machine whose node is on the stream is there to reseal
     oauth.off_since = streams.off_since     # and to refresh people's OAuth tokens (one machine does)
     # and its Needs you records show (needs.py): the machines whose nodes are on the stream, bound to them
     needs.streaming = lambda: {n.machine for n in streams.nodes.values() if n.bound and n.machine}
-    waking.stream_kinds = streams.kinds_on  # and who a mention wakes (who_is_available)
+    waking.stream_kinds = streams.kinds_on  # and who a mention wakes (list_available)
     spawning.stream_clients = streams.clients_on  # and the clients each machine's node has (spawns and wakes need theirs)
     spawning.stream_kinds = lambda machine: streams.kinds_on(machine) or None   # and what they take (profiles)
     # and, for extensions' dependencies, the clients' versions and the services core runs (dependencies.py)

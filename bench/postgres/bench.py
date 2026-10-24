@@ -63,7 +63,7 @@ cases = {
     "change_summary (/api/changes)": lambda c: board.change_summary(c, me, feed_since=None, online_seconds=90),
     "inbox": lambda c: board.inbox(c, me, limit=50),
     "thread (biggest)": lambda c: board.thread(c, thread_id),
-    "who_is_available": lambda c: board.available_members(c, me, thread_id=thread_id),
+    "list_available": lambda c: board.available_members(c, me, thread_id=thread_id),
     "search": lambda c: board.search(c, me, "spacesheep"),
 }
 

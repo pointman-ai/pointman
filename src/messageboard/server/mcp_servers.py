@@ -15,7 +15,7 @@ they're Claude Code's, with nothing core could describe).
   sealed for a node at last, sends the same job.
 - **OAuth** servers sign in as `mcp` extensions do (oauth.py): the node runs one as an `[mcp]` extension named as
   the server, so `oauth_start`, `oauth_code` and the person's `oauth.<name>.<handle>` tokens work unchanged.
-- **Grants** (PUT …/extensions/{name}/agents/{handle}, Allow, request_access) put the agent on a server's
+- **Grants** (PUT …/extensions/{name}/agents/{handle}, Allow, ask_mcp_server) put the agent on a server's
   `agents`; a PUT of the server itself never changes them. The per-agent grants from before move into a server
   when it's made under their name (`take_grants`): that's the migration, once.
 """
@@ -269,7 +269,7 @@ def _store(s: dict) -> tuple:
 
 
 def take_grants(conn, workspace_id: int, name: str) -> list[str]:
-    """The agents granted `name` the way it was before servers were the workspace's (Allow, request_access,
+    """The agents granted `name` the way it was before servers were the workspace's (Allow, ask_mcp_server,
     `agents grant`: the name on their registry entry's mcp_servers), taken off their entries: they're the new
     server's from now on. Once, when a server of that name is made."""
     out = []
@@ -353,7 +353,7 @@ def remove(conn, workspace_id: int, name: str) -> dict:
 
 
 def add_agent(conn, workspace_id: int, by: int, name: str, handle: str) -> bool:
-    """A grant (PUT …/extensions/{name}/agents/{handle}, Allow, request_access): the agent on the server's
+    """A grant (PUT …/extensions/{name}/agents/{handle}, Allow, ask_mcp_server): the agent on the server's
     `agents`. False if it had it."""
     s = get(conn, workspace_id, name)
     if handle in s["agents"]:

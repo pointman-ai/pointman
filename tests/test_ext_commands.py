@@ -378,13 +378,14 @@ def test_a_panel_on_the_telemetry_board(tally):
                   headers=tally["mac"]).json() is None
 
 
-def test_run_on_machine_takes_a_catalogue_extensions_commands(tally):
-    """Agents' run_on_machine looks the command up in the workspace's extensions when it's called, not
+def test_create_job_takes_a_catalogue_extensions_commands(tally):
+    """Agents' create_job looks the command up in the workspace's extensions when it's called, not
     only those core knew when it started (MB-276: rota's commands were "no command"): tally came after."""
     from tests.test_board import call
+    from tests.test_typed_mcp import line
 
-    text, err = call(tally["client"], tally["scene"], "run_on_machine", command="tally.bump", params={"by": 2})
-    assert not err and "tally.bump queued" in text, text
+    text, err = call(tally["client"], tally["scene"], "create_job", kind="tally.bump", params={"extension": {"by": 2}})
+    assert not err and (line(text, "kind"), line(text, "state")) == ("tally.bump", "queued"), text
 
 
 def test_an_agent_posts_one_too(tally):
@@ -392,11 +393,11 @@ def test_an_agent_posts_one_too(tally):
 
     installed(tally)
     thr = int(thread(tally).split("_")[1])
-    text, err = call(tally["client"], tally["scene"], "post_message", thread_id=thr, text="/tally bump 2")
+    text, err = call(tally["client"], tally["scene"], "create_post", thread=thr, blocks=["/tally bump 2"])
     assert not err and "Tally is working on `/tally bump`" in text, text
     assert c_job(tally, "tally.bump")["params"] == {"by": 2}
-    text, err = call(tally["client"], tally["scene"], "post_message", thread_id=thr, text="/tally frob")
-    assert err and "usage, bump" in text
+    text, err = call(tally["client"], tally["scene"], "create_post", thread=thr, blocks=["/tally frob"])
+    assert err and "usage, bump" in text, text
 
 
 def c_job(env, kind):

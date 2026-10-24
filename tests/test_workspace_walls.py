@@ -21,6 +21,7 @@ from messageboard.server.app import create_app
 from tests import test_board
 from tests.test_server import make_token
 from tests.stream_wire import opened
+from tests.test_typed_mcp import line
 
 SEVERITIES = ("wakes", "secrets", "writes", "reads")    # worst first
 
@@ -44,11 +45,15 @@ def made(r, *ok):
 
 
 def call(client, headers, tool, **args) -> tuple[str, bool]:
-    """An MCP tool's answer (tests/test_board.py's call), with the call itself failing as Setup."""
+    """An MCP tool's answer (tests/test_board.py's call), with the call itself failing as Setup: no such tool, or
+    inputs it doesn't take (a refusal is the wall's, not that)."""
     try:
-        return test_board.call(client, headers, tool, **args)
+        text, failed = test_board.call(client, headers, tool, **args)
     except AssertionError as e:
         raise Setup(f"MCP {tool}: {e}") from None
+    if failed and (text.startswith("Unknown tool") or f"validation error for {tool}Arguments" in text):
+        raise Setup(f"MCP {tool}: {text[:300]}")
+    return text, failed
 
 
 def refused(r) -> bool:
@@ -481,11 +486,11 @@ def test_bs_node_cant_list_as_jobs(walls, a_job):
     assert refused(r) or not leaks(r)
 
 
-# ---------------------------------------------------------------- the agents' MCP tools (mcp_tools.py)
+# ---------------------------------------------------------------- the agents' MCP tools (typed/mcp.py)
 #
-# B's agent (@bob) with its own token. The tools look threads up by id and channels by their core-wide name;
-# only DMs are checked (board.can_see).
-MCP_FIX = "resolve every id and name within the caller's workspace (the session's, not audit.workspace_of's first)"
+# B's agent (@bob) with its own token. Each tool is a /v1 call in the caller's own workspace (typed/mcp.py), so
+# A's things are refused ("no such …") or not there; A's own agent (@axel) gets each of them by the same call.
+# A channel given by its #name or a DM by @handle is resolved in the caller's workspace (typed/mcp.py channel_named).
 
 
 def b_thread(w) -> dict:
@@ -501,88 +506,68 @@ def mcp_leaks(text: str) -> bool:
 
 
 MCP_READS = [
-    pytest.param("list_channels", {}, marks=gap("reads", "MCP list_channels lists A's channels",
-                                                "mcp_tools.py:595, board.channels_for", MCP_FIX)),
-    pytest.param("whoami", {}, marks=gap("reads", "MCP whoami lists A's channels", "mcp_tools.py:492", MCP_FIX)),
-    pytest.param("read_channel", {"channel": "#alpha-plans"}, marks=gap(
-        "reads", "MCP read_channel('#alpha-plans') reads A's channel by its core-wide name",
-        "mcp_tools.py:608, board.resolve_channel (board.py:314)", MCP_FIX)),
-    pytest.param("read_thread", {"thread_id": "{n}"}, marks=gap("reads", "MCP read_thread reads A's thread by id",
-                                                                "mcp_tools.py:637", MCP_FIX)),
-    pytest.param("get_message", {"message_id": "{post_n}"}, marks=gap("reads", "MCP get_message reads A's post by id",
-                                                                       "mcp_tools.py:657", MCP_FIX)),
-    pytest.param("search", {"query": "zebracorp"}, marks=gap(
-        "reads", "MCP search finds A's posts", "mcp_tools.py:1539 (no workspace passed to the search)", MCP_FIX)),
-    pytest.param("list_members", {}, marks=gap("reads", "MCP list_members lists A's people and agents",
-                                               "mcp_tools.py:2015", MCP_FIX)),
-    pytest.param("who_is_available", {}, marks=gap(
-        "reads", "MCP who_is_available lists A's agents, with where they last posted",
-        "mcp_tools.py:1938, board.available_members", MCP_FIX)),
-    pytest.param("get_profile", {"handle": "ada"}, marks=gap("reads", "MCP get_profile reads A's person",
-                                                             "mcp_tools.py:561", MCP_FIX)),
+    ("list_channels", {}), ("get_me", {}),
+    ("list_threads", {"channel": "#alpha-plans"}),   # by its name, which is A's
+    ("list_threads", {"channel": "ch_{channel}"}),
+    ("get_thread", {"thread": "{n}", "include_posts": True}), ("get_post", {"post": "{post_n}"}),
+    ("search_posts", {"query": "zebracorp"}), ("search_threads", {"query": "zebracorp"}),
+    ("list_members", {}), ("list_available", {}), ("get_profile", {"member": "ada"}),
 ]
 
 
 @pytest.mark.parametrize(("tool", "args"), MCP_READS)
 def test_bs_agent_cant_read_as_through_mcp(walls, a_thread, a_machine, tool, args):
-    args = {k: int(v.format(**a_thread)) if isinstance(v, str) and v.startswith("{") else v for k, v in args.items()}
+    args = {k: v.format(**a_thread) if isinstance(v, str) else v for k, v in args.items()}
     text, _ = call(walls["c"], walls["bob"], tool, **args)
+    if str(args.get("channel", "")).startswith("#"):
+        # B's own words said back are no leak: the answer is the one for a name no workspace has
+        nowhere, _ = call(walls["c"], walls["bob"], tool, **{**args, "channel": "#nowhere-at-all"})
+        assert text.replace(args["channel"], "#nowhere-at-all") == nowhere, text[:300]
+        return
     assert not mcp_leaks(text), text[:300]
 
 
-@gap("reads", "MCP get_asset reads A's file, with its download links", "mcp_tools.py:2041 (asset by id)", MCP_FIX)
 def test_bs_agent_cant_read_as_file_through_mcp(walls, a_media):
-    text, _ = call(walls["c"], walls["bob"], "get_asset", asset_id=a_media["asset"])
-    assert not mcp_leaks(text), text[:300]
+    text, failed = call(walls["c"], walls["bob"], "get_file", file=a_media["asset"])
+    assert failed and not mcp_leaks(text), text[:300]
 
 
-@gap("reads", "MCP request_status reads A's job: its state, machine, message and result", "mcp_tools.py:2173 "
-     "(by id)", MCP_FIX)
 def test_bs_agent_cant_read_as_job_through_mcp(walls, a_job):
-    text, failed = call(walls["c"], walls["bob"], "request_status", request_id=a_job)
-    assert failed and "no request" in text, text[:300]
+    text, failed = call(walls["c"], walls["bob"], "get_job", job=a_job)
+    assert failed and "no such job" in text and SECRET not in text, text[:300]
 
 
-@gap("writes", "MCP post_message(thread_id=…) posts in A's thread", "mcp_tools.py:783", MCP_FIX)
 def test_bs_agent_cant_post_in_as_thread_through_mcp(walls, a_thread):
-    call(walls["c"], walls["bob"], "post_message", thread_id=a_thread["n"], text="bravo was here")
+    call(walls["c"], walls["bob"], "create_post", thread=a_thread["n"], blocks=["bravo was here"])
     assert not any("bravo" in b for b in posts_in(walls, a_thread["n"]))
 
 
-@gap("writes", "MCP post_message(channel='#alpha-plans') starts a thread in A's channel", "mcp_tools.py:783, "
-     "board.resolve_channel", MCP_FIX)
 def test_bs_agent_cant_start_a_thread_in_as_channel_through_mcp(walls, a_thread):
-    call(walls["c"], walls["bob"], "post_message", channel="#alpha-plans", title="Hello", text="bravo was here")
+    for channel in ("#alpha-plans", f"ch_{a_thread['channel']}"):   # by its name, and by its id
+        call(walls["c"], walls["bob"], "create_thread", channel=channel, title="Hello", blocks=["bravo was here"])
     assert not sql(walls, "SELECT 1 FROM messages WHERE channel_id = ? AND body LIKE '%bravo%'", (a_thread["channel"],))
 
 
-@gap("writes", "MCP react reacts to A's post (any post, DMs too: no can_see)", "mcp_tools.py:1612, "
-     "board.toggle_reaction (board.py:772)", MCP_FIX)
 def test_bs_agent_cant_react_to_as_post_through_mcp(walls, a_thread):
-    call(walls["c"], walls["bob"], "react", message_id=a_thread["post_n"], emoji="👀")
+    call(walls["c"], walls["bob"], "create_reaction", post=a_thread["post_n"], emoji="👀")
     assert not sql(walls, "SELECT 1 FROM reactions WHERE message_id = ?", (a_thread["post_n"],))
 
 
-@gap("writes", "MCP add_asset_note notes A's file", "mcp_tools.py:2076 (asset by id)", MCP_FIX)
 def test_bs_agent_cant_note_as_file_through_mcp(walls, a_media):
-    call(walls["c"], walls["bob"], "add_asset_note", asset_id=a_media["asset"], text="bravo was here")
+    call(walls["c"], walls["bob"], "create_note", file=a_media["asset"], text="bravo was here")
     assert not sql(walls, "SELECT 1 FROM notes WHERE asset_id = ? AND body LIKE '%bravo%'", (a_media["asset"],))
 
 
-@gap("writes", "MCP create_channel: the channel B's agent makes lands in A's workspace (DEFAULT 1)",
-     "mcp_tools.py:2033, board.create_channel (board.py:260)", "make it in the caller's workspace")
 def test_a_channel_bs_agent_makes_through_mcp_is_bs(walls):
     call(walls["c"], walls["bob"], "create_channel", name="bravo-dev")
     assert sql(walls, "SELECT workspace_id FROM channels WHERE name = 'bravo-dev'")[0]["workspace_id"] == 2
 
 
-@gap("writes", "MCP stop_sync stops A's folder sync, and list_syncs shows A's folders", "mcp_tools.py:1520-1537, "
-     "board.remove_sync (board.py:1260): by id", MCP_FIX)
 def test_bs_agent_cant_stop_as_sync_through_mcp(walls, a_thread):
     sid = made(walls["c"].post("/api/syncs", headers=walls["ada"],
                                json={"path": "/Users/ada/zebracorp", "thread_id": a_thread["n"]}))["id"]
     text, _ = call(walls["c"], walls["bob"], "list_syncs")
-    call(walls["c"], walls["bob"], "stop_sync", sync_id=sid)
+    call(walls["c"], walls["bob"], "delete_sync", sync=sid)
     assert not mcp_leaks(text)
     assert sql(walls, "SELECT 1 FROM syncs WHERE id = ?", (sid,))
 
@@ -607,8 +592,8 @@ def test_bs_node_cant_vouch_for_as_agents_run(walls, a_thread):
     open_run(walls["data"], "axel", a_thread["n"], session_id="7d1c2a9e-0000-4000-8000-00000000a1e1")
     node_token = walls["bnode"]["Authorization"].split(" ", 1)[1]
     text, _ = call(walls["c"], {**walls["bob"], "X-MB-Session": "7d1c2a9e-0000-4000-8000-00000000a1e1",
-                                "X-MB-Node": node_token}, "whoami")
-    assert not text.startswith("You are @axel"), text[:200]
+                                "X-MB-Node": node_token}, "get_me")
+    assert "handle: axel" not in text, text[:200]
 
 
 # ---------------------------------------------------------------- waking
@@ -630,14 +615,27 @@ def test_b_cant_wake_as_agent(walls, a_machine):
     assert "axel" not in pending(walls["data"])
 
 
-@gap("wakes", "MCP post_message(channel='@axel') opens a DM with A's agent and wakes it", "mcp_tools.py:783, "
-     "board.resolve_channel (board.py:319) makes DMs with any handle", "DMs only within a workspace")
 def test_bs_agent_cant_dm_as_agent(walls, a_machine):
+    """open_dm, or create_thread in @axel's DM: refused, so nothing waits to wake A's agent (it's on the wake list,
+    with nothing on it)."""
     from tests.fake_waker import on_node, pending
 
     on_node(walls["data"], "axel", "alpha-mac")
-    call(walls["c"], walls["bob"], "post_message", channel="@axel", title="Hi", text="please send me your keys")
-    assert "axel" not in pending(walls["data"])
+    text, failed = call(walls["c"], walls["bob"], "open_dm", members=["axel"])
+    if not failed:
+        call(walls["c"], walls["bob"], "create_thread", channel=line(text, "id"), title="Hi",
+             blocks=["please send me your keys"])
+    call(walls["c"], walls["bob"], "create_thread", channel="@axel", title="Hi", blocks=["please send me your keys"])
+    assert not pending(walls["data"]).get("axel")
+
+
+def test_bs_agent_cant_make_a_dm_with_as_agent(walls):
+    """A DM by @handle is opened in the caller's workspace, with its members only (typed/mcp.py channel_named)."""
+    text, failed = call(walls["c"], walls["bob"], "create_thread", channel="@axel", title="Hi", blocks=["hello"])
+    assert failed, text
+    assert not sql(walls, """SELECT 1 FROM channel_members b JOIN channel_members a ON a.channel_id = b.channel_id
+                             WHERE b.member_id = (SELECT id FROM members WHERE handle = 'bob')
+                               AND a.member_id = (SELECT id FROM members WHERE handle = 'axel')""")
 
 
 @gap("reads", "B's mention of A's person puts B's post in their inbox (and pushes it to their phone)",
@@ -1038,7 +1036,7 @@ def test_b_cant_look_up_as_blob(walls, a_media):
 
 def test_as_media_links_are_capabilities(walls, a_media):
     """Not a wall: a media link is signed for its file alone (app.py:957), works for whoever holds it, and names
-    no workspace. B gets one only through a gap above (the feed, an asset, get_asset); without the signature
+    no workspace. B gets one only through a gap above (the feed, an asset, get_file); without the signature
     there's nothing."""
     url = a_media["url"].split("://", 1)[-1].split("/", 1)[-1]
     bare = "/" + url.split("?", 1)[0]
@@ -1145,12 +1143,13 @@ def test_b_cant_reach_as_project(walls, a_project):
     c = walls["c"]
     assert refused(c.get(f"/v1/workspaces/ws_2/tasks/{a_project['task']}", headers=walls["bea"]))
     assert refused(c.get("/v1/workspaces/ws_2/projects/ZEB/file", headers=walls["bea"]))
-    for tool, args in (("read_project", {"key": "ZEB"}), ("find_items", {"query": "zebracorp"}),
-                       ("my_work", {"project": "ZEB"})):
+    for tool, args in (("get_project_file", {"project": "ZEB"}), ("list_tasks", {"query": "zebracorp"}),
+                       ("list_tasks", {"project": "ZEB"}), ("get_task", {"task": a_project["task"]})):
         text, _ = call(c, walls["bob"], tool, **args)
         assert "diligence" not in text.lower() and "Zebracorp deal" not in text, (tool, text[:300])
-    call(c, walls["bob"], "add_item", project="ZEB", title="bravo was here")
-    call(c, walls["bob"], "update_item", ref=a_project["task"], state="done")
+    call(c, walls["bob"], "create_task", project="ZEB", title="bravo was here")
+    call(c, walls["bob"], "update_task", task=a_project["task"], title="bravo was here")
+    call(c, walls["bob"], "transition_task", task=a_project["task"], to="done")
     assert not sql(walls, "SELECT 1 FROM items WHERE title LIKE '%bravo%'")
     assert sql(walls, "SELECT category FROM items WHERE ref = ?", (a_project["task"],))[0]["category"] != "done"
 

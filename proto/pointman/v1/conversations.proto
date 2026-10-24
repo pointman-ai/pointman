@@ -203,7 +203,7 @@ message ThreadFile {
   optional google.protobuf.Duration timecode = 5;  // a note's moment, when the post is a note on a video
 }
 
-// A thread watching a PR's CI (/github watch): core checks the PR's head commit until every check on it has
+// A thread watching a PR's CI (/github-watches create): core checks the PR's head commit until every check on it has
 // finished, then posts the result in the thread as @github, @mentioning whoever asked. A new commit moves it to the
 // new head; it stops after 6 hours with CI unfinished.
 message GithubWatch {

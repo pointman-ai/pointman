@@ -234,12 +234,12 @@ def test_notes_go_to_the_service_as_notes(t):
 
 
 def test_v1_recall_leads_with_notes(env):
-    from tests.test_board import call
+    from tests.test_board import call, line, num
 
     c, scene = env["client"], env["scene"]
-    text, _ = call(c, scene, "post_message", channel="#general", title="Hosting",
-                   text="Qdrant runs beside Postgres on core, capped at 512 MB")
-    root = int(text.split("[")[1].split("]")[0])
+    text, _ = call(c, scene, "create_thread", channel="#general", title="Hosting",
+                   blocks=["Qdrant runs beside Postgres on core, capped at 512 MB"])
+    root = num(line(text, "id"))          # a thread's number is its first post's
     conn = db.connect(env["data"] / "board.db")
     conn.execute("UPDATE messages SET created_at = created_at - 3 * 3600 WHERE id = ?", (root,))
     note = notes.apply(conn, root, notes.span_input(conn, root), [

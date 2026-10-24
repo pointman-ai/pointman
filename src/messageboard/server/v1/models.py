@@ -272,7 +272,7 @@ class Permission(BaseModel):
 
 
 class PostItemOut(BaseModel):
-    """The project item a post is about (post_message's task_id; MB-526): its chip opens the item."""
+    """The project item a post is about (create_post's task; MB-526): its chip opens the item."""
     id: str = Field(examples=["item_412"])
     ref: str | None = Field(None, examples=["PFE-12"])
     title: str
@@ -304,7 +304,7 @@ class PostOut(BaseModel):
     refs: list[TextRefOut] = Field([], description="what its text names, each a span and its object (MB-613); "
                                                    "empty for an older post until the backfill reaches it")
     decision: DecisionOut | None = None
-    secret_request: dict | None = Field(None, description="an agent asking for a secret (request_secret): {name, "
+    secret_request: dict | None = Field(None, description="an agent asking for a secret (ask_secret): {name, "
                                                           "why, by, status: open | stored, stored_by}; the apps "
                                                           "draw it as a card with Add it")
     machine: str | None = Field(None, description="the computer an agent posted from")
@@ -329,7 +329,7 @@ class PostOut(BaseModel):
                                                                   "another fetch")
     side: "SideOut | None" = Field(None, description="a side thread's root (one reply or more): its line under the "
                                                      "post")
-    item: PostItemOut | None = Field(None, description="the project item it's about (its task_id, or the item whose "
+    item: PostItemOut | None = Field(None, description="the project item it's about (the task it was posted with, or the item whose "
                                                        "own thread it's in): a chip that opens it")
     items: list[PostItemOut] = Field([], description="every project item it's about, once each: `item` first, then "
                                                      "each its text names, in the order written (MB-618). Each "
@@ -1104,6 +1104,8 @@ class AvailableOut(BaseModel):
     last_post: LastSeenOut | None = Field(None, description="where they last posted in a channel")
     score: float = Field(0.0, description="how good a suggestion they are here (the list is best first): "
                                           "posted in the thread or channel, mentioned and answered, recent, available")
+    limited: dict | None = Field(None, description="out of usage now (unheard.limits): its account's limit, with "
+                                                   "resets_at when the node said it")
 
 
 class AgentLimits(BaseModel):
@@ -1336,7 +1338,7 @@ class UnregisteredAgentOut(BaseModel):
     """An agent that posts under its name but that nothing wakes: no machine and folder in the registry."""
     id: str = Field(examples=["mem_42"])
     handle: str
-    session: bool = Field(description="a Claude Code session's member that chose a name (set_name), not an agent "
+    session: bool = Field(description="a Claude Code session's member that chose a name (update_me), not an agent "
                                       "with a token of its own")
     open: bool = Field(description="its session is open now (it reads the board itself until it closes)")
     machine: str | None = Field(None, description="where it seems to run: its session's machine, as reported")
@@ -1444,7 +1446,7 @@ class NewSecret(BaseModel):
     access: list[str] = Field([], description="handles that may use it besides you")
     expires_hours: float | None = Field(None, gt=0, le=vault.HOURS_MAX, description="only for something short-lived")
     note: str = Field("", max_length=300)
-    request: str | None = Field(None, description="the post of an agent's request_secret, which this answers")
+    request: str | None = Field(None, description="the post of an agent's ask_secret, which this answers")
     thread: str | None = Field(None, examples=["thr_649"],
                                description="the thread it was added in: once it's sealed, core says there that "
                                            "it's in the vault (its name, version and who may use it, never the "

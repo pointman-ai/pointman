@@ -574,8 +574,8 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
     titled `title` (or from its first line). machine: the computer it came from (default: the
     author's, if it's an agent session on one). In a thread it can answer a post there (reply_to) and go in a
     main-stream post's side thread (side_of, or `side`: reply_to's), shown in the thread too with also_in_thread
-    (replies.place says where, or raises replies.Misplaced). item_id: the project item it's about (post_message's
-    task_id, MB-526), in the channel's workspace; left out, a post in an item's own thread is about that item.
+    (replies.place says where, or raises replies.Misplaced). item_id: the project item it's about (create_post's
+    task, MB-526), in the channel's workspace; left out, a post in an item's own thread is about that item.
     blocks: what the apps draw under its text (post_blocks.py), checked, or the post is refused saying why. Every
     post is its block rows (TYPES-12), made here in its transaction (blockrows.made): `rows`, a typed post's own
     blocks (checked by blockrows.check), or its words, `blocks`, `shown` (display blocks already checked, as typed
@@ -1446,7 +1446,6 @@ def channel_note(conn, member_id: int, got: list[int], read: list[int], back: li
         for mid in now_read:
             conn.execute("INSERT INTO reactions (message_id, member_id, emoji, created_at) "
                          "VALUES (?, ?, '👀', ?) ON CONFLICT DO NOTHING", (mid, member_id, t))
-        replies.handed(conn, member_id, now_read)          # where its answers go (replies.md)
         # the first post above the inbox that wasn't read, whatever became of it: the inbox stops before it
         first_open = conn.execute("SELECT MIN(message_id) FROM channel_offers WHERE member_id = ? "
                                   "AND confirmed_at IS NULL AND message_id > ?", (member_id, cursor)).fetchone()[0]
@@ -1469,7 +1468,7 @@ def channel_take(conn, member_id: int, after: int, session_id: str) -> tuple[int
     """For a session's channel: what's reached its inbox after message `after` that would wake it (not
     thanks; a machine's post does, PFE-20), and how far it has looked. Chosen by `after`, so a poll that's retried
     gets the same messages again; a post taken from its inbox some other way meanwhile (core's waker,
-    check_inbox) isn't handed over again. Each is only offered: it stays in the inbox until the channel says
+    take_inbox) isn't handed over again. Each is only offered: it stays in the inbox until the channel says
     Claude Code read it (channel_note), and one it didn't queue goes back after OFFER_SECONDS. Taking them
     here, before the channel had written a line, lost posts whenever Claude Code dropped them (#board-eng
     [7940])."""

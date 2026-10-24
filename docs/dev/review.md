@@ -27,7 +27,7 @@ socket from open to accept, so the plugin's tests and the extension's run withou
 - **Agents change code in their own copy** (call 2). A round in an agent's copy is a commit there; rejecting it
   reverts that commit. In your own repo or a PR's copy a round is a patch, applied only when you accept it.
 - **Moving never leaves the device.** Only actions reach the node: the pane is as quick as Neovim.
-- **One handler per verb.** The pane's inputs, the socket's `ext.call` and agents' `run_on_machine` all reach the same
+- **One handler per verb.** The pane's inputs, the socket's `ext.call` and agents' `create_job` all reach the same
   verbs.
 
 ## A review
@@ -131,7 +131,7 @@ Answer each with review.answer (the review behaviour says how).
   that answered, checked as an agent's `open_pane` is: the extension's own `[[panes]]` only, a target of at most 4 KiB.
   The answer's `text` still goes on the post.
 - **`/nvim review …`** (EXT-21) opens the same review in Neovim, in a terminal pane.
-- **An agent** opens one for you with `run_on_machine("review.open", {folder, agent, thread})`, and posts its link.
+- **An agent** opens one for you with `create_job(kind="review.open", params={"extension": {folder, agent, thread}})`, and posts its link.
 - **The sources:**
   - `folder`: that repo, base `origin/<default branch>` unless given.
   - `agent`: the folder the agent last opened a review from, else its wake folder (`agents.sessions` gives the
@@ -282,7 +282,7 @@ node names no extension ([extensions.md](extensions.md): extensions never change
 ## The agent's side
 
 The review extension's behaviour (EXT-21's skill) tells the thread's agent what a send means and how to answer. Agents
-reach the verbs through `run_on_machine`, until core grants extensions' tools per agent.
+reach the verbs through `create_job`, until core grants extensions' tools per agent.
 
 | Kind | Params | Answer |
 |---|---|---|

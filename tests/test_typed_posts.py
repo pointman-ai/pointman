@@ -65,15 +65,15 @@ def test_what_the_typed_routes_refuse(env):  # noqa: F811
 
 
 def test_the_post_tools_agents_get(env):  # noqa: F811
-    """The same calls as MCP tools, at /next/mcp (TYPES-7): an agent gets create, list and get (deleting is a
+    """The same calls as MCP tools, at /mcp (TYPES-7, TYPES-12): an agent gets create, list and get (deleting is a
     person's), each with its inputs from the request, ids as their text and a post's blocks as words."""
     import re
 
-    from tests.test_typed_mcp import call, next_mcp
+    from tests.test_board import call, mcp
 
     c, james, scene = env["client"], env["james"], env["scene"]
     thr = thread(c, james)
-    listed = {t["name"]: t for t in next_mcp(c, scene, "tools/list")["result"]["tools"]}
+    listed = {t["name"]: t for t in mcp(c, scene, "tools/list")["result"]["tools"]}
     assert {"create_post", "list_posts", "get_post"} <= set(listed) and "delete_post" not in listed
     schema = listed["create_post"]["inputSchema"]
     assert set(schema["required"]) == {"thread", "blocks"} and "workspace" not in schema["properties"]

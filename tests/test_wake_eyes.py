@@ -60,9 +60,9 @@ def test_eyes_come_once_the_session_has_the_post_and_stay_on_what_it_answered(co
         hay = thread(c, james, ch, "Hay", "@scene and the hay")["id"]
         third = woken(core, ws)
         took(c, mac, third)
-        text, err = call(c, scene, "post_message", thread_id=loft, text="Relit: a warmer key from the left.")
+        text, err = call(c, scene, "create_post", thread=loft, blocks=["Relit: a warmer key from the left."])
         assert not err, text
-        text, err = call(c, scene, "react", message_id=hay, emoji="✅")
+        text, err = call(c, scene, "create_reaction", post=hay, emoji="✅")
         assert not err, text
         done(c, mac, wake)
         # what it answered keeps its 👀; the barn's becomes a 👍, "seen, nothing to say", and no note: a run that ends

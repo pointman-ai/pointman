@@ -1,10 +1,10 @@
-"""What post_message takes beyond words, as CreatePost and CreateThread take it (TYPES-7, docs/dev/types.md): a decision
-(an Ask block with a choice), the people a post needs, and when its agent will report and whom it's waiting on. Each is
-kept as post_message keeps it, by the same functions (decisions.check and attach, thread_status.promise), and refused
-as post_message refuses it, through the typed routes at /v1."""
+"""What a post takes beyond words, as CreatePost and CreateThread take it (TYPES-7, docs/dev/types.md): a decision (an
+Ask block with a choice), the people a post needs, and when its agent will report and whom it's waiting on. Each is
+kept by the functions core's posts always kept it with (decisions.check and attach, thread_status.promise), in the
+stored shape written out here, and refused as they refuse it, through the typed routes at /v1."""
 
 from messageboard.server import db
-from tests.test_board import call, env  # noqa: F401  (a fixture)
+from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_typed_conversations import NEXT, general, new_thread, ok
 from tests.test_typed_inbox import member
 
@@ -33,11 +33,9 @@ def meta(env, post: str) -> tuple[dict, float]:
         conn.close()
 
 
-def today(c, who, thr, text, **args) -> str:
-    """post_message's post, for what it keeps."""
-    said, err = call(c, who, "post_message", thread_id=int(thr.split("_")[1]), text=text, **args)
-    assert not err, said
-    return "post_" + said.split("[")[1].split("]")[0]
+def number(member_id: str) -> int:
+    """A member as core's meta keeps it: its number."""
+    return int(member_id.split("_")[1])
 
 
 def posts(c, who, thr) -> list[str]:
@@ -53,10 +51,9 @@ def test_a_decision_is_an_ask_block_with_a_choice(env):  # noqa: F811
     assert ask["id"]["value"].startswith("block_") and ask["id"] != said["id"]
     assert ask["ask"] == {"state": "STATE_OPEN", "asker": {"value": member(env, "scene")},
                           "decides": [{"value": member(env, "james")}], "choice": {"options": ["SDXL", "FLUX"], "pick": 2}}
-    # the decision post_message makes, for whom the post @mentions, in Needs you
-    other = new_thread(c, james, "Decide too", "Which?")["id"]["value"]
-    kept = meta(env, today(c, scene, other, "@james Which model?", options=["SDXL", "FLUX"], pick=2))[0]["decision"]
-    assert meta(env, pid)[0]["decision"] == kept
+    # the decision as core keeps it, for whom the post @mentions, in Needs you
+    assert meta(env, pid)[0]["decision"] == {"options": ["SDXL", "FLUX"], "pick": 2, "for": [number(member(env, "james"))],
+                                             "asker": "scene", "status": "open"}
     assert ("KIND_DECISION", pid) in [(i["kind"], i["post"]["id"]["value"])
                                       for i in ok(c.get(f"{NEXT}/needsYou", headers=james))["items"]]
     assert ok(c.get(f"{NEXT}/posts/{pid}", headers=james))["post"]["blocks"][1]["ask"]["choice"]["options"] == [
@@ -115,20 +112,18 @@ def test_needs_expect_and_waiting_on(env):  # noqa: F811
     post = create(c, scene, thr, words("Run `pointman login` on the Mac, please."), needs=[{"handle": "james"}],
                   expect="2700s", waiting_on=[{"handle": "@editor"}])
     pid = post["id"]["value"]
-    # kept as post_message keeps them
-    other = new_thread(c, james, "Login too", "And you?")["id"]["value"]
-    kept, at = meta(env, today(c, scene, other, "Run `pointman login` on the Mac, please.", needs=["james"],
-                               expect="45m", waiting_on=["@editor"]))
+    # kept as core keeps them: people and whom it waits on by number, the promise in words and as a time
     mine, mine_at = meta(env, pid)
-    assert [mine[k] for k in ("needs", "expect", "waiting_on")] == [kept[k] for k in ("needs", "expect", "waiting_on")]
-    assert mine["expect"] == "45m" and mine["expect_by"] - mine_at == kept["expect_by"] - at == 2700
+    assert {k: mine[k] for k in ("needs", "expect", "waiting_on")} == {
+        "needs": [number(member(env, "james"))], "expect": "45m", "waiting_on": [number(member(env, "editor"))]}
+    assert mine["expect_by"] - mine_at == 2700
     # in James's Needs you as a request; the thread's status says whom it waits on
     assert ("KIND_REQUEST", pid) in [(i["kind"], i["post"]["id"]["value"])
                                      for i in ok(c.get(f"{NEXT}/needsYou", headers=james))["items"]]
     [line] = ok(c.get(f"{NEXT}/threads/{thr}", headers=james))["status"]
     assert (line["member"], line["state"], line["waitingOn"]) == (
         {"value": member(env, "scene")}, "STATE_WAITING", [{"value": member(env, "editor")}])
-    # people by id too, and an hour and a half as post_message says it
+    # people by id too, and an hour and a half in the words core keeps
     by_id = create(c, scene, thr, words("And sign the build."), needs=[{"id": {"value": member(env, "james")}}],
                    expect="5400s", waiting_on=[{"id": {"value": member(env, "editor")}}])
     assert meta(env, by_id["id"]["value"])[0]["expect"] == "1h30m"
@@ -158,8 +153,8 @@ def test_what_needs_and_promises_refuse(env):  # noqa: F811
 
 
 def test_the_tools(env):  # noqa: F811
-    """create_post at /next/mcp with a decision among its blocks, needs, expect and waiting_on, as post_message takes
-    them (handles for people, a duration as text)."""
+    """create_post at /mcp with a decision among its blocks, needs, expect and waiting_on (handles for people, a
+    duration as text)."""
     from tests.test_typed_mcp import call, line
 
     c, james, scene = env["client"], env["james"], env["scene"]

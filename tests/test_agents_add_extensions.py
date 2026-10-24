@@ -1,5 +1,5 @@
 """A workspace's agents add, install and remove extensions as its nodes do (James, thread 649 [17696], MB-586):
-`add_extension` and `remove_extension` answer in `/add` and `/remove`'s words, each change is audited with the agent,
+`install_extension` and `uninstall_extension` do what `/add` and `/remove` do, each change is audited with the agent,
 and its extension.updated event says who. Bringing a repo into the catalogue, and MCP servers, stay a person's."""
 
 import re
@@ -9,6 +9,7 @@ from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_extension_releases import catalogue, gh, other_workspace  # noqa: F401  (gh is a fixture)
 from tests.test_node_adds_extensions import audited, node_token, stream_on  # noqa: F401
 from tests.test_server import make_token
+from tests.test_typed_mcp import line
 
 WS = "/v1/workspaces/ws_1"
 
@@ -36,19 +37,22 @@ def test_an_agent_adds_and_removes_an_extension_in_the_slash_commands_words(gh):
     cursor = c.get(f"{WS}/events", headers=james).json()["next"]["value"]
     assert c.post(f"{WS}/extensions", json={"repo": "rota"}, headers=james).status_code == 201
 
-    text, err = call(c, scene, "add_extension", name="rota", nodes=["studio"])
-    assert not err and "Adding **Rota** 0.6.0 on studio" in text, text
+    text, err = call(c, scene, "install_extension", extension="rota", nodes=["studio"])
+    assert not err and line(text, "machines") == "studio" and "- machine: studio" in text, text
+    job = line(text, "job")
     said = slash(c, scene, "/add rota --nodes studio")
-    assert said.status_code == 200 and said.json()["reply"].split("\n")[0] == text.split("\n")[0]
-    text, err = call(c, scene, "add_extension", name="rota")
-    assert not err and "on every node, and on any that joins later" in text, text
-    assert text == slash(c, scene, "/add rota").json()["reply"]
+    assert said.status_code == 200
+    assert said.json()["reply"] == f"Adding **Rota** 0.6.0 on studio.\n- studio: installing ({job})"
+    text, err = call(c, scene, "install_extension", extension="rota")
+    assert not err and line(text, "all") == "true", text
+    said = slash(c, scene, "/add rota").json()["reply"]
+    assert said.startswith("Adding **Rota** 0.6.0 on every node, and on any that joins later."), said
 
-    text, err = call(c, scene, "remove_extension", name="rota", nodes=["studio"])
-    assert not err and text.startswith("Removing **rota** from studio."), text
-    assert re.sub(r"job_\d+", "job", text) == re.sub(r"job_\d+", "job", slash(c, scene, "/remove rota --nodes studio").json()["reply"])
-    text, err = call(c, scene, "remove_extension", name="rota")
-    assert not err and text.startswith("Removing **rota** from every node."), text
+    text, err = call(c, scene, "uninstall_extension", extension="rota", nodes=["studio"])
+    assert not err and "- machine: studio" in text and re.fullmatch(r"job_\d+", line(text, "job")), text
+    assert slash(c, scene, "/remove rota --nodes studio").json()["reply"].startswith("Removing **rota** from studio.")
+    text, err = call(c, scene, "uninstall_extension", extension="rota")
+    assert not err and line(text, "extension") == "rota" and "all:" not in text and "machines:" not in text, text
 
     # audited with the agent, and the event says who
     assert set(audited(data, "extension.install")) == {"scene"}
@@ -66,20 +70,20 @@ def test_an_agent_adds_and_removes_an_extension_in_the_slash_commands_words(gh):
 def test_an_agent_cant_bring_a_repo_in_or_set_up_an_mcp_server(gh):  # noqa: F811
     c, board, james = gh["client"], gh["env"], gh["james"]
     scene = board["scene"]
-    text, err = call(c, scene, "add_extension", name="rota")
-    assert err and "isn't in the workspace's catalogue" in text and "a person's" in text, text
-    text, err = call(c, scene, "add_extension", name="pointman-ai/mb-rota")
-    assert err and "isn't in the workspace's catalogue" in text, text
+    text, err = call(c, scene, "install_extension", extension="rota")
+    assert err and "no such extension" in text, text
+    text, err = call(c, scene, "install_extension", extension="pointman-ai/mb-rota")
+    assert err and "extension.value: does not match" in text, text
     r = slash(c, scene, "/add rota")
     assert r.status_code == 403 and "ask an owner or admin" in r.json()["error"]["message"]
     r = c.post(f"{WS}/extensions", json={"repo": "rota"}, headers=scene)
     assert r.status_code == 403 and "people and nodes" in r.json()["error"]["message"]     # CreateExtension's callers
     r = slash(c, scene, "/add linear --url https://mcp.linear.app/mcp")
-    assert r.status_code == 403 and "request_access" in r.json()["error"]["message"]
+    assert r.status_code == 403 and "ask_mcp_server" in r.json()["error"]["message"]
     assert "rota" not in catalogue(c, james)
     # a name that's an option is refused before anything runs
-    text, err = call(c, scene, "add_extension", name="--url")
-    assert err and "an extension's id" in text
+    text, err = call(c, scene, "install_extension", extension="--url")
+    assert err and "extension.value: does not match" in text, text
 
 
 def test_a_guest_agent_is_refused_and_another_workspaces_agent_finds_nothing(gh):  # noqa: F811
@@ -94,7 +98,7 @@ def test_a_guest_agent_is_refused_and_another_workspaces_agent_finds_nothing(gh)
     for path in ("install", "uninstall"):
         assert c.post(f"{WS}/extensions/rota:{path}", json={}, headers=board["scene"]).status_code == 403
     assert c.post(f"{WS}/extensions", json={"repo": "rota"}, headers=board["scene"]).status_code == 403
-    text, err = call(c, board["scene"], "add_extension", name="rota")
+    text, err = call(c, board["scene"], "install_extension", extension="rota")
     assert err, text
 
     other_workspace(data)

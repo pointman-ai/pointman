@@ -157,7 +157,7 @@ stream_kinds = lambda machine: set()  # noqa: E731
 
 
 def wakeable(conn) -> tuple[set[str], set[str]]:
-    """(registered, woken now), as handles, for who_is_available: the agents in the registry with a folder, and
+    """(registered, woken now), as handles, for list_available: the agents in the registry with a folder, and
     those a mention wakes now ("wakes when mentioned"), which core wakes (MB_CORE_WAKES) and core_woken() has, so
     their machine's node is on the stream taking their wakes. Nothing else wakes an agent (#board-eng [7940]:
     unregistered agents were shown as waking, and their posts waited unread). One query."""
@@ -490,7 +490,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
         running = conn.execute("""SELECT id, status, call_pane FROM agent_runs WHERE member_id = ?
                                   AND status IN ('running', 'cancelling') AND id <> ? ORDER BY id DESC LIMIT 1""",
                                (m["id"], row["ended_run"] or 0)).fetchone()
-        through = max(i["id"] for i in items[:PROMPT_ITEMS])      # the rest stay in its inbox (check_inbox)
+        through = max(i["id"] for i in items[:PROMPT_ITEMS])      # the rest stay in its inbox (take_inbox)
         if running:
             # one run at a time: posts from every thread go into the one going. One being stopped gets
             # nothing more: what's new waits for its next run. Nor does a live session's, in a voice call
@@ -501,7 +501,6 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                 if not _claim(conn, m["id"], items):
                     continue        # its channel took one meanwhile: next look
                 board.advance_inbox(conn, m["id"], through)
-                replies.handed(conn, m["id"], [i["id"] for i in items[:PROMPT_ITEMS]])
                 rid = _queue(conn, "agent.prompt", {"run_id": running["id"], "handle": handle,
                                                     "text": resident_prompt(items)}, a.get("machine"), m["id"],
                              items[0]["id"])
@@ -538,7 +537,6 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
         with db.transaction(conn):
             if not _claim(conn, m["id"], items):
                 continue            # its channel took one meanwhile: next look
-            replies.handed(conn, m["id"], [i["id"] for i in items[:PROMPT_ITEMS]])    # where its answers go
             if open_:
                 # its session's open: the posts go in as a new run of it
                 session_id = open_["session_id"] or known or str(uuid.uuid5(NAMESPACE, f"{handle}:{now}"))
@@ -607,7 +605,7 @@ PUBLISHED = ("asset_id", "version_id", "number", "deduped", "message_id")
 
 def job_quote(job_id: int, result) -> str | None:
     """A short form of a job's result, for its end's notice: its own words when it has them (`text` or `summary`,
-    as an extension's answer has), else its JSON, compact. Cut at JOB_QUOTE, saying request_status has the rest. In
+    as an extension's answer has), else its JSON, compact. Cut at JOB_QUOTE, saying get_job has the rest. In
     a code block longer than any run of backticks in it, so nothing in it @mentions anyone
     (board.mentioned_handles). None when there's nothing to say."""
     if isinstance(result, dict):
@@ -620,7 +618,7 @@ def job_quote(job_id: int, result) -> str | None:
     cut = len(shown) > JOB_QUOTE
     shown = shown[:JOB_QUOTE] + ("…" if cut else "")
     fence = "`" * max(3, max((len(run) for run in re.findall(r"`+", shown)), default=0) + 1)
-    return f"{fence}\n{shown}\n{fence}" + (f"\n(cut short: request_status({job_id}) has all of it)" if cut else "")
+    return f"{fence}\n{shown}\n{fence}" + (f"\n(cut short: get_job({job_id}) has all of it)" if cut else "")
 
 
 def job_ended(conn, request_id: int, machine_id: int | None, kinds: Callable[[], set[str]]) -> int | None:

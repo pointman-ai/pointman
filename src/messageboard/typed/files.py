@@ -9,6 +9,7 @@ from google.protobuf import json_format, struct_pb2
 
 from pointman.v1 import common_pb2, conversations_pb2, files_pb2, files_service_pb2, ids_pb2
 
+from ..server import deliveries
 from ..server.v1 import files as v1_files
 from ..server.v1.models import FileOut, NewFile, NewNote, NewRendition, NewVersion, NoteChanges, StartUpload
 from . import convert
@@ -19,8 +20,11 @@ from .v1bits import checked, duration, json_value, link, members, page, paged, p
 File, Kind = files_pb2.File, files_pb2.FileKind
 
 
-def rendition_pb(r) -> files_pb2.Rendition:
+def rendition_pb(r, c=None) -> files_pb2.Rendition:
+    """A rendition, and (given the connection) where its bytes are while the board hasn't got them."""
     out = files_pb2.Rendition(role=r.role, name=r.name, mime=r.mime or "", size=r.size or 0, sha256=r.sha256, url=r.url)
+    for held in (deliveries.held_on(c, r.sha256) or []) if c is not None else []:
+        out.held_on.add(machine=ids_pb2.MachineId(value=held.get("machine") or ""), path=held.get("path") or "")
     for name in ("width", "height", "stream_url"):
         if getattr(r, name) is not None:
             setattr(out, name, getattr(r, name))
@@ -33,9 +37,10 @@ def struct(d) -> struct_pb2.Struct | None:
     return json_format.ParseDict(d, struct_pb2.Struct()) if isinstance(d, dict) else None
 
 
-def version_pb(v, ids) -> files_pb2.FileVersion:
+def version_pb(v, ids, c=None) -> files_pb2.FileVersion:
     out = files_pb2.FileVersion(id=ids_pb2.FileVersionId(value=v.id), number=v.number, at=stamp(v.created_at),
-                                notes=v.notes, renditions=[rendition_pb(r) for r in v.renditions], meta=struct(v.meta))
+                                notes=v.notes, renditions=[rendition_pb(r, c) for r in v.renditions],
+                                meta=struct(v.meta))
     if v.by in ids:
         out.by.CopyFrom(ids[v.by])
     for name in ("caption", "page_url"):
@@ -74,9 +79,9 @@ def files_pb(c, items) -> tuple[list[files_pb2.File], common_pb2.Linked]:
     for q in items:
         f = File(id=ids_pb2.FileId(value=q.id), name=q.name, path=q.path, created_at=stamp(q.created_at),
                  updated_at=stamp(q.updated_at), version_count=q.version_count, project=q.project,
-                 open_notes=q.open_notes, versions=[version_pb(v, ids) for v in q.versions or []])
+                 open_notes=q.open_notes, versions=[version_pb(v, ids, c) for v in q.versions or []])
         if q.latest is not None:
-            f.latest.CopyFrom(version_pb(q.latest, ids))
+            f.latest.CopyFrom(version_pb(q.latest, ids, c))
         kind_of(f, q.kind, q.latest)
         out.append(f)
     return out, common_pb2.Linked(members=summaries)

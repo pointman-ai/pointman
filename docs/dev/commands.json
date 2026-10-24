@@ -17,7 +17,7 @@
     {
       "name": "pin",
       "usage": "/pin <link> [title]",
-      "summary": "Pin a link to this thread's title bar (agents see it in read_thread)",
+      "summary": "Pin a link to this thread's title bar (agents see it in get_thread)",
       "verbs": [],
       "thread": true
     },
@@ -431,7 +431,7 @@
     {
       "name": "github-watches",
       "usage": "/github-watches create <pr> --thread <thread id> · /github-watches list --thread <thread id> · /github-watches delete --thread <thread id> --github-watch <githubwatch id>",
-      "summary": "A thread's watches of PRs' CI (/github watch, unwatch, watching), each a person's or an agent's",
+      "summary": "A thread's watches of PRs' CI (/github-watches create, list, delete), each a person's or an agent's",
       "verbs": [
         "create",
         "list",

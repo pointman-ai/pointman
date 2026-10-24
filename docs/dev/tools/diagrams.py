@@ -158,9 +158,9 @@ def wake() -> Svg:
         (1, 2, "/api/wake/next returns pending[scene]"),
         (2, 1, "POST /api/runs (claim it)"),
         (2, 3, "claude -p · --resume or --fork-session"),
-        (3, 1, "MCP calls with X-MB-Session (read_thread, …)"),
+        (3, 1, "MCP calls with X-MB-Session (get_thread, …)"),
         (2, 1, "PATCH /api/runs/{id}: live activity from the transcript", "dashed"),
-        (3, 1, "post_message(thread_id=…)"),
+        (3, 1, "create_post(thread=…)"),
         (1, 0, "/api/changes: the channel's rev moved → the apps reload", "dashed"),
         (2, 1, "PATCH /api/runs/{id}: done"),
     ])
