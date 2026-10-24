@@ -367,7 +367,7 @@ takes font points at 96 dpi on iOS and 72 on the Mac, so the phone's 10 pt is th
 - **Opening a terminal** (`AppModel.openTerminal`). Owners only (`canOpenTerminals`). In order:
   1. No prompt: the device key signs while the device is unlocked (N3).
   2. The machine's approved key (`key` on `GET …/machines`).
-  3. The stream (`StreamSocket`: `/v1/stream`, `hello` as an app).
+  3. The stream (`StreamSocket`: `/v1/stream`, an `appHello` at protocol 2; see "The stream's frames" below).
   4. `POST …/terminals` with a fresh key. It's sealed with the vault's v1 construction in a domain
      of its own (thread 2800 [3956], after the review's B1): HKDF info `pointman terminal v1`, with
      `"{machine}\n{kind}"` as associated data, 92 bytes. The node opens it with
@@ -396,7 +396,8 @@ takes font points at 96 dpi on iOS and 72 on the Mac, so the phone's 10 pt is th
   On the Mac, the pane hides with ⌥⌘T and leaves the banner over the columns.
 - **Dropped streams:** the app connects again three times (1, 3 and 8 s apart), inside the 30 s
   core waits. If anything the node sent in between was lost, the seq gap closes it. Away in the
-  background for over 25 s, it's closed on return.
+  background for over 25 s, it's closed on return. A core that turns the hello down (this app needs an
+  update) is said in its words and not asked again.
 - **Closed reasons** are in words (`TermFrame.reason`), with **Open again**. A node's refusal shows its own
   reason.
 - **Typing is on** (shells and "Take the keys"; James, 2800 [3955]). `-MBTerminalTyping NO` (or
@@ -806,11 +807,20 @@ they took /v1's place (`next` before it). Everything else that builds a typed pa
 - **What the typed answers don't carry yet** is marked `// TYPES-11:` where it's read.
 - **Not through the client:** upload pieces (`PUT …/uploads/{id}?offset=`) and `/media` links are bytes, so they stay
   plain requests at their own paths. `/v1/stream` keeps its path too; only its frames change.
-- **The stream's frames** (types.md, "The stream's frames"): each frame becomes one `Frame` of stream.proto, its kind the
-  one key that's set (`{"termCtl": {"resize": {…}}}`). They plug in at Terminals.swift (hello, welcome, error, `term` and
-  `term_ctl`), PaneSession.swift (`pane` and `pane_ctl`), PaneHub.swift (`panes_held`, routing by id) and the stream's
-  `event` and `gap` (read as `BoardEvent`). Their Codable types come from the same generator once core's spec carries
-  stream.proto's messages in `components`.
+- **The stream's frames** (TYPES-12; stream.md): every frame on `/v1/stream` is one `Frame` of stream.proto in the same
+  JSON, its kind the one key that's set (`{"termCtl": {"id": {"value": "term_7"}, "resize": {…}}}`), typed by the same
+  generator (`Components.Schemas.Frame`). `Networking/V1/StreamFrames.swift` writes and reads them: the hello
+  (`{"appHello": {"protocol": 2, "app": "iPhone", "version": …}}`, no `after`, since the apps read events from
+  ListEvents), uint64s as text, and the refusal core sends a hello it can't take in the stream's old shape
+  (`{"t": "error", "error": "Pointman needs an update…"}`, then a close with 4400), which becomes `StreamRefused`: its
+  words are shown and nothing asks again. `CoreSocket` is the stream; terminals (Terminals.swift: `term`, `termCtl`) and
+  panes (PaneSession, PaneHub: `pane`, `paneCtl`, `panesHeld`) read and write Frames. A kind, op or field the app doesn't
+  know reads as unset and is skipped. Tests: `StreamFrameTests` decodes every case in proto/fixtures/stream and writes
+  each one an app sends as its `typed`.
+- **Still the paths' own JSON:** the direct paths to a node (LAN and iroh: `term_attach`, `term`, `term_ack`, `term_ctl`,
+  a video pane's `video_ctl`, `ping`; `TermSocket`, `DirectLine`) aren't stream.proto's and keep their lines, and a signed
+  terminal's sealed controls (the JSON after tag 0x01, inside the ciphertext) stay as they were. `pointman attach`'s
+  socket carries Frames, both lines at `v: 2`.
 
 ### BoardV1: the rules every call follows
 
