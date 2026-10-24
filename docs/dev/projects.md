@@ -488,6 +488,35 @@ restoring it brings it back as it was. Nothing is deleted (no purge for now).
   list, as on `project.updated`), from pg.SCHEMA's trigger on `items.archived_at`. Audit rows `project.archive`
   and `project.restore`.
 
+### Moving a task to another project
+
+MB-625 (James, thread 5918 [19407]: "we should be able to move tasks across projects too"; cairn's shape in the
+task). A move keeps the item itself: its id never changes, so everything that points at it stays.
+- **Kept:** id, title, body, state (kinds are the workspace's, so states mean the same everywhere), owner, doers,
+  reviewers, dates, labels, links, needs (both ways), history, its thread and the posts about it.
+- **Changed:** its project; its ref, the next one there (`VOICE-7`); its parent, the epic or task named there, else
+  the project; its sprint and milestone, cleared as the old project's; its slug, `-2` added if the new project has
+  it. An epic, or a task with subtasks, moves with everything under it, each with a ref there and its place under
+  the others kept.
+- **Old refs:** each one an item had stays in `item_refs` (workspace, ref, item, until), and every place that reads a
+  ref finds it there after live refs: item lookup (`items/MB-12`, `update_item`, the apps' links), text refs
+  (`MB-12`, `pointman://item/MB-12`), commit refs ("Fixes MB-12"), task search and agents' "at work". A live ref
+  wins, so a project key used again keeps its own tasks. A ref is handed out once: a project's next ref skips any an
+  item has or had. A Linear rename keeps the old ref the same way.
+- **History:** a move in `item_moves` with `from_ref` and `to_ref`, the state unchanged, its reason "Moved from MB to
+  VOICE", in `…/items/{item}/evidence` and as `item.moved`; it isn't undone like a state's (move it back instead).
+  Audit row `item.transfer`.
+- **Files:** each project's file has the change at its next read. The old project's file names the task by its new
+  ref where its items link to it. An edit of a file read before the move still applies: an entry for the moved task
+  sent back untouched is skipped; changed, it's a conflict that says it's not in the project any more.
+- **Mirrors:** the old project's lets it go (`mirror_released`), so a later pull leaves the remote issue alone; the
+  new project's picks it up as a new task (Linear makes the issue and names its ref).
+- **Who:** whoever may edit items (members and agents, not guests). Refused: a project or initiative, a project
+  that's archived, an epic named in another project, and a stale If-Match (409).
+- **Where:** the item PATCH's `project` (a key), or a `parent` in another project; `update_item(ref="MB-12",
+  changes={"project": "VOICE", "parent": "VOICE-3"})`; `/tasks move MB-12 VOICE [--epic VOICE-3]`, with `pointman
+  tasks move MB-12 VOICE [--epic VOICE-3]` as its twin. The apps' "Move to project…" follows.
+
 ## 5 · Standard names across tools
 
 One board word per concept. The maps in `extensions/<tool>/tracker.toml` use these words (patchbay,

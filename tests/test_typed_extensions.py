@@ -223,3 +223,13 @@ def test_an_agent_asks_for_an_mcp_server_through_the_typed_route(env):  # noqa: 
                         ({"server": "linear", "why": "x"}, "thread")):
         r = c.post(url, headers=scene, json=body)
         assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == field, (body, r.text)
+
+
+def test_a_community_dependency_names_its_repo():
+    """One the catalogue doesn't have but the index lists: its repo, for `pointman add` to name (switchext, 20439
+    [20464]); one the catalogue has gives none."""
+    from messageboard.typed.extensions import dependency_pb
+    listed = dependency_pb({"id": "notes", "kind": "node", "state": "not_in_catalogue", "action": "add",
+                            "repo": "someone/pointman-notes"})
+    assert listed.repo == "someone/pointman-notes" and listed.HasField("repo")
+    assert not dependency_pb({"id": "notes", "kind": "node", "state": "ok"}).HasField("repo")

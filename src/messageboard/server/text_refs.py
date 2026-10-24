@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from urllib.parse import parse_qs, urlsplit
 
-from . import board, db
+from . import board, db, projects
 
 FENCE = re.compile(r"```[\s\S]*?(?:```|$)|(`+)[^`\n][\s\S]*?\1")
 MDLINK = re.compile(r"\[([^\]\n]{1,300})\]\(((?:pointman|messageboard|dailies)://[^)\s]+|https://[^)\s]+)\)")
@@ -44,8 +44,8 @@ def _address(conn, ws: int, url: str) -> tuple[str, str] | None:
         row = _member(conn, ws, path)
         return (row[1], str(row[0])) if row else None
     if host == "item" and path:
-        row = conn.execute("SELECT id FROM items WHERE workspace_id = ? AND ref = ?", (ws, path)).fetchone()
-        return ("item", str(row[0])) if row else None
+        iid = projects.ref_item(conn, ws, path)          # a ref it had before opens it too (MB-625)
+        return ("item", str(iid)) if iid else None
     if host in ("thread", "message") and path.isdigit():
         post = (query.get("post") or [""])[0]
         if host == "thread" and not post.isdigit():
@@ -111,9 +111,8 @@ def find(conn, workspace_id: int, text: str) -> list[dict]:
                 add(m.start(), m.end(), "channel", str(row[0]))
     for m in ITEM.finditer(text):
         if free(*m.span()):
-            row = conn.execute("SELECT id FROM items WHERE workspace_id = ? AND ref = ?", (ws, m[0])).fetchone()
-            if row:
-                add(m.start(), m.end(), "item", str(row[0]))
+            if iid := projects.ref_item(conn, ws, m[0]):
+                add(m.start(), m.end(), "item", str(iid))
     for m in POST.finditer(text):
         if free(*m.span()) and _message(conn, ws, int(m[1])):
             add(m.start(), m.end(), "post", m[1])

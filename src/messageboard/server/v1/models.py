@@ -1996,6 +1996,9 @@ class NewItem(BaseModel):
 class ItemChanges(BaseModel):
     """Only what's sent changes; null clears. State changes by a move, never here."""
     channel: str | None = Field(None, description="a project's: the channel (ch_12) its items' threads go in")
+    project: str | None = Field(None, description="move a task or epic to this project (its key, GTM), with everything "
+                                                  "under it: it keeps its id, history and posts, and gets a ref there; "
+                                                  "its old ref still opens it. parent: an epic there, else the project")
     title: str | None = Field(None, min_length=1, max_length=300)
     kind: str | None = None
     slug: str | None = Field(None, max_length=64)
@@ -2059,6 +2062,9 @@ class MoveOut(BaseModel):
     at: str
     undone_at: str | None = None
     undo_of: str | None = None
+    from_ref: str | None = Field(None, description="a move to another project (MB-625): its ref before (MB-12); its "
+                                                   "state didn't change")
+    to_ref: str | None = Field(None, description="and its ref there (GTM-7)")
 
 
 class RankChange(BaseModel):

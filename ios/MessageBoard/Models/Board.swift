@@ -410,6 +410,8 @@ struct Message: Codable, Hashable, Identifiable {
     var task: PostTask? = nil
     /// every task it's about, `task` first, then those its text names (MB-618); nil from a core before that (`tasks`)
     var items: [PostTask]? = nil
+    /// you pinned it, alone or with its side thread (MB-624, Support/PostPins.swift); nil from a core before pins
+    var pinned: PinKind? = nil
 
     var date: Date { Date(timeIntervalSince1970: createdAt) }
     var isDailies: Bool { kind == "dailies" }

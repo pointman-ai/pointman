@@ -701,7 +701,7 @@ final class SidebarCore: @unchecked Sendable {
 }
 
 /// 13b. the sidebar's items (app.sidebar.items; James, thread 9921 [12920], [12928]), in sidebarChecks' window with its
-/// group spark (c3, c4) and Projects folded: by default Today, Needs you, Extensions and Board, nothing else; Board folds
+/// group spark (c3, c4) and Projects folded: by default Today, Needs you, Extensions, Pinned and Board, nothing else; Board folds
 /// with its groups, channels and direct messages; an order of your own reorders and leaves the rest out. J walks the
 /// rows as drawn (a heading takes the keys and leaves what's open), and the sidebar's table has as many rows.
 @MainActor func sidebarItemsChecks(_ model: AppModel, _ nav: Navigator, _ window: NSWindow, _ core: SidebarCore) async {
@@ -742,19 +742,19 @@ final class SidebarCore: @unchecked Sendable {
         await settle(0.8)
     }
 
-    // none set: Today, Needs you, Extensions, then Board's heading, spark's, its c3 c4, c5, the subheading (no stop) and the
-    // DM; J on Needs you and Extensions opens no panel
+    // none set: Today, Needs you, Extensions, Pinned (MB-624), then Board's heading, spark's, its c3 c4, c5, the subheading
+    // (no stop) and the DM; J on Needs you, Extensions and Pinned opens no panel
     await items(nil)
     let panelsBefore = nav.panels.count
-    let byDefault = await walk(9)
+    let byDefault = await walk(10)
     let defaultRows = tableRows()
-    check("by default the sidebar shows Today, Needs you, Extensions and Board, without Inbox, Telemetry, Machines or Projects; J opens no panel",
-          byDefault == ["today@0", "today@1", "today@2", "today@3", "today@4", "c3@5", "c4@6", "c5@7", "c6@9", "c6@9"]
-          && defaultRows == 10 && SidebarLayout(model.config).shown == SidebarLayout.defaultItems && nav.panels.count == panelsBefore,
+    check("by default the sidebar shows Today, Needs you, Extensions, Pinned and Board, without Inbox, Telemetry, Machines or Projects; J opens no panel",
+          byDefault == ["today@0", "today@1", "today@2", "today@3", "today@4", "today@5", "c3@6", "c4@7", "c5@8", "c6@10", "c6@10"]
+          && defaultRows == 11 && SidebarLayout(model.config).shown == SidebarLayout.defaultItems && nav.panels.count == panelsBefore,
           "gg then J: \(byDefault), \(defaultRows) rows, shown \(SidebarLayout(model.config).shown), panels \(panelsBefore) → \(nav.panels.count)")
 
-    // Board's heading (gg, then J J J): F folds it, groups, channels and DMs and all, and F unfolds it
-    _ = await walk(3)
+    // Board's heading (gg, then J J J J): F folds it, groups, channels and DMs and all, and F unfolds it
+    _ = await walk(4)
     await press("f", window: window, gap: 0.8)
     let boardFolded = model.sidebarLayout.isFolded(.board), foldedRows = tableRows()
     await press("shift+g", window: window, gap: 0.3)
@@ -762,7 +762,7 @@ final class SidebarCore: @unchecked Sendable {
     await press("f", window: window, gap: 0.8)
     let unfoldedRows = tableRows()
     check("Board folds to its heading alone (its groups, channels and direct messages under it), and unfolds",
-          boardFolded && foldedRows == 4 && lastFolded == "today" && !model.sidebarLayout.isFolded(.board) && unfoldedRows == 10
+          boardFolded && foldedRows == 5 && lastFolded == "today" && !model.sidebarLayout.isFolded(.board) && unfoldedRows == 11
           && (core.settings[SidebarLayout.foldedKey] as? [String]).map { !$0.contains("board") } == true,
           "folded \(boardFolded), \(foldedRows) rows, G → \(lastFolded), then \(unfoldedRows) rows, core has \(String(describing: core.settings[SidebarLayout.foldedKey]))")
 
@@ -2177,10 +2177,11 @@ final class MarketSmoke: URLProtocol {
           "machines \(machines), then \(said()), window title \(title.debugDescription)")
     model.config = configBefore
 
-    // What goes here? offers the four lists, Inbox's beside it: 8 is Needs you, 9 Machines, and "tele" Return Telemetry
+    // What goes here? offers the five lists, Inbox's beside it: 8 is Needs you, 9 Machines, "tele" Return Telemetry and
+    // "pinn" Return Pinned (MB-624)
     await onePanel()
     var chosen: [String] = []
-    for keys in [["8"], ["9"], ["t", "e", "l", "e", "enter"]] {
+    for keys in [["8"], ["9"], ["t", "e", "l", "e", "enter"], ["p", "i", "n", "n", "enter"]] {
         nav.panels.open(nil)
         await settle(0.8)
         let asking = nav.panels.focused
@@ -2188,7 +2189,8 @@ final class MarketSmoke: URLProtocol {
         await settle(0.6)
         chosen.append(nav.panels.tree.leaves.first { $0.id == asking }?.content?.label ?? "nothing")
     }
-    check("What goes here? offers Needs you, Machines and Telemetry beside Inbox", chosen == ["Needs you", "Machines", "Telemetry"], "\(chosen)")
+    check("What goes here? offers Needs you, Machines, Telemetry and Pinned beside Inbox",
+          chosen == ["Needs you", "Machines", "Telemetry", "Pinned"], "\(chosen)")
     await onePanel()
 }
 
@@ -3677,8 +3679,16 @@ Task { @MainActor in
         await threadMenuChecks(model: model)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "pinned" {        // just these: KEYS_SMOKE_ONLY=pinned
+        await pinnedChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "taskclose" {     // just these: KEYS_SMOKE_ONLY=taskclose
         await taskCloseChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "movetask" {      // just these: KEYS_SMOKE_ONLY=movetask
+        await moveTaskChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "refcards" {      // just these: KEYS_SMOKE_ONLY=refcards
@@ -3707,6 +3717,10 @@ Task { @MainActor in
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "tracenav" {      // just these: KEYS_SMOKE_ONLY=tracenav
         await traceNavChecks(model: model, main: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "statuspill" {    // just these: KEYS_SMOKE_ONLY=statuspill
+        await statusPillChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "video" {         // just these: KEYS_SMOKE_ONLY=video
@@ -5500,6 +5514,7 @@ Task { @MainActor in
         await archiveChecks(model: model, nav: nav, window: window)         // archiving a board by keys (Archive.swift)
         await taskCloseChecks(model: model, nav: nav, window: window)       // closing and deleting a task (TaskClose.swift)
         await refCardsChecks(model: model, nav: nav, window: window)        // a task's references by keys (RefCards.swift, MB-610)
+        await moveTaskChecks(model: model, nav: nav, window: window)        // moving a task to another project (MoveTaskKeys.swift, MB-627)
         await sideLongChecks(model: model, nav: nav, window: window)        // a long reply in a side thread (SideLong.swift)
         await sideHeaderChecks(model: model, nav: nav, window: window)      // a side thread's header stays put (SideHeader.swift)
         await sideInPanelChecks(model: model, nav: nav, window: window)     // side threads inside their thread's panel (SideInPanel.swift)
@@ -5514,6 +5529,8 @@ Task { @MainActor in
         await needsMenuChecks(model: model)                                 // Needs you's Mark Complete and Dismiss (NeedsMenu.swift, MB-616)
         await refPostsChecks(model: model, nav: nav, window: window)        // a mention's @N, a post's author and quote by keys (RefPosts.swift, MB-610)
         await threadMenuChecks(model: model)                                // a thread row's menu and keys (ThreadRowMenu.swift, MB-623)
+        await pinnedChecks(model: model, nav: nav, window: window)          // pinned posts and Pinned (PinnedKeys.swift, MB-624)
+        await statusPillChecks(model: model, nav: nav, window: window)      // a thread's status lines as one pill, ⌥⌘S (StatusPill.swift, MB-629)
         await projectPanelShots(model: model)
         await vimCursorShots(model: model, nav: nav, window: window)        // last: it changes the theme
 

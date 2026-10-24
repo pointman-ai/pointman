@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from messageboard.server import approvals, db, devices
+from tests.test_board import call as mcp_call, channel_id
 from tests.test_device_network import pin
 from tests.test_server import make_token
 from tests.test_terminals import core, device_key, sign  # noqa: F401  (core: a fixture)
@@ -125,7 +126,10 @@ def test_a_node_asks_james_approves_and_its_calls_run_as_him(core):
     ("GET", "/v1/admin/members"), ("POST", "/v1/node/approvals"), ("PUT", "/v1/me/*"),
     ("POST", "/v1/workspaces/{ws}/approvals/{id}/approve"), ("GET", "/v1/*/ws_1/extensions"), ("GET", "/api/me"),
     ("GET", "/v1/auth/grant"), ("POST", "/v1/me/%74okens"), ("POST", "/v1/%6De/devices"),
-    ("PUT", "/v1/workspaces/ws_1/extensions/%2e%2e")])
+    ("PUT", "/v1/workspaces/ws_1/extensions/%2e%2e"),
+    # a typed call's verb is its segment's: `pairings:redeem` is the pairings' (pm-cli, 20439 [20457])
+    ("POST", "/v1/me/pairings:redeem"), ("POST", "/v1/me/tokens:mint"), ("POST", "/v1/me/{x}:redeem"),
+    ("POST", "/v1/workspaces/ws_1/approvals/{approval}:approve"), ("POST", "/v1/workspaces/ws_1/commands/{c}:Run!")])
 def test_a_card_never_carries_new_trust(core, method, path):
     r = core["c"].post("/v1/node/approvals", headers=core["mac"], json={**ASK, "routes": [{"method": method, "path": path}]})
     assert r.status_code == 400, (method, path, r.text)
@@ -179,6 +183,15 @@ def test_a_call_never_climbs_out_of_its_route():
                  "/v1/workspaces/ws_1/extensions/linear%20/agents/scene"):
         assert not approvals.on_card(grants, "DELETE", path), path
     assert not approvals.on_card([{"method": "POST", "path": "/v1/me/{x}"}], "POST", "/v1/me/%20tokens")
+    # a typed call's custom verb: `{command}:run` is any command, then `:run` (pm-cli, 20439 [20457])
+    runs = [{"method": "POST", "path": "/v1/workspaces/ws_1/commands/{command}:run"}]
+    assert approvals.check_routes(runs) == runs
+    assert approvals.on_card(runs, "POST", "/v1/workspaces/ws_1/commands/spawn:run")
+    for path in ("/v1/workspaces/ws_1/commands/:run", "/v1/workspaces/ws_1/commands/spawn",
+                 "/v1/workspaces/ws_1/commands/spawn:revoke", "/v1/workspaces/ws_1/commands/spawn:runs",
+                 "/v1/workspaces/ws_1/commands/{command}:run", "/v1/workspaces/ws_1/commands/spawn:run/x"):
+        assert not approvals.on_card(runs, "POST", path), path
+    assert not approvals.on_card(runs, "GET", "/v1/workspaces/ws_1/commands/spawn:run")
 
 
 def test_the_push_keeps_its_alert_with_a_category():
@@ -273,6 +286,14 @@ def test_a_read_card_reads_his_needs_you_and_dms_and_writes_nothing(core):
                          ("POST", f"/v1/workspaces/ws_1/needs-you/{asked['id']}/done")):
         r = c.request(method, path, headers=token, json={"text": "hi"})
         assert (r.status_code, r.json()["error"]["message"]) == (403, "a read-only approval only reads"), (method, path)
+    # nor through /api, nor MCP's tools (PT-11: they once posted as him)
+    general = channel_id(c, james, "general")
+    r = c.post(f"/api/channels/{general}/messages", json={"body": "as James"}, headers=token)
+    assert r.status_code == 403 and "only reads" in r.text
+    text, err = mcp_call(c, token, "post_message", thread_id=int(private["id"][4:]), text="as James")
+    assert err and "only reads" in text, text
+    text, err = mcp_call(c, token, "check_inbox")
+    assert err and "only reads" in text, text
     assert as_written() == before
     # done: refused at once, its token gone
     assert c.post(f"/v1/node/approvals/{a['id']}/done?machine=studio", headers=mac).status_code == 204

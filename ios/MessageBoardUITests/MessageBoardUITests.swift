@@ -1549,12 +1549,12 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["Today"].isSelected, "back on Today")
     }
 
-    /// Several agents at work: one line above the reply box that opens their rows; typing closes
+    /// Several agents at work: one pill above the reply box that opens their rows (MB-629); typing closes
     /// it, and dragging the thread down puts the keyboard away. Needs a thread with 2+ running agents.
     func testSeveralAgentsWorking() throws {
         let app = try launch(["-DailiesThread", env["DAILIES_THREAD"] ?? "1"])
-        let summary = app.buttons["working-summary"]
-        XCTAssertTrue(summary.waitForExistence(timeout: 15), "more than one agent: one line")
+        let summary = app.buttons["status-pill"]
+        XCTAssertTrue(summary.waitForExistence(timeout: 15), "more than one agent: one pill")
         XCTAssertFalse(app.buttons["Stop"].exists, "their rows are closed")
         let composer = app.descendants(matching: .any)["composer"]
         let keyboard = app.keyboards.firstMatch
@@ -1582,6 +1582,90 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Stop"].exists, "typing closes them again")
         Thread.sleep(forTimeInterval: 0.8)
         shot(app, "working-3-typing-again")
+    }
+
+    /// A side thread's keyboard (MB-630; James, thread 649 [20276]: "i cant collapse the keyboard in sub threads so they
+    /// are very hard to read through"). Opened from its line under a post, it opens to read: the keyboard down and no "Also
+    /// post in the thread" row. Typing in its reply box brings the keyboard up, with that row and the box above it;
+    /// dragging the posts down puts it away, and so does a tap on them. On a side thread of 14 replies made here: pushed
+    /// in on the iPhone, beside its thread on the iPad. Screenshots of each step (light or dark, as the simulator is).
+    func testSideThreadPutsTheKeyboardAway() throws {
+        let made = try api(try v1("channels/ch_1/threads"), ["title": "Side keys \(stamp())", "text": "Where should the relay go?"])
+        let id = try XCTUnwrap(made["id"] as? String)
+        let root = try XCTUnwrap(try api(try v1("threads/\(id)/posts"), ["text": "Singapore, from the latency numbers."])["id"] as? String)
+        for n in 1...14 {
+            try api(try v1("threads/\(id)/posts"), ["text": "Side reply \(n) of 14: a line to scroll through.", "reply_to": root, "side_of": root])
+        }
+        let n = String(id.split(separator: "_").last ?? "")
+        let app = try launch(["-DailiesThread", n])
+        let line = app.descendants(matching: .any)["side-line"].firstMatch
+        if UIDevice.current.userInterfaceIdiom == .pad {   // the iPad's columns open a thread from its link, once it's up
+            XCTAssertTrue(app.descendants(matching: .any)["tiles"].firstMatch.waitForExistence(timeout: 60), "the iPad's tiles")
+            sleep(5)                                    // the board's saved layout, in: it put back the empty panel
+            for _ in 0..<3 {
+                app.open(URL(string: "messageboard://thread/\(n)")!)
+                if line.waitForExistence(timeout: 10) { sleep(2); if line.exists { break } }
+            }
+        }
+        XCTAssertTrue(line.waitForExistence(timeout: 15), "the root's line: 14 replies")
+        line.tap()
+        let follow = app.descendants(matching: .any)["side-follow"].firstMatch
+        XCTAssertTrue(follow.waitForExistence(timeout: 10), "the side thread, open")
+        let composers = app.descendants(matching: .any).matching(identifier: "composer")
+        XCTAssertTrue(composers.matching(NSPredicate(format: "placeholderValue == %@", "Reply in the side thread")).firstMatch
+            .waitForExistence(timeout: 5), "its reply box")
+        // by its place among them (the iPad has the thread's too): its placeholder goes once there's text in it
+        let i = try XCTUnwrap(composers.allElementsBoundByIndex.firstIndex { $0.placeholderValue == "Reply in the side thread" })
+        let box = composers.element(boundBy: i)
+        let also = app.descendants(matching: .any)["also-in-thread"].firstMatch
+        let keyboard = app.keyboards.firstMatch
+        let focused = { (box.value(forKey: "hasKeyboardFocus") as? Bool) ?? false }
+        let newest = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Side reply 14 of 14'")).firstMatch
+        XCTAssertTrue(newest.waitForExistence(timeout: 10), "at its newest reply")
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertFalse(keyboard.exists, "opened from its line: the keyboard stays down")
+        XCTAssertFalse(focused(), "and its reply box doesn't take the keys")
+        XCTAssertFalse(also.exists, "reading: no Also post in the thread row")
+        shot(app, "side-keys-1-opened")
+
+        /// a point in its posts, between its header and its reply box, and a drag from there down into the keyboard
+        func posts() -> XCUICoordinate {
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: box.frame.midX, dy: (follow.frame.maxY + box.frame.minY) / 2))
+        }
+        box.tap()
+        box.typeText("O")                               // typing brings up the on-screen keyboard
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertTrue(also.waitForExistence(timeout: 3), "writing: Also post in the thread")
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertLessThanOrEqual(box.frame.maxY, keyboard.frame.minY + 1, "the reply box is above the keyboard")
+        XCTAssertLessThanOrEqual(also.frame.maxY, box.frame.minY + 1, "Also post in the thread over it")
+        XCTAssertGreaterThan(also.frame.minY, follow.frame.maxY, "under the side thread's header")
+        XCTAssertLessThanOrEqual(newest.frame.maxY, also.frame.minY + 1, "the newest reply stays in view over them")
+        shot(app, "side-keys-2-typing")
+        posts().press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: box.frame.midX, dy: app.frame.maxY - 10)))
+        for _ in 0..<10 where keyboard.exists { Thread.sleep(forTimeInterval: 0.3) }
+        XCTAssertFalse(keyboard.exists, "dragging the posts down puts the keyboard away")
+        Thread.sleep(forTimeInterval: 0.5)
+        shot(app, "side-keys-3-dragged")
+
+        box.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.95)).tap()      // the cursor after the O
+        box.typeText(XCUIKeyboardKey.delete.rawValue)   // the box empty again (an empty box's value is its placeholder),
+        for _ in 0..<3 where (box.value as? String) != "Reply in the side thread" {   // the keyboard up
+            Thread.sleep(forTimeInterval: 0.5)
+            box.typeText(XCUIKeyboardKey.delete.rawValue)
+        }
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertEqual(box.value as? String, "Reply in the side thread", "the box empty")
+        Thread.sleep(forTimeInterval: 0.8)
+        posts().tap()
+        for _ in 0..<10 where keyboard.exists { Thread.sleep(forTimeInterval: 0.3) }
+        XCTAssertFalse(keyboard.exists, "so does tapping them")
+        XCTAssertFalse(focused())
+        for _ in 0..<5 where also.exists { Thread.sleep(forTimeInterval: 0.3) }
+        XCTAssertFalse(also.exists, "the box empty and the keyboard down: the row's gone")
+        shot(app, "side-keys-4-tapped")
     }
 
     /// A link to one of our docs opens in the app, in Safari's in-app view, rather than on GitHub

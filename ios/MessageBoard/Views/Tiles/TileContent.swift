@@ -55,6 +55,7 @@ struct TileContent: View {
             case .inbox: InboxView()
             case .needsYou: NeedsYouView()
             case .machines: MachinesView()
+            case .pinned: PinnedView()
             case .usage:
                 ContentUnavailableView("Telemetry is on the Mac", systemImage: PanelList.usage.symbol,
                                        description: Text("This panel shows Telemetry in the Mac app."))
@@ -153,10 +154,10 @@ struct TileChooser: View {
     static let kinds: [PanelKind] = [.thread, .project, .inbox, .terminal, .accounts, .extensions]
 
     /// What a new panel can hold, as "What goes here?", Show Here and the + menu list it: the kinds, with the Inbox
-    /// panel's Needs you and Machines after the Inbox (James, thread 5179 [12954]; Telemetry is the Mac's). The ring
-    /// (TileRing, 8 slices) keeps to the kinds.
+    /// panel's Needs you, Machines and Pinned after the Inbox (James, thread 5179 [12954]; Telemetry is the Mac's). The
+    /// ring (TileRing, 8 slices) keeps to the kinds.
     static let contents: [PanelContent] = kinds.flatMap { kind in
-        kind == .inbox ? [PanelList.inbox, .needsYou, .machines].map(PanelContent.list) : [PanelContent(kind: kind)]
+        kind == .inbox ? [PanelList.inbox, .needsYou, .machines, .pinned].map(PanelContent.list) : [PanelContent(kind: kind)]
     }
 
     static func id(_ c: PanelContent) -> String { c.list.map { "list:\($0.rawValue)" } ?? "kind:\(c.kind.rawValue)" }

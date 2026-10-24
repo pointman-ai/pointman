@@ -18,6 +18,7 @@ track = "#593D261A"
 [hues]
 accent = "#1C1C1E"
 highlight = "#1C1C1E"
+pinned = "#8A6400"
 ink = "#FFFFFF"
 series = ["#1C1C1E", "system.teal", "system.orange", "system.pink", "system.blue", "system.yellow", "system.mint", "system.brown"]
 

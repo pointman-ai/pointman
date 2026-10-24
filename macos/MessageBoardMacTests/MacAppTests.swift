@@ -399,6 +399,48 @@ final class MacAppTests: XCTestCase {
         logPNG("history-dark", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
     }
 
+    /// A narrow panel's status (MB-629): the lines that piled up there as on the iPhone, then the one pill they fold into,
+    /// folded and open, light and dark.
+    @MainActor func testRenderStatusPillInANarrowPanel() throws {
+        let model = AppModel()
+        let handles = ["loupe", "shipwright", "typesinbox", "typesjobsext", "pmcli", "typesappsproj", "typesstream"]
+        model.members = handles.enumerated().map {
+            Member(id: $0.offset + 2, handle: $0.element, name: $0.element.capitalized, kind: "agent", description: nil, lastSeen: nil, wake: nil)
+        }
+        let now = Date().timeIntervalSince1970
+        func run(_ id: Int, _ handle: String) -> AgentRun {
+            AgentRun(id: id, handle: handle, name: handle.capitalized, channelId: 1, threadId: 649, triggerMessageId: nil, status: "running",
+                     sessionId: nil, startedAt: now - Double(id) * 9 * 60, finishedAt: nil, costUsd: nil, error: nil, summary: nil,
+                     activity: "Running the tests", steps: 12)
+        }
+        let lines = [StatusLine(handle: "typesinbox", name: "Typesinbox", state: "overdue", since: now - 600, expectBy: now - 353 * 60),
+                     StatusLine(handle: "typesjobsext", name: "Typesjobsext", state: "overdue", since: now - 600, expectBy: now - 106 * 60),
+                     StatusLine(handle: "loupe", name: "Loupe", state: "waiting", since: now - 3 * 3600, waitingOn: ["Typesapps"]),
+                     StatusLine(handle: "shipwright", name: "Shipwright", state: "waiting", since: now - 600,
+                                waitingOn: ["Typesstream", "Typesjobs"]),
+                     StatusLine(handle: "typesappsproj", name: "Typesappsproj", state: "quiet", doing: "Running the tests", since: now - 600,
+                                lastActiveAt: now - 25 * 60, run: 2)]
+        let set = ThreadStatusSet(status: lines, runs: [run(1, "pmcli"), run(2, "typesappsproj"), run(3, "typesstream")])
+        XCTAssertEqual(set.summary, "2 late · 1 stuck · 2 waiting · 2 working")
+        func shoot(_ name: String, _ view: some View, _ scheme: ColorScheme) throws {
+            let framed = view.padding(.vertical, 8).frame(width: 340).environment(model)
+                .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: framed)
+            renderer.scale = 2
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+            logPNG("\(name)-\(scheme)", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+        }
+        let pills = StatusPills.shared
+        for scheme in [ColorScheme.light, .dark] {
+            try shoot("statuspill-mac-before", ThreadStatusLines(lines: set.lines, here: 649, inset: 16), scheme)
+            pills.fold(649)
+            try shoot("statuspill-mac-folded", ThreadStatusFold(set: set, posts: [], here: 649, inset: 16) { _ in }, scheme)
+            pills.toggle(649, set)
+            try shoot("statuspill-mac-open", ThreadStatusFold(set: set, posts: [], here: 649, inset: 16) { _ in }, scheme)
+            pills.fold(649)
+        }
+    }
+
     /// An extension's credential form (MB-154): from a node's extensions to `/rota add`, the sheet's
     /// name and value check, and the form behind a `credential` row in Machines.
     func testExtensionForms() throws {
@@ -2990,7 +3032,8 @@ final class PostTextMenuTests: XCTestCase {
         XCTAssertEqual(texts.count, 3, "the posts' text, and the second's code")
         for text in texts {
             let (menu, _) = try XCTUnwrap(PostTextMenus.menu(for: rightClick(text)), "\(text.stringValue)")
-            XCTAssertEqual(menu.items.map(\.title).filter { !$0.isEmpty }, ["React", "Copy Text", "Copy Link"])
+            // Pin is the post's own (MB-624), after React and before the copies
+            XCTAssertEqual(menu.items.map(\.title).filter { !$0.isEmpty }, ["React", "Pin", "Copy Text", "Copy Link"])
         }
         let reply = try XCTUnwrap(fields.first { $0.isEditable })
         XCTAssertNil(PostTextMenus.menu(for: rightClick(reply)), "the reply box keeps its text menu")

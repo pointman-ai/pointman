@@ -56,13 +56,14 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
 }
 
 /// What an Inbox panel lists (James, thread 5179 [12954]): the inbox, Needs you, the machines or Telemetry, the four
-/// in the one panel kind there was, its layout entry's `list` (none: the inbox). One that isn't one of them reads as
-/// the inbox.
+/// in the one panel kind there was, and your pins (MB-624); its layout entry's `list` (none: the inbox). One that isn't
+/// one of them reads as the inbox.
 enum PanelList: String, Codable, CaseIterable {
     case inbox
     case needsYou = "needs_you"
     case machines
     case usage
+    case pinned
 
     init(from decoder: Decoder) throws {
         self = PanelList(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .inbox
@@ -74,6 +75,7 @@ enum PanelList: String, Codable, CaseIterable {
         case .needsYou: "Needs you"
         case .machines: "Machines"
         case .usage: "Telemetry"
+        case .pinned: "Pinned"
         }
     }
 
@@ -83,6 +85,7 @@ enum PanelList: String, Codable, CaseIterable {
         case .needsYou: "hand.point.up.left"
         case .machines: "desktopcomputer"
         case .usage: "chart.bar.xaxis"
+        case .pinned: "pin"
         }
     }
 }
