@@ -1,6 +1,9 @@
 """Decisions as buttons and "Needs you" (decisions.py, thread 649): an agent asks with options, a
 person answers with a tap or their own words, and the answer wakes only the agent that asked."""
 
+import json
+import re
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -8,6 +11,7 @@ from messageboard.server import board, db, decisions
 from messageboard.server.app import create_app
 from tests.test_board import call, channel_id
 from tests.test_server import make_token
+from tests.test_typed_mcp import line
 
 
 @pytest.fixture
@@ -29,24 +33,45 @@ def env(tmp_path, monkeypatch):
     c.__exit__(None, None, None)
 
 
+def choice(options, pick=None) -> dict:
+    """A decision: an Ask block with a choice."""
+    return {"ask": {"choice": {"options": options, **({"pick": pick} if pick is not None else {})}}}
+
+
+def say(env, who, text, *more, **args) -> tuple[int, str]:
+    """create_post in the Loft thread: the post's number, and the tool's answer."""
+    said, err = call(env["c"], env[who], "create_post", thread=env["tid"], blocks=[text, *more], **args)
+    assert not err, said
+    return int(line(said, "id").removeprefix("post_")), said
+
+
+def asked(text: str) -> dict:
+    """The Ask block in a tool's answer: its family, then its compact JSON."""
+    found = re.search(r"\] ask: (\{.*\})$", text, re.M)
+    assert found, text
+    return json.loads(found.group(1))
+
+
+def member(env, handle: str) -> str:
+    return f"mem_{env['conn'].execute('SELECT id FROM members WHERE handle = ?', (handle,)).fetchone()[0]}"
+
+
 def ask(env, **extra):
-    text, err = call(env["c"], env["scene"], "post_message", thread_id=env["tid"],
-                     text="@james Which model for the relight? FLUX is sharper, SDXL is faster.",
-                     options=["SDXL on nixos", "FLUX on this Mac"], pick=2, **extra)
-    assert not err, text
-    return int(text.split("[")[1].split("]")[0]), text
+    return say(env, "scene", "@james Which model for the relight? FLUX is sharper, SDXL is faster.",
+                choice(["SDXL on nixos", "FLUX on this Mac"], 2), **extra)
 
 
 def test_ask_answer_and_only_the_asker_wakes(env):
     c, conn = env["c"], env["conn"]
-    call(c, env["editor"], "post_message", thread_id=env["tid"], text="Cut is ready.")   # another agent in the thread
+    say(env, "editor", "Cut is ready.")   # another agent in the thread
     mid, said = ask(env)
-    assert "As a decision for @james" in said
+    assert asked(said)["decides"] == [{"value": member(env, "james")}]   # for whom it @mentions
     m = c.get(f"/api/messages/{mid}", headers=env["james"]).json()
     assert m["decision"]["options"] == ["SDXL on nixos", "FLUX on this Mac"] and m["decision"]["pick"] == 2
     assert m["decision"]["status"] == "open" and m["decision"]["asker"] == "scene"
-    text, _ = call(c, env["scene"], "read_thread", thread_id=env["tid"])
-    assert "▸ Decision (open): 1) SDXL on nixos · 2) FLUX on this Mac (recommended)" in text
+    text, _ = call(c, env["scene"], "get_thread", thread=env["tid"], include_posts=True)
+    card = asked(text)
+    assert card["state"] == "STATE_OPEN" and card["choice"] == {"options": ["SDXL on nixos", "FLUX on this Mac"], "pick": 2}
 
     r = c.post(f"/api/messages/{mid}/answer", json={"choice": 2}, headers=env["james"])
     assert r.status_code == 200, r.text
@@ -70,10 +95,8 @@ def test_a_card_is_answered_where_it_sits(env):
     row = conn.execute("SELECT reply_to, side_of FROM messages WHERE id = ?", (r["id"],)).fetchone()
     assert (row["reply_to"], row["side_of"]) == (main, None)
 
-    text, err = call(c, env["editor"], "post_message", thread_id=env["tid"], text="Two cuts are ready.")
-    assert not err, text
-    root = int(text.split("[")[1].split("]")[0])
-    side, said = ask(env, reply_to_post=root)
+    root, _ = say(env, "editor", "Two cuts are ready.")
+    side, said = ask(env, reply_to=root, side=True)
     assert conn.execute("SELECT side_of FROM messages WHERE id = ?", (side,)).fetchone()[0] == root, said
     r = c.post(f"/api/messages/{side}/answer", json={"choice": 2}, headers=james).json()["reply"]
     row = conn.execute("SELECT reply_to, side_of FROM messages WHERE id = ?", (r["id"],)).fetchone()
@@ -95,18 +118,16 @@ def test_answer_in_your_own_words_and_only_if_its_for_you(env):
 def test_options_are_checked(env):
     for options, pick, why in (["Only one"], None, "2 to 4"), (["A", "B", "C", "D", "E"], None, "2 to 4"), \
                               (["A", "a"], None, "differ"), (["A", "B"], 3, "1 to 2"), (["A", "x" * 81], None, "short label"):
-        text, err = call(env["c"], env["scene"], "post_message", thread_id=env["tid"], text="@james pick?",
-                         options=options, pick=pick)
+        text, err = call(env["c"], env["scene"], "create_post", thread=env["tid"],
+                         blocks=["@james pick?", choice(options, pick)])
         assert err and why in text, text
 
 
 def test_needs_you_lists_decisions_and_real_questions(env):
     c, james = env["c"], env["james"]
     mid, _ = ask(env)
-    q, _ = call(c, env["editor"], "post_message", thread_id=env["tid"], text="@james should the cut end on the wide shot?")
-    q_id = int(q.split("[")[1].split("]")[0])
-    call(c, env["editor"], "post_message", thread_id=env["tid"],
-         text="@james done: https://example.com/render?frame=12 and `x ? y : z`")          # no real question
+    q_id, _ = say(env, "editor", "@james should the cut end on the wide shot?")
+    say(env, "editor", "@james done: https://example.com/render?frame=12 and `x ? y : z`")          # no real question
     items = c.get("/api/needs-you", headers=james).json()["items"]
     assert [(i["kind"], i["message"]["id"]) for i in items] == [("question", q_id), ("decision", mid)]
     assert items[0]["thread"]["title"] == "Loft" and items[0]["channel"]["name"] == "general"
@@ -118,8 +139,7 @@ def test_needs_you_lists_decisions_and_real_questions(env):
 
 def test_done_takes_an_item_off(env):
     c, james = env["c"], env["james"]
-    q, _ = call(c, env["editor"], "post_message", thread_id=env["tid"], text="@james ship it tonight?")
-    q_id = int(q.split("[")[1].split("]")[0])
+    q_id, _ = say(env, "editor", "@james ship it tonight?")
     assert len(c.get("/api/needs-you", headers=james).json()["items"]) == 1
     assert c.post(f"/api/needs-you/{q_id}/done", headers=james).json() == {"ok": True}
     assert c.get("/api/needs-you", headers=james).json()["items"] == []
@@ -147,39 +167,41 @@ def test_a_request_without_a_question_mark():
 def test_a_decision_settled_in_the_conversation_fills_itself_in(env):
     """James, thread 649 [2220]: the thread decides before anyone taps, and the card says so."""
     c, conn = env["c"], env["conn"]
-    # the agent that asked says so with its reply: settles=, with the option it came to
+    # the agent that asked says so: its words with create_post, then settle_decision with the option it came to
+    # (marked, settle_decision's own way)
     mid, _ = ask(env)
-    text, err = call(c, env["scene"], "post_message", thread_id=env["tid"],
-                     text="James said FLUX in DMs, so going ahead with it.", settles=mid, choice=2)
-    assert not err and f"Decision [{mid}] is settled." in text
+    say(env, "scene", "James said FLUX in DMs, so going ahead with it.")
+    text, err = call(c, env["scene"], "settle_decision", decision=mid, choice=2)
+    assert not err and line(text, "state") == "settled" and line(text, "how") == "marked", text
     d = c.get(f"/api/messages/{mid}", headers=env["james"]).json()["decision"]
-    assert d["status"] == "settled" and d["answer"]["text"] == "FLUX on this Mac" and d["answer"]["how"] == "asker"
+    assert d["status"] == "settled" and d["answer"]["text"] == "FLUX on this Mac" and d["answer"]["how"] == "marked"
     assert mid not in [i["id"] for i in decisions.needs_you(conn, conn.execute(
         "SELECT id FROM members WHERE handle = 'james'").fetchone()[0])]
     # a tap afterwards says it's been settled, and by whom
     r = c.post(f"/api/messages/{mid}/answer", json={"choice": 1}, headers=env["james"])
     assert r.status_code == 400 and "settled" in r.text and "@scene" in r.text
-    text, _ = call(c, env["scene"], "read_thread", thread_id=env["tid"])
-    assert "▸ Decision (settled by @scene: “FLUX on this Mac”" in text
+    text, _ = call(c, env["scene"], "get_thread", thread=env["tid"], include_posts=True)
+    card = asked(text)
+    assert card["state"] == "STATE_SETTLED" and card["answer"]["text"] == "FLUX on this Mac"
+    assert card["answer"]["by"] == {"value": member(env, "scene")}
 
     # a person it's for replies naming an option: that settles it; other words leave it open
     mid2, _ = ask(env)
-    call(c, env["james"], "post_message", thread_id=env["tid"], text="@scene I'll think about it")
+    say(env, "james", "@scene I'll think about it")
     assert c.get(f"/api/messages/{mid2}", headers=env["james"]).json()["decision"]["status"] == "open"
-    call(c, env["james"], "post_message", thread_id=env["tid"], text="@scene option 1, it's quicker")
+    say(env, "james", "@scene option 1, it's quicker")
     d = c.get(f"/api/messages/{mid2}", headers=env["james"]).json()["decision"]
     assert (d["status"], d["answer"]["choice"], d["answer"]["how"]) == ("settled", 1, "reply")
 
-    # asking again replaces the earlier question; the asker is reminded of one still open
+    # asking again replaces the earlier question
     mid3, _ = ask(env)
     mid4, _ = ask(env)
     d3 = c.get(f"/api/messages/{mid3}", headers=env["james"]).json()["decision"]
     assert (d3["status"], d3["answer"]["how"], d3["answer"]["message_id"]) == ("settled", "asked_again", mid4)
-    text, _ = call(c, env["scene"], "post_message", thread_id=env["tid"], text="Rendering a test frame meanwhile.")
-    assert f"Your decision [{mid4}] here is still open" in text
-    # only the asker or who it's for can settle; a bad settle posts nothing
-    text, err = call(c, env["editor"], "post_message", thread_id=env["tid"], text="Done", settles=mid4, choice=1)
-    assert err and "Not posted" in text
+    # only the asker or who it's for can settle
+    text, err = call(c, env["editor"], "settle_decision", decision=mid4, choice=1)
+    assert err and "only the agent that asked, or who it's for" in text, text
+    assert c.get(f"/api/messages/{mid4}", headers=env["james"]).json()["decision"]["status"] == "open"
     # the apps: someone it's for marks it decided, without a reply
     general = channel_id(c, env["james"], "general")
     r = c.post(f"/v1/workspaces/ws_1/posts/post_{mid4}/settle", json={"text": "We went with FLUX on the call"},
@@ -194,18 +216,17 @@ def test_requests_show_in_needs_you_too(env):
     Needs you, as does a post that names him in `needs`; replying in the thread takes it off."""
     c, conn = env["c"], env["conn"]
     james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
-    ask = lambda text, **kw: int(call(c, env["scene"], "post_message", thread_id=env["tid"], text=text,  # noqa: E731
-                                      **kw)[0].split("[")[1].split("]")[0])
+    ask = lambda text, **kw: say(env, "scene", text, **kw)[0]  # noqa: E731
     run_it = ask("@james the permission check blocked it. **Run it yourself** in a terminal:\n```\nmb x\n```")
     fyi = ask("@james ✅ fixed and live, it's on your iPhone.")
     flagged = ask("Two setup steps are left on the Mac.", needs=["james"])
     kinds = {r["id"]: kind for r, kind in decisions.needs_you(conn, james)}
     assert kinds.get(run_it) == "request" and kinds.get(flagged) == "request" and fyi not in kinds
     # needs is for people
-    text, err = call(c, env["scene"], "post_message", thread_id=env["tid"], text="x", needs=["editor"])
+    text, err = call(c, env["scene"], "create_post", thread=env["tid"], blocks=["x"], needs=["editor"])
     assert err and "people" in text
     # his reply in the thread answers the newest; the earlier one stays until he answers it or marks it done
-    call(c, env["james"], "post_message", thread_id=env["tid"], text="done")
+    say(env, "james", "done")
     kinds = {r["id"]: kind for r, kind in decisions.needs_you(conn, james)}
     assert run_it in kinds and flagged not in kinds
     decisions.mark_done(conn, james, run_it)
@@ -218,8 +239,7 @@ def test_a_later_post_about_something_else_leaves_an_ask_in_needs_you(env):
     after it ([3151], [3152]) took the token's ask out of Needs you. It stays until he answers it."""
     c, conn = env["c"], env["conn"]
     james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
-    post = lambda who, text: int(call(c, env[who], "post_message", thread_id=env["tid"],  # noqa: E731
-                                      text=text)[0].split("[")[1].split("]")[0])
+    post = lambda who, text: say(env, who, text)[0]  # noqa: E731
     token = post("scene", "@james one thing for you: make the OTLP token, then `/secrets add GRAFANA_OTLP`. Could you?")
     rule = post("scene", "@james MB-219 is blocked. If you want it, add the rule yourself.")
     post("editor", "Board updated: MB-219 is James's call.")
