@@ -84,7 +84,7 @@ def test_a_posted_allow_or_disallow_is_refused_and_changes_nothing(env):
     root = thread(env)
     for text in ("/secrets allow DEER_API_KEY @scene", "/secrets disallow DEER_API_KEY @james"):
         r = reply(env, root, text)
-        assert r.status_code == 400 and r.json()["error"]["message"].startswith("usage: /secrets add"), r.text
+        assert r.status_code == 400 and "/secrets update <name> --access-" in r.json()["error"]["message"], r.text
     assert access(env) == ["james"]
 
 
@@ -99,7 +99,7 @@ def test_only_a_person_who_stored_it_or_an_admin(env):
     # an agent over MCP is refused too, and nothing is posted
     text, err = call(env["client"], env["scene"], "create_post", thread=root,
                      blocks=["/secrets allow DEER_API_KEY @scene"])
-    assert err and "usage: /secrets add" in text, text
+    assert err and "ask_secret" in text, text
     assert access(env) == ["james"]
     # a member other sessions post through (the fallback @claude) is never given one
     conn = db.connect(env["data"] / "board.db")
@@ -143,7 +143,7 @@ def test_an_agents_pointer_is_posted_and_anything_else_refused(env):
                         (text,)).fetchone()["handle"] == "scene"
     said, err = call(env["client"], env["scene"], "create_post", thread=root,
                      blocks=["/secrets allow DEER_API_KEY @editor"])
-    assert err and "usage: /secrets add" in said, said
+    assert err and "a person's" in said and "ask_secret" in said, said
 
 
 def test_update_secret_gives_it_with_no_post(env):

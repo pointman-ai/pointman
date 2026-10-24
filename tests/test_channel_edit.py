@@ -153,7 +153,7 @@ def test_deleting_and_restoring_a_channel(env):
     for tool, args in (("get_thread", {"thread": tid}), ("create_post", {"thread": tid, "blocks": ["hello?"]}),
                        ("get_post", {"post": tid})):
         text, err = call(c, scene, tool, **args)
-        assert err and "no such channel" in text, (tool, text)        # as /v1 answers: its thread is gone with it
+        assert err and "#scratch was deleted" in text, (tool, text)    # its thread is gone with it, and says why
     text, _ = call(c, james, "take_inbox")
     assert "wobbles" not in text
 

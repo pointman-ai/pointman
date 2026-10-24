@@ -413,6 +413,10 @@ def _packaged(request: Request, c: sqlite3.Connection, w: Workspace, p, ext: str
                                                f"(PUT …/extensions/{ext} with `nodes`)")
     got = extension_releases.manifests(getattr(request.app.state.ctx, "registry", None), c, workspace_id=w.id).get(ext)
     if got is None:
+        if _agent(p):   # (it can't add one: say who can, as CreateExtension does)
+            raise ApiError(404, "not_found", f"no such extension: {ext} isn't in the workspace's catalogue, and "
+                                             "bringing one in is a person's: ask an owner or admin to run "
+                                             "`pointman add` for it")
         raise not_found("extension")
     return got[0]
 

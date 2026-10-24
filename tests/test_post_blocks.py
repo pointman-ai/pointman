@@ -199,9 +199,9 @@ def test_mcp_create_post_with_blocks(env):
     assert said[3].startswith("custom: ") and '"type":"table"' in said[3] and said[4].startswith('chart: {"type":"TYPE_BAR"')
     # get_thread and get_post have them whole
     text, _ = call(c, james, "get_thread", thread=plain_id(t["id"]), include_posts=True)
-    assert "## Release 18" in text and '"title":"Passed"' in text and '"rows":[[1584.0]]' in text
+    assert "## Release 18" in text and '"title":"Passed"' in text and '"rows":[[1584]]' in text
     text, _ = call(c, james, "get_post", post=pid)
-    assert "## Release 18" in text and '"title":"Passed"' in text and '"rows":[[1584.0]]' in text
+    assert "## Release 18" in text and '"title":"Passed"' in text and '"rows":[[1584]]' in text
     # refused, it says where and why, and nothing's posted
     before = c.get(f"{W}/posts", params={"thread": plain_id(t["id"])}, headers=james).json()["posts"]
     bad = {"chart": {"type": "TYPE_STAT", "title": "x", "data": {"columns": ["value"], "rows": [[{"n": 1}]]}}}

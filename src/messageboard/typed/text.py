@@ -27,11 +27,12 @@ import re
 import struct
 from typing import Callable
 
-from google.protobuf import json_format
 from google.protobuf.descriptor import FieldDescriptor
 from google.protobuf.internal import type_checkers
 
 from pointman.v1 import options_pb2
+
+from .jsonout import as_json
 
 TEXT_MARKDOWN = 1   # pointman.v1.TextKind
 INDENT = "  "
@@ -132,7 +133,7 @@ def item(msg, names: dict, depth: int, skip: tuple = ()) -> list[str]:
             continue
         v = getattr(msg, f.name)
         if f.message_type is not None and f.message_type.GetOptions().map_entry:
-            out.append(f"{pad}{f.name}: " + json.dumps(json_format.MessageToDict(msg)[f.json_name], ensure_ascii=False,
+            out.append(f"{pad}{f.name}: " + json.dumps(as_json(msg)[f.json_name], ensure_ascii=False,
                                                          separators=(",", ":")))
         elif is_list(f) and f.message_type is not None and not special(f.message_type):
             out.append(f"{pad}{f.name}:")
@@ -163,7 +164,7 @@ def block(b, names: dict, depth: int) -> list[str]:
         return [f"{pad}{head} {lines[0]}".rstrip(), *(pad + line if line else "" for line in lines[1:])]
     if family is None:
         return [f"{pad}{head}".rstrip()]
-    js = json.dumps(json_format.MessageToDict(getattr(b, family)), ensure_ascii=False, separators=(",", ":"))
+    js = json.dumps(as_json(getattr(b, family)), ensure_ascii=False, separators=(",", ":"))
     return [f"{pad}{head} {family}: {js}".strip()]
 
 
@@ -187,7 +188,7 @@ def value(f: FieldDescriptor, v, names: dict, own_id: bool = False) -> str:
             return f"{v.year:04}-{v.month:02}-{v.day:02}"
         if m.full_name in ("google.protobuf.Timestamp", "google.protobuf.Duration"):
             return v.ToJsonString()
-        return json.dumps(json_format.MessageToDict(v), ensure_ascii=False, separators=(",", ":"))
+        return json.dumps(as_json(v), ensure_ascii=False, separators=(",", ":"))
     if f.enum_type is not None:
         name = f.enum_type.values_by_number[v].name if v in f.enum_type.values_by_number else str(v)
         prefix = re.sub(r"(?<!^)(?=[A-Z])", "_", f.enum_type.name).upper() + "_"

@@ -248,3 +248,16 @@ def test_a_command_that_waits_on_the_loop_runs_through_its_tool(env):  # noqa: F
     c, scene = env["client"], env["scene"]
     text, err = call(c, scene, "run_command", command="inbox", args="take")
     assert not err and "```json" in text and "not from here" not in text, text
+
+
+def test_a_structs_whole_numbers_read_as_the_json_has_them():
+    """A Struct's whole numbers in a tool's text as /v1's JSON has them and the CLI prints them: 2, not 2.0 (typesmcp,
+    thread 20439 [21015])."""
+    from pointman.v1 import jobs_pb2, jobs_service_pb2
+
+    from messageboard.typed import text
+
+    job = jobs_pb2.Job(kind="rota.status")
+    job.params.extension.update({"frames": 2, "scale": 0.5, "list": [1, 2.5]})
+    said = text.view(jobs_service_pb2.GetJobResponse(job=job))
+    assert '"frames":2,' in said and '"scale":0.5' in said and '"list":[1,2.5]' in said, said

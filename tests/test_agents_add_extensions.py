@@ -71,7 +71,7 @@ def test_an_agent_cant_bring_a_repo_in_or_set_up_an_mcp_server(gh):  # noqa: F81
     c, board, james = gh["client"], gh["env"], gh["james"]
     scene = board["scene"]
     text, err = call(c, scene, "install_extension", extension="rota")
-    assert err and "no such extension" in text, text
+    assert err and "isn't in the workspace's catalogue" in text and "a person's" in text, text
     text, err = call(c, scene, "install_extension", extension="pointman-ai/mb-rota")
     assert err and "extension.value: does not match" in text, text
     r = slash(c, scene, "/add rota")

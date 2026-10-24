@@ -125,7 +125,7 @@ def test_chart_posts_and_live_updates(env):
     before = rev()
     rows = loss_spec()["data"]["rows"] + [[200, 1.52, "a"]]
     text, err = call(c, scene, "update_block", post=post, block_id=block, block=loss_chart(rows))
-    assert not err and '[200.0,1.52,"a"]' in text, text
+    assert not err and '[200,1.52,"a"]' in text, text
     assert rev() != before                                          # open apps reload the thread
 
     with db.connect(env["data"] / "board.db") as conn:
