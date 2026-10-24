@@ -210,6 +210,19 @@ enum SideThreads {
     }
 }
 
+/// A side thread's posts' room, as its scroll view has it: how tall what shows of them is, and how far their end is
+/// below it.
+struct SideRoom: Equatable {
+    var shown: CGFloat
+    var fromEnd: CGFloat
+
+    /// The room shrank from below (the keyboard came up, the row and the box over it grew) while their end was in view:
+    /// it stays in view, as the thread keeps its newest post over the keyboard. Read where you'd scrolled to, it's left.
+    static func keepsEnd(_ old: SideRoom, _ new: SideRoom) -> Bool {
+        new.shown < old.shown - 1 && old.fromEnd < 120
+    }
+}
+
 struct SideThreadView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -259,9 +272,6 @@ struct SideThreadView: View {
     #else
     /// the cursor's in the reply box (Also post in the thread shows while you write)
     @State private var typing = false
-    /// at its newest reply, and so as the keyboard comes up (it keeps the newest in view, as the thread does)
-    @State private var atBottom = true
-    @State private var keyboardAtBottom = false
     #endif
 
     private var rootPost: Message? { posts.first { $0.id == root } }
@@ -337,17 +347,13 @@ struct SideThreadView: View {
             .simultaneousGesture(TapGesture().onEnded {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             })
-            // it takes room from below without moving the posts: at the newest reply, the newest stays in view as it comes up
-            .onScrollGeometryChange(for: Bool.self) { g in
-                g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY < 120
-            } action: { _, now in atBottom = now }
-            .onScrollGeometryChange(for: CGFloat.self) { g in g.contentInsets.bottom } action: { old, new in
-                guard keyboardAtBottom, new > old + 1 else { return }
-                proxy.scrollTo("bottom", anchor: .bottom)
-            }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-                keyboardAtBottom = atBottom                  // before the room it takes reaches the layout
-                Task { try? await Task.sleep(for: .seconds(1)); keyboardAtBottom = false }   // it's up by then
+            // the keyboard (and the row and box over it) takes room from below without moving the posts, so at the newest
+            // reply the newest went behind it: when the posts' room shrinks at their end, they keep their end in view
+            .onScrollGeometryChange(for: SideRoom.self) { g in
+                SideRoom(shown: (g.containerSize.height - g.contentInsets.top - g.contentInsets.bottom).rounded(),
+                         fromEnd: (g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY).rounded())
+            } action: { old, new in
+                if SideRoom.keepsEnd(old, new) { proxy.scrollTo("bottom", anchor: .bottom) }
             }
             #endif
             #if os(macOS)

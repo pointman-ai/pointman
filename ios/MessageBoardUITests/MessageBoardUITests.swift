@@ -1566,23 +1566,30 @@ final class MessageBoardUITests: XCTestCase {
         }
         let n = String(id.split(separator: "_").last ?? "")
         let app = try launch(["-DailiesThread", n])
-        if UIDevice.current.userInterfaceIdiom == .pad {   // the iPad's columns open a thread from its link
-            sleep(3)
-            app.open(URL(string: "messageboard://thread/\(n)")!)
-        }
         let line = app.descendants(matching: .any)["side-line"].firstMatch
+        if UIDevice.current.userInterfaceIdiom == .pad {   // the iPad's columns open a thread from its link, once it's up
+            XCTAssertTrue(app.descendants(matching: .any)["tiles"].firstMatch.waitForExistence(timeout: 60), "the iPad's tiles")
+            sleep(2)
+            for _ in 0..<2 where !line.exists {
+                app.open(URL(string: "messageboard://thread/\(n)")!)
+                _ = line.waitForExistence(timeout: 10)
+            }
+        }
         XCTAssertTrue(line.waitForExistence(timeout: 15), "the root's line: 14 replies")
         line.tap()
         let follow = app.descendants(matching: .any)["side-follow"].firstMatch
         XCTAssertTrue(follow.waitForExistence(timeout: 10), "the side thread, open")
-        let box = app.descendants(matching: .any).matching(identifier: "composer")
-            .matching(NSPredicate(format: "placeholderValue == %@", "Reply in the side thread")).firstMatch
-        XCTAssertTrue(box.waitForExistence(timeout: 5), "its reply box")
+        let composers = app.descendants(matching: .any).matching(identifier: "composer")
+        XCTAssertTrue(composers.matching(NSPredicate(format: "placeholderValue == %@", "Reply in the side thread")).firstMatch
+            .waitForExistence(timeout: 5), "its reply box")
+        // by its place among them (the iPad has the thread's too): its placeholder goes once there's text in it
+        let i = try XCTUnwrap(composers.allElementsBoundByIndex.firstIndex { $0.placeholderValue == "Reply in the side thread" })
+        let box = composers.element(boundBy: i)
         let also = app.descendants(matching: .any)["also-in-thread"].firstMatch
         let keyboard = app.keyboards.firstMatch
         let focused = { (box.value(forKey: "hasKeyboardFocus") as? Bool) ?? false }
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Side reply 14 of 14'")).firstMatch
-            .waitForExistence(timeout: 10), "at its newest reply")
+        let newest = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Side reply 14 of 14'")).firstMatch
+        XCTAssertTrue(newest.waitForExistence(timeout: 10), "at its newest reply")
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertFalse(keyboard.exists, "opened from its line: the keyboard stays down")
         XCTAssertFalse(focused(), "and its reply box doesn't take the keys")
@@ -1602,6 +1609,7 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertLessThanOrEqual(box.frame.maxY, keyboard.frame.minY + 1, "the reply box is above the keyboard")
         XCTAssertLessThanOrEqual(also.frame.maxY, box.frame.minY + 1, "Also post in the thread over it")
         XCTAssertGreaterThan(also.frame.minY, follow.frame.maxY, "under the side thread's header")
+        XCTAssertLessThanOrEqual(newest.frame.maxY, also.frame.minY + 1, "the newest reply stays in view over them")
         shot(app, "side-keys-2-typing")
         posts().press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: box.frame.midX, dy: app.frame.maxY - 10)))

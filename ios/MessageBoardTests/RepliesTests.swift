@@ -184,6 +184,18 @@ final class RepliesTests: XCTestCase {
         XCTAssertTrue(SideThreads.showsAlso(typing: false, text: "", files: false, on: true), "on: you can see it and turn it off")
     }
 
+    /// The keyboard takes the posts' room from below without moving them: read to the newest reply, the newest stays in
+    /// view; read further up, where you were stays (the first run's newest went behind the keyboard).
+    func testTheNewestReplyStaysOverTheKeyboard() {
+        let atEnd = SideRoom(shown: 560, fromEnd: 0)
+        XCTAssertTrue(SideRoom.keepsEnd(atEnd, SideRoom(shown: 224, fromEnd: 336)), "the keyboard up at the newest reply")
+        XCTAssertTrue(SideRoom.keepsEnd(atEnd, SideRoom(shown: 524, fromEnd: 36)), "Also post in the thread's row over the box")
+        XCTAssertFalse(SideRoom.keepsEnd(SideRoom(shown: 560, fromEnd: 900), SideRoom(shown: 224, fromEnd: 1236)),
+                       "read further up: left where it was")
+        XCTAssertFalse(SideRoom.keepsEnd(SideRoom(shown: 224, fromEnd: 0), SideRoom(shown: 560, fromEnd: 0)), "the keyboard down")
+        XCTAssertFalse(SideRoom.keepsEnd(atEnd, SideRoom(shown: 560, fromEnd: 80)), "a scroll isn't a change of room")
+    }
+
     func testQuoteInThreadStaysInTheStream() {
         let a = Replies.quoteInThread(message(901))
         XCTAssertNil(a.sideOf)
