@@ -2023,15 +2023,11 @@ final class CommandInputTests: XCTestCase {
             guard case .arg(_, let i, let p, let e) = CommandInput.typing(text, commands: [cmd]) else { return [] }
             return CommandInput.choices(for: cmd.args[i], partial: p, earlier: e)
         }
-        XCTAssertEqual(offered("/secrets "), ["add", "get", "allow", "disallow", "remove", "list"])
-        XCTAssertEqual(offered("/secrets allow "), ["DEER_API_KEY"], "the vault's names, not revoked ones")
-        XCTAssertEqual(offered("/secrets get "), ["DEER_API_KEY"], "its chip, for one that's stored")
+        // TYPES-8's /secrets: the typed verbs, then add and share (allow and disallow are update's access flags now)
+        XCTAssertEqual(offered("/secrets "), ["list", "get", "update", "revoke", "reveal"], "five at most, the rest as typed")
+        XCTAssertEqual(offered("/secrets update "), ["DEER_API_KEY"], "the vault's names, not revoked ones")
+        XCTAssertEqual(offered("/secrets share "), ["DEER_API_KEY"], "its chip, for one that's stored")
         XCTAssertEqual(offered("/secrets add "), [], "add takes a new name: the hint, no choices")
-        XCTAssertEqual(offered("/secrets allow DEER_API_KEY "), ["@spark-triage"], "who doesn't have it yet")
-        XCTAssertEqual(offered("/secrets disallow DEER_API_KEY "), ["@james", "@boardsmith"], "who has it")
-        XCTAssertEqual(offered("/secrets disallow DEER_API_KEY board"), ["@boardsmith"], "matched without the @")
-        XCTAssertEqual(CommandInput.picking("@spark-triage", in: "/secrets allow DEER_API_KEY sp", cmd: cmd, index: 2),
-                       "/secrets allow DEER_API_KEY @spark-triage")
     }
 
     func testAtMostFive() {

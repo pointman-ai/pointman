@@ -16,14 +16,18 @@ enum SecretPointers {
     /// What the reply box posts once a value is sealed: the only `/secrets add` core takes.
     static func command(_ name: String) -> String { "/secrets add \(name) \(link(name))" }
 
-    /// What `/secrets get NAME` posts for one stored already (James, thread 649 [15747]): its chip again, to reveal
-    /// and copy.
+    /// What `/secrets share NAME` posts for one stored already (James, thread 649 [15747]): its chip again, to reveal
+    /// and copy. It was `/secrets get` until the typed get took that name (TYPES-8, pm-cli 5918 [20050]).
+    static func shared(_ name: String) -> String { "/secrets share \(name) \(link(name))" }
+
+    /// A chip posted before the switch, as `/secrets get NAME pointman://secret/NAME`: still drawn as one.
     static func got(_ name: String) -> String { "/secrets get \(name) \(link(name))" }
 
-    /// `/secrets get NAME`, as typed or as core posts it: posted, as /pin is, never run privately.
-    static func isGet(_ text: String) -> Bool {
+    /// `/secrets share NAME`, as typed or as core posts it: posted, as /pin is, never run privately. (`/secrets get
+    /// NAME` is the typed get now, run for you: the item and its log.)
+    static func isShare(_ text: String) -> Bool {
         guard let m = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            .wholeMatch(of: /\/secrets\s+get\s+([A-Za-z_][A-Za-z0-9_.\-]*)(?:\s+(\S+))?/) else { return false }
+            .wholeMatch(of: /\/secrets\s+share\s+([A-Za-z_][A-Za-z0-9_.\-]*)(?:\s+(\S+))?/) else { return false }
         return m.2.map { String($0) == link(String(m.1)) } ?? true
     }
 
@@ -78,7 +82,8 @@ enum SecretPointers {
     }
 
     /// The reply box's own post (`/secrets add NAME pointman://secret/NAME`) reads "/secrets add" and the chip,
-    /// the name once, as `/secrets get NAME pointman://secret/NAME` reads "/secrets get" and the chip.
+    /// the name once, as `/secrets share NAME pointman://secret/NAME` reads "/secrets share" and the chip (and one
+    /// posted before the switch, `/secrets get NAME pointman://secret/NAME`, "/secrets get").
     static func blocks(_ text: String) -> [Block] {
         var out: [Block] = []
         var plain: [Substring] = []
@@ -94,8 +99,9 @@ enum SecretPointers {
             }
             flush()
             let said = line.trimmingCharacters(in: .whitespaces)
-            if parts.count == 2, case .secret(let name) = parts[1], said == command(name) || said == got(name) {
-                out.append(.line([.text(said == command(name) ? "/secrets add " : "/secrets get "), .secret(name)]))
+            if parts.count == 2, case .secret(let name) = parts[1],
+               let verb = [command(name): "add", shared(name): "share", got(name): "get"][said] {
+                out.append(.line([.text("/secrets \(verb) "), .secret(name)]))
             } else {
                 out.append(.line(parts))
             }
