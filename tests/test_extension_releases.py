@@ -123,6 +123,25 @@ def catalogue(c, headers) -> dict:
     return {p["id"]["value"]: p for p in r.json().get("packages", [])}
 
 
+def versions(c, headers, ext: str) -> list[dict]:
+    """A package's versions, newest first (ListPackageVersions, one page of all): each {version, state}."""
+    r = c.get(f"/v1/packages/{ext}/versions", headers=headers)
+    assert r.status_code == 200 and not r.json().get("page", {}).get("next"), r.text
+    return r.json().get("versions", [])
+
+
+def approved(*numbers: str) -> list[dict]:
+    """These versions, each approved: what `versions` answers when none waits for an owner's OK."""
+    return [{"version": v, "state": "STATE_APPROVED"} for v in numbers]
+
+
+def listed(c, headers) -> dict:
+    """The workspace's extensions (ListExtensions), by id."""
+    r = c.get("/v1/workspaces/ws_1/extensions", headers=headers)
+    assert r.status_code == 200, r.text
+    return {e["id"]["value"]: e for e in r.json()["extensions"]}
+
+
 def until(fn, seconds: float = 5.0):
     """The release is fetched on its own thread: wait for what it should have done."""
     end = time.monotonic() + seconds
@@ -155,9 +174,10 @@ def test_a_release_joins_its_workspaces_catalogue_and_is_served_only_there(gh):
         {"repo": "pointman-ai/mb-rota", "tag": "v0.6.0", "commit": SHA}
     assert {"resolve", "blender"} <= set(catalogue(c, james))          # core's own are still there
     # its commands are jobs as core's own are (MB-276: the apps' Swap now was refused as an unknown kind)
-    job = c.post("/v1/workspaces/ws_1/jobs", json={"kind": "rota.status", "machine": "studio"}, headers=james)
+    job = c.post("/v1/workspaces/ws_1/jobs", json={"job": {"kind": "rota.status", "machine": {"value": "studio"}}},
+                 headers=james)
     assert job.status_code == 201, job.text
-    assert c.post("/v1/workspaces/ws_1/jobs", json={"kind": "rota.nope"}, headers=james).status_code == 400
+    assert c.post("/v1/workspaces/ws_1/jobs", json={"job": {"kind": "rota.nope"}}, headers=james).status_code == 400
 
     # the package core made: its hash names it, and only what the repo's code is went in
     r = c.get("/v1/extensions/rota/package", headers=james)
@@ -174,17 +194,16 @@ def test_a_release_joins_its_workspaces_catalogue_and_is_served_only_there(gh):
 
     # a node of this workspace sees it, and health's latest is its version
     assert c.get("/v1/extensions/rota/package", headers=gh["env"]["mac"]).status_code == 200
-    assert "rota" in c.get("/v1/extensions/detect", headers=james).json()
+    assert "rota" in catalogue(c, gh["env"]["mac"])                    # with what its detect paths are, as a node reads
     from messageboard.server.v1 import health
     conn = db.connect(gh["env"]["data"] / "board.db")
     try:
         assert health.catalogue(type("R", (), {"app": gh["env"]["app"]})(), conn, 1)["rota"] == "0.6.0"
     finally:
         conn.close()
-    # it's in the workspace's integrations, with where it came from, and can be added to a machine
-    got = {i["id"]: i for i in c.get("/v1/workspaces/ws_1/integrations", headers=james).json()}
-    assert got["rota"]["kind"] == "extension" and got["rota"]["detail"]["source"]["tag"] == "v0.6.0"
-    ws = {e["id"]: e for e in c.get("/v1/workspaces/ws_1/extensions", headers=james).json()}
+    # it's in the workspace's extensions, with where it came from, and can be added to a machine
+    ws = listed(c, james)
+    assert ws["rota"]["kind"] == "KIND_EXTENSION" and ws["rota"]["source"]["tag"] == "v0.6.0"
     assert ws["rota"]["source"]["repo"] == "pointman-ai/mb-rota"
 
     # another workspace never sees it
@@ -205,19 +224,22 @@ def test_a_release_coming_in_tells_the_apps(gh):
     c, james = gh["client"], gh["james"]
 
     def changes(after):
-        items = c.get("/v1/workspaces/ws_1/events", params={"after": after, "limit": 500}, headers=james).json()["items"]
-        return [e["extension"] for e in items if e["type"] == "extension.updated"]
+        got = c.get("/v1/workspaces/ws_1/events", params={"after": after, "limit": 500}, headers=james).json()
+        return [e["extensionUpdated"] for e in got.get("events", []) if "extensionUpdated" in e]
 
-    after = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]
+    def cursor():
+        return c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]["value"]
+
+    after = cursor()
     release(c, "pointman-ai/mb-rota", "v0.6.0")
     until(lambda: catalogue(c, james).get("rota"))
-    assert until(lambda: changes(after)) == [{"id": "rota", "change": "changed", "by": None}]
-    after = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]
+    assert until(lambda: changes(after)) == [{"extension": {"value": "rota"}, "change": "CHANGE_CHANGED"}]   # by nobody
+    after = cursor()
     release(c, "pointman-ai/mb-rota", "v0.6.0")                  # delivered twice: kept once, said once
     gh["fake"].releases["pointman-ai/mb-rota"]["v0.7.0"] = rota_files("0.7.0")
     release(c, "pointman-ai/mb-rota", "v0.7.0")
     until(lambda: catalogue(c, james)["rota"]["version"] == "0.7.0")
-    assert until(lambda: changes(after)) == [{"id": "rota", "change": "changed", "by": None}]
+    assert until(lambda: changes(after)) == [{"extension": {"value": "rota"}, "change": "CHANGE_CHANGED"}]
 
 
 def test_only_released_releases_from_a_connected_installation_come_in(gh):
@@ -276,17 +298,17 @@ def test_a_release_that_doesnt_check_isnt_kept(gh):
 def test_a_version_is_kept_once_even_if_its_tag_moves(gh):
     c, james, fake = gh["client"], gh["james"], gh["fake"]
     first = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/mb-rota"}, headers=james)
-    assert first.status_code == 201 and first.json()["version"] == "0.6.0"
+    assert first.status_code == 201 and first.json()["extension"]["version"] == "0.6.0"
     # the same release again: nothing changes
     again = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/mb-rota", "tag": "v0.6.0"},
                    headers=james)
-    assert again.status_code == 201 and again.json()["source"] == first.json()["source"]
+    assert again.status_code == 201 and again.json()["extension"]["source"] == first.json()["extension"]["source"]
     # the tag moved to other files: refused, and the package stays the one kept
     fake.releases["pointman-ai/mb-rota"]["v0.6.0"] = {**rota_files(), "rota/extra.py": "x = 1\n"}
     moved = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/mb-rota"}, headers=james)
     assert moved.status_code == 409 and "release it as a new version" in moved.json()["error"]["message"]
     r = c.get("/v1/extensions/rota/package", headers=james)
-    assert r.headers["x-mb-sha256"] == first.json()["source"]["sha256"]
+    assert r.headers["x-mb-sha256"] == first.json()["extension"]["source"]["sha256"]
 
 
 def test_owners_add_and_take_out_others_cant(gh, monkeypatch):
@@ -319,7 +341,7 @@ def test_owners_add_and_take_out_others_cant(gh, monkeypatch):
                   headers=james).status_code == 201
 
     assert c.delete("/v1/workspaces/ws_1/extensions/rota", headers=board["scene"]).status_code == 403
-    assert c.delete("/v1/workspaces/ws_1/extensions/rota", headers=james).json() == {"removed": "rota", "versions": 1}
+    assert c.delete("/v1/workspaces/ws_1/extensions/rota", headers=james).json() == {"versions": 1}
     assert "rota" not in catalogue(c, james)
     assert c.delete("/v1/workspaces/ws_1/extensions/rota", headers=james).status_code == 404
     conn = db.connect(board["data"] / "board.db")
@@ -339,9 +361,9 @@ def test_pointman_core_ext_lists_and_takes_out(gh):
 
     from messageboard.cli import RemoteAdmin, core_ext
     http = TestClient(gh["env"]["app"], headers=gh["james"])
-    ws = http.get("/v1/me").json()["workspaces"][0]["id"]
+    ws = http.get("/v1/me").json()["me"]["workspaces"][0]["id"]["value"]
     added = http.post(f"/v1/workspaces/{ws}/extensions", json={"repo": "pointman-ai/mb-rota", "tag": None})
-    assert added.status_code < 300 and added.json()["source"]["tag"] == "v0.6.0", added.text
+    assert added.status_code < 300 and added.json()["extension"]["source"]["tag"] == "v0.6.0", added.text
     admin = RemoteAdmin("", "", http=http)
     rows = core_ext(admin, argparse.Namespace(ext_action="list")).splitlines()
     assert any(r.split()[:3] == ["rota", "0.6.0", "pointman-ai/mb-rota"] for r in rows)
@@ -360,21 +382,19 @@ def test_every_version_is_kept_and_any_one_can_be_had(gh):
         gh["fake"].releases["pointman-ai/mb-rota"][tag] = rota_files(tag[1:])
         assert c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/mb-rota", "tag": tag},
                       headers=james).status_code == 201
-    assert c.get("/v1/extensions/rota/versions", headers=mac).json() == \
-        {"id": "rota", "versions": ["0.7.0", "0.6.0", "0.5.0"], "pending": []}
+    assert versions(c, mac, "rota") == approved("0.7.0", "0.6.0", "0.5.0")
     r = c.get("/v1/extensions/rota/package?version=0.6.0", headers=mac)
     assert r.status_code == 200 and r.headers["x-mb-version"] == "0.6.0"
     assert hashlib.sha256(r.content).hexdigest() == r.headers["x-mb-sha256"]
     assert c.get("/v1/extensions/rota/package", headers=mac).headers["x-mb-version"] == "0.7.0"
     assert c.get("/v1/extensions/rota/package?version=0.4.0", headers=mac).status_code == 404
     # a default one, as every workspace has it from its repo (thread 9921 [12842])
-    assert c.get("/v1/extensions/blender/versions", headers=mac).json() == {"id": "blender", "versions": ["0.1.1"],
-                                                                            "pending": []}
+    assert versions(c, mac, "blender") == approved("0.1.1")
     assert c.get("/v1/extensions/blender/package?version=0.1.1", headers=mac).status_code == 200
     assert c.get("/v1/extensions/blender/package?version=0.2.0", headers=mac).status_code == 404
     olive = other_workspace(gh["env"]["data"])
-    assert c.get("/v1/extensions/rota/versions", headers=olive).status_code == 404
-    assert c.get("/v1/extensions/nothing/versions", headers=mac).status_code == 404
+    assert c.get("/v1/packages/rota/versions", headers=olive).status_code == 404
+    assert c.get("/v1/packages/nothing/versions", headers=mac).status_code == 404
 
 
 def test_the_catalogue_reads_the_newest_first_and_says_a_left_out_one_once(gh, caplog):
@@ -406,8 +426,8 @@ def test_an_owner_adds_one_by_its_name(gh):
     an account the workspace installed the App on."""
     c, james = gh["client"], gh["james"]
     r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "rota"}, headers=james)
-    assert r.status_code == 201 and r.json()["source"]["repo"] == "pointman-ai/mb-rota"
-    assert r.json()["version"] == "0.6.0"
+    assert r.status_code == 201 and r.json()["extension"]["source"]["repo"] == "pointman-ai/mb-rota"
+    assert r.json()["extension"]["version"] == "0.6.0"
     r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "nothing"}, headers=james)
     assert r.status_code == 404 and r.json()["error"]["message"] == \
         "no pointman-ai/pointman-nothing that the GitHub App can see"
@@ -421,11 +441,11 @@ def test_an_owner_adds_one_by_its_name(gh):
     assert r.status_code == 404 and r.json()["error"]["message"] == \
         "the GitHub App can't see pointman-ai/pointman-github"
     # one core shipped once, taken out: its own repo brings it back (thread 9921 [12842])
-    assert c.delete("/v1/workspaces/ws_1/extensions/blender", headers=james).json()["removed"] == "blender"
+    assert c.delete("/v1/workspaces/ws_1/extensions/blender", headers=james).json() == {"versions": 1}
     gh["fake"].releases["pointman-ai/pointman-blender"] = {"v0.1.2": rota_files("0.1.2", "blender")}
     r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "blender"}, headers=james)
-    assert r.status_code == 201 and r.json()["source"]["repo"] == "pointman-ai/pointman-blender", r.text
-    assert r.json()["version"] == "0.1.2"
+    assert r.status_code == 201 and r.json()["extension"]["source"]["repo"] == "pointman-ai/pointman-blender", r.text
+    assert r.json()["extension"]["version"] == "0.1.2"
     assert c.post("/v1/workspaces/ws_1/extensions", json={"repo": "rota"}, headers=gh["env"]["scene"]).status_code == 403
 
 
@@ -434,10 +454,11 @@ def test_install_on_a_machine_with_a_range(gh):
     c, james, mac = gh["client"], gh["james"], gh["env"]["mac"]
     c.post("/v1/workspaces/ws_1/extensions", json={"repo": "rota"}, headers=james)
     c.post("/api/agent/heartbeat", json={"info": {"hostname": "studio"}}, headers=mac)
-    ask = {"machine": "studio", "want": ">=0.1,<1"}
-    r = c.post("/v1/workspaces/ws_1/extensions/rota/install", json={**ask, "want": "soon"}, headers=james)
+    ask = {"nodes": [{"value": "studio"}], "want": ">=0.1,<1"}
+    r = c.post("/v1/workspaces/ws_1/extensions/rota:install", json={**ask, "want": "soon"}, headers=james)
     assert r.status_code == 400 and "isn't a version range" in r.json()["error"]["message"]
-    assert c.post("/v1/workspaces/ws_1/extensions/rota/install", json=ask, headers=james).status_code == 202
+    r = c.post("/v1/workspaces/ws_1/extensions/rota:install", json=ask, headers=james)
+    assert r.status_code == 200, r.text
     req = c.post("/api/requests/claim", json={"kinds": ["extension.install"], "machine": "studio"}, headers=mac).json()
     assert req["params"] == {"id": "rota", "version": "0.6.0", "want": ">=0.1,<1"}
 
@@ -448,11 +469,11 @@ def test_repos_are_named_pointman_and_the_old_mb_names_still_count(gh):
     c, james, fake = gh["client"], gh["james"], gh["fake"]
     fake.releases["pointman-ai/pointman-rota"] = {"v0.7.0": rota_files("0.7.0")}
     r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "rota"}, headers=james)
-    assert r.status_code == 201 and r.json()["source"]["repo"] == "pointman-ai/pointman-rota"
+    assert r.status_code == 201 and r.json()["extension"]["source"]["repo"] == "pointman-ai/pointman-rota"
     assert not any("/mb-rota/" in path for _, path in fake.calls)           # the new name was enough
     r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/mb-rota"}, headers=james)   # 0.6.0
-    assert r.status_code == 201 and r.json()["version"] == "0.7.0"         # the newest stays the latest
-    assert c.get("/v1/extensions/rota/versions", headers=james).json()["versions"] == ["0.7.0", "0.6.0"]
+    assert r.status_code == 201 and r.json()["extension"]["version"] == "0.7.0"         # the newest stays the latest
+    assert versions(c, james, "rota") == approved("0.7.0", "0.6.0")
 
     fake.releases["pointman-ai/pointman-rota"]["v0.8.0"] = rota_files("0.8.0")
     release(c, "pointman-ai/pointman-rota", "v0.8.0")
@@ -499,28 +520,29 @@ def test_githubs_machine_half_comes_from_its_own_repo_and_is_one_github(gh):
     release(c, "pointman-ai/mb-github", "v0.1.0")
     fake.releases["pointman-ai/pointman-github"] = {"v0.1.0": github_files()}
     r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "github"}, headers=james)
-    assert r.status_code == 201 and r.json()["source"]["repo"] == "pointman-ai/pointman-github"
+    assert r.status_code == 201 and r.json()["extension"]["source"]["repo"] == "pointman-ai/pointman-github", r.text
     assert c.get("/v1/extensions/github/package", headers=mac).status_code == 200
     fake.releases["pointman-ai/pointman-github"]["v0.2.0"] = github_files("0.2.0")
     release(c, "pointman-ai/pointman-github", "v0.2.0")
     until(lambda: catalogue(c, james).get("github", {}).get("version") == "0.2.0")
 
     def github():
-        mine = [e for e in c.get("/v1/workspaces/ws_1/extensions", headers=james).json() if e["id"] == "github"]
+        r = c.get("/v1/workspaces/ws_1/extensions", headers=james)
+        mine = [e for e in r.json()["extensions"] if e["id"]["value"] == "github"]
         assert len(mine) == 1
         return mine[0]
     e = github()
-    assert e["runs_in"] == "core" and e["adds"] == ["commands", "links", "accounts"] and e["nodes"] == []
-    assert "follows" in e["detail"]                                       # the App's, as before
+    assert e["runsIn"] == "RUNS_IN_CORE" and e["adds"] == ["ADDS_COMMANDS", "ADDS_LINKS", "ADDS_ACCOUNTS"]
+    assert "nodes" not in e and "hookUrl" in e["github"]                   # the App's, as before
     c.post("/api/agent/heartbeat", headers=mac, json={"info": {"hostname": "studio", "extensions": [
         {"id": "github", "version": "0.2.0", "state": "running"}]}})
-    assert [(n["machine"], n["version"]) for n in github()["nodes"]] == [("studio", "0.2.0")]
+    assert [(n["machine"]["value"], n["version"]) for n in github()["nodes"]] == [("studio", "0.2.0")]
 
     # the "/" menu: core's /github with the extension's verbs, once it's on a machine
     r = c.post("/v1/node/health", headers=mac, json={"machine": "studio", "parts": [
         {"id": "extension/github", "kind": "extension", "name": "GitHub", "version": "0.2.0", "state": "ok"}]})
     assert r.status_code < 300, r.text
-    menu = [x for x in c.get("/v1/workspaces/ws_1/commands", headers=james).json() if x["name"] == "github"]
+    menu = [x for x in c.get("/v1/workspaces/ws_1/commands", headers=james).json()["commands"] if x["name"] == "github"]
     assert len(menu) == 1 and menu[0]["extension"] == "github"
     assert [v["name"] for v in menu[0]["verbs"]] == ["get", "add"]       # the API's get (run), the extension's add
     assert menu[0]["verbs"][-1]["form"] == "account"
@@ -529,13 +551,17 @@ def test_githubs_machine_half_comes_from_its_own_repo_and_is_one_github(gh):
     # posted, the extension's go to its machine, and core's get is run, not posted
     from tests.test_board import channel_id
     general = channel_id(c, gh["env"]["james"], "general")
-    thr = c.post(f"/v1/workspaces/ws_1/channels/ch_{general}/threads", headers=james,
-                 json={"title": "GitHub", "text": "hi"}).json()["id"]
+    thr = c.post("/v1/workspaces/ws_1/threads", headers=james, json={
+        "channel": {"value": f"ch_{general}"}, "title": "GitHub", "blocks": [{"text": {"markdown": "hi"}}]}).json()
+    thr = thr["thread"]["id"]["value"]
 
     def post(text):
-        return c.post(f"/v1/workspaces/ws_1/threads/{thr}/posts", json={"text": text}, headers=james)
+        return c.post("/v1/workspaces/ws_1/posts", headers=james, json={
+            "thread": {"value": thr}, "blocks": [{"text": {"markdown": text}}]})
     r = post("/github add work")
-    assert r.status_code == 201 and r.json()["extension"]["command"] == "github.add", r.text
+    assert r.status_code == 201, r.text
+    [answer] = [b["extensionAnswer"] for b in r.json()["post"]["blocks"] if "extensionAnswer" in b]
+    assert answer["command"] == "github.add", r.text
     assert "/github takes one of: get, add" in post("/github frob").json()["error"]["message"]
     assert "/github takes one of: get, add" in post("/github").json()["error"]["message"]
     assert "run, not posted" in post("/github get").json()["error"]["message"]
@@ -551,7 +577,7 @@ def test_a_profile_is_released_as_an_extension(gh):
     loupe = LOUPE.format(more="")
     fake.releases["pointman-ai/pointman-loupe"] = {"v0.3.0": {"extension.toml": loupe, "AGENT.md": "You design.\n"}}
     r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "loupe"}, headers=james)
-    assert r.status_code == 201 and r.json()["version"] == "0.3.0", r.text
+    assert r.status_code == 201 and r.json()["extension"]["version"] == "0.3.0", r.text
     assert "loupe" in catalogue(c, james)
     fake.releases["pointman-ai/pointman-loupe"]["v0.4.0"] = {"extension.toml": loupe.replace(
         '"0.3.0"', '"0.4.0"').replace('rules = ["Bash(xcodebuild:*)"]', 'rules = ["Bash(sudo rm:*)"]')}
@@ -580,16 +606,16 @@ def test_a_process_with_a_behaviour_keeps_its_skill_and_stays_a_process(gh):
                                           "skills/colours/blocks.md", "skills/markers.md"]
         assert tar.extractfile("SKILLS.md").read() == b"---\nname: resolve\n---\nKeep the timeline clean.\n"
 
-    def listed() -> dict:
-        return {e["id"]: e for e in c.get("/v1/workspaces/ws_1/extensions", headers=james).json()}["cutter"]
+    def cutter() -> dict:
+        return listed(c, james)["cutter"]
 
-    got = listed()
-    assert (got["kind"], got["runs_in"], got["adds"], got["state"], got["agents"]) == \
-        ("extension", "node", ["guidance"], "available", [])
+    got = cutter()
+    assert (got["kind"], got["runsIn"], got["adds"], got["state"], got.get("agents")) == \
+        ("KIND_EXTENSION", "RUNS_IN_NODE", ["ADDS_GUIDANCE"], "STATE_AVAILABLE", None)
     hb = {"hostname": "studio", "extensions": [{"id": "cutter", "version": "0.5.0", "state": "running"}]}
     assert c.post("/api/agent/heartbeat", json={"info": hb}, headers=gh["env"]["mac"]).status_code == 200
-    got = listed()
-    assert got["state"] == "ready" and [n["machine"] for n in got["nodes"]] == ["studio"]
+    got = cutter()
+    assert got["state"] == "STATE_READY" and [n["machine"]["value"] for n in got["nodes"]] == ["studio"]
     conn = db.connect(gh["env"]["data"] / "board.db")
     try:
         assert "cutter" not in agent_extensions.behaviours(gh["env"]["app"].state.ctx.registry, conn, 1)
