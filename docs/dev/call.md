@@ -31,6 +31,15 @@ is: any extension can hold a call in one, and the apps carry one call view for i
     anything else.
 - **No snapshot,** no `pane` frame through core either way, and never idle while a path is attached. A call
   pane is its opener's only: another device joins by opening its own.
+- **What starts one** (VOICE-10; cairn, 17032 [20418]): the voice extension's `[[panes]] call` with `opens =
+  ["command"]`, opened by a command's answer (`pane: {open: "call", target: {call}}`, [panes.md](panes.md#opening-a-pane)):
+  - `voice.call`, the command behind `/voice call @research @design`, starts a call and opens it on the device that ran it;
+  - `voice.join` `{call}`, the call post's Join button, opens it on the device that tapped it.
+
+  The apps open a call only when that device asked for one: `/voice call` sent from it, a button running `voice.call` or
+  `voice.join` on a voice post, the thread's Call menu, or Join on a call panel. A call panel that comes back with a saved
+  layout opens no call and no mic, and offers Join. Under any other command names, a Join tap opens "Not in this call
+  here", and Join has to be tapped a second time.
 
 ## What the node's `opened` carries
 
