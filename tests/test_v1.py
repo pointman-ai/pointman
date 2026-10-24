@@ -1468,9 +1468,10 @@ def test_the_thread_screen_and_profiles(env):
     for change in ({"description": "x" * 601}, {"name": "x" * 65}, {"handle": "x" * 33}):
         r = c.patch("/v1/me", json={"changes": change}, headers=james)
         assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == f"changes.{[*change][0]}", r.text
-    # on the trimmed values
-    me = ok(c.patch("/v1/me", json={"changes": {"description": "x" * 600 + " ", "name": " " + "J" * 64 + " "}},
-                    headers=james))["me"]
+    # on the value as sent, as every .proto limit is (clients trim before they send): a space more is too long
+    r = c.patch("/v1/me", json={"changes": {"description": "x" * 600 + " "}}, headers=james)
+    assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "changes.description", r.text
+    me = ok(c.patch("/v1/me", json={"changes": {"description": "x" * 600, "name": "J" * 64}}, headers=james))["me"]
     assert me["description"] == "x" * 600 and me["name"] == "J" * 64
 
 
