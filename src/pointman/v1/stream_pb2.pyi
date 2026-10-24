@@ -4,7 +4,6 @@ from buf.validate import validate_pb2 as _validate_pb2
 from google.protobuf import duration_pb2 as _duration_pb2
 from google.protobuf import struct_pb2 as _struct_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
-from pointman.v1 import blocks_pb2 as _blocks_pb2
 from pointman.v1 import common_pb2 as _common_pb2
 from pointman.v1 import events_pb2 as _events_pb2
 from pointman.v1 import ids_pb2 as _ids_pb2
@@ -381,14 +380,7 @@ class TermCtlFrame(_message.Message):
     def __init__(self, id: _Optional[_Union[_ids_pb2.TerminalId, _Mapping]] = ..., resize: _Optional[_Union[TermCtlFrame.Resize, _Mapping]] = ..., keys: _Optional[_Union[TermCtlFrame.Keys, _Mapping]] = ..., close: _Optional[_Union[TermCtlFrame.Close, _Mapping]] = ..., reattach: _Optional[_Union[TermCtlFrame.Reattach, _Mapping]] = ..., opened: _Optional[_Union[TermCtlFrame.Opened, _Mapping]] = ..., closed: _Optional[_Union[TermCtlFrame.Closed, _Mapping]] = ..., direct: _Optional[_Union[TermCtlFrame.Direct, _Mapping]] = ..., driver: _Optional[_Union[TermCtlFrame.Driver, _Mapping]] = ..., resumed: _Optional[_Union[TermCtlFrame.Resumed, _Mapping]] = ..., resume: _Optional[_Union[TermCtlFrame.Resume, _Mapping]] = ..., away: _Optional[_Union[TermCtlFrame.Away, _Mapping]] = ...) -> None: ...
 
 class PaneFrame(_message.Message):
-    __slots__ = ("id", "seq", "set", "patch", "input", "refused", "file")
-    class Set(_message.Message):
-        __slots__ = ("blocks", "board")
-        BLOCKS_FIELD_NUMBER: _ClassVar[int]
-        BOARD_FIELD_NUMBER: _ClassVar[int]
-        blocks: _containers.RepeatedCompositeFieldContainer[_blocks_pb2.Block]
-        board: _struct_pb2.Struct
-        def __init__(self, blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., board: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
+    __slots__ = ("id", "seq", "set", "patch", "input", "refused", "file", "edit")
     class Patch(_message.Message):
         __slots__ = ("ops",)
         class Op(_message.Message):
@@ -403,13 +395,11 @@ class PaneFrame(_message.Message):
         OPS_FIELD_NUMBER: _ClassVar[int]
         ops: _containers.RepeatedCompositeFieldContainer[PaneFrame.Patch.Op]
         def __init__(self, ops: _Optional[_Iterable[_Union[PaneFrame.Patch.Op, _Mapping]]] = ...) -> None: ...
-    class Input(_message.Message):
-        __slots__ = ("kind", "fields")
-        KIND_FIELD_NUMBER: _ClassVar[int]
-        FIELDS_FIELD_NUMBER: _ClassVar[int]
-        kind: str
-        fields: _struct_pb2.Struct
-        def __init__(self, kind: _Optional[str] = ..., fields: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
+    class Edit(_message.Message):
+        __slots__ = ("edits",)
+        EDITS_FIELD_NUMBER: _ClassVar[int]
+        edits: _containers.RepeatedCompositeFieldContainer[_panes_pb2.PaneEdit]
+        def __init__(self, edits: _Optional[_Iterable[_Union[_panes_pb2.PaneEdit, _Mapping]]] = ...) -> None: ...
     class Refused(_message.Message):
         __slots__ = ("input", "reason")
         INPUT_FIELD_NUMBER: _ClassVar[int]
@@ -441,14 +431,16 @@ class PaneFrame(_message.Message):
     INPUT_FIELD_NUMBER: _ClassVar[int]
     REFUSED_FIELD_NUMBER: _ClassVar[int]
     FILE_FIELD_NUMBER: _ClassVar[int]
+    EDIT_FIELD_NUMBER: _ClassVar[int]
     id: _ids_pb2.PaneId
     seq: int
-    set: PaneFrame.Set
+    set: _panes_pb2.PaneContent
     patch: PaneFrame.Patch
-    input: PaneFrame.Input
+    input: _panes_pb2.PaneInput
     refused: PaneFrame.Refused
     file: PaneFrame.File
-    def __init__(self, id: _Optional[_Union[_ids_pb2.PaneId, _Mapping]] = ..., seq: _Optional[int] = ..., set: _Optional[_Union[PaneFrame.Set, _Mapping]] = ..., patch: _Optional[_Union[PaneFrame.Patch, _Mapping]] = ..., input: _Optional[_Union[PaneFrame.Input, _Mapping]] = ..., refused: _Optional[_Union[PaneFrame.Refused, _Mapping]] = ..., file: _Optional[_Union[PaneFrame.File, _Mapping]] = ...) -> None: ...
+    edit: PaneFrame.Edit
+    def __init__(self, id: _Optional[_Union[_ids_pb2.PaneId, _Mapping]] = ..., seq: _Optional[int] = ..., set: _Optional[_Union[_panes_pb2.PaneContent, _Mapping]] = ..., patch: _Optional[_Union[PaneFrame.Patch, _Mapping]] = ..., input: _Optional[_Union[_panes_pb2.PaneInput, _Mapping]] = ..., refused: _Optional[_Union[PaneFrame.Refused, _Mapping]] = ..., file: _Optional[_Union[PaneFrame.File, _Mapping]] = ..., edit: _Optional[_Union[PaneFrame.Edit, _Mapping]] = ...) -> None: ...
 
 class PaneCtlFrame(_message.Message):
     __slots__ = ("id", "opened", "title", "context", "resend", "get", "close", "closed", "direct", "controlled", "control", "resume")

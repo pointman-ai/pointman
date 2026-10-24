@@ -471,9 +471,12 @@ each a node's message and an app's. A frame's ops are oneofs inside it: 11 for `
   a pane input's fields and an extension's target. Their whole numbers come back as integers today; stock protobuf
   writers make them doubles (an MCP request's `"id": 3` is written `3.0` by Python and by buffa), so the switch needs
   a decision there.
-- **Coming in from others:** a command's params become jobs.proto's `JobParams` (typesjobs), and a pane's content,
-  input and edits panes.proto's `PaneContent`, `PaneInput` and `PaneEdit` (TYPES-9), with `edit` beside today's
-  `patch` until the switch. Their JSON is the same as the frame's own messages today, except params.
+- **A pane's content** is panes.proto's `PaneContent`, its inputs `PaneInput` and its changes `PaneEdit`s (`edit`,
+  TYPES-9), beside today's JSON Patch (`patch`) until the switch. Core's relay takes a typed `set` and `edit` from a
+  node on the typed protocol, checked as those messages, passes them on as they are, and keeps the snapshot with the
+  edits applied all or none (typed/pane_edits.py, as the node and the apps apply them); an edit of a kind it doesn't
+  know is passed on, but leaves no snapshot until the next `set`. A `set` of today's block dicts is read one way.
+- **Coming in from others:** a command's params become jobs.proto's `JobParams` (typesjobs).
 
 **What the apps need (TYPES-11, loupe):**
 

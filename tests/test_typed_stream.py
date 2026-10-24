@@ -13,8 +13,8 @@ from messageboard.server import panes, terminals
 from messageboard.typed import blocks
 from messageboard.typed import stream as T
 from pointman.v1 import stream_pb2 as S
-from tests.test_stream import APP, HELLO, connect, core, events, replies  # noqa: F401  (core: a fixture)
 from tests.test_server import make_token
+from tests.test_stream import APP, HELLO, connect, core, events, replies  # noqa: F401  (core: a fixture)
 
 FIXTURES = pathlib.Path(__file__).parent.parent / "proto" / "fixtures" / "stream"
 KINDS = {"hello", "welcome", "call", "reply", "command", "cancel", "update", "error", "config", "themes", "event",
@@ -44,7 +44,7 @@ def test_every_kind_and_op_has_its_fixture():
     seen = {kind: {c["today"].get("op") for c in got[kind]} for kind in ("term_ctl", "pane_ctl", "pane")}
     assert seen["term_ctl"] == ops(S.TermCtlFrame) and len(seen["term_ctl"]) == 11
     assert seen["pane_ctl"] == ops(S.PaneCtlFrame) and len(seen["pane_ctl"]) == 11
-    assert seen["pane"] == ops(S.PaneFrame) and len(seen["pane"]) == 5
+    assert seen["pane"] == ops(S.PaneFrame) and len(seen["pane"]) == 6      # edit beside patch until the switch
 
 
 @pytest.mark.parametrize(("kind", "case"), CASES, ids=[f"{k}: {c['name']}" for k, c in CASES])
@@ -57,7 +57,9 @@ def test_a_frame_reads_and_writes_back_the_same(kind, case):
         return
     f = T.frame_pb(case["today"])
     assert f == typed                                               # today's frame, read
-    assert T.frame_dict(f) == case["today"]                         # and written back exactly
+    if case.get("one_way"):
+        return                                                      # a node's before TYPES-9: written back typed
+    assert json.dumps(T.frame_dict(f), sort_keys=True) == json.dumps(case["today"], sort_keys=True)  # exactly: 2 as 2
 
 
 @pytest.mark.parametrize(("kind", "case"), [(k, c) for k, c in CASES if k in ("term", "term_ctl", "pane", "pane_ctl")],
@@ -134,11 +136,11 @@ def typed_core(tmp_path, monkeypatch):
 
 
 def test_every_frame_on_a_live_stream_is_made_through_the_classes_too(typed_core):
-    core = typed_core
-    c, james, scene = core["c"], core["james"], core["scene"]
+    k = typed_core
+    c, james, scene = k["c"], k["james"], k["scene"]
     hello = {**HELLO, "extensions": [{"id": "resolve", "version": "1.0.0", "state": "running"}],
              "clients": [{"id": "codex", "version": "0.154.0", "how": "pointman"}]}
-    with connect(c, core["mac"], hello) as (ws, welcome):
+    with connect(c, k["mac"], hello) as (ws, welcome):
         assert welcome["t"] == "welcome" and welcome["term_resume"] == terminals.RESUME_SECONDS
         ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/api/nodes", "query": {}, "headers": {},
                       "body": None})
@@ -161,7 +163,7 @@ def test_every_frame_on_a_live_stream_is_made_through_the_classes_too(typed_core
         ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/v1/me"})
         assert replies(ws, 1)[2]["body"]["handle"] == "james"
         ws.send_json({"t": "panes_held", "ids": []})
-    lines = noted(core["typed"])
+    lines = noted(k["typed"])
     sent = {(n["t"], n["op"]) for n in lines if n["way"] == "sent"}
     assert {("welcome", None), ("reply", None), ("command", None), ("cancel", None), ("error", None),
             ("event", "thread.created")} <= sent
@@ -188,4 +190,6 @@ def test_blocks_in_a_panes_set_come_back_as_the_apps_read_them():
         {"type": "someday", "id": "x", "wide": 2}]}                 # a kind with no family: kept whole (Custom)
     f = T.frame_pb(d)
     assert [b.WhichOneof("family") for b in f.pane.set.blocks] == ["chart", "layout", "custom"]
-    assert blocks.same(T.frame_dict(f), d)
+    assert blocks.same([blocks.block_dict(b) for b in f.pane.set.blocks], d["blocks"])
+    assert T.frame_dict(f)["blocks"][1] == {"name": "row", "layout": {"stack": {"children": [
+        {"name": "t", "text": {"markdown": "hi"}}], "horizontal": True}}}     # written back as the node sends them now

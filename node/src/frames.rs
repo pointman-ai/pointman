@@ -15,8 +15,10 @@
 //!   `term_resume`, in seconds today), a terminal's and a page's bytes base64 both ways, a file's `last` is `!more`.
 //! - **What stays free-form** (a call's query and body, a reply's body, a job's params, a board, a patch's values, a
 //!   pane input's fields, a target) comes back with its whole numbers as integers: a Struct keeps each as a double.
-//! - **Blocks** in a pane's `set`: text and heading typed, every other kind kept whole as a Custom block (its type, and
-//!   its fields as a Struct). Core's typed/blocks.py types more families (a Chart where the node keeps Custom), which
+//! - **A pane's content** is panes.proto's PaneContent and its changes PaneEdits (`edit`, TYPES-9). A `set` from a node
+//!   on the typed protocol has blocks.proto's blocks and is written back so; one from before it has today's block
+//!   dicts, read one way: text and heading typed, every other kind kept whole as a Custom block (its type, and its
+//!   fields as a Struct). Core's typed/blocks.py types more families (a Chart where the node keeps Custom), which
 //!   matters only before the switch: from then the node never converts today's block dicts, since extensions hand it
 //!   Blocks already (pane.set typed, TYPES-9).
 //! - **An event** is core's to make (from its EventOut), one way: [`today`] writes none.
@@ -141,6 +143,21 @@ fn plain(v: &PbValue) -> Value {
         Some(PbKind::StructValue(s)) => plain_struct(s),
         Some(PbKind::ListValue(l)) => Value::Array(l.values.iter().map(plain).collect()),
     }
+}
+
+/// Plain JSON with its whole numbers as integers: a Struct or Value inside a message keeps each as a double.
+fn ints(v: Value) -> Value {
+    match v {
+        Value::Number(n) => n.as_f64().filter(|_| n.is_f64()).map_or(Value::Number(n), whole),
+        Value::Array(a) => Value::Array(a.into_iter().map(ints).collect()),
+        Value::Object(o) => Value::Object(o.into_iter().map(|(k, v)| (k, ints(v))).collect()),
+        v => v,
+    }
+}
+
+/// A set's blocks as blocks.proto's JSON, not today's block dicts: none says its `type` (core's panes.typed).
+fn typed_blocks(blocks: &[Value]) -> bool {
+    !blocks.is_empty() && blocks.iter().all(|b| b.as_object().is_some_and(|o| !o.contains_key("type")))
 }
 
 /// A Struct as a JSON object, its keys in order.
@@ -600,12 +617,28 @@ pub fn pane(v: &Value) -> Option<pb::PaneFrame> {
         pb::PaneFrame { id: id!(PaneId, text(d.get("id")?)?).into(), seq: int(d.get("seq")?)?, ..Default::default() };
     let op: p::Op = match d.get("op").and_then(Value::as_str)? {
         "set" => {
-            let mut s = p::Set::default();
+            let mut s = pb::PaneContent::default();
             match d.get("board") {
                 Some(board) => s.board = object(board)?.into(),
-                None => s.blocks = d.get("blocks")?.as_array()?.iter().map(block_pb).collect::<Option<_>>()?,
+                None => {
+                    let blocks = d.get("blocks")?.as_array()?;
+                    s.blocks = if typed_blocks(blocks) {
+                        // a node on the typed protocol sends blocks.proto's (TYPES-9)
+                        blocks.iter().map(|b| serde_json::from_value(b.clone()).ok()).collect::<Option<_>>()?
+                    } else {
+                        blocks.iter().map(block_pb).collect::<Option<_>>()?
+                    };
+                }
             }
             s.into()
+        }
+        "edit" => {
+            let edits = d.get("edits")?.as_array()?;
+            let edits = edits
+                .iter()
+                .map(|e| e.as_object().and_then(|_| serde_json::from_value::<pb::PaneEdit>(e.clone()).ok()))
+                .collect::<Option<_>>()?;
+            p::Edit { edits, ..Default::default() }.into()
         }
         "patch" => {
             let mut x = p::Patch::default();
@@ -623,7 +656,8 @@ pub fn pane(v: &Value) -> Option<pb::PaneFrame> {
         "input" => {
             let event = d.get("event")?.as_object()?;
             let fields: Obj = event.iter().filter(|(k, _)| *k != "kind").map(|(k, v)| (k.clone(), v.clone())).collect();
-            p::Input { kind: text(event.get("kind")?)?, fields: pb_struct(&fields).into(), ..Default::default() }.into()
+            pb::PaneInput { kind: text(event.get("kind")?)?, fields: pb_struct(&fields).into(), ..Default::default() }
+                .into()
         }
         "refused" => {
             p::Refused { input: int(d.get("input")?)?, reason: text_or(d, "reason", "")?, ..Default::default() }.into()
@@ -1096,10 +1130,17 @@ fn pane_out(f: &pb::PaneFrame) -> Option<Value> {
         Op::Set(x) => match x.board.as_option() {
             Some(board) => ("set", json!({"board": plain_struct(board)})),
             None => {
-                let blocks: Vec<Value> = x.blocks.iter().map(block_dict).collect::<Option<_>>()?;
+                // as the node sends them now: blocks.proto's, in their JSON
+                let blocks: Vec<Value> =
+                    x.blocks.iter().map(|b| serde_json::to_value(b).ok().map(ints)).collect::<Option<_>>()?;
                 ("set", json!({"blocks": blocks}))
             }
         },
+        Op::Edit(x) => {
+            let edits: Vec<Value> =
+                x.edits.iter().map(|e| serde_json::to_value(e).ok().map(ints)).collect::<Option<_>>()?;
+            ("edit", json!({"edits": edits}))
+        }
         Op::Patch(x) => {
             let ops: Vec<Value> = x
                 .ops
@@ -1461,6 +1502,9 @@ mod tests {
                 continue; // one way: core makes them from its EventOut
             }
             assert_eq!(typed(&c["today"]).as_ref(), Some(&frame), "{what}: today's frame read");
+            if c["one_way"] == true {
+                continue; // a node's before TYPES-9: its blocks are written back as blocks.proto's
+            }
             let written = today(&frame).unwrap_or_else(|| panic!("{what}: not written"));
             assert!(alike(&written, &c["today"]), "{what}: today's frame written as {written}");
         }
@@ -1658,8 +1702,10 @@ mod tests {
             .collect();
         assert_eq!(families, ["text", "text", "text", "custom", "custom", "custom"]);
         assert_eq!(s.blocks[0].name.as_deref(), Some("h"));
-        let back = today(&f).unwrap();
-        assert!(alike(&back["blocks"], &blocks), "{}", back["blocks"]);
+        let back: Vec<Value> = s.blocks.iter().map(|b| block_dict(b).unwrap()).collect();
+        assert!(alike(&Value::Array(back), &blocks), "read the way they came");
+        let written = today(&f).unwrap();
+        assert_eq!(written["blocks"][0], json!({"name": "h", "text": {"markdown": "PR 42", "heading": {"level": 2, "subtitle": "merged"}}}));
         // a block that isn't an object: the frame isn't one
         let v = json!({"t": "pane", "id": "pane_12", "seq": 3, "op": "set", "blocks": ["text"]});
         assert_eq!(typed(&v), None);
