@@ -19,7 +19,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, List, ListItem, ListState, Paragraph, Tabs, Wrap};
 use ratatui::Frame;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::admin::{hhmm, local_hhmm};
 use super::api;
@@ -105,7 +105,7 @@ impl Screen {
     }
 }
 
-/// A machine as GET …/nodes says it is.
+/// A machine as ListNodes says it is.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Machine {
     pub name: String,
@@ -140,29 +140,34 @@ fn list(v: &Value) -> &[Value] {
 }
 
 impl Machine {
-    pub fn from(n: &Value) -> Machine {
-        let stream = n["via"] == "stream";
+    /// One of ListNodes' nodes, its sessions' agents by handle from the answer's `linked` members.
+    pub fn from(n: &Value, linked: &Value) -> Machine {
+        let stream = n["via"] == "VIA_STREAM";
+        let handle = |agent: &Value| match list(&linked["members"]).iter().find(|m| m["id"] == *agent) {
+            Some(m) => text(&m["handle"]),
+            None => text(&agent["value"]),
+        };
         Machine {
             name: text(&n["name"]),
             platform: text(&n["platform"]),
             version: text(&n["version"]),
             up: stream || n["online"] == true,
             stream,
-            last_seen: n["last_seen_at"].as_str().map(str::to_string),
-            disk_free_gb: n["disk_free_gb"].as_f64(),
+            last_seen: n["lastSeenAt"].as_str().map(str::to_string),
+            disk_free_gb: n["diskFreeGb"].as_f64(),
             extensions: list(&n["extensions"])
                 .iter()
-                .map(|e| (text(&e["id"]), text(&e["version"]), text(&e["state"])))
+                .map(|e| (text(&e["id"]["value"]), text(&e["version"]), text(&e["state"])))
                 .collect(),
             sessions: list(&n["sessions"])
                 .iter()
                 .map(|x| Session {
-                    handle: text(&x["handle"]),
-                    state: text(&x["state"]),
-                    since: x["state_since"].as_str().map(str::to_string),
+                    handle: handle(&x["agent"]),
+                    state: text(&x["state"]).trim_start_matches("STATE_").to_lowercase(),
+                    since: x["stateSince"].as_str().map(str::to_string),
                 })
                 .collect(),
-            usage: list(&n["usage"]).iter().map(|u| (text(&u["who"]), u["ram_mb"].as_f64().unwrap_or(0.0))).collect(),
+            usage: list(&n["usage"]).iter().map(|u| (text(&u["who"]), u["ramMb"].as_f64().unwrap_or(0.0))).collect(),
         }
     }
 
@@ -205,11 +210,12 @@ impl View {
         }
     }
 
-    /// What the last ask for the machines got, at `at` (HH:MM). A failed ask keeps the machines from before.
-    pub fn took(&mut self, got: Result<Vec<Value>, String>, at: &str) {
+    /// What the last ask for the machines got (ListNodes' answer), at `at` (HH:MM). A failed ask keeps the machines
+    /// from before.
+    pub fn took(&mut self, got: Result<Value, String>, at: &str) {
         match got {
-            Ok(nodes) => {
-                self.machines = nodes.iter().map(Machine::from).collect();
+            Ok(answer) => {
+                self.machines = list(&answer["nodes"]).iter().map(|n| Machine::from(n, &answer["linked"])).collect();
                 self.news = Ok(format!("updated {at}"));
             }
             Err(e) => self.news = Err(e),
@@ -519,17 +525,19 @@ fn one_line(s: &str) -> String {
 }
 
 /// Asks for the machines every few seconds, as this machine's node, while the view is open.
-fn follow(tx: mpsc::Sender<Result<Vec<Value>, String>>) {
+fn follow(tx: mpsc::Sender<Result<Value, String>>) {
     let mut ws: Option<String> = None;
     loop {
-        let got = (|| -> Result<Vec<Value>> {
+        let got = (|| -> Result<Value> {
             let board = super::board()?;
             let core = api::Core::with_timeout(&board.server, &board.token, Duration::from_secs(10))?;
             let ws = match &ws {
                 Some(ws) => ws.clone(),
                 None => ws.insert(api::workspace(&core)?).clone(),
             };
-            Ok(core.get(&format!("/v1/workspaces/{ws}/nodes"))?.as_array().cloned().unwrap_or_default())
+            // a page holds 200, more machines than a workspace has
+            let req = json!({"workspace": {"value": ws}, "page": {"limit": 200}});
+            super::typed::call(&core, "NodeService.ListNodes", req)
         })();
         if tx.send(got.map_err(|e| format!("{e:#}"))).is_err() {
             return;
@@ -612,19 +620,23 @@ mod tests {
         assert!(!v.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
     }
 
-    fn nodes() -> Vec<Value> {
-        vec![
-            json!({"id": "node_1", "name": "mac-m4", "machine": "mac-m4", "platform": "darwin", "version": "0.1.0",
-                   "online": false, "via": "stream", "disk_free_gb": 212.4,
-                   "extensions": [{"id": "rota", "version": "0.13.1", "state": "running"},
-                                  {"id": "opendesign", "version": "0.1.1", "state": "failed"}],
-                   "sessions": [{"handle": "loupe", "state": "working", "state_since": "2026-10-21T13:47:00Z"},
-                                {"handle": "cairn", "state": "idle", "state_since": "2026-10-21T12:00:00Z"}],
-                   "usage": [{"who": "loupe", "agent": true, "ram_mb": 2150.0, "procs": 9},
-                             {"who": "a1b2c3d4", "agent": false, "ram_mb": 480.0, "procs": 3}]}),
-            json!({"id": "node_2", "name": "jamess-macbook-air", "version": "0.1.0", "online": false, "via": "http",
-                   "last_seen_at": "2026-10-21T13:21:00Z"}),
-        ]
+    /// ListNodes' answer.
+    fn nodes() -> Value {
+        json!({"nodes": [
+            {"id": {"value": "node_1"}, "name": "mac-m4", "machine": {"value": "mac-m4"}, "platform": "darwin",
+             "version": "0.1.0", "via": "VIA_STREAM", "diskFreeGb": 212.4,
+             "extensions": [{"id": {"value": "rota"}, "version": "0.13.1", "state": "running"},
+                            {"id": {"value": "opendesign"}, "version": "0.1.1", "state": "failed"}],
+             "sessions": [{"agent": {"value": "mem_7"}, "state": "STATE_WORKING", "stateSince": "2026-10-21T13:47:00Z"},
+                          {"agent": {"value": "mem_9"}, "state": "STATE_IDLE", "stateSince": "2026-10-21T12:00:00Z"}],
+             "usage": [{"who": "loupe", "agent": true, "ramMb": 2150.0, "procs": 9},
+                       {"who": "a1b2c3d4", "ramMb": 480.0, "procs": 3}]},
+            {"id": {"value": "node_2"}, "name": "jamess-macbook-air", "version": "0.1.0", "via": "VIA_HTTP",
+             "lastSeenAt": "2026-10-21T13:21:00Z"},
+        ], "linked": {"members": [
+            {"id": {"value": "mem_7"}, "kind": "KIND_AGENT", "handle": "loupe", "name": "Loupe"},
+            {"id": {"value": "mem_9"}, "kind": "KIND_AGENT", "handle": "cairn", "name": "Cairn"},
+        ]}})
     }
 
     /// The view drawn on a 100 × 30 terminal, a line each.
