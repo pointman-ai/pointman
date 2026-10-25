@@ -185,6 +185,8 @@ struct ForumThread: Codable, Hashable, Identifiable {
     var task: PostTask? = nil
     /// the last post you've read it to (core's `read_through`): its mentions of you past it are what you haven't seen
     var readThrough: Int? = nil
+    /// archived (MB-638): readable, but nothing changes in it until a person unarchives it
+    var archived: ThreadArchive? = nil
 }
 
 /// A link pinned to a thread (a post that's `/pin <link> [title]`; `/unpin` takes it off).

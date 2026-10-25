@@ -152,10 +152,14 @@ struct MessageRow: View {
     /// the root on top of its own side thread: its menu offers Pin with Side Thread (MB-624)
     var sideRoot = false
     @State private var hovering = false
+    /// its thread is archived (MB-638): read and copy, pin, follow; no react, reply, edit or delete
+    @Environment(\.threadArchived) private var archived
 
     static let quickReactions = ["👍", "👀", "✅", "❤️", "😂", "🔥"]
 
     private var mine: Bool { message.author?.id == model.me?.id }
+    /// it can be reacted to and replied to: not deleted, nor in an archived thread
+    private var open: Bool { !message.deleted && !archived }
 
     /// the chips it shows (MB-526, MB-618, EXT-83): its tasks and its links; none on a deleted post
     private var chips: [PostChip] { PostChip.on(message, threadTask: threadTask) }
@@ -257,7 +261,7 @@ struct MessageRow: View {
                     AttachmentsView(message: message)
                 }
                 if !message.reactions.isEmpty {
-                    ReactionsRow(reactions: message.reactions, onReact: onReact)
+                    ReactionsRow(reactions: message.reactions, onReact: onReact).disabled(archived)
                 }
                 if let side = message.side, let onSide {
                     SideThreadLine(side: side, onOpen: onSide)
@@ -281,7 +285,7 @@ struct MessageRow: View {
         }
         .onHover { hovering = $0 }
         .contextMenu {
-            Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } }
+            if !archived { Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } } }
             replyItems
             openTask
             PinMenuItems(message: message, sideRoot: sideRoot)          // Pin, Unpin, Pin with Side Thread (MB-624)
@@ -298,7 +302,7 @@ struct MessageRow: View {
             if let spec = message.chart {
                 Button("Copy Data as CSV") { Pasteboard.copy(spec.csv) }
             }
-            if mine && !message.deleted && !message.isDailies {
+            if mine && open && !message.isDailies {
                 Divider()
                 Button("Edit…") { onEdit() }
                 Button("Delete", role: .destructive) { onDelete() }
@@ -310,10 +314,10 @@ struct MessageRow: View {
     /// post.follow in keys.toml).
     @ViewBuilder private var replyItems: some View {
         if !message.deleted {
-            if let onReply {
+            if let onReply, !archived {
                 Button(message.sideOf == nil ? "Reply in Side Thread" : "Reply") { onReply() }
             }
-            if let onQuoteInThread {
+            if let onQuoteInThread, !archived {
                 Button("Quote in Thread") { onQuoteInThread() }
             }
             if message.side != nil, let on = model.following(Replies.root(of: message)) {
@@ -357,14 +361,16 @@ struct MessageRow: View {
     /// Slack-style: quick reactions and a menu, floating over the post's corner on hover.
     private var actions: some View {
         HStack(spacing: 0) {
-            ForEach(Self.quickReactions.prefix(4), id: \.self) { e in
-                Button { onReact(e) } label: { Text(e).frame(width: 26, height: 24).hoverTarget() }
-                    .buttonStyle(.plain).help("React \(e)")
-                    .accessibilityLabel("React \(e)")
+            if !archived {                              // an archived thread takes no reactions (MB-638)
+                ForEach(Self.quickReactions.prefix(4), id: \.self) { e in
+                    Button { onReact(e) } label: { Text(e).frame(width: 26, height: 24).hoverTarget() }
+                        .buttonStyle(.plain).help("React \(e)")
+                        .accessibilityLabel("React \(e)")
+                }
+                Divider().frame(height: 16).padding(.horizontal, 2)
             }
-            Divider().frame(height: 16).padding(.horizontal, 2)
             Menu {
-                Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } }
+                if !archived { Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } } }
                 replyItems
                 openTask
                 showInFinder
@@ -377,7 +383,7 @@ struct MessageRow: View {
                 if let spec = message.chart {
                     Button("Copy Data as CSV") { Pasteboard.copy(spec.csv) }
                 }
-                if mine && !message.deleted && !message.isDailies {
+                if mine && open && !message.isDailies {
                     Divider()
                     Button("Edit…") { onEdit() }
                     Button("Delete", role: .destructive) { onDelete() }

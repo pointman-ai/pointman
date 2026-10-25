@@ -364,6 +364,8 @@ private struct PanelFrame: View {
                             Pasteboard.copy(PostActions.thread(t))
                             model.notice = "Copied the thread's link"
                         }
+                        // Archive or Unarchive, once it's known which (MB-638)
+                        ArchiveItem(thread: t, channel: nil, archived: model.archives.knows(t) ? model.archives.state(of: t) != nil : nil)
                         Divider()
                     }
                     if panel.content?.kind == .terminal,

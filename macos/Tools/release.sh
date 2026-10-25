@@ -151,7 +151,9 @@ else
 fi
 submit() {   # notarytool's answer, or its log and a stop
     local answer id
-    answer=$(xcrun notarytool submit "$1" $notary --wait --output-format json)
+    # NOTARY_WAIT_WRAP, when set, is a command the wait runs under, its stdout notarytool's alone: mac-m4's ship sets
+    # `sh ~/Documents/loupe-heavy.sh idle loupe-ship --`, so its build lane is free while Apple checks (MB-636)
+    answer=$(${=NOTARY_WAIT_WRAP:-} xcrun notarytool submit "$1" $notary --wait --output-format json)
     id=$(print -r -- "$answer" | plutil -extract id raw -o - -)
     if [[ $(print -r -- "$answer" | plutil -extract status raw -o - -) != Accepted ]]; then
         xcrun notarytool log "$id" $notary >&2 || true

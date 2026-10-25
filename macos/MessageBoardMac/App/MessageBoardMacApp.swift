@@ -162,6 +162,7 @@ struct BoardCommands: Commands {
             item("Stop the Agent Working Here", "thread.stop_agent", act)
             item("Show or Hide Agents at Work", "thread.status", act)
             Divider()
+            item(Self.archiveTitle(model, nav), "thread.archive", act)     // or Unarchive, on an archived one (MB-638)
             item("Mark Channel Read", "thread.mark_channel_read", act)
         }
         CommandGroup(replacing: .help) {
@@ -216,6 +217,11 @@ struct BoardCommands: Commands {
                            ["view.actual_size", "view.zoom_in", "view.zoom_out"],
                            ["view.terminal", "terminal.let_agent", "terminal.take_back", "screen.control", "view.sidebar"]]
 
+    /// The Thread menu's Archive Thread, or Unarchive Thread on an archived one (MB-638).
+    static func archiveTitle(_ model: AppModel, _ nav: Navigator) -> String {
+        nav.thread.flatMap { model.archives.state(of: $0) } != nil ? "Unarchive Thread" : "Archive Thread"
+    }
+
     /// Its title in the View menu.
     static func title(_ id: String, _ model: AppModel) -> String {
         switch id {
@@ -243,7 +249,7 @@ struct BoardCommands: Commands {
 
 /// What the Thread menu asks of the open thread.
 enum ThreadCommand {
-    case attach, editLast, jumpToLatest, copyLink, rename, stopAgent, markRead, status
+    case attach, editLast, jumpToLatest, copyLink, rename, stopAgent, markRead, status, archive
 }
 
 extension Notification.Name {

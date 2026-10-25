@@ -59,6 +59,9 @@ struct MacActions {
         case "thread.mark_channel_read":
             if case .channel = nav.sidebar { return true }
             return false
+        case "thread.archive":                          // the open thread, once it's known whether it's archived (MB-638)
+            guard let thread = nav.thread else { return false }
+            return model.canArchiveThreads && model.archives.knows(thread) && !model.archives.isGoing(thread)
         case "view.terminal": return model.terminal != nil
         case "view.full_screen": return PanelKeys.window != nil
         case "terminal.take_back": return focusedTerminal?.driver != nil
@@ -127,6 +130,7 @@ struct MacActions {
         case "thread.stop_agent": post(.threadCommand, ThreadCommand.stopAgent)
         case "thread.status": post(.threadCommand, ThreadCommand.status)
         case "thread.mark_channel_read": post(.threadCommand, ThreadCommand.markRead)
+        case "thread.archive": post(.threadCommand, ThreadCommand.archive)
         case "view.refresh": Task { await model.refreshBoard(); post(.refresh) }
         case "view.force_reload":
             model.dropKept()                   // the board's screens are made again, and load as at a launch

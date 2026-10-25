@@ -47,6 +47,8 @@ struct BoardV1 {
         let status: Int
         let code: String
         let message: String
+        /// the field it's about, when core names one (a 409 on `thread`: it's archived, MB-638)
+        var field: String? = nil
         var errorDescription: String? { message }
     }
 
@@ -695,10 +697,10 @@ extension BoardV1.GitHubLink {
 extension BoardV1.Failure {
     /// From an answer the spec doesn't describe: core's error body when it has one.
     init(_ status: Int, _ payload: UndocumentedPayload) async {
-        struct Envelope: Decodable { struct E: Decodable { let code: String; let message: String }; let error: E }
+        struct Envelope: Decodable { struct E: Decodable { let code: String; let message: String; let field: String? }; let error: E }
         if let body = payload.body, let data = try? await Data(collecting: body, upTo: 64 * 1024),
            let e = try? JSONDecoder().decode(Envelope.self, from: data) {
-            self.init(status: status, code: e.error.code, message: e.error.message)
+            self.init(status: status, code: e.error.code, message: e.error.message, field: e.error.field)
         } else {
             self.init(status: status, code: "http_\(status)", message: "Core answered \(status).")
         }

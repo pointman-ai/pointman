@@ -56,6 +56,9 @@ struct ThreadMenuRow: Hashable {
     let unread: Bool
     /// its posts' Needs-you acts: a thread's (nil), a side thread's (its root), or one post's (an inbox row)
     var scope: Scope = .thread
+    /// whether the thread is archived, where the row knows (MB-638): Archive or Unarchive only then
+    var archived: Bool? = nil
+    var channel: Int? = nil
 
     enum Scope: Hashable { case thread, side(Int), post(Int) }
 
@@ -64,6 +67,8 @@ struct ThreadMenuRow: Hashable {
         thread = t.id
         read = .thread(t.id, channel: t.channelId)
         unread = t.unread > 0 || t.mentions > 0
+        archived = t.archived != nil
+        channel = t.channelId
     }
 
     /// an inbox row (a post, in its thread), as it shows (AppModel.shown)
@@ -82,11 +87,13 @@ struct ThreadMenuRow: Hashable {
         scope = .side(f.root.id)
     }
 
-    /// a search result: unread as its channel's list last had it
+    /// a search result: unread and archived as its channel's list last had it
     init(_ hit: SearchHit, known: ForumThread?) {
         thread = hit.thread
         read = .thread(hit.thread, channel: hit.channelId)
         unread = known.map { $0.unread > 0 || $0.mentions > 0 } ?? false
+        archived = known.map { $0.archived != nil }
+        channel = hit.channelId
     }
 }
 
@@ -112,8 +119,8 @@ extension AppModel {
     func known(_ hit: SearchHit) -> ForumThread? { channelCache[hit.channelId]?.first { $0.id == hit.thread }.map(shown) }
 }
 
-/// The row's menu: Mark as Read, Mark Complete and Dismiss, then Copy Link (the Mac's ⇧⌘U, ⌘↩ and ⌘⌫ do the same on
-/// its selected row).
+/// The row's menu: Mark as Read, Mark Complete and Dismiss, then Archive or Unarchive and Copy Link (the Mac's ⇧⌘U, ⌘↩
+/// and ⌘⌫ do the same on its selected row, and ⌃⌘E archives the open thread).
 struct ThreadMenuItems: View {
     @Environment(AppModel.self) private var model
     let row: ThreadMenuRow
@@ -130,6 +137,7 @@ struct ThreadMenuItems: View {
             }
         }
         if read != nil || !needs.isEmpty { Divider() }
+        ArchiveItem(thread: row.thread, channel: row.channel, archived: row.archived)
         Button {
             ThreadMenuItems.copy(PostActions.thread(row.thread))
             model.notice = "Copied the thread's link"
@@ -143,6 +151,23 @@ struct ThreadMenuItems: View {
         #else
         UIPasteboard.general.string = link
         #endif
+    }
+}
+
+/// Archive or Unarchive (MB-638), where whether it's archived is known, for a person (not a guest).
+struct ArchiveItem: View {
+    @Environment(AppModel.self) private var model
+    let thread: Int
+    let channel: Int?
+    let archived: Bool?
+
+    var body: some View {
+        if let archived, model.canArchiveThreads {
+            Button { model.archive(thread, channel: channel, !archived) } label: {
+                Label(archived ? "Unarchive" : "Archive", systemImage: archived ? "tray.and.arrow.up" : "archivebox")
+            }
+            .disabled(model.archives.isGoing(thread))
+        }
     }
 }
 

@@ -212,6 +212,8 @@ final class AppModel {
     @ObservationIgnored var needsUndoFor: Duration = .seconds(5)
     /// your pinned posts and side threads, and what's pinned or unpinned since each was drawn (MB-624, Support/PostPins.swift)
     let pins = PinStore()
+    /// threads archived or unarchived since each list and thread loaded (MB-638, Support/ThreadArchive.swift)
+    let archives = ThreadArchives()
     /// Commands on your machines asking to act as you (Support/Approvals.swift): those pending from GET …/approvals,
     /// then each approval.created and approval.updated. An owner's only
     var approvals: [Approval] = []
@@ -287,7 +289,7 @@ final class AppModel {
     @ObservationIgnored private var recordSnapshots = 0
     /// goes up with each board signed in to, moved to, or none: what's on its way from the one before (a page of
     /// events, a GET, a seen's answer) is nothing to this one
-    @ObservationIgnored private var boardGeneration = 0
+    @ObservationIgnored private(set) var boardGeneration = 0
     /// the records were asked for since the events started following on from their cursor (or since a sign-in)
     @ObservationIgnored private var recordsAsked = false
     @ObservationIgnored var prefetching: Set<Int> = []
@@ -1039,6 +1041,10 @@ final class AppModel {
                 Task { await refreshThemes(force: true) }
                 continue
             }
+            if e.type == "thread.archived" || e.type == "thread.restored" {   // here or anywhere (MB-638): lists and the thread
+                applyArchive(e)
+                continue
+            }
             if e.type == "pin.added" || e.type == "pin.removed" {     // one of yours, here or on another device (MB-624)
                 applyPin(e)
                 continue
@@ -1499,13 +1505,16 @@ final class AppModel {
         } || (threadsRead[thread] ?? 0) >= at || channel.map { (channelsRead[$0] ?? 0) >= at } == true
     }
 
-    /// A channel's thread as its row shows it: none unread, no @N, once it's marked read here.
+    /// A channel's thread as its row shows it: none unread, no @N, once it's marked read here; archived or not as last
+    /// heard (MB-638).
     func shown(_ t: ForumThread) -> ForumThread {
-        guard t.unread > 0 || t.mentions > 0, readHere(thread: t.id, channel: t.channelId, at: t.lastPostAt) else { return t }
-        var read = t
-        read.unread = 0
-        read.mentions = 0
-        return read
+        var out = t
+        let archive = archives.state(t)
+        if archive != t.archived { out.archived = archive }
+        guard t.unread > 0 || t.mentions > 0, readHere(thread: t.id, channel: t.channelId, at: t.lastPostAt) else { return out }
+        out.unread = 0
+        out.mentions = 0
+        return out
     }
 
     /// An inbox row as it shows: no dot once its thread is marked read here.
@@ -1595,6 +1604,7 @@ final class AppModel {
         channelsRead = [:]
         recordDismissMissing = false
         pins.forget()
+        archives.forget()
         recordsAsked = false
         coreRecords = []
         restoring = true
