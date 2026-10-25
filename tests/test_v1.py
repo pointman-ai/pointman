@@ -1251,7 +1251,9 @@ def test_a_runs_activity_history(env):
     got = ok(c.get(f"/v1/workspaces/ws_1/runs/run_{run}/activity", headers=james))["activity"]
     assert [(x["activity"], x["steps"]) for x in got] == [("Reading loft.blend", 1), ("Rendering frame 1", 5),
                                                           ("Posting on the board", 9)]
-    assert got[0]["at"] <= got[-1]["at"]
+    from datetime import datetime
+    when = datetime.fromisoformat   # times, not strings: one on a whole second prints without decimals (…46Z)
+    assert when(got[0]["at"]) <= when(got[-1]["at"])
     assert c.get("/v1/workspaces/ws_1/runs/run_999999/activity", headers=james).status_code == 404
 
 
