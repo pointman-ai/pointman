@@ -19,6 +19,7 @@ from typing import Any
 
 PROTOCOL = 1
 VERSION = "0.1.0"
+WARM_WAIT_S = 240.0   # the longest engine.start waits for a cold engine's models (the node waits 5 min)
 
 
 def _id(v: Any) -> str:
@@ -160,6 +161,8 @@ class Server:
         self._engine = None
         self._engine_lock = threading.Lock()
         self._in = stdin or sys.stdin
+        self._ready = threading.Event()   # the models are warm (warm() clears it till they are)
+        self._ready.set()
 
     def engine(self, settings: dict | None = None):
         with self._engine_lock:
@@ -169,13 +172,15 @@ class Server:
                 else:
                     from .live import Engine
 
-                    self._engine = Engine(self.host, settings)
+                    self._engine = Engine(self.host, settings, ready=self._ready)
             return self._engine
 
     def warm(self) -> None:
         """Fetch the models if they're missing (about 3 GB, once), then load them, off the loop, so the first
         call's first words don't wait ~5 s for them. A request that comes meanwhile waits its turn on the models'
         thread."""
+
+        self._ready.clear()
 
         def go():
             t = time.perf_counter()
@@ -193,6 +198,8 @@ class Server:
                 self.host.log(f"models ready in {time.perf_counter() - t:.1f} s")
             except Exception as e:  # noqa: BLE001 - a call then loads what it needs, and says what's wrong
                 self.host.log(f"warming the models: {type(e).__name__}: {e}")
+            finally:
+                self._ready.set()
 
         threading.Thread(target=go, name="warm", daemon=True).start()
 
@@ -202,6 +209,10 @@ class Server:
         return {"protocol": PROTOCOL, "version": VERSION}
 
     def start(self, p: dict) -> dict:
+        # answered once the voices are ready (a cold engine: up to a minute), so a call shows starting until its
+        # agents can be heard, never live with a silent agent
+        if not self._ready.wait(WARM_WAIT_S):
+            self.host.log(f"the models aren't ready after {WARM_WAIT_S:.0f} s; starting the call anyway")
         self.engine(p.get("settings")).start(_id(p.get("call")), _id(p.get("thread")), _handles(p.get("agents")))
         return {}
 
