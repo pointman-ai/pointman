@@ -190,14 +190,14 @@ message Event {
 
   // Someone joined the workspace.
   message MemberCreated {
-    MemberRef id = 1;
-    optional Member member = 2;  // as the workspace's list has them now; unset: no longer listed
+    MemberRef member = 1;
+    optional Member now = 2;  // as the workspace's list has them now; unset: no longer listed
   }
 
   // A member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back.
   message MemberUpdated {
-    MemberRef id = 1;
-    optional Member member = 2;  // as the workspace's list has them now; unset: no longer listed (an agent taken away)
+    MemberRef member = 1;
+    optional Member now = 2;  // as the workspace's list has them now; unset: no longer listed (an agent taken away)
   }
 
   // ---------------------------------------------------------------- agents, machines and extensions
@@ -225,8 +225,8 @@ message Event {
 
   // A node came or went, or its version, disk or extensions' states changed.
   message NodeUpdated {
-    NodeRef id = 1;
-    optional Node node = 2;  // as the workspace's list has it now
+    NodeRef node = 1;
+    optional Node now = 2;  // as the workspace's list has it now
   }
 
   // One of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed,

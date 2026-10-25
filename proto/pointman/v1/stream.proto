@@ -178,7 +178,8 @@ message ReplyFrame {
 // A job from core's request log, claimed for this node as /v1/node/requests/claim claims one. Sent again after a
 // reconnect while it runs: the same id is the same job.
 message CommandFrame {
-  JobRef id = 1;
+  // The job itself: the frame is the job, so this is its own id.
+  string id = 1 [(buf.validate.field).string.pattern = "^job_[1-9][0-9]*$"];
   // A built-in kind (node_ping), or an extension's command (rota.status).
   string kind = 2 [(buf.validate.field).string = {min_len: 1, max_len: 80}];
   // What it's given: its kind's message (jobs.proto's JobParams), or an extension's command's own.
@@ -192,7 +193,7 @@ message CommandFrame {
 
 message CancelFrame {
   // The job to stop; the node reports it with PATCH /v1/node/requests/{id}.
-  JobRef id = 1;
+  JobRef job = 1;
 }
 
 // What the node takes now, all of it: it replaces what its hello (or the last update) said.
@@ -229,7 +230,7 @@ message GapFrame {
 
 // A terminal's bytes, relayed by id and never opened (docs/dev/terminals.md).
 message TermFrame {
-  TerminalRef id = 1;
+  TerminalRef terminal = 1;
   // Each side counts its own from 0.
   uint64 seq = 2;
   // ChaCha20-Poly1305 ciphertext and tag.
@@ -260,7 +261,7 @@ message DirectPath {
 // and resume a node's; close either's; away core's. Core drops one from the wrong side.
 message TermCtlFrame {
   // Unset only for resume, which names its terminals inside.
-  TerminalRef id = 1;
+  TerminalRef terminal = 1;
   oneof op {
     Resize resize = 2;
     Keys keys = 3;
@@ -327,7 +328,7 @@ message TermCtlFrame {
   message Resume {
     repeated Claim terminals = 1;
     message Claim {
-      TerminalRef id = 1;
+      TerminalRef terminal = 1;
       // The epoch it seals with now: above the last.
       uint32 epoch = 2 [(buf.validate.field).uint32.gte = 1];
     }
@@ -342,7 +343,7 @@ message PaneFrame {
   // Today's JSON Patch before the switch (TYPES-12): edit is the only way to change content now.
   reserved 4;
   reserved "patch";
-  PaneRef id = 1;
+  PaneRef pane = 1;
   // Each side counts its own from 0; core renumbers an app's inputs per pane.
   uint64 seq = 2 [(buf.validate.field).uint64.lte = 9007199254740992];
   oneof op {
@@ -386,7 +387,7 @@ message PaneFrame {
 // wrong side.
 message PaneCtlFrame {
   // Unset only for resume, which names its panes inside.
-  PaneRef id = 1;
+  PaneRef pane = 1;
   oneof op {
     Opened opened = 2;
     Title title = 3;
@@ -489,7 +490,7 @@ message PaneCtlFrame {
   message Resume {
     repeated Claim panes = 1;
     message Claim {
-      PaneRef id = 1;
+      PaneRef pane = 1;
       ExtensionRef extension = 2;
       // Which of the extension's panes.
       string open = 3;

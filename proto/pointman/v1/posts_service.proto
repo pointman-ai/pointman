@@ -174,7 +174,9 @@ message CreatePostRequest {
   // (EXT-83). Only that node may set it, and a node's token posts only with it.
   optional ExtensionRef as_extension = 14 [(pointman.v1.set_by) = CALLER_NODE];
   // Pages outside Pointman it links, by their https link: chips under it that open them (EXT-83).
-  repeated string links = 15 [(buf.validate.field).repeated = {max_items: 10, items: {string: {pattern: "^https://\\S+$", max_len: 2048}}}];
+  repeated string links = 15 [
+    (buf.validate.field).repeated = {max_items: 10, items: {string: {pattern: "^https://\\S+$", max_len: 2048}}}
+  ];
 }
 
 

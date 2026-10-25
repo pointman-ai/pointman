@@ -277,7 +277,10 @@ message McpServer {
   ExtensionRef name = 1 [(google.api.field_behavior) = IDENTIFIER];
   Transport transport = 2;
   // An http server's address: https://, or http:// on the node's own machine.
-  optional string url = 3 [(buf.validate.field).string.pattern = "^https?://", (buf.validate.field).string.max_len = 2000];
+  optional string url = 3 [
+    (buf.validate.field).string.pattern = "^https?://",
+    (buf.validate.field).string.max_len = 2000
+  ];
   // A stdio server's program.
   optional string command = 4 [(buf.validate.field).string = {min_len: 1, max_len: 500}];
   // A stdio server's arguments.

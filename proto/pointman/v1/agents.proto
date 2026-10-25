@@ -46,7 +46,9 @@ message Agent {
   // The MCP servers and claude.ai connectors it's been given, by name.
   repeated string mcp_servers = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Claude Code permission rules a person granted it, like Bash(gh pr merge:*): its runs do these without asking.
-  repeated string permissions = 14 [(buf.validate.field).repeated = {max_items: 100, items: {string: {min_len: 1, max_len: 500}}}];
+  repeated string permissions = 14 [
+    (buf.validate.field).repeated = {max_items: 100, items: {string: {min_len: 1, max_len: 500}}}
+  ];
   // The agent profile it's from (an extension's id): its node adds the profile's persona to each run.
   optional ExtensionRef profile = 15;
   // The workspace's notes for it, added after its persona; empty clears them.
@@ -76,7 +78,9 @@ message Agent {
   // A run's limits; 0 or unset is no limit.
   message Limits {
     // Stop a run after this long.
-    optional google.protobuf.Duration max_duration = 1 [(buf.validate.field).duration = {gte: {}, lte: {seconds: 604800}}];
+    optional google.protobuf.Duration max_duration = 1 [
+      (buf.validate.field).duration = {gte: {}, lte: {seconds: 604800}}
+    ];
     // Stop a run once it has cost this much, in US dollars.
     optional double max_budget_usd = 2 [(buf.validate.field).double = {gte: 0, lte: 10000}];
     // At most this many runs an hour.

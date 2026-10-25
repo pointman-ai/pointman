@@ -820,7 +820,10 @@ message FilesPublishResponse {
 
 message FilesPutRequest {
   // Relative: a-z 0-9 . _ - /, with no .. or empty part.
-  string path = 1 [(buf.validate.field).string.pattern = "^[a-z0-9._-]+(/[a-z0-9._-]+)*$", (buf.validate.field).string.max_len = 200];
+  string path = 1 [
+    (buf.validate.field).string.pattern = "^[a-z0-9._-]+(/[a-z0-9._-]+)*$",
+    (buf.validate.field).string.max_len = 200
+  ];
   // At most 256 KiB as UTF-8.
   string text = 2 [(buf.validate.field).string.max_bytes = 262144];
 }
@@ -889,7 +892,9 @@ message BoardPostRequest {
   // The tasks it's about, by id or ref (MB-12), and the pages it links, by their https link: chips under it. It's
   // posted by the extension's own robot (EXT-83).
   repeated pointman.v1.TaskRef tasks = 4 [(buf.validate.field).repeated.max_items = 10];
-  repeated string links = 5 [(buf.validate.field).repeated = {max_items: 10, items: {string: {pattern: "^https://\\S+$", max_len: 2048}}}];
+  repeated string links = 5 [
+    (buf.validate.field).repeated = {max_items: 10, items: {string: {pattern: "^https://\\S+$", max_len: 2048}}}
+  ];
 }
 
 message BoardPostResponse {

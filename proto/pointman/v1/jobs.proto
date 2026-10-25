@@ -22,7 +22,9 @@ message Job {
   option (google.api.resource) = { type: "pointman.ai/Job" pattern: "workspaces/{workspace}/jobs/{job}" };
   string id = 1 [(buf.validate.field).string.pattern = "^job_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
   // What to do: a built-in kind (render), or an extension's command (rota.status).
-  string kind = 2 [(buf.validate.field).string = {min_len: 1, max_len: 80, pattern: "^[a-z][a-z0-9_-]*([.][a-z][a-z0-9_-]*)*$"}];
+  string kind = 2 [
+    (buf.validate.field).string = {min_len: 1, max_len: 80, pattern: "^[a-z][a-z0-9_-]*([.][a-z][a-z0-9_-]*)*$"}
+  ];
   // What it's given: the kind's own message (a terminal's open, an agent's wake), or an extension's command's own.
   JobParams params = 3;
   State state = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -155,7 +157,11 @@ message NodePingResult {
 
 // secret_read: the machine reads a file (or some of its .env keys) and seals it for the machines that may hold it.
 message SecretReadParams {
-  SecretRef secret_id = 1 [(buf.validate.field).required = true, (pointman.v1.v1_form) = V1_FORM_NUMBER];
+  SecretRef secret = 1 [
+    (buf.validate.field).required = true,
+    (pointman.v1.v1_form) = V1_FORM_NUMBER,
+    (pointman.v1.v1_key) = "secret_id"
+  ];
   // The file: absolute, ~, or relative to `cwd`.
   string path = 2 [(buf.validate.field).string = {min_len: 1, max_len: 4096}];
   // The asking agent's folder, for a relative path.
@@ -167,12 +173,16 @@ message SecretReadParams {
 }
 message SecretReadResult {
   // The post announcing it, when there is one.
-  optional PostRef message_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional PostRef post = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "message_id"];
 }
 
 // secret_save: the machine writes a secret it holds into a file.
 message SecretSaveParams {
-  SecretRef secret_id = 1 [(buf.validate.field).required = true, (pointman.v1.v1_form) = V1_FORM_NUMBER];
+  SecretRef secret = 1 [
+    (buf.validate.field).required = true,
+    (pointman.v1.v1_form) = V1_FORM_NUMBER,
+    (pointman.v1.v1_key) = "secret_id"
+  ];
   string path = 2 [(buf.validate.field).string = {min_len: 1, max_len: 4096}];
   optional string cwd = 3 [(buf.validate.field).string.max_len = 4096];
   // Replace a file that's there.
@@ -185,7 +195,11 @@ message SecretSaveResult {
 
 // secret_reseal: a machine holding a secret seals it for others now approved.
 message SecretResealParams {
-  SecretRef secret_id = 1 [(buf.validate.field).required = true, (pointman.v1.v1_form) = V1_FORM_NUMBER];
+  SecretRef secret = 1 [
+    (buf.validate.field).required = true,
+    (pointman.v1.v1_form) = V1_FORM_NUMBER,
+    (pointman.v1.v1_key) = "secret_id"
+  ];
   repeated MachineRef machines = 2 [(buf.validate.field).repeated.min_items = 1];
 }
 // An empty object.
@@ -234,7 +248,7 @@ message McpRecord {
     AUTH_OAUTH = 3;
   }
   message Seal {
-    optional SecretRef secret_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+    optional SecretRef secret = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "secret_id"];
     optional string sealed = 2;
   }
 }
@@ -248,7 +262,11 @@ message MissingDependency {
 
 // agent.wake: start (or resume) an agent's session for posts that need it.
 message AgentWakeParams {
-  RunRef run_id = 1 [(buf.validate.field).required = true, (pointman.v1.v1_form) = V1_FORM_NUMBER];
+  RunRef run = 1 [
+    (buf.validate.field).required = true,
+    (pointman.v1.v1_form) = V1_FORM_NUMBER,
+    (pointman.v1.v1_key) = "run_id"
+  ];
   string handle = 2 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
   // The thread the posts are in: its first post.
   ThreadRef thread = 3 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
@@ -301,7 +319,7 @@ message AgentWakeResult {
 
 // agent.prompt: new posts typed into an agent's session that's already going.
 message AgentPromptParams {
-  optional RunRef run_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional RunRef run = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "run_id"];
   string handle = 2 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
   string text = 3 [(buf.validate.field).string.max_len = 20000];
   // After it ends (as agent.wake's).
@@ -328,11 +346,11 @@ message SpawnParams {
   optional string type = 2 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_-]{0,31}$"];
   // Its folder: ~ or absolute.
   string dir = 3 [(buf.validate.field).string.min_len = 1];
-  optional ThreadRef thread_id = 4 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
-  optional ChannelRef channel_id = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional ThreadRef thread = 4 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "thread_id"];
+  optional ChannelRef channel = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "channel_id"];
   optional MemberRef spawned_by = 6 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
   // The spawn card.
-  optional PostRef card_id = 7 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional PostRef card = 7 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "card_id"];
   optional string model = 8;
   // The agent profile it's made from, and the version core picked.
   optional string profile = 9;
@@ -350,7 +368,7 @@ message SpawnParams {
 }
 message SpawnResult {
   // Core's, once the agent is ready: its welcome post.
-  optional PostRef message_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional PostRef post = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "message_id"];
   // The node's, failing: the profile this machine doesn't have.
   optional string profile_missing = 2;
 }
@@ -741,14 +759,14 @@ message CredentialWaitResult {
 
 // What core's /v1/node/publish answers: the file it made or found.
 message Published {
-  optional FileRef asset_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
-  optional FileVersionRef version_id = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional FileRef file = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "asset_id"];
+  optional FileVersionRef version = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "version_id"];
   // Its version's number.
   optional int64 number = 3;
   // The same bytes were there already.
   optional bool deduped = 4;
   // The post it's in.
-  optional PostRef message_id = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional PostRef post = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "message_id"];
 }
 
 // publish: share_file's: the extension watching the folder (dailies) posts a file. The node adds request_id and by
@@ -756,8 +774,8 @@ message Published {
 message PublishParams {
   // The file or folder, relative to the watched folder (or absolute).
   string path = 1 [(buf.validate.field).string.min_len = 1];
-  optional ChannelRef channel_id = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
-  optional ThreadRef thread_id = 3 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional ChannelRef channel = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "channel_id"];
+  optional ThreadRef thread = 3 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "thread_id"];
   optional string text = 4;
   // A new thread's title.
   optional string title = 5;
@@ -766,7 +784,7 @@ message PublishParams {
   optional bool as_is = 7;
   // What the card's button opens.
   optional Link link = 8;
-  optional JobRef request_id = 9 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional JobRef job = 9 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "request_id"];
   optional string by = 10;
 
   message Link {
@@ -775,18 +793,18 @@ message PublishParams {
   }
 }
 message PublishResult {
-  optional FileRef asset_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
-  optional FileVersionRef version_id = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional FileRef file = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "asset_id"];
+  optional FileVersionRef version = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "version_id"];
   optional int64 number = 3;
   optional bool deduped = 4;
-  optional PostRef message_id = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional PostRef post = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "message_id"];
   // The extension's words: Queued 3 files.
   optional string message = 6;
 }
 
 // rescan: the extension watching the dailies folder looks through it again.
 message RescanParams {
-  optional JobRef request_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional JobRef job = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "request_id"];
   optional string by = 2;
 }
 message RescanResult {
@@ -836,7 +854,7 @@ message RenderJoinParams {
   // Its file: an asset link.
   optional string file = 3;
   optional string name = 4;
-  optional ThreadRef thread_id = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional ThreadRef thread = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "thread_id"];
   repeated Part parts = 6 [(buf.validate.field).repeated.min_items = 1];
 
   message Part {
@@ -850,11 +868,11 @@ message RenderJoinParams {
   }
 }
 message RenderJoinResult {
-  optional FileRef asset_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
-  optional FileVersionRef version_id = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional FileRef file = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "asset_id"];
+  optional FileVersionRef version = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "version_id"];
   optional int64 number = 3;
   optional bool deduped = 4;
-  optional PostRef message_id = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional PostRef post = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "message_id"];
 }
 
 // ---------------------------------------------------------------- deliveries: files node to node
@@ -871,13 +889,13 @@ message Delivery {
   optional string by = 6;
   string path = 7;
   // The first job's, from the second on.
-  optional JobRef id = 8 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional JobRef first_job = 8 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "id"];
   optional OfferedFile file = 9;
 
   // Where it's posted once it lands: a thread, or a new one in a channel.
   message Post {
-    optional ThreadRef thread_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
-    optional ChannelRef channel_id = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+    optional ThreadRef thread = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "thread_id"];
+    optional ChannelRef channel = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "channel_id"];
     optional string title = 3;
   }
 }
@@ -962,9 +980,9 @@ message FileFetchResult {
     VIA_ALREADY = 4;
   }
   message Delivered {
-    optional FileRef asset_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
-    optional FileVersionRef version_id = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
-    optional PostRef message_id = 3 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+    optional FileRef file = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "asset_id"];
+    optional FileVersionRef version = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "version_id"];
+    optional PostRef post = 3 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "message_id"];
     optional string path = 4;
     optional Via via = 5;
   }
