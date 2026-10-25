@@ -31,7 +31,7 @@ final class WorkflowGraphTests: XCTestCase {
             for w in f.graph.wires {
                 XCTAssertNotNil(WorkflowWireRoute(w, in: layout), "\(f.name): \(w.key)")
             }
-            for p in f.problems {
+            for p in f.problems where !p.whole {
                 XCTAssertTrue(f.graph.nodes.contains { p.names(node: $0.id) } || f.graph.wires.contains { p.names($0) }, "\(f.name): \(p.at)")
             }
             XCTAssertEqual(f.dryRun != nil, f.problems.allSatisfy(\.warning) && f.graph.nodes.count < 50, "a dry run of each that saves: \(f.name)")
@@ -193,6 +193,11 @@ final class WorkflowGraphTests: XCTestCase {
         XCTAssertTrue(ref.names(WorkflowGraph.Wire(from: "t.event", to: "p.text", data: true, derived: true)))
         XCTAssertFalse(ref.names(WorkflowGraph.Wire(from: "t.event", to: "p.text", data: true)), "only the wire the {{ }} made")
         XCTAssertTrue(ref.names(node: "p"))
+
+        let limit = try XCTUnwrap(try fixture("Too many nodes").problems.first)
+        XCTAssertEqual(limit.code, "E_LIMIT")
+        XCTAssertTrue(limit.whole, "about the whole graph: listed, on no node")
+        XCTAssertFalse(limit.names(node: "t"))
     }
 
     // MARK: a run on the graph

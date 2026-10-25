@@ -140,12 +140,14 @@ struct WorkflowProblem: Equatable {
 
     /// Whether it's about this node: it, one of its ports, a wire or `{{ }}` into it, or a loop through it.
     func names(node id: String) -> Bool {
-        if at == id || at.hasPrefix(id + ".") { return true }
-        if let cycle { return cycle.contains(id) }
         if let wire { return WorkflowGraph.Wire.node(wire.to) == id }
         if let ref { return WorkflowGraph.Wire.node(ref.into) == id }
-        return false
+        if let cycle { return cycle.contains(id) }
+        return at == id || at.hasPrefix(id + ".")
     }
+
+    /// About the whole graph (`graph`: no trigger, too many nodes), not one part of it: listed, not marked.
+    var whole: Bool { at == "graph" || at.isEmpty }
 
     /// Whether it's about this wire.
     func names(_ w: WorkflowGraph.Wire) -> Bool {

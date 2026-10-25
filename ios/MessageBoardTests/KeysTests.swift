@@ -159,6 +159,10 @@ final class KeysTests: XCTestCase {
             "workflows.search": ["/"], "workflows.save": ["cmd+enter"], "workflows.run_test": ["ctrl+cmd+enter"],
             "workflows.next_page": ["ctrl+tab"], "workflows.add_step": ["opt+cmd+a"], "workflows.trigger": ["opt+cmd+k"],
             "workflows.as_text": ["opt+cmd+e"], "workflows.switch_file": ["ctrl+cmd+o"],
+            "workflows.graph": ["opt+cmd+g"],
+            "graph.next": ["l", "right"], "graph.previous": ["h", "left"], "graph.down": ["j", "down"], "graph.up": ["k", "up"],
+            "graph.first": ["g>g", "home"], "graph.last": ["shift+g", "end"], "graph.details": ["enter", "space"],
+            "graph.order_wires": ["o"], "graph.data_wires": ["d"], "graph.next_pass": ["]"], "graph.previous_pass": ["["],
             // a pane's instructions, while its panel has the focus (FLOW-4, the workflows mock): ⌘↩ done, Esc hides them
             "instructions.done": ["cmd+enter"], "instructions.hide": ["escape"],
             // a task's references in a picker (MB-610, thread 2141 [18715]): ⌥⌘L, L for link, beside the task keys' ⌥⌘
