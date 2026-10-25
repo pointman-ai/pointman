@@ -75,10 +75,11 @@ use crate::types::pointman::v1::{
 use host::{Host, Launch, NodeMethods};
 use manifest::Manifest;
 use wire::{
-    agents_join_request, AgentsJoinResponse, AgentsSessionsResponse, BoardPostResponse, Call, CommandCancelRequest,
-    CoreCallResponse, CredentialsCodeRequest, CredentialsSignInRequest, CredentialsWaitRequest, FilesGetRequest,
-    FilesGetResponse, FilesListRequest, FilesListResponse, FilesPublishResponse, FilesPutRequest, FilesPutResponse,
-    OwnFile, Reply, RunId, SecretGetResponse, SecretListResponse, SessionEndedRequest, SessionPrepareRequest,
+    agents_join_request, AgentsJoinResponse, AgentsSessionsResponse, BoardPostRequest, BoardPostResponse, Call,
+    CommandCancelRequest, CoreCallResponse, CredentialsCodeRequest, CredentialsSignInRequest, CredentialsWaitRequest,
+    FilesGetRequest, FilesGetResponse, FilesListRequest, FilesListResponse, FilesPublishResponse, FilesPutRequest,
+    FilesPutResponse, OwnFile, Reply, RunId, SecretGetResponse, SecretListResponse, SessionEndedRequest,
+    SessionPrepareRequest,
 };
 
 pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -278,6 +279,8 @@ pub struct Extensions {
     base_kinds: Mutex<Vec<String>>,
     /// core's URL and the node's token, for packages (install.rs)
     core: Mutex<Option<(String, String)>>,
+    /// the workspace extensions' posts go in, once GetMe has said it (post_as)
+    workspace: Mutex<Option<String>>,
     /// where the coding clients are looked for, as the node's report has them (clients.rs): installs and removals
     /// of one come here too, as kind `client` (install.rs)
     clients: Mutex<Option<crate::clients::Search>>,
@@ -523,6 +526,7 @@ impl Extensions {
             offering: Mutex::new(()),
             base_kinds,
             core: Mutex::new(None),
+            workspace: Mutex::new(None),
             clients: Mutex::new(None),
             managing: AtomicBool::new(false),
             mcp,
@@ -1862,32 +1866,41 @@ impl Extensions {
         }
     }
 
-    /// `board.post`: a text post as this machine in `thread`, through core's node route for posting in a channel (the
-    /// thread's, from its first post), as `pointman post` does, with `blocks` under its text when it has them (core
-    /// checks them: docs/dev/panes.md, "In posts"). The post's id.
-    async fn post_in(&self, thread: i64, text: &str, blocks: Option<Value>) -> Result<i64, String> {
+    /// `board.post`: an extension's post, as its own robot (EXT-83): CreatePost with `as_extension`, which core takes
+    /// from the node running that extension only, in the node's workspace (GetMe's first, as the CLI finds it), with
+    /// the tasks it's about and the pages it links. Its words first, then its blocks (core checks them:
+    /// docs/dev/panes.md, "In posts"). The post's id.
+    async fn post_as(&self, ext: &str, r: &BoardPostRequest) -> Result<i64, String> {
         let said = |status: u16, body: &Value| {
-            let why = body["detail"].as_str().or(body["error"]["message"].as_str());
+            let why = body["error"]["message"].as_str().or(body["detail"].as_str());
             why.map_or_else(|| format!("core answered {status}"), str::to_string)
         };
-        let ok = |status: u16| (200..300).contains(&status);
-        let (status, root) = self.core("GET", &format!("/v1/node/messages/{thread}"), Map::new(), None).await?;
-        let channel = root
-            .get("channel_id")
-            .and_then(Value::as_i64)
-            .filter(|_| ok(status))
-            .ok_or_else(|| format!("no thread {thread}: {}", said(status, &root)))?;
-        let mut post = json!({"body": text, "thread_id": thread});
-        if let Some(blocks) = blocks {
-            post["blocks"] = blocks;
+        let ws = self.workspace().await?;
+        let mut blocks = vec![json!({"text": {"markdown": r.text}})];
+        blocks.extend(r.blocks.iter().map(|b| serde_json::to_value(b).expect("encodes")));
+        let mut post = json!({"thread": {"value": r.thread.value}, "blocks": blocks, "asExtension": {"value": ext}});
+        if !r.tasks.is_empty() {
+            post["tasks"] = serde_json::to_value(&r.tasks).expect("encodes");
         }
-        let path = format!("/v1/node/channels/{channel}/messages");
-        let (status, posted) = self.core("POST", &path, Map::new(), Some(post)).await?;
-        posted
-            .get("id")
-            .and_then(Value::as_i64)
-            .filter(|_| ok(status))
+        if !r.links.is_empty() {
+            post["links"] = json!(r.links);
+        }
+        let (status, posted) = self.core("POST", &format!("/v1/workspaces/{ws}/posts"), Map::new(), Some(post)).await?;
+        let id = posted["post"]["id"]["value"].as_str().and_then(|v| v.strip_prefix("post_")?.parse().ok());
+        id.filter(|_| (200..300).contains(&status))
             .ok_or_else(|| format!("core didn't take the post: {}", said(status, &posted)))
+    }
+
+    /// The workspace the node's posts go in: its token's first (MeService.GetMe), asked once.
+    async fn workspace(&self) -> Result<String, String> {
+        if let Some(ws) = self.workspace.lock().unwrap().clone() {
+            return Ok(ws);
+        }
+        let (status, me) = self.core("GET", "/v1/me", Map::new(), None).await?;
+        let ws = me["me"]["workspaces"][0]["id"]["value"].as_str().filter(|_| status == 200).map(str::to_string);
+        let ws = ws.ok_or_else(|| format!("core didn't say the node's workspace (answered {status})"))?;
+        *self.workspace.lock().unwrap() = Some(ws.clone());
+        Ok(ws)
     }
 
     async fn core(
@@ -2294,15 +2307,18 @@ impl NodeMethods for Extensions {
                     }
                     let thread = wire::thread_number(&r.thread)
                         .ok_or("board.post needs the thread to post in (thr_<number>)")?;
-                    let text = Some(r.text.as_str()).filter(|t| !t.trim().is_empty());
-                    let text = text.ok_or("board.post needs the text to post")?;
-                    if text.trim_start().starts_with('/') {
-                        // core would run one (`/pin`, `/agent`) as the machine
+                    if r.text.trim().is_empty() {
+                        return Err("board.post needs the text to post".into());
+                    }
+                    if r.text.trim_start().starts_with('/') {
                         return Err("board.post posts text, never a slash command".into());
                     }
-                    // stats, tables, charts… under the text, as agents' posts have (James, thread 649 [16650])
-                    let blocks = (!r.blocks.is_empty()).then(|| serde_json::to_value(&r.blocks).expect("encodes"));
-                    let message = self.post_in(thread, text, blocks).await?;
+                    if let Some(bad) = r.links.iter().find(|l| !l.starts_with("https://") || l.len() > 2048) {
+                        return Err(format!("board.post: a link is https, at most 2,048 characters: {bad}"));
+                    }
+                    // from the extension's own robot, with its tasks and links (EXT-83); its blocks (stats, tables,
+                    // charts) under the text, as agents' posts have them (James, thread 649 [16650])
+                    let message = self.post_as(id, &r).await?;
                     self.keep_own_post(id, message);
                     info!("extension {id} posted [{message}] in thread {thread}");
                     Ok(Reply::BoardPost(BoardPostResponse { post: wire::post_id(message).into(), ..Default::default() }))
