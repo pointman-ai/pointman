@@ -70,7 +70,7 @@ A text literal may contain `{{ id.port }}`. Core derives a wire from each ref (f
 | `trigger.schedule` | `cron*`, `zone` | `fire` | `at: time` |
 | `trigger.event` | `event*` | `fire` | `event: record` |
 
-`where` stays a field of the trigger node.
+Every trigger also has `where: any` (literal only): the v1 conditions on the event, as a list of tests. `trigger.canary` gives `channel`, `token_type`, `manage_url` and `additional_data: record` besides the outputs shown. `const.value`, `const.type` and `template.text` are literal only.
 
 ### Actions
 
@@ -241,7 +241,7 @@ Every problem is `{code, at, message, fix, warning}`. `at` is a node, a port (`a
 
 ## 10. API (FLOW-9)
 
-Draft in the FLOW-9 thread (workflows.proto): `WorkflowGraph` (nodes, wires with `data` and `derived`), `WorkflowPort`, `WorkflowProblem`; the schema gains node kinds with ports, a pure flag, an example and help; `GetWorkflow` also answers the parsed graph, so no app parses TOML; `ValidateWorkflow` takes text or steps and answers problems, the graph and the text as a graph file, never saving; `SaveWorkflow` refuses errors (422) and answers warnings; `TestWorkflow` also answers each wire's value. A run (FLOW-10) carries the same: `WireValue {wire, iteration, value}` (a wire repeats inside a loop) and each node's outcome per iteration (ran, skipped, failed, waiting), so the canvas draws a real run as it draws a dry run. A layout record has its own get and set calls.
+Draft in the FLOW-9 thread (workflows.proto): `WorkflowGraph` (nodes, wires with `data` and `derived`), `WorkflowPort`, `WorkflowProblem`; the schema gains node kinds with ports, a pure flag, an example and help; `GetWorkflow` also answers the parsed graph, so no app parses TOML; `ValidateWorkflow` takes text or steps and answers problems, the graph and the text as a graph file, never saving; `SaveWorkflow` refuses errors (422) and answers warnings; `TestWorkflow` also answers each wire's value. A run (FLOW-10) carries the same: `WireValue {wire, iteration, value}` (a wire repeats inside a loop; a data wire always has a value, even null, and an order wire a token took has none, so a merge shows which wire was taken) and each node's outcome per iteration (ran, skipped, failed, waiting), so the canvas draws a real run as it draws a dry run. A layout record has its own get and set calls.
 
 For agents: schema (every kind with ports, types, example), `validate_workflow`, `save_workflow` (a draft, diffed as added and removed nodes and wires), `test_workflow`, and the step list.
 
