@@ -10,8 +10,8 @@ package pointman.v1;
 
 import "buf/validate/validate.proto";
 import "pointman/v1/common.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/syncs.proto";
 
 service SyncService {
@@ -37,7 +37,7 @@ service FolderService {
 }
 
 message ListSyncsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   PageRequest page = 2;
 }
 message ListSyncsResponse {
@@ -47,13 +47,13 @@ message ListSyncsResponse {
 }
 
 message CreateSyncRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The folder or file, relative to the machine's watched folder.
   string path = 2 [(buf.validate.field).string = {min_len: 1, max_len: 1000}];
   // Where it posts: this thread.
-  optional ThreadId thread = 3;
+  optional ThreadRef thread = 3;
   // Or a new thread in this channel.
-  optional ChannelId channel = 4;
+  optional ChannelRef channel = 4;
   // The new thread's title.
   optional string title = 5 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string.max_len = 200];
   // Publish what's there now too, not only changes.
@@ -65,14 +65,14 @@ message CreateSyncResponse {
 }
 
 message DeleteSyncRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The sync.
-  SyncId sync = 2 [(buf.validate.field).required = true];
+  SyncRef sync = 2 [(buf.validate.field).required = true];
 }
 message DeleteSyncResponse {}
 
 message GetFolderRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The folder, inside the watched one; unset: the watched one itself.
   string path = 2 [(buf.validate.field).string.max_len = 1000];
 }

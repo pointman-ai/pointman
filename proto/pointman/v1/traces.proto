@@ -6,8 +6,7 @@ package pointman.v1;
 
 import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
-import "pointman/v1/ids.proto";
-import "pointman/v1/people.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/waterfall.proto";
 
 message TracesView {
@@ -23,7 +22,7 @@ message TracesView {
 
   message Row {
     string id = 1 [(buf.validate.field).string = {min_len: 1, max_len: 128}];
-    ThreadId thread = 2;
+    ThreadRef thread = 2;
     string title = 3;
     WaterfallView.State state = 4;
     // Its first and last agent activity; no end while it's live.
@@ -32,7 +31,7 @@ message TracesView {
     // Every agent that worked in it, the first to start first.
     repeated MemberRef agents = 7;
     // The machine the row is from; merged rows join theirs.
-    repeated MachineId machines = 8;
+    repeated MachineRef machines = 8;
     WaterfallView.Totals totals = 9;
   }
 }

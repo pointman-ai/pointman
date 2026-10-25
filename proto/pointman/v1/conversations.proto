@@ -3,20 +3,21 @@ syntax = "proto3";
 
 package pointman.v1;
 
+import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/blocks.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
 import "pointman/v1/people.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/text.proto";
 
 // A workspace you're in: its people, agents, channels and projects.
 message Workspace {
   option (google.api.resource) = { type: "pointman.ai/Workspace" pattern: "workspaces/{workspace}" };
-  WorkspaceId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [(buf.validate.field).string.pattern = "^ws_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
   // Its name in addresses.
   string slug = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
   string name = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -26,19 +27,19 @@ message Workspace {
 
 message Channel {
   option (google.api.resource) = { type: "pointman.ai/Channel" pattern: "workspaces/{workspace}/channels/{channel}" };
-  ChannelId id = 1;
-  WorkspaceId workspace = 2;
+  string id = 1 [(buf.validate.field).string.pattern = "^ch_[1-9][0-9]*$"];
+  WorkspaceRef workspace = 2;
   Kind kind = 3;
   optional string name = 4;           // channels have one; a DM is named by its members
   optional string topic = 5 [(pointman.v1.text) = TEXT_KIND_TITLE];
-  repeated MemberId members = 6;      // who a DM is with, besides you; a channel is open to the workspace
+  repeated MemberRef members = 6;     // who a DM is with, besides you; a channel is open to the workspace
   optional google.protobuf.Timestamp last_post_at = 7;
   optional google.protobuf.Timestamp archived_at = 8;
   int32 unread = 9;                    // threads with posts from others you haven't read
   int32 mentions = 10;                 // unread posts that @mention you
   int32 thread_count = 11;
-  optional ThreadId latest_thread = 12;  // the thread with the newest post
-  optional PostId last_post = 13;      // its newest post: who, the start of it, when (Linked)
+  optional ThreadRef latest_thread = 12;  // the thread with the newest post
+  optional PostRef last_post = 13;     // its newest post: who, the start of it, when (Linked)
   enum Kind {
     KIND_UNSPECIFIED = 0;
     KIND_CHANNEL = 1;
@@ -49,39 +50,39 @@ message Channel {
 // The DM with some people or agents, and you: a channel of kind DM, opened by who's in it.
 message Dm {
   option (google.api.resource) = { type: "pointman.ai/Dm" pattern: "workspaces/{workspace}/dms/{dm}" };
-  ChannelId id = 1;  // its channel
-  repeated MemberId members = 2;
+  string id = 1 [(buf.validate.field).string.pattern = "^ch_[1-9][0-9]*$"];  // its channel
+  repeated MemberRef members = 2;
 }
 
 message ChannelSummary {
-  ChannelId id = 1;
+  string id = 1 [(buf.validate.field).string.pattern = "^ch_[1-9][0-9]*$"];
   Channel.Kind kind = 2;
   optional string name = 3;
 }
 
 message Thread {
   option (google.api.resource) = { type: "pointman.ai/Thread" pattern: "workspaces/{workspace}/threads/{thread}" };
-  ThreadId id = 1;
-  ChannelId channel = 2;
+  string id = 1 [(buf.validate.field).string.pattern = "^thr_[1-9][0-9]*$"];
+  ChannelRef channel = 2;
   string title = 3 [(pointman.v1.text) = TEXT_KIND_TITLE];
-  MemberId started_by = 4;
+  MemberRef started_by = 4;
   google.protobuf.Timestamp created_at = 5;
   optional google.protobuf.Timestamp last_post_at = 6;
   int32 replies = 7;
-  optional ObjectId item = 8;          // the task, epic or project whose own thread it is
+  optional ObjectRef item = 8;         // the task, epic or project whose own thread it is
   optional string preview = 9;         // the start of its first post's words
-  optional PostId last_post = 10;      // its newest reply, none until there's one (Linked)
+  optional PostRef last_post = 10;     // its newest reply, none until there's one (Linked)
   int32 file_count = 11;               // files on its first post
-  optional FileId first_file = 12;
+  optional FileRef first_file = 12;
   int32 unread = 13;                   // posts from others you haven't read
   int32 mentions = 14;                 // unread posts that @mention you
-  optional PostId read_through = 15;   // the last post you've read: open at the one after
+  optional PostRef read_through = 15;  // the last post you've read: open at the one after
   // A folder or file on a machine that posts into it whenever it changes: its row's folder line.
   optional Sync sync = 16;
 
   message Sync {
     // Stopping it: DeleteSync.
-    optional SyncId id = 1;
+    optional string id = 1 [(buf.validate.field).string.pattern = "^sync_[1-9][0-9]*$"];
     // The folder or file, inside the machine's watched folder.
     string path = 2;
     bool paused = 3;
@@ -89,40 +90,47 @@ message Thread {
 }
 
 message ThreadSummary {
-  ThreadId id = 1;
+  string id = 1 [(buf.validate.field).string.pattern = "^thr_[1-9][0-9]*$"];
   string title = 2;
-  ChannelId channel = 3;
+  ChannelRef channel = 3;
 }
 
 // Who, where, when, and its blocks (James, 5918 [19342]-[19365]). Its address names its routes (AIP-122): flat, since a post's id is unique (cairn, [19459]).
 message Post {
   option (google.api.resource) = { type: "pointman.ai/Post" pattern: "workspaces/{workspace}/posts/{post}" };
-  PostId id = 1;
-  ThreadId thread = 2;
-  MemberId author = 3;
+  string id = 1 [(buf.validate.field).string.pattern = "^post_[1-9][0-9]*$"];
+  ThreadRef thread = 2;
+  MemberRef author = 3;
   google.protobuf.Timestamp created_at = 4;
   optional google.protobuf.Timestamp edited_at = 5;
-  optional PostId reply_to = 6;
-  optional PostId side_of = 7;    // in that post's side thread
+  optional PostRef reply_to = 6;
+  optional PostRef side_of = 7;   // in that post's side thread
   bool also_in_thread = 8;
   repeated Block blocks = 9;
-  repeated ObjectId about = 10;   // tasks and the rest it's about: carried or named (MB-618)
-  optional MachineId machine = 11;  // the computer an agent posted from
-  // Its own task, epic or project: the one it carries, or whose own thread it's in. It's in `about` too, first.
-  optional ObjectId item = 12;
+  reserved 10;
+  reserved "about";
+  optional MachineRef machine = 11;  // the computer an agent posted from
+  // Its own task, epic or project: the one it carries, or whose own thread it's in. A task's in `tasks` too, first.
+  optional ObjectRef item = 12;
+  // The tasks it's about, once each: those it was given and those its words name (MB-618, EXT-83). Tasks only: an
+  // epic or project it names is in its words' references (a TextRef whose object is it), still lists this post among
+  // its own, and `item` can be one, so there's no list for them (shipwright, 6914 [21189]).
+  repeated TaskRef tasks = 13;
+  // Pages outside Pointman it links (EXT-83): chips under it that open them.
+  repeated string links = 14;
 }
 
 message PostSummary {
-  PostId id = 1;
-  ThreadId thread = 2;
-  MemberId author = 3;
+  string id = 1 [(buf.validate.field).string.pattern = "^post_[1-9][0-9]*$"];
+  ThreadRef thread = 2;
+  MemberRef author = 3;
   string preview = 4;  // the start of its words
   google.protobuf.Timestamp created_at = 5;
 }
 
 // What's around a post, read beside it: others' reactions, its side thread, your pin, what its words name.
 message PostActivity {
-  PostId post = 1;
+  PostRef post = 1;
   repeated Reaction reactions = 2;
   optional SideThread side = 3;
   Pinned pinned = 4;
@@ -138,20 +146,20 @@ message PostActivity {
 message Reaction {
   option (google.api.resource) = { type: "pointman.ai/Reaction" pattern: "workspaces/{workspace}/posts/{post}/reactions/{emoji}" };
   string emoji = 1;
-  repeated MemberId by = 2;  // first first
+  repeated MemberRef by = 2;  // first first
 }
 
 message SideThread {
   int32 count = 1;
-  optional PostId last = 2;
+  optional PostRef last = 2;
   optional google.protobuf.Timestamp last_at = 3;
-  repeated MemberId people = 4;  // who replied there, the latest first, at most 5
+  repeated MemberRef people = 4;  // who replied there, the latest first, at most 5
   int32 unread = 5;              // replies from others you haven't read
 }
 
 // Someone in a thread now (thread.present keeps it current).
 message Presence {
-  MemberId member = 1;
+  MemberRef member = 1;
   State state = 2;
   optional string doing = 3;
   bool working = 4;                               // a run of theirs is working on this thread
@@ -165,15 +173,15 @@ message Presence {
 
 // What's going on in a thread: one line per member at work in it (thread.status says when to read it again).
 message StatusLine {
-  MemberId member = 1;
+  MemberRef member = 1;
   State state = 2;
   optional string doing = 3;                      // working or quiet: the run's activity
   google.protobuf.Timestamp since = 4;           // when this state began
   optional google.protobuf.Timestamp last_active_at = 5;
-  repeated MemberId waiting_on = 6;
+  repeated MemberRef waiting_on = 6;
   optional google.protobuf.Timestamp expect_by = 7;  // when it said it would report
-  optional RunId run = 8;
-  optional ThreadId thread = 9;                   // where it's at work, when that's another thread
+  optional RunRef run = 8;
+  optional ThreadRef thread = 9;                  // where it's at work, when that's another thread
   enum State {
     STATE_UNSPECIFIED = 0;
     STATE_WORKING = 1;
@@ -189,16 +197,16 @@ message ThreadPin {
   option (google.api.resource) = { type: "pointman.ai/ThreadPin" pattern: "workspaces/{workspace}/threads/{thread}/pins/{thread_pin}" };
   string url = 1;
   optional string title = 2;
-  MemberId pinned_by = 3;
+  MemberRef pinned_by = 3;
   google.protobuf.Timestamp pinned_at = 4;
 }
 
 // A file posted in a thread, at the version its post attached: what swiping through the thread's media pages over.
 message ThreadFile {
   option (google.api.resource) = { type: "pointman.ai/ThreadFile" pattern: "workspaces/{workspace}/threads/{thread}/files/{file}" };
-  PostId post = 1;
-  FileId file = 2;
-  optional FileVersionId version = 3;
+  PostRef post = 1;
+  FileRef file = 2;
+  optional FileVersionRef version = 3;
   optional int32 number = 4;                       // that version's number
   optional google.protobuf.Duration timecode = 5;  // a note's moment, when the post is a note on a video
 }
@@ -208,12 +216,12 @@ message ThreadFile {
 // new head; it stops after 6 hours with CI unfinished.
 message GithubWatch {
   option (google.api.resource) = { type: "pointman.ai/GithubWatch" pattern: "workspaces/{workspace}/threads/{thread}/github-watches/{github_watch}" plural: "githubWatches" };
-  GithubWatchId id = 1;
-  ThreadId thread = 2;
+  string id = 1 [(buf.validate.field).string.pattern = "^ghw_[1-9][0-9]*$"];
+  ThreadRef thread = 2;
   string repo = 3;                        // owner/repo
   int32 number = 4;                       // the PR's
   string sha = 5;                         // the head commit it's watching now
-  MemberId asked_by = 6;                  // whom the result @mentions
+  MemberRef asked_by = 6;                 // whom the result @mentions
   google.protobuf.Timestamp created_at = 7;
   optional google.protobuf.Timestamp checked_at = 8;  // when core last asked GitHub
 }
@@ -221,12 +229,12 @@ message GithubWatch {
 // A post you pinned, like a bookmark: yours alone, one per post (docs/dev/pins.md, MB-624).
 message PostPin {
   option (google.api.resource) = { type: "pointman.ai/PostPin" pattern: "workspaces/{workspace}/pins/{post}" };
-  PostId post = 1;
-  ThreadId thread = 2;
-  ChannelId channel = 3;
+  PostRef post = 1;
+  ThreadRef thread = 2;
+  ChannelRef channel = 3;
   bool side = 4;                           // pinned with its side thread: it opens there
   google.protobuf.Timestamp pinned_at = 5;
-  MemberId author = 6;                     // the post's
+  MemberRef author = 6;                    // the post's
   string excerpt = 7;                      // its words on one line, at most 200 characters; empty once it's gone
   bool missing = 8;                        // its post (or its channel) was deleted since
 }
@@ -234,7 +242,7 @@ message PostPin {
 // A post's decision: the choice it puts to people, its Ask block. One per post today, so its address is its post's.
 message Decision {
   option (google.api.resource) = { type: "pointman.ai/Decision" pattern: "workspaces/{workspace}/decisions/{decision}" };
-  PostId post = 1;
+  PostRef post = 1;
   Ask ask = 2;
 }
 
@@ -242,7 +250,7 @@ message Decision {
 // as you on the post's machine.
 message Action {
   option (google.api.resource) = { type: "pointman.ai/Action" pattern: "workspaces/{workspace}/posts/{post}/actions/{action}" };
-  PostId post = 1;
+  PostRef post = 1;
   int32 action = 2;
 }
 

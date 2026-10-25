@@ -16,10 +16,9 @@ import "buf/validate/validate.proto";
 import "google/protobuf/field_mask.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/common.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
-import "pointman/v1/people.proto";
 import "pointman/v1/projects.proto";
+import "pointman/v1/refs.proto";
 
 service TaskService {
   // Tasks, in the one manual order (or best match first, for words): by project, epic, member, state and more.
@@ -220,7 +219,7 @@ service WorkspaceFileService {
 }
 
 message MoveTaskRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The task: its id or ref (MB-12).
   TaskRef task = 2 [(buf.validate.field).required = true];
   // The project to move it to: its id or key (GTM).
@@ -238,7 +237,7 @@ message MoveTaskResponse {
 }
 
 message MoveEpicRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The epic: its id or ref (MB-3).
   EpicRef epic = 2 [(buf.validate.field).required = true];
   // The project to move it to, with every task under it: its id or key (GTM).
@@ -254,7 +253,7 @@ message MoveEpicResponse {
 }
 
 message ArchiveProjectRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The project: its id or key (MB).
   ProjectRef project = 2 [(buf.validate.field).required = true];
 }
@@ -266,7 +265,7 @@ message ArchiveProjectResponse {
 }
 
 message RestoreProjectRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The project: its id or key (MB).
   ProjectRef project = 2 [(buf.validate.field).required = true];
 }
@@ -278,7 +277,7 @@ message RestoreProjectResponse {
 }
 
 message ListMovesRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The item whose moves to list: one of these.
   oneof item {
     option (buf.validate.oneof).required = true;
@@ -289,7 +288,7 @@ message ListMovesRequest {
     // A project: its id or key (MB).
     ProjectRef project = 4;
     // An initiative: its id.
-    InitiativeId initiative = 5;
+    InitiativeRef initiative = 5;
   }
 }
 message ListMovesResponse {
@@ -298,9 +297,9 @@ message ListMovesResponse {
 }
 
 message UndoMoveRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The move to take back.
-  MoveId move = 2 [(buf.validate.field).required = true];
+  MoveRef move = 2 [(buf.validate.field).required = true];
 }
 // What UndoMove answers: the move that put it back, with the summaries of what it links.
 message UndoMoveResponse {
@@ -309,7 +308,7 @@ message UndoMoveResponse {
 }
 
 message ListSprintsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Only this team's.
   optional string team = 2;
 }
@@ -317,7 +316,7 @@ message ListSprintsResponse {
   repeated Sprint sprints = 1;
 }
 message CreateSprintRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The sprint: its team, name, first and last day.
   Sprint sprint = 2;
 }
@@ -328,7 +327,7 @@ message CreateSprintResponse {
 }
 
 message ListMilestonesRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Only this project's: its id or key (MB).
   optional ProjectRef project = 2;
 }
@@ -337,7 +336,7 @@ message ListMilestonesResponse {
   Linked linked = 2;
 }
 message CreateMilestoneRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The project it's in: its id or key (MB).
   ProjectRef project = 2 [(buf.validate.field).required = true];
   // The milestone: its slug, title, and dates.
@@ -350,7 +349,7 @@ message CreateMilestoneResponse {
 }
 
 message GetProjectFileRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The project: its id or key (MB).
   ProjectRef project = 2 [(buf.validate.field).required = true];
 }
@@ -360,7 +359,7 @@ message GetProjectFileResponse {
   Linked linked = 2;
 }
 message UpdateProjectFileRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The project: its key (MB), or its id. A new key makes the project.
   ProjectRef project = 2 [(buf.validate.field).required = true];
   // The whole file, TOML.
@@ -381,7 +380,7 @@ message UpdateProjectFileResponse {
 }
 
 message GetWorkspaceFileRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
 }
 // What GetWorkspaceFile answers: the file, with the summaries of what it links.
 message GetWorkspaceFileResponse {
@@ -389,7 +388,7 @@ message GetWorkspaceFileResponse {
   Linked linked = 2;
 }
 message UpdateWorkspaceFileRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The whole file, TOML.
   string text = 2 [(buf.validate.field).string.max_len = 1000000];
   // The revision you read: what you changed is merged with what changed since. Unset: the file wins.
@@ -407,7 +406,7 @@ message UpdateWorkspaceFileResponse {
 }
 
 message ListTasksRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Words, a ref or a number: the best matches first, open ones first, in one page.
   optional string query = 2 [(buf.validate.field).string.max_len = 200];
   // Only this project's: its id or key (MB).
@@ -424,9 +423,9 @@ message ListTasksRequest {
   // Only the subtasks of this task: its id or ref.
   optional TaskRef parent_task = 9;
   // Only those planned in this sprint.
-  optional SprintId sprint = 10;
+  optional SprintRef sprint = 10;
   // Only those counting toward this milestone.
-  optional MilestoneId milestone = 11;
+  optional MilestoneRef milestone = 11;
   // Only this kind: bug, feature, or one of the workspace's own.
   optional string kind = 12;
   // Only open ones that aren't held or blocked.
@@ -440,13 +439,13 @@ message ListTasksResponse {
   Linked linked = 3;
 }
 message GetTaskRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The task: its id or ref (MB-12).
   TaskRef task = 2 [(buf.validate.field).required = true];
 }
 // The task to make: every field it can be given, as for an update (cairn, [19459]).
 message CreateTaskRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The project it goes in: its id or key (MB).
   ProjectRef project = 2 [(buf.validate.field).required = true];
   // The task: its title and whatever else it starts with.
@@ -456,7 +455,7 @@ message CreateTaskRequest {
 }
 // Each field to change, given as itself; the change list is the fields given (AIP-134), or `update_mask`'s.
 message UpdateTaskRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The task: its id or ref (MB-12).
   TaskRef task = 2 [(buf.validate.field).required = true];
   // Its new values.
@@ -480,13 +479,13 @@ message UpdateTaskRequest {
   repeated ItemRef relates_remove = 21;
 }
 message DeleteTaskRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The task: its id or ref (MB-12).
   TaskRef task = 2 [(buf.validate.field).required = true];
 }
 message DeleteTaskResponse {}
 message TransitionTaskRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The task: its id or ref (MB-12).
   TaskRef task = 2 [(buf.validate.field).required = true];
   // The state to move it to: its name (In review), or a category (review).
@@ -501,7 +500,7 @@ message TransitionTaskRequest {
   optional TaskRef duplicate_of = 7;
 }
 message RankTaskRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The task: its id or ref (MB-12).
   TaskRef task = 2 [(buf.validate.field).required = true];
   // Put it just before this one.
@@ -510,7 +509,7 @@ message RankTaskRequest {
   optional TaskRef after = 4;
 }
 message DiscussTaskRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The task: its id or ref (MB-12).
   TaskRef task = 2 [(buf.validate.field).required = true];
 }
@@ -553,7 +552,7 @@ message TransitionTaskResponse {
 }
 
 message ListEpicsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Words, a ref or a number: the best matches first, open ones first, in one page.
   optional string query = 2 [(buf.validate.field).string.max_len = 200];
   // Only this project's: its id or key (MB).
@@ -568,7 +567,7 @@ message ListEpicsRequest {
   // Only the epics under this one: its id or ref.
   optional EpicRef parent_epic = 8;
   // Only those counting toward this milestone.
-  optional MilestoneId milestone = 9;
+  optional MilestoneRef milestone = 9;
 }
 message ListEpicsResponse {
   repeated Epic epics = 1;
@@ -576,12 +575,12 @@ message ListEpicsResponse {
   Linked linked = 3;
 }
 message GetEpicRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The epic: its id or ref (MB-40).
   EpicRef epic = 2 [(buf.validate.field).required = true];
 }
 message CreateEpicRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The project it goes in: its id or key (MB).
   ProjectRef project = 2 [(buf.validate.field).required = true];
   // The epic: its title and whatever else it starts with.
@@ -591,7 +590,7 @@ message CreateEpicRequest {
 }
 // Each field to change, given as itself; the change list is the fields given (AIP-134), or `update_mask`'s.
 message UpdateEpicRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The epic: its id or ref (MB-40).
   EpicRef epic = 2 [(buf.validate.field).required = true];
   // Its new values.
@@ -615,13 +614,13 @@ message UpdateEpicRequest {
   repeated ItemRef relates_remove = 21;
 }
 message DeleteEpicRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The epic: its id or ref (MB-40).
   EpicRef epic = 2 [(buf.validate.field).required = true];
 }
 message DeleteEpicResponse {}
 message TransitionEpicRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The epic: its id or ref (MB-40).
   EpicRef epic = 2 [(buf.validate.field).required = true];
   // The state to move it to: its name (In review), or a category (review).
@@ -636,7 +635,7 @@ message TransitionEpicRequest {
   optional EpicRef duplicate_of = 7;
 }
 message RankEpicRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The epic: its id or ref (MB-40).
   EpicRef epic = 2 [(buf.validate.field).required = true];
   // Put it just before this one.
@@ -645,7 +644,7 @@ message RankEpicRequest {
   optional EpicRef after = 4;
 }
 message DiscussEpicRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The epic: its id or ref (MB-40).
   EpicRef epic = 2 [(buf.validate.field).required = true];
 }
@@ -688,7 +687,7 @@ message TransitionEpicResponse {
 }
 
 message ListProjectsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The archived ones instead.
   bool archived = 2;
 }
@@ -697,12 +696,12 @@ message ListProjectsResponse {
   Linked linked = 2;
 }
 message GetProjectRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The project: its id or key (MB).
   ProjectRef project = 2 [(buf.validate.field).required = true];
 }
 message CreateProjectRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The project: its key, title and whatever else it starts with.
   Project project = 2;
   // Its state to start in, when not its kind's first.
@@ -710,7 +709,7 @@ message CreateProjectRequest {
 }
 // Each field to change, given as itself; the change list is the fields given (AIP-134), or `update_mask`'s.
 message UpdateProjectRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The project: its id or key (MB).
   ProjectRef project = 2 [(buf.validate.field).required = true];
   // Its new values.
@@ -734,13 +733,13 @@ message UpdateProjectRequest {
   repeated ItemRef relates_remove = 21;
 }
 message DeleteProjectRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The project: its id or key (MB).
   ProjectRef project = 2 [(buf.validate.field).required = true];
 }
 message DeleteProjectResponse {}
 message TransitionProjectRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The project: its id or key (MB).
   ProjectRef project = 2 [(buf.validate.field).required = true];
   // The state to move it to: its name (In review), or a category (review).
@@ -755,7 +754,7 @@ message TransitionProjectRequest {
   optional ProjectRef duplicate_of = 7;
 }
 message RankProjectRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The project: its id or key (MB).
   ProjectRef project = 2 [(buf.validate.field).required = true];
   // Put it just before this one.
@@ -764,7 +763,7 @@ message RankProjectRequest {
   optional ProjectRef after = 4;
 }
 message DiscussProjectRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The project: its id or key (MB).
   ProjectRef project = 2 [(buf.validate.field).required = true];
 }
@@ -807,7 +806,7 @@ message TransitionProjectResponse {
 }
 
 message ListInitiativesRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Words or a number: the best matches first, open ones first, in one page.
   optional string query = 2 [(buf.validate.field).string.max_len = 200];
   // Only initiatives this member owns or does: an id or a handle.
@@ -824,12 +823,12 @@ message ListInitiativesResponse {
   Linked linked = 3;
 }
 message GetInitiativeRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The initiative: its id.
-  InitiativeId initiative = 2 [(buf.validate.field).required = true];
+  InitiativeRef initiative = 2 [(buf.validate.field).required = true];
 }
 message CreateInitiativeRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The initiative: its title and whatever else it starts with.
   Initiative initiative = 2;
   // Its state to start in, when not its kind's first.
@@ -837,9 +836,9 @@ message CreateInitiativeRequest {
 }
 // Each field to change, given as itself; the change list is the fields given (AIP-134), or `update_mask`'s.
 message UpdateInitiativeRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The initiative: its id.
-  InitiativeId initiative = 2 [(buf.validate.field).required = true];
+  InitiativeRef initiative = 2 [(buf.validate.field).required = true];
   // Its new values.
   Initiative changes = 3;
   // Which of them to change: the fields given when unset. A field named here and left out is cleared.
@@ -861,15 +860,15 @@ message UpdateInitiativeRequest {
   repeated ItemRef relates_remove = 21;
 }
 message DeleteInitiativeRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The initiative: its id.
-  InitiativeId initiative = 2 [(buf.validate.field).required = true];
+  InitiativeRef initiative = 2 [(buf.validate.field).required = true];
 }
 message DeleteInitiativeResponse {}
 message TransitionInitiativeRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The initiative: its id.
-  InitiativeId initiative = 2 [(buf.validate.field).required = true];
+  InitiativeRef initiative = 2 [(buf.validate.field).required = true];
   // The state to move it to: its name (In review), or a category (review).
   string to = 3 [(buf.validate.field).string.min_len = 1];
   // Why, in a line.
@@ -879,21 +878,21 @@ message TransitionInitiativeRequest {
   // When closing: completed, not planned or duplicate.
   optional Outcome outcome = 6;
   // Closing as a duplicate: the original.
-  optional InitiativeId duplicate_of = 7;
+  optional InitiativeRef duplicate_of = 7;
 }
 message RankInitiativeRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The initiative: its id.
-  InitiativeId initiative = 2 [(buf.validate.field).required = true];
+  InitiativeRef initiative = 2 [(buf.validate.field).required = true];
   // Put it just before this one.
-  optional InitiativeId before = 3;
+  optional InitiativeRef before = 3;
   // Or just after this one.
-  optional InitiativeId after = 4;
+  optional InitiativeRef after = 4;
 }
 message DiscussInitiativeRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The initiative: its id.
-  InitiativeId initiative = 2 [(buf.validate.field).required = true];
+  InitiativeRef initiative = 2 [(buf.validate.field).required = true];
 }
 
 // What GetInitiative answers: the initiative, with the summaries of what it links.

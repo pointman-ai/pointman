@@ -13,9 +13,8 @@ package pointman.v1;
 import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/common.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
-import "pointman/v1/people.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/signed.proto";
 import "pointman/v1/terminals.proto";
 
@@ -47,9 +46,9 @@ service TerminalService {
 }
 
 message GetQuestionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The question.
-  QuestionId question = 2 [(buf.validate.field).required = true];
+  QuestionRef question = 2 [(buf.validate.field).required = true];
 }
 
 message GetQuestionResponse {
@@ -58,9 +57,9 @@ message GetQuestionResponse {
 }
 
 message AnswerQuestionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The question.
-  QuestionId question = 2 [(buf.validate.field).required = true];
+  QuestionRef question = 2 [(buf.validate.field).required = true];
   // One of the question's options' keys.
   string key = 3 [(buf.validate.field).string = {min_len: 1, max_len: 16}];
   // Signed by your device: op "session.answer", question, pane and key.
@@ -73,9 +72,9 @@ message AnswerQuestionResponse {
 }
 
 message CreateTerminalRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The machine.
-  MachineId machine = 2 [(buf.validate.field).required = true];
+  MachineRef machine = 2 [(buf.validate.field).required = true];
   // A session or a shell.
   Terminal.Kind kind = 3 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
   // A session's agent: its id or handle.
@@ -112,7 +111,7 @@ message CreateTerminalResponse {
 }
 
 message ListTerminalsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   PageRequest page = 2;
 }
 
@@ -123,9 +122,9 @@ message ListTerminalsResponse {
 }
 
 message DeleteTerminalRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The terminal.
-  TerminalId terminal = 2 [(buf.validate.field).required = true];
+  TerminalRef terminal = 2 [(buf.validate.field).required = true];
 }
 
 message DeleteTerminalResponse {}

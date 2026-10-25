@@ -12,12 +12,15 @@ import "google/api/resource.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/github.proto";
-import "pointman/v1/ids.proto";
+import "pointman/v1/refs.proto";
 
 // An extension as the catalogue keeps it: its newest release, what it adds, and its settings.
 message Package {
   option (google.api.resource) = { type: "pointman.ai/Package" pattern: "packages/{package}" };
-  ExtensionId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   string name = 2;
   // Its newest approved version.
   string version = 3;
@@ -117,7 +120,10 @@ message PackageVersion {
 // nodes that have it, its sign-in.
 message Extension {
   option (google.api.resource) = { type: "pointman.ai/Extension" pattern: "workspaces/{workspace}/extensions/{extension}" };
-  ExtensionId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   string name = 2;
   // Its version; empty for a client (each node has its own) and an MCP server.
   string version = 3;
@@ -142,9 +148,9 @@ message Extension {
   // The workspace's nodes that have it.
   repeated OnNode nodes = 17;
   // Machines that have the app it drives but don't run it: "Blender is installed here: add it?"
-  repeated MachineId could_add = 18;
+  repeated MachineRef could_add = 18;
   // A behaviour or an MCP server: the agents given it. A profile: the agents spawned from it.
-  repeated MemberId agents = 19;
+  repeated MemberRef agents = 19;
   // The kinds of output it makes, which every app already draws.
   repeated string outputs = 20;
   // The file types it understands, and what opens them.
@@ -193,14 +199,14 @@ message Extension {
   // Every node (ones that join later too), or these machines.
   message Scope {
     bool all = 1;
-    repeated MachineId machines = 2;
+    repeated MachineRef machines = 2;
   }
   message SignInState {
     Per per = 1;
     // The workspace, or you (an agent: its person), signed in already.
     bool signed_in = 2;
     // Per person: the machines your sign-in works on; each machine that runs it needs its own.
-    repeated MachineId machines = 3;
+    repeated MachineRef machines = 3;
     enum Per {
       PER_UNSPECIFIED = 0;
       PER_WORKSPACE = 1;   // GitHub's App, installed once for everyone
@@ -209,8 +215,8 @@ message Extension {
   }
   // A node that has it.
   message OnNode {
-    NodeId node = 1;
-    optional MachineId machine = 2;
+    NodeRef node = 1;
+    optional MachineRef machine = 2;
     Via via = 3;
     optional string version = 4;
     // As the node says: running, starting, failed, off; installed for a client.
@@ -255,9 +261,9 @@ message Extension {
     // The agent's profile on the board.
     string description = 1;
     // The clients it's written for.
-    repeated ExtensionId clients = 2;
+    repeated ExtensionRef clients = 2;
     // The client it spawns on; unset: the first of clients.
-    optional ExtensionId client = 3;
+    optional ExtensionRef client = 3;
     // The model it spawns on; unset: its client's own default.
     optional string model = 4;
   }
@@ -268,7 +274,7 @@ message Extension {
 message McpServer {
   option (google.api.resource) = { type: "pointman.ai/McpServer" pattern: "workspaces/{workspace}/mcp-servers/{mcp_server}" };
   // Its name: its id among the workspace's extensions.
-  ExtensionId name = 1 [(google.api.field_behavior) = IDENTIFIER];
+  ExtensionRef name = 1 [(google.api.field_behavior) = IDENTIFIER];
   Transport transport = 2;
   // An http server's address: https://, or http:// on the node's own machine.
   optional string url = 3 [(buf.validate.field).string.pattern = "^https?://", (buf.validate.field).string.max_len = 2000];
@@ -295,9 +301,9 @@ message McpServer {
   reserved 9;
   reserved "nodes";
   // The agents given it.
-  repeated MemberId agents = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+  repeated MemberRef agents = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
   // OAuth: the nodes in its scope that hold your tokens.
-  repeated MachineId signed_in = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
+  repeated MachineRef signed_in = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   enum Transport {
     TRANSPORT_UNSPECIFIED = 0;
@@ -323,14 +329,14 @@ message AgentExtension {
 
 // What installing or removing an extension sent: a job for each node there now.
 message ExtensionJob {
-  MachineId machine = 1;
+  MachineRef machine = 1;
   // Its job's updates say when that node is done.
-  JobId job = 2;
+  JobRef job = 2;
 }
 
 // One of an extension's dependencies, once per state, with the machines where that holds.
 message Dependency {
-  ExtensionId id = 1;
+  string id = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
   // What it is: node, mcp, client, behaviour, profile, service.
   string kind = 2;
   bool required = 3;
@@ -344,7 +350,7 @@ message Dependency {
   optional Action action = 8;
   optional string name = 9;
   // Where that state holds.
-  repeated MachineId machines = 10;
+  repeated MachineRef machines = 10;
   // This call added it to the catalogue.
   bool added = 11;
   // The installs this call sent for it.

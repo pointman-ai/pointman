@@ -22,15 +22,17 @@ import "google/protobuf/duration.proto";
 import "pointman/v1/blocks.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/conversations.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
-import "pointman/v1/people.proto";
-import "pointman/v1/projects.proto";
+import "pointman/v1/refs.proto";
 
 service PostService {
   // Post in a thread: the answer first, then the blocks.
   rpc CreatePost(CreatePostRequest) returns (CreatePostResponse) {
     option (pointman.v1.always_load) = true;
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    // only for an extension it runs, its post's as_extension (EXT-83): core refuses a node's post without one
+    option (pointman.v1.callers) = CALLER_NODE;
   }
 
   // A thread's main stream, oldest first (or newest first), a post's side thread, or the posts about a task; with
@@ -127,9 +129,9 @@ service BlockService {
 }
 
 message CreatePostRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The thread.
-  ThreadId thread = 2 [(buf.validate.field).required = true];
+  ThreadRef thread = 2 [(buf.validate.field).required = true];
   // What it says, in order, at least one block: its words first, as a string (a text block), then any others as
   // JSON. A heading `{"text": {"markdown": "Release 18", "heading": {"level": 2}}}`, a table `{"chart": {"type":
   // "TYPE_TABLE", "title": "Checks", "data": {"columns": ["Check", "Result"], "rows": [["iOS", "pass"]], "row_ids":
@@ -144,11 +146,11 @@ message CreatePostRequest {
   // the words saying why. Their answer comes as a reply that mentions you.
   repeated Block blocks = 3 [(buf.validate.field).repeated.min_items = 1];
   // The post it answers, in the same thread.
-  optional PostId reply_to = 4;
+  optional PostRef reply_to = 4;
   // The task it's about: its id or ref (MB-12). Tasks its text blocks name are found by themselves.
   optional TaskRef task = 5;
   // The main-stream post whose side thread it goes in.
-  optional PostId side_of = 6;
+  optional PostRef side_of = 6;
   // In reply_to's side thread: reply_to's own, or reply_to's when it's in the main stream.
   bool side = 7;
   // With a side thread: shown in the main stream too.
@@ -166,15 +168,23 @@ message CreatePostRequest {
   }];
   // Whom you're waiting on, by handle or id: the thread's status shows it.
   repeated MemberRef waiting_on = 12;
+  // Other tasks it's about, by id or ref (MB-12), beside those its words name; `task` stays the one it's filed under.
+  repeated TaskRef tasks = 13 [(buf.validate.field).repeated.max_items = 10];
+  // The extension it comes from, posted by the node that runs it: its author is that extension's own member
+  // (EXT-83). Only that node may set it, and a node's token posts only with it.
+  optional ExtensionRef as_extension = 14 [(pointman.v1.set_by) = CALLER_NODE];
+  // Pages outside Pointman it links, by their https link: chips under it that open them (EXT-83).
+  repeated string links = 15 [(buf.validate.field).repeated = {max_items: 10, items: {string: {pattern: "^https://\\S+$", max_len: 2048}}}];
 }
 
+
 message ListPostsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Whose posts: a thread's, or a task's.
   oneof where {
     option (buf.validate.oneof).required = true;
     // The thread.
-    ThreadId thread = 2;
+    ThreadRef thread = 2;
     // The posts about a task, newest first: carried or named in their words. Its id or ref (MB-12).
     TaskRef task = 4;
   }
@@ -182,7 +192,7 @@ message ListPostsRequest {
   // A thread's, newest first: a long thread opens on its newest posts, and `next` pages back. Oldest when unset.
   optional Order order = 5;
   // A thread's: this main-stream post's side thread (the post first, then the replies) instead of the main stream.
-  optional PostId side_of = 6;
+  optional PostRef side_of = 6;
   // A task's: only those outside its own thread.
   bool elsewhere = 7;
 
@@ -201,15 +211,15 @@ message ListPostsResponse {
 }
 
 message UpdatePostRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The post.
-  PostId post = 2 [(buf.validate.field).required = true];
+  PostRef post = 2 [(buf.validate.field).required = true];
   // What it says now, in order, at least one block.
   repeated Block blocks = 3 [(buf.validate.field).repeated.min_items = 1];
 }
 
 message SearchPostsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Words, with filters: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.
   string query = 2 [(buf.validate.field).string = {min_len: 1, max_len: 500}];
   // How many posts at most, 1 to 100 (20 when unset).
@@ -220,15 +230,15 @@ message SearchPostsResponse {
   repeated Post posts = 1;             // best first
   repeated PostActivity activity = 2;
   repeated Thread threads = 3;         // the threads they're in, once each
-  repeated FileId files = 4;           // files whose name or path has the words (Linked has their summaries)
+  repeated FileRef files = 4;          // files whose name or path has the words (Linked has their summaries)
   repeated ItemRef items = 5;          // tasks (and epics) that match by words, at most 5 (Linked has their summaries)
   Linked linked = 6;
 }
 
 message PinPostRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The post.
-  PostId post = 2 [(buf.validate.field).required = true];
+  PostRef post = 2 [(buf.validate.field).required = true];
   // With its side thread: the pin opens there.
   bool side = 3;
 }
@@ -239,15 +249,15 @@ message PinPostResponse {
 }
 
 message UnpinPostRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The post.
-  PostId post = 2 [(buf.validate.field).required = true];
+  PostRef post = 2 [(buf.validate.field).required = true];
 }
 
 message UnpinPostResponse {}
 
 message ListPostPinsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   PageRequest page = 2;
 }
 
@@ -258,9 +268,9 @@ message ListPostPinsResponse {
 }
 
 message CreateReactionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The post.
-  PostId post = 2 [(buf.validate.field).required = true];
+  PostRef post = 2 [(buf.validate.field).required = true];
   // One emoji.
   string emoji = 3 [(buf.validate.field).string = {min_len: 1, max_len: 16}];
 }
@@ -271,9 +281,9 @@ message CreateReactionResponse {
 }
 
 message DeleteReactionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The post.
-  PostId post = 2 [(buf.validate.field).required = true];
+  PostRef post = 2 [(buf.validate.field).required = true];
   // The emoji.
   string emoji = 3 [(buf.validate.field).string = {min_len: 1, max_len: 16}];
 }
@@ -281,9 +291,9 @@ message DeleteReactionRequest {
 message DeleteReactionResponse {}
 
 message AnswerDecisionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The decision: the post that asks it.
-  PostId decision = 2 [(buf.validate.field).required = true];
+  PostRef decision = 2 [(buf.validate.field).required = true];
   oneof answer {
     option (buf.validate.oneof).required = true;
     // The option you choose, from 1.
@@ -300,9 +310,9 @@ message AnswerDecisionResponse {
 }
 
 message SettleDecisionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The decision: the post that asks it.
-  PostId decision = 2 [(buf.validate.field).required = true];
+  PostRef decision = 2 [(buf.validate.field).required = true];
   oneof outcome {
     option (buf.validate.oneof).required = true;
     // The option it came to, from 1.
@@ -318,9 +328,9 @@ message SettleDecisionResponse {
 }
 
 message TapActionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The post: an extension's answer.
-  PostId post = 2 [(buf.validate.field).required = true];
+  PostRef post = 2 [(buf.validate.field).required = true];
   // The button, by its number among the post's buttons, from 0.
   int32 action = 3 [(buf.validate.field).int32.gte = 0];
 }
@@ -331,52 +341,52 @@ message TapActionResponse {
 }
 
 message GetPostRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The post.
-  PostId post = 2;
+  PostRef post = 2;
 }
 
 
 message DeletePostRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The post.
-  PostId post = 2;
+  PostRef post = 2;
 }
 
 message DeletePostResponse {}
 
 message CreateBlockRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The post.
-  PostId post = 3;
-  optional BlockId after = 4;  // unset: first in the post
+  PostRef post = 3;
+  optional BlockRef after = 4;  // unset: first in the post
   Block block = 5;
 }
 
 // The block itself, its id saying which (AIP-134).
 message UpdateBlockRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The post.
-  PostId post = 3;
+  PostRef post = 3;
   // The block.
   Block block = 4;
 }
 
 message DeleteBlockRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The post.
-  PostId post = 3;
+  PostRef post = 3;
   // The block.
-  BlockId block = 4;
+  BlockRef block = 4;
 }
 
 message MoveBlockRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The post.
-  PostId post = 3;
+  PostRef post = 3;
   // The block.
-  BlockId block = 4;
-  optional BlockId after = 5;  // unset: first among its siblings
+  BlockRef block = 4;
+  optional BlockRef after = 5;  // unset: first among its siblings
 }
 
 // What CreatePost answers: the post, with the summaries of what it links.

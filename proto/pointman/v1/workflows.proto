@@ -10,8 +10,8 @@ import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 
 // What starts a workflow's run: its file's `trigger.kind`.
 enum WorkflowTriggerKind {
@@ -34,15 +34,6 @@ enum WorkflowStepKind {
   WORKFLOW_STEP_KIND_STOP = 7;       // end the run, done or failed
 }
 
-// A workflow named the way people name it: its id, or its name (canary, ci-failed).
-message WorkflowRef {
-  oneof kind {
-    WorkflowId id = 1;
-    // Lowercase letters, digits and -, starting with a letter, up to 48 (workflows.NAME).
-    string name = 2 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9-]{0,47}$"];
-  }
-}
-
 // One of the workspace's workflows: whether it's on, what starts it, its revisions and its last run. Its file says
 // all of it, so it changes only by saving the file.
 message Workflow {
@@ -50,7 +41,7 @@ message Workflow {
     type: "pointman.ai/Workflow"
     pattern: "workspaces/{workspace}/workflows/{workflow}"
   };
-  WorkflowId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [(buf.validate.field).string.pattern = "^flow_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
   // Its name, given when it's first saved: how people, links and routes name it.
   string name = 2 [(google.api.field_behavior) = IMMUTABLE];
   // What its file calls it (its `name`).
@@ -78,7 +69,7 @@ message WorkflowFile {
   // The file, TOML. Its rules are the file's own (a trigger, then steps), checked whole when it's saved.
   string text = 2 [(buf.validate.field).string.max_bytes = 65536];
   // Who saved this revision.
-  optional MemberId saved_by = 3;
+  optional MemberRef saved_by = 3;
 }
 
 // What a workflow can say, as data, for an editor: each trigger and step, their fields, and what each gives to the
@@ -153,12 +144,15 @@ message WorkflowEvent {
     type: "pointman.ai/WorkflowEvent"
     pattern: "workspaces/{workspace}/workflows/{workflow}/events/{event}"
   };
-  WorkflowEventId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).string.pattern = "^flowevt_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   google.protobuf.Timestamp at = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Its trigger's `where` held.
   bool matched = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The run it started; unset when it was off, didn't match, or was over the limit.
-  optional WorkflowRunId run = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional WorkflowRunRef run = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
   // What came, as the file's `{{ event.… }}` reads it: a webhook's body is whatever its sender posted, so it's free
   // JSON here (a board event as the apps get it, a schedule's time).
   google.protobuf.Struct event = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -170,7 +164,10 @@ message WorkflowRun {
     type: "pointman.ai/WorkflowRun"
     pattern: "workspaces/{workspace}/workflows/{workflow}/runs/{run}"
   };
-  WorkflowRunId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).string.pattern = "^flowrun_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   State state = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The next step's place in the file, from 0.
   int32 step = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -204,12 +201,12 @@ message WorkflowRun {
     string step = 1;
     oneof on {
       // The answer to the ask in this post, its decision card.
-      PostId ask = 2;
+      PostRef ask = 2;
       // A reply to this post.
-      PostId reply = 3;
+      PostRef reply = 3;
     }
     // A reply from this member only.
-    optional MemberId from = 4;
+    optional MemberRef from = 4;
     // A wait for a time: when it goes on. For a reply: when it stops waiting.
     optional google.protobuf.Timestamp until = 5;
   }

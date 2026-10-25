@@ -12,9 +12,8 @@ import "google/protobuf/timestamp.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/events.proto";
 import "pointman/v1/jobs.proto";
-import "pointman/v1/ids.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/panes.proto";
-import "pointman/v1/people.proto";
 import "pointman/v1/signed.proto";
 import "pointman/v1/terminals.proto";
 
@@ -73,7 +72,7 @@ message NodeOffer {
   repeated Client clients = 3;
 
   message Extension {
-    ExtensionId id = 1;
+    string id = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
     // Core keeps 32 characters.
     string version = 2;
     // running, starting, failed or off: an open list. Core keeps 16 characters.
@@ -108,7 +107,7 @@ message NodeHelloFrame {
   // What it goes by, like studio. Core keeps 64 characters.
   string node = 2;
   // The computer it runs on: commands meant for a machine go only to a node on it.
-  optional MachineId machine = 3;
+  optional MachineRef machine = 3;
   // The node's version. Core keeps 32 characters.
   string version = 4;
   NodeOffer offer = 5;
@@ -121,7 +120,7 @@ message AppHelloFrame {
   string app = 2;
   string version = 3;
   // The last event it applied: events come from after it. Unset: from now.
-  optional EventId after = 4;
+  optional EventRef after = 4;
 }
 
 message NodeWelcomeFrame {
@@ -143,7 +142,7 @@ message AppWelcomeFrame {
   string core = 2;
   string app = 3;
   // Where its events start: the newest when its hello named none.
-  EventId cursor = 4;
+  EventRef cursor = 4;
   google.protobuf.Duration ping = 5;
   // This core keeps a shell open while no app looks, for its app to reattach.
   bool keeps_shells = 6;
@@ -179,13 +178,13 @@ message ReplyFrame {
 // A job from core's request log, claimed for this node as /v1/node/requests/claim claims one. Sent again after a
 // reconnect while it runs: the same id is the same job.
 message CommandFrame {
-  JobId id = 1;
+  JobRef id = 1;
   // A built-in kind (node_ping), or an extension's command (rota.status).
   string kind = 2 [(buf.validate.field).string = {min_len: 1, max_len: 80}];
   // What it's given: its kind's message (jobs.proto's JobParams), or an extension's command's own.
   JobParams params = 3;
   // The machine it's for; unset: any that can.
-  optional MachineId machine = 4;
+  optional MachineRef machine = 4;
   google.protobuf.Timestamp created_at = 5;
   // Who asked, by handle: an agent's share_file is posted as that agent.
   optional MemberRef created_by = 6;
@@ -193,7 +192,7 @@ message CommandFrame {
 
 message CancelFrame {
   // The job to stop; the node reports it with PATCH /v1/node/requests/{id}.
-  JobId id = 1;
+  JobRef id = 1;
 }
 
 // What the node takes now, all of it: it replaces what its hello (or the last update) said.
@@ -225,12 +224,12 @@ message EventFrame {
 
 message GapFrame {
   // Follow from here, after reloading what it shows.
-  EventId cursor = 1;
+  EventRef cursor = 1;
 }
 
 // A terminal's bytes, relayed by id and never opened (docs/dev/terminals.md).
 message TermFrame {
-  TerminalId id = 1;
+  TerminalRef id = 1;
   // Each side counts its own from 0.
   uint64 seq = 2;
   // ChaCha20-Poly1305 ciphertext and tag.
@@ -261,7 +260,7 @@ message DirectPath {
 // and resume a node's; close either's; away core's. Core drops one from the wrong side.
 message TermCtlFrame {
   // Unset only for resume, which names its terminals inside.
-  TerminalId id = 1;
+  TerminalRef id = 1;
   oneof op {
     Resize resize = 2;
     Keys keys = 3;
@@ -328,7 +327,7 @@ message TermCtlFrame {
   message Resume {
     repeated Claim terminals = 1;
     message Claim {
-      TerminalId id = 1;
+      TerminalRef id = 1;
       // The epoch it seals with now: above the last.
       uint32 epoch = 2 [(buf.validate.field).uint32.gte = 1];
     }
@@ -343,7 +342,7 @@ message PaneFrame {
   // Today's JSON Patch before the switch (TYPES-12): edit is the only way to change content now.
   reserved 4;
   reserved "patch";
-  PaneId id = 1;
+  PaneRef id = 1;
   // Each side counts its own from 0; core renumbers an app's inputs per pane.
   uint64 seq = 2 [(buf.validate.field).uint64.lte = 9007199254740992];
   oneof op {
@@ -387,7 +386,7 @@ message PaneFrame {
 // wrong side.
 message PaneCtlFrame {
   // Unset only for resume, which names its panes inside.
-  PaneId id = 1;
+  PaneRef id = 1;
   oneof op {
     Opened opened = 2;
     Title title = 3;
@@ -490,8 +489,8 @@ message PaneCtlFrame {
   message Resume {
     repeated Claim panes = 1;
     message Claim {
-      PaneId id = 1;
-      ExtensionId extension = 2;
+      PaneRef id = 1;
+      ExtensionRef extension = 2;
       // Which of the extension's panes.
       string open = 3;
       // What it's opened on: the extension's own, free-form.
@@ -506,5 +505,5 @@ message PaneCtlFrame {
 
 // The panes an app shows now, once per stream connection: core closes the others its token opened ("app let go").
 message PanesHeldFrame {
-  repeated PaneId ids = 1;
+  repeated PaneRef ids = 1;
 }

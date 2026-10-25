@@ -1,0 +1,245 @@
+# Every kind of object a field can point at, and how a reference to one is written (TYPES-20, docs/dev/types.md
+# "References: {id, name}"). proto/tools/refs.py writes proto/pointman/v1/refs.proto from this table, one `<Kind>Ref`
+# per kind (task: TaskRef, file_version: FileVersionRef), so no two drift. gen.sh runs it first.
+#
+# Each kind:
+#   about       what it is, in a line: the comment on its Ref
+#   prefix      its id's prefix: "task" makes task_412, so its id's pattern is ^task_[1-9][0-9]*$
+#   id          its id's pattern instead, for an id that isn't a prefix and a number
+#   id_max_len  a length limit beside that pattern
+#   name        its name's pattern; left out, it has no name and its Ref has only `id`
+#   name_is     what its name is, in a few words: the comment on `name`
+#   object      its field's number in ObjectRef, a link to any object; left out, it isn't one of ObjectRef's
+#
+# A name is never shaped like an id (<prefix>_<digits>), so an id is always unmistakable.
+
+# ------------------------------------------------------------------ kinds with a name
+
+[member]
+about = "A member: a person or an agent."
+prefix = "mem"
+name = "^[a-z0-9][a-z0-9_-]{0,63}$"
+name_is = "its handle, with no @: scene"
+object = 5
+
+[workspace]
+about = "A workspace."
+prefix = "ws"
+name = "^[a-z0-9][a-z0-9_-]{0,31}$"
+name_is = "its slug: james"
+object = 1
+
+[project]
+about = "A project."
+prefix = "project"
+name = "^[A-Z][A-Z0-9]{1,9}$"
+name_is = "its key: MB"
+object = 8
+
+[initiative]
+about = "An initiative."
+prefix = "init"
+name = "^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$"
+name_is = "its ref; a past one finds it too"
+object = 7
+
+[epic]
+about = "An epic."
+prefix = "epic"
+name = "^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$"
+name_is = "its ref: MB-40; a past one (before a move) finds it too"
+object = 9
+
+[task]
+about = "A task."
+prefix = "task"
+name = "^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$"
+name_is = "its ref: MB-12; a past one (before a move) finds it too"
+object = 10
+
+[item]
+about = "Any initiative, project, epic or task: what needs and relations point at."
+id = "^(init|project|epic|task)_[1-9][0-9]*$"
+name = "^([A-Z][A-Z0-9]{1,9}|[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8})$"
+name_is = "a project's key (MB), or another's ref (MB-12)"
+
+[channel]
+about = "A channel."
+prefix = "ch"
+name = "^[a-z0-9][a-z0-9_-]{0,63}$"
+name_is = "its name, with no #: general; a past one finds it too"
+object = 2
+
+[workflow]
+about = "A workflow."
+prefix = "flow"
+name = "^[a-z][a-z0-9-]{0,47}$"
+name_is = "its name: canary, ci-failed"
+
+[machine]
+about = "A machine with a node (TYPES-19: core's number, no longer its name)."
+prefix = "machine"
+name = "^[A-Za-z0-9_-]{1,32}$"
+name_is = "its hostname: mac-m4"
+object = 13
+
+[extension]
+about = "An extension. Its id is its name, as its manifest and the catalogue give it."
+id = "^[a-z0-9][a-z0-9_-]{0,63}$"
+name = "^[a-z0-9][a-z0-9_-]{0,63}$"
+name_is = "its name, the same as its id: rota"
+
+# ------------------------------------------------------------------ kinds with only an id
+
+[thread]
+about = "A thread."
+prefix = "thr"
+object = 3
+
+[post]
+about = "A post."
+prefix = "post"
+object = 4
+
+[block]
+about = "One of a post's blocks."
+prefix = "block"
+
+[device]
+about = "One of your devices, by its key."
+prefix = "dev"
+
+[file]
+about = "A file."
+prefix = "file"
+object = 6
+
+[file_version]
+about = "One version of a file."
+prefix = "ver"
+
+[milestone]
+about = "A milestone."
+prefix = "ms"
+object = 11
+
+[sprint]
+about = "A sprint."
+prefix = "sprint"
+object = 12
+
+[move]
+about = "A move of an item from one project to another, kept so it can be undone."
+prefix = "move"
+
+[run]
+about = "An agent's run (a workflow's is WorkflowRunRef)."
+prefix = "run"
+object = 14
+
+[app]
+about = "An app signed in on a device."
+prefix = "app"
+
+[node]
+about = "A machine's node."
+prefix = "node"
+
+[event]
+about = "An event in the log."
+prefix = "evt"
+
+[note]
+about = "A note on a file."
+prefix = "note"
+
+[job]
+about = "A job a node runs."
+prefix = "job"
+
+[sync]
+about = "A folder kept in sync."
+prefix = "sync"
+
+[memory]
+about = "A memory an agent keeps."
+prefix = "memo"
+
+[secret]
+about = "A secret in the vault (never its value)."
+prefix = "sec"
+
+[sign_in]
+about = "A sign-in waiting for its account."
+prefix = "sgn"
+
+[timing]
+about = "An app's timing report."
+prefix = "tim"
+
+[question]
+about = "A question asked of a person."
+prefix = "q"
+
+[terminal]
+about = "A terminal's shell."
+prefix = "term"
+
+[permission]
+about = "A permission rule."
+prefix = "perm"
+
+[pane]
+about = "A panel on a device."
+prefix = "pane"
+
+[todo]
+about = "One of your todos."
+prefix = "todo"
+
+[engagement]
+about = "An engagement."
+prefix = "eng"
+
+[approval]
+about = "An approval card."
+prefix = "apr"
+
+[pin]
+about = "A pinned post."
+prefix = "pin"
+
+[github_follow]
+about = "A repo a channel follows on GitHub."
+prefix = "ghf"
+
+[github_installation]
+about = "The GitHub App's installation on an account."
+prefix = "ghi"
+
+[github_watch]
+about = "A thread's watch of a PR's CI."
+prefix = "ghw"
+
+[workflow_run]
+about = "A workflow's run (an agent's is RunRef)."
+prefix = "flowrun"
+
+[workflow_event]
+about = "What a workflow's trigger saw; its list pages by it."
+prefix = "flowevt"
+
+[upload]
+about = "An upload: random, not a number, 32 hex digits."
+id = "^upl_[0-9a-f]{32}$"
+
+[theme]
+about = "A theme. Its id is its own name, the [theme] id in its file: dusk."
+id = "^[a-z][a-z0-9-]{1,31}$"
+
+[need_record]
+about = """A Needs you record: a path its source owns, not core's number (needs.py `valid_id`): `<machine>/…` from a \
+node, `core/…`, `agents/<handle>/…`. Segments of [A-Za-z0-9_.+-], at most 12 of them and 256 characters; core still \
+refuses a `.` or `..` segment, which the pattern can't."""
+id = "^[A-Za-z0-9_.+-]{1,32}(/[A-Za-z0-9_.+-]{1,32}){0,11}$"
+id_max_len = 256

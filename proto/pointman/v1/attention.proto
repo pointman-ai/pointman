@@ -11,8 +11,7 @@ import "google/api/resource.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/conversations.proto";
-import "pointman/v1/ids.proto";
-import "pointman/v1/projects.proto";
+import "pointman/v1/refs.proto";
 
 // A post that's for you, and why (docs/dev/replies.md): what your inbox lists, newest first. Not every post in
 // threads you're in.
@@ -72,10 +71,10 @@ message UnreadMention {
     type: "pointman.ai/UnreadMention"
     pattern: "workspaces/{workspace}/channels/{channel}/mentions/{post}"
   };
-  PostId post = 1 [(google.api.field_behavior) = IDENTIFIER];
-  ThreadId thread = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  PostRef post = 1 [(google.api.field_behavior) = IDENTIFIER];
+  ThreadRef thread = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The post whose side thread it's in; unset: the thread's own stream.
-  optional PostId side_of = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional PostRef side_of = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // How far you've read a thread (as Google Chat's ThreadReadState): set it to mark the thread read.
@@ -84,9 +83,9 @@ message ThreadReadState {
     type: "pointman.ai/ThreadReadState"
     pattern: "workspaces/{workspace}/threads/{thread}/readState"
   };
-  ThreadId thread = 1 [(google.api.field_behavior) = IDENTIFIER];
+  ThreadRef thread = 1 [(google.api.field_behavior) = IDENTIFIER];
   // The last post you've read.
-  optional PostId through = 2;
+  optional PostRef through = 2;
 }
 
 // How far you've read a channel: every thread in it started up to `through`, each to its newest post.
@@ -95,16 +94,16 @@ message ChannelReadState {
     type: "pointman.ai/ChannelReadState"
     pattern: "workspaces/{workspace}/channels/{channel}/readState"
   };
-  ChannelId channel = 1 [(google.api.field_behavior) = IDENTIFIER];
+  ChannelRef channel = 1 [(google.api.field_behavior) = IDENTIFIER];
   // The newest thread you've read.
-  optional ThreadId through = 2;
+  optional ThreadRef through = 2;
 }
 
 // How far you've seen your inbox: what's older isn't unread.
 message InboxReadState {
   option (google.api.resource) = { type: "pointman.ai/InboxReadState" pattern: "workspaces/{workspace}/inbox/readState" };
   // The newest post you've seen.
-  optional PostId through = 1;
+  optional PostRef through = 1;
   // Unread items in your inbox, in every workspace.
   int32 unread = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
@@ -114,10 +113,10 @@ message InboxReadState {
 message Follow {
   option (google.api.resource) = { type: "pointman.ai/Follow" pattern: "workspaces/{workspace}/follows/{post}" };
   // The post whose side thread it is.
-  PostId post = 1 [(google.api.field_behavior) = IDENTIFIER];
-  ThreadId thread = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  PostRef post = 1 [(google.api.field_behavior) = IDENTIFIER];
+  ThreadRef thread = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Its newest reply.
-  optional PostId latest = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional PostRef latest = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Replies from others since where you've read it to.
   int32 unread = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
   // You marked it done, and nothing new has come since.
@@ -139,7 +138,10 @@ message Follow {
 // with one button that does something about it.
 message NeedRecord {
   option (google.api.resource) = { type: "pointman.ai/NeedRecord" pattern: "workspaces/{workspace}/needRecords/{record}" };
-  NeedRecordId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).string = {max_len: 256, pattern: "^[A-Za-z0-9_.+-]{1,32}(/[A-Za-z0-9_.+-]{1,32}){0,11}$"},
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   // Needs you shows blocked and error ones, and a done one until you've seen it.
   State state = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
   // A blocked one's: what it's blocked on.
@@ -160,13 +162,13 @@ message NeedRecord {
   bool alert = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
   google.protobuf.Timestamp updated_at = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The agent it's about, from its id.
-  optional MemberId agent = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional MemberRef agent = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The node it's from: its machine.
-  optional MachineId node = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional MachineRef node = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The thread its button opens.
-  optional ThreadId thread = 14 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional ThreadRef thread = 14 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The post its button opens.
-  optional PostId post = 15 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional PostRef post = 15 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   enum State {
     STATE_UNSPECIFIED = 0;
@@ -200,7 +202,7 @@ message NeedRecord {
     // The command (resolve.marker_done).
     string command = 1;
     // The machine it runs on.
-    MachineId machine = 2;
+    MachineRef machine = 2;
     // Its params: the command's own, free-form (at most 4,096 bytes of JSON), so a Struct.
     google.protobuf.Struct params = 3;
   }
@@ -213,10 +215,10 @@ message Engagement {
     type: "pointman.ai/Engagement"
     pattern: "workspaces/{workspace}/engagements/{engagement}"
   };
-  EngagementId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [(buf.validate.field).string.pattern = "^eng_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
   // What was opened.
   oneof subject {
-    ThreadId thread = 2;
+    ThreadRef thread = 2;
     TaskRef task = 3;
   }
   Source source = 4;

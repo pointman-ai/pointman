@@ -4,10 +4,11 @@ syntax = "proto3";
 
 package pointman.v1;
 
+import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "google/protobuf/timestamp.proto";
-import "pointman/v1/ids.proto";
+import "pointman/v1/refs.proto";
 
 // One statement a member keeps, with the posts it comes from. Only that member sees it.
 message Memory {
@@ -17,7 +18,7 @@ message Memory {
     plural: "memories"
     singular: "memory"
   };
-  MemoryId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [(buf.validate.field).string.pattern = "^memo_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
   // What kind of thing it is.
   Kind kind = 2;
   // One statement that stands alone.
@@ -38,8 +39,8 @@ message Memory {
 
   // A post a memory came from, and the thread it's in.
   message Source {
-    PostId post = 1;
-    ThreadId thread = 2;
+    PostRef post = 1;
+    ThreadRef thread = 2;
   }
 }
 
@@ -57,10 +58,10 @@ message RecallHit {
 
 // A post recall found, with its thread, the posts around it and your memories that cite it.
 message RecallPost {
-  PostId id = 1;
-  ThreadId thread = 2;
-  ChannelId channel = 3;
-  MemberId author = 4;
+  string id = 1 [(buf.validate.field).string.pattern = "^post_[1-9][0-9]*$"];
+  ThreadRef thread = 2;
+  ChannelRef channel = 3;
+  MemberRef author = 4;
   google.protobuf.Timestamp created_at = 5;
   // Its words.
   string text = 6;
@@ -72,7 +73,7 @@ message RecallPost {
 
   // A memory of yours that cites the post: the post comes back in its place.
   message Citing {
-    MemoryId id = 1;
+    string id = 1 [(buf.validate.field).string.pattern = "^memo_[1-9][0-9]*$"];
     Memory.Kind kind = 2;
     string text = 3;
   }
@@ -80,22 +81,22 @@ message RecallPost {
 
 // A post beside one recall found.
 message NearPost {
-  PostId id = 1;
-  MemberId author = 2;
+  string id = 1 [(buf.validate.field).string.pattern = "^post_[1-9][0-9]*$"];
+  MemberRef author = 2;
   google.protobuf.Timestamp created_at = 3;
   string text = 4;
 }
 
 // A note of the board's (MB-443) that recall leads with: about a thread, from posts you can all see.
 message RecallNote {
-  MemoryId id = 1;
+  string id = 1 [(buf.validate.field).string.pattern = "^memo_[1-9][0-9]*$"];
   Kind kind = 2;
   // What it's about, in a few words.
   optional string about = 3;
   string text = 4;
-  ThreadId thread = 5;
+  ThreadRef thread = 5;
   // The posts it comes from.
-  repeated PostId posts = 6;
+  repeated PostRef posts = 6;
   google.protobuf.Timestamp updated_at = 7;
   double score = 8;
 

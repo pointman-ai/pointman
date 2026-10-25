@@ -5,9 +5,10 @@ syntax = "proto3";
 
 package pointman.v1;
 
+import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
-import "pointman/v1/ids.proto";
+import "pointman/v1/refs.proto";
 
 // Which list in the settings file a rule is in.
 enum PermissionList {
@@ -25,20 +26,20 @@ message Permission {
     type: "pointman.ai/Permission"
     pattern: "workspaces/{workspace}/permissions/{permission}"
   };
-  PermissionId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [(buf.validate.field).string.pattern = "^perm_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
   // A Claude Code permission rule, like Bash(gh pr merge:*); an autoMode list's in words.
   string rule = 2;
   PermissionList list = 3;
   // Whose settings file.
-  MachineId machine = 4;
+  MachineRef machine = 4;
   // The file, like ~/.claude/settings.json.
   string file = 5;
   // What it's for, in a line.
   string why = 6;
-  MemberId asked_by = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  MemberRef asked_by = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
   State state = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Who approved or declined it.
-  optional MemberId decided_by = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional MemberRef decided_by = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The device that signed the approval: its fingerprint.
   optional string device = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
   // What the node said: added, or why it couldn't.

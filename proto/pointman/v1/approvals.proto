@@ -5,21 +5,22 @@ syntax = "proto3";
 
 package pointman.v1;
 
+import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
-import "pointman/v1/ids.proto";
+import "pointman/v1/refs.proto";
 
 // A card asking to act as you, and the calls it made once approved. Everything its hash covers is here as served:
 // a device recomputes `request_sha256` from it before it signs.
 message Approval {
   option (google.api.resource) = { type: "pointman.ai/Approval" pattern: "workspaces/{workspace}/approvals/{approval}" };
-  ApprovalId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [(buf.validate.field).string.pattern = "^apr_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
   Kind kind = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Whose devices decide: yours.
-  MemberId person = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  MemberRef person = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The machine it acts from (mac-m4). An upgrade card's names each machine with the profile, comma-separated, so
   // it's text, as its hash covers it.
   string machine = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -110,7 +111,7 @@ message Approval {
     // The agent's handle.
     string agent = 3;
     // The machine it spawns on.
-    MachineId machine = 4;
+    MachineRef machine = 4;
     repeated Need needs = 5;
     repeated string rules = 6;
     repeated string capabilities = 7;

@@ -13,8 +13,8 @@ package pointman.v1;
 import "buf/validate/validate.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/conversations.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/workspaces.proto";
 
 service WorkspaceService {
@@ -60,7 +60,7 @@ message ListWorkspacesResponse {
 }
 
 message GetWorkspaceRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
 }
 
 message GetWorkspaceResponse {
@@ -68,7 +68,7 @@ message GetWorkspaceResponse {
 }
 
 message GetWorkspaceStatusRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
 }
 
 message GetWorkspaceStatusResponse {
@@ -76,7 +76,7 @@ message GetWorkspaceStatusResponse {
 }
 
 message ListApiCallsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // How many days back, today being the first: 1 to 30.
   optional int32 days = 2 [(buf.validate.field).int32 = {gte: 1, lte: 30}];
   PageRequest page = 3;
@@ -88,7 +88,7 @@ message ListApiCallsResponse {
 }
 
 message ListAuditEventsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   PageRequest page = 2;
 }
 

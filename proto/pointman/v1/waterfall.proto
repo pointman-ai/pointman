@@ -6,8 +6,7 @@ package pointman.v1;
 
 import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
-import "pointman/v1/ids.proto";
-import "pointman/v1/people.proto";
+import "pointman/v1/refs.proto";
 
 message WaterfallView {
   string title = 1 [(buf.validate.field).string.min_len = 1];
@@ -19,12 +18,12 @@ message WaterfallView {
   // The Live pane's (EXT-55): no stat tiles, a one-line header, folded to agents.
   bool compact = 5;
   // The thread it's the trace of: ↩ on a compact one's header opens its full trace.
-  optional ThreadId thread = 6;
+  optional ThreadRef thread = 6;
   // Sorted by start, each after its parent, and only appended to, so a span keeps its place. A pane edit puts one by
   // its id.
   repeated Span spans = 7 [(buf.validate.field).repeated.max_items = 10000];
   // Where its runs were: a pane that opens on every machine sends one from each, and the apps merge them (EXT-65).
-  optional MachineId machine = 8;
+  optional MachineRef machine = 8;
 
   enum State {
     STATE_UNSPECIFIED = 0;

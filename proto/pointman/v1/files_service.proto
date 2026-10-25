@@ -23,8 +23,8 @@ import "buf/validate/validate.proto";
 import "google/protobuf/duration.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/files.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 
 service FileService {
   // Files you can see in the workspace, the most recently changed first, each with its latest version.
@@ -90,7 +90,7 @@ service NoteService {
 }
 
 message ListFilesRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Only this publishing project's: its slug.
   optional string project = 2 [(buf.validate.field).string.max_len = 200];
   PageRequest page = 3;
@@ -107,9 +107,9 @@ message ListFilesResponse {
 }
 
 message GetFileRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The file.
-  FileId file = 2 [(buf.validate.field).required = true];
+  FileRef file = 2 [(buf.validate.field).required = true];
 }
 
 // What GetFile answers: the file, with the summaries of what it links.
@@ -119,7 +119,7 @@ message GetFileResponse {
 }
 
 message CreateFileRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Its name, with its extension.
   string name = 2 [(buf.validate.field).string = {min_len: 1, max_len: 255}];
   // What it is: from its first rendition unless you say.
@@ -138,17 +138,17 @@ message CreateFileResponse {
 }
 
 message DeleteFileRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The file.
-  FileId file = 2 [(buf.validate.field).required = true];
+  FileRef file = 2 [(buf.validate.field).required = true];
 }
 
 message DeleteFileResponse {}
 
 message CreateFileVersionRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The file.
-  FileId file = 2 [(buf.validate.field).required = true];
+  FileRef file = 2 [(buf.validate.field).required = true];
   // Its files, the original first: bytes this workspace has uploaded.
   repeated NewRendition renditions = 3 [(buf.validate.field).repeated = {min_items: 1, max_items: 500}];
   // What to say of it.
@@ -164,9 +164,9 @@ message CreateFileVersionResponse {
 }
 
 message ListFilePostsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The file.
-  FileId file = 2 [(buf.validate.field).required = true];
+  FileRef file = 2 [(buf.validate.field).required = true];
   PageRequest page = 3;
 }
 
@@ -178,7 +178,7 @@ message ListFilePostsResponse {
 }
 
 message CreateUploadRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The bytes' sha256.
   string sha256 = 2 [(buf.validate.field).string.pattern = "^[0-9a-f]{64}$"];
   // How many bytes: at most 1 TiB.
@@ -192,9 +192,9 @@ message CreateUploadResponse {
 }
 
 message CompleteUploadRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The upload.
-  UploadId upload = 2 [(buf.validate.field).required = true];
+  UploadRef upload = 2 [(buf.validate.field).required = true];
 }
 
 message CompleteUploadResponse {
@@ -202,9 +202,9 @@ message CompleteUploadResponse {
 }
 
 message ListNotesRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The file.
-  FileId file = 2 [(buf.validate.field).required = true];
+  FileRef file = 2 [(buf.validate.field).required = true];
   PageRequest page = 3;
 }
 
@@ -215,13 +215,13 @@ message ListNotesResponse {
 }
 
 message CreateNoteRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The file.
-  FileId file = 2 [(buf.validate.field).required = true];
+  FileRef file = 2 [(buf.validate.field).required = true];
   // What it says.
   string text = 3 [(buf.validate.field).string = {min_len: 1, max_len: 10000}];
   // The version it's about: none in particular unless you say.
-  optional FileVersionId version = 4;
+  optional FileVersionRef version = 4;
   // How far into a video or audio: at most a week.
   optional google.protobuf.Duration timecode = 5
       [(buf.validate.field).duration = {gte: {seconds: 0}, lte: {seconds: 604800}}];
@@ -237,9 +237,9 @@ message CreateNoteResponse {
 }
 
 message UpdateNoteRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The note.
-  NoteId note = 2 [(buf.validate.field).required = true];
+  NoteRef note = 2 [(buf.validate.field).required = true];
   // Its new words.
   optional string text = 3 [(buf.validate.field).string = {min_len: 1, max_len: 10000}];
   // Resolved, or open again.
@@ -252,9 +252,9 @@ message UpdateNoteResponse {
 }
 
 message DeleteNoteRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The note.
-  NoteId note = 2 [(buf.validate.field).required = true];
+  NoteRef note = 2 [(buf.validate.field).required = true];
 }
 
 message DeleteNoteResponse {}

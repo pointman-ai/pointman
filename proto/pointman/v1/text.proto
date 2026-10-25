@@ -4,13 +4,13 @@ syntax = "proto3";
 
 package pointman.v1;
 
-import "pointman/v1/ids.proto";
+import "pointman/v1/refs.proto";
 
 // One reference core found in a text: where it is, what was written there, and what it names. The object's summary
 // (a pill's words and state) comes once in the response's Linked.
 message TextRef {
   // The text block it's in, in a post; unset in a task's body.
-  optional BlockId block = 1;
+  optional BlockRef block = 1;
   // Where it starts, in UTF-16 code units, as NSRange and JavaScript count.
   int32 start = 2;
   // Where it ends, exclusive.
@@ -19,7 +19,7 @@ message TextRef {
   string written = 4;
   // What it names; unset when you can't see it, or when its kind has no id type yet (a label, a node, an extension,
   // a pane, a workflow, a secret): then only `written` shows.
-  ObjectId object = 5;
+  ObjectRef object = 5;
   // Whether what it names is still there for you.
   State state = 6;
   // What to show for it where no summary in Linked does: a link's (pointman-ai/pointman#42, a page's title), and a

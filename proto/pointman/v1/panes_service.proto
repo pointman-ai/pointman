@@ -15,9 +15,9 @@ package pointman.v1;
 import "buf/validate/validate.proto";
 import "google/protobuf/struct.proto";
 import "pointman/v1/common.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
 import "pointman/v1/panes.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/signed.proto";
 
 service PaneService {
@@ -63,7 +63,7 @@ service PaneLayoutService {
 }
 
 message CreatePaneRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The extension, like linear.
   string extension = 2 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
   // Which of its panes, like board.
@@ -71,7 +71,7 @@ message CreatePaneRequest {
   // What to show, as the extension takes it (at most 4 KiB): free-form on purpose, the extension's own.
   google.protobuf.Struct target = 4;
   // A machine whose node runs the extension unless you say; a video or call pane names its own.
-  optional MachineId machine = 5;
+  optional MachineRef machine = 5;
   // What you're looking at, ids only.
   optional PaneContext context = 6;
   // A video or call pane's only: a fresh random 32-byte key, sealed to the machine's key as a terminal's is.
@@ -88,7 +88,7 @@ message CreatePaneResponse {
 }
 
 message ListPanesRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   PageRequest page = 2;
 }
 
@@ -99,9 +99,9 @@ message ListPanesResponse {
 }
 
 message GetPaneRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The pane.
-  PaneId pane = 2 [(buf.validate.field).required = true];
+  PaneRef pane = 2 [(buf.validate.field).required = true];
 }
 
 message GetPaneResponse {
@@ -110,17 +110,17 @@ message GetPaneResponse {
 }
 
 message DeletePaneRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The pane.
-  PaneId pane = 2 [(buf.validate.field).required = true];
+  PaneRef pane = 2 [(buf.validate.field).required = true];
 }
 
 message DeletePaneResponse {}
 
 message ControlPaneRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The pane.
-  PaneId pane = 2 [(buf.validate.field).required = true];
+  PaneRef pane = 2 [(buf.validate.field).required = true];
   // The grant, signed by one of your devices: op "pane.control", ws, machine, extension, pane, until (at most an
   // hour after ts), ts and nonce. Unset: stop controlling it.
   Signed signed = 3;
@@ -129,7 +129,7 @@ message ControlPaneRequest {
 message ControlPaneResponse {}
 
 message GetPaneLayoutRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
 }
 
 message GetPaneLayoutResponse {
@@ -138,7 +138,7 @@ message GetPaneLayoutResponse {
 }
 
 message UpdatePaneLayoutRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The version you read: 0 when there was none.
   int32 version = 2 [(buf.validate.field).int32.gte = 0];
   // Its windows: 1 to 8.

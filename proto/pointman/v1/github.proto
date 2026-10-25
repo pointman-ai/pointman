@@ -9,7 +9,7 @@ import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "google/protobuf/timestamp.proto";
-import "pointman/v1/ids.proto";
+import "pointman/v1/refs.proto";
 
 // GitHub in this core: whether it takes GitHub's deliveries, where to send them, and the App.
 message Github {
@@ -38,18 +38,18 @@ message GithubApp {
 // A channel following a repo: its PRs, reviews, CI, issues, pushes and releases post there.
 message GithubFollow {
   option (google.api.resource) = { type: "pointman.ai/GithubFollow" pattern: "workspaces/{workspace}/github/follows/{github_follow}" };
-  GithubFollowId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [(buf.validate.field).string.pattern = "^ghf_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
   // The repo: owner/name.
   string repo = 2 [(buf.validate.field).string.pattern = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"];
   // The channel it posts in; a channel, not a DM.
-  ChannelId channel = 3 [(buf.validate.field).required = true];
+  ChannelRef channel = 3 [(buf.validate.field).required = true];
   optional google.protobuf.Timestamp created_at = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // A GitHub account or organisation connected to the workspace through the App.
 message GithubInstallation {
   option (google.api.resource) = { type: "pointman.ai/GithubInstallation" pattern: "workspaces/{workspace}/github/installations/{github_installation}" };
-  GithubInstallationId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [(buf.validate.field).string.pattern = "^ghi_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
   string account = 2;
   AccountKind account_kind = 3;
   // Which of the account's repos it covers.
@@ -85,7 +85,7 @@ message GithubRepo {
   bool private = 2;
   string account = 3;
   // The channels following it.
-  repeated ChannelId followed_in = 4;
+  repeated ChannelRef followed_in = 4;
 }
 
 // What a GitHub link is now, for its pill: a PR's or issue's state and title, a commit's, and their CI.
