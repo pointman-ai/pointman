@@ -27,12 +27,12 @@ message Call {
   EndReason end_reason = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Who ended it, with END_REASON_ENDED.
   optional MemberId ended_by = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // Who's in it now, only as its node reports them (UpdateCallState): a person once a device of theirs has attached
+  // Who's in it now, only as its node reports them (ReportCall): a person once a device of theirs has attached
   // its call pane, an agent once its live session has joined. Empty once it has ended.
   repeated CallMember members = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Everyone who was ever in it, people and agents, in the order they first joined: what an ended call's card shows.
   repeated MemberId joined = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // The agents asked in (StartCall, InviteToCall), whether or not they've joined yet.
+  // The agents asked in (StartCall, InviteCall), whether or not they've joined yet.
   repeated MemberId agents = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Its card: a post in its thread, live while the call is, then with its transcript once it has ended.
   optional PostId post = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -56,6 +56,10 @@ message Call {
 
 // One member of a call now, as its node reports them.
 message CallMember {
+  option (google.api.resource) = {
+    type: "pointman.ai/CallMember"
+    pattern: "workspaces/{workspace}/calls/{call}/members/{member}"
+  };
   MemberId member = 1;
   // An agent's live session, not a person's device.
   bool agent = 2;
