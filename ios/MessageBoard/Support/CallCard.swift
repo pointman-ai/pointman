@@ -100,7 +100,7 @@ enum CallWords {
     /// why it ended, as the card says it
     @MainActor static func ended(_ call: CallLook, model: AppModel?) -> String {
         switch call.endReason {
-        case "ended": call.endedBy.map { "ended by \(name($0, model: model))" } ?? "ended"
+        case "ended": call.endedBy.map { $0 == model?.me?.handle ? "ended by you" : "ended by \(name($0, model: model))" } ?? "ended"
         case "empty": "everyone left"
         case "error": call.joined.isEmpty ? "couldn't start" : "stopped: its machine couldn't keep it"
         case "shutdown": "its machine stopped"
@@ -151,7 +151,7 @@ struct CallCard: View {
                     case .ended:
                         Image(systemName: "phone").foregroundStyle(.secondary)
                         Text("Call ended").font(.subheadline.weight(.semibold))
-                        Text("· \(look.length()) · \(CallWords.ended(look, model: model))").font(.subheadline).foregroundStyle(.secondary)
+                        Text("· \(look.spoken()) · \(CallWords.ended(look, model: model))").font(.subheadline).foregroundStyle(.secondary)
                     }
                     if look.phase != .ended, let machine = look.machine {
                         Text("on \(machine)").font(.caption).foregroundStyle(.secondary)
@@ -180,8 +180,8 @@ struct CallCard: View {
                         .help(help("Open the call", "go.call"))
                         .accessibilityIdentifier("call-card-open")
                 } else if look.phase == .live {
-                    Button { CallToggle.join(look.id, model: model) } label: { Label("Join", systemImage: "phone") }
-                        .buttonStyle(.borderedProminent)
+                    Button { CallToggle.join(look.id, model: model) } label: { Label("Join", systemImage: "phone.fill") }
+                        .buttonStyle(.borderedProminent).tint(Tone.done)    // a live call's Join, green (loupe, 21420 [21512])
                         .help(help("Join the call", "thread.start_call"))
                         .accessibilityIdentifier("call-card-join")
                 }
@@ -317,11 +317,11 @@ struct CallBar: View {
     /// mute, hand and leave; the sidebar's in a row of four with Open
     private func controls(_ calls: any CallPlace, large: Bool) -> some View {
         HStack(spacing: Space.s) {
-            control(calls.muted ? "Unmute" : "Mute", calls.muted ? "mic.slash.fill" : "mic.fill", on: calls.muted, id: "call-bar-mute") {
+            control(calls.muted ? "Unmute" : "Mute", calls.muted ? "mic.slash.fill" : "mic.fill", on: calls.muted, wide: large, id: "call-bar-mute") {
                 Task { await calls.mute(!calls.muted) }
             }
             if large {
-                control(calls.handUp ? "Lower Hand" : "Raise Hand", "hand.raised.fill", on: calls.handUp, id: "call-bar-hand") {
+                control(calls.handUp ? "Lower Hand" : "Raise Hand", "hand.raised.fill", on: calls.handUp, wide: true, id: "call-bar-hand") {
                     Task { await calls.hand(!calls.handUp) }
                 }
             }
@@ -336,9 +336,10 @@ struct CallBar: View {
         .controlSize(large ? .regular : .small)
     }
 
-    private func control(_ title: String, _ symbol: String, on: Bool, id: String, action: @escaping () -> Void) -> some View {
+    /// one of the bar's buttons: in a row of equal ones at the sidebar's foot (`wide`), its own size in the accessory
+    private func control(_ title: String, _ symbol: String, on: Bool, wide: Bool, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).frame(maxWidth: .infinity)
+            Image(systemName: symbol).frame(maxWidth: wide ? .infinity : nil)
         }
         .buttonStyle(.bordered)
         .tint(on ? Tone.warm : nil)

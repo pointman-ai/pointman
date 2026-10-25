@@ -88,7 +88,21 @@ final class CallStartCore: CallsAPI, @unchecked Sendable {
 
     let act = MacActions(model: model, nav: nav)
     func title() -> String { CallToggle.title(thread: nav.thread, calls: model.callPlace) }
-    func picker() -> Bool { NSApp.windows.contains { $0.isVisible && String(describing: type(of: $0)).contains("Popover") } }
+    func popover() -> NSWindow? { NSApp.windows.first { $0.isVisible && String(describing: type(of: $0)).contains("Popover") } }
+    func picker() -> Bool { popover() != nil }
+    /// the picker's own window, which a shot of the main one leaves out: by day and by night, as shots() does
+    func pickerShots() async {
+        guard let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"] else { return }
+        for (scheme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            NSApp.appearance = NSAppearance(named: appearance)
+            await settle(0.8)
+            if let w = popover(), let image = capture(w), let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("mac-callstart-picker-popover-\(scheme).png"))
+            }
+        }
+        NSApp.appearance = nil
+        await settle(0.4)
+    }
     func acts() -> [String] { core.acts.withLock { $0 } }
     func said() -> String { "acts \(acts()), opened \(opened), mine \(store.mine?.id ?? "-"), title \(title()), notice \(model.notice ?? "-")" }
     func until(_ done: () -> Bool) async { for _ in 0..<60 where !done() { await settle(0.05) } }
@@ -100,14 +114,17 @@ final class CallStartCore: CallsAPI, @unchecked Sendable {
     let startTitle = title()
     await press("shift+cmd+h", window: window, gap: 0.8)
     let shown = picker()
+    let couldStart = act.can("thread.start_call"), couldOpen = act.can("go.call")
     await shots("callstart-picker", window)
+    await pickerShots()
     await press("j", "space", window: window, gap: 0.2)
     await press("enter", window: window, gap: 0.3)
-    await until { store.mine != nil && !opened.isEmpty }
+    await until { store.mine != nil && !opened.isEmpty && !picker() }
     check("calls: ⇧⌘H opens the picker; j, space and ↩ start the call with the agents ticked, join it and open it here",
-          startTitle == "Start a Call…" && act.can("thread.start_call") && !act.can("go.call") && shown
+          startTitle == "Start a Call…" && couldStart && !couldOpen && shown
           && acts() == ["start 101 \(expect.map { "mem_\($0)" })", "join call_1"] && opened == ["call_1"] && store.mine?.id == "call_1"
-          && !picker(), "rows \(rows.map(\.member.handle)), shown \(shown), \(said())")
+          && !picker(), "rows \(rows.map(\.member.handle)), title first \(startTitle), can \(couldStart) \(couldOpen), shown \(shown), "
+          + "picker after \(picker()), \(said())")
 
     // 2. in it: the menu says Leave, the button the call's time, the bar shows; ⌥⌘3 opens it, ⇧⌘H leaves
     await settle(0.6)
@@ -119,10 +136,12 @@ final class CallStartCore: CallsAPI, @unchecked Sendable {
     let bar = CallBar.showing(model)
     await press("opt+cmd+3", window: window, gap: 0.4)
     let reopened = opened == ["call_1", "call_1"]
+    let canOpen = act.can("go.call")
     await press("shift+cmd+h", window: window, gap: 0.4)
-    await until { store.mine == nil }
+    await until { store.mine == nil && acts().last == "leave call_1" }
     check("calls: in the call the menu says Leave the Call and the button its time; ⌥⌘3 opens the call, ⇧⌘H leaves it",
-          inTitle == "Leave the Call" && act.can("go.call") && timed && bar && reopened && acts().last == "leave call_1" && store.mine == nil, "button \(button), \(said())")
+          inTitle == "Leave the Call" && canOpen && timed && bar && reopened && acts().last == "leave call_1" && store.mine == nil,
+          "title \(inTitle), can open \(canOpen), timed \(timed), bar \(bar), reopened \(reopened), \(said())")
 
     // 3. Esc closes the picker with nothing started; ⌥↩ starts the call with just you
     core.calls.withLock { $0["call_1"]?.state = .ended }

@@ -173,6 +173,14 @@ final class CallStartTests: XCTestCase {
         call.startedAt = Date(timeIntervalSince1970: 1000)
         XCTAssertEqual(call.length(now: Date(timeIntervalSince1970: 1372)), "6:12")
         XCTAssertEqual(call.length(now: Date(timeIntervalSince1970: 1000 + 3760)), "1:02:40")
+        // an ended one's card says it in words
+        call.endedAt = Date(timeIntervalSince1970: 1000 + 842)
+        XCTAssertEqual(call.spoken(), "14 min")
+        call.endedAt = Date(timeIntervalSince1970: 1000 + 3760)
+        XCTAssertEqual(call.spoken(), "1 h 3 min")
+        call.endedAt = Date(timeIntervalSince1970: 1000 + 40)
+        XCTAssertEqual(call.spoken(), "40 s")
+        call.endedAt = nil
         XCTAssertEqual(CallWords.speaking(call, ["loupe"], model: model), "Loupe is speaking")
         XCTAssertEqual(CallWords.speaking(call, ["james"], model: model), "You are speaking")
         XCTAssertEqual(CallWords.speaking(call, ["loupe", "cairn"], model: model), "Loupe and Cairn are speaking")
@@ -182,10 +190,13 @@ final class CallStartTests: XCTestCase {
         call.phase = .ended
         call.endReason = "ended"
         call.endedBy = "james"
-        XCTAssertEqual(CallWords.ended(call, model: model), "ended by You")
+        XCTAssertEqual(CallWords.ended(call, model: model), "ended by you")
+        call.endedBy = "loupe"
+        XCTAssertEqual(CallWords.ended(call, model: model), "ended by Loupe")
         call.endReason = "empty"
         XCTAssertEqual(CallWords.ended(call, model: model), "everyone left")
         call.endReason = "error"
+        call.joined = []                                                    // nobody ever in: no machine took it
         XCTAssertEqual(CallWords.ended(call, model: model), "couldn't start")
         call.joined = ["james"]
         XCTAssertEqual(CallWords.ended(call, model: model), "stopped: its machine couldn't keep it")
@@ -287,7 +298,7 @@ final class CallStartTests: XCTestCase {
         window.windowLevel = .alert + 1
         window.overrideUserInterfaceStyle = dark ? .dark : .light
         window.rootViewController = UIHostingController(rootView: view.padding(Space.m).frame(width: size.width, height: size.height)
-            .background(Color(uiColor: .systemBackground)))
+            .background(Color(uiColor: .systemBackground)).ignoresSafeArea())     // the window's own insets drew it under its edge
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         try await Task.sleep(for: .milliseconds(700))

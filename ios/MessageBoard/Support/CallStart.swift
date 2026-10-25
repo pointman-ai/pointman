@@ -51,6 +51,15 @@ struct CallLook: Hashable, Identifiable {
         let s = max(0, Int((endedAt ?? now).timeIntervalSince(startedAt)))
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
     }
+
+    /// How long it was, in words, for an ended call's card: "14 min", "1 h 2 min", "40 s" ("14:02" read as a time of day).
+    func spoken() -> String {
+        guard let startedAt else { return "" }
+        let s = max(0, Int((endedAt ?? Date()).timeIntervalSince(startedAt)))
+        if s < 60 { return "\(s) s" }
+        let m = (s + 30) / 60
+        return m < 60 ? "\(m) min" : (m % 60 == 0 ? "\(m / 60) h" : "\(m / 60) h \(m % 60) min")
+    }
 }
 
 /// What the button, the card and the bar ask of the calls this device knows: CallStore (callview's, Support/Calls.swift),
