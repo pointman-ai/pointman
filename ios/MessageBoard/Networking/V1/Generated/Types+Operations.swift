@@ -35276,7 +35276,7 @@ internal enum Operations {
             }
         }
     }
-    /// Archive a thread (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits, reactions, pins, a new title) from anyone, until it's restored. Its sync pauses. A person's: anyone in the workspace but guests, and in a DM its people.
+    /// Archive a thread (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits, reactions, its link pins, a new title) from anyone, until it's restored; your own pins and read state still work. Its sync pauses. A person's: anyone in the workspace but guests, and in a DM its people.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/threads/{thread}:archive`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}:archive/post(archiveThread)`.

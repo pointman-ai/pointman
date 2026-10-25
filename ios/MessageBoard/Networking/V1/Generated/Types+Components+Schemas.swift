@@ -31199,7 +31199,7 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/Thread`.
         internal struct Thread: Codable, Hashable, Sendable {
-            /// Archived (MB-638): it reads as before, but nothing changes in it, no posts, edits, reactions, pins or new title, until a person restores it. Unset: open.
+            /// Archived (MB-638): it reads as before, but nothing changes in it, no posts, edits, reactions, link pins or new title, until a person restores it. Unset: open.
             ///
             /// - Remark: Generated from `#/components/schemas/Thread/archivedAt`.
             internal var archivedAt: Foundation.Date?
@@ -31258,7 +31258,7 @@ extension Components {
             /// Creates a new `Thread`.
             ///
             /// - Parameters:
-            ///   - archivedAt: Archived (MB-638): it reads as before, but nothing changes in it, no posts, edits, reactions, pins or new title, until a person restores it. Unset: open.
+            ///   - archivedAt: Archived (MB-638): it reads as before, but nothing changes in it, no posts, edits, reactions, link pins or new title, until a person restores it. Unset: open.
             ///   - archivedBy: Who archived it.
             ///   - channel:
             ///   - createdAt:

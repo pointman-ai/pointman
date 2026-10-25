@@ -17069,7 +17069,7 @@
    "Thread": {
     "properties": {
      "archivedAt": {
-      "description": "Archived (MB-638): it reads as before, but nothing changes in it, no posts, edits, reactions, pins or new title, until a person restores it. Unset: open.",
+      "description": "Archived (MB-638): it reads as before, but nothing changes in it, no posts, edits, reactions, link pins or new title, until a person restores it. Unset: open.",
       "format": "date-time",
       "type": "string"
      },
@@ -31751,7 +31751,7 @@
       "description": "ArchiveThreadResponse"
      }
     },
-    "summary": "Archive a thread (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits, reactions, pins, a new title) from anyone, until it's restored. Its sync pauses. A person's: anyone in the workspace but guests, and in a DM its people.",
+    "summary": "Archive a thread (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits, reactions, its link pins, a new title) from anyone, until it's restored; your own pins and read state still work. Its sync pauses. A person's: anyone in the workspace but guests, and in a DM its people.",
     "tags": [
      "ThreadService"
     ]
