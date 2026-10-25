@@ -488,6 +488,27 @@ doc = "The extension SDK Python extensions import."
 source = "node/src/extensions/mod.rs"
 
 [[group.setting]]
+key = "POINTMAN_CALL_ENGINE"
+type = "path"
+default_doc = "the engine built into the node (node/engine), written into its state folder"
+doc = "The calls' engine's folder, run in place of the built-in one: a test's stand-in, or an engine being worked on (VOICE-16)."
+source = "node/src/extensions/mod.rs"
+
+[[group.setting]]
+key = "POINTMAN_CALL_ENGINE_PYTHON"
+type = "path"
+default_doc = "the engine's own environment, synced from its uv.lock by the node's uv"
+doc = "The Python that runs the calls' engine (tests, an engine being worked on)."
+source = "node/src/extensions/mod.rs"
+
+[[group.setting]]
+key = "POINTMAN_CALL_MARKS"
+type = "path"
+default_doc = "~/.local/state/pointman/voice/calls"
+doc = "Where each call the node hosts keeps its marker while it's live, which mac-m4's heavy-job lock waits on (tests: a folder of their own)."
+source = "node/src/extensions/mod.rs"
+
+[[group.setting]]
 key = "MB_NODE_LOG"
 type = "enum"
 values = ["error", "warn", "info", "debug", "trace"]
