@@ -120,9 +120,15 @@ enum ArchivedThreadsCore {
         return await rightClick(table, row: row, window: window)
     }
     @MainActor func pick(_ title: String, row: Int) async {
-        if let opened = await menu(row: row), let m = opened.menu, let i = m.items.firstIndex(where: { $0.title == title }) {
+        let opened = await menu(row: row)
+        if let m = opened?.menu, let i = m.items.firstIndex(where: { $0.title == title }) {
             m.performActionForItem(at: i)
+            print("threadarchive: picked \(title) of \(opened?.items.map { $0.title } ?? []) at \(i), action \(String(describing: m.items[i].action)), target \(String(describing: m.items[i].target.map { type(of: $0) }))")
+        } else {
+            print("threadarchive: no \(title) in \(opened?.items.map { $0.title } ?? [])")
         }
+        await settle(0.4)
+        print("threadarchive: after \(title): \(said()), going \(model.archives.going)")
     }
 
     // 1. the open threads above, the fold at the bottom, closed: each half asked for on its own
@@ -203,11 +209,15 @@ enum ArchivedThreadsCore {
     }
 
     // 1. ⌃⌘E archives the open thread: its reply box gives way to the bar, the Thread menu says Unarchive Thread
-    await settle(0.4)
+    NotificationCenter.default.post(name: .refresh, object: nil)            // the open thread from this core
+    await until { model.archives.knows(100) }
+    print("threadarchive: thread 100 known \(model.archives.knows(100)), can \(act.can("thread.archive"))")
     let hadBox = await replyBox() != nil
     let before = BoardCommands.archiveTitle(model, nav)
     window.makeFirstResponder(nil)
+    print("threadarchive: before ⌃⌘E: \(said())")
     await press("ctrl+cmd+e", window: window, gap: 0.6)
+    print("threadarchive: after ⌃⌘E: \(said())")
     await until { !model.archives.isGoing(100) }
     await settle(0.8)
     let noBox = await replyBox() == nil
