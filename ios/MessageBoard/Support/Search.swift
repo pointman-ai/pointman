@@ -300,9 +300,9 @@ struct SearchChips: View {
 
     private func set(_ f: SearchFilter) { query = BoardSearch.setting(f, in: query) }
 
-    /// You first, then the four people seen most recently; everyone else under More.
+    /// You first, then the four people seen most recently; everyone else under More, and robots under their own (EXT-83).
     @ViewBuilder private var people: some View {
-        let others = members.filter { !$0.isSession && $0.id != me?.id }
+        let others = members.filter { !$0.isSession && !$0.isRobot && $0.id != me?.id }
         let recent = others.sorted { ($0.lastSeen ?? 0) > ($1.lastSeen ?? 0) }.prefix(4)
         if let me { Button("Me") { set(SearchFilter(key: "from", value: me.handle)) } }
         ForEach(Array(recent)) { m in Button(m.name) { set(SearchFilter(key: "from", value: m.handle)) } }
@@ -310,6 +310,12 @@ struct SearchChips: View {
         if !rest.isEmpty {
             Menu("More") {
                 ForEach(rest) { m in Button(m.name) { set(SearchFilter(key: "from", value: m.handle)) } }
+            }
+        }
+        let robots = members.filter(\.isRobot).sorted { $0.name < $1.name }
+        if !robots.isEmpty {
+            Menu("Robots") {
+                ForEach(robots) { m in Button(m.name) { set(SearchFilter(key: "from", value: m.handle)) } }
             }
         }
     }
