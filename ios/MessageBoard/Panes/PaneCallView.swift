@@ -349,42 +349,62 @@ struct CallControls: View {
     var invite: (() -> Void)? = nil
 
     var body: some View {
-        HStack(spacing: Space.m) {
-            control(muted ? "Unmute" : "Mute", muted ? "mic.slash.fill" : "mic.fill", on: muted, key: "call.mute", action: mute)
-                .disabled(!live)
-                .accessibilityIdentifier("call-mute")
-            control(hand ? "Lower Hand" : "Raise Hand", hand ? "hand.raised.fill" : "hand.raised", on: hand, key: "call.hand", action: raise)
-                .disabled(!live)
-                .accessibilityIdentifier("call-hand")
-            if let invite {
-                control("Invite", "person.badge.plus", on: false, key: "call.invite", action: invite)
-                    .disabled(!live)
-                    .accessibilityIdentifier("call-invite")
+        // one row while it fits (a Mac panel, the iPad); else two, as on the iPhone: your mic, hand and invite, then
+        // leave and end. Each holds its words on one line, so a row that doesn't fit is never squeezed into letters.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Space.m) {
+                yours
+                leaving
             }
-            Button(role: .destructive, action: leave) {
-                Label(ended ? "Close" : "Leave", systemImage: ended ? "xmark" : "phone.down.fill")
-                    .labelStyle(.titleAndIcon)
-                    .font(.callout.weight(.semibold))
-                    .frame(minWidth: 72, minHeight: 34)
-                    .padding(.horizontal, Space.m)
-                    .foregroundStyle(.white)
-                    .background(ended ? Color.secondary : Color.red, in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .help(help("Leave the call", "call.leave"))
-            .accessibilityIdentifier("call-leave")
-            if let end, !ended {
-                Button(action: end) {
-                    Text("End for All").font(.callout.weight(.medium))
-                        .frame(minHeight: 34).padding(.horizontal, Space.m)
-                        .background(Color.secondary.opacity(Fill.chip), in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .help(help("End the call for everyone in it", "call.end"))
-                .accessibilityIdentifier("call-end")
+            VStack(spacing: Space.s) {
+                HStack(spacing: Space.s) { yours }
+                HStack(spacing: Space.m) { leaving }
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder private var yours: some View {
+        control(muted ? "Unmute" : "Mute", muted ? "mic.slash.fill" : "mic.fill", on: muted, key: "call.mute", action: mute)
+            .disabled(!live)
+            .accessibilityIdentifier("call-mute")
+        control(hand ? "Lower Hand" : "Raise Hand", hand ? "hand.raised.fill" : "hand.raised", on: hand, key: "call.hand", action: raise)
+            .disabled(!live)
+            .accessibilityIdentifier("call-hand")
+        if let invite {
+            control("Invite", "person.badge.plus", on: false, key: "call.invite", action: invite)
+                .disabled(!live)
+                .accessibilityIdentifier("call-invite")
+        }
+    }
+
+    @ViewBuilder private var leaving: some View {
+        Button(role: .destructive, action: leave) {
+            Label(ended ? "Close" : "Leave", systemImage: ended ? "xmark" : "phone.down.fill")
+                .labelStyle(.titleAndIcon)
+                .font(.callout.weight(.semibold))
+                .lineLimit(1)
+                .fixedSize()
+                .frame(minWidth: 72, minHeight: 34)
+                .padding(.horizontal, Space.m)
+                .foregroundStyle(.white)
+                .background(ended ? Color.secondary : Color.red, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(help("Leave the call", "call.leave"))
+        .accessibilityIdentifier("call-leave")
+        if let end, !ended {
+            Button(action: end) {
+                Text("End for All").font(.callout.weight(.medium))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .frame(minHeight: 34).padding(.horizontal, Space.m)
+                    .background(Color.secondary.opacity(Fill.chip), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .help(help("End the call for everyone in it", "call.end"))
+            .accessibilityIdentifier("call-end")
+        }
     }
 
     private func control(_ title: String, _ icon: String, on: Bool, key: String, action: @escaping () -> Void) -> some View {
@@ -392,6 +412,8 @@ struct CallControls: View {
             Label(title, systemImage: icon)
                 .labelStyle(.titleAndIcon)
                 .font(.callout.weight(.medium))
+                .lineLimit(1)
+                .fixedSize()
                 .frame(minHeight: 34)
                 .padding(.horizontal, Space.m)
                 .foregroundStyle(on ? Tone.ink : .primary)
