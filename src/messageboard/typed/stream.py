@@ -243,6 +243,8 @@ def _hello(d: dict) -> Frame:
                          version=_str(d.get("version") or "", "version"), offer=_offer(d))
     if d.get("machine") is not None:
         h.machine.value = _str(d["machine"], "machine")
+    for call in d.get("calls") or []:   # the calls it hosts now (VOICE-16)
+        h.calls.add(value=_str(call, "calls"))
     return Frame(node_hello=h)
 
 
@@ -547,6 +549,8 @@ def _node_hello(h: S.NodeHelloFrame) -> dict:
     out = {"t": "hello", "protocol": h.protocol, "node": h.node}
     if h.HasField("machine"):
         out["machine"] = h.machine.value
+    if h.calls:
+        out["calls"] = [c.value for c in h.calls]
     return {**out, "version": h.version, **_offer_out(h.offer)}
 
 

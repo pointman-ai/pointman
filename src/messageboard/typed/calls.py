@@ -1,0 +1,662 @@
+"""calls_service.proto's CallService in core (VOICE-16, docs/dev/calls.md): calls in threads, hosted by one machine's
+node. People start, join, leave, mute and end them; anyone in one shows things in it; and only the node of the call's
+machine reports who's in it, its captions and its end.
+
+Core keeps who started it, who joined (JoinCall, until LeaveCall: only they open its pane), who's in it as its node
+reports them, everyone ever in it, and its final captions, which become the transcript on its card when it ends. Each
+change is a call.started, call.updated or call.ended event in its thread's channel (pg.SCHEMA's events_call). Core
+tells the node through jobs: call.start, call.invite, call.show, call.member and call.end.
+
+Every call ends with a reason: EndCall (ENDED), the node's CloseCall (EMPTY, ERROR, SHUTDOWN), or core itself (tick):
+ERROR when no node takes call.start in 30 s, SHUTDOWN when its node is off the stream 60 s, and SHUTDOWN for the live
+calls a node's hello leaves out (hello)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import tempfile
+import time
+from pathlib import Path
+
+from google.protobuf import json_format
+
+from pointman.v1 import blocks_pb2, calls_pb2, calls_service_pb2 as cs, conversations_pb2, ids_pb2, jobs_pb2
+
+from ..env import env
+from ..server import board, node_binding, permissions
+from ..server import db as core_db
+from ..server.v1.common import ApiError, encode
+from . import blockrows, convert, jobparams
+from .routes import Call
+
+C = calls_pb2.Call
+STATES = {"starting": C.STATE_STARTING, "live": C.STATE_LIVE, "ended": C.STATE_ENDED}
+REASONS = {"ended": C.END_REASON_ENDED, "empty": C.END_REASON_EMPTY, "error": C.END_REASON_ERROR,
+           "shutdown": C.END_REASON_SHUTDOWN}
+WORDS = {v: k for k, v in REASONS.items()}
+START_WAIT = 30         # seconds: no node took call.start, so it ends with ERROR
+NODE_GONE = 60          # seconds its node is off the stream before it ends with SHUTDOWN
+CAPTION_GRACE = 60      # seconds after its end a call still takes captions, into its transcript
+CARD_BYTES = 32_000     # the transcript's lines on the card at most (a post is at most 64 KiB): the latest that fit
+CARD_SHOWN = 12         # lines shown before "Show all"
+DEFAULT_MACHINE = "mac-m4"
+
+
+def call_id(n: int) -> str:
+    """A call's id as the .proto writes it (CallId: call_N)."""
+    return f"call_{n}"
+
+
+def machine_default() -> str:
+    """The workspace's call machine when neither the request nor an agent says one (calls.md)."""
+    return env("CALLS_MACHINE", "mac-m4") or DEFAULT_MACHINE
+
+
+# ---------------------------------------------------------------- reading
+
+
+def row_of(c, workspace_id: int, call: str):
+    n = convert.number(call) if call.startswith("call_") else None
+    row = c.execute("SELECT * FROM calls WHERE id = ? AND workspace_id = ?", (n, workspace_id)).fetchone() \
+        if n is not None else None
+    if row is None:
+        raise ApiError(404, "not_found", "no such call")
+    return row
+
+
+def sees(c, p, row) -> bool:
+    """They can see its thread: its channel isn't deleted, and it's a channel or a DM they're in. A node sees its own
+    machine's calls."""
+    if node_binding.is_node(p) and node_binding.machine_of(c, p.token_id) == row["machine"]:
+        return True
+    ch = c.execute("SELECT * FROM channels WHERE id = ?", (row["channel_id"],)).fetchone()
+    return ch is not None and board.can_see(c, ch, p.member_id)
+
+
+def seen(x: Call, call: str):
+    """A call in a thread the caller can see, else 404 (one in a DM they're not in isn't there for them)."""
+    row = row_of(x.c, x.w.id, call)
+    if not sees(x.c, x.p, row):
+        raise ApiError(404, "not_found", "no such call")
+    return row
+
+
+def calls_pb(c, rows) -> list[calls_pb2.Call]:
+    """Calls as the .proto's, their members and who joined in two lookups however many."""
+    ids = [r["id"] for r in rows]
+    members, joined = {}, {}
+    if ids:
+        for m in c.execute(f"SELECT * FROM call_members WHERE call_id IN ({convert.marks(ids)}) "
+                           "ORDER BY joined_at, member_id", ids):
+            members.setdefault(m["call_id"], []).append(m)
+        for j in c.execute(f"SELECT call_id, member_id FROM call_joined WHERE call_id IN ({convert.marks(ids)}) "
+                           "ORDER BY id", ids):
+            joined.setdefault(j["call_id"], []).append(j["member_id"])
+    out = []
+    for r in rows:
+        call = C(id=ids_pb2.CallId(value=call_id(r["id"])), thread=ids_pb2.ThreadId(value=encode("thread", r["thread_id"])),
+                 machine=ids_pb2.MachineId(value=r["machine"]), state=STATES[r["state"]],
+                 started_by=convert.member(r["started_by"]), started_at=convert.stamp(r["started_at"]))
+        if r["ended_at"] is not None:
+            call.ended_at.CopyFrom(convert.stamp(r["ended_at"]))
+            call.end_reason = REASONS.get(r["end_reason"], C.END_REASON_UNSPECIFIED)
+        if r["ended_by"] is not None:
+            call.ended_by.CopyFrom(convert.member(r["ended_by"]))
+        for m in members.get(r["id"], []):
+            call.members.add(member=convert.member(m["member_id"]), agent=m["agent"],
+                             joined_at=convert.stamp(m["joined_at"]), muted=m["muted"], hand=m["hand"])
+        call.joined.extend(convert.member(i) for i in joined.get(r["id"], []))
+        call.agents.extend(convert.member(i) for i in json.loads(r["agents"] or "[]"))
+        if r["post_id"] is not None:
+            call.post.value = encode("post", r["post_id"])
+        out.append(call)
+    return out
+
+
+def call_pb(c, call_id: int) -> calls_pb2.Call | None:
+    row = c.execute("SELECT * FROM calls WHERE id = ?", (call_id,)).fetchone()
+    return calls_pb(c, [row])[0] if row is not None else None
+
+
+def of_posts(c, post_ids) -> dict[int, str]:
+    """Post.call for each of these posts that has one: the call's id, by the post's number."""
+    ids = sorted({i for i in post_ids if i})
+    return {r["post_id"]: call_id(r["call_id"]) for r in c.execute(
+        f"SELECT post_id, call_id FROM call_posts WHERE post_id IN ({convert.marks(ids)})", ids)} if ids else {}
+
+
+# ---------------------------------------------------------------- changing
+
+
+def touch(c, call_id: int) -> None:
+    """Something about it changed: its call.updated (events_call)."""
+    c.execute("UPDATE calls SET updated_at = ? WHERE id = ?", (core_db.now(), call_id))
+
+
+def queue(c, row, kind: str, params, member_id: int | None, by: str | None) -> int:
+    """A job for the call's node: `params` its kind's message (jobs.proto), stored as today's JSON."""
+    t = core_db.now()
+    today = jobparams.params(kind, jobparams.params_dict(jobs_pb2.JobParams(**{jobparams.member(kind): params})))
+    return c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id, created_at,
+                                              updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                     (kind, json.dumps(today), by, member_id, row["machine"], row["workspace_id"], t, t)).fetchone()[0]
+
+
+def handle(c, member_id: int) -> str:
+    return c.execute("SELECT handle FROM members WHERE id = ?", (member_id,)).fetchone()[0]
+
+
+def name_of(c, member_id: int) -> str:
+    r = c.execute("SELECT name, handle FROM members WHERE id = ?", (member_id,)).fetchone()
+    return (r["name"] or r["handle"]) if r else "someone"
+
+
+def end(c, row, reason: str, *, by: int | None = None, detail: str | None = None, ctx=None) -> None:
+    """End it, inside the caller's transaction: its reason, who's in it emptied, its call.start cancelled if no node
+    took it, and its transcript on its card. EndCall's own call.end is the caller's to send."""
+    t = core_db.now()
+    c.execute("""UPDATE calls SET state = 'ended', end_reason = ?, ended_by = ?, ended_at = ?, detail = ?,
+                 updated_at = ? WHERE id = ?""", (reason, by, t, (detail or "")[:300] or None, t, row["id"]))
+    c.execute("DELETE FROM call_members WHERE call_id = ?", (row["id"],))
+    c.execute("DELETE FROM call_joins WHERE call_id = ?", (row["id"],))
+    if row["start_job"] is not None:
+        c.execute("UPDATE requests SET status = 'cancelled', message = ?, updated_at = ? WHERE id = ? AND status = 'queued'",
+                  (f"the call ended ({reason})", t, row["start_job"]))
+    transcript(c, row["id"], ctx)
+
+
+def ended_conflict(row) -> ApiError:
+    return ApiError(409, "conflict", f"this call has ended ({row['end_reason']})", more={"field": "call"})
+
+
+def live_conflict(row) -> ApiError:
+    return ApiError(409, "conflict", f"this call isn't live: it's {row['state']}", more={"field": "call"})
+
+
+# ---------------------------------------------------------------- the transcript on its card
+
+
+def transcript_items(c, call_id: int) -> tuple[list[blocks_pb2.List.Item], list[tuple[str, float, str]]]:
+    """Its captions as list items, `speaker: words`, oldest first: the latest that fit in CARD_BYTES; and every line,
+    (speaker, at, words), for the file when they don't all fit."""
+    rows = c.execute("""SELECT k.id, k.speaker, k.text, k.at, m.name, m.handle FROM call_captions k
+                        JOIN members m ON m.id = k.speaker WHERE k.call_id = ? ORDER BY k.at, k.id""",
+                     (call_id,)).fetchall()
+    lines = [(r["name"] or r["handle"], r["at"], r["text"]) for r in rows]
+    kept, size = [], 0
+    for r in reversed(rows):
+        item = blocks_pb2.List.Item(id=f"cap_{r['id']}", title=f"{r['name'] or r['handle']}: {r['text']}",
+                                    who=convert.member(r["speaker"]), at=convert.stamp(r["at"]))
+        size += item.ByteSize() + 64       # (its JSON's names and quotes)
+        if size > CARD_BYTES:
+            break
+        kept.append(item)
+    return list(reversed(kept)), lines
+
+
+def transcript_file(c, ctx, row, lines) -> tuple[int, int] | None:
+    """The whole transcript as a text file, made for the card when its lines don't all fit: (asset, version); None
+    with no storage (a test's core without one) or when it can't be stored."""
+    storage = getattr(ctx, "storage", None) if ctx is not None else None
+    add_version = getattr(ctx, "add_version", None) if ctx is not None else None
+    if storage is None or add_version is None:
+        return None
+    from types import SimpleNamespace
+
+    from ..server.v1.files import uploads_project
+
+    text = "".join(f"[{time.strftime('%H:%M:%S', time.gmtime(at))}] {who}: {words}\n" for who, at, words in lines)
+    data = text.encode()
+    sha = hashlib.sha256(data).hexdigest()
+    name = f"call-{row['id']}-transcript.txt"
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / name
+        path.write_bytes(data)
+        storage.put_file(sha, path, "text/plain")
+    c.execute("""INSERT INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?)
+                 ON CONFLICT (sha256) DO UPDATE SET held_on = NULL""", (sha, len(data), "text/plain", core_db.now()))
+    c.execute("INSERT INTO workspace_blobs (workspace_id, sha256, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+              (row["workspace_id"], sha, core_db.now()))
+    ws = c.execute("SELECT id, slug FROM workspaces WHERE id = ?", (row["workspace_id"],)).fetchone()
+    starter = c.execute("SELECT id AS member_id, handle FROM members WHERE id = ?", (row["started_by"],)).fetchone()
+    p = SimpleNamespace(member_id=starter["member_id"], handle=starter["handle"])
+    asset_id, version_id, _, _ = add_version(
+        c, uploads_project(c, SimpleNamespace(id=ws["id"], slug=ws["slug"])), f"calls/call-{row['id']}/transcript.txt",
+        name, "document", [{"role": "document", "sha256": sha, "name": name, "mime": "text/plain", "size": len(data)}], p)
+    return asset_id, version_id
+
+
+def transcript(c, call_id: int, ctx=None) -> None:
+    """Its transcript on its card, inside the caller's transaction: a list of `speaker: words` lines, the latest that
+    fit, after the card's own blocks, and all of it as a text file on the card when they don't all fit (cairn
+    [21502]). Again with captions that came after its end, in place of the last. None with no captions; nothing on a
+    card that's gone, or in a thread archived since."""
+    row = c.execute("SELECT * FROM calls WHERE id = ?", (call_id,)).fetchone()
+    if row is None or row["post_id"] is None:
+        return
+    items, lines = transcript_items(c, call_id)
+    if not items:
+        return
+    mid = row["post_id"]
+    if c.execute("SELECT 1 FROM messages WHERE id = ? AND deleted = 0", (mid,)).fetchone() is None:
+        return
+    blocks = [b for b in blockrows.read(c, [mid]).get(mid, [])
+              if b.id.value not in {f"block_{row['transcript']}", f"block_{row['transcript_file']}"}]
+    shown = blocks_pb2.Block(list=blocks_pb2.List(style=blocks_pb2.List.STYLE_LINES, items=items, limit=CARD_SHOWN))
+    more = []
+    whole = None
+    if len(items) < len(lines):
+        try:
+            whole = transcript_file(c, ctx, row, lines)
+        except Exception:  # noqa: BLE001 - the card keeps its latest lines without the file
+            whole = None
+        if whole is not None:
+            ref = blocks_pb2.Files.FileRef(file=ids_pb2.FileId(value=encode("file", whole[0])))
+            ref.version.value = encode("version", whole[1])
+            more = [blocks_pb2.Block(files=blocks_pb2.Files(files=[ref]))]
+    try:
+        blockrows.write(c, mid, [*blocks, shown, *more])
+    except ApiError:            # archived since it started: the card stays as it was
+        return
+    got = c.execute("SELECT id, family FROM post_blocks WHERE message_id = ? AND parent_id IS NULL ORDER BY position DESC "
+                    "LIMIT ?", (mid, 1 + len(more))).fetchall()
+    ids = {r["family"]: r["id"] for r in got}
+    c.execute("UPDATE calls SET transcript = ?, transcript_file = ? WHERE id = ?",
+              (ids.get("list"), ids.get("files"), call_id))
+    if whole is not None:
+        attached = [(r["asset_id"], r["version_id"]) for r in c.execute(
+            "SELECT asset_id, version_id FROM message_attachments WHERE message_id = ? ORDER BY position", (mid,))]
+        board.reattach(c, mid, [*[a for a in attached if a[0] != whole[0]], whole])
+    c.execute("UPDATE messages SET updated_at = ? WHERE id = ?", (core_db.now(), mid))   # post.edited: apps reload it
+
+
+# ---------------------------------------------------------------- the node's own: who may report
+
+
+def node_of(x: Call, row) -> None:
+    """Only the node of the call's machine (cairn [21502]): a node token bound to Call.machine."""
+    if not node_binding.is_node(x.p) or node_binding.machine_of(x.c, x.p.token_id) != row["machine"]:
+        raise ApiError(403, "forbidden", f"only {row['machine']}'s node reports on this call")
+
+
+def hello(c, workspace_id: int, machine: str, hosted: list[str], ctx=None) -> int:
+    """A node that hosts calls said hello: its machine's calls not ended that it doesn't report end with SHUTDOWN
+    (a restart lost them; cairn [21465]). How many ended."""
+    keep = {convert.number(h) for h in hosted}
+    n = 0
+    with core_db.transaction(c):
+        for row in c.execute("SELECT * FROM calls WHERE workspace_id = ? AND machine = ? AND state <> 'ended'",
+                             (workspace_id, machine)).fetchall():
+            if row["id"] not in keep:
+                end(c, row, "shutdown", detail=f"{machine}'s node came back without it", ctx=ctx)
+                n += 1
+    return n
+
+
+def tick(c, off_since, ctx=None) -> int:
+    """Core's own two ends, every few seconds: ERROR for a call whose call.start no node took in START_WAIT, SHUTDOWN
+    for one whose node has been off the stream NODE_GONE (`off_since(machine)`: None while one is on, else since
+    when). How many ended."""
+    now = core_db.now()
+    n = 0
+    rows = c.execute("""SELECT k.*, r.status AS job_status, r.message AS job_message FROM calls k
+                        LEFT JOIN requests r ON r.id = k.start_job WHERE k.state <> 'ended'""").fetchall()
+    for row in rows:
+        reason = detail = None
+        if row["state"] == "starting" and row["job_status"] in ("queued", None) and now - row["started_at"] >= START_WAIT:
+            reason, detail = "error", f"no node on {row['machine']} took the call in {START_WAIT} s"
+        elif row["state"] == "starting" and row["job_status"] in ("failed", "error", "cancelled"):
+            reason, detail = "error", row["job_message"] or f"{row['machine']}'s node couldn't host it"
+        elif (gone := off_since(row["machine"])) is not None and now - max(gone, row["started_at"]) >= NODE_GONE:
+            reason, detail = "shutdown", f"{row['machine']}'s node was gone {NODE_GONE} s"
+        if reason is None:
+            continue
+        with core_db.transaction(c):
+            fresh = c.execute("SELECT * FROM calls WHERE id = ? AND state <> 'ended'", (row["id"],)).fetchone()
+            if fresh is not None:
+                end(c, fresh, reason, detail=detail, ctx=ctx)
+                n += 1
+    return n
+
+
+# ---------------------------------------------------------------- CallService
+
+
+def answer(x: Call, cls, row):
+    call = call_pb(x.c, row["id"])
+    return cls(call=call, linked=convert.linked(x, call))
+
+
+def agents_of(x: Call, refs, field: str) -> list:
+    """MemberRefs as agents of the workspace (their member rows), in order, each once."""
+    out, seen_ids = [], set()
+    for ref in refs:
+        kind = ref.WhichOneof("kind")
+        if kind == "handle":
+            m = x.c.execute("SELECT m.* FROM members m JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ? "
+                            "WHERE m.handle = ?", (x.w.id, ref.handle.lstrip("@").lower())).fetchone()
+        elif kind == "id":
+            m = x.c.execute("SELECT m.* FROM members m JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ? "
+                            "WHERE m.id = ?", (x.w.id, convert.number(ref.id.value))).fetchone()
+        else:
+            m = None
+        if m is None:
+            raise ApiError(422, "invalid_request", f"{field}: each is an agent here, by handle or id")
+        if m["kind"] not in ("agent",):
+            raise ApiError(422, "invalid_request", f"{field}: @{m['handle']} isn't an agent: people join themselves")
+        if m["id"] not in seen_ids:
+            seen_ids.add(m["id"])
+            out.append(m)
+    return out
+
+
+def in_call(c, call_id: int, member_id: int) -> bool:
+    """In it now, as its node says, or joined (JoinCall) and not left."""
+    return c.execute("""SELECT 1 FROM call_members WHERE call_id = ? AND member_id = ?
+                        UNION ALL SELECT 1 FROM call_joins WHERE call_id = ? AND member_id = ?""",
+                     (call_id, member_id, call_id, member_id)).fetchone() is not None
+
+
+def StartCall(req: cs.StartCallRequest, x: Call) -> cs.StartCallResponse:
+    from ..server.v1.conversations import thread_row
+
+    c = x.c
+    with core_db.transaction(c):
+        root = thread_row(c, x.w, x.p, req.thread.value)
+        ch = c.execute("SELECT * FROM channels WHERE id = ?", (root["channel_id"],)).fetchone()
+        if not board.may_post_in(c, ch, x.p.member_id):
+            raise ApiError(403, "forbidden", "you can't post in this thread")
+        board.writable(c, root["id"])
+        live = c.execute("SELECT * FROM calls WHERE thread_id = ? AND state <> 'ended'", (root["id"],)).fetchone()
+        if live is not None:
+            raise ApiError(409, "conflict", "this thread has a call going: join it",
+                           more={"call": json_format.MessageToDict(calls_pb(c, [live])[0])})
+        agents = agents_of(x, req.agents, "agents")
+        machine = (req.machine.value if req.HasField("machine") else None) \
+            or next((m for a in agents if (m := permissions.machine_of(a))), None) or machine_default()
+        t = core_db.now()
+        cid = c.execute("""INSERT INTO calls (workspace_id, thread_id, channel_id, machine, started_by, started_at,
+                                              updated_at, agents) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                        (x.w.id, root["id"], root["channel_id"], machine, x.p.member_id, t, t,
+                         json.dumps([a["id"] for a in agents]))).fetchone()[0]
+        mid = board.post(c, root["channel_id"], x.p.member_id, f"📞 {name_of(c, x.p.member_id)} started a call",
+                         thread_id=root["id"])
+        c.execute("INSERT INTO call_posts (post_id, call_id) VALUES (?, ?)", (mid, cid))
+        row = c.execute("SELECT * FROM calls WHERE id = ?", (cid,)).fetchone()
+        job = queue(c, row, "call.start", jobs_pb2.CallStartParams(
+            call=ids_pb2.CallId(value=call_id(cid)), workspace=ids_pb2.WorkspaceId(value=encode("workspace", x.w.id)),
+            thread=ids_pb2.ThreadId(value=encode("thread", root["id"])), agents=[a["handle"] for a in agents],
+            started_by=x.p.handle), x.p.member_id, x.p.handle)
+        c.execute("UPDATE calls SET post_id = ?, start_job = ? WHERE id = ?", (mid, job, cid))
+    return answer(x, cs.StartCallResponse, row)
+
+
+def JoinCall(req: cs.JoinCallRequest, x: Call) -> cs.JoinCallResponse:
+    with core_db.transaction(x.c):
+        row = seen(x, req.call.value)
+        if row["state"] != "live":
+            raise ended_conflict(row) if row["state"] == "ended" else live_conflict(row)
+        x.c.execute("""INSERT INTO call_joins (call_id, member_id, at) VALUES (?, ?, ?)
+                       ON CONFLICT (call_id, member_id) DO UPDATE SET at = excluded.at""",
+                    (row["id"], x.p.member_id, core_db.now()))
+    return answer(x, cs.JoinCallResponse, row)
+
+
+def LeaveCall(req: cs.LeaveCallRequest, x: Call) -> cs.LeaveCallResponse:
+    with core_db.transaction(x.c):
+        row = seen(x, req.call.value)
+        if row["state"] != "ended":
+            x.c.execute("DELETE FROM call_joins WHERE call_id = ? AND member_id = ?", (row["id"], x.p.member_id))
+            queue(x.c, row, "call.member", jobs_pb2.CallMemberParams(
+                call=ids_pb2.CallId(value=call_id(row["id"])), member=x.p.handle, left=True),
+                x.p.member_id, x.p.handle)
+    return answer(x, cs.LeaveCallResponse, row)
+
+
+def UpdateCallMember(req: cs.UpdateCallMemberRequest, x: Call) -> cs.UpdateCallMemberResponse:
+    if convert.number(req.member.value) != x.p.member_id:
+        raise ApiError(403, "forbidden", "member: only your own mute and hand (your own id)")
+    with core_db.transaction(x.c):
+        row = seen(x, req.call.value)
+        if row["state"] == "ended":
+            raise ended_conflict(row)
+        if not in_call(x.c, row["id"], x.p.member_id):
+            raise ApiError(409, "conflict", "you're not in this call: join it first", more={"field": "call"})
+        sets = {k: getattr(req, k) for k in ("muted", "hand") if req.HasField(k)}
+        if sets:
+            x.c.execute(f"UPDATE call_members SET {', '.join(k + ' = CAST(? AS BIGINT) <> 0' for k in sets)} "
+                        "WHERE call_id = ? AND member_id = ?",
+                        (*sets.values(), row["id"], x.p.member_id))
+            touch(x.c, row["id"])
+            queue(x.c, row, "call.member", jobs_pb2.CallMemberParams(
+                call=ids_pb2.CallId(value=call_id(row["id"])), member=x.p.handle, **sets),
+                x.p.member_id, x.p.handle)
+    return answer(x, cs.UpdateCallMemberResponse, row)
+
+
+def InviteCall(req: cs.InviteCallRequest, x: Call) -> cs.InviteCallResponse:
+    with core_db.transaction(x.c):
+        row = seen(x, req.call.value)
+        if row["state"] != "live":
+            raise ended_conflict(row) if row["state"] == "ended" else live_conflict(row)
+        if not in_call(x.c, row["id"], x.p.member_id):
+            raise ApiError(409, "conflict", "you're not in this call: join it first", more={"field": "call"})
+        had = json.loads(row["agents"] or "[]")
+        new = [a for a in agents_of(x, req.agents, "agents") if a["id"] not in had]
+        if new:
+            x.c.execute("UPDATE calls SET agents = ?, updated_at = ? WHERE id = ?",
+                        (json.dumps([*had, *(a["id"] for a in new)]), core_db.now(), row["id"]))
+            queue(x.c, row, "call.invite", jobs_pb2.CallInviteParams(
+                call=ids_pb2.CallId(value=call_id(row["id"])), agents=[a["handle"] for a in new]),
+                x.p.member_id, x.p.handle)
+    return answer(x, cs.InviteCallResponse, row)
+
+
+def ShowCall(req: cs.ShowCallRequest, x: Call) -> cs.ShowCallResponse:
+    """A post in the call's thread with `call` set, its words first (the request's, else a line naming who showed
+    it), then its blocks; and call.show for the node. Only its members, people or agents (calls.md)."""
+    from .posts import CreatePost, posts_pb
+
+    row = seen(x, req.call.value)
+    if row["state"] != "live":
+        raise ended_conflict(row) if row["state"] == "ended" else live_conflict(row)
+    if x.c.execute("SELECT 1 FROM call_members WHERE call_id = ? AND member_id = ?",
+                   (row["id"], x.p.member_id)).fetchone() is None:
+        raise ApiError(403, "forbidden", "only someone in the call shows things in it")
+    words = req.text if req.HasField("text") and req.text.strip() else f"Shown in the call by {name_of(x.c, x.p.member_id)}"
+    made = CreatePost(posts_service_request(row, words, req.blocks), x)
+    mid = convert.number(made.post.id.value)
+    with core_db.transaction(x.c):
+        x.c.execute("INSERT INTO call_posts (post_id, call_id) VALUES (?, ?) ON CONFLICT DO NOTHING", (mid, row["id"]))
+        post = made.post
+        queue(x.c, row, "call.show", jobs_pb2.CallShowParams(
+            call=ids_pb2.CallId(value=call_id(row["id"])), post=ids_pb2.PostId(value=post.id.value),
+            blocks=list(post.blocks)[1:], by=x.p.handle), x.p.member_id, x.p.handle)
+    from ..server.v1 import conversations as v1_conv
+
+    q = v1_conv.get_post(post.id.value, w=x.w, p=x.p, c=x.c, x=x.ctx).post
+    [post], _ = posts_pb(x.c, [q])
+    return cs.ShowCallResponse(post=post, linked=convert.linked(x, post))
+
+
+def posts_service_request(row, words: str, blocks):
+    from pointman.v1 import posts_service_pb2
+
+    out = posts_service_pb2.CreatePostRequest(thread=ids_pb2.ThreadId(value=encode("thread", row["thread_id"])))
+    out.workspace.value = encode("workspace", row["workspace_id"])
+    out.blocks.add(text=blocks_pb2.Text(markdown=words))
+    out.blocks.extend(blocks)
+    return out
+
+
+def EndCall(req: cs.EndCallRequest, x: Call) -> cs.EndCallResponse:
+    with core_db.transaction(x.c):
+        row = seen(x, req.call.value)
+        if row["state"] == "ended":
+            raise ended_conflict(row)
+        if row["started_by"] != x.p.member_id and x.c.execute(
+                "SELECT 1 FROM call_members WHERE call_id = ? AND member_id = ?", (row["id"], x.p.member_id)).fetchone() is None:
+            raise ApiError(403, "forbidden", "only someone in the call, or whoever started it, ends it")
+        end(x.c, row, "ended", by=x.p.member_id, ctx=x.ctx)
+        queue(x.c, row, "call.end", jobs_pb2.CallEndParams(call=ids_pb2.CallId(value=call_id(row["id"])),
+                                                           by=x.p.handle), x.p.member_id, x.p.handle)
+    return answer(x, cs.EndCallResponse, row)
+
+
+def GetCall(req: cs.GetCallRequest, x: Call) -> cs.GetCallResponse:
+    return answer(x, cs.GetCallResponse, seen(x, req.call.value))
+
+
+def ListCalls(req: cs.ListCallsRequest, x: Call) -> cs.ListCallsResponse:
+    from .conversations import page_of
+
+    after, limit = page_of(req, 50, 200)
+    where, args = ["k.workspace_id = ?"], [x.w.id]
+    if req.HasField("thread"):
+        where.append("k.thread_id = ?")
+        args.append(convert.number(req.thread.value))
+    if req.HasField("live"):
+        where.append("k.state <> 'ended'" if req.live else "k.state = 'ended'")
+    if after:
+        if not after.startswith("call_") or convert.number(after) is None:
+            raise ApiError(422, "invalid_request", "page.after: the `next` you were given")
+        where.append("k.id < ?")
+        args.append(convert.number(after))
+    node_machine = node_binding.machine_of(x.c, x.p.token_id) if node_binding.is_node(x.p) else None
+    # in threads they can see: a channel's, or a DM they're in, not deleted; a node sees its own machine's too
+    rows = x.c.execute(f"""SELECT k.* FROM calls k JOIN channels ch ON ch.id = k.channel_id
+                           WHERE {' AND '.join(where)}
+                             AND ((ch.deleted_at IS NULL AND (ch.kind <> 'dm' OR ch.id IN
+                                   (SELECT channel_id FROM channel_members WHERE member_id = ?)))
+                                  OR k.machine = ?)
+                           ORDER BY k.id DESC LIMIT ?""", (*args, x.p.member_id, node_machine, limit + 1)).fetchall()
+    out = cs.ListCallsResponse(calls=calls_pb(x.c, rows[:limit]))
+    out.linked.CopyFrom(convert.linked(x, out))
+    if len(rows) > limit:
+        out.page.next = call_id(rows[limit - 1]["id"])
+    return out
+
+
+def ReportCall(req: cs.ReportCallRequest, x: Call) -> cs.ReportCallResponse:
+    """Everyone in it now, from its node: its members replaced, the new ones added to `joined`; the first report makes
+    a starting call live. Only the node ends a call EMPTY (CloseCall: shipwright [21524])."""
+    with core_db.transaction(x.c):
+        row = row_of(x.c, x.w.id, req.call.value)
+        node_of(x, row)
+        if row["state"] == "ended":
+            raise ended_conflict(row)
+        given = {}
+        for m in req.members:
+            n = convert.number(m.member.value)
+            if n is None or x.c.execute("SELECT 1 FROM workspace_members WHERE workspace_id = ? AND member_id = ?",
+                                        (x.w.id, n)).fetchone() is None:
+                raise ApiError(422, "invalid_request", f"members: {m.member.value} isn't anyone here")
+            given[n] = m
+        now = core_db.now()
+        x.c.execute("DELETE FROM call_members WHERE call_id = ?", (row["id"],))
+        for n, m in given.items():
+            x.c.execute("""INSERT INTO call_members (call_id, member_id, agent, joined_at, muted, hand)
+                           VALUES (?, ?, CAST(? AS BIGINT) <> 0, ?, CAST(? AS BIGINT) <> 0, CAST(? AS BIGINT) <> 0)""",
+                        (row["id"], n, m.agent, m.joined_at.ToNanoseconds() / 1e9 if m.HasField("joined_at") else now,
+                         m.muted, m.hand))
+            x.c.execute("INSERT INTO call_joined (call_id, member_id) VALUES (?, ?) ON CONFLICT DO NOTHING", (row["id"], n))
+        x.c.execute("UPDATE calls SET state = 'live', updated_at = ? WHERE id = ?", (now, row["id"]))
+    call = call_pb(x.c, row["id"])
+    return cs.ReportCallResponse(call=call)
+
+
+def CaptionCall(req: cs.CaptionCallRequest, x: Call) -> cs.CaptionCallResponse:
+    """Final captions, in order, kept for the transcript; for CAPTION_GRACE after its end too, into the card's."""
+    with core_db.transaction(x.c):
+        row = row_of(x.c, x.w.id, req.call.value)
+        node_of(x, row)
+        if row["state"] == "ended" and core_db.now() - row["ended_at"] > CAPTION_GRACE:
+            raise ended_conflict(row)
+        for k in req.captions:
+            n = convert.number(k.speaker.value)
+            if n is None or x.c.execute("SELECT 1 FROM members WHERE id = ?", (n,)).fetchone() is None:
+                raise ApiError(422, "invalid_request", f"captions: {k.speaker.value} isn't anyone here")
+            x.c.execute("INSERT INTO call_captions (call_id, speaker, text, at) VALUES (?, ?, ?, ?)",
+                        (row["id"], n, k.text, k.at.ToNanoseconds() / 1e9))
+        if row["state"] == "ended":
+            transcript(x.c, row["id"], x.ctx)
+    return cs.CaptionCallResponse()
+
+
+def CloseCall(req: cs.CloseCallRequest, x: Call) -> cs.CloseCallResponse:
+    with core_db.transaction(x.c):
+        row = row_of(x.c, x.w.id, req.call.value)
+        node_of(x, row)
+        if row["state"] == "ended":
+            raise ended_conflict(row)
+        end(x.c, row, WORDS[req.reason], detail=req.detail if req.HasField("detail") else None, ctx=x.ctx)
+    return cs.CloseCallResponse(call=call_pb(x.c, row["id"]))
+
+
+# ---------------------------------------------------------------- a call's pane (PaneService.CreatePane with `call`)
+
+
+def open_pane(req, x: Call):
+    """A device's call pane (CreatePane with `call`): refused unless the call is live, on the machine named, and the
+    person joined it (JoinCall) in a thread they can see (cairn [21502]). Its key, open id and device signature are
+    checked as a video pane's are, the signature naming the call: {op: "pane.open", call, target: {call}, open_id,
+    sealed_key_sha256} (shipwright [21519]). The node of the call's machine answers its pane.open, which names the
+    call in place of an extension. /v1's PaneOut, opening."""
+    from ..server import devices, pairing, panes, terminals
+    from ..server.v1.common import iso
+    from ..server.v1.models import PaneOut
+    from ..server.v1.panes import refused
+    from .panes import context_dict
+
+    c, p = x.c, x.p
+    if req.extension or req.open:
+        raise ApiError(422, "invalid_request", "a call's pane has no extension or open: `call` names it")
+    row = seen(x, req.call.value)
+    if row["state"] != "live":
+        raise ended_conflict(row) if row["state"] == "ended" else live_conflict(row)
+    machine = req.machine.value if req.HasField("machine") else row["machine"]
+    if machine != row["machine"]:
+        raise ApiError(409, "conflict", f"machine: this call is on {row['machine']}", more={"field": "machine"})
+    if c.execute("SELECT 1 FROM call_joins WHERE call_id = ? AND member_id = ?", (row["id"], p.member_id)).fetchone() is None:
+        raise ApiError(403, "forbidden", "join the call first (JoinCall), then open its pane")
+    if not req.HasField("sealed_key") or not terminals.sealed_key_ok(req.sealed_key):
+        raise ApiError(422, "invalid_request", "sealed_key: a call pane's key, 32 bytes sealed to the machine's key "
+                                               "(base64 of 92 bytes)")
+    if not req.HasField("signed") or not pairing.is_device(c, p.token_id):
+        raise ApiError(403, "forbidden", "a call pane opens only from an app paired as a device, signed by its device "
+                                         "key (signed)")
+    if not req.HasField("open_id"):
+        raise ApiError(422, "invalid_request", "open_id: a signed open names one")
+    from .permissions import signed as signed_of
+
+    call = call_id(row["id"])
+    target = {"call": call}
+    expected = {"op": panes.OPEN_KIND, "call": call, "target": target, "open_id": req.open_id,
+                "sealed_key_sha256": devices.sealed_key_sha256(req.sealed_key)}
+    sig = signed_of(req.signed)
+    try:
+        device = devices.check(c, p.member_id, sig, expected)
+    except devices.Refused as e:
+        raise ApiError(403, "forbidden", e.message) from None
+    streams = getattr(x.ctx, "streams", None)
+    if streams is None or not any(n.machine == machine and n.bound and n.workspace_id == x.w.id
+                                  and panes.OPEN_KIND in n.kinds for n in list(streams.nodes.values())):
+        raise ApiError(409, "conflict", f"{machine}'s node isn't on the stream now")
+    context = context_dict(c, req.context) if req.HasField("context") else {}
+    sealed = {"sealed_key": req.sealed_key, "open_id": req.open_id, "signed": sig.model_dump(), "device": device,
+              "format": panes.CALL}
+    try:
+        pid, rid, at = panes.open_pane(c, p=p, workspace_id=x.w.id, machine=machine, extension="", pane="",
+                                       target=target, context=panes.clean_context(context), sealed=sealed, call=call)
+    except panes.Refused as e:
+        raise refused(e) from None
+    streams.panes.add(pid, p.member_id, machine, rid, panes.key_of("", "", target), token_id=p.token_id, extension="",
+                      pane="", person=p.handle, direct_only=True, expects=panes.CALL)
+    return PaneOut(id=encode("pane", pid), extension="", open="", machine=machine, state="opening", format=panes.CALL,
+                   opened_at=iso(at))
+
+
+IMPLS = {f"CallService.{fn.__name__}": fn for fn in (
+    StartCall, JoinCall, LeaveCall, UpdateCallMember, InviteCall, ShowCall, EndCall, GetCall, ListCalls, ReportCall,
+    CaptionCall, CloseCall)}

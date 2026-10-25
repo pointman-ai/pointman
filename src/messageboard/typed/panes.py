@@ -133,6 +133,11 @@ def context_dict(c, ctx: panes_pb2.PaneContext) -> dict:
 
 
 def CreatePane(req: panes_service_pb2.CreatePaneRequest, x: Call) -> panes_service_pb2.CreatePaneResponse:
+    if req.HasField("call"):   # a call's pane (VOICE-16): its own checks (typed/calls.py)
+        from .calls import open_pane
+
+        (pane,), linked = panes_pb(x.c, [open_pane(req, x)])
+        return link(x, panes_service_pb2.CreatePaneResponse(pane=pane, linked=linked))
     one = lambda name: getattr(req, name) if req.HasField(name) else None   # noqa: E731
     body = checked(NewPane, extension=req.extension, open=req.open, target=plain(req.target),
                    machine=req.machine.value if req.HasField("machine") else None,

@@ -54,6 +54,12 @@ def posts_pb(c, qs) -> tuple[list, list]:
     rows = blockrows.read(c, [convert.number(q.id) for q in qs])
     by_handle = convert.members_by_handle(c, convert.handles_of(qs) | blockrows.record_handles(qs))
     posts = [post_pb(q, about, rows.get(convert.number(q.id)), by_handle) for q in qs]
+    from .calls import of_posts
+
+    calls = of_posts(c, [convert.number(q.id) for q in qs])
+    for post in posts:   # a call's card, or what was shown in it (VOICE-16)
+        if call := calls.get(convert.number(post.id.value)):
+            post.call.value = call
     activity = [convert.activity_pb(q, by_handle, about, None) for q in qs]
     for post, a in zip(posts, activity):
         placed(post, a)
