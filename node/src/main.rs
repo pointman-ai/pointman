@@ -1205,8 +1205,9 @@ async fn run(a: RunArgs) -> Result<()> {
         x.set_agents(std::sync::Arc::new(move || woken.agent_sessions(&wake_toml)));
         // and agents join voice calls through it (VOICE-6)
         x.set_live(waker.clone());
-        // and it hosts calls, with the engine built into it (VOICE-16)
-        x.start_calls();
+        // and it hosts calls, with the engine built into it (VOICE-16), warm from the start on a node of its own
+        // config (a test's starts it at its first call)
+        x.start_calls(own_config);
         x.start();
         // rota picks each woken run's account (the waker's session hooks)
         waker.runs.set_hooks(x.clone());

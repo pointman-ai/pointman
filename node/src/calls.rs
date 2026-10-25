@@ -69,8 +69,9 @@ pub trait Core: Send + Sync {
 /// Closes one of the node's panes, with why (panes.rs's close, which tells the app and core).
 pub type ClosePane = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
-/// The engine on its host (host.rs, engine.rs), started at the first call this node hosts and kept running after:
-/// a node that never hosts one never syncs its environment or loads its models.
+/// The engine on its host (host.rs, engine.rs), kept running once started: with the node, on a node of its own config
+/// ([`HostEngine::start`]), else at the first call it hosts (a test's node never syncs its environment or loads its
+/// models unless it hosts one).
 pub struct HostEngine {
     host: Arc<crate::extensions::host::Host>,
     started: std::sync::atomic::AtomicBool,
@@ -79,6 +80,14 @@ pub struct HostEngine {
 impl HostEngine {
     pub fn new(host: Arc<crate::extensions::host::Host>) -> HostEngine {
         HostEngine { host, started: std::sync::atomic::AtomicBool::new(false) }
+    }
+
+    /// Started now, if it isn't: so its environment is synced and its models loaded before the first call
+    /// (callprobe, 21420 [21656]: a cold engine took 47 s to its voices, and the agent's hello was lost).
+    pub fn start(&self) {
+        if !self.started.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            self.host.start();
+        }
     }
 }
 
@@ -89,10 +98,10 @@ const ENGINE_START: Duration = Duration::from_secs(300);
 impl Engine for HostEngine {
     fn ask<'a>(&'a self, method: &'a str, params: Value) -> BoxFuture<'a, Result<Value, String>> {
         Box::pin(async move {
-            if !self.started.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            if !self.started.load(std::sync::atomic::Ordering::Relaxed) {
                 info!("the calls' engine starts, for the first call here");
-                self.host.start();
             }
+            self.start();
             if !self.host.wait_ready(ENGINE_START).await {
                 let why = self.host.error().unwrap_or_else(|| "starting".into());
                 return Err(format!("the calls' engine isn't running: {why}"));

@@ -552,7 +552,9 @@ impl Extensions {
     /// Hosts calls from now on (VOICE-16, docs/dev/calls.md "The node"): the engine built into this binary written
     /// out and run on a host of its own (engine.rs), its call panes answered by the node, its five jobs taken, and
     /// each hello naming the calls hosted here. A build without the engine hosts none.
-    pub fn start_calls(self: &Arc<Self>) {
+    /// `warm`: start the engine now, so it's ready before anyone calls (a node of its own config); else at the first
+    /// call this node hosts (a test's node).
+    pub fn start_calls(self: &Arc<Self>, warm: bool) {
         if !engine::built_in() && crate::config::env("CALL_ENGINE").is_none() {
             warn!("this build has no calls' engine: it hosts no calls");
             return;
@@ -586,10 +588,11 @@ impl Extensions {
         let methods: Arc<dyn NodeMethods> = self.clone();
         let host = Host::new(root, engine::manifest(), &self.ext_state(), launch, methods, None);
         host.set_engine();
-        let hosted = crate::calls::Hosted::new(
-            Arc::new(crate::calls::HostEngine::new(host.clone())),
-            Arc::new(crate::calls::StreamCore(self.stream.clone())),
-        );
+        let engine = Arc::new(crate::calls::HostEngine::new(host.clone()));
+        if warm {
+            engine.start();
+        }
+        let hosted = crate::calls::Hosted::new(engine, Arc::new(crate::calls::StreamCore(self.stream.clone())));
         // `$POINTMAN_CALL_MARKS`: a test's folder for them, never the machine's own
         hosted.mark_calls_in(crate::config::env("CALL_MARKS").map(PathBuf::from).unwrap_or_else(crate::calls::markers_dir));
         let tap = Arc::downgrade(&hosted);
@@ -602,7 +605,8 @@ impl Extensions {
         let ids = Arc::downgrade(&hosted);
         self.stream.set_hosted_calls(Arc::new(move || ids.upgrade().map(|h| h.ids()).unwrap_or_default()));
         let _ = self.calls.set((hosted, host.clone()));
-        info!("hosting calls: the engine starts from {} at the first", host.root.display());
+        let when = if warm { "now" } else { "at the first call" };
+        info!("hosting calls: the engine starts from {} {when}", host.root.display());
     }
 
     /// The node is stopping: every call it hosts ends SHUTDOWN, core told within `wait` (VOICE-16).
