@@ -19,7 +19,7 @@ KINDS = sorted(JOBS)
 
 def test_one_fixture_for_every_built_in_kind():
     members = {f.name for f in jobparams.PARAMS.fields} - {jobparams.EXTENSION}
-    assert len(members) == 36
+    assert len(members) == 41
     assert {jobparams.member(k) for k in KINDS} == members                       # one each, none left over
     assert all(JOBS[k]["kind"] == k for k in KINDS)
     results = {f.name for f in jobparams.RESULTS.fields} - {jobparams.EXTENSION}
@@ -88,6 +88,13 @@ def test_open_lists_skip_the_unknown():
     # and a value of the wrong type is left out, not the job refused
     got = jobparams.params_pb("agent.wake", {"handle": "scene", "mcp": "none", "notes": 4, "thread": [1]})
     assert jobparams.params_dict(got) == {"handle": "scene"}
+    # a later node's result (types.md's rule 4): a state, an action and fields core doesn't know are left out, the
+    # rest of the part kept
+    got = jobparams.result_pb("health.check", {"parts": [{"id": "node", "kind": "node", "version": "0.48.0",
+                                                           "state": "degraded", "needs": ["reinstall", "update"],
+                                                           "glow": 1}], "later": 2})
+    assert jobparams.result_dict(got) == {"parts": [{"id": "node", "kind": "node", "version": "0.48.0",
+                                                     "needs": ["update"]}]}
 
 
 def test_core_builds_only_what_fits():

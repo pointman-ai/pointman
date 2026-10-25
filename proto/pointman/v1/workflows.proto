@@ -1,5 +1,5 @@
-// Workflows (docs/dev/workflows.md): a trigger, then saved steps, kept in core as one TOML file each with its
-// revisions, and run by core. Only a person's save switches one on, and it then runs as them; an agent's save is a
+// Workflows (docs/dev/workflows.md, docs/dev/workflow-graph.md): a graph of nodes and wires, kept in core as one TOML
+// file each with its revisions, and run by core. Only a person's save switches one on, and it then runs as them; an agent's save is a
 // draft that switches nothing.
 syntax = "proto3";
 
@@ -75,7 +75,7 @@ message Workflow {
 message WorkflowFile {
   // Which revision: send it back as `revision` with your edit.
   int32 revision = 1;
-  // The file, TOML. Its rules are the file's own (a trigger, then steps), checked whole when it's saved.
+  // The file, TOML: a graph's [[node]]s and [[edge]]s (docs/dev/workflow-graph.md), checked whole when it's saved.
   string text = 2 [(buf.validate.field).string.max_bytes = 65536];
   // Who saved this revision.
   optional MemberId saved_by = 3;
@@ -96,6 +96,8 @@ message WorkflowSchema {
   repeated string tests = 3;
   // The board's events an event trigger can name, as the file writes them (post.created).
   repeated string board_events = 4;
+  // Every kind of node a graph file can have (docs/dev/workflow-graph.md, section 4), with its ports.
+  repeated NodeKind nodes = 5;
 
   // One of a trigger's or step's fields in the file.
   message Field {
@@ -117,6 +119,154 @@ message WorkflowSchema {
     repeated Field fields = 2;
     // What it gives the steps after it, as steps.<id>.<field>.
     repeated string gives = 3;
+  }
+
+  // A kind of node: a trigger (trigger.canary), an action (post), flow (if, join, foreach) or data (field).
+  message NodeKind {
+    // As the file writes it; a string, so a later core's new kinds reach an older reader.
+    string kind = 1;
+    // Its inputs, then its outputs.
+    repeated WorkflowPort ports = 2;
+    // No run-order ports and no side effects: it's worked out when a node reads it (template, field, const).
+    bool pure = 3;
+    // One node of this kind, as a graph file writes it.
+    string example = 4;
+    // What it does, in a line.
+    string help = 5;
+  }
+}
+
+// A workflow as a graph (docs/dev/workflow-graph.md): nodes joined by wires, as core parsed its file, so no app parses
+// TOML. Kinds are strings (types.md's open lists), so a later core's new ones reach an older reader as text.
+message WorkflowGraph {
+  repeated Node nodes = 1;
+  // Its [[edge]]s, then a derived wire for each {{ }} ref in a literal.
+  repeated Wire wires = 2;
+
+  // One node: a trigger, an action, flow or data.
+  message Node {
+    // Lowercase letters, digits and _, unique in the file: what wires and {{ }} refs name.
+    string id = 1;
+    // One of the schema's node kinds (trigger.canary, post, if, foreach).
+    string kind = 2;
+    // Its literals, by input port: free-form here, since each kind's ports say what fits (WorkflowSchema.nodes).
+    google.protobuf.Struct with = 3;
+  }
+
+  // A wire from an output port to an input port, each written node.port.
+  message Wire {
+    string from = 1;  // ask.choice
+    string to = 2;    // real.a
+    // A data wire, which carries a value; else a run-order wire, which says what runs next.
+    bool data = 3;
+    // Made from a {{ ref }} in a literal, not an [[edge]] in the file: core derives it on every read, never stores it.
+    bool derived = 4;
+  }
+
+  // A wire a run or a dry run went along: a data wire with the value that crossed it, or a run-order wire a token
+  // took (how the canvas tells which of two wires into one input was taken).
+  message WireValue {
+    // The wire: its from and to.
+    Wire wire = 1;
+    // Which time it was taken in the run, from 1: in a loop, the item's number.
+    int32 iteration = 2;
+    // What crossed it: always set for a data wire, to null if that's what it carried; unset for a run-order wire.
+    google.protobuf.Value value = 3;
+  }
+
+  // What a node did in a run or a dry run, each time it was reached.
+  message NodeOutcome {
+    // The node's id.
+    string node = 1;
+    // Which time it was reached in the run, from 1.
+    int32 iteration = 2;
+    // ran, skipped, failed or waiting: a string, so a later core's new outcomes reach an older reader.
+    string outcome = 3;
+  }
+}
+
+// One port of a node kind: a data input (a field in the file's `with`), a data output, or a run-order input or output.
+message WorkflowPort {
+  string name = 1;
+  // An output; else an input.
+  bool out = 2;
+  // A run-order port (in, done, answered); else a data port.
+  bool order = 3;
+  // A data port's type: text, number, bool, handle, post, time, record, list or any. Empty for a run-order port.
+  string type = 4;
+  // An input that needs a literal, a ref or a wire (data), or a wire (run order).
+  bool required = 5;
+  // A literal only, never a wire or a {{ }} ref: who is woken or asked (wake.agent, ask.person).
+  bool literal_only = 6;
+  // What it takes or gives, in a line.
+  string help = 7;
+}
+
+// One thing wrong with a workflow's file: what, where, and how to fix it (docs/dev/workflow-graph.md, section 9).
+message WorkflowProblem {
+  // E_DUP_ID, E_TYPE, W_JOIN_EXITS: a string, so a later core's new codes reach an older reader.
+  string code = 1;
+  // Where: a node (ask), a port (ask.choice) or a wire (ask.choice -> real.a); empty for the whole file.
+  string at = 2;
+  string message = 3;
+  // How to fix it, in a line.
+  string fix = 4;
+  // A warning: the file still saves. Else an error, which refuses a save.
+  bool warning = 5;
+}
+
+// A workflow written as a list of steps (docs/dev/workflow-graph.md, section 7), as an agent may send it. Core expands
+// it to a graph: each step runs after the one before it (its main exit: done, answered), a step's conditions become
+// an if node before it, and its refs name nodes ({{ ask.choice }}, {{ t.memo }}).
+message WorkflowSteps {
+  // What the workflow is called: its file's `name`.
+  string name = 1 [(buf.validate.field).string = {min_len: 1, max_len: 80}];
+  // Switched on when a person saves it.
+  bool on = 2;
+  // What starts it: its kind (canary, webhook, schedule, event) and fields, `where` among them. Its id is t unless
+  // you say.
+  Step trigger = 3 [(buf.validate.field).required = true];
+  repeated Step steps = 4 [(buf.validate.field).repeated = {min_items: 1, max_items: 50}];
+
+  message Step {
+    // Its node's id; step1, step2… when left out.
+    string id = 1 [(buf.validate.field).string.max_len = 64];
+    // post, wake, ask…; a trigger's canary, webhook…
+    string kind = 2 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+    // Its fields: literals, with {{ id.port }} refs in text.
+    google.protobuf.Struct with = 3;
+    // What must all hold for it to run, as a file's `if` writes it: {field, is | is_not | has | exists | above |
+    // below}.
+    repeated google.protobuf.Struct conditions = 4;
+    // An exit it runs after (real.true), instead of the step before.
+    string after = 5 [(buf.validate.field).string.max_len = 130];
+  }
+}
+
+// Where a workflow's nodes sit on the canvas (docs/dev/workflow-graph.md, section 8): one record per workflow, kept
+// apart from its file, so moving a node makes no revision and is never part of an agent's draft. The same on every
+// device; a node with no place here is laid out by the apps.
+message WorkflowLayout {
+  option (google.api.resource) = {
+    type: "pointman.ai/WorkflowLayout"
+    pattern: "workspaces/{workspace}/workflows/{workflow}/layout"
+    singular: "workflowLayout"
+    plural: "workflowLayouts"
+  };
+  // Each placed node's top-left on the canvas, in points, by its id.
+  map<string, Point> nodes = 1 [(buf.validate.field).map = {
+    max_pairs: 200
+    keys: {
+      string: {pattern: "^[a-z0-9_]{1,64}$"}
+    }
+  }];
+  // Who moved a node last.
+  optional MemberId updated_by = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional google.protobuf.Timestamp updated_at = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  message Point {
+    double x = 1 [(buf.validate.field).double = {gte: -1000000, lte: 1000000}];
+    double y = 2 [(buf.validate.field).double = {gte: -1000000, lte: 1000000}];
   }
 }
 
@@ -188,6 +338,10 @@ message WorkflowRun {
   repeated Ran log = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The event it runs with: free JSON, as WorkflowEvent's.
   google.protobuf.Struct event = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Each value that crossed a wire, in order: a graph's run (FLOW-10).
+  repeated WorkflowGraph.WireValue wires = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // What each node did, each time it was reached: a graph's run (FLOW-10).
+  repeated WorkflowGraph.NodeOutcome nodes = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   enum State {
     STATE_UNSPECIFIED = 0;

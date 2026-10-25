@@ -26,7 +26,7 @@ def test_nodes_report_and_core_says_what_needs_doing(env):  # noqa: F811
     assert r.status_code == 200, r.text
     # only a node reports, and only what makes sense
     assert c.post("/v1/node/health", json={"machine": "studio", "parts": PARTS}, headers=james).status_code == 403
-    bad = c.post("/v1/node/health", json={"machine": "studio", "parts": [{"id": "x", "kind": "mcp", "needs": ["nuke"]}]},
+    bad = c.post("/v1/node/health", json={"machine": "studio", "parts": [{"id": "x", "kind": "mcp", "needs": "auth"}]},
                  headers=mac)
     assert bad.status_code == 400 and "needs" in bad.json()["error"]["message"]
 
@@ -47,6 +47,21 @@ def test_nodes_report_and_core_says_what_needs_doing(env):  # noqa: F811
     # a new report replaces the last
     c.post("/v1/node/health", json={"machine": "studio", "parts": PARTS[:1]}, headers=mac)
     assert c.get(f"{WS}/health", headers=james).json()["health"][0]["summary"] == "studio: all up to date"
+
+
+def test_a_later_nodes_report_keeps_what_core_knows(env):  # noqa: F811
+    """types.md's rule 4: an action or a field from a later node is left out, and the rest of its part kept."""
+    c, james, mac = env["client"], env["james"], env["mac"]
+    later = {"id": "mcp/linear", "kind": "mcp", "name": "linear", "state": "degraded", "needs": ["reinstall", "auth"],
+             "for": "scene", "why": "401 from the server", "colour": "red"}
+    r = c.post("/v1/node/health", json={"machine": "studio", "parts": [PARTS[0], later], "uptime": 9}, headers=mac)
+    assert r.status_code == 200, r.text
+    got = c.get(f"{WS}/health", params={"all": True}, headers=james).json()["health"][0]["parts"]
+    parts = {p["id"]: p for p in got}
+    assert set(parts) == {"node", "mcp/linear"}
+    part = parts["mcp/linear"]
+    assert (part["needs"], part["name"], part["why"]) == (["ACTION_AUTH"], "linear", "401 from the server"), part
+    assert "state" not in part and "colour" not in part, part         # a state it doesn't know reads as unset
 
 
 def test_fixes_are_jobs_for_who_may_make_them(env):  # noqa: F811

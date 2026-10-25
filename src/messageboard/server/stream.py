@@ -525,6 +525,22 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     log.info("stream: %s is missing %d extension(s): installs queued", node.name, len(queued))
             except Exception:  # noqa: BLE001 - its installs wait for the next connect
                 log.exception("stream: queueing %s's missing installs failed", node.name)
+        if node.bound and node.machine and "call.start" in node.kinds:
+            # a node that hosts calls: its machine's calls it no longer reports end (SHUTDOWN; calls.md, VOICE-16)
+            def calls_lost() -> int:
+                from ..typed import calls
+
+                conn = db.connect(db_path)
+                try:
+                    return calls.hello(conn, workspace_id, node.machine, [str(c) for c in hello.get("calls") or []],
+                                       ws.app.state.ctx)
+                finally:
+                    conn.close()
+            try:
+                if lost := await asyncio.to_thread(calls_lost):
+                    log.info("stream: %s came back without %d call(s): ended", node.name, lost)
+            except Exception:  # noqa: BLE001 - the clock ends them once the node is gone 60 s
+                log.exception("stream: ending %s's lost calls failed", node.name)
         # pane_resume: how long its panes wait for it to claim them back after a drop (panes.py), so a node
         # holds them only for a core that takes them back
         await send({"t": "welcome", "protocol": PROTOCOL, "core": __version__, "node": node.name,

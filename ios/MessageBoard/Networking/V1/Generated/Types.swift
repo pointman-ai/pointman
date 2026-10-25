@@ -1246,6 +1246,16 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/threads/{thread}/readState`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}/readState/patch(updateThreadReadState)`.
     func updateThreadReadState(_ input: Operations.UpdateThreadReadState.Input) async throws -> Operations.UpdateThreadReadState.Output
+    /// Archive a thread (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits, reactions, its link pins, a new title) from anyone, until it's restored; your own pins and read state still work. Its sync pauses. A person's: anyone in the workspace but guests, and in a DM its people.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/threads/{thread}:archive`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}:archive/post(archiveThread)`.
+    func archiveThread(_ input: Operations.ArchiveThread.Input) async throws -> Operations.ArchiveThread.Output
+    /// Bring an archived thread back as it was, its sync too. Who may: as for archiving.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/threads/{thread}:restore`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}:restore/post(restoreThread)`.
+    func restoreThread(_ input: Operations.RestoreThread.Input) async throws -> Operations.RestoreThread.Output
     /// Search threads and tasks by words and by meaning, best first: a thread by its best posts, raised by how often people found what they wanted in it and by recent activity. The same filters as SearchPosts.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/threads:search`.
@@ -4888,6 +4898,36 @@ extension APIProtocol {
         body: Operations.UpdateThreadReadState.Input.Body
     ) async throws -> Operations.UpdateThreadReadState.Output {
         try await updateThreadReadState(Operations.UpdateThreadReadState.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Archive a thread (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits, reactions, its link pins, a new title) from anyone, until it's restored; your own pins and read state still work. Its sync pauses. A person's: anyone in the workspace but guests, and in a DM its people.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/threads/{thread}:archive`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}:archive/post(archiveThread)`.
+    internal func archiveThread(
+        path: Operations.ArchiveThread.Input.Path,
+        headers: Operations.ArchiveThread.Input.Headers = .init(),
+        body: Operations.ArchiveThread.Input.Body
+    ) async throws -> Operations.ArchiveThread.Output {
+        try await archiveThread(Operations.ArchiveThread.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Bring an archived thread back as it was, its sync too. Who may: as for archiving.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/threads/{thread}:restore`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}:restore/post(restoreThread)`.
+    internal func restoreThread(
+        path: Operations.RestoreThread.Input.Path,
+        headers: Operations.RestoreThread.Input.Headers = .init(),
+        body: Operations.RestoreThread.Input.Body
+    ) async throws -> Operations.RestoreThread.Output {
+        try await restoreThread(Operations.RestoreThread.Input(
             path: path,
             headers: headers,
             body: body

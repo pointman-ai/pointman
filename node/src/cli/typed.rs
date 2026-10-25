@@ -15,7 +15,9 @@
 use std::sync::OnceLock;
 
 use anyhow::{bail, Context, Result};
-use buffa_descriptor::{DescriptorPool, DynamicMessage, FieldKind, MessageDescriptor, ScalarType, SingularKind};
+use buffa_descriptor::{
+    DescriptorPool, DynamicMessage, FieldKind, MessageDescriptor, MessageIndex, ScalarType, SingularKind,
+};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use serde_json::{json, Map, Value};
 
@@ -543,14 +545,56 @@ fn plain(v: &Value) -> Option<String> {
     }
 }
 
-/// Core's answer read as the method's response (fields a later core added skipped), in standard JSON.
+/// Core's answer read as the method's response (fields and enum values a later core added skipped), in standard JSON.
 pub fn answer(d: &Door, out: &Value) -> Result<Value> {
     let pool = types::pool();
     let idx = pool.message_index(&d.output).with_context(|| format!("no {} in the API's descriptors", d.output))?;
-    let out = if out.is_null() { Value::Object(Map::new()) } else { out.clone() };
+    let mut out = if out.is_null() { Value::Object(Map::new()) } else { out.clone() };
+    drop_unknown_enums(pool, idx, &mut out);
     let msg = DynamicMessage::from_json_ignoring_unknown(pool.clone(), idx, &out.to_string())
         .with_context(|| format!("core's answer isn't a {}", d.output))?;
     Ok(serde_json::from_str(&msg.to_json()?)?)
+}
+
+/// A later core's enum values this build doesn't know, dropped as its unknown fields are (protobuf's JSON rule when
+/// unknown fields are ignored): a field naming none of its enum's values, and such items of a list or a map
+/// (TYPES-22: 0.2.0's CLI couldn't read ListJobs once core's members could be KIND_ROBOT).
+fn drop_unknown_enums(pool: &DescriptorPool, idx: MessageIndex, v: &mut Value) {
+    let Value::Object(map) = v else { return };
+    let md = pool.message(idx);
+    if md.full_name().starts_with("google.protobuf.") {
+        return; // Struct, Value, Any and the rest: their JSON isn't fields
+    }
+    map.retain(|key, val| {
+        let Some(fd) = md.field_by_name(key) else { return true };
+        match fd.kind() {
+            FieldKind::Singular(k) => known(pool, k, val),
+            FieldKind::List(k) => {
+                if let Value::Array(items) = val {
+                    items.retain_mut(|i| known(pool, k, i));
+                }
+                true
+            }
+            FieldKind::Map { value: k, .. } => {
+                if let Value::Object(m) = val {
+                    m.retain(|_, i| known(pool, k, i));
+                }
+                true
+            }
+        }
+    });
+}
+
+/// Whether `v` stays: false for an enum's name this build hasn't got; a message is cleaned of its own on the way.
+fn known(pool: &DescriptorPool, k: SingularKind, v: &mut Value) -> bool {
+    match k {
+        SingularKind::Enum(e) => !matches!(v, Value::String(s) if pool.enumeration(e).value_by_name(s).is_none()),
+        SingularKind::Message(m) => {
+            drop_unknown_enums(pool, m, v);
+            true
+        }
+        SingularKind::Scalar(_) => true,
+    }
 }
 
 #[cfg(test)]
@@ -570,6 +614,28 @@ mod tests {
                 (f, g.unwrap_or_default())
             })
             .collect()
+    }
+
+    #[test]
+    fn an_answer_with_an_enum_value_this_build_lacks_still_reads() {
+        // a later core's member kind (TYPES-22): the field reads as unset, its neighbours as they came
+        let d = door("pointman members get");
+        let out = json!({"member": {"id": {"value": "mem_9"}, "handle": "spacesheep", "kind": "KIND_FROM_LATER",
+                                    "role": "ROLE_AGENT"}});
+        let got = answer(d, &out).unwrap();
+        assert_eq!(got["member"]["handle"], "spacesheep");
+        assert_eq!(got["member"]["role"], "ROLE_AGENT");
+        assert!(got["member"].get("kind").is_none(), "{got}");
+        // the case that found it: a job list whose linked members include a robot, read by a 0.2.0 CLI
+        let d = door("pointman jobs list");
+        let out = json!({"jobs": [], "linked": {"members": [
+            {"id": {"value": "mem_1"}, "kind": "KIND_PERSON", "handle": "james"},
+            {"id": {"value": "mem_2"}, "kind": "KIND_FROM_LATER", "handle": "mac"}]}});
+        let got = answer(d, &out).unwrap();
+        let members = got["linked"]["members"].as_array().unwrap();
+        assert_eq!(members.len(), 2, "{got}");
+        assert_eq!((members[0]["kind"].as_str(), members[1]["handle"].as_str()), (Some("KIND_PERSON"), Some("mac")));
+        assert!(members[1].get("kind").is_none(), "{got}");
     }
 
     #[test]

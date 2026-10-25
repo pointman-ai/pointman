@@ -74,9 +74,12 @@ extension BoardV1 {
         return (c, Linked(linked))
     }
 
-    /// A channel's threads, latest activity first, a page at a time (`after`: the last page's `next`).
-    func threads(_ ch: String, in ws: String, after: String? = nil, limit: Int = 30) async throws -> (items: [ForumThread], next: String?) {
-        switch try await client.listThreads(path: .init(workspace: ws), query: .init(channel: ch, after: after, limit: Int32(limit))) {
+    /// A channel's threads, latest activity first, a page at a time (`after`: the last page's `next`). `archived`: only
+    /// the archived ones (true), only the open ones (false), or both (nil; MB-638).
+    func threads(_ ch: String, in ws: String, after: String? = nil, limit: Int = 30,
+                 archived: Bool? = nil) async throws -> (items: [ForumThread], next: String?) {
+        switch try await client.listThreads(path: .init(workspace: ws),
+                                            query: .init(channel: ch, after: after, limit: Int32(limit), archived: archived)) {
         case .ok(let ok):
             let page = try ok.body.json
             let linked = Linked(page.linked)
@@ -122,6 +125,28 @@ extension BoardV1 {
     func renameThread(_ thr: String, in ws: String, to title: String) async throws -> ForumThread {
         let body = Components.Schemas.UpdateThreadRequest(thread: .init(thr), title: title)
         switch try await client.updateThread(path: .init(workspace: ws, thread: thr), body: .json(body)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            guard let t = got.thread, let thread = V1Models.thread(t, linked: Linked(got.linked)) else { throw Self.unread("thread") }
+            return thread
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Archives a thread (MB-638): readable, but core takes nothing more in it until it's restored. A person's.
+    func archiveThread(_ thr: String, in ws: String) async throws -> ForumThread {
+        switch try await client.archiveThread(path: .init(workspace: ws, thread: thr), body: .json(.init(thread: .init(thr)))) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            guard let t = got.thread, let thread = V1Models.thread(t, linked: Linked(got.linked)) else { throw Self.unread("thread") }
+            return thread
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Brings an archived thread back, open for posts again.
+    func restoreThread(_ thr: String, in ws: String) async throws -> ForumThread {
+        switch try await client.restoreThread(path: .init(workspace: ws, thread: thr), body: .json(.init(thread: .init(thr)))) {
         case .ok(let ok):
             let got = try ok.body.json
             guard let t = got.thread, let thread = V1Models.thread(t, linked: Linked(got.linked)) else { throw Self.unread("thread") }

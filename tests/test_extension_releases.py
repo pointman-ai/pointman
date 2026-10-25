@@ -48,7 +48,7 @@ def tarball(files: dict[str, str], top: str = "pointman-ai-mb-rota-c0ffee0") -> 
             info.type, info.mtime = tarfile.DIRTYPE, time.time()
             tar.addfile(info)
         for name, text in files.items():
-            data = text.encode()
+            data = text if isinstance(text, bytes) else text.encode()
             info = tarfile.TarInfo(f"{top}/{name}")
             info.size, info.mtime, info.mode = len(data), time.time(), 0o755
             tar.addfile(info, io.BytesIO(data))
@@ -636,3 +636,63 @@ def test_gemini_isnt_a_default_until_it_runs():
     assert "gemini" not in wanted
     assert {"claude", "codex", "spacesheep"} <= set(wanted)
     assert all(extension_releases.NAME.match(x) for x in wanted)
+
+
+def test_a_release_gives_its_robot_its_face(gh):
+    """EXT-85 (James, thread 21109 [21413]): a release whose manifest names an `avatar` gives the extension's robot
+    that face, at once if the robot is there already, and again at its next post if it's lost it. A release whose
+    avatar is missing or isn't an image isn't kept."""
+    from PIL import Image
+
+    from messageboard.server import avatars
+    from tests.fake_waker import kept
+    from tests.test_extension_accounts import running
+    from tests.test_typed_conversations import NEXT, new_thread
+
+    c, james, fake, env = gh["client"], gh["james"], gh["fake"], gh["env"]
+    data = env["data"]
+
+    def png(colour) -> bytes:
+        out = io.BytesIO()
+        Image.new("RGB", (64, 64), colour).save(out, "PNG")
+        return out.getvalue()
+
+    def with_avatar(version: str, **more) -> dict:
+        files = rota_files(version)
+        files["extension.toml"] = files["extension.toml"].replace('platforms = [', 'avatar = "icon.png"\nplatforms = [')
+        return {**files, **more}
+
+    def face() -> str | None:
+        return kept(data, "SELECT avatar_sha FROM members WHERE extension = 'rota'")
+
+    def post() -> None:
+        tid = new_thread(c, james, "Pages", "hi")["id"]["value"]
+        r = c.post(f"{NEXT}/posts", headers=env["mac"],
+                   json={"thread": {"value": tid}, "blocks": [{"text": {"markdown": "A comment"}}],
+                         "asExtension": {"value": "rota"}})
+        assert r.status_code == 201, r.text
+
+    assert release(c, "pointman-ai/mb-rota", "v0.6.0").status_code == 202
+    until(lambda: catalogue(c, james).get("rota"))
+    running(env, "rota")
+    post()                                                        # its robot, made without a face
+    assert kept(data, "SELECT kind FROM members WHERE extension = 'rota'") == "robot" and face() is None
+
+    fake.releases["pointman-ai/mb-rota"]["v0.7.0"] = with_avatar("0.7.0", **{"icon.png": png((40, 90, 200))})
+    assert release(c, "pointman-ai/mb-rota", "v0.7.0").status_code == 202
+    want = hashlib.sha256(avatars.square(png((40, 90, 200)))).hexdigest()
+    assert until(lambda: face() == want)                          # at once, as the release lands
+
+    kept(data, "UPDATE members SET avatar_sha = NULL WHERE extension = 'rota' RETURNING id")
+    post()                                                        # lost, then back at its next post
+    assert face() == want
+
+    for version, files, why in [
+        ("0.8.0", with_avatar("0.8.0"), "which isn't in the release"),
+        ("0.8.1", with_avatar("0.8.1", **{"icon.png": b"not an image"}), "isn't an image"),
+    ]:
+        fake.releases["pointman-ai/mb-rota"][f"v{version}"] = files
+        r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/mb-rota", "tag": f"v{version}"},
+                   headers=james)
+        assert r.status_code == 400 and why in r.json()["error"]["message"], r.text
+    assert catalogue(c, james)["rota"]["version"] == "0.7.0" and face() == want

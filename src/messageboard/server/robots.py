@@ -1,10 +1,14 @@
 """An extension's own robot (EXT-83, James, thread 6914 [21132]): the member what the extension posts comes from,
 @spacesheep rather than the machine that runs it. Automated, not an LLM (Member.Kind.KIND_ROBOT): it holds no token,
 can't sign in and is never woken by a mention. Made the first time a node posts for the extension, and kept in step
-with its name in the workspace's catalogue."""
+with its name in the workspace's catalogue, and its face (EXT-85, James, thread 21109 [21413])."""
 from __future__ import annotations
 
-from . import db, extension_releases
+import logging
+
+from . import avatars, db, extension_releases
+
+log = logging.getLogger(__name__)
 
 
 def extension_robot(conn, workspace_id: int, ext: str) -> int:
@@ -27,3 +31,21 @@ def extension_robot(conn, workspace_id: int, ext: str) -> int:
     conn.execute("""INSERT INTO workspace_members (workspace_id, member_id, role, joined_at) VALUES (?, ?, 'agent', ?)
                     ON CONFLICT DO NOTHING""", (workspace_id, rid, t))
     return rid
+
+
+def face(conn, storage, workspace_id: int, ext: str) -> None:
+    """The robot's face: the one extension `ext`'s newest release in this workspace brings (its manifest's `avatar`),
+    once it isn't the robot's already. It writes to storage, so never inside a transaction; a face it can't keep
+    leaves the robot as it was, and never fails what called it."""
+    entry = extension_releases.catalogue(conn, workspace_id=workspace_id).get(ext)
+    robot = conn.execute("SELECT id, avatar_sha FROM members WHERE extension = ?", (ext,)).fetchone()
+    if entry is None or robot is None or storage is None:
+        return
+    got = conn.execute("SELECT avatar_sha FROM extension_releases WHERE id = ?", (entry.id,)).fetchone()
+    if got is None or not got["avatar_sha"] or got["avatar_sha"] == robot["avatar_sha"]:
+        return
+    webp = conn.execute("SELECT avatar FROM extension_releases WHERE id = ?", (entry.id,)).fetchone()["avatar"]
+    try:
+        avatars.store(conn, storage, robot["id"], bytes(webp))
+    except Exception as e:  # noqa: BLE001 - storage down: the robot keeps its face, and tries again next time
+        log.warning("robots: @%s's face from %s %s wasn't kept: %s", ext, ext, entry.manifest.extension.version, e)

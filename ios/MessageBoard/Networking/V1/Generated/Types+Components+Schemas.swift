@@ -2341,6 +2341,56 @@ extension Components {
                 case project
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ArchiveThreadRequest`.
+        internal struct ArchiveThreadRequest: Codable, Hashable, Sendable {
+            /// The thread.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ArchiveThreadRequest/thread`.
+            internal var thread: Components.Schemas.ThreadId
+            /// - Remark: Generated from `#/components/schemas/ArchiveThreadRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `ArchiveThreadRequest`.
+            ///
+            /// - Parameters:
+            ///   - thread: The thread.
+            ///   - workspace:
+            internal init(
+                thread: Components.Schemas.ThreadId,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.thread = thread
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case thread
+                case workspace
+            }
+        }
+        /// What ArchiveThread answers: the thread, archived, with the summaries of what it links.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ArchiveThreadResponse`.
+        internal struct ArchiveThreadResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ArchiveThreadResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// - Remark: Generated from `#/components/schemas/ArchiveThreadResponse/thread`.
+            internal var thread: Components.Schemas.Thread?
+            /// Creates a new `ArchiveThreadResponse`.
+            ///
+            /// - Parameters:
+            ///   - linked:
+            ///   - thread:
+            internal init(
+                linked: Components.Schemas.Linked? = nil,
+                thread: Components.Schemas.Thread? = nil
+            ) {
+                self.linked = linked
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case linked
+                case thread
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/Ask`.
         internal struct Ask: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Ask/answer`.
@@ -9602,12 +9652,16 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Event/thread`.
             internal var thread: Components.Schemas.ThreadId?
+            /// - Remark: Generated from `#/components/schemas/Event/threadArchived`.
+            internal var threadArchived: Components.Schemas.EventThreadArchived?
             /// - Remark: Generated from `#/components/schemas/Event/threadCreated`.
             internal var threadCreated: Components.Schemas.EventThreadCreated?
             /// - Remark: Generated from `#/components/schemas/Event/threadPresent`.
             internal var threadPresent: Components.Schemas.EventThreadPresent?
             /// - Remark: Generated from `#/components/schemas/Event/threadRead`.
             internal var threadRead: Components.Schemas.EventThreadRead?
+            /// - Remark: Generated from `#/components/schemas/Event/threadRestored`.
+            internal var threadRestored: Components.Schemas.EventThreadRestored?
             /// - Remark: Generated from `#/components/schemas/Event/threadStatus`.
             internal var threadStatus: Components.Schemas.EventThreadStatus?
             /// - Remark: Generated from `#/components/schemas/Event/time`.
@@ -9658,9 +9712,11 @@ extension Components {
             ///   - sideUpdated:
             ///   - themesUpdated:
             ///   - thread: The thread it's about, when it's one's.
+            ///   - threadArchived:
             ///   - threadCreated:
             ///   - threadPresent:
             ///   - threadRead:
+            ///   - threadRestored:
             ///   - threadStatus:
             ///   - time:
             ///   - todayUpdated:
@@ -9704,9 +9760,11 @@ extension Components {
                 sideUpdated: Components.Schemas.EventSideUpdated? = nil,
                 themesUpdated: Components.Schemas.EventThemesUpdated? = nil,
                 thread: Components.Schemas.ThreadId? = nil,
+                threadArchived: Components.Schemas.EventThreadArchived? = nil,
                 threadCreated: Components.Schemas.EventThreadCreated? = nil,
                 threadPresent: Components.Schemas.EventThreadPresent? = nil,
                 threadRead: Components.Schemas.EventThreadRead? = nil,
+                threadRestored: Components.Schemas.EventThreadRestored? = nil,
                 threadStatus: Components.Schemas.EventThreadStatus? = nil,
                 time: Foundation.Date? = nil,
                 todayUpdated: Components.Schemas.EventTodayUpdated? = nil,
@@ -9750,9 +9808,11 @@ extension Components {
                 self.sideUpdated = sideUpdated
                 self.themesUpdated = themesUpdated
                 self.thread = thread
+                self.threadArchived = threadArchived
                 self.threadCreated = threadCreated
                 self.threadPresent = threadPresent
                 self.threadRead = threadRead
+                self.threadRestored = threadRestored
                 self.threadStatus = threadStatus
                 self.time = time
                 self.todayUpdated = todayUpdated
@@ -9797,9 +9857,11 @@ extension Components {
                 case sideUpdated
                 case themesUpdated
                 case thread
+                case threadArchived
                 case threadCreated
                 case threadPresent
                 case threadRead
+                case threadRestored
                 case threadStatus
                 case time
                 case todayUpdated
@@ -10733,6 +10795,23 @@ extension Components {
                 case version
             }
         }
+        /// A thread archived (MB-638): as it is now, with archived_at and archived_by. Nothing changes in it until it's restored.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventThreadArchived`.
+        internal struct EventThreadArchived: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventThreadArchived/thread`.
+            internal var thread: Components.Schemas.Thread?
+            /// Creates a new `EventThreadArchived`.
+            ///
+            /// - Parameters:
+            ///   - thread:
+            internal init(thread: Components.Schemas.Thread? = nil) {
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case thread
+            }
+        }
         /// A thread started: its first post, as it is now.
         ///
         /// - Remark: Generated from `#/components/schemas/EventThreadCreated`.
@@ -10806,6 +10885,23 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case counts
                 case readThrough
+            }
+        }
+        /// An archived thread restored: as it is now, open again.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventThreadRestored`.
+        internal struct EventThreadRestored: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventThreadRestored/thread`.
+            internal var thread: Components.Schemas.Thread?
+            /// Creates a new `EventThreadRestored`.
+            ///
+            /// - Parameters:
+            ///   - thread:
+            internal init(thread: Components.Schemas.Thread? = nil) {
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case thread
             }
         }
         /// What's going on in the thread changed: one line per member at work in it now.
@@ -27289,6 +27385,56 @@ extension Components {
                 case project
             }
         }
+        /// - Remark: Generated from `#/components/schemas/RestoreThreadRequest`.
+        internal struct RestoreThreadRequest: Codable, Hashable, Sendable {
+            /// The thread.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RestoreThreadRequest/thread`.
+            internal var thread: Components.Schemas.ThreadId
+            /// - Remark: Generated from `#/components/schemas/RestoreThreadRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `RestoreThreadRequest`.
+            ///
+            /// - Parameters:
+            ///   - thread: The thread.
+            ///   - workspace:
+            internal init(
+                thread: Components.Schemas.ThreadId,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.thread = thread
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case thread
+                case workspace
+            }
+        }
+        /// What RestoreThread answers: the thread, open again, with the summaries of what it links.
+        ///
+        /// - Remark: Generated from `#/components/schemas/RestoreThreadResponse`.
+        internal struct RestoreThreadResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RestoreThreadResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// - Remark: Generated from `#/components/schemas/RestoreThreadResponse/thread`.
+            internal var thread: Components.Schemas.Thread?
+            /// Creates a new `RestoreThreadResponse`.
+            ///
+            /// - Parameters:
+            ///   - linked:
+            ///   - thread:
+            internal init(
+                linked: Components.Schemas.Linked? = nil,
+                thread: Components.Schemas.Thread? = nil
+            ) {
+                self.linked = linked
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case linked
+                case thread
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/RevealSecretRequest`.
         internal struct RevealSecretRequest: Codable, Hashable, Sendable {
             /// The item: its name.
@@ -31093,6 +31239,14 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/Thread`.
         internal struct Thread: Codable, Hashable, Sendable {
+            /// Archived (MB-638): it reads as before, but nothing changes in it, no posts, edits, reactions, link pins or new title, until a person restores it. Unset: open.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Thread/archivedAt`.
+            internal var archivedAt: Foundation.Date?
+            /// Who archived it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Thread/archivedBy`.
+            internal var archivedBy: Components.Schemas.MemberId?
             /// - Remark: Generated from `#/components/schemas/Thread/channel`.
             internal var channel: Components.Schemas.ChannelId?
             /// - Remark: Generated from `#/components/schemas/Thread/createdAt`.
@@ -31144,6 +31298,8 @@ extension Components {
             /// Creates a new `Thread`.
             ///
             /// - Parameters:
+            ///   - archivedAt: Archived (MB-638): it reads as before, but nothing changes in it, no posts, edits, reactions, link pins or new title, until a person restores it. Unset: open.
+            ///   - archivedBy: Who archived it.
             ///   - channel:
             ///   - createdAt:
             ///   - fileCount: files on its first post
@@ -31161,6 +31317,8 @@ extension Components {
             ///   - title:
             ///   - unread: posts from others you haven't read
             internal init(
+                archivedAt: Foundation.Date? = nil,
+                archivedBy: Components.Schemas.MemberId? = nil,
                 channel: Components.Schemas.ChannelId? = nil,
                 createdAt: Foundation.Date? = nil,
                 fileCount: Swift.Int32? = nil,
@@ -31178,6 +31336,8 @@ extension Components {
                 title: Swift.String? = nil,
                 unread: Swift.Int32? = nil
             ) {
+                self.archivedAt = archivedAt
+                self.archivedBy = archivedBy
                 self.channel = channel
                 self.createdAt = createdAt
                 self.fileCount = fileCount
@@ -31196,6 +31356,8 @@ extension Components {
                 self.unread = unread
             }
             internal enum CodingKeys: String, CodingKey {
+                case archivedAt
+                case archivedBy
                 case channel
                 case createdAt
                 case fileCount
