@@ -531,11 +531,12 @@ final class GraphCore: URLProtocol, @unchecked Sendable {
     }
 }
 
-/// The graph against a real core (FLOW-9 and FLOW-10's), when GRAPH_CORE and GRAPH_TOKEN say where (TEST_RUNNER_… for
+/// The graph against a real core (FLOW-9, 10 and 11's), when GRAPH_CORE and GRAPH_TOKEN say where (TEST_RUNNER_… for
 /// the simulator); skipped otherwise. The core has FLOW-8's valid fixtures saved under the stand-in's names, through
-/// ValidateWorkflow and SaveWorkflow, and alert-triage's `p` moved to (600, 300) in its layout record (graphview's
-/// live.py). The editor reads each one's graph, node kinds and layout through the generated client, and a dry run's
-/// trace; nothing here writes.
+/// ValidateWorkflow and SaveWorkflow, alert-triage's `p` moved to (600, 300) in its layout record and fired through its
+/// webhook, and an agent's draft of alert-draft (graphview's live.py, live2.py and redraft.py). The editor reads each
+/// one's graph, node kinds, layout, diff and runs through the generated client, and a dry run's trace; nothing here
+/// writes.
 @MainActor
 final class WorkflowGraphLiveTests: XCTestCase {
     private func api() throws -> API {
@@ -599,6 +600,46 @@ final class WorkflowGraphLiveTests: XCTestCase {
         XCTAssertEqual(bt.outcome(bt.carried(yes) ? "p" : "w"), "skipped")
         let a = try XCTUnwrap(g.wires.first { $0.to == "i.a" })
         XCTAssertNotNil(bt.value(a, pass: nil), "the if read its a")
+    }
+
+    /// An agent's real draft (FLOW-11's core): `alert-draft`, the branch drafted by @graph-builer over the person's revision,
+    /// diffed by core as the stand-in diffs it: the wake removed, a Needs you added, the post's text changed.
+    func testCoresDraftDiff() async throws {
+        let api = try api()
+        let editor = WorkflowEditor(name: WorkflowGraphStandIn.draftName)
+        await editor.load(api)
+        XCTAssertNil(editor.message)
+        XCTAssertTrue(editor.draftWaiting, "graphview's redraft.py makes it wait")
+        let diff = try XCTUnwrap(editor.graphDiff, "core's diff")
+        let want = try XCTUnwrap(WorkflowGraphStandIn.drafts.first).diff
+        XCTAssertEqual(diff.nodesAdded, want.nodesAdded)
+        XCTAssertEqual(diff.nodesRemoved, want.nodesRemoved)
+        XCTAssertEqual(diff.nodesChanged, want.nodesChanged)
+        XCTAssertEqual(diff.wiresAdded, want.wiresAdded)
+        XCTAssertEqual(diff.wiresRemoved, want.wiresRemoved)
+        XCTAssertEqual(diff.against, editor.liveRevision)
+        XCTAssertEqual(editor.liveGraph?.node("w")?.kind, "wake")
+        XCTAssertEqual(editor.savedBy, "graph-builer")
+    }
+
+    /// A real run (FLOW-10): `alert-triage` fired through its webhook with a low alert, so its post ran on the false side
+    /// and the wake was skipped; an earlier run failed at the post (no #alerts yet), and shows where.
+    func testARealRunOnTheGraph() async throws {
+        let api = try api()
+        let editor = WorkflowEditor(name: "alert-triage")
+        await editor.load(api)
+        let graph = try XCTUnwrap(editor.graph)
+        let done = try XCTUnwrap(editor.runs.first { $0.done }, "a run that went through")
+        let trace = try XCTUnwrap(editor.traces[done.id], "its wires and outcomes")
+        XCTAssertEqual(trace.outcome("p"), "ran")
+        XCTAssertEqual(trace.outcome("w"), "skipped")
+        XCTAssertTrue(trace.carried(try XCTUnwrap(graph.wires.first { $0.from == "i.false" && $0.to == "p.in" })))
+        XCTAssertFalse(trace.carried(try XCTUnwrap(graph.wires.first { $0.from == "i.true" && $0.to == "w.in" })))
+        XCTAssertEqual(trace.value(try XCTUnwrap(graph.wires.first { $0.to == "i.a" }), pass: nil)?.value, .string("low"))
+        XCTAssertEqual(trace.passes(in: graph), 1)
+        let failed = try XCTUnwrap(editor.runs.first { $0.failed }, "a run that failed")
+        XCTAssertEqual(editor.traces[failed.id]?.outcome("p"), "failed")
+        XCTAssertEqual(editor.traced(failed.id)?.run.id, failed.id, "the Log puts the picked one on the graph")
     }
 
     /// The list has them, each with its trigger's word.
