@@ -598,6 +598,8 @@ struct WorkflowSchema: Equatable {
     var steps: [String: Kind] = [:]
     var tests: [String] = Condition.Test.allCases.map(\.rawValue)
     var boardEvents: [String] = []
+    /// the graph's node kinds with their ports (FLOW-9)
+    var kinds = WorkflowKinds()
 
     /// the order fields show in: core's own (server/workflows.py)
     static let order: [String: [String]] = [

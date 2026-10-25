@@ -1,9 +1,12 @@
+import CoreGraphics
 import Foundation
 import OpenAPIRuntime
 
 // Workflows on the typed API (docs/dev/workflows.md, "The API and CLI"; FLOW-4; TYPES-11): the list, each file with its
 // revision (and a kept one, `revision`, for an agent's draft beside the live one), the schema the editor reads, what each
-// trigger saw, its runs, its webhook's secret and a sender's key, through the generated client. A save and a dry run go
+// trigger saw, its runs, its webhook's secret and a sender's key, through the generated client. With FLOW-9 a file comes
+// with the graph core parsed it into, the schema with each node kind's ports, a run (and a dry run) with each wire's
+// value and each node's outcome, and a workflow with its layout record (FLOW-12 draws them). A save and a dry run go
 // as plain requests (WorkflowCalls), since core's 422 lists every problem in the file, which the client's 422 (one
 // message, CoreReasons) doesn't keep. Shared with the Mac.
 
@@ -34,6 +37,8 @@ extension BoardV1 {
         let revision: Int
         var savedBy: String? = nil
         let text: String
+        /// the file as a graph, as core parsed it (FLOW-9); none from an older core
+        var graph: WorkflowGraph? = nil
     }
 
     /// A webhook's secret, shown once, and the address deliveries go to.
@@ -57,7 +62,7 @@ extension BoardV1 {
             let w = got.workflow, f = got.file
             return WorkflowFileOut(hasSecret: w?.hasSecret, liveRevision: w?.liveRevision.map(Int.init), name: w?.name ?? name, on: w?.on ?? false,
                                    revision: Int(f?.revision ?? w?.revision ?? 0), savedBy: Linked(got.linked).member(f?.savedBy)?.handle,
-                                   text: f?.text ?? "")
+                                   text: f?.text ?? "", graph: got.graph.map(WorkflowGraph.init).flatMap { $0.nodes.isEmpty ? nil : $0 })
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -65,6 +70,16 @@ extension BoardV1 {
     func workflowSchema(in ws: String) async throws -> WorkflowSchema {
         switch try await client.getWorkflowSchema(path: .init(workspace: ws)) {
         case .ok(let ok): return WorkflowSchema(try ok.body.json.workflowSchema ?? .init())
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Where its nodes were put on the canvas (points, each node's top-left), by node id; none when nobody has moved one.
+    func workflowLayout(_ name: String, in ws: String) async throws -> [String: CGPoint] {
+        switch try await client.getWorkflowLayout(path: .init(workspace: ws, workflow: name)) {
+        case .ok(let ok):
+            let nodes = try ok.body.json.layout?.nodes?.additionalProperties ?? [:]
+            return nodes.mapValues { CGPoint(x: $0.x ?? 0, y: $0.y ?? 0) }
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -143,6 +158,53 @@ extension WorkflowSchema {
         }
         if let t = s.tests { tests = t }
         if let e = s.boardEvents { boardEvents = e }
+        kinds = WorkflowKinds((s.nodes ?? []).map(WorkflowNodeKind.init))
+    }
+}
+
+// MARK: the graph's parts (FLOW-9), as the apps' models hold them
+
+extension WorkflowGraph {
+    init(_ g: Components.Schemas.WorkflowGraph) {
+        self.init(nodes: (g.nodes ?? []).map { n in
+                      Node(id: n.id ?? "", kind: n.kind ?? "", with: n.with.flatMap { BoardV1.plain($0)?.object } ?? [:])
+                  },
+                  wires: (g.wires ?? []).map(Wire.init))
+    }
+}
+
+extension WorkflowGraph.Wire {
+    init(_ w: Components.Schemas.WorkflowGraphWire) {
+        self.init(from: w.from ?? "", to: w.to ?? "", data: w.data ?? false, derived: w.derived ?? false)
+    }
+}
+
+extension WorkflowNodeKind {
+    init(_ k: Components.Schemas.WorkflowSchemaNodeKind) {
+        self.init(kind: k.kind ?? "", ports: (k.ports ?? []).map(WorkflowPort.init), pure: k.pure ?? false,
+                  example: k.example ?? "", help: k.help ?? "")
+    }
+}
+
+extension WorkflowPort {
+    init(_ p: Components.Schemas.WorkflowPort) {
+        self.init(name: p.name ?? "", out: p.out ?? false, order: p.order ?? false, type: p._type ?? "", required: p.required ?? false,
+                  literalOnly: p.literalOnly ?? false, help: p.help ?? "")
+    }
+}
+
+extension WorkflowGraphRun {
+    /// A run's or a dry run's trace; nil when it has none (a chain's run, an older core). A data wire's value is always
+    /// there, null too, which the generated client reads as none; core doesn't mark the run's wire as data, so the canvas,
+    /// which has the graph's wire, reads such an entry on a data wire as null.
+    init?(wires: [Components.Schemas.WorkflowGraphWireValue]?, nodes: [Components.Schemas.WorkflowGraphNodeOutcome]?) {
+        guard wires?.isEmpty == false || nodes?.isEmpty == false else { return nil }
+        self.init(wires: (wires ?? []).map { v in
+                      var value = v.value.flatMap { BoardV1.plain($0) }
+                      if value == nil, v.wire?.data == true { value = .null }
+                      return WireValue(from: v.wire?.from ?? "", to: v.wire?.to ?? "", iteration: Int(v.iteration ?? 1), value: value)
+                  },
+                  nodes: (nodes ?? []).map { Outcome(node: $0.node ?? "", iteration: Int($0.iteration ?? 1), outcome: $0.outcome ?? "ran") })
     }
 }
 
@@ -191,9 +253,12 @@ struct WorkflowRun: Equatable, Identifiable {
     let waiting: JSONValue?
     let log: [Entry]
     let event: JSONValue
+    /// a graph's run (FLOW-10): each wire's value and each node's outcome
+    var trace: WorkflowGraphRun? = nil
 
     init(id: Int, state: String, step: Int = 0, revision: Int = 1, startedAt: Double, updatedAt: Double? = nil,
-         error: String? = nil, skipped: Int = 0, waiting: JSONValue? = nil, log: [Entry] = [], event: JSONValue = .object([:])) {
+         error: String? = nil, skipped: Int = 0, waiting: JSONValue? = nil, log: [Entry] = [], event: JSONValue = .object([:]),
+         trace: WorkflowGraphRun? = nil) {
         self.id = id
         self.state = state
         self.step = step
@@ -205,6 +270,7 @@ struct WorkflowRun: Equatable, Identifiable {
         self.waiting = waiting
         self.log = log
         self.event = event
+        self.trace = trace
     }
 
     /// ListWorkflowRuns' run: its state and each step's kind as words, its wait as the JSON the waits read (`ask`,
@@ -225,7 +291,8 @@ struct WorkflowRun: Equatable, Identifiable {
         }
         self.init(id: r.id?.number ?? 0, state: BoardV1.word(r.state, "STATE_") ?? "", step: Int(r.step ?? 0), revision: Int(r.revision ?? 0),
                   startedAt: BoardV1.seconds(r.startedAt) ?? 0, updatedAt: BoardV1.seconds(r.updatedAt), error: r.error,
-                  skipped: Int(r.skipped ?? 0), waiting: waiting, log: log, event: r.event.flatMap { BoardV1.plain($0) } ?? .object([:]))
+                  skipped: Int(r.skipped ?? 0), waiting: waiting, log: log, event: r.event.flatMap { BoardV1.plain($0) } ?? .object([:]),
+                  trace: WorkflowGraphRun(wires: r.wires, nodes: r.nodes))
     }
 
     var failed: Bool { state == "failed" }
@@ -252,6 +319,15 @@ enum WorkflowCalls {
         struct Problem: Equatable, Decodable {
             let at: String?
             let message: String
+            /// a graph's (FLOW-9): its code, how to fix it, and whether it's only a warning
+            var code: String? = nil
+            var fix: String? = nil
+            var warning: Bool? = nil
+
+            /// As the graph's canvas marks it.
+            var onGraph: WorkflowProblem {
+                WorkflowProblem(code: code ?? "", at: at ?? "", message: message, fix: fix ?? "", warning: warning ?? false)
+            }
         }
 
         let status: Int
@@ -298,6 +374,8 @@ enum WorkflowCalls {
 
         let event: JSONValue
         let steps: [Step]
+        /// on a graph (FLOW-9): each wire's value and each node's outcome
+        var trace: WorkflowGraphRun? = nil
     }
 
     /// Saves `text` as workflow `name` (making it, if new), from `revision` (0 for a new one: refused if it's there now; nil:
@@ -308,6 +386,16 @@ enum WorkflowCalls {
                                                           workflow: .init(name: name))
         let data = try await send("POST", name, verb: "save", body, api: api, ws: ws, wire: wire)
         return Saved(try BoardV1.decode(Components.Schemas.SaveWorkflowResponse.self, from: data), name: name)
+    }
+
+    /// Rejects an agent's draft, a person's call (RejectWorkflow, FLOW-11): it stops waiting, and the agent is told.
+    static func reject(_ name: String, revision: Int, api: API, ws: String, wire: Wire = WorkflowCalls.wire) async throws {
+        struct Body: Encodable {
+            struct Ref: Encodable { let name: String }
+            let workflow: Ref
+            let revision: Int
+        }
+        _ = try await send("POST", name, verb: "reject", Body(workflow: .init(name: name), revision: revision), api: api, ws: ws, wire: wire)
     }
 
     /// What each step would do with `event` (nil: the last its trigger saw, else a sample), with `text` (an unsaved
@@ -324,7 +412,8 @@ enum WorkflowCalls {
         let steps = (r.steps ?? []).map {
             DryRun.Step(id: $0.step ?? "?", kind: BoardV1.word($0.kind, "WORKFLOW_STEP_KIND_") ?? "", would: $0.would ?? "")
         }
-        return DryRun(event: r.event.flatMap { BoardV1.plain($0) } ?? .object([:]), steps: steps)
+        return DryRun(event: r.event.flatMap { BoardV1.plain($0) } ?? .object([:]), steps: steps,
+                      trace: WorkflowGraphRun(wires: r.wires, nodes: r.nodes))
     }
 
     /// Core's error body as Refused: its message, a file's problems, a conflict's revision.

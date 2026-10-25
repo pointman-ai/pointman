@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 215)
+        XCTAssertEqual(keys.actions.count, 229)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -41,7 +41,7 @@ final class KeysTests: XCTestCase {
         XCTAssertEqual(keys.groups(on: "mac").map(\.name),
                        ["New", "Thread", "View", "Today", "Project", "Task", "Terminal", "A Screen Pane", "Go", "Focus", "In the Sidebar",
                         "In the Thread List", "In Needs You", "On a Selected Post", "In Pinned", "A File Open Full Size", "In the Extensions Manager", "In a Trace",
-                        "In Workflows", "A Pane's Instructions", "An Agent's Profile", "In the Voice Picker", "In a Call", "Panels",
+                        "In Workflows", "In a Workflow's Graph", "A Pane's Instructions", "An Agent's Profile", "In the Voice Picker", "In a Call", "Panels",
                         "App"])
         XCTAssertEqual(keys.groups(on: "ipad").map(\.name), ["Panels"])
     }
@@ -159,6 +159,11 @@ final class KeysTests: XCTestCase {
             "workflows.search": ["/"], "workflows.save": ["cmd+enter"], "workflows.run_test": ["ctrl+cmd+enter"],
             "workflows.next_page": ["ctrl+tab"], "workflows.add_step": ["opt+cmd+a"], "workflows.trigger": ["opt+cmd+k"],
             "workflows.as_text": ["opt+cmd+e"], "workflows.switch_file": ["ctrl+cmd+o"],
+            "workflows.graph": ["opt+cmd+g"],
+            "graph.next": ["l", "right"], "graph.previous": ["h", "left"], "graph.down": ["j", "down"], "graph.up": ["k", "up"],
+            "graph.first": ["g>g", "home"], "graph.last": ["shift+g", "end"], "graph.details": ["enter", "space"],
+            "graph.order_wires": ["o"], "graph.data_wires": ["d"], "graph.next_pass": ["]"], "graph.previous_pass": ["["],
+            "graph.all_values": ["v"], "graph.fit": ["f"],
             // a pane's instructions, while its panel has the focus (FLOW-4, the workflows mock): ⌘↩ done, Esc hides them
             "instructions.done": ["cmd+enter"], "instructions.hide": ["escape"],
             // a task's references in a picker (MB-610, thread 2141 [18715]): ⌥⌘L, L for link, beside the task keys' ⌥⌘

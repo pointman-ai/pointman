@@ -1242,6 +1242,107 @@ keys = ["ctrl+cmd+o"]
 doc = "In the editor: whether it's on once you save it (on, it runs as you)"
 on = ["mac"]
 
+[[action]]
+id = "workflows.graph"
+name = "Graph or Steps"
+keys = ["opt+cmd+g"]
+doc = "In the editor: the keys to the graph; pressed on Make's graph, its step cards instead, and again, back"
+on = ["mac"]
+
+# A workflow's graph (graph.*, FLOW-12; docs/dev/workflow-graph.md): while the canvas in a workflow's editor has the
+# keys. Read-only for now: it moves between nodes, shows one's ports and values, and the wires of each kind
+
+[[action]]
+id = "graph.next"
+name = "Next Node"
+keys = ["l", "right"]
+doc = "The next node, column by column from the trigger"
+on = ["mac"]
+
+[[action]]
+id = "graph.previous"
+name = "Previous Node"
+keys = ["h", "left"]
+doc = "The node before, column by column"
+on = ["mac"]
+
+[[action]]
+id = "graph.down"
+name = "Node Below"
+keys = ["j", "down"]
+doc = "The node under it, in its column"
+on = ["mac"]
+
+[[action]]
+id = "graph.up"
+name = "Node Above"
+keys = ["k", "up"]
+doc = "The node over it, in its column"
+on = ["mac"]
+
+[[action]]
+id = "graph.first"
+name = "The Trigger"
+keys = ["g>g", "home"]
+doc = "The first node: the trigger"
+on = ["mac"]
+
+[[action]]
+id = "graph.last"
+name = "The Last Node"
+keys = ["shift+g", "end"]
+doc = "The last node, in the last column"
+on = ["mac"]
+
+[[action]]
+id = "graph.details"
+name = "Ports and Values"
+keys = ["enter", "space"]
+doc = "Show or hide the node's ports: each one's type, what fills it, and in a run what it carried"
+on = ["mac"]
+
+[[action]]
+id = "graph.order_wires"
+name = "Run-Order Wires"
+keys = ["o"]
+doc = "Show or hide the run-order wires, the solid ones: what runs next"
+on = ["mac"]
+
+[[action]]
+id = "graph.data_wires"
+name = "Data Wires"
+keys = ["d"]
+doc = "Show or hide the data wires, the dashed ones: where each value comes from"
+on = ["mac"]
+
+[[action]]
+id = "graph.next_pass"
+name = "Next Time Through"
+keys = ["]"]
+doc = "In a run with a loop: each wire's value the next time through"
+on = ["mac"]
+
+[[action]]
+id = "graph.previous_pass"
+name = "Time Before"
+keys = ["["]
+doc = "In a run with a loop: each wire's value the time before"
+on = ["mac"]
+
+[[action]]
+id = "graph.all_values"
+name = "All Values"
+keys = ["v"]
+doc = "In a run: every data wire's value on it, or only the picked node's wires'"
+on = ["mac"]
+
+[[action]]
+id = "graph.fit"
+name = "Fit the Graph"
+keys = ["f"]
+doc = "The whole graph in view, as it opens; moving to a node goes in again"
+on = ["mac"]
+
 # A pane's instructions (instructions.*): what a workflow's panel step put on top of a pane, while its panel has the
 # focus (FLOW-4)
 

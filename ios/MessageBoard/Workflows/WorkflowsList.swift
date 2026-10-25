@@ -22,6 +22,8 @@ struct WorkflowsList: View {
     var focusAsk = 0
     /// the iPad's tile, which has no bar for the + button: Make a workflow in the list's own top
     var makesHere = false
+    /// the iPhone's: read and approve only (FLOW-7, James): a row's swipe has its Log, and no Delete or Test
+    var readsOnly = false
 
     /// the row the keys are on, by name
     @State private var highlighted: String?
@@ -130,11 +132,15 @@ struct WorkflowsList: View {
                     Button { open(w.name, .make) } label: { row(w) }
                         .buttonStyle(.plain)
                         .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) { deleting = w } label: { Label("Delete", systemImage: "trash") }
+                            if !readsOnly {
+                                Button(role: .destructive) { deleting = w } label: { Label("Delete", systemImage: "trash") }
+                            }
                             Button { open(w.name, .log) } label: { Label("Log", systemImage: "list.bullet.rectangle") }
                                 .tint(.indigo)
-                            Button { open(w.name, .test) } label: { Label("Test", systemImage: "play.circle") }
-                                .tint(Tone.working)
+                            if !readsOnly {
+                                Button { open(w.name, .test) } label: { Label("Test", systemImage: "play.circle") }
+                                    .tint(Tone.working)
+                            }
                         }
                         .accessibilityIdentifier("workflow-\(w.name)")
                 }

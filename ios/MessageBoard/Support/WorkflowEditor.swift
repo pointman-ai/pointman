@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Observation
 
@@ -135,6 +136,32 @@ final class WorkflowEditor {
     /// how the editor can't make its address now (unsaved, or not a webhook)
     var secretNote: String?
 
+    // the graph (FLOW-12): core's parse of the newest revision, the schema's node kinds, where its nodes were put, and
+    // each run's trace on it; none from a core without graphs, and then Make shows the steps as before
+    private(set) var graph: WorkflowGraph?
+    private(set) var kinds = WorkflowKinds()
+    private(set) var layout: [String: CGPoint] = [:]
+    /// each run's trace, by the run's number
+    var traces: [Int: WorkflowGraphRun] {
+        Dictionary(runs.compactMap { r in r.trace.map { (r.id, $0) } }, uniquingKeysWith: { a, _ in a })
+    }
+    /// the keys go to the graph each time this changes (the Mac's ⌥⌘G)
+    var graphAsk = 0
+    /// the graph on the page has the keys: ⌥⌘G then turns Make to its steps
+    var graphHasKeys = false
+    /// Make's graph takes the keys as it shows again (⌥⌘G from the steps), until it has them
+    var graphKeysOnShow = false
+
+    /// Make's graph or its step cards, kept on each device (UserDefaults): the cards still edit until FLOW-13's graph does.
+    enum MakeShows: String { case graph, steps }
+    static let makeShowsKey = "workflows.make_shows"
+
+    /// Whether core takes Reject of an agent's draft yet (RejectWorkflow, FLOW-11): until then the button is greyed.
+    nonisolated(unsafe) static var rejects = false
+
+    /// core's problems as the graph marks them
+    var graphProblems: [WorkflowProblem] { problems.map(\.onGraph) }
+
     init(name: String, isNew: Bool = false) {
         self.name = name
         self.isNew = isNew
@@ -146,14 +173,17 @@ final class WorkflowEditor {
 
     /// For tests and renders: an editor on a file as core gave it.
     init(name: String, file f: BoardV1.WorkflowFileOut, live: String? = nil, schema: WorkflowSchema = WorkflowSchema(),
-         events: [WorkflowEvent] = [], runs: [WorkflowRun] = [], dryRun: WorkflowCalls.DryRun? = nil) {
+         events: [WorkflowEvent] = [], runs: [WorkflowRun] = [], dryRun: WorkflowCalls.DryRun? = nil,
+         graph: WorkflowGraph? = nil, kinds: WorkflowKinds = WorkflowKinds()) {
         self.name = name
         isNew = false
         self.schema = schema
         self.events = events
         self.runs = runs
         self.dryRun = dryRun
+        self.kinds = kinds.isEmpty ? schema.kinds : kinds
         took(f)
+        if let graph { self.graph = graph }
         liveText = live
     }
 
@@ -274,6 +304,7 @@ final class WorkflowEditor {
         do {
             let (v1, ws) = try await api.workflowsV1()
             schema = (try? await v1.workflowSchema(in: ws)) ?? schema
+            if !schema.kinds.isEmpty { kinds = schema.kinds }
             guard !isNew else { return }
             took(try await v1.workflowFile(name, in: ws))
             events = (try? await v1.workflowEvents(name, in: ws)) ?? []
@@ -286,15 +317,24 @@ final class WorkflowEditor {
                     liveProblem = "Revision \(live), the one that runs, couldn't be read: \(LoadFailure(error).message)"
                 }
             }
+            // the graph came with the file and the node kinds with the schema; where its nodes were put is its own record
+            if graph != nil { layout = (try? await v1.workflowLayout(name, in: ws)) ?? [:] }
             vaultURL = await vaultItem(api)
         } catch {
             message = LoadFailure(error).message
         }
     }
 
+    /// The run the Log's graph shows: the one picked, else the newest with a trace.
+    func traced(_ picked: Int?) -> (run: WorkflowRun, trace: WorkflowGraphRun)? {
+        if let picked, let run = runs.first(where: { $0.id == picked }), let trace = traces[picked] { return (run, trace) }
+        return runs.lazy.compactMap { r in self.traces[r.id].map { (r, $0) } }.first
+    }
+
     /// Takes the file as core has it now, into the model (or as text, when the editor can't show it).
     func took(_ f: BoardV1.WorkflowFileOut) {
         revision = f.revision
+        graph = f.graph
         savedOn = f.on
         liveRevision = f.liveRevision
         savedBy = f.savedBy
@@ -418,6 +458,23 @@ final class WorkflowEditor {
         } catch {
             summary = nil
             message = LoadFailure(error).message
+            return false
+        }
+    }
+
+    /// Rejects an agent's draft (RejectWorkflow, FLOW-11): it stays a revision but stops waiting, and the agent is told.
+    func reject(_ api: API?) async -> Bool {
+        guard let api, Self.rejects, draftWaiting, let revision else { return false }
+        busy = true
+        defer { busy = false }
+        do {
+            let (v1, ws) = try await api.workflowsV1()
+            try await WorkflowCalls.reject(name, revision: revision, api: api, ws: ws)
+            took(try await v1.workflowFile(name, in: ws))
+            message = "Rejected: revision \(revision) stays as it was, and doesn't run."
+            return true
+        } catch {
+            message = (error as? WorkflowCalls.Refused)?.message ?? LoadFailure(error).message
             return false
         }
     }
