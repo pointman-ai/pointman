@@ -104,7 +104,7 @@ Every trigger also has `where: any` (literal only): the v1 conditions on the eve
 | `template` | `text`; a port per `{name}` in it | `text` |
 | `field` | `record*`, `path*`, `as` (literal: `text`, `number`, `bool`, `handle`, `post`, `time`, `record`, `list`; default `any`) | `value`, as that type |
 
-`field.as` is the check node of the type table: it types the value it reads. The value must already be that type or convert by section 2 (a number, bool, handle, post or time fits `text`; one text fits `list` as a list of one). Nothing is parsed: `"3"` is not a number. If it does not fit when read, the run fails at the `field` node, naming what came and what it wanted, even where the reader has a `failed` exit (a pure node has none). Same in a dry run. An unknown `as` name is `E_LITERAL`. This is how a webhook's list reaches a `foreach`.
+`field.as` is the check node of the type table: it types the value it reads. The value must already be that type or convert by section 2 (a number, bool, handle, post or time fits `text`; one text fits `list` as a list of one). Nothing is parsed: `"3"` is not a number. If it does not fit when read, the run fails at the `field` node, naming what came and what it wanted, even where the reader has a `failed` exit (a pure node has none). Same in a dry run. An unknown `as` name is `E_LITERAL`. This is how a webhook's list reaches a `foreach`. A path that is not there gives no value, so a `field` with an `as` fails the run on it: leave `as` off for a field that may be missing.
 | `const` | `value*`, `type` (default `text`; `type = "number"`) | `value` |
 
 
