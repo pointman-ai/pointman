@@ -101,8 +101,8 @@ message AuditEvent {
   optional AppRef app = 4;
   // What was done, as `post.edit` or `device.joined`.
   string action = 5;
-  // What it was done to, by its id (post_1803, dev_3, app_12), or a machine's name.
-  string target = 6;
+  // What it was done to: a post, a device, an app, a machine…
+  ObjectRef target = 6;
   // What else each action keeps (what a post said, a device's fingerprint): its own fields, so free-form here.
   google.protobuf.Struct detail = 7;
 }

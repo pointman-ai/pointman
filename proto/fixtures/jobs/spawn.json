@@ -23,7 +23,9 @@
   },
   "typed": {
     "spawn": {
-      "handle": "typesjobs",
+      "agent": {
+        "name": "typesjobs"
+      },
       "type": "claude",
       "dir": "~/Documents",
       "thread": {
@@ -39,7 +41,9 @@
         "id": "post_19846"
       },
       "model": "claude-opus-5-5",
-      "profile": "shipwright",
+      "profile": {
+        "id": "shipwright"
+      },
       "profileVersion": "0.4.1",
       "resident": false,
       "task": "TYPES-6, step 3: the job kinds typed",

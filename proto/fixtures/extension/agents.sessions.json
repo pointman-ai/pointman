@@ -4,7 +4,7 @@
   "result": {
     "agents": [
       {
-        "handle": {
+        "agent": {
           "name": "shipwright"
         },
         "client": "claude",

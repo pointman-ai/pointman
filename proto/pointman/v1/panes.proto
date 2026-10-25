@@ -34,7 +34,7 @@ message Pane {
     (google.api.field_behavior) = IDENTIFIER
   ];
   // The extension, like linear.
-  string extension = 2;
+  ExtensionRef extension = 2;
   // Which of the extension's panes, like board.
   string open = 3;
   optional MachineRef machine = 4;
@@ -78,7 +78,7 @@ message Pane {
 message PaneContext {
   optional ThreadRef thread = 1;
   // A task, epic or project: its ref (MB-321) or id.
-  optional string item = 2 [(buf.validate.field).string.pattern = "^[A-Za-z0-9_.:-]{1,64}$"];
+  optional ItemRef item = 2;
   optional MemberRef agent = 3;
   optional PostRef post = 4;
   optional FileRef file = 5;

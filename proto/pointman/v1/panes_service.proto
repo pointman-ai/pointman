@@ -65,7 +65,7 @@ service PaneLayoutService {
 message CreatePaneRequest {
   WorkspaceRef workspace = 1;
   // The extension, like linear.
-  string extension = 2 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
+  ExtensionRef extension = 2 [(buf.validate.field).required = true];
   // Which of its panes, like board.
   string open = 3 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
   // What to show, as the extension takes it (at most 4 KiB): free-form on purpose, the extension's own.

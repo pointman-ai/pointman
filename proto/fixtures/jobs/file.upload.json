@@ -41,7 +41,9 @@
           }
         },
         "caption": "The second cut",
-        "by": "james",
+        "by": {
+          "name": "james"
+        },
         "path": "~/Documents/youtube/cut-v2.mp4",
         "firstJob": {
           "id": "job_9001"

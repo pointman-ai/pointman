@@ -42,7 +42,7 @@
       "size": "73400320",
       "name": "cut-v2.mp4",
       "into": "renders",
-      "from": {
+      "fromMachine": {
         "name": "mac-m4"
       },
       "offer": {
@@ -65,7 +65,9 @@
           }
         },
         "caption": "The second cut",
-        "by": "james",
+        "by": {
+          "name": "james"
+        },
         "path": "~/Documents/youtube/cut-v2.mp4",
         "firstJob": {
           "id": "job_9001"

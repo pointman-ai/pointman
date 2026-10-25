@@ -12,7 +12,9 @@
       "terminal": {
         "id": "term_88"
       },
-      "handle": "scene",
+      "driver": {
+        "name": "scene"
+      },
       "op": "OP_WAIT",
       "pattern": "\\$ $",
       "timeout": "20s"

@@ -8,7 +8,9 @@
       "thread": {
         "id": "thr_5918"
       },
-      "item": "TYPES-9"
+      "item": {
+        "name": "TYPES-9"
+      }
     }
   }
 }

@@ -207,7 +207,9 @@
        "thread": {
         "id": "thr_4159"
        },
-       "item": "MB-321",
+       "item": {
+        "name": "MB-321"
+       },
        "agent": {
         "name": "scene"
        },

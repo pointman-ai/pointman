@@ -12,9 +12,13 @@
   },
   "typed": {
     "agentsRegister": {
-      "handles": [
-        "scene",
-        "loupe"
+      "agents": [
+        {
+          "name": "scene"
+        },
+        {
+          "name": "loupe"
+        }
       ],
       "folders": {
         "scene": "/Users/james/agents/scene",

@@ -5,7 +5,9 @@
   },
   "typed": {
     "extensionRemove": {
-      "id": "elevenlabs"
+      "extension": {
+        "id": "elevenlabs"
+      }
     }
   }
 }

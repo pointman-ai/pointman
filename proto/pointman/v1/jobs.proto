@@ -161,7 +161,7 @@ message NodePingResult {
 
 // secret_read: the machine reads a file (or some of its .env keys) and seals it for the machines that may hold it.
 message SecretReadParams {
-  SecretRef secret = 1 [
+  SecretVersionRef secret_version = 1 [
     (buf.validate.field).required = true,
     (pointman.v1.v1_form) = V1_FORM_NUMBER,
     (pointman.v1.v1_key) = "secret_id"
@@ -182,7 +182,7 @@ message SecretReadResult {
 
 // secret_save: the machine writes a secret it holds into a file.
 message SecretSaveParams {
-  SecretRef secret = 1 [
+  SecretVersionRef secret_version = 1 [
     (buf.validate.field).required = true,
     (pointman.v1.v1_form) = V1_FORM_NUMBER,
     (pointman.v1.v1_key) = "secret_id"
@@ -199,7 +199,7 @@ message SecretSaveResult {
 
 // secret_reseal: a machine holding a secret seals it for others now approved.
 message SecretResealParams {
-  SecretRef secret = 1 [
+  SecretVersionRef secret_version = 1 [
     (buf.validate.field).required = true,
     (pointman.v1.v1_form) = V1_FORM_NUMBER,
     (pointman.v1.v1_key) = "secret_id"
@@ -212,9 +212,13 @@ message SecretResealResult {}
 // secret.reveal: a vault item's value, sealed again for the app that asked, on a person's signed request.
 message SecretRevealParams {
   // The vault item.
-  string name = 1 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  SecretRef secret = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "name"];
   // Its current version's secret: core sends its number; the node takes its text too.
-  SecretRef secret = 2 [(buf.validate.field).required = true, (pointman.v1.v1_form) = V1_FORM_NUMBER];
+  SecretVersionRef secret_version = 2 [
+    (buf.validate.field).required = true,
+    (pointman.v1.v1_form) = V1_FORM_NUMBER,
+    (pointman.v1.v1_key) = "secret"
+  ];
   optional int64 version = 3;
   // This machine's seal of it (sensitive).
   optional string sealed = 4;
@@ -243,7 +247,7 @@ message McpRecord {
   // Each vault item it names, sealed for this machine; an empty one where this machine has no seal (null today).
   map<string, Seal> secrets = 9;
   // On the node's GET of its servers: the agents given it.
-  repeated string agents = 10;
+  repeated MemberRef agents = 10;
 
   enum Auth {
     AUTH_UNSPECIFIED = 0;
@@ -252,7 +256,10 @@ message McpRecord {
     AUTH_OAUTH = 3;
   }
   message Seal {
-    optional SecretRef secret = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "secret_id"];
+    optional SecretVersionRef secret_version = 1 [
+      (pointman.v1.v1_form) = V1_FORM_NUMBER,
+      (pointman.v1.v1_key) = "secret_id"
+    ];
     optional string sealed = 2;
   }
 }
@@ -271,7 +278,7 @@ message AgentWakeParams {
     (pointman.v1.v1_form) = V1_FORM_NUMBER,
     (pointman.v1.v1_key) = "run_id"
   ];
-  string handle = 2 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  MemberRef agent = 2 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "handle"];
   // The thread the posts are in: its first post.
   ThreadRef thread = 3 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
   optional string folder = 4 [(buf.validate.field).string.max_len = 500];
@@ -281,13 +288,13 @@ message AgentWakeParams {
   optional Agent.Tools mcp = 7;
   Session session = 8;
   // Its behaviours (extension ids).
-  repeated string behaviors = 9;
+  repeated ExtensionRef behaviors = 9;
   // claude.ai connectors it may use.
   repeated string mcp_servers = 10;
   repeated McpRecord mcp_records = 11;
   // Claude Code permission rules granted it.
   repeated string permissions = 12;
-  optional string profile = 13;
+  optional ExtensionRef profile = 13;
   optional string notes = 14 [(buf.validate.field).string.max_len = 4000];
   repeated MissingDependency missing = 15;
   string prompt = 16;
@@ -324,7 +331,7 @@ message AgentWakeResult {
 // agent.prompt: new posts typed into an agent's session that's already going.
 message AgentPromptParams {
   optional RunRef run = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "run_id"];
-  string handle = 2 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  MemberRef agent = 2 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "handle"];
   string text = 3 [(buf.validate.field).string.max_len = 20000];
   // After it ends (as agent.wake's).
   optional ThreadRef thread = 4 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
@@ -338,14 +345,14 @@ message AgentPromptResult {
 
 // agent.stop: end an agent's run or session.
 message AgentStopParams {
-  string handle = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  MemberRef agent = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "handle"];
 }
 // An empty object.
 message AgentStopResult {}
 
 // spawn: make an agent on this machine (its folder, its token), from a /spawn card.
 message SpawnParams {
-  string handle = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  MemberRef agent = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "handle"];
   // Its client, as agent.wake's: claude unless it says.
   optional string type = 2 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_-]{0,31}$"];
   // Its folder: ~ or absolute.
@@ -357,7 +364,7 @@ message SpawnParams {
   optional PostRef card = 7 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "card_id"];
   optional string model = 8;
   // The agent profile it's made from, and the version core picked.
-  optional string profile = 9;
+  optional ExtensionRef profile = 9;
   optional string profile_version = 10;
   optional bool resident = 11;
   // Its first task: the card's lines after /spawn.
@@ -379,18 +386,21 @@ message SpawnResult {
 
 // despawn: put an agent away on this machine.
 message DespawnParams {
-  string handle = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  MemberRef agent = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "handle"];
 }
 
 // rename_agent: an agent's handle changed: its folder's files follow.
 message RenameAgentParams {
-  string old = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  MemberRef agent = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "old"];
   string new = 2 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
 }
 
 // agents.register: agents running here, registered where they run (a person's tap).
 message AgentsRegisterParams {
-  repeated string handles = 1 [(buf.validate.field).repeated = {min_items: 1, max_items: 50}];
+  repeated MemberRef agents = 1 [
+    (buf.validate.field).repeated = {min_items: 1, max_items: 50},
+    (pointman.v1.v1_key) = "handles"
+  ];
   // Each one's folder, by handle.
   map<string, string> folders = 2;
 }
@@ -403,7 +413,7 @@ message AgentsRegisterResult {
 // agents.move: an agent's session moved into this machine's node, or out to another machine (three jobs: out on the
 // source, in on the destination, back to the source when that fails).
 message AgentsMoveParams {
-  string handle = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  MemberRef agent = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "handle"];
   optional string session_id = 2;
   optional string folder = 3;
   optional bool dry_run = 4;
@@ -418,7 +428,7 @@ message AgentsMoveParams {
   optional string to_key = 12;
   optional string to_folder = 13;
   // In: the machine it comes from, its conversation offered there, and its folder and home there.
-  optional MachineRef from_machine = 14 [json_name = "from"];
+  optional MachineRef from_machine = 14 [(pointman.v1.v1_key) = "from"];
   optional Conversation conversation = 15;
   optional string from_folder = 16;
   optional string from_home = 17;
@@ -461,7 +471,7 @@ message AgentsMoveResult {
 // session.answer: a person's answer to an agent's question, typed into its session.
 message SessionAnswerParams {
   QuestionRef question = 1 [(buf.validate.field).required = true];
-  string handle = 2;
+  MemberRef agent = 2 [(pointman.v1.v1_key) = "handle"];
   // The option's key.
   string key = 3 [(buf.validate.field).string = {min_len: 1, max_len: 16}];
   optional Signed signed = 4;
@@ -476,7 +486,7 @@ message SessionAnswerResult {
 
 // mcp.changed: the workspace's MCP servers changed for these agents: the node fetches them again.
 message McpChangedParams {
-  repeated string agents = 1 [(buf.validate.field).repeated.min_items = 1];
+  repeated MemberRef agents = 1 [(buf.validate.field).repeated.min_items = 1];
 }
 // An empty object.
 message McpChangedResult {}
@@ -488,7 +498,7 @@ message TerminalOpenParams {
   TerminalRef terminal = 1 [(buf.validate.field).required = true];
   Terminal.Kind kind = 2;
   // A session's agent.
-  optional string handle = 3;
+  optional MemberRef agent = 3 [(pointman.v1.v1_key) = "handle"];
   // A shell's folder.
   optional string folder = 4 [(buf.validate.field).string.max_len = 1024];
   optional uint32 cols = 5 [(buf.validate.field).uint32 = {gte: 1, lte: 1000}];
@@ -509,7 +519,7 @@ message TerminalOpenParams {
 message TerminalOpenResult {
   TerminalRef terminal = 1;
   Terminal.Kind kind = 2;
-  optional string handle = 3;
+  optional MemberRef agent = 3 [(pointman.v1.v1_key) = "handle"];
   optional string pane = 4;
   optional string folder = 5;
   optional uint32 cols = 6;
@@ -523,7 +533,7 @@ message TerminalOpenResult {
 message TerminalDriveParams {
   TerminalRef terminal = 1 [(buf.validate.field).required = true];
   // The agent driving.
-  string handle = 2;
+  MemberRef driver = 2 [(pointman.v1.v1_key) = "handle"];
   Op op = 3;
   // send: text, then keys (C-c, Enter, F5).
   optional string text = 4 [(buf.validate.field).string.max_len = 4096];
@@ -567,18 +577,18 @@ message PaneOpenParams {
 
   // Where it was opened from, as the caller named it.
   message Context {
-    optional string thread = 1;
-    optional string item = 2;
-    optional string agent = 3;
-    optional string post = 4;
-    optional string file = 5;
+    optional ThreadRef thread = 1;
+    optional ItemRef item = 2;
+    optional MemberRef agent = 3;
+    optional PostRef post = 4;
+    optional FileRef file = 5;
     optional string path = 6 [(buf.validate.field).string.max_len = 1024];
     optional int32 line = 7 [(buf.validate.field).int32 = {gte: 1, lte: 10000000}];
     optional int32 end = 8 [(buf.validate.field).int32 = {gte: 1, lte: 10000000}];
   }
   message Viewer {
-    // A handle.
-    string person = 1;
+    // The person viewing.
+    MemberRef person = 1;
     optional string device = 2;
   }
 }
@@ -603,7 +613,7 @@ message PermissionAddParams {
   string file = 4 [(buf.validate.field).string.const = "~/.claude/settings.json"];
   ThreadRef thread = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
   // Who asked for it.
-  string handle = 6;
+  MemberRef asked_by = 6 [(pointman.v1.v1_key) = "handle"];
   optional Signed signed = 7;
 }
 message PermissionAddResult {
@@ -645,8 +655,8 @@ message HealthCheckResult {
     State state = 7;
     repeated Health.Action needs = 8;
     optional string why = 9;
-    // Whose sign-in it is: a handle.
-    optional string person = 10 [json_name = "for"];
+    // Whose sign-in it is.
+    optional MemberRef person = 10 [(pointman.v1.v1_key) = "for"];
     optional string want = 11;
     optional string platform = 12;
   }
@@ -666,7 +676,7 @@ message HealthFixParams {
   string kind = 3 [(buf.validate.field).string.max_len = 32];
   optional string parent = 4 [(buf.validate.field).string.max_len = 200];
   // auth: whose sign-in (else whoever asked).
-  optional string person = 5;
+  optional MemberRef person = 5;
   optional bool force = 6;
 }
 message HealthFixResult {
@@ -674,7 +684,7 @@ message HealthFixResult {
   optional string form = 1;
   optional string url = 2;
   optional bool signed_in = 3;
-  optional string on_machine = 4;
+  optional MachineRef on_machine = 4;
   optional string version = 5;
 }
 
@@ -682,7 +692,7 @@ message HealthFixResult {
 
 // extension.install: install or update an extension (or a client) on the machine.
 message ExtensionInstallParams {
-  string id = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  ExtensionRef extension = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "id"];
   // The version core approved.
   optional string version = 2;
   // The range to keep it to: "" for the newest; unset: as before.
@@ -691,15 +701,15 @@ message ExtensionInstallParams {
 
 // extension.remove: take an extension (or a client) off the machine.
 message ExtensionRemoveParams {
-  string id = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  ExtensionRef extension = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "id"];
 }
 
 // oauth_start: a person signs in to an MCP server's OAuth: the node starts it.
 message OauthStartParams {
-  string extension = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
-  // Whose sign-in, and who started it: handles.
-  string person = 2;
-  optional string started_by = 3;
+  ExtensionRef extension = 1 [(buf.validate.field).required = true];
+  // Whose sign-in, and who started it.
+  MemberRef person = 2;
+  optional MemberRef started_by = 3;
 }
 message OauthStartResult {
   // The page to open, or signed in already.
@@ -709,9 +719,9 @@ message OauthStartResult {
 
 // oauth_code: the provider sent the person back: the node finishes the sign-in.
 message OauthCodeParams {
-  string extension = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  ExtensionRef extension = 1 [(buf.validate.field).required = true];
   string state = 2 [(buf.validate.field).string.min_len = 16];
-  string person = 3;
+  MemberRef person = 3;
 }
 message OauthCodeResult {
   // As the extension says them.
@@ -721,17 +731,17 @@ message OauthCodeResult {
 
 // credential.sign_in: an extension's account signed in from the apps: its page, then a code or a wait.
 message CredentialSignInParams {
-  string ext = 1 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_]{1,31}$"];
+  ExtensionRef extension = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "ext"];
   string form = 2 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
   optional string label = 3 [(buf.validate.field).string.max_len = 32];
-  string person = 4;
+  MemberRef person = 4;
   SignInRef sign_in = 5 [(buf.validate.field).required = true];
 }
 message CredentialSignInResult {
   string url = 1;
   string prompt = 2;
   // The vault item it fills.
-  string item = 3;
+  SecretRef secret = 3 [(pointman.v1.v1_key) = "item"];
   // A code to show while it waits.
   optional string code = 4;
   optional bool waits = 5;
@@ -739,25 +749,25 @@ message CredentialSignInResult {
 
 // credential.code: the person's pasted code (fetched by the node, never in the job): finish the sign-in.
 message CredentialCodeParams {
-  string ext = 1 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_]{1,31}$"];
+  ExtensionRef extension = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "ext"];
   string form = 2 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
   optional string label = 3 [(buf.validate.field).string.max_len = 32];
   SignInRef sign_in = 4 [(buf.validate.field).required = true];
 }
 message CredentialCodeResult {
-  string item = 1;
+  SecretRef secret = 1 [(pointman.v1.v1_key) = "item"];
   optional int64 version = 2;
 }
 
 // credential.wait: wait for the extension's page to say yes, then finish the sign-in.
 message CredentialWaitParams {
-  string ext = 1 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_]{1,31}$"];
+  ExtensionRef extension = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "ext"];
   string form = 2 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
   optional string label = 3 [(buf.validate.field).string.max_len = 32];
   SignInRef sign_in = 4 [(buf.validate.field).required = true];
 }
 message CredentialWaitResult {
-  string item = 1;
+  SecretRef secret = 1 [(pointman.v1.v1_key) = "item"];
   optional int64 version = 2;
 }
 
@@ -789,7 +799,7 @@ message PublishParams {
   // What the card's button opens.
   optional Link link = 8;
   optional JobRef job = 9 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "request_id"];
-  optional string by = 10;
+  optional MemberRef by = 10;
 
   message Link {
     string url = 1 [(buf.validate.field).string = {prefix: "https://", max_len: 2048}];
@@ -809,7 +819,7 @@ message PublishResult {
 // rescan: the extension watching the dailies folder looks through it again.
 message RescanParams {
   optional JobRef job = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "request_id"];
-  optional string by = 2;
+  optional MemberRef by = 2;
 }
 message RescanResult {
   optional string message = 1;
@@ -821,8 +831,8 @@ message DocsPublishParams {
   string repo = 1;
   // main, or a commit's sha.
   string commit = 2;
-  // Who publishes them: a handle.
-  string person = 3;
+  // Who publishes them.
+  MemberRef person = 3;
   // The pages there now, by name.
   map<string, Page> pages = 4;
 
@@ -865,7 +875,7 @@ message RenderJoinParams {
     // Its frames: 1-20.
     optional string frames = 1;
     // The node that rendered it.
-    optional string machine = 2;
+    optional MachineRef machine = 2;
     google.protobuf.Value folder = 3;
     // Where to fetch it: a signed path on core.
     optional string url = 4;
@@ -890,7 +900,7 @@ message Delivery {
   optional string into = 3;
   optional Post post = 4;
   optional string caption = 5;
-  optional string by = 6;
+  optional MemberRef by = 6;
   string path = 7;
   // The first job's, from the second on.
   optional JobRef first_job = 8 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "id"];
@@ -953,7 +963,7 @@ message FileFetchParams {
   string name = 3 [(buf.validate.field).string = {min_len: 1, max_len: 255}];
   optional string into = 4;
   // Direct: the sending machine and its offer.
-  optional MachineRef from_machine = 5 [json_name = "from"];
+  optional MachineRef from_machine = 5 [(pointman.v1.v1_key) = "from"];
   optional FileOffer offer = 6;
   // Through core: a signed path.
   optional string url = 7;

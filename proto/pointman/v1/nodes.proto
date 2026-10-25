@@ -65,7 +65,7 @@ message Node {
     optional string title = 2;
     optional string help = 3;
     // The vault item it stores, like rota.work.
-    optional string item = 4;
+    optional SecretRef secret = 4;
     optional string value = 5;
     optional string placeholder = 6;
     // How many machines need it, and how many have a seal of it.

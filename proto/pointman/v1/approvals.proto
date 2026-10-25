@@ -109,11 +109,11 @@ message Approval {
   // A setup card's (dependencies.py): the profile and the agent it spawns, what it needs, and the permission rules and
   // capabilities it asks for.
   message Setup {
-    // The agent profile (an extension's id).
-    string profile = 1;
+    // The agent profile: an extension.
+    ExtensionRef profile = 1;
     string version = 2;
-    // The agent's handle.
-    string agent = 3;
+    // The agent.
+    MemberRef agent = 3;
     // The machine it spawns on.
     MachineRef machine = 4;
     repeated Need needs = 5;
@@ -171,8 +171,8 @@ message Approval {
   }
   // An upgrade card's (upgrades.py): the versions, and what the new one adds.
   message Upgrade {
-    // The agent profile (an extension's id).
-    string profile = 1;
+    // The agent profile: an extension.
+    ExtensionRef profile = 1;
     string from_version = 2;
     string to_version = 3;
     Added added = 4;

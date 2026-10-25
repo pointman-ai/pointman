@@ -482,7 +482,7 @@ message PaneEventRequest {
 message SessionPrepareRequest {
   pointman.v1.RunRef run = 1;
   // The agent.
-  pointman.v1.MemberRef handle = 2;
+  pointman.v1.MemberRef agent = 2;
   // Its client: claude, codex, gemini…
   string client = 3;
   // The folder it runs in.
@@ -501,7 +501,7 @@ message SessionPrepareResponse {
 
 message SessionEndedRequest {
   pointman.v1.RunRef run = 1;
-  pointman.v1.MemberRef handle = 2;
+  pointman.v1.MemberRef agent = 2;
   string client = 3;
   // The account SessionPrepare chose.
   optional string account = 4;
@@ -788,7 +788,7 @@ message AgentsLeftRequest {
 
 message SecretGetRequest {
   // A vault item its permissions.secrets name or cover.
-  string name = 1 [(buf.validate.field).string.min_len = 1];
+  pointman.v1.SecretRef secret = 1 [(buf.validate.field).required = true];
 }
 
 message SecretGetResponse {
@@ -872,7 +872,7 @@ message AgentsSessionsResponse {
 
 // An agent this machine wakes, and its latest session here.
 message AgentSessionOnMachine {
-  pointman.v1.MemberRef handle = 1;
+  pointman.v1.MemberRef agent = 1;
   // Unset: not woken since the node began keeping them.
   optional string client = 2;
   // What the node resumes it with.

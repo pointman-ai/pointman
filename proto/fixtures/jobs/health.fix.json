@@ -14,7 +14,9 @@
       "action": "ACTION_AUTH",
       "kind": "extension",
       "parent": "node",
-      "person": "james",
+      "person": {
+        "name": "james"
+      },
       "force": false
     }
   },

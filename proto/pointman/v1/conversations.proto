@@ -291,7 +291,7 @@ message Command {
   string summary = 3;
   repeated Arg args = 4;
   bool private = 5;                // run, never posted: its reply is shown to whoever ran it only
-  optional string extension = 6;   // an extension's own command (MB-276): its id; its machine answers in the thread
+  optional ExtensionRef extension = 6;   // an extension's own command (MB-276): its id; its machine answers in the thread
   repeated Verb verbs = 7;         // an extension's: each verb, what it does, and the form it opens
 
   message Arg {

@@ -59,7 +59,9 @@
       "run": {
         "id": "run_3301"
       },
-      "handle": "scene",
+      "agent": {
+        "name": "scene"
+      },
       "thread": {
         "id": "thr_18120"
       },
@@ -71,7 +73,9 @@
         "how": "HOW_RESUME"
       },
       "behaviors": [
-        "jamesedit"
+        {
+          "id": "jamesedit"
+        }
       ],
       "mcpServers": [
         "claude.ai Linear"
@@ -88,7 +92,7 @@
           "secrets": {
             "spare": {},
             "docs_token": {
-              "secret": {
+              "secretVersion": {
                 "id": "sec_77"
               },
               "sealed": "c2VhbGVkLWZvci1zdHVkaW8="

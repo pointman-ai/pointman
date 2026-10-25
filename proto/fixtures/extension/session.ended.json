@@ -4,7 +4,7 @@
     "run": {
       "id": "run_6296"
     },
-    "handle": {
+    "agent": {
       "name": "loupe"
     },
     "client": "claude",

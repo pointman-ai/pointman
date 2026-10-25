@@ -9,7 +9,9 @@
       "job": {
         "id": "job_9100"
       },
-      "by": "james"
+      "by": {
+        "name": "james"
+      }
     }
   },
   "result": {

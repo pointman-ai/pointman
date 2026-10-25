@@ -261,20 +261,20 @@ message MachineRef {
   ];
 }
 
-// A secret in the vault (never its value). Its id is one version's, its name the item's.
+// An item in the vault (never its value). Its id is new with TYPES-19: the vault keys items by name today.
 message SecretRef {
-  option (pointman.v1.id_prefix) = "sec";
+  option (pointman.v1.id_prefix) = "secret";
   option (buf.validate.message).cel = {
     id: "ref.id_or_name"
     message: "give its id or its name"
     expression: "this.id != '' || this.name != ''"
   };
-  // Core's id: sec_412. It never changes.
+  // Core's id: secret_412. It never changes.
   string id = 1 [
     (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
-    (buf.validate.field).string.pattern = "^sec_[1-9][0-9]*$"
+    (buf.validate.field).string.pattern = "^secret_[1-9][0-9]*$"
   ];
-  // Its vault item's name: OPENAI_API_KEY.
+  // Its name: OPENAI_API_KEY.
   string name = 2 [
     (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string.pattern = "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
@@ -326,6 +326,13 @@ message FileVersionRef {
   option (pointman.v1.id_prefix) = "ver";
   // Core's id: ver_412. It never changes.
   string id = 1 [(buf.validate.field).string.pattern = "^ver_[1-9][0-9]*$"];
+}
+
+// One version of a vault item: seals are bound to it.
+message SecretVersionRef {
+  option (pointman.v1.id_prefix) = "sec";
+  // Core's id: sec_412. It never changes.
+  string id = 1 [(buf.validate.field).string.pattern = "^sec_[1-9][0-9]*$"];
 }
 
 // A milestone.
@@ -589,5 +596,6 @@ message ObjectRef {
     ExtensionRef extension = 61;
     ThemeRef theme = 62;
     NeedRecordRef need_record = 63;
+    SecretVersionRef secret_version = 64;
   }
 }

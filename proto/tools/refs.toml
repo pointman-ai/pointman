@@ -90,10 +90,10 @@ name_is = "its hostname: mac-m4"
 object = 13
 
 [secret]
-about = "A secret in the vault (never its value). Its id is one version's, its name the item's."
-prefix = "sec"
+about = "An item in the vault (never its value). Its id is new with TYPES-19: the vault keys items by name today."
+prefix = "secret"
 name = "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
-name_is = "its vault item's name: OPENAI_API_KEY"
+name_is = "its name: OPENAI_API_KEY"
 object = 33
 
 # ------------------------------------------------------------------ kinds with only an id
@@ -127,6 +127,11 @@ object = 6
 about = "One version of a file."
 prefix = "ver"
 object = 36
+
+[secret_version]
+about = "One version of a vault item: seals are bound to it."
+prefix = "sec"
+object = 64
 
 [milestone]
 about = "A milestone."

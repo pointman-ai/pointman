@@ -207,7 +207,7 @@ message Project {
 // A project an extension serves: its items live in that tracker, and the Project pane opens the extension's own pane.
 message ProjectSource {
   // The extension: linear.
-  string extension = 1 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9-]{1,40}$"];
+  ExtensionRef extension = 1 [(buf.validate.field).required = true];
   // Its pane that shows the board: board when not given.
   optional string open = 2 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_-]{0,40}$"];
   // What that pane is opened on ({"team": "ALA"}): the extension's own, so free-form.

@@ -93,7 +93,7 @@ message Task {
 | body | Text | Text | Text | `"…"` |
 
 - **One Ref type per kind of object**, the kinds references.md names: post, thread, item, member, channel and the
-  rest (47, in proto/tools/refs.toml). A field that points at another object is that kind's Ref, `{id, name}`
+  rest (48, in proto/tools/refs.toml). A field that points at another object is that kind's Ref, `{id, name}`
   (References, below), so the compiler keeps them apart in every language. An object's own id is a string checked by
   its pattern (`post_1803`) wherever it's read.
 - **Every object type has its own Ref** (James, 5918 [19398]): `TaskRef`, `EpicRef`, `ProjectRef`, `InitiativeRef`
@@ -209,9 +209,9 @@ message TaskRef {
 | Channel | `ch_2` | `general` (no #) |
 | Workflow | `flow_5` | `deploy-flow` |
 | Machine | `machine_4` (TYPES-19) | `mac-m4` |
-| Secret | `sec_5` (one version) | `OPENAI_API_KEY` (the vault item) |
+| Secret (a vault item) | `secret_5` (TYPES-19: new) | `OPENAI_API_KEY` |
 | Extension, theme | `rota`, `dusk` | none: its id is its name, so only `id` |
-| Post, thread, file, version, run, job, pane, … | `thr_42` | none: only `id` |
+| Post, thread, file, version, secret version (`sec_5`), run, job, pane, … | `thr_42` | none: only `id` |
 
 - **In a request: the id, the name, or both when they name the same thing** (shipwright, 21109 [21228]), so an answer
   can be sent back as it came. Neither is refused, and so is a pair that disagrees, saying why: `task_412 is MB-12,
@@ -233,9 +233,13 @@ message TaskRef {
   so no two drift. `XId {value}`, ids.proto and the oneof refs are gone.
 - **An object's own id** (`Task.id`) is a `string id` with its kind's pattern, checked when it's there (a block in a
   panel, or the task a create sends, has none yet); its own name stays as it is (`ref`, `handle`, `key`).
-- **A field is named for what it points at** (`job`, `pane`, `thread`), never `thread_id` or a bare `id` for another
-  object. A job's params stored today as `thread_id` say so with `v1_key`, which, unlike `json_name`, leaves the typed
-  wire's name alone.
+- **No exceptions** (shipwright, 21109 [21238]): a field that names another object is that kind's Ref, whatever it
+  held before: an id, a handle, an extension's id, a vault item's name. Only an object's own name stays a plain string
+  (`Member.handle`, `Secret.name`, `Extension.name`). A map keyed by a name keeps string keys: a map key can't be a
+  message.
+- **A field is named for what it points at** (`job`, `pane`, `thread`, a job's `agent`), never `thread_id`, `handle` or
+  a bare `id` for another object. A job's params stored today under another key (`thread_id`, `handle`, `from`) say
+  so with `v1_key`, which, unlike `json_name`, leaves the typed wire's name alone.
 
 ## Where it fits
 

@@ -9,8 +9,12 @@
   "typed": {
     "mcpChanged": {
       "agents": [
-        "loupe",
-        "scene"
+        {
+          "name": "loupe"
+        },
+        {
+          "name": "scene"
+        }
       ]
     }
   },

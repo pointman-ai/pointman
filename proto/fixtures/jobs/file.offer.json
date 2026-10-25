@@ -30,7 +30,9 @@
           }
         },
         "caption": "The second cut",
-        "by": "james",
+        "by": {
+          "name": "james"
+        },
         "path": "~/Documents/youtube/cut-v2.mp4"
       },
       "followedUntil": "2026-10-23T10:16:00.250Z"
