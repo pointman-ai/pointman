@@ -1,6 +1,6 @@
 """The engine as the node runs it: JSON-RPC 2.0 on stdin and stdout, one object a line; logs on stderr.
 
-The node asks engine.hello, engine.start, engine.seat, engine.unseat and engine.end, and sends pane.mic and
+The node asks engine.hello, engine.start, engine.invite, engine.seat, engine.unseat and engine.end, and sends pane.mic and
 agents.text, tool, turn and left as they come. The engine sends pane.audio, pane.flush and pane.event, and asks
 agents.join, say, interrupt and leave. Those keep the meanings and the protobuf JSON shapes they have between a
 node and an extension (docs/dev/call.md), so a node sends them as it did. README.md has every message.
@@ -34,6 +34,15 @@ def _get(p: dict, *names, default=None):
     return default
 
 
+def _handles(v: Any) -> list[str]:
+    """Agents by handle ("research" or "@research"), or as {"handle": ...}."""
+    out = []
+    for a in v or []:
+        h = (a.get("handle") or _id(a)) if isinstance(a, dict) else str(a)
+        out.append(h.lstrip("@"))
+    return [h for h in out if h]
+
+
 def _bytes(v: Any) -> bytes:
     if isinstance(v, (bytes, bytearray)):
         return bytes(v)
@@ -57,6 +66,7 @@ class Wire:
         self._lock = threading.Lock()
         self._ids = itertools.count(1)
         self._waiting: dict[str, list] = {}
+        self.gone = False                              # stdin closed: nothing will answer
 
     def send(self, obj: dict) -> None:
         line = json.dumps(obj, separators=(",", ":"))
@@ -69,6 +79,9 @@ class Wire:
 
     def request(self, method: str, params: dict, timeout: float = 30) -> dict:
         rid = f"e{next(self._ids)}"
+        if self.gone:
+            self.send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
+            return {}
         slot = self._waiting[rid] = [threading.Event(), None, None]
         try:
             self.send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
@@ -118,7 +131,7 @@ class NodeHost:
         self.w.request("agents.interrupt", {"live": {"value": live}}, timeout=10)
 
     def leave(self, live):
-        self.w.request("agents.leave", {"live": {"value": live}})
+        self.w.request("agents.leave", {"live": {"value": live}}, timeout=5)
 
     def joined(self, call, handle):
         pass
@@ -156,9 +169,11 @@ class Server:
         return {"protocol": PROTOCOL, "version": VERSION}
 
     def start(self, p: dict) -> dict:
-        self.engine(p.get("settings")).start(_id(p.get("call")), _id(p.get("thread")),
-                                             [_id(a) if isinstance(a, dict) else str(a).lstrip("@")
-                                              for a in p.get("agents") or []])
+        self.engine(p.get("settings")).start(_id(p.get("call")), _id(p.get("thread")), _handles(p.get("agents")))
+        return {}
+
+    def invite(self, p: dict) -> dict:
+        self.engine().invite(_id(p.get("call")), _handles(p.get("agents")))
         return {}
 
     def seat(self, p: dict) -> dict:
@@ -173,7 +188,7 @@ class Server:
         self.engine().end(_id(p.get("call")), str(p.get("reason") or "ended"))
         return {}
 
-    REQUESTS = {"engine.hello": "hello", "engine.start": "start", "engine.seat": "seat",
+    REQUESTS = {"engine.hello": "hello", "engine.start": "start", "engine.invite": "invite", "engine.seat": "seat",
                 "engine.unseat": "unseat", "engine.end": "end"}
 
     # --------------------------------------------- the node's notifications, in order on the reading thread
@@ -238,6 +253,7 @@ class Server:
                 self.notified(method, params)
             except Exception as e:  # noqa: BLE001 - one bad notification never stops the engine
                 self.host.log(f"{method}: {type(e).__name__}: {e}")
+        self.wire.gone = True
         self.shutdown()
 
     def shutdown(self) -> None:

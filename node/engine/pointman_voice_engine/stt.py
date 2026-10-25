@@ -11,6 +11,7 @@ import time
 
 import numpy as np
 
+from . import gpu
 from .models import ON_MAC
 
 _model = None
@@ -18,6 +19,10 @@ _lock = threading.Lock()
 
 
 def load() -> None:
+    gpu.run(_load)
+
+
+def _load() -> None:
     global _model
     with _lock:
         if _model is not None:
@@ -42,6 +47,11 @@ def transcribe(pcm: np.ndarray) -> tuple[str, float]:
     load()
     audio = pcm.astype(np.float32) / 32768.0
     t = time.perf_counter()
+    text = gpu.run(_transcribe, audio)
+    return " ".join(text.split()), (time.perf_counter() - t) * 1000
+
+
+def _transcribe(audio: np.ndarray) -> str:
     with _lock:
         if ON_MAC:
             import mlx.core as mx
@@ -51,4 +61,4 @@ def transcribe(pcm: np.ndarray) -> tuple[str, float]:
         else:
             segments, _ = _model.transcribe(audio, language="en", beam_size=1, vad_filter=False)
             text = " ".join(s.text for s in segments)
-    return " ".join(text.split()), (time.perf_counter() - t) * 1000
+    return text

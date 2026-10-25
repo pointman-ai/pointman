@@ -11,7 +11,7 @@ import asyncio
 import threading
 from pathlib import Path
 
-from . import models
+from . import gpu, models
 
 RATE = 24_000  # Kokoro's own rate; nothing here resamples
 SPEED_RANGE = (0.5, 2.0)
@@ -46,7 +46,10 @@ def loaded() -> bool:
 
 def load() -> None:
     """Load the model now (the first generation otherwise pays for it: about 5 s on an M4 Max)."""
-    global _model
+    gpu.run(_load_now)
+
+
+def _load_now() -> None:
     with _lock:
         _load()
 
@@ -120,11 +123,11 @@ def check(text: str, voice: str, speed: float) -> str:
 
 def speak_now(text: str, voice: str, speed: float = 1.0) -> tuple[bytes, int]:
     """speak(), on the calling thread: for a command's own thread."""
-    return to_pcm16(_generate(check(text, voice, speed), voice, speed)), RATE
+    return to_pcm16(gpu.run(_generate, check(text, voice, speed), voice, speed)), RATE
 
 
 async def speak(text: str, voice: str, speed: float = 1.0) -> tuple[bytes, int]:
     """One-shot speech: (16-bit little-endian mono PCM, sample rate). Raises VoiceError for what a person can fix."""
     text = check(text, voice, speed)
-    samples = await asyncio.to_thread(_generate, text, voice, speed)
+    samples = await asyncio.to_thread(gpu.run, _generate, text, voice, speed)
     return to_pcm16(samples), RATE
