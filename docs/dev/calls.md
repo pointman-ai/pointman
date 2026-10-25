@@ -1,0 +1,141 @@
+# Calls, built in (VOICE-16)
+
+James, #pm-voice 21260 [21414]: the call UI fully integrated, Slack huddles' best practice with our tweaks
+(transcription, objects and blocks sent into the call), fully on the typed API, and voice moved from an
+extension into the apps and nodes. [21443]: v1 running on his phone and Mac by his morning, 26 Oct 01:00 UTC.
+
+This page is v1's interface. The sound path doesn't change: a device's call pane and its direct path
+([call.md](call.md)). What changes is who starts, hosts and records a call:
+
+| Was (VOICE-2..10) | Now (VOICE-16) |
+|---|---|
+| `/voice call`, the extension's `voice.call` command | `Calls.StartCall`, from a button in every thread (and the CLI, and MCP) |
+| The call post's Join button, `voice.join` | `Calls.JoinCall`, from the call's card or the call bar, then the device opens its call pane |
+| The voice extension answers `pane.open` and runs the engine | The node hosts the call itself and runs the engine, installed with the node. No extension |
+| Mute and hand only on the direct path (`pane.input`) | `Calls.UpdateCallMember`, so core and every device know. The node still gets them |
+| Captions only on the direct path; nothing kept | Captions stay on the direct path; finals go to core, which posts the transcript at the end |
+| An agent's `block` event | `Calls.ShowInCall`, from people (any post, task, file or block) and agents (MCP) alike |
+| Nothing checks who joins; an end may never come | Core checks join against the thread; every call ends with a reason |
+
+## The typed API (core, `proto/pointman/v1/calls.proto`, `calls_service.proto`)
+
+A sketch: shipwright owns the .proto and its exact shape.
+
+```proto
+message Call {
+  CallId id = 1;                       // call_N
+  ThreadId thread = 2;                 // its thread; its card is a post there
+  string machine = 3;                  // the node that hosts it
+  MemberId started_by = 4;
+  google.protobuf.Timestamp started_at = 5;
+  google.protobuf.Timestamp ended_at = 6;   // unset while live
+  EndReason end_reason = 7;            // ENDED, ERROR, SHUTDOWN, EMPTY (the last person left)
+  MemberId ended_by = 8;               // with ENDED
+  repeated CallMember members = 9;     // who's in now, people and agents
+  PostId post = 10;                    // the call's card in the thread
+  PostId transcript = 11;              // the transcript's post, once it has ended
+}
+
+message CallMember {
+  MemberId member = 1;
+  bool agent = 2;
+  google.protobuf.Timestamp joined_at = 3;
+  bool muted = 4;
+  bool hand = 5;
+}
+
+service CallsService {
+  // people (and agents, for the ones marked)
+  rpc StartCall(StartCallRequest) returns (Call);            // thread, repeated agents, optional machine
+  rpc JoinCall(JoinCallRequest) returns (Call);              // call
+  rpc LeaveCall(LeaveCallRequest) returns (Call);            // call
+  rpc UpdateCallMember(UpdateCallMemberRequest) returns (Call);   // call, optional muted, optional hand
+  rpc InviteToCall(InviteToCallRequest) returns (Call);      // call, repeated agents
+  rpc ShowInCall(ShowInCallRequest) returns (Post);          // call, repeated Block blocks; agents too
+  rpc EndCall(EndCallRequest) returns (Call);                // call: for everyone
+  rpc GetCall(GetCallRequest) returns (Call);
+  rpc ListCalls(ListCallsRequest) returns (ListCallsResponse);    // optional thread, optional bool live
+
+  // the hosting node only (set_by NODE)
+  rpc UpdateCallState(UpdateCallStateRequest) returns (Call);     // members in and out, an agent's mute
+  rpc AddCaptions(AddCaptionsRequest) returns (AddCaptionsResponse);  // final captions, in order
+  rpc CloseCall(CloseCallRequest) returns (Call);                 // the end and its reason
+}
+```
+
+### Core's rules
+
+- **StartCall** (people; agents later): the person must be able to post in the thread (an archived thread
+  refuses, MB-638). The machine is the one given, else the first agent's machine, else the workspace's
+  call machine (`calls.machine` in the workspace config; mac-m4 for Aurelio). One live call per thread: a second
+  StartCall answers 409 with the live one. Core posts the call's card (`Post.call` set), then sends the node a
+  `call.start` job. The Call is live once the node takes it.
+- **JoinCall** (cairn, VOICE-15's first rule): refused unless the call is live and the person can see its
+  thread. Core adds the person to `members`. The device then opens its call pane as today (call.md), with
+  `target: {call}`. Core refuses a call pane whose call isn't live, isn't on that machine, or whose person
+  isn't a member.
+- **Every call ends with a reason** (VOICE-15's second rule): `EndCall` (ENDED, `ended_by`), the node's
+  `CloseCall` (ERROR, SHUTDOWN, EMPTY), or core itself when the node goes offline for 60 s (SHUTDOWN).
+- **The transcript:** the node sends each final caption (`AddCaptions`: speaker, text, at). At the end, core
+  posts it in the thread as one post by the call's starter, a list block of `speaker: words` lines, and sets
+  `Call.transcript`. No audio is kept (VOICE-1 decision 5).
+- **ShowInCall** makes a post in the call's thread with `Post.call` set (its blocks as given: a chart, a task's
+  card, a post's link, a file) and sends the node `call.show {call, post, blocks, by}`. The node passes it to
+  every attached device as the `block` event (call.md), `handle` set to `by`. It shows under the face of
+  whoever showed it, and it stays in the thread.
+- **Events** (EventsService's stream): `call.started`, `call.updated` (members, mute, hand),
+  `call.ended`. Each carries the Call, so open threads, the call bar and other devices update at once.
+- **CLI and MCP** come from the .proto as every service does: `pointman calls start`, `start_call`, and so on.
+
+## The node: calls built in (`node/`)
+
+- **Jobs from core:** `call.start {call, thread, agents, started_by}`, `call.invite {call, agents}`,
+  `call.show {call, post, blocks, by}`, `call.member {call, member, muted, hand}`, `call.end {call, by}`.
+- **The host:** the node answers a call pane's `pane.open` itself, for a `target.call` it hosts, with the
+  `call: {down, up}` shapes, as the extension did. Everything after the attach is call.md's, unchanged.
+- **The engine** (voicelab, VOICE-7): Python (Silero, Parakeet and Kokoro on MLX), run by the node from its
+  own uv (as nodeuv does for the node's other Python). It's installed and updated with the node, never through
+  the extensions registry. It speaks to the node through one host-neutral interface: start a call with its sound
+  and its agents' live sessions, then end it. The node keeps the extension methods' meanings
+  (`pane.audio`, `pane.mic`, `pane.flush`, `pane.event`, `agents.join/say/interrupt/leave`) between itself
+  and the engine, so voicelab's engine moves over unchanged.
+- **Agents** join as live sessions, as today (call.md, "Live sessions"), on `call.start` and `call.invite`.
+- **To core:** `UpdateCallState` when anyone joins or leaves, `AddCaptions` with each final caption, and
+  `CloseCall` with a reason. On the node stopping: SHUTDOWN for every call it hosts.
+- **The voice extension retires** in the same release: it's removed from every node (mac-m4, nixos, the Air),
+  and `/voice call` goes with it. No alias is kept (James: no legacy aliases, full switchovers).
+
+## The apps (Mac, iPad, iPhone)
+
+- **Start a call with no command:**
+  - a call button in the thread's header (an iPhone or iPad toolbar button; the Mac thread's title bar);
+  - "Start a Call…" in the thread's ⋯ menu and the Mac's Thread menu, with a Mac key;
+  - a sheet picks the agents (the thread's own first) and starts. It opens the call on this device.
+- **The call's card in the thread:** live, it shows the faces with a speaking ring and Join or Open. Ended, it
+  shows how long it was, who was in, and the transcript.
+- **The call bar:** while you're in a call it stays as you browse. On the iPhone and iPad it sits above the
+  tab bar or the sidebar's foot; on the Mac, in the window's toolbar. It shows the faces, mute and leave, and a
+  tap opens the call.
+- **The call view** (VOICE-10's):
+  - faces with a speaking ring, and live captions;
+  - what's shown in the call, under whoever showed it;
+  - mute and hand, Leave, and End for everyone;
+  - mute and hand go through `UpdateCallMember`.
+- **Show in Call:** on any post, task card or file's menu while you're in a call. It sends that object's
+  block with `ShowInCall`.
+- **Keys** (Mac, keyboard-only), each checked against keys/keys.toml: Start a Call, Join, Mute (M in the
+  call, as today), Hand (H), Leave (⇧⌘H, as today), Open the Call, Show in Call.
+- Everything goes through the regenerated typed client. Nothing in the apps names the voice extension,
+  `voice.call` or `voice.join` after the switch.
+
+## Who builds what, and when (UTC, 25–26 Oct)
+
+| Part | Who | Done by |
+|---|---|---|
+| The .proto (this sketch, made exact) | shipwright | 14:30 |
+| Core: the service, its rules, the transcript, the events, the jobs | shipwright (and helpers) | 19:00 live |
+| Node: the host, the jobs, the engine run by the node, reports to core, the extension retired | shipwright with voicelab | 21:30 released, on mac-m4 and nixos |
+| Engine: listen, turns, voices, barge-in, behind the host-neutral interface | voicelab (VOICE-7) | 21:00 |
+| Apps: start, card, bar, view, Show in Call, keys | loupe and helpers | 22:30 gated |
+| Reviews: the two rules, the engine | cairn | as each lands |
+| A real call from James's iPhone, end to end | loupe, voicelab | 00:30 |
