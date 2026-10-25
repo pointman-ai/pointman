@@ -18,6 +18,8 @@ final class TerminalUITests: XCTestCase {
                                "-MBTerminal", "shell \(machine)"]
         app.launch()
 
+        // a machine this device hasn't sealed to before: its key is checked against the machine's screen first (MB-274)
+        if app.buttons["They match: Trust"].waitForExistence(timeout: 15) { app.buttons["They match: Trust"].tap() }
         XCTAssertTrue(app.buttons["terminal-end"].waitForExistence(timeout: 30), "the terminal opens, with End")
         XCTAssertTrue(app.buttons["key-tab"].waitForExistence(timeout: 10), "a shell has the keys, so the key bar shows")
         if app.buttons["Continue"].waitForExistence(timeout: 3) { app.buttons["Continue"].tap() }   // the keyboard's first-run tip
