@@ -21,8 +21,9 @@ What only a machine can do for itself has no slash command: `init`, `run`, `node
 `push` (this machine's files), `post` (what you type is the post), `mcp` (Claude Code starts it),
 `agents restart|export|add|remove` (this node's sessions and wake.toml), `secrets run` (a ticket, used here),
 `permissions add|remove` (this machine's settings file), `config edit` and `themes check` (files here),
-`config set|unset` (this machine's `node.*` keys, which core never sees), `projects export|apply|check` and
-`workflows edit` (TOML files here), and plain `pm` (the view, on this terminal).
+`config list` (every setting, from the list built in), `config set|unset` (this machine's `node.*` keys, which core
+never sees), `projects export|apply|check` and `workflows edit` (TOML files here), and plain `pm` (the view, on this
+terminal).
 
 **Commands from the .proto** (TYPES-8, `typed` in commands.json): each call is `pointman <group> <verb>` and
 `/<group> <verb>`, with the same arguments and flags. `pointman` prints the answer as core's MCP tools give it to
@@ -125,6 +126,7 @@ Posting and publishing
 
 Secrets and settings
   pointman secrets add|share|run
+  pointman config list [path]           every setting, yours or its default (--docs, --default)
   pointman config edit|set|unset        app.toml in your editor; this machine's node.* settings
   pointman themes new|check
 
@@ -671,7 +673,7 @@ no other name for it:
 | `tasks search <words>` | `tasks list --query <words>` (best match first), or `tasks get MB-28` |
 | `projects list`, `archive`, `restore` | `projects list`, `projects archive MB`, `projects restore MB` |
 | `workflows list`, `show`, `test`, `runs` | `workflows list`, `workflows get`, `workflows test`, `workflow-runs list --workflow` |
-| `config`, `config list`, `get` | `config get` |
+| `config`, `config get` | `config list` (every key, written here: GetConfig has only those set), `config get` |
 | `config set`, `unset` of an `app.*` key | `config update --values <key>=<value>` |
 | `devices` | `devices list` (still written here: it shows what this machine trusts) |
 | `permissions request`, `list` | `permissions create`, `permission-rules list --machine` |
@@ -796,13 +798,28 @@ like a thread that isn't a number or `agent cairn add` with no extension, is sai
 
 ## Secrets
 
-### `pointman config edit|set|unset`
+### `pointman config list|edit|set|unset`
 
 Your app settings (MB-366, epic MB-364; James, thread 4841 [5626]), which core keeps and every app follows:
 dotted keys such as `app.panes.terminal.on_exit`. `~/.config/pointman/app.toml` is a copy kept in step,
 with every key in it: the ones you set as values, the rest commented out with their defaults and docs.
 Uncommenting a line sets it; taking a line out puts the key back to its default.
 
+- `pointman config list` lists every setting there is and its value, `(default)` beside the ones you haven't set
+  (TYPES-21; James, thread 21282 [21287]): your app settings, from the list built into the binary (settings/app.toml
+  and keys/keys.toml), then this machine's `node.*`. Your values are GetConfig's, which has only the keys you set,
+  signed in as `config get` is: as you, approved on your device. `--docs` puts what each key does and the values it
+  takes above it (James, thread 5827 [15122], [15127]), as comments wrapped to 80 columns: the doc, then
+  `#   takes:` (an enum's values, a number's range…, each named once) and `#   default:` when yours isn't it.
+  `--default` shows the defaults instead of your values, and nothing else, and asks no one; both together is every
+  key documented with its default, as Ghostty's `+show-config --default --docs`. `--json` is GetConfig's answer
+  as it is.
+- `pointman config list <path>` lists only what's under a path, at any level (James, thread 5827 [6731]): `app`,
+  `app.panes.terminal`, `node`, `node.extensions.dailies`, or one key. A path is whole parts of a key (`app.pan`
+  matches nothing, and says so before anyone is asked); `app.` may be left off (`panes`). It works with `--docs`
+  and `--default` too.
+- `list --on <device|group>` shows what that device or group ends up with, each value you set followed by the file
+  it comes from (`(app.mobile.toml)`), the rest `(default)`.
 - `pointman config edit` opens app.toml in `$VISUAL` or `$EDITOR`, and sends what you changed when you close
   it. A mistake (an unknown key, a bad value, a clash, broken TOML) sends nothing and leaves the file as you
   saved it; the node does the same with a save it sees.
@@ -832,10 +849,13 @@ or with a mistake in it, is said once (the node's log; the CLI's stderr) and lef
 
 **This machine's extensions** (MB-383, [config.md](config.md#extension-settings-a-folder-each)):
 `node.extensions.<id>.<key>` are an installed extension's settings, in
-`~/.config/pointman/extensions/<id>/config.toml`. They stay on the machine: the CLI writes the file without
-core, checks each key and value against the extension's manifest `[settings]`, and the node starts the
+`~/.config/pointman/extensions/<id>/config.toml`. They stay on the machine: the CLI reads and writes the file
+without core, checks each key and value against the extension's manifest `[settings]`, and the node starts the
 extension again within 2 s of the file changing. The file lists every key, with what it does.
 
+- `pointman config list node.extensions.<id>` lists its keys and values (`(default)`, or `(not set)` for one with
+  no default); `list node` (or `node.extensions`) lists every extension installed here, and `list` lists them
+  after your app settings. `list --docs` and `--default` take them too.
 - `pointman config set node.extensions.<id>.<key> <value>` takes the value as the key's type (`30`, `2.5`, `on`, `["a", "b"]`)
   and checks it against the schema (enum, minimum, maximum…) before writing the file again with every key.
   `unset` puts it back to its default.
@@ -844,7 +864,7 @@ extension again within 2 s of the file changing. The file lists every key, with 
 
 **This machine's node** (MB-577, [config.md](config.md#this-machines-node-settings-nodetoml)): `node.keep_awake`, in
 `~/.config/pointman/node.toml`, keeps a Mac awake while its node runs. `pointman config set node.keep_awake true`
-(or `on`), and `unset`. The node looks at the file every 2 s.
+(or `on`), and `unset`; `list node` lists it before the extensions' keys. The node looks at the file every 2 s.
 The rest of `node.*` (the terminal's default, the allowlist) comes with MB-368.
 
 ### `pointman themes new|check`

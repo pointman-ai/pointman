@@ -291,7 +291,7 @@ fn in_workspace(d: &Door) -> Result<bool> {
 
 /// Core as whoever may call the method: as this machine's person, approved on their device, for what only people
 /// may do (DeletePost); else a person's or agent's token, as `tasks` signs in (core refuses the machine's own).
-fn connect(d: &Door, token: Option<&str>, server: Option<&str>) -> Result<Core> {
+pub(crate) fn connect(d: &Door, token: Option<&str>, server: Option<&str>) -> Result<Core> {
     let command = d.cli.trim_start_matches("pointman ");
     if d.callers.iter().all(|c| c == "people") {
         let summary = d.doc.split_inclusive(". ").next().unwrap_or(&d.doc).trim().to_string();

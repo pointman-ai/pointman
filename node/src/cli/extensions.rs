@@ -1260,6 +1260,16 @@ pub(crate) fn installed_manifest(id: &str) -> Result<Manifest> {
     Manifest::load(&find(&dir, id, &outside(&dir, &state, id))?)
 }
 
+/// The extensions installed on this machine that run here, by id.
+pub(crate) fn installed_ids() -> Vec<String> {
+    let mut ids: Vec<String> = std::fs::read_dir(config::extensions_dir(None))
+        .map(|d| d.filter_map(Result::ok).filter_map(|e| e.file_name().into_string().ok()).collect())
+        .unwrap_or_default();
+    ids.retain(|id| installed_manifest(id).is_ok_and(|m| m.runs_here()));
+    ids.sort();
+    ids
+}
+
 /// When what was just installed takes effect, by its kind (as the apps' install says it). The node starts
 /// every kind with a process the same way, Resolve's and MCP servers too (there's no built-in bridge since
 /// the Python node went, MB-283).

@@ -1394,6 +1394,7 @@
     "secrets run",
     "permissions add",
     "permissions remove",
+    "config list",
     "config edit",
     "config set",
     "config unset",
