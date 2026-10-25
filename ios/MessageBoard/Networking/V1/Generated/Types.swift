@@ -271,6 +271,66 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/available`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/available/get(listAvailable)`.
     func listAvailable(_ input: Operations.ListAvailable.Input) async throws -> Operations.ListAvailable.Output
+    /// Calls in threads you can see, the newest first: a thread's, or the live ones.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/calls`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/get(listCalls)`.
+    func listCalls(_ input: Operations.ListCalls.Input) async throws -> Operations.ListCalls.Output
+    /// One call, live or ended, in a thread you can see.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/calls/{call}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/get(getCall)`.
+    func getCall(_ input: Operations.GetCall.Input) async throws -> Operations.GetCall.Output
+    /// Your own mute or hand in a call you're in: every device and its node hear of it (call.member).
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/calls/{call}/members/{member}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/members/{member}/patch(updateCallMember)`.
+    func updateCallMember(_ input: Operations.UpdateCallMember.Input) async throws -> Operations.UpdateCallMember.Output
+    /// Its node's only: final captions, in order, kept for the transcript.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:caption`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:caption/post(captionCall)`.
+    func captionCall(_ input: Operations.CaptionCall.Input) async throws -> Operations.CaptionCall.Output
+    /// Its node's only: the call ended (EMPTY, ERROR or SHUTDOWN). Core puts the transcript on its card: its latest lines, and all of it as a file on the card when it doesn't fit.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:close`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:close/post(closeCall)`.
+    func closeCall(_ input: Operations.CloseCall.Input) async throws -> Operations.CloseCall.Output
+    /// End a call for everyone in it (END_REASON_ENDED): someone in it, or whoever started it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:end`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:end/post(endCall)`.
+    func endCall(_ input: Operations.EndCall.Input) async throws -> Operations.EndCall.Output
+    /// Bring more agents into a live call you're in (call.invite).
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:invite`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:invite/post(inviteCall)`.
+    func inviteCall(_ input: Operations.InviteCall.Input) async throws -> Operations.InviteCall.Output
+    /// Join a live call in a thread you can see (VOICE-15), else refused. Core keeps that you joined (until you leave), and your device then opens the call's pane (CreatePane with `call`); you're in its members once its node says the pane attached.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:join`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:join/post(joinCall)`.
+    func joinCall(_ input: Operations.JoinCall.Input) async throws -> Operations.JoinCall.Output
+    /// Leave a call: its node lets your devices' panes go (call.member, `left`).
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:leave`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:leave/post(leaveCall)`.
+    func leaveCall(_ input: Operations.LeaveCall.Input) async throws -> Operations.LeaveCall.Output
+    /// Its node's only: who's in the call now, all of them each time (the first report makes a starting call live).
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:report`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:report/post(reportCall)`.
+    func reportCall(_ input: Operations.ReportCall.Input) async throws -> Operations.ReportCall.Output
+    /// Show something in a live call you're in, a person's or an agent's: posted in its thread with `call` set, and shown under your face on every device in it (call.show). Only its members.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:show`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:show/post(showCall)`.
+    func showCall(_ input: Operations.ShowCall.Input) async throws -> Operations.ShowCall.Output
+    /// Start a call in a thread you can post in (an archived one refuses), with the agents to bring in. Its node is the machine you name, else the first agent's, else the workspace's `calls.machine`. One live call a thread: a second is refused (409) with the live one in `more`. Core posts its card, then asks its node (call.start); it's live once the node takes it, and ends with END_REASON_ERROR if none does in 30 s.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls:start`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls:start/post(startCall)`.
+    func startCall(_ input: Operations.StartCall.Input) async throws -> Operations.StartCall.Output
     /// Every channel you can read, and your DMs, the most recently active first, each with what's unread for you.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/channels`.
@@ -2066,6 +2126,184 @@ extension APIProtocol {
             path: path,
             query: query,
             headers: headers
+        ))
+    }
+    /// Calls in threads you can see, the newest first: a thread's, or the live ones.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/calls`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/get(listCalls)`.
+    internal func listCalls(
+        path: Operations.ListCalls.Input.Path,
+        query: Operations.ListCalls.Input.Query = .init(),
+        headers: Operations.ListCalls.Input.Headers = .init()
+    ) async throws -> Operations.ListCalls.Output {
+        try await listCalls(Operations.ListCalls.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// One call, live or ended, in a thread you can see.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/calls/{call}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/get(getCall)`.
+    internal func getCall(
+        path: Operations.GetCall.Input.Path,
+        headers: Operations.GetCall.Input.Headers = .init()
+    ) async throws -> Operations.GetCall.Output {
+        try await getCall(Operations.GetCall.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Your own mute or hand in a call you're in: every device and its node hear of it (call.member).
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/calls/{call}/members/{member}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/members/{member}/patch(updateCallMember)`.
+    internal func updateCallMember(
+        path: Operations.UpdateCallMember.Input.Path,
+        headers: Operations.UpdateCallMember.Input.Headers = .init(),
+        body: Operations.UpdateCallMember.Input.Body
+    ) async throws -> Operations.UpdateCallMember.Output {
+        try await updateCallMember(Operations.UpdateCallMember.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Its node's only: final captions, in order, kept for the transcript.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:caption`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:caption/post(captionCall)`.
+    internal func captionCall(
+        path: Operations.CaptionCall.Input.Path,
+        headers: Operations.CaptionCall.Input.Headers = .init(),
+        body: Operations.CaptionCall.Input.Body
+    ) async throws -> Operations.CaptionCall.Output {
+        try await captionCall(Operations.CaptionCall.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Its node's only: the call ended (EMPTY, ERROR or SHUTDOWN). Core puts the transcript on its card: its latest lines, and all of it as a file on the card when it doesn't fit.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:close`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:close/post(closeCall)`.
+    internal func closeCall(
+        path: Operations.CloseCall.Input.Path,
+        headers: Operations.CloseCall.Input.Headers = .init(),
+        body: Operations.CloseCall.Input.Body
+    ) async throws -> Operations.CloseCall.Output {
+        try await closeCall(Operations.CloseCall.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// End a call for everyone in it (END_REASON_ENDED): someone in it, or whoever started it.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:end`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:end/post(endCall)`.
+    internal func endCall(
+        path: Operations.EndCall.Input.Path,
+        headers: Operations.EndCall.Input.Headers = .init(),
+        body: Operations.EndCall.Input.Body
+    ) async throws -> Operations.EndCall.Output {
+        try await endCall(Operations.EndCall.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Bring more agents into a live call you're in (call.invite).
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:invite`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:invite/post(inviteCall)`.
+    internal func inviteCall(
+        path: Operations.InviteCall.Input.Path,
+        headers: Operations.InviteCall.Input.Headers = .init(),
+        body: Operations.InviteCall.Input.Body
+    ) async throws -> Operations.InviteCall.Output {
+        try await inviteCall(Operations.InviteCall.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Join a live call in a thread you can see (VOICE-15), else refused. Core keeps that you joined (until you leave), and your device then opens the call's pane (CreatePane with `call`); you're in its members once its node says the pane attached.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:join`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:join/post(joinCall)`.
+    internal func joinCall(
+        path: Operations.JoinCall.Input.Path,
+        headers: Operations.JoinCall.Input.Headers = .init(),
+        body: Operations.JoinCall.Input.Body
+    ) async throws -> Operations.JoinCall.Output {
+        try await joinCall(Operations.JoinCall.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Leave a call: its node lets your devices' panes go (call.member, `left`).
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:leave`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:leave/post(leaveCall)`.
+    internal func leaveCall(
+        path: Operations.LeaveCall.Input.Path,
+        headers: Operations.LeaveCall.Input.Headers = .init(),
+        body: Operations.LeaveCall.Input.Body
+    ) async throws -> Operations.LeaveCall.Output {
+        try await leaveCall(Operations.LeaveCall.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Its node's only: who's in the call now, all of them each time (the first report makes a starting call live).
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:report`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:report/post(reportCall)`.
+    internal func reportCall(
+        path: Operations.ReportCall.Input.Path,
+        headers: Operations.ReportCall.Input.Headers = .init(),
+        body: Operations.ReportCall.Input.Body
+    ) async throws -> Operations.ReportCall.Output {
+        try await reportCall(Operations.ReportCall.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Show something in a live call you're in, a person's or an agent's: posted in its thread with `call` set, and shown under your face on every device in it (call.show). Only its members.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:show`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:show/post(showCall)`.
+    internal func showCall(
+        path: Operations.ShowCall.Input.Path,
+        headers: Operations.ShowCall.Input.Headers = .init(),
+        body: Operations.ShowCall.Input.Body
+    ) async throws -> Operations.ShowCall.Output {
+        try await showCall(Operations.ShowCall.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Start a call in a thread you can post in (an archived one refuses), with the agents to bring in. Its node is the machine you name, else the first agent's, else the workspace's `calls.machine`. One live call a thread: a second is refused (409) with the live one in `more`. Core posts its card, then asks its node (call.start); it's live once the node takes it, and ends with END_REASON_ERROR if none does in 30 s.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls:start`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls:start/post(startCall)`.
+    internal func startCall(
+        path: Operations.StartCall.Input.Path,
+        headers: Operations.StartCall.Input.Headers = .init(),
+        body: Operations.StartCall.Input.Body
+    ) async throws -> Operations.StartCall.Output {
+        try await startCall(Operations.StartCall.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// Every channel you can read, and your DMs, the most recently active first, each with what's unread for you.
