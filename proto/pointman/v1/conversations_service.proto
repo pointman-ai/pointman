@@ -64,6 +64,16 @@ service ThreadService {
   rpc CreateThread(CreateThreadRequest) returns (CreateThreadResponse);
   // Rename a thread: whoever started it, or the workspace's owners and admins.
   rpc UpdateThread(UpdateThreadRequest) returns (UpdateThreadResponse);
+  // Archive a thread (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits,
+  // reactions, pins, a new title) from anyone, until it's restored. Its sync pauses. A person's: anyone in the
+  // workspace but guests, and in a DM its people.
+  rpc ArchiveThread(ArchiveThreadRequest) returns (ArchiveThreadResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Bring an archived thread back as it was, its sync too. Who may: as for archiving.
+  rpc RestoreThread(RestoreThreadRequest) returns (RestoreThreadResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
   // Search threads and tasks by words and by meaning, best first: a thread by its best posts, raised by how often
   // people found what they wanted in it and by recent activity. The same filters as SearchPosts.
   rpc SearchThreads(SearchThreadsRequest) returns (SearchThreadsResponse) {
@@ -172,6 +182,8 @@ message ListThreadsRequest {
     ProjectRef project = 4;
   }
   PageRequest page = 3;
+  // Only archived threads (true) or only open ones (false); unset: both.
+  optional bool archived = 5;
 }
 message ListThreadsResponse {
   repeated Thread threads = 1;
@@ -383,6 +395,26 @@ message CreateThreadResponse {
 
 // What UpdateThread answers: the thread, with the summaries of what it links.
 message UpdateThreadResponse {
+  Thread thread = 1;
+  Linked linked = 2;
+}
+message ArchiveThreadRequest {
+  WorkspaceId workspace = 1;
+  // The thread.
+  ThreadId thread = 2 [(buf.validate.field).required = true];
+}
+// What ArchiveThread answers: the thread, archived, with the summaries of what it links.
+message ArchiveThreadResponse {
+  Thread thread = 1;
+  Linked linked = 2;
+}
+message RestoreThreadRequest {
+  WorkspaceId workspace = 1;
+  // The thread.
+  ThreadId thread = 2 [(buf.validate.field).required = true];
+}
+// What RestoreThread answers: the thread, open again, with the summaries of what it links.
+message RestoreThreadResponse {
   Thread thread = 1;
   Linked linked = 2;
 }

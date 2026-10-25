@@ -77,6 +77,8 @@ message Event {
     ConfigUpdated config_updated = 47;
     ThemesUpdated themes_updated = 48;
     DeviceUpdated device_updated = 49;
+    ThreadArchived thread_archived = 50;
+    ThreadRestored thread_restored = 51;
   }
 
   // Your badges after a post came, went or was read, so an app needn't ask.
@@ -185,6 +187,17 @@ message Event {
   // A deleted channel brought back: as your list has it now.
   message ChannelRestored {
     optional Channel channel = 1;
+  }
+
+  // A thread archived (MB-638): as it is now, with archived_at and archived_by. Nothing changes in it until it's
+  // restored.
+  message ThreadArchived {
+    Thread thread = 1;
+  }
+
+  // An archived thread restored: as it is now, open again.
+  message ThreadRestored {
+    Thread thread = 1;
   }
 
   // Someone joined the workspace.

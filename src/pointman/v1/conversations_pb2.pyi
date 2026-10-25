@@ -87,7 +87,7 @@ class ChannelSummary(_message.Message):
     def __init__(self, id: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., kind: _Optional[_Union[Channel.Kind, str]] = ..., name: _Optional[str] = ...) -> None: ...
 
 class Thread(_message.Message):
-    __slots__ = ("id", "channel", "title", "started_by", "created_at", "last_post_at", "replies", "item", "preview", "last_post", "file_count", "first_file", "unread", "mentions", "read_through", "sync")
+    __slots__ = ("id", "channel", "title", "started_by", "created_at", "last_post_at", "replies", "item", "preview", "last_post", "file_count", "first_file", "unread", "mentions", "read_through", "sync", "archived_at", "archived_by")
     class Sync(_message.Message):
         __slots__ = ("id", "path", "paused")
         ID_FIELD_NUMBER: _ClassVar[int]
@@ -113,6 +113,8 @@ class Thread(_message.Message):
     MENTIONS_FIELD_NUMBER: _ClassVar[int]
     READ_THROUGH_FIELD_NUMBER: _ClassVar[int]
     SYNC_FIELD_NUMBER: _ClassVar[int]
+    ARCHIVED_AT_FIELD_NUMBER: _ClassVar[int]
+    ARCHIVED_BY_FIELD_NUMBER: _ClassVar[int]
     id: _ids_pb2.ThreadId
     channel: _ids_pb2.ChannelId
     title: str
@@ -129,7 +131,9 @@ class Thread(_message.Message):
     mentions: int
     read_through: _ids_pb2.PostId
     sync: Thread.Sync
-    def __init__(self, id: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., channel: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., title: _Optional[str] = ..., started_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_post_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., replies: _Optional[int] = ..., item: _Optional[_Union[_ids_pb2.ObjectId, _Mapping]] = ..., preview: _Optional[str] = ..., last_post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., file_count: _Optional[int] = ..., first_file: _Optional[_Union[_ids_pb2.FileId, _Mapping]] = ..., unread: _Optional[int] = ..., mentions: _Optional[int] = ..., read_through: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., sync: _Optional[_Union[Thread.Sync, _Mapping]] = ...) -> None: ...
+    archived_at: _timestamp_pb2.Timestamp
+    archived_by: _ids_pb2.MemberId
+    def __init__(self, id: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., channel: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., title: _Optional[str] = ..., started_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_post_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., replies: _Optional[int] = ..., item: _Optional[_Union[_ids_pb2.ObjectId, _Mapping]] = ..., preview: _Optional[str] = ..., last_post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., file_count: _Optional[int] = ..., first_file: _Optional[_Union[_ids_pb2.FileId, _Mapping]] = ..., unread: _Optional[int] = ..., mentions: _Optional[int] = ..., read_through: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., sync: _Optional[_Union[Thread.Sync, _Mapping]] = ..., archived_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., archived_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ...) -> None: ...
 
 class ThreadSummary(_message.Message):
     __slots__ = ("id", "title", "channel")

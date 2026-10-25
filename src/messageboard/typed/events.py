@@ -30,7 +30,7 @@ KINDS = {k.replace(".", "_"): k for k in (
     "member.updated", "run.updated", "agent.updated", "job.updated", "work.updated", "node.updated",
     "extension.updated", "item.created", "item.updated", "item.moved", "project.updated", "project.archived",
     "project.restored", "needs_you.changed", "today.updated", "approval.created", "approval.updated", "layout.updated",
-    "pane.controlled", "config.updated", "themes.updated", "device.updated")}
+    "pane.controlled", "config.updated", "themes.updated", "device.updated", "thread.archived", "thread.restored")}
 assert set(KINDS) == PAYLOADS, "every /v1 kind has its payload in events.proto, and no other"
 WITH_POST = ("thread_created", "post_created", "post_edited", "reaction_changed", "question_updated",
              "permission_updated")
