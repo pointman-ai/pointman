@@ -64,6 +64,8 @@ protocol CallPlace: AnyObject {
     /// any call this device knows, live or ended, by its id; `load` asks core for one it doesn't
     func call(_ id: String) -> CallLook?
     func load(_ id: String) async
+    /// asks core for the thread's live call, for a thread opened after it started
+    func refresh(thread: Int) async
     /// who's talking now in mine (handles)
     var speaking: Set<String> { get }
     /// your mute and hand in mine
@@ -88,7 +90,53 @@ enum CallPlaces {
 
 extension AppModel {
     /// The calls this device knows (CallStore), or a test's stand-in.
-    var callPlace: (any CallPlace)? { CallPlaces.standIn }
+    var callPlace: (any CallPlace)? { CallPlaces.standIn ?? CallStoreLooks(store: calls, model: self) }
+
+    /// a member's handle from their `mem_N`, or the id where the board doesn't know them
+    func handle(ofMember id: String) -> String {
+        members.first { "mem_\($0.id)" == id }?.handle ?? id
+    }
+}
+
+/// CallStore through CallPlace: its CallStates with handles in place of `mem_N`, and its calls as the views make them.
+/// Made at each use; what it reads of the store is observed as the store's own.
+@MainActor
+final class CallStoreLooks: CallPlace {
+    let store: CallStore
+    let model: AppModel
+
+    init(store: CallStore, model: AppModel) {
+        self.store = store
+        self.model = model
+    }
+
+    func look(_ c: CallState?) -> CallLook? {
+        guard let c else { return nil }
+        let phase: CallLook.Phase = switch c.state {
+        case .starting: .starting
+        case .live: .live
+        case .ended: .ended
+        }
+        return CallLook(id: c.id, thread: c.thread, phase: phase, machine: c.machine, startedAt: c.startedAt, endedAt: c.endedAt,
+                        endReason: c.endReason?.rawValue, endedBy: c.endedBy.map(model.handle(ofMember:)),
+                        members: c.members.map { .init(handle: model.handle(ofMember: $0.member), agent: $0.agent, muted: $0.muted, hand: $0.hand) },
+                        joined: c.joined.map(model.handle(ofMember:)), agents: c.agents.map(model.handle(ofMember:)), post: c.post)
+    }
+
+    func live(thread: Int) -> CallLook? { look(store.live(thread: thread)) }
+    var mine: CallLook? { look(store.mine) }
+    func call(_ id: String) -> CallLook? { look(store.call(id)) }
+    func load(_ id: String) async { _ = await store.load(id) }
+    func refresh(thread: Int) async { await store.refresh(thread: thread) }
+    var speaking: Set<String> { store.speaking }
+    var muted: Bool { store.myMember?.muted ?? false }
+    var handUp: Bool { store.myMember?.hand ?? false }
+    func start(thread: Int, agents: [Int]) async throws { _ = try await store.start(thread: thread, agents: agents.map { "mem_\($0)" }) }
+    func join(_ call: String) async throws { _ = try await store.join(call) }
+    func open() { store.open() }
+    func leave() async { await store.leave() }
+    func mute(_ on: Bool) async { await store.mute(on) }
+    func hand(_ up: Bool) async { await store.hand(up) }
 }
 
 // MARK: - who to bring in
@@ -406,6 +454,7 @@ struct CallButton: View {
             }
         }
         .accessibilityIdentifier("thread-call")
+        .task(id: thread) { await model.callPlace?.refresh(thread: thread) }    // a call that started before it opened
         #if os(macOS)
         .popover(isPresented: $picking, arrowEdge: .bottom) {
             StartCallPicker(thread: thread, posts: posts) { picking = false }

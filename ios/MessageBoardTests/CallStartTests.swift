@@ -124,12 +124,32 @@ final class CallStartTests: XCTestCase {
         try await until { model.notice?.hasPrefix("Couldn't join the call") == true }
     }
 
-    func testWithNoCallsHereTheToggleSaysSo() {
+    /// CallStore's calls as the views see them: handles for `mem_N`, its phase and end in words.
+    func testTheStoresCallsInHandles() {
         let model = Self.model()
-        var asked = false
-        CallToggle.run(thread: 21420, model: model) { asked = true }
-        XCTAssertFalse(asked)
-        XCTAssertEqual(model.notice, "Calls aren't on this board yet")
+        var call = CallState(id: "call_5", thread: 21420, machine: "mac-m4", state: .live, startedBy: "mem_9", startedAt: Date(),
+                             members: [.init(member: "mem_9"), .init(member: "mem_16", agent: true, muted: true, hand: true)],
+                             joined: ["mem_9", "mem_16"], agents: ["mem_16", "mem_17", "mem_99"], post: 900)
+        model.calls.take(call)
+        let live = model.callPlace?.live(thread: 21420)
+        XCTAssertEqual(live?.id, "call_5")
+        XCTAssertEqual(live?.phase, .live)
+        XCTAssertEqual(live?.members, [.init(handle: "james"), .init(handle: "loupe", agent: true, muted: true, hand: true)])
+        XCTAssertEqual(live?.agents, ["loupe", "cairn", "mem_99"])            // one the board doesn't know keeps its id
+        XCTAssertEqual(live?.post, 900)
+        XCTAssertEqual(CallButtonState(thread: 21420, calls: model.callPlace), .join("call_5"))
+        call.state = .ended
+        call.endReason = .ended
+        call.endedBy = "mem_9"
+        call.members = []
+        model.calls.take(call)
+        XCTAssertNil(model.callPlace?.live(thread: 21420))
+        let ended = model.callPlace?.call("call_5")
+        XCTAssertEqual(ended?.phase, .ended)
+        XCTAssertEqual(ended?.endReason, "ended")
+        XCTAssertEqual(ended?.endedBy, "james")
+        XCTAssertEqual(ended?.joined, ["james", "loupe"])
+        XCTAssertEqual(CallButtonState(thread: 21420, calls: model.callPlace), .start)
     }
 
     func testARowsMenuAsksForThePickerOnTheRoot() async throws {
@@ -328,6 +348,7 @@ final class CallsStandIn: CallPlace {
     var mine: CallLook? { mineId.flatMap { calls[$0] } }
     func call(_ id: String) -> CallLook? { calls[id] }
     func load(_ id: String) async { asked.append("load \(id)") }
+    func refresh(thread: Int) async { asked.append("refresh \(thread)") }
 
     func start(thread: Int, agents: [Int]) async throws {
         asked.append("start \(thread) \(agents)")
