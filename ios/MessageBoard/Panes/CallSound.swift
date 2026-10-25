@@ -209,7 +209,7 @@ final class CallSound: CallSoundIO {
                                     options: mic ? [.defaultToSpeaker, .allowBluetooth] : [])
             try session.setActive(true)
         } catch {
-            ends.failed("The call's sound couldn't start: \(error.localizedDescription)")
+            ends.failed(LoadFailure.line("The call's sound couldn't start", error))
             return
         }
         #endif
@@ -221,7 +221,7 @@ final class CallSound: CallSoundIO {
             engine.prepare()
             try engine.start()
         } catch {
-            ends.failed("The call's sound couldn't start: \(error.localizedDescription)")
+            ends.failed(LoadFailure.line("The call's sound couldn't start", error))
             return
         }
         watch()
@@ -312,7 +312,7 @@ final class CallSound: CallSoundIO {
             engine.prepare()
             try engine.start()
         } catch {
-            ends.failed("The call's sound stopped when the audio device changed: \(error.localizedDescription)")
+            ends.failed(LoadFailure.line("The call's sound stopped when the audio device changed", error))
         }
     }
 
