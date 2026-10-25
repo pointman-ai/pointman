@@ -396,13 +396,15 @@
     },
     {
       "name": "threads",
-      "usage": "/threads list [flags] · /threads get <thread> [flags] · /threads create <title> --channel <channel id> [flags] · /threads update <thread> --title <a title> · /threads search --query <text> [flags]",
-      "summary": "threads: list, get, create, update, search",
+      "usage": "/threads list [flags] · /threads get <thread> [flags] · /threads create <title> --channel <channel id> [flags] · /threads update <thread> --title <a title> · /threads archive <thread> · /threads restore <thread> · /threads search --query <text> [flags]",
+      "summary": "threads: list, get, create, update, archive, restore, search",
       "verbs": [
         "list",
         "get",
         "create",
         "update",
+        "archive",
+        "restore",
         "search"
       ],
       "thread": false,
