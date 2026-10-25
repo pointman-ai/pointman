@@ -25,6 +25,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::behaviors::{body, find, valid_id};
+use crate::types::pointman::v1::MissingDependency;
 
 /// The kind a node lists when it runs profiles: core spawns from one only on such a node.
 pub const KIND: &str = "agent.profile";
@@ -174,23 +175,43 @@ fn text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
 }
 
-/// `missing` as a wake has it: each one that reads (an extension's id), and why each other one was left out.
+/// Each one that's an extension's id, once, and why each other one was left out.
+fn checked(items: impl IntoIterator<Item = Result<Missing, String>>) -> (Vec<Missing>, Vec<String>) {
+    let (mut ok, mut problems) = (Vec::<Missing>::new(), vec![]);
+    for item in items {
+        match item {
+            Ok(m) if !valid_id(&m.id) => problems.push(format!("missing {:?}: not an extension id", m.id)),
+            Ok(m) if ok.iter().any(|o| o.id == m.id) => {}
+            Ok(m) => ok.push(m),
+            Err(e) => problems.push(e),
+        }
+    }
+    (ok, problems)
+}
+
+fn missing(m: &MissingDependency) -> Missing {
+    Missing { id: m.id.clone(), why: m.why.clone().unwrap_or_default(), how: m.how.clone().unwrap_or_default() }
+}
+
+/// `missing` as a wake has it (jobs.proto's MissingDependency): each one that reads (an extension's id), and why
+/// each other one was left out.
+pub fn missing_of(items: &[MissingDependency]) -> (Vec<Missing>, Vec<String>) {
+    checked(items.iter().map(|m| Ok(missing(m))))
+}
+
+/// [`missing_of`] for `missing` in today's JSON, each one read through its message.
+#[cfg(test)]
 pub fn parse_missing(v: Option<&Value>) -> Result<(Vec<Missing>, Vec<String>), String> {
     let items = match v {
         None | Some(Value::Null) => return Ok((vec![], vec![])),
         Some(Value::Array(a)) => a,
         Some(_) => return Err("missing: a list of {id, why, how}".into()),
     };
-    let (mut ok, mut problems) = (Vec::<Missing>::new(), vec![]);
-    for item in items {
-        match serde_json::from_value::<Missing>(item.clone()) {
-            Ok(m) if !valid_id(&m.id) => problems.push(format!("missing {:?}: not an extension id", m.id)),
-            Ok(m) if ok.iter().any(|o| o.id == m.id) => {}
-            Ok(m) => ok.push(m),
-            Err(e) => problems.push(format!("missing {item}: {e}")),
-        }
-    }
-    Ok((ok, problems))
+    Ok(checked(
+        items.iter().map(|item| {
+            crate::jobparams::v1(item).map(|m| missing(&m)).map_err(|e| format!("missing {item}: {e}"))
+        }),
+    ))
 }
 
 /// The prompt's line for what's missing, or None when nothing is: one line, each dependency with its why and how.

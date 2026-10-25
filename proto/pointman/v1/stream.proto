@@ -1,0 +1,510 @@
+// The stream's frames (docs/dev/stream.md, protocol 2; TYPES-6, the wire from TYPES-12): one WebSocket between core
+// and each node or app, and every frame on it one of these, in protobuf's standard JSON. A reader skips a frame, an op
+// or a field it doesn't know, and never refuses one for it.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/events.proto";
+import "pointman/v1/jobs.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/panes.proto";
+import "pointman/v1/people.proto";
+import "pointman/v1/signed.proto";
+import "pointman/v1/terminals.proto";
+
+// One frame: which kind it is is which of these is set. None set: a kind this reader doesn't know, skipped.
+message Frame {
+  oneof kind {
+    // node → core, first: who it is and what it takes.
+    NodeHelloFrame node_hello = 1;
+    // app → core, first: which app, and where its events start.
+    AppHelloFrame app_hello = 2;
+    // core → node: its hello is accepted.
+    NodeWelcomeFrame node_welcome = 3;
+    // core → app: its hello is accepted, and where its events start.
+    AppWelcomeFrame app_welcome = 4;
+    // node or app → core: one request to core's HTTP API.
+    CallFrame call = 5;
+    // core → node or app: a call's answer.
+    ReplyFrame reply = 6;
+    // core → node: a job, now this node's.
+    CommandFrame command = 7;
+    // core → node: one of its jobs was cancelled.
+    CancelFrame cancel = 8;
+    // node → core: what it takes changed.
+    UpdateFrame update = 9;
+    // core → node or app: why core is about to close, or dropped a frame.
+    ErrorFrame error = 10;
+    // core → node: a person's settings changed; read them again.
+    ConfigFrame config = 11;
+    // core → node: a person's themes changed; read them again.
+    ThemesFrame themes = 12;
+    // core → app: something happened in its person's workspaces.
+    EventFrame event = 13;
+    // core → app: too far behind to replay; reload, then follow from here.
+    GapFrame gap = 14;
+    // app ↔ node, through core: a terminal's sealed bytes.
+    TermFrame term = 15;
+    // app ↔ node, through core (and core itself): a terminal's control.
+    TermCtlFrame term_ctl = 16;
+    // node ↔ app, through core: a pane's content and inputs.
+    PaneFrame pane = 17;
+    // node ↔ app, through core (and core itself): a pane's control.
+    PaneCtlFrame pane_ctl = 18;
+    // app → core: the panes it shows now.
+    PanesHeldFrame panes_held = 19;
+  }
+}
+
+// What a node takes: in its hello, and again whenever it changes.
+message NodeOffer {
+  // The job kinds it takes: core's own and its running extensions' commands. Core keeps the first 512, each at most
+  // 64 characters.
+  repeated string kinds = 1;
+  // The extensions it runs (docs/dev/extensions.md). Core keeps the first 256.
+  repeated Extension extensions = 2;
+  // The coding clients installed there, which its agents can run on (node/src/clients.rs). Core keeps the first 16.
+  repeated Client clients = 3;
+
+  message Extension {
+    ExtensionId id = 1;
+    // Core keeps 32 characters.
+    string version = 2;
+    // running, starting, failed or off: an open list. Core keeps 16 characters.
+    string state = 3;
+    // Its sections for Today, from its manifest's [[today]] (docs/dev/today.md). Core keeps the first 8 that check.
+    repeated Section today = 4;
+  }
+  // A section an extension adds to Today: one of its blocks panes, opened on `target`.
+  message Section {
+    string id = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
+    string title = 2 [(buf.validate.field).string = {min_len: 1, max_len: 60}];
+    // One of its [[panes]].
+    string pane = 3 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
+    // What the pane is opened on: the extension's own settings, free-form (its manifest's `target`).
+    google.protobuf.Struct target = 4;
+  }
+  message Client {
+    // claude, codex, gemini…
+    string id = 1;
+    // The node's copy's, else npm's; empty when it can't be told.
+    string version = 2;
+    // pointman for the node's own copy; else how its person installed it: npm, cask, formula, native, nix, other.
+    string how = 3;
+  }
+}
+
+// A node's hello. Its token is a node's (kind `node`); a hello naming a machine its token doesn't speak for is refused
+// (4403).
+message NodeHelloFrame {
+  // The protocol it speaks: 2.
+  uint32 protocol = 1 [(buf.validate.field).uint32.gte = 1];
+  // What it goes by, like studio. Core keeps 64 characters.
+  string node = 2;
+  // The computer it runs on: commands meant for a machine go only to a node on it.
+  optional MachineId machine = 3;
+  // The node's version. Core keeps 32 characters.
+  string version = 4;
+  NodeOffer offer = 5;
+}
+
+// An app's hello (iPhone, iPad, the Mac app, a signed-in CLI). Its token is an app's: it takes no jobs.
+message AppHelloFrame {
+  uint32 protocol = 1 [(buf.validate.field).uint32.gte = 1];
+  // Which app, like iPhone. Core keeps 64 characters.
+  string app = 2;
+  string version = 3;
+  // The last event it applied: events come from after it. Unset: from now.
+  optional EventId after = 4;
+}
+
+message NodeWelcomeFrame {
+  uint32 protocol = 1;
+  // Core's version.
+  string core = 2;
+  // The name core knows the node by.
+  string node = 3;
+  // How often to ping; the node takes 5 to 120 s.
+  google.protobuf.Duration ping = 4;
+  // How long core holds a dropped node's panes for it to claim back; unset from a core that doesn't.
+  optional google.protobuf.Duration pane_resume = 5;
+  // The same for its terminals.
+  optional google.protobuf.Duration term_resume = 6;
+}
+
+message AppWelcomeFrame {
+  uint32 protocol = 1;
+  string core = 2;
+  string app = 3;
+  // Where its events start: the newest when its hello named none.
+  EventId cursor = 4;
+  google.protobuf.Duration ping = 5;
+  // This core keeps a shell open while no app looks, for its app to reattach.
+  bool keeps_shells = 6;
+}
+
+// Any path of core's HTTP API, run inside core as if it came over HTTPS with the stream's token (or the call's own).
+message CallFrame {
+  // The caller's own number for it: its reply has the same. Calls run side by side and answer in any order.
+  uint64 id = 1;
+  // GET, POST, PATCH, PUT or DELETE.
+  string method = 2 [(buf.validate.field).string.pattern = "^[A-Za-z]{1,16}$"];
+  // A path of core's API, like /v1/node/requests/412: not the stream's own, nor a file's.
+  string path = 3 [(buf.validate.field).string.prefix = "/"];
+  // The query: each value a string, number, bool or a list of them.
+  google.protobuf.Struct query = 4;
+  // Only authorization, x-mb-session, x-mb-machine, accept, content-type, mcp-protocol-version and mcp-session-id are
+  // kept; names in lower case.
+  map<string, string> headers = 5;
+  // Its body: JSON text, another API's own (an MCP request, a route's body), passed to core byte for byte and not
+  // read on the way, as node_socket.proto's bodies are. Unset: none.
+  optional string body = 6;
+}
+
+message ReplyFrame {
+  // The call's id.
+  uint64 id = 1;
+  int32 status = 2 [(buf.validate.field).int32 = {gte: 100, lte: 599}];
+  // The answer: JSON text, as core's route gave it, byte for byte (an answer that isn't JSON is a JSON string of its
+  // text). Unset: none. Over 8 MiB comes back as 413.
+  optional string body = 3;
+}
+
+// A job from core's request log, claimed for this node as /v1/node/requests/claim claims one. Sent again after a
+// reconnect while it runs: the same id is the same job.
+message CommandFrame {
+  JobId id = 1;
+  // A built-in kind (node_ping), or an extension's command (rota.status).
+  string kind = 2 [(buf.validate.field).string = {min_len: 1, max_len: 80}];
+  // What it's given: its kind's message (jobs.proto's JobParams), or an extension's command's own.
+  JobParams params = 3;
+  // The machine it's for; unset: any that can.
+  optional MachineId machine = 4;
+  google.protobuf.Timestamp created_at = 5;
+  // Who asked, by handle: an agent's share_file is posted as that agent.
+  optional MemberRef created_by = 6;
+}
+
+message CancelFrame {
+  // The job to stop; the node reports it with PATCH /v1/node/requests/{id}.
+  JobId id = 1;
+}
+
+// What the node takes now, all of it: it replaces what its hello (or the last update) said.
+message UpdateFrame {
+  NodeOffer offer = 1;
+}
+
+message ErrorFrame {
+  // One sentence: why.
+  string message = 1;
+}
+
+message ConfigFrame {
+  // The settings' new version: the node reads them again (GET /v1/node/config) and writes its files.
+  int32 version = 1;
+}
+
+message ThemesFrame {
+  int32 version = 1;
+}
+
+// An event, as GET /v1/workspaces/{ws}/events gives them, as its person may see it.
+message EventFrame {
+  // Its id is the app's cursor.
+  Event event = 1;
+  // The summaries of what it names.
+  Linked linked = 2;
+}
+
+message GapFrame {
+  // Follow from here, after reloading what it shows.
+  EventId cursor = 1;
+}
+
+// A terminal's bytes, relayed by id and never opened (docs/dev/terminals.md).
+message TermFrame {
+  TerminalId id = 1;
+  // Each side counts its own from 0.
+  uint64 seq = 2;
+  // ChaCha20-Poly1305 ciphertext and tag.
+  bytes data = 3;
+}
+
+// Where a node can be reached directly for a terminal or a pane (docs/dev/terminals.md, Direct paths): its listener,
+// iroh, or both.
+message DirectPath {
+  option (buf.validate.message).cel = {
+    id: "direct_path.where"
+    message: "a port or an iroh id"
+    expression: "has(this.port) || has(this.iroh)"
+  };
+  optional int32 port = 1 [(buf.validate.field).int32 = {gte: 1, lte: 65535}];
+  // Its addresses on the listener's port: at most 8, each IPv4 or IPv6 (a zone allowed).
+  repeated string addrs = 2 [(buf.validate.field).repeated = {
+    max_items: 8
+    items: {string: {pattern: "^[0-9A-Fa-f.:%a-z]{2,64}$"}}
+  }];
+  // Its iroh endpoint.
+  optional string iroh = 3 [(buf.validate.field).string.pattern = "^[a-z0-9]{1,64}$"];
+  // The iroh relay it's on.
+  optional string relay = 4 [(buf.validate.field).string = {prefix: "https://", max_len: 200}];
+}
+
+// A terminal's control. Who sends which: resize, keys and reattach an app's; opened, closed, direct, driver, resumed
+// and resume a node's; close either's; away core's. Core drops one from the wrong side.
+message TermCtlFrame {
+  // Unset only for resume, which names its terminals inside.
+  TerminalId id = 1;
+  oneof op {
+    Resize resize = 2;
+    Keys keys = 3;
+    Close close = 4;
+    Reattach reattach = 5;
+    Opened opened = 6;
+    Closed closed = 7;
+    Direct direct = 8;
+    Driver driver = 9;
+    Resumed resumed = 10;
+    Resume resume = 11;
+    Away away = 12;
+  }
+
+  // The app's size changed. The node's bounds: up to 1,000 columns and 500 rows.
+  message Resize {
+    int32 cols = 1 [(buf.validate.field).int32 = {gte: 1, lte: 1000}];
+    int32 rows = 2 [(buf.validate.field).int32 = {gte: 1, lte: 500}];
+  }
+  // An agent's session: the app may type (on) or not.
+  message Keys {
+    bool on = 1;
+  }
+  // Close it, and why. Core says close too: idle, app gone, too long.
+  message Close {
+    string reason = 1 [(buf.validate.field).string.max_len = 200];
+  }
+  // Its opening app is back: the node redraws it under a new epoch.
+  message Reattach {}
+  // It's open, at this size, and where the node can be reached for it directly.
+  message Opened {
+    int32 cols = 1 [(buf.validate.field).int32 = {gte: 1, lte: 1000}];
+    int32 rows = 2 [(buf.validate.field).int32 = {gte: 1, lte: 500}];
+    optional DirectPath direct = 3;
+  }
+  // It's closed, and why. On a direct terminal, what went on its paths (counted by the node; core records it).
+  message Closed {
+    string reason = 1 [(buf.validate.field).string.max_len = 200];
+    optional uint64 bytes_up = 2 [(buf.validate.field).uint64.lt = 4611686018427387904];
+    optional uint64 bytes_down = 3 [(buf.validate.field).uint64.lt = 4611686018427387904];
+  }
+  // A direct path attached or gone (on), where the node is now (direct), or both.
+  message Direct {
+    option (buf.validate.message).cel = {
+      id: "direct.said"
+      message: "on, direct or both"
+      expression: "has(this.on) || has(this.direct)"
+    };
+    optional bool on = 1;
+    optional DirectPath direct = 2;
+  }
+  // Who may read or type in a shell now: an agent until a time, or nobody (unset).
+  message Driver {
+    optional MemberRef agent = 1;
+    optional google.protobuf.Timestamp until = 2;
+    Terminal.DriverMode mode = 3;
+  }
+  // A reattach moved it to a new epoch; its key is the epoch's. The shell's screen comes next when `screen`.
+  message Resumed {
+    uint32 epoch = 1 [(buf.validate.field).uint32.gte = 1];
+    optional bool screen = 2;
+  }
+  // A node back on the stream names the terminals it still has, straight after its hello. Core takes the first 64.
+  message Resume {
+    repeated Claim terminals = 1;
+    message Claim {
+      TerminalId id = 1;
+      // The epoch it seals with now: above the last.
+      uint32 epoch = 2 [(buf.validate.field).uint32.gte = 1];
+    }
+  }
+  // Its node is away: the app waits for resumed, or closed.
+  message Away {}
+}
+
+// A pane's content and inputs (docs/dev/panes.md, Frames). set, edit, refused and file are the node's; input the
+// app's. A receiver drops a frame whose seq isn't above the last it took.
+message PaneFrame {
+  // Today's JSON Patch before the switch (TYPES-12): edit is the only way to change content now.
+  reserved 4;
+  reserved "patch";
+  PaneId id = 1;
+  // Each side counts its own from 0; core renumbers an app's inputs per pane.
+  uint64 seq = 2 [(buf.validate.field).uint64.lte = 9007199254740992];
+  oneof op {
+    // The whole content: a blocks pane's blocks, or a board pane's board.
+    PaneContent set = 3;
+    // Something done in the pane's content, for its extension.
+    PaneInput input = 5;
+    Refused refused = 6;
+    File file = 7;
+    // Changes to the content, in order, all or none (panes.proto's PaneEdit; typed/pane_edits.py applies them).
+    Edit edit = 8;
+  }
+
+  message Edit {
+    repeated PaneEdit edits = 1 [(buf.validate.field).repeated = {min_items: 1, max_items: 1000}];
+  }
+  // The input with that seq didn't apply, and why: the app undoes what it showed early.
+  message Refused {
+    uint64 input = 1 [(buf.validate.field).uint64.lte = 9007199254740992];
+    string reason = 2 [(buf.validate.field).string.max_len = 200];
+  }
+  // A page pane's file, for the app that asked (pane_ctl get); over 1 MiB it comes in parts, in order.
+  message File {
+    // The get's req.
+    uint64 req = 1 [(buf.validate.field).uint64.lte = 9007199254740992];
+    // Under the pane, never through ..
+    string path = 2 [(buf.validate.field).string.pattern = "^[A-Za-z0-9_][A-Za-z0-9_./-]{0,255}$"];
+    int32 status = 3 [(buf.validate.field).int32 = {gte: 100, lte: 599}];
+    // Its media type, like text/html; charset=utf-8.
+    string content_type = 4 [(buf.validate.field).string.pattern = "^[\\w.+-]+/[\\w.+-]+(; ?charset=[\\w-]+)?$"];
+    bytes data = 5;
+    // Which part, from 0.
+    uint64 part = 6 [(buf.validate.field).uint64.lte = 9007199254740992];
+    // More parts follow this one.
+    bool more = 7;
+  }
+}
+
+// A pane's control (docs/dev/panes.md, Control ops). opened, title, closed, direct, controlled and resume are the
+// node's; context, resend and get the app's; close either's (and core's); control core's. Core drops one from the
+// wrong side.
+message PaneCtlFrame {
+  // Unset only for resume, which names its panes inside.
+  PaneId id = 1;
+  oneof op {
+    Opened opened = 2;
+    Title title = 3;
+    Context context = 4;
+    Resend resend = 5;
+    Get get = 6;
+    Close close = 7;
+    Closed closed = 8;
+    Direct direct = 9;
+    Controlled controlled = 10;
+    Control control = 11;
+    Resume resume = 12;
+  }
+
+  // It's open; its content follows.
+  message Opened {
+    PaneFormat format = 1 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+    string title = 2 [(buf.validate.field).string.max_len = 200];
+    // A page's: which of its files the app loads.
+    optional string path = 3 [(buf.validate.field).string.pattern = "^[A-Za-z0-9_][A-Za-z0-9_./-]{0,255}$"];
+    // A video pane's frames (docs/dev/video.md).
+    optional Video video = 4;
+    // A call pane's sound, each way (docs/dev/call.md).
+    optional Call call = 5;
+    // A video or call pane's: where the app reaches the node for them.
+    optional DirectPath direct = 6;
+
+    message Video {
+      // mjpeg, h264…
+      string codec = 1 [(buf.validate.field).string.pattern = "^[a-z0-9]{1,16}$"];
+      uint32 width = 2 [(buf.validate.field).uint32 = {gte: 1, lte: 65535}];
+      uint32 height = 3 [(buf.validate.field).uint32 = {gte: 1, lte: 65535}];
+      double fps = 4 [(buf.validate.field).double = {gt: 0, lte: 1000}];
+      optional Audio audio = 5;
+    }
+    message Call {
+      // What the node sends.
+      Audio down = 1 [(buf.validate.field).required = true];
+      // What it wants from the mic.
+      Audio up = 2 [(buf.validate.field).required = true];
+    }
+    message Audio {
+      // opus…
+      string codec = 1 [(buf.validate.field).string.pattern = "^[a-z0-9]{1,16}$"];
+      uint32 rate = 2 [(buf.validate.field).uint32 = {gte: 8000, lte: 96000}];
+      uint32 channels = 3 [(buf.validate.field).uint32 = {gte: 1, lte: 2}];
+    }
+  }
+  message Title {
+    string title = 1 [(buf.validate.field).string.max_len = 200];
+  }
+  // What the person is looking at changed.
+  message Context {
+    PaneContext context = 1;
+  }
+  // Send the whole content again, as a set: a patch didn't apply in the app.
+  message Resend {}
+  // One of a page pane's files; a file frame answers, with the same req.
+  message Get {
+    string path = 1 [(buf.validate.field).string.pattern = "^[A-Za-z0-9_][A-Za-z0-9_./-]{0,255}$"];
+    uint64 req = 2 [(buf.validate.field).uint64.lte = 9007199254740992];
+  }
+  message Close {
+    string reason = 1 [(buf.validate.field).string.max_len = 200];
+  }
+  // It's closed. A video or call pane's bytes on its paths (recorded by core, not passed on).
+  message Closed {
+    string reason = 1 [(buf.validate.field).string.max_len = 200];
+    optional uint64 bytes_down = 2 [(buf.validate.field).uint64.lt = 4611686018427387904];
+    optional uint64 bytes_up = 3 [(buf.validate.field).uint64.lt = 4611686018427387904];
+    // Core's, to the apps, for a pane whose node never came back: when what it last showed was, which they keep.
+    optional google.protobuf.Timestamp as_of = 4;
+  }
+  // A video or call pane's path attached or gone (on), where the node is now (direct), or both.
+  message Direct {
+    option (buf.validate.message).cel = {
+      id: "direct.said"
+      message: "on, direct or both"
+      expression: "has(this.on) || has(this.direct)"
+    };
+    optional bool on = 1;
+    optional DirectPath direct = 2;
+  }
+  // Who controls the pane now (EXT-58) and until when; nobody (both unset), and why.
+  message Controlled {
+    optional google.protobuf.Timestamp until = 1;
+    optional Controller by = 2;
+    optional string reason = 3 [(buf.validate.field).string.max_len = 200];
+    message Controller {
+      MemberRef person = 1;
+      // The device's name, like James's MacBook Pro.
+      string device = 2 [(buf.validate.field).string.max_len = 64];
+    }
+  }
+  // A person's device grants control of the pane (signed), or ends it (unset). The node checks the grant again.
+  message Control {
+    optional Signed signed = 1;
+  }
+  // A node back on the stream names the panes it still has open, straight after its hello. Core takes the first 64.
+  message Resume {
+    repeated Claim panes = 1;
+    message Claim {
+      PaneId id = 1;
+      ExtensionId extension = 2;
+      // Which of the extension's panes.
+      string open = 3;
+      // What it's opened on: the extension's own, free-form.
+      google.protobuf.Struct target = 4;
+      // Whose it is.
+      MemberRef person = 5;
+      // The last input seq it had: core counts on from there.
+      optional uint64 up = 6 [(buf.validate.field).uint64.lte = 9007199254740992];
+    }
+  }
+}
+
+// The panes an app shows now, once per stream connection: core closes the others its token opened ("app let go").
+message PanesHeldFrame {
+  repeated PaneId ids = 1;
+}

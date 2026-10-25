@@ -161,8 +161,14 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(c.panesBar, .hidden)
         XCTAssertEqual(c.groups.map(\.name), ["work", "studio"], "in [groups]' order")
         XCTAssertEqual(c.groups.first?.devices, ["macbook-pro-3", "nixos"])
-        let event = try JSONDecoder().decode(Components.Schemas.ConfigOut.self, from: Data(json.utf8))
-        XCTAssertEqual(AppConfig(core: event), c, "a config.updated keeps them")
+        let typed = try BoardV1.decode(Components.Schemas.GetConfigResponse.self, from: Data(#"""
+        {"config": {"version": 7, "device": "iphone", "values": {"app.panes.bar": "hidden", "app.vignette": 0.4},
+                    "sources": {"app.panes.bar": "app.mobile.toml", "app.vignette": "app.toml"},
+                    "groups": [{"name": "work", "devices": ["macbook-pro-3", "nixos"]}, {"name": "studio", "devices": ["iphone"]}],
+                    "updatedBy": {"value": "mem_1"}},
+         "linked": {"members": [{"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}
+        """#.utf8))
+        XCTAssertEqual(AppConfig(try XCTUnwrap(typed.config), linked: Linked(typed.linked)), c, "GetConfig and config.updated keep them")
 
         let kept = try JSONDecoder().decode(AppConfig.self, from: Data(#"{"version": 3, "values": {"app.panes.bar": "always"}}"#.utf8))
         XCTAssertEqual(kept, AppConfig(version: 3, values: [AppConfig.barKey: .string("always")]))

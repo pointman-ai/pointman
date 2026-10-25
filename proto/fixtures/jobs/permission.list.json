@@ -1,0 +1,47 @@
+{
+  "kind": "permission.list",
+  "params": {},
+  "typed": {
+    "permissionList": {}
+  },
+  "result": {
+    "machine": "studio",
+    "file": "~/.claude/settings.json",
+    "lists": {
+      "permissions.allow": [
+        "Bash(git status:*)",
+        "Read"
+      ],
+      "permissions.ask": [],
+      "permissions.deny": [
+        "Bash(rm -rf:*)"
+      ],
+      "autoMode.allow": [
+        "$defaults"
+      ],
+      "autoMode.environment": []
+    }
+  },
+  "typedResult": {
+    "permissionList": {
+      "machine": {
+        "value": "studio"
+      },
+      "file": "~/.claude/settings.json",
+      "lists": {
+        "permissions.ask": [],
+        "permissions.deny": [
+          "Bash(rm -rf:*)"
+        ],
+        "autoMode.environment": [],
+        "autoMode.allow": [
+          "$defaults"
+        ],
+        "permissions.allow": [
+          "Bash(git status:*)",
+          "Read"
+        ]
+      }
+    }
+  }
+}

@@ -1,6 +1,7 @@
 """The extension side of the node's extension protocol (docs/dev/extensions.md, "Running an
-extension"). Standard library only: the node puts this module on a Python extension's path, so an
-extension's own environment never needs the board's packages.
+extension"; proto/pointman/extension/v1/protocol.proto). Standard library only: the node puts this module
+and its types (pointman_extension_types) on a Python extension's path, so an extension's own environment
+never needs the board's packages.
 
     from pointman_extension import Extension, Retry
 
@@ -15,6 +16,12 @@ extension's own environment never needs the board's packages.
     ext.every(10, poll_status, lane="demo")
     ext.run()
 
+What it says is protocol 2 (TYPES-9): JSON-RPC 2.0, each method's params and answer its messages in
+protobuf's standard JSON. Handlers get and return those messages, as pointman_extension_types has them
+(`types` here): `@ext.method("health.check")` gets a HealthCheckRequest and returns a
+HealthCheckResponse, `ext.request(types.FilesPublishRequest(body=…))` gives a FilesPublishResponse. A
+command's params and result, its events and checkpoints stay free-form (its manifest's), as dicts.
+
 Commands in the same lane run one at a time, on the lane's own thread, with its periodic tasks
 between them (Resolve's API must only ever be driven from one thread). A command with no lane gets
 a thread of its own.
@@ -27,29 +34,37 @@ pane's own thread, in order with its inputs, context and close (a mute never ove
 one for a pane it has closed is dropped.
 
 Panes (docs/dev/panes.md): an extension answers `pane.open` for each of its manifest's [[panes]],
-then keeps the pane up to date. Each pane's open, inputs, context and close run in order on a thread
-of its own. To keep one current, pane.show(blocks) (or show(board=…)) takes all of its content each
-time and sends only what changed, as patches by id, so the apps animate rows and numbers in place.
+then keeps the pane up to date. A blocks pane's content is a list of Blocks, each with a `name` of its
+own, unique in the pane. To keep one current, pane.show(blocks) (or show(board=…)) takes all of its
+content each time and sends only what changed, as PaneEdits (a block by its name, or a block's items by
+their ids), so the apps animate rows and numbers in place.
+
+    from pointman_extension_types import Block, Chart, Input
 
     @ext.pane("counter")
     def counter(pane):
         n = 0
 
+        def blocks():
+            return [Block(name="count", chart=Chart(type=Chart.Type.TYPE_STAT, title="Taps",
+                                                    data=Chart.Data(columns=["value"], rows=[[n]]))),
+                    Block(name="plus", input=Input(...))]
+
         @pane.on_input
-        def tap(event):
+        def tap(event):                     # a PaneInput: its kind, and its fields
             nonlocal n
-            if event["block"] != "plus":
+            if event.fields.get("block") != "plus":
                 raise Refused("only + works")
             n += 1
-            pane.update("count", value=n)          # a patch: /b/count/value
+            pane.show(blocks())             # an edit: the count block, replaced
 
-        return {"title": "Counter", "blocks": [{"type": "stat", "id": "count", "label": "Taps", "value": 0},
-                                               {"type": "actions", "id": "plus", "buttons": [...]}]}
+        return blocks()                     # its first content (or a PaneOpenResponse)
 """
 
 from __future__ import annotations
 
 import copy
+import dataclasses
 import itertools
 import json
 import queue
@@ -58,22 +73,42 @@ import threading
 import time
 import tomllib
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-PROTOCOL = 1
+import pointman_extension_types as types
+from pointman_extension_types import METHOD_OF, METHODS, Block, Message, PaneContent, PaneEdit
+
+PROTOCOL = types.Protocol.PROTOCOL_TYPED
 STREAM_IDLE = 30.0          # seconds a notification stream's thread waits for more before it stops
 CLOSED_KEPT = 1024          # closed panes remembered, so a late notification for one is dropped
+EDITS_MAX = 1000            # PaneEditRequest's edits at most
+FORMATS = {"blocks": types.PaneFormat.PANE_FORMAT_BLOCKS, "board": types.PaneFormat.PANE_FORMAT_BOARD,
+           "page": types.PaneFormat.PANE_FORMAT_PAGE, "video": types.PaneFormat.PANE_FORMAT_VIDEO,
+           "call": types.PaneFormat.PANE_FORMAT_CALL}
+ROLES = {"main": types.OutputRequest.Role.ROLE_MAIN, "proxy": types.OutputRequest.Role.ROLE_PROXY,
+         "poster": types.OutputRequest.Role.ROLE_POSTER, "thumb": types.OutputRequest.Role.ROLE_THUMB,
+         "contact_sheet": types.OutputRequest.Role.ROLE_CONTACT_SHEET}
+PANE_METHODS = ("pane.open", "pane.input", "pane.context", "pane.close")
+
+
+def _id_of(value: Any) -> str | None:
+    """An id as the JSON has it: a message's ({"value": "pane_12"}: PaneId, RunId), or a bare one."""
+    if isinstance(value, dict):
+        value = value.get("value")
+    if isinstance(value, (str, int)) and not isinstance(value, bool) and value != "":
+        return str(value)
+    return None
 
 
 def stream_key(method: str, params: Any) -> str:
     """Which stream a notification is in: its `live` session's, else its `pane`'s, else its method's."""
     if isinstance(params, dict):
-        for field in ("live", "pane"):
-            v = params.get(field)
-            if isinstance(v, (str, int)) and not isinstance(v, bool) and v != "":
-                return f"{field}:{v}"
+        for name in ("live", "pane"):
+            v = _id_of(params.get(name))
+            if v is not None:
+                return f"{name}:{v}"
     return f"method:{method}"
 
 
@@ -85,14 +120,22 @@ class Cancelled(Exception):
     pass
 
 
+class Refused(Exception):
+    """Turn down a pane's input: the app undoes what it showed early (a card snaps back) and shows
+    why, as `raise Refused("Linear decides when parents close")`."""
+
+
 class Job:
-    def __init__(self, ext: Extension, cid: str, kind: str, params: dict, work: Path, checkpoint: Any):
+    """One command: its CommandStartRequest (`request`), and the way back to the node."""
+
+    def __init__(self, ext: Extension, request: types.CommandStartRequest, work: Path):
         self._ext = ext
-        self.id = cid
-        self.kind = kind
-        self.params = params
+        self.request = request
+        self.id = request.id.value if request.id else ""
+        self.kind = request.kind
+        self.params: dict = request.params or {}       # as its manifest's params say
         self.work = work
-        self.checkpoint = checkpoint     # the last state saved, when resuming after a restart
+        self.checkpoint = request.checkpoint            # the last state saved, when resuming after a restart
         self._cancel = threading.Event()
 
     @property
@@ -104,224 +147,543 @@ class Job:
         if self._cancel.is_set():
             raise Cancelled("cancelled")
 
+    def _cid(self) -> types.CommandId:
+        return types.CommandId(value=self.id)
+
     def progress(self, fraction: float | None, stage: str | None = None, **detail) -> None:
-        self._ext.notify("progress", id=self.id, fraction=fraction, stage=stage, detail=detail)
+        self._ext.notify(types.ProgressRequest(id=self._cid(), fraction=fraction, stage=stage, detail=detail or None))
 
     def save(self, state: Any) -> None:
         """A checkpoint: given back as `job.checkpoint` if the command restarts."""
-        self._ext.notify("checkpoint", id=self.id, state=state)
+        self._ext.notify(types.CheckpointRequest(id=self._cid(), state=state))
 
-    def output(self, path: str | Path, *, kind: str, role: str = "main", meta: dict | None = None) -> None:
-        self._ext.notify("output", id=self.id, path=str(path), kind=kind, role=role, meta=meta or {})
-
-
-class Refused(Exception):
-    """Turn down a pane's input: the app undoes what it showed early (a card snaps back) and shows
-    why, as `raise Refused("Linear decides when parents close")`."""
+    def output(self, path: str | Path, *, kind: str, role: str | int = "main", meta: dict | None = None) -> None:
+        """A file it made, in its work folder. role: main (the one the node publishes), proxy, poster,
+        thumb, contact_sheet, or an OutputRequest.Role."""
+        r = role if isinstance(role, int) else ROLES[role]
+        self._ext.notify(types.OutputRequest(id=self._cid(), path=str(path), kind=kind, role=r, meta=meta or {}))
 
 
-def pointer(*parts) -> str:
-    """A patch path from its parts, each escaped (RFC 6901): pointer("b", "files", 2) is /b/files/2."""
-    return "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in parts)
+# ------------------------------------------------------------ a pane's edits, as the node applies them
+
+def apply_edits(content: PaneContent, edits: list[PaneEdit]) -> PaneContent:
+    """`content` with `edits` applied, as a new PaneContent; ValueError saying why if any can't apply, as the
+    node drops the whole list. The rules are messageboard/typed/pane_edits.py's (proto/fixtures/panes/
+    edits.json has the cases): a block by its name anywhere in the pane; a block's items (a list's, a
+    table's rows, a waterfall's spans, a traces block's rows, or a board's with no block named) by their
+    ids, each replaced where it is or added at the end."""
+    out = copy.deepcopy(content)
+    for n, e in enumerate(edits):
+        try:
+            _edit(out, e)
+        except ValueError as why:
+            raise ValueError(f"edit {n + 1}: {why}") from None
+    return out
 
 
-def changes(old: list, new: list) -> list[dict] | None:
-    """What changed from one `blocks` content to the next, as patches by id: a block's changed fields
-    are set, and a list that only grew gets its new entries added at the end (new comments slide in),
-    so the apps keep their tab and their scroll. None when the blocks themselves changed (added, gone,
-    moved or of another type): send all of it. Which tab is open is the person's, so `selected` never
-    goes."""
-    ops: list[dict] = []
-    return ops if _same_blocks(old, new, ops) else None
+def _edit(c: PaneContent, e: PaneEdit) -> None:
+    kind = e.which("edit")
+    if kind == "insert":
+        b = e.insert.block or Block()
+        if not b.name:
+            raise ValueError("a block to insert has no name")
+        if _find(c.blocks, b.name):
+            raise ValueError(f"there's a block {b.name!r} already")
+        names = {x.name for x in _walk(b) if x.name}
+        if names & {x.name for x in _walk_all(c.blocks)}:
+            raise ValueError(f"a block inside {b.name!r} has a name the pane has")
+        _place(c, e.insert, copy.deepcopy(b))
+    elif kind == "replace":
+        b = e.replace.block or Block()
+        at = _find(c.blocks, b.name)
+        if at is None:
+            raise ValueError(f"no block {b.name!r}")
+        siblings, i = at
+        new = copy.deepcopy(b)
+        if e.replace.keep_items:
+            _keep_items(siblings[i], new)
+        siblings[i] = new
+    elif kind == "remove":
+        at = _find(c.blocks, e.remove)
+        if at is None:
+            raise ValueError(f"no block {e.remove!r}")
+        siblings, i = at
+        del siblings[i]
+    elif kind == "move":
+        at = _find(c.blocks, e.move.block)
+        if at is None:
+            raise ValueError(f"no block {e.move.block!r}")
+        siblings, i = at
+        b = siblings.pop(i)
+        if e.move.parent is not None and any(x.name == e.move.parent for x in _walk(b)):
+            raise ValueError(f"{e.move.block!r} can't go inside itself")
+        _place(c, e.move, b)
+    elif kind == "put_items":
+        items, of = _items_of(c, e.put_items.block)
+        for item in e.put_items.items:
+            got = item.which("kind")
+            if got != of:
+                raise ValueError(f"a {got} item for a block of {of} items")
+            _put(items, of, copy.deepcopy(getattr(item, got)))
+    elif kind == "remove_items":
+        items, of = _items_of(c, e.remove_items.block)
+        for iid in e.remove_items.ids:
+            i = _index(items, of, iid)
+            if i is None:
+                raise ValueError(f"no item {iid!r}")
+            del items[i]
+    else:
+        raise ValueError("an edit of no kind this SDK knows")
 
 
-def _same_blocks(old, new, ops: list[dict]) -> bool:
-    if not isinstance(old, list) or not isinstance(new, list) or len(old) != len(new):
-        return False
-    pairs = list(zip(old, new))
-    if not all(isinstance(a, dict) and isinstance(b, dict) and isinstance(b.get("id"), str)
-               and a.get("id") == b["id"] and a.get("type") == b.get("type") for a, b in pairs):
-        return False
-    return all(_same_block(a, b, ops) for a, b in pairs)
+def _children(b: Block) -> list[list[Block]]:
+    """The lists of blocks inside a block: a stack's children, each tab's."""
+    if b.which("family") != "layout":
+        return []
+    if b.layout.which("kind") == "stack":
+        return [b.layout.stack.children]
+    if b.layout.which("kind") == "tabs":
+        return [t.children for t in b.layout.tabs.tabs]
+    return []
 
 
-def _same_block(a: dict, b: dict, ops: list[dict]) -> bool:
-    bid = b["id"]
-    for key in [*a, *(k for k in b if k not in a)]:
-        before, after = a.get(key), b.get(key)
-        if before == after or key == "selected":
-            continue
-        path = pointer("b", bid, key)
-        if key == "children" and isinstance(before, list) and isinstance(after, list):
-            if not _same_blocks(before, after, ops):
-                return False
-        elif key == "tabs" and isinstance(before, list) and isinstance(after, list):
-            if len(before) != len(after) or any(s.get("id") != t.get("id") for s, t in zip(before, after)):
-                return False
-            for i, (s, t) in enumerate(zip(before, after)):
-                if s.get("title") != t.get("title"):
-                    ops.append({"op": "add", "path": pointer("b", bid, "tabs", i, "title"), "value": t.get("title")})
-                if not _same_blocks(s.get("children") or [], t.get("children") or [], ops):
-                    return False
-        elif isinstance(before, list) and isinstance(after, list) and len(after) > len(before) \
-                and after[:len(before)] == before:
-            ops.extend({"op": "add", "path": f"{path}/-", "value": item} for item in after[len(before):])
-        elif key in b:
-            ops.append({"op": "add", "path": path, "value": after})
-        else:
-            ops.append({"op": "remove", "path": path})
-    return True
+def _walk(b: Block) -> Iterator[Block]:
+    yield b
+    for kids in _children(b):
+        for k in kids:
+            yield from _walk(k)
 
 
-def board_changes(old: dict, new: dict) -> list[dict]:
-    """What changed from one `board` content to the next: items by id (their changed fields set, new
-    ones added, gone ones removed; the apps order cards by `rank`), and the rest (`project`, `states`,
-    `groups`) whole where it changed."""
-    ops: list[dict] = []
-    for key in [*old, *(k for k in new if k not in old)]:
-        if key == "items":
-            continue
-        if key in new and old.get(key) != new[key]:
-            ops.append({"op": "add", "path": pointer("board", key), "value": new[key]})
-        elif key not in new:
-            ops.append({"op": "remove", "path": pointer("board", key)})
-    was = {it["id"]: it for it in old.get("items") or [] if isinstance(it, dict) and isinstance(it.get("id"), str)}
-    now = [it for it in new.get("items") or [] if isinstance(it, dict) and isinstance(it.get("id"), str)]
-    ids = {it["id"] for it in now}
-    ops.extend({"op": "remove", "path": pointer("i", iid)} for iid in was if iid not in ids)
-    for it in now:
-        before = was.get(it["id"])
-        if before is None:
-            ops.append({"op": "add", "path": "/board/items/-", "value": it})
-            continue
-        for key in [*before, *(k for k in it if k not in before)]:
-            if key in it and before.get(key) != it[key]:
-                ops.append({"op": "add", "path": pointer("i", it["id"], key), "value": it[key]})
-            elif key not in it:
-                ops.append({"op": "remove", "path": pointer("i", it["id"], key)})
-    return ops
+def _walk_all(blocks: list[Block]) -> Iterator[Block]:
+    for b in blocks:
+        yield from _walk(b)
 
 
-def _find(content, kind: str, iid: str) -> dict | None:
-    """The block (kind "b") or board item ("i") with this id, in content as the apps have it."""
-    if kind == "i":
-        items = content.get("items") if isinstance(content, dict) else None
-        return next((it for it in items or [] if isinstance(it, dict) and it.get("id") == iid), None)
-    for block in content if isinstance(content, list) else []:
-        if not isinstance(block, dict):
-            continue
-        if block.get("id") == iid:
-            return block
-        lists = [block.get("children")] + [t.get("children") for t in block.get("tabs") or [] if isinstance(t, dict)]
-        for children in lists:
-            if (found := _find(children, "b", iid)) is not None:
-                return found
+def _find(blocks: list[Block], name: str | None) -> tuple[list[Block], int] | None:
+    """(the list it's in, its place) for the block with that name, anywhere; None if there's none."""
+    for i, b in enumerate(blocks):
+        if b.name == name:
+            return blocks, i
+        for kids in _children(b):
+            got = _find(kids, name)
+            if got:
+                return got
     return None
 
 
-_UNSET, _UNKNOWN = object(), object()     # what show compares with: nothing sent yet, or after a hand-made patch
+def _parent_list(c: PaneContent, parent: str | None) -> list[Block]:
+    if parent is None:
+        return c.blocks
+    for b in _walk_all(c.blocks):
+        if b.which("family") != "layout":
+            continue
+        if b.layout.which("kind") == "stack" and b.name == parent:
+            return b.layout.stack.children
+        if b.layout.which("kind") == "tabs":
+            for t in b.layout.tabs.tabs:
+                if t.id == parent:
+                    return t.children
+    raise ValueError(f"no stack or tab {parent!r}")
+
+
+def _place(c: PaneContent, where, b: Block) -> None:
+    siblings = _parent_list(c, where.parent)
+    at = 0
+    if where.after is not None:
+        names = [x.name for x in siblings]
+        if where.after not in names:
+            raise ValueError(f"no block {where.after!r} there to follow")
+        at = names.index(where.after) + 1
+    siblings.insert(at, b)
+
+
+class _TableRows:
+    """A table's rows as one list of PaneEdit.Rows: its cells and their ids side by side."""
+
+    def __init__(self, chart: types.Chart):
+        if chart.data is None:
+            chart.data = types.Chart.Data()
+        self.data = chart.data
+
+    def __len__(self) -> int:
+        return len(self.data.rows)
+
+    def __getitem__(self, i: int) -> PaneEdit.Row:
+        return PaneEdit.Row(id=self.data.row_ids[i] if i < len(self.data.row_ids) else "", cells=self.data.rows[i])
+
+    def __delitem__(self, i: int) -> None:
+        del self.data.rows[i]
+        if i < len(self.data.row_ids):
+            del self.data.row_ids[i]
+
+    def put(self, row: PaneEdit.Row) -> None:
+        ids = list(self.data.row_ids)
+        cells = list(row.cells or [])
+        if row.id in ids:
+            i = ids.index(row.id)
+            if i >= len(self.data.rows):                                    # more ids than rows
+                raise ValueError("a table whose rows have no ids")
+            self.data.rows[i] = cells
+        else:
+            if len(ids) != len(self.data.rows):
+                raise ValueError("a table whose rows have no ids")
+            self.data.rows.append(cells)
+            self.data.row_ids.append(row.id)
+
+
+def _items_of(c: PaneContent, name: str | None):
+    """(the block's items, their kind in PaneEdit.Item) for the named block, or the board's with no name."""
+    if name is None:
+        if c.board is None:
+            raise ValueError("no board")
+        items = c.board.get("items")
+        if not isinstance(items, list):
+            raise ValueError("a board with no items")
+        return items, "board"
+    at = _find(c.blocks, name)
+    if at is None:
+        raise ValueError(f"no block {name!r}")
+    siblings, i = at
+    b = siblings[i]
+    family = b.which("family")
+    if family == "list":
+        return b.list.items, "list"
+    if family == "chart" and b.chart.type == types.Chart.Type.TYPE_TABLE:
+        return _TableRows(b.chart), "row"
+    if family == "view" and b.view.which("kind") == "waterfall":
+        return b.view.waterfall.spans, "span"
+    if family == "view" and b.view.which("kind") == "traces":
+        return b.view.traces.items, "trace"
+    raise ValueError(f"{name!r} has no items")
+
+
+def _item_id(item, of: str) -> str:
+    if of == "board":
+        v = item.get("id") if isinstance(item, dict) else None
+        return v if isinstance(v, str) else ""
+    return item.id
+
+
+def _index(items, of: str, iid: str) -> int | None:
+    for i in range(len(items)):
+        if _item_id(items[i], of) == iid:
+            return i
+    return None
+
+
+def _put(items, of: str, item) -> None:
+    iid = _item_id(item, of)
+    if not iid:
+        raise ValueError("an item with no id")
+    if of == "row":
+        items.put(item)
+        return
+    i = _index(items, of, iid)
+    if i is None:
+        items.append(item)
+    else:
+        items[i] = item
+
+
+def _keep_items(old: Block, new: Block) -> None:
+    """`new` with `old`'s items, for a replace that keeps them."""
+    family = new.which("family")
+    if old.which("family") != family:
+        raise ValueError(f"{new.name!r} would keep its items as another family")
+    if family == "list":
+        new.list.items = copy.deepcopy(old.list.items)
+    elif family == "chart":
+        was = old.chart.data or types.Chart.Data()
+        if new.chart.data is None:
+            new.chart.data = types.Chart.Data()
+        new.chart.data.rows = copy.deepcopy(was.rows)
+        new.chart.data.row_ids = list(was.row_ids)
+    elif family == "view" and new.view.which("kind") == old.view.which("kind") == "waterfall":
+        new.view.waterfall.spans = copy.deepcopy(old.view.waterfall.spans)
+    elif family == "view" and new.view.which("kind") == old.view.which("kind") == "traces":
+        new.view.traces.items = copy.deepcopy(old.view.traces.items)
+    else:
+        raise ValueError(f"{new.name!r} has no items to keep")
+
+
+# ------------------------------------------------------------ what changed, as edits
+
+def edits_between(old: PaneContent, new: PaneContent) -> list[PaneEdit] | None:
+    """Edits that turn `old` into `new`, sending only what changed: a block by its name (inserted, moved,
+    removed or replaced), and a block whose items alone changed as its items (put by id, removed by id),
+    with its own fields as a replace that keeps them. None when it's simpler to send all of it: blocks with
+    no name, a board's own fields, items that changed order, or more than EDITS_MAX edits. Checked by
+    applying them: what they make is `new` exactly, or it's None."""
+    if (old.board is None) != (new.board is None):
+        return None
+    try:
+        edits = _board_edits(old.board, new.board) if new.board is not None else _block_edits(old, new)
+    except ValueError:
+        return None
+    if edits is None or len(edits) > EDITS_MAX:
+        return None
+    try:
+        made = apply_edits(old, edits)
+    except ValueError:
+        return None
+    return edits if made == new else None
+
+
+def _board_edits(old: dict, new: dict) -> list[PaneEdit] | None:
+    if {k: v for k, v in old.items() if k != "items"} != {k: v for k, v in new.items() if k != "items"}:
+        return None
+    was = {it["id"]: it for it in old.get("items") or [] if isinstance(it, dict) and isinstance(it.get("id"), str)}
+    now = [it for it in new.get("items") or [] if isinstance(it, dict) and isinstance(it.get("id"), str)]
+    edits = []
+    ids = {it["id"] for it in now}
+    gone = [iid for iid in was if iid not in ids]
+    if gone:
+        edits.append(PaneEdit(remove_items=PaneEdit.ItemIds(ids=gone)))
+    put = [PaneEdit.Item(board=copy.deepcopy(it)) for it in now if was.get(it["id"]) != it]
+    if put:
+        edits.append(PaneEdit(put_items=PaneEdit.Items(items=put)))
+    return edits
+
+
+def _block_edits(old: PaneContent, new: PaneContent) -> list[PaneEdit] | None:
+    names = [b.name for b in _walk_all(new.blocks)]
+    if not all(names) or not all(b.name for b in _walk_all(old.blocks)) or len(set(names)) != len(names):
+        return None                                  # a block with no name can't be said
+    cur = copy.deepcopy(old)
+    edits: list[PaneEdit] = []
+
+    def do(e: PaneEdit) -> None:
+        _edit(cur, e)                                # ValueError: send all of it
+        edits.append(e)
+
+    keep = set(names)
+
+    def removed(blocks):
+        for b in blocks:
+            if b.name not in keep:
+                yield b
+            else:
+                for kids in _children(b):
+                    yield from removed(kids)
+    for b in list(removed(old.blocks)):
+        do(PaneEdit(remove=b.name))
+    _level(cur, new.blocks, None, do)
+    return edits
+
+
+def _where(c: PaneContent, name: str) -> tuple[str | None, str | None]:
+    """(its stack's name or its tab's id, None at the top; the block before it there, None if it's first)."""
+    def look(blocks, parent):
+        for i, b in enumerate(blocks):
+            if b.name == name:
+                return parent, blocks[i - 1].name if i else None
+            if b.which("family") == "layout" and b.layout.which("kind") == "stack":
+                got = look(b.layout.stack.children, b.name)
+            elif b.which("family") == "layout" and b.layout.which("kind") == "tabs":
+                got = next((g for t in b.layout.tabs.tabs if (g := look(t.children, t.id))), None)
+            else:
+                got = None
+            if got:
+                return got
+        return None
+    return look(c.blocks, None) or (None, None)
+
+
+def _level(cur: PaneContent, blocks: list[Block], parent: str | None, do) -> None:
+    prev = None
+    for b in blocks:
+        if _find(cur.blocks, b.name) is None:
+            do(PaneEdit(insert=PaneEdit.Insert(block=copy.deepcopy(b), parent=parent, after=prev)))
+        else:
+            if _where(cur, b.name) != (parent, prev):
+                do(PaneEdit(move=PaneEdit.Move(block=b.name, parent=parent, after=prev)))
+            _same(cur, b, do)
+        prev = b.name
+
+
+def _items_view(b: Block) -> tuple[str, list] | None:
+    """(the kind of its items, them as PaneEdit.Item's members) for a block that has items."""
+    family = b.which("family")
+    if family == "list":
+        return "list", list(b.list.items)
+    if family == "chart" and b.chart.type == types.Chart.Type.TYPE_TABLE:
+        data = b.chart.data or types.Chart.Data()
+        if len(data.row_ids) != len(data.rows):
+            return None
+        return "row", [PaneEdit.Row(id=i, cells=r) for i, r in zip(data.row_ids, data.rows)]
+    if family == "view" and b.view.which("kind") == "waterfall":
+        return "span", list(b.view.waterfall.spans)
+    if family == "view" and b.view.which("kind") == "traces":
+        return "trace", list(b.view.traces.items)
+    return None
+
+
+def _without_items(b: Block) -> Block:
+    """The block's own fields: its items left out (shallow; for comparing and for a replace that keeps them)."""
+    r = dataclasses.replace
+    family = b.which("family")
+    if family == "list":
+        return r(b, list=r(b.list, items=[]))
+    if family == "chart":
+        data = b.chart.data or types.Chart.Data()
+        return r(b, chart=r(b.chart, data=r(data, rows=[], row_ids=[])))
+    if family == "view" and b.view.which("kind") == "waterfall":
+        return r(b, view=r(b.view, waterfall=r(b.view.waterfall, spans=[])))
+    if family == "view" and b.view.which("kind") == "traces":
+        return r(b, view=r(b.view, traces=r(b.view.traces, items=[])))
+    return b
+
+
+def _same(cur: PaneContent, b: Block, do) -> None:
+    """Edits for one block that's in the pane already, by its name: nothing if it's the same."""
+    siblings, i = _find(cur.blocks, b.name)
+    c = siblings[i]
+    if c == b:
+        return
+    family = b.which("family")
+    if family == "layout" and c.which("family") == "layout" and b.layout.which("kind") == c.layout.which("kind"):
+        kind = b.layout.which("kind")
+        r = dataclasses.replace
+        if kind == "stack":
+            if r(b, layout=r(b.layout, stack=r(b.layout.stack, children=[]))) == \
+                    r(c, layout=r(c.layout, stack=r(c.layout.stack, children=[]))):
+                _level(cur, b.layout.stack.children, b.name, do)
+                return
+        elif kind == "tabs":
+            def bare(x):
+                tabs = [r(t, children=[]) for t in x.layout.tabs.tabs]
+                return r(x, layout=r(x.layout, tabs=r(x.layout.tabs, tabs=tabs)))
+            if bare(b) == bare(c):
+                for t in b.layout.tabs.tabs:
+                    _level(cur, t.children, t.id, do)
+                return
+    view_b, view_c = _items_view(b), _items_view(c)
+    if view_b and view_c and view_b[0] == view_c[0] and c.which("family") == family:
+        of, new_items = view_b
+        old_items = view_c[1]
+        old_by_id = {x.id: x for x in old_items}
+        new_ids = [x.id for x in new_items]
+        if all(new_ids) and len(set(new_ids)) == len(new_ids) and len(old_by_id) == len(old_items):
+            gone = [x.id for x in old_items if x.id not in set(new_ids)]
+            kept = [x.id for x in old_items if x.id in set(new_ids)]
+            if kept + [i for i in new_ids if i not in old_by_id] == new_ids:     # new ones only at the end
+                own = _without_items(b)
+                if own != _without_items(c):
+                    do(PaneEdit(replace=PaneEdit.Replace(block=copy.deepcopy(own), keep_items=True)))
+                if gone:
+                    do(PaneEdit(remove_items=PaneEdit.ItemIds(block=b.name, ids=gone)))
+                put = [x for x in new_items if old_by_id.get(x.id) != x]
+                if put:
+                    do(PaneEdit(put_items=PaneEdit.Items(block=b.name, items=[
+                        PaneEdit.Item(**{of: copy.deepcopy(x)}) for x in put])))
+                return
+    do(PaneEdit(replace=PaneEdit.Replace(block=copy.deepcopy(b))))
+
+
+def _content(blocks, board) -> PaneContent:
+    """A pane's whole content, as set and show take it: a list of Blocks (or a PaneContent), or a board."""
+    if (blocks is None) == (board is None):
+        raise ValueError("a pane's content is its blocks or a board")
+    if isinstance(blocks, PaneContent):
+        return copy.deepcopy(blocks)
+    if board is not None:
+        if not isinstance(board, dict):
+            raise TypeError(f"a board is a dict, not {type(board).__name__}")
+        return PaneContent(board=copy.deepcopy(board))
+    blocks = list(blocks)
+    for b in blocks:
+        if not isinstance(b, Block):
+            raise TypeError(f"a pane's blocks are Blocks (pointman_extension_types), not {type(b).__name__}")
+    return PaneContent(blocks=copy.deepcopy(blocks))
 
 
 class Pane:
-    """One open pane: what opened it, and the line to the person's apps showing it. Given to the
-    extension's @ext.pane handler, which returns its first content; set and patch change it after."""
+    """One open pane: what opened it (`request`, a PaneOpenRequest), and the line to the person's apps
+    showing it. Given to the extension's @ext.pane handler, which returns its first content; set, show
+    and edit change it after."""
 
-    def __init__(self, ext: Extension, pid: str, params: dict):
+    def __init__(self, ext: Extension, request: types.PaneOpenRequest):
         self._ext = ext
-        self.id = pid
-        self.open = str(params.get("open") or "")     # which of the manifest's [[panes]]
-        self.target = params.get("target") or {}       # what to show: {"url": …}, {"item": "MB-286"}
-        self.context = params.get("context") or {}     # what the person is looking at: thread, item, agent, post, file
-        self.viewer = params.get("viewer") or {}       # who: {person, device}
-        self.closed: str | None = None                 # why it closed, once it has
-        self._input: Callable[[dict], Any] | None = None
-        self._on_context: list[Callable[[dict], Any]] = []
+        self.request = request
+        self.id = request.pane.value if request.pane else ""
+        self.open = request.open                                  # which of the manifest's [[panes]]
+        self.target: dict = request.target or {}                  # what to show: {"url": …}, {"item": "MB-286"}
+        self.context = request.context or types.PaneContext()     # what the person is looking at
+        self.viewer = request.viewer or types.PaneViewer()        # who it's for
+        self.closed: str | None = None                            # why it closed, once it has
+        self._input: Callable[[types.PaneInput], Any] | None = None
+        self._on_context: list[Callable[[types.PaneContext], Any]] = []
         self._on_close: list[Callable[[str], Any]] = []
         self._q: queue.Queue = queue.Queue()
         self._lock = threading.Lock()
-        self._held: list[dict] | None = []             # what it sent before its open was answered
-        self._last: Any = _UNSET                       # what the apps have, for show
+        self._held: list[dict] | None = []                        # what it sent before its open was answered
+        self._last: PaneContent | None = None                     # what the apps have, for show and edit
         self._shown = threading.Lock()
 
-    def set(self, blocks: list | None = None, *, board: dict | None = None) -> None:
-        """All of its content: blocks (v2) for a `blocks` pane, or a `board`."""
-        if (blocks is None) == (board is None):
-            raise ValueError("set takes blocks or a board")
+    @property
+    def content(self) -> PaneContent | None:
+        """What the apps have now (a copy): None for a page, video or call pane."""
         with self._shown:
-            if board is None:
-                self._notify("pane.set", blocks=blocks)
-            else:
-                self._notify("pane.set", board=board)
-            self._last = copy.deepcopy(blocks if board is None else board)
+            return copy.deepcopy(self._last)
 
-    def show(self, blocks: list | None = None, *, board: dict | None = None) -> None:
-        """All of its content as it is now: only what changed since the last goes out, as patches by id
-        (changes, board_changes), or all of it when the blocks themselves changed. Nothing when nothing
-        did."""
-        if (blocks is None) == (board is None):
-            raise ValueError("show takes blocks or a board")
-        new = copy.deepcopy(blocks if board is None else board)
+    def set(self, blocks: list[Block] | PaneContent | None = None, *, board: dict | None = None) -> None:
+        """All of its content: Blocks for a `blocks` pane, or a `board`."""
+        content = _content(blocks, board)
+        with self._shown:
+            self._send(types.PaneSetRequest(content=content))
+            self._last = copy.deepcopy(content)
+
+    def show(self, blocks: list[Block] | PaneContent | None = None, *, board: dict | None = None) -> None:
+        """All of its content as it is now: only what changed since the last goes out, as edits
+        (edits_between), or all of it when that's simpler. Nothing when nothing did."""
+        new = _content(blocks, board)
         with self._shown:
             last = self._last
-            if last is _UNSET or last is _UNKNOWN:
-                ops = None
-            elif last == new:
+            if last is not None and last == new:
                 return
-            else:
-                ops = changes(last, new) if board is None else board_changes(last, new)
-            if ops is None:
-                self._notify("pane.set", **({"blocks": new} if board is None else {"board": new}))
-            elif ops:
-                self._notify("pane.patch", patch=ops)
+            edits = None if last is None else edits_between(last, new)
+            if edits is None:
+                self._send(types.PaneSetRequest(content=new))
+            elif edits:
+                self._send(types.PaneEditRequest(edits=edits))
             self._last = new
 
-    def patch(self, ops: list[dict]) -> None:
-        """RFC 6902 operations on its content (add, replace and remove). Paths go through ids,
-        /b/<block>/… or /i/<item>/…, so a patch still lands when a list above it grows."""
-        if ops:
-            with self._shown:
-                self._notify("pane.patch", patch=ops)
-                self._last = _UNKNOWN
-
-    def update(self, block: str, **fields) -> None:
-        """Set some of one block's fields, there before or not: pane.update("count", value=3, tone="good")."""
-        self._set_fields("b", block, fields)
-
-    def update_item(self, item: str, **fields) -> None:
-        """Set some of one board item's fields: pane.update_item("lin_9f2", state="Done", category="done")."""
-        self._set_fields("i", item, fields)
-
-    def _set_fields(self, kind: str, iid: str, fields: dict) -> None:
-        """A patch of field sets, kept in what show compares with, so the next show sends only what
-        changed after it."""
-        if not fields:
+    def edit(self, edits: list[PaneEdit]) -> None:
+        """Changes by hand (PaneEdits), applied in order, all or none: ValueError saying why if one can't
+        apply, as the node would drop them, and nothing is sent."""
+        edits = list(edits)
+        if not edits:
             return
         with self._shown:
-            self._notify("pane.patch", patch=[{"op": "add", "path": pointer(kind, iid, k), "value": v}
-                                              for k, v in fields.items()])
-            target = None if self._last is _UNSET or self._last is _UNKNOWN else _find(self._last, kind, iid)
-            if target is None:
-                self._last = _UNKNOWN
-            else:
-                target.update(copy.deepcopy(fields))
+            if self._last is None:
+                raise ValueError("this pane has no blocks or board to edit")
+            made = apply_edits(self._last, edits)
+            for at in range(0, len(edits), EDITS_MAX):
+                self._send(types.PaneEditRequest(edits=edits[at:at + EDITS_MAX]))
+            self._last = made
 
     def set_title(self, title: str) -> None:
-        self._notify("pane.title", title=title)
+        self._send(types.PaneTitleRequest(title=title))
+
+    def send(self, message: Message) -> None:
+        """Any of the pane notifications the node takes (a video's PaneFrameRequest, a call's
+        PaneAudioRequest), with this pane's id; held until its open is answered."""
+        self._send(message)
 
     def close(self, reason: str = "closed") -> None:
         """Close it from the extension's side: what it showed is gone, say."""
         if self._ext._drop_pane(self, reason):
-            self._ext.notify("pane.closed", pane=self.id, reason=reason)
+            self._ext.notify(types.PaneClosedRequest(pane=types.PaneId(value=self.id), reason=reason))
 
-    def on_input(self, fn: Callable[[dict], Any]):
-        """fn(event) for each tap, submit, select, scroll_end, resize or board gesture
-        ({kind, block, value} or {kind, item, to}). Change the pane to answer it; raise Refused to
-        turn it down. A pane with no handler refuses every input."""
+    def on_input(self, fn: Callable[[types.PaneInput], Any]):
+        """fn(event) for each tap, submit, select, scroll_end, resize or board gesture: a PaneInput, its
+        `kind` and its `fields` ({block, value} or {item, to}). Change the pane to answer it; raise Refused
+        to turn it down. A pane with no handler refuses every input."""
         self._input = fn
         return fn
 
-    def on_context(self, fn: Callable[[dict], Any]):
-        """fn(context) when what the person is looking at changes (pane.context has it too)."""
+    def on_context(self, fn: Callable[[types.PaneContext], Any]):
+        """fn(context) when what the person is looking at changes."""
         self._on_context.append(fn)
         return fn
 
@@ -330,8 +692,10 @@ class Pane:
         self._on_close.append(fn)
         return fn
 
-    def _notify(self, method: str, **params) -> None:
-        msg = {"jsonrpc": "2.0", "method": method, "params": {"pane": self.id, **params}}
+    def _send(self, message: Message) -> None:
+        if getattr(message, "pane", None) is None:
+            message.pane = types.PaneId(value=self.id)
+        msg = self._ext._notification(message)
         with self._lock:
             if self.closed is not None:
                 return
@@ -351,11 +715,11 @@ class Extension:
         self.lanes = {c["kind"]: c.get("lane") for c in self.manifest.get("commands", [])}
         self.pane_formats = {p["id"]: p.get("format") for p in self.manifest.get("panes", [])}
         self.settings: dict = {}
-        self.node: dict = {}
+        self.node: dict = {}                          # what initialize said, plainly: node, machine, work_dir, …
+        self.initialize: types.InitializeRequest | None = None
         self._handlers: dict[str, Callable[[Job], Any]] = {}
-        self._methods: dict[str, Callable[[dict], Any]] = {}
+        self._methods: dict[str, Callable[[Any], Any]] = {}
         self._on_start: list[Callable[[], None]] = []
-        self._on_settings: list[Callable[[dict], None]] = []
         self._periodic: dict[str, list[list]] = {}     # lane -> [[interval, fn, next_due], ...]
         self._lane_q: dict[str, queue.Queue] = {}
         self._jobs: dict[str, Job] = {}
@@ -366,7 +730,7 @@ class Extension:
         self._answers: dict[str, list] = {}       # our request id -> [Event, result, error]
         self._streams: dict[str, queue.SimpleQueue] = {}    # a notification stream's key -> its queue
         self._streams_lock = threading.Lock()
-        self._openers: dict[str, Callable[[Pane], dict]] = {}
+        self._openers: dict[str, Callable[[Pane], Any]] = {}
         self._panes: dict[str, Pane] = {}
         self._panes_lock = threading.Lock()
         self._closed: dict[str, None] = {}    # ids of panes it opened and has closed, newest last (CLOSED_KEPT)
@@ -384,19 +748,22 @@ class Extension:
 
     def method(self, name: str):
         """Answer one of the node's requests beyond commands (an `mcp` extension's `mcp.call_tool`), or
-        take its notifications (`agents.text`, `pane.mic`). A request runs on a thread of its own, so a
-        slow one never holds up the rest. Notifications run in order within their stream (`stream_key`):
-        one stream's slow handler holds up only that stream. An open pane's run on the pane's thread, in
-        order with its inputs, context and close."""
+        take its notifications (`agents.text`, `pane.mic`). A protocol method's handler gets its request
+        message and returns its response message (None: the empty one); one of the extension's own is
+        free-form, a dict each way. A request runs on a thread of its own, so a slow one never holds up the
+        rest. Notifications run in order within their stream (`stream_key`): one stream's slow handler
+        holds up only that stream. An open pane's run on the pane's thread, in order with its inputs,
+        context and close."""
         def register(fn):
             self._methods[name] = fn
             return fn
         return register
 
     def pane(self, open_id: str):
-        """Open one of the manifest's [[panes]]: fn(pane) returns its first content, {"title": …,
-        "blocks": […]} (or "board": {…}, or a page's "path"), and the format comes from the manifest.
-        An error is the node's answer, and the pane doesn't open."""
+        """Open one of the manifest's [[panes]]: fn(pane) returns its first content, a PaneOpenResponse
+        (its title, and its content, page, video or call), or for a blocks pane just its Blocks (or a
+        PaneContent). The format comes from the manifest. An error is the node's answer, and the pane
+        doesn't open."""
         if open_id not in self.pane_formats:
             raise ValueError(f"{open_id} isn't a pane in extension.toml")
 
@@ -413,12 +780,9 @@ class Extension:
         return [p for p in panes if p._held is None and p.closed is None]
 
     def on_start(self, fn):
-        """Called once, after the node has said hello and given the settings."""
+        """Called once, after the node has said hello and given the settings. A change to them starts
+        the extension again, with the new ones."""
         self._on_start.append(fn)
-        return fn
-
-    def on_settings(self, fn):
-        self._on_settings.append(fn)
         return fn
 
     def every(self, seconds: float, fn: Callable[[], None], *, lane: str) -> None:
@@ -428,13 +792,27 @@ class Extension:
     # ------------------------------------------------------------ talking to the node
 
     def _send(self, obj: dict) -> None:
-        line = json.dumps(obj, separators=(",", ":"), default=str)
+        line = json.dumps(obj, separators=(",", ":"), default=str)   # a Path in a result: its text, as before
         with self._out:
             sys.stdout.write(line + "\n")
             sys.stdout.flush()
 
-    def notify(self, method: str, **params) -> None:
-        self._send({"jsonrpc": "2.0", "method": method, "params": params})
+    @staticmethod
+    def _method_of(message: Message) -> types.Method:
+        name = METHOD_OF.get(type(message))
+        if name is None:
+            raise TypeError(f"{type(message).__name__} isn't a method's params (pointman_extension_types.METHODS)")
+        return METHODS[name]
+
+    def _notification(self, message: Message) -> dict:
+        m = self._method_of(message)
+        if m.answers != "node" or m.result is not None:
+            raise TypeError(f"{m.name} isn't a notification to the node: ask it with request()")
+        return {"jsonrpc": "2.0", "method": m.name, "params": message.to_json()}
+
+    def notify(self, message: Message) -> None:
+        """Tell the node something, with no answer: ProgressRequest, EventRequest, PaneFrameRequest…"""
+        self._send(self._notification(message))
 
     def event(self, name: str, data: dict) -> None:
         """Report status. Sent only when it changed since the last time."""
@@ -444,16 +822,23 @@ class Extension:
         if self._events.get(name) == key:
             return
         self._events[name] = key
-        self.notify("event", name=name, data=data)
+        self.notify(types.EventRequest(name=name, data=data))
 
     def secret(self, name: str, timeout: float = 30) -> str:
         """A vault secret this extension may use (one of permissions.secrets), opened by the node
         when it's needed. Never kept in settings or on disk."""
-        return self._call("secret.get", {"name": name}, timeout)["value"]
+        return self.request(types.SecretGetRequest(name=name), timeout).value
 
-    def request(self, method: str, params: dict, timeout: float = 30) -> dict:
-        """Ask the node something (`oauth.load`); raises RuntimeError with its reason."""
-        return self._call(method, params, timeout)
+    def request(self, message: Message, timeout: float = 30) -> Message:
+        """Ask the node something: a request message (types.OauthLoadRequest(person=…)), answered with its
+        response message. RuntimeError with the node's reason if it says no."""
+        if not isinstance(message, Message):
+            raise TypeError("request takes a request message (pointman_extension_types), as "
+                            "ext.request(types.FilesPublishRequest(body=…)); a method's name and a dict are gone")
+        m = self._method_of(message)
+        if m.answers != "node" or m.result is None:
+            raise TypeError(f"{m.name} isn't a request to the node" + (": notify() it" if m.answers == "node" else ""))
+        return m.result.from_json(self._call(m.name, message.to_json(), timeout))
 
     def _call(self, method: str, params: dict, timeout: float) -> dict:
         rid = f"x{next(self._calls)}"
@@ -518,31 +903,36 @@ class Extension:
             self._execute(job)
 
     def _execute(self, job: Job) -> None:
+        cid = job._cid()
         try:
             if job.cancelled:
                 raise Cancelled("cancelled")
             result = self._handlers[job.kind](job)
-            self.notify("done", id=job.id, result=result)
+            self.notify(types.DoneRequest(id=cid, result=result))
         except Cancelled:
-            self.notify("failed", id=job.id, error="cancelled", retry=False, cancelled=True)
+            self.notify(types.FailedRequest(id=cid, error="cancelled", cancelled=True))
         except Retry as e:
-            self.notify("failed", id=job.id, error=str(e) or "try again later", retry=True)
+            self.notify(types.FailedRequest(id=cid, error=str(e) or "try again later", retry=True,
+                                            code=_code(e)))
         except Exception as e:  # noqa: BLE001
             self.log(traceback.format_exc())
-            self.notify("failed", id=job.id, error=str(e) or type(e).__name__, retry=False)
+            self.notify(types.FailedRequest(id=cid, error=(str(e) or type(e).__name__)[:2000], code=_code(e)))
         finally:
             self._jobs.pop(job.id, None)
 
     # ------------------------------------------------------------ requests from the node
 
     def _initialize(self, p: dict) -> dict:
-        self.node = {k: p.get(k) for k in ("protocol", "node", "machine", "work_dir", "state_dir", "config_dir",
-                                           "roots")}
-        self.settings = self._with_defaults(p.get("settings") or {})
+        req = self.initialize = types.InitializeRequest.from_json(p)
+        self.node = {"protocol": int(req.protocol), "node": req.node, "machine": req.machine.value if req.machine
+                     else "", "work_dir": req.work_dir, "state_dir": req.state_dir, "config_dir": req.config_dir,
+                     "roots": list(req.roots)}
+        self.settings = self._with_defaults(req.settings or {})
         for lane in {*self._periodic}:
             self._lane(lane)
         threading.Thread(target=self._started, daemon=True).start()
-        return {"protocol": PROTOCOL, "id": self.id, "version": self.manifest["extension"]["version"]}
+        return types.InitializeResponse(protocol=PROTOCOL, id=self.id,
+                                        version=self.manifest["extension"]["version"]).to_json()
 
     def _started(self) -> None:
         for fn in self._on_start:
@@ -558,44 +948,57 @@ class Extension:
         return out
 
     def _start(self, p: dict) -> dict:
-        kind = p["kind"]
-        if kind not in self._handlers:
-            raise ValueError(f"{kind} isn't a command of {self.id}")
-        cid = str(p["id"])
+        req = types.CommandStartRequest.from_json(p)
+        if req.kind not in self._handlers:
+            raise ValueError(f"{req.kind} isn't a command of {self.id}")
+        cid = req.id.value if req.id else ""
+        if not cid:
+            raise ValueError("command.start has no id")
         if cid in self._jobs:
-            return {"accepted": True, "already": True}
-        work = Path(p.get("work") or self.node.get("work_dir") or ".")
+            return types.CommandStartResponse(already=True).to_json()
+        work = Path(req.work or self.node.get("work_dir") or ".")
         work.mkdir(parents=True, exist_ok=True)
-        job = self._jobs[cid] = Job(self, cid, kind, p.get("params") or {}, work, p.get("checkpoint"))
-        lane = self.lanes.get(kind)
+        job = self._jobs[cid] = Job(self, req, work)
+        lane = self.lanes.get(req.kind)
         if lane:
             self._lane(lane).put(job)
         else:
             threading.Thread(target=self._execute, args=(job,), name=f"cmd-{cid}", daemon=True).start()
-        return {"accepted": True}
+        return types.CommandStartResponse().to_json()
 
     def _cancel(self, p: dict) -> dict:
-        job = self._jobs.get(str(p["id"]))
+        req = types.CommandCancelRequest.from_json(p)
+        job = self._jobs.get(req.id.value if req.id else "")
         if job:
             job._cancel.set()
-        return {"found": job is not None}
+        return types.CommandCancelResponse(found=job is not None).to_json()
 
-    def _settings_changed(self, p: dict) -> dict:
-        self.settings = self._with_defaults(p.get("settings") or {})
-        for fn in self._on_settings:
-            fn(self.settings)
-        return {}
-
-    def _answer(self, fn: Callable[[dict], Any], params: dict, rid) -> None:
-        try:
+    def _handle(self, method: str, fn: Callable[[Any], Any], params: dict) -> Any:
+        """One of its @ext.methods: a protocol method's typed both ways, its own free-form."""
+        m = METHODS.get(method)
+        if m is None or m.answers != "extension":
             result = fn(params)
-            if rid is not None:
-                self._send({"jsonrpc": "2.0", "id": rid, "result": result})
-        except Exception as e:  # noqa: BLE001
-            if rid is not None:
-                self._send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": str(e)}})
+            return {} if result is None else result
+        result = fn(m.params.from_json(params))
+        if m.result is None:
+            return None
+        if result is None:
+            result = m.result()
+        if not isinstance(result, m.result):
+            raise TypeError(f"{method} answers a {m.result.__name__}, not {type(result).__name__}")
+        return result.to_json()
 
-    def _notified(self, method: str, fn: Callable[[dict], Any], params: Any) -> None:
+    def _answer(self, method: str, fn: Callable[[Any], Any], params: dict, rid) -> None:
+        try:
+            result = self._handle(method, fn, params)
+            if rid is not None:
+                self._send({"jsonrpc": "2.0", "id": rid, "result": result if result is not None else {}})
+        except Exception as e:  # noqa: BLE001
+            if not isinstance(e, Refused):
+                self.log(f"{method}: " + traceback.format_exc())
+            self._reply_error(rid, str(e) or type(e).__name__)
+
+    def _notified(self, method: str, fn: Callable[[Any], Any], params: Any) -> None:
         """A notification goes on its stream's queue, in the order it came; a stream with none waiting
         gets a thread, which stops once it has had nothing for STREAM_IDLE."""
         key = stream_key(method, params)
@@ -627,24 +1030,29 @@ class Extension:
                         return
                 continue
             try:
-                fn(params)
+                self._handle(method, fn, params)
             except Exception:  # noqa: BLE001 - one bad notification mustn't stop its stream
                 self.log(f"{method}: " + traceback.format_exc())
 
     # ------------------------------------------------------------ panes
 
     def _pane_message(self, method: str, p: dict, rid) -> None:
-        pid = str(p.get("pane") or "")
+        try:
+            req = METHODS[method].params.from_json(p)
+        except ValueError as e:
+            self._reply_error(rid, str(e))
+            return
+        pid = req.pane.value if req.pane else ""
         if method == "pane.open":
-            opener = self._openers.get(str(p.get("open") or ""))
+            opener = self._openers.get(req.open)
             with self._panes_lock:
                 if opener is None:
-                    why = f"{p.get('open')} isn't a pane of {self.id}"
+                    why = f"{req.open} isn't a pane of {self.id}"
                 elif not pid or pid in self._panes:
                     why = f"pane {pid!r} is already open" if pid else "pane.open has no pane"
                 else:
                     why = None
-                    pane = self._panes[pid] = Pane(self, pid, p)
+                    pane = self._panes[pid] = Pane(self, req)
             if why:
                 self._reply_error(rid, why)
                 return
@@ -656,13 +1064,13 @@ class Extension:
         if pane is None:
             self._reply_error(rid, f"no pane {pid} is open")
         elif method == "pane.close":
-            self._drop_pane(pane, str(p.get("reason") or "closed"))
+            self._drop_pane(pane, req.reason or "closed")
         elif method == "pane.context":
-            pane._q.put(("context", p.get("context") or {}, rid))
+            pane._q.put(("context", req.context or types.PaneContext(), rid))
         else:
-            pane._q.put(("input", p.get("event") or {}, rid))
+            pane._q.put(("input", req.event or types.PaneInput(), rid))
 
-    def _pane_loop(self, pane: Pane, opener: Callable[[Pane], dict], rid) -> None:
+    def _pane_loop(self, pane: Pane, opener: Callable[[Pane], Any], rid) -> None:
         try:
             answer = self._opened(pane, opener(pane))
         except Exception as e:  # noqa: BLE001 - the node's answer says why it didn't open
@@ -671,11 +1079,10 @@ class Extension:
             self._reply_error(rid, str(e) or type(e).__name__)
             return
         with pane._shown:                    # what the apps have now, unless it showed more while opening
-            if pane._last is _UNSET:
-                content = answer.get("blocks", answer.get("board"))
-                pane._last = copy.deepcopy(content) if content is not None else _UNKNOWN
+            if pane._last is None and answer.content is not None:
+                pane._last = copy.deepcopy(answer.content)
         with pane._lock:                     # the answer first, then what it sent while opening
-            self._send({"jsonrpc": "2.0", "id": rid, "result": answer})
+            self._send({"jsonrpc": "2.0", "id": rid, "result": answer.to_json()})
             held, pane._held = pane._held or [], None
             for msg in held:
                 self._send(msg)
@@ -693,7 +1100,7 @@ class Extension:
             if kind == "notify":            # a notification carrying this pane (a call's pane.mic): no answer
                 method, fn, params = value
                 try:
-                    fn(params)
+                    self._handle(method, fn, params)
                 except Exception:  # noqa: BLE001 - one bad notification mustn't stop the pane
                     self.log(f"{method}: " + traceback.format_exc())
                 continue
@@ -701,7 +1108,7 @@ class Extension:
                 if pane._input is None:
                     raise Refused("this pane takes no input")
                 pane._input(value)
-                result = {"jsonrpc": "2.0", "id": rid, "result": {}}
+                result = {"jsonrpc": "2.0", "id": rid, "result": types.PaneInputResponse().to_json()}
             except Refused as e:
                 result = {"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": str(e) or "refused"}}
             except Exception as e:  # noqa: BLE001 - an input that broke is refused, with why
@@ -710,17 +1117,31 @@ class Extension:
             if rid is not None:
                 self._send(result)
 
-    def _opened(self, pane: Pane, answer: Any) -> dict:
-        if not isinstance(answer, dict):
-            raise TypeError(f"the {pane.open} pane's handler must return a dict, not {type(answer).__name__}")
-        answer = {"format": self.pane_formats.get(pane.open), **answer}
-        fmt = answer["format"]
-        need = {"blocks": ("blocks", list, "an array"), "board": ("board", dict, "an object"),
-                "page": ("path", str, "a string")}.get(fmt)
-        if need is None:
-            raise ValueError(f"the {pane.open} pane has no format (blocks, board or page) in extension.toml")
-        if not isinstance(answer.get(need[0]), need[1]):
-            raise TypeError(f"a {fmt} pane opens with its {need[0]}, {need[2]}")
+    def _opened(self, pane: Pane, answer: Any) -> types.PaneOpenResponse:
+        if isinstance(answer, list):
+            answer = PaneContent(blocks=answer)
+        if isinstance(answer, PaneContent):
+            answer = types.PaneOpenResponse(content=answer)
+        if not isinstance(answer, types.PaneOpenResponse):
+            raise TypeError(f"the {pane.open} pane's handler returns a PaneOpenResponse (or its Blocks), "
+                            f"not {type(answer).__name__}")
+        name = self.pane_formats.get(pane.open)
+        fmt = FORMATS.get(name)
+        if fmt is None:
+            raise ValueError(f"the {pane.open} pane has no format (blocks, board, page, video or call) in "
+                             "extension.toml")
+        if not answer.format:
+            answer.format = fmt
+        need = {FORMATS["blocks"]: "content", FORMATS["board"]: "content", FORMATS["page"]: "page",
+                FORMATS["video"]: "video", FORMATS["call"]: "call"}.get(answer.format)
+        if need is not None and answer.which("first") != need:
+            raise TypeError(f"a {name} pane opens with its {need}")
+        if answer.content is not None:
+            if answer.format == FORMATS["board"] and answer.content.board is None:
+                raise TypeError("a board pane opens with its board")
+            if answer.format == FORMATS["blocks"] and answer.content.board is not None:
+                raise TypeError("a blocks pane opens with its blocks, not a board")
+            answer.content = _content(answer.content, None)
         return answer
 
     def _drop_pane(self, pane: Pane, reason: str) -> bool:
@@ -752,7 +1173,7 @@ class Extension:
     def run(self) -> None:
         """Answer the node until it says shutdown or closes stdin."""
         methods = {"initialize": self._initialize, "command.start": self._start, "command.cancel": self._cancel,
-                   "settings.changed": self._settings_changed, "shutdown": lambda p: {}}
+                   "shutdown": lambda p: types.ShutdownResponse().to_json()}
         for line in sys.stdin:
             line = line.strip()
             if not line:
@@ -763,6 +1184,7 @@ class Extension:
                 self.log(f"not JSON: {line[:200]}")
                 continue
             method, rid = msg.get("method"), msg.get("id")
+            params = msg.get("params") or {}
             if method is None:            # the node answering one of ours
                 slot = self._answers.get(str(rid))
                 if slot:
@@ -772,26 +1194,31 @@ class Extension:
                 continue
             if method in self._methods:
                 if rid is None:
-                    self._notified(method, self._methods[method], msg.get("params") or {})
+                    self._notified(method, self._methods[method], params)
                 else:
-                    threading.Thread(target=self._answer, args=(self._methods[method], msg.get("params") or {}, rid),
+                    threading.Thread(target=self._answer, args=(method, self._methods[method], params, rid),
                                      name=f"method-{method}", daemon=True).start()
                 continue
-            if method in ("pane.open", "pane.input", "pane.context", "pane.close"):
-                self._pane_message(method, msg.get("params") or {}, rid)
+            if method in PANE_METHODS:
+                self._pane_message(method, params, rid)
                 continue
             fn = methods.get(method)
-            if fn is None:
+            if fn is None:                # open: a notification it doesn't know is skipped
                 if rid is not None:
                     self._send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"no method {method}"}})
                 continue
             try:
-                result = fn(msg.get("params") or {})
+                result = fn(params)
                 if rid is not None:
                     self._send({"jsonrpc": "2.0", "id": rid, "result": result})
             except Exception as e:  # noqa: BLE001
-                if rid is not None:
-                    self._send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": str(e)}})
+                self._reply_error(rid, str(e))
             if method == "shutdown":
                 break
         self._stop.set()
+
+
+def _code(e: Exception) -> str | None:
+    """A failure's short word a caller can branch on (stale, not_found): an exception's `code`, if it has one."""
+    code = getattr(e, "code", None)
+    return code if isinstance(code, str) and code else None

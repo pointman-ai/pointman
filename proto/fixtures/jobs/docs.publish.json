@@ -1,0 +1,71 @@
+{
+  "kind": "docs.publish",
+  "params": {
+    "repo": "pointman-ai/pointman",
+    "commit": "main",
+    "person": "james",
+    "pages": {
+      "types": {
+        "url": "https://spacesheep.dev/@james/types",
+        "space": "5c1e9f0a",
+        "sha": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+      },
+      "stream": {
+        "url": "https://spacesheep.dev/@james/stream",
+        "space": null,
+        "sha": null
+      }
+    }
+  },
+  "typed": {
+    "docsPublish": {
+      "repo": "pointman-ai/pointman",
+      "commit": "main",
+      "person": "james",
+      "pages": {
+        "types": {
+          "url": "https://spacesheep.dev/@james/types",
+          "space": "5c1e9f0a",
+          "sha": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        },
+        "stream": {
+          "url": "https://spacesheep.dev/@james/stream"
+        }
+      }
+    }
+  },
+  "result": {
+    "commit": "e35251993d2c1f4b8a7e6d5c4b3a29180f7e6d5c",
+    "pages": [
+      {
+        "name": "types",
+        "title": "Typed codebase",
+        "source": "docs/dev/types.md",
+        "url": "https://spacesheep.dev/@james/types",
+        "space": "5c1e9f0a",
+        "sha": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+      }
+    ],
+    "changed": [
+      "types"
+    ]
+  },
+  "typedResult": {
+    "docsPublish": {
+      "commit": "e35251993d2c1f4b8a7e6d5c4b3a29180f7e6d5c",
+      "pages": [
+        {
+          "name": "types",
+          "title": "Typed codebase",
+          "source": "docs/dev/types.md",
+          "url": "https://spacesheep.dev/@james/types",
+          "space": "5c1e9f0a",
+          "sha": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+        }
+      ],
+      "changed": [
+        "types"
+      ]
+    }
+  }
+}

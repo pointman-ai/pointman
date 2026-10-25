@@ -225,7 +225,9 @@ final class MacAppTests: XCTestCase {
         XCTAssertEqual(nav.sidebar, .channel(3))
         XCTAssertNil(nav.thread)
         XCTAssertTrue(nav.detailPath.isEmpty)
-        XCTAssertFalse(nav.handle(URL(string: "https://example.com")!))
+        // a web page is ours too unless links open in the browser (app.links.open, 20e54575): then it isn't, nor is a mail link
+        XCTAssertFalse(nav.handle(URL(string: "https://example.com")!, links: .browser))
+        XCTAssertFalse(nav.handle(URL(string: "mailto:someone@example.com")!))
         XCTAssertTrue(nav.handle(URL(string: "messageboard://member/Shipwright")!))     // a profile, beside the thread
         XCTAssertEqual(nav.detailPath.last, .profile("shipwright"))
         // pointman:// as core will write them (MB-119); the old schemes keep working
@@ -287,7 +289,7 @@ final class MacAppTests: XCTestCase {
         XCTAssertEqual(s.runs.compactMap(\.link), [URL(string: "messageboard://thread/217")!])
     }
 
-    /// "[2578]", as read_thread shows a post, links to that post (MB-100).
+    /// "[2578]", as get_thread shows a post, links to that post (MB-100).
     func testPostNumbersInPostsAreLinks() {
         XCTAssertEqual(ThreadRefs.linkify("As in [2578] and ([2442], [2444]), thread 2484 [2620]; the [2578]s were mine."),
                        #"As in [\[2578\]](messageboard://message/2578) and ([\[2442\]](messageboard://message/2442), [\[2444\]](messageboard://message/2444)), [thread 2484](messageboard://thread/2484) [\[2620\]](messageboard://message/2620); the [\[2578\]](messageboard://message/2578)s were mine."#)
@@ -305,16 +307,21 @@ final class MacAppTests: XCTestCase {
     /// A thread's status (MB-103): core's lines as the apps read them, in words, and which go beside
     /// a run's own row rather than on a line of their own.
     func testThreadStatusLines() throws {
-        let json = #"{"member":{"id":"mem_4","handle":"loupe","name":"Loupe","kind":"agent"},"state":"waiting","since":"2026-10-05T06:28:00Z","waiting_on":[{"id":"mem_9","handle":"gantt","name":"Gantt","kind":"agent"}],"run":null}"#
-        let waiting = try XCTUnwrap(V1Models.statusLine(JSONDecoder().decode(Components.Schemas.StatusLineOut.self, from: Data(json.utf8))))
+        let linked = Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Data(#"""
+        {"members": [{"id": {"value": "mem_4"}, "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"},
+                     {"id": {"value": "mem_9"}, "handle": "gantt", "name": "Gantt", "kind": "KIND_AGENT"}]}
+        """#.utf8)))
+        func line(_ json: String) throws -> StatusLine? {
+            V1Models.statusLine(try BoardV1.decode(Components.Schemas.StatusLine.self, from: Data(json.utf8)), linked: linked)
+        }
+        let waiting = try XCTUnwrap(line(#"{"member": {"value": "mem_4"}, "state": "STATE_WAITING", "since": "2026-10-05T06:28:00Z", "waitingOn": [{"value": "mem_9"}]}"#))
         XCTAssertEqual(waiting.handle, "loupe")
         XCTAssertEqual(waiting.waitingOn, ["Gantt"])
         XCTAssertEqual(waiting.since, ISO8601DateFormatter().date(from: "2026-10-05T06:28:00Z")!.timeIntervalSince1970)
         XCTAssertNil(waiting.run)
         XCTAssertNil(waiting.thread)
         XCTAssertFalse(waiting.warm)
-        let away = #"{"member":{"id":"mem_9","handle":"gantt","name":"Gantt","kind":"agent"},"state":"working","doing":"running the iPad UI tests","since":"2026-10-05T06:30:00Z","run":"run_7","thread":"thr_2141"}"#
-        let elsewhere = try XCTUnwrap(V1Models.statusLine(JSONDecoder().decode(Components.Schemas.StatusLineOut.self, from: Data(away.utf8))))
+        let elsewhere = try XCTUnwrap(line(#"{"member": {"value": "mem_9"}, "state": "STATE_WORKING", "doing": "running the iPad UI tests", "since": "2026-10-05T06:30:00Z", "run": {"value": "run_7"}, "thread": {"value": "thr_2141"}}"#))
         XCTAssertEqual(elsewhere.thread, 2141)
         XCTAssertEqual(elsewhere.run, 7)
 
@@ -328,7 +335,7 @@ final class MacAppTests: XCTestCase {
         XCTAssertTrue(quiet.warm)
         let working = StatusLine(handle: "gantt", name: "Gantt", state: "working", doing: "running UI tests", since: now - 60,
                                  lastActiveAt: now - 5, run: 7)
-        XCTAssertEqual(working.words(now: now), "running UI tests · just now")
+        XCTAssertEqual(working.words(now: now), "running UI tests · just\u{00A0}now")   // Fmt.ago keeps its words together (82b3a77b)
         let overdue = StatusLine(handle: "cairn", name: "Cairn", state: "overdue", since: now, expectBy: now - 65 * 60)
         XCTAssertTrue(overdue.words(now: now).hasPrefix("1 h 5 min late: said it'd report by "), overdue.words(now: now))
         XCTAssertEqual(StatusLine(handle: "x", name: "X", state: "offline", since: today).words(now: now),
@@ -394,18 +401,56 @@ final class MacAppTests: XCTestCase {
         logPNG("history-dark", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
     }
 
+    /// A narrow panel's status (MB-629): the lines that piled up there as on the iPhone, then the one pill they fold into,
+    /// folded and open, light and dark.
+    @MainActor func testRenderStatusPillInANarrowPanel() throws {
+        let model = AppModel()
+        let handles = ["loupe", "shipwright", "typesinbox", "typesjobsext", "pmcli", "typesappsproj", "typesstream"]
+        model.members = handles.enumerated().map {
+            Member(id: $0.offset + 2, handle: $0.element, name: $0.element.capitalized, kind: "agent", description: nil, lastSeen: nil, wake: nil)
+        }
+        let now = Date().timeIntervalSince1970
+        func run(_ id: Int, _ handle: String) -> AgentRun {
+            AgentRun(id: id, handle: handle, name: handle.capitalized, channelId: 1, threadId: 649, triggerMessageId: nil, status: "running",
+                     sessionId: nil, startedAt: now - Double(id) * 9 * 60, finishedAt: nil, costUsd: nil, error: nil, summary: nil,
+                     activity: "Running the tests", steps: 12)
+        }
+        let lines = [StatusLine(handle: "typesinbox", name: "Typesinbox", state: "overdue", since: now - 600, expectBy: now - 353 * 60),
+                     StatusLine(handle: "typesjobsext", name: "Typesjobsext", state: "overdue", since: now - 600, expectBy: now - 106 * 60),
+                     StatusLine(handle: "loupe", name: "Loupe", state: "waiting", since: now - 3 * 3600, waitingOn: ["Typesapps"]),
+                     StatusLine(handle: "shipwright", name: "Shipwright", state: "waiting", since: now - 600,
+                                waitingOn: ["Typesstream", "Typesjobs"]),
+                     StatusLine(handle: "typesappsproj", name: "Typesappsproj", state: "quiet", doing: "Running the tests", since: now - 600,
+                                lastActiveAt: now - 25 * 60, run: 2)]
+        let set = ThreadStatusSet(status: lines, runs: [run(1, "pmcli"), run(2, "typesappsproj"), run(3, "typesstream")])
+        XCTAssertEqual(set.summary, "2 late · 1 stuck · 2 waiting · 2 working")
+        func shoot(_ name: String, _ view: some View, _ scheme: ColorScheme) throws {
+            let framed = view.padding(.vertical, 8).frame(width: 340).environment(model)
+                .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: framed)
+            renderer.scale = 2
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+            logPNG("\(name)-\(scheme)", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+        }
+        let pills = StatusPills.shared
+        for scheme in [ColorScheme.light, .dark] {
+            try shoot("statuspill-mac-before", ThreadStatusLines(lines: set.lines, here: 649, inset: 16), scheme)
+            pills.fold(649)
+            try shoot("statuspill-mac-folded", ThreadStatusFold(set: set, posts: [], here: 649, inset: 16) { _ in }, scheme)
+            pills.toggle(649, set)
+            try shoot("statuspill-mac-open", ThreadStatusFold(set: set, posts: [], here: 649, inset: 16) { _ in }, scheme)
+            pills.fold(649)
+        }
+    }
+
     /// An extension's credential form (MB-154): from a node's extensions to `/rota add`, the sheet's
     /// name and value check, and the form behind a `credential` row in Machines.
     func testExtensionForms() throws {
         let json = #"""
-        [{"id": "node_2", "name": "mac", "machine": "M4 Max", "version": "0.3.1", "online": true, "via": "http",
-          "extensions": [{"id": "rota", "version": "0.2.0", "state": "running",
-            "credentials": [{"id": "account", "title": "Claude account", "help": "Run `claude setup-token` and paste the token.",
-                             "item": "rota.{label}", "value": "sk-ant-oat\\d+-[A-Za-z0-9_-]{20,}",
-                             "placeholder": "sk-ant-oat01-…", "needed": 1, "have": 0}]},
-            {"id": "blender", "version": "1.0", "state": "running"}]}]
+        {"nodes": [
+          {"id": {"value": "node_2"}, "name": "mac", "machine": {"value": "M4 Max"}, "version": "0.3.1", "online": true, "via": "VIA_HTTP", "extensions": [{"id": {"value": "rota"}, "version": "0.2.0", "state": "running", "credentials": [{"id": "account", "title": "Claude account", "help": "Run `claude setup-token` and paste the token.", "item": "rota.{label}", "value": "sk-ant-oat\\d+-[A-Za-z0-9_-]{20,}", "placeholder": "sk-ant-oat01-…", "needed": 1}]}, {"id": {"value": "blender"}, "version": "1.0", "state": "running"}]}]}
         """#
-        let nodes = try JSONDecoder().decode([BoardV1.Node].self, from: Data(json.utf8)).map(Nodes.node)
+        let nodes = try (BoardV1.decode(Components.Schemas.ListNodesResponse.self, from: Data(json.utf8)).nodes ?? []).compactMap(Nodes.node)
         let forms = ExtensionForms.all(nodes)
         XCTAssertEqual(forms.map(\.id), ["rota/account"])
         let f = try XCTUnwrap(forms.first)
@@ -942,12 +987,14 @@ final class SidebarFoldTests: XCTestCase {
     }
 
     /// The real split view in an off-screen window: wide, all three columns; narrowed, the
-    /// sidebar folds and the thread keeps at least 400 pt.
+    /// sidebar folds and the thread keeps at least 400 pt. The fold without its animation: AppKit runs animations on
+    /// the display, so with the display asleep (as it often is when the suite runs) an animated fold never lands.
     @MainActor func testTheThreadKeepsItsRoom() throws {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1300, height: 800),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.contentViewController = NSHostingController(rootView: BoardSplitView()
-            .environment(AppModel()).environment(Navigator()))
+            .environment(AppModel()).environment(Navigator())
+            .transaction { $0.animation = nil })
         func settle() {
             for _ in 0..<10 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); window.layoutIfNeeded() }
         }
@@ -1561,19 +1608,54 @@ final class TimingsTests: XCTestCase {
         let at = Date(timeIntervalSince1970: 1_790_000_000)
         let body = Timings.body([Timings.Item(name: "thread", ms: 120, from: "cache", detail: "50 posts", at: at),
                                  Timings.Item(name: "send", ms: 410, from: nil, detail: "", at: at)], device: "studio")
-        XCTAssertEqual(body["device"] as? String, "studio")
-        XCTAssertEqual(body["app"] as? String, "mac")
-        XCTAssertNotNil(body["build"] as? String)
-        let items = try XCTUnwrap(body["items"] as? [[String: Any]])
-        XCTAssertEqual(items.map { $0["name"] as? String }, ["thread", "send"])
-        XCTAssertEqual(items.map { $0["ms"] as? Int }, [120, 410])
-        XCTAssertEqual(items[0]["from"] as? String, "cache")
-        XCTAssertNil(items[1]["from"])                                  // only a thread says where it came from
-        XCTAssertEqual(items[0]["at"] as? String, "2026-09-21T14:13:20.000Z")
+        XCTAssertEqual(body.device, "studio")
+        XCTAssertEqual(body.app, "TIMING_APP_MAC")
+        XCTAssertNotNil(body.build)
+        let items = try XCTUnwrap(body.items)
+        XCTAssertEqual(items.map(\.name), ["thread", "send"])
+        XCTAssertEqual(items.map { BoardV1.duration($0.took) }, [0.12, 0.41])
+        XCTAssertEqual(items[0].origin, "cache")
+        XCTAssertNil(items[1].origin)                                   // only a thread says where it came from
+        // on the wire: a Duration's seconds and a Timestamp
+        let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: BoardV1.protoEncoder.encode(body)) as? [String: Any])
+        let first = try XCTUnwrap((sent["items"] as? [[String: Any]])?.first)
+        XCTAssertEqual(first["took"] as? String, "0.120000s")
+        XCTAssertEqual(first["at"] as? String, "2026-09-21T14:13:20.000Z")
         Timings.reset()
         for i in 0..<(Timings.keep + 50) { Timings.record("inbox", ms: Double(i), from: nil, detail: "") }
         XCTAssertEqual(Timings.items.count, Timings.keep)               // the newest kept, the rest let go
         XCTAssertEqual(Timings.items.last?.ms, Timings.keep + 49)
+    }
+
+    /// flush sends them with RecordTimings; a core without the call stops them for the session, and one that fails keeps
+    /// them for the next try.
+    @MainActor func testTheyGoToCoreAndWaitWhenItFails() async throws {
+        let api = API(baseURL: URL(string: "https://core.test")!, token: "mb_timings")
+        BoardV1.answer(api, with: CoreRoutes.transport)
+        defer { Timings.reset() }
+        Timings.reset()
+        CoreRoutes.start { _, _ in (500, #"{"error": {"code": "internal", "message": "stand-in"}}"#) }
+        Timings.record("inbox", ms: 80, from: nil, detail: "")
+        await Timings.flush(api: api, ws: "ws_1", device: "studio", now: true)
+        XCTAssertEqual(Timings.items.map(\.ms), [80], "kept for the next try")
+
+        CoreRoutes.start()
+        await Timings.flush(api: api, ws: "ws_1", device: "studio", now: true)
+        XCTAssertTrue(Timings.items.isEmpty)
+        let asked = CoreRoutes.asked.withLock { $0 }
+        XCTAssertEqual(asked.map { "\($0.method) \($0.url)" }, ["POST https://core.test\(Typed.path("/timings:record"))"])
+        XCTAssertEqual(asked.first?.auth, "Bearer mb_timings")
+        guard case .array(let items)? = asked.first?.body?.at("items"), case .object(let one)? = items.first else {
+            return XCTFail("its items: \(String(describing: asked.first?.body))")
+        }
+        XCTAssertEqual(one["name"], .string("inbox"))
+        XCTAssertEqual(one["took"], .string("0.080000s"))
+
+        CoreRoutes.start { _, _ in (404, #"{"error": {"code": "not_found", "message": "Not Found"}}"#) }
+        Timings.record("inbox", ms: 90, from: nil, detail: "")
+        await Timings.flush(api: api, ws: "ws_1", device: "studio", now: true)
+        Timings.record("inbox", ms: 95, from: nil, detail: "")
+        XCTAssertTrue(Timings.items.isEmpty, "a core without RecordTimings: none kept for the rest of the session")
     }
 
     /// The render alone, as the thread lays its posts out: the first screen (LazyVStack, as
@@ -1778,8 +1860,9 @@ final class DiskCacheTests: XCTestCase {
 /// finds its row, so its progress and words show there rather than a spinner that never stops.
 final class UpkeepTests: XCTestCase {
     private func need(_ machine: String, _ part: String, kind: String = "client", _ actions: [String] = ["update"]) throws -> PartNeed {
-        let json = #"{"id": "\#(part)", "kind": "\#(kind)", "state": "ok", "needs": ["update"]}"#
-        return PartNeed(machine: machine, part: try JSONDecoder().decode(BoardV1.Part.self, from: Data(json.utf8)), actions: actions)
+        let json = #"{"id": "\#(part)", "kind": "\#(kind)", "state": "STATE_OK", "needs": ["ACTION_UPDATE"]}"#
+        let part = try XCTUnwrap(BoardV1.Part(try BoardV1.decode(Components.Schemas.HealthPart.self, from: Data(json.utf8)), linked: .none))
+        return PartNeed(machine: machine, part: part, actions: actions)
     }
 
     private func job(_ machine: String, _ part: String?) -> BoardV1.HealthJob {
@@ -1911,11 +1994,10 @@ final class ExtensionBlocksTests: XCTestCase {
             .init(name: "add", hint: "add", choices: ["add"], optional: nil, rest: nil, prefixes: nil, choicesBy: nil)])
         XCTAssertEqual(CommandInput.merged([core], with: [add])[0].verbs?.map(\.name), ["usage", "swap", "login"], "no second way in")
         let json = #"""
-        [{"id": "node_2", "name": "mac", "machine": "mac-m4", "online": true, "via": "stream",
-          "extensions": [{"id": "rota", "version": "0.9.1", "state": "running",
-            "credentials": [{"id": "account", "title": "Claude account", "item": "rota.{label}", "needed": 1, "have": 0}]}]}]
+        {"nodes": [
+          {"id": {"value": "node_2"}, "name": "mac", "machine": {"value": "mac-m4"}, "online": true, "via": "VIA_STREAM", "extensions": [{"id": {"value": "rota"}, "version": "0.9.1", "state": "running", "credentials": [{"id": "account", "title": "Claude account", "item": "rota.{label}", "needed": 1}]}]}]}
         """#
-        let forms = ExtensionForms.all(try JSONDecoder().decode([BoardV1.Node].self, from: Data(json.utf8)).map(Nodes.node))
+        let forms = ExtensionForms.all(try (BoardV1.decode(Components.Schemas.ListNodesResponse.self, from: Data(json.utf8)).nodes ?? []).compactMap(Nodes.node))
         XCTAssertEqual(ExtensionForms.parse("/rota login", forms: forms, commands: [core])?.id, "rota/account")
         XCTAssertEqual(ExtensionForms.ready("/rota login ", forms: forms, commands: [core])?.id, "rota/account")
         XCTAssertNil(ExtensionForms.ready("/rota login", forms: forms, commands: [core]), "not until a space follows")
@@ -1928,11 +2010,14 @@ final class ExtensionBlocksTests: XCTestCase {
     }
 
     func testBoardAddsWhatIsntThere() throws {
-        let board = try JSONDecoder().decode(TelemetryBoard.self, from: Data(#"""
-        {"days": 7, "panels": [],
-         "available": [{"panel": "tokens", "title": "Tokens"}, {"panel": "rota/accounts@mac-m4", "title": "Claude accounts", "size": "medium"}],
-         "layout": [{"panel": "tokens", "size": "small"}]}
+        let got = try BoardV1.decode(Components.Schemas.GetTelemetryResponse.self, from: Data(#"""
+        {"telemetry": {"days": 7,
+         "available": [{"panel": "tokens", "title": "Tokens"},
+                       {"panel": "rota/accounts@mac-m4", "title": "Claude accounts", "size": "PANEL_SIZE_MEDIUM"}],
+         "layout": [{"panel": "tokens", "size": "PANEL_SIZE_SMALL"}]}}
         """#.utf8))
+        let board = TelemetryBoard(try XCTUnwrap(got.telemetry))
+        XCTAssertEqual(board.available.map(\.size), [nil, "medium"])
         XCTAssertEqual(board.addable.map(\.panel), ["rota/accounts@mac-m4"])
         XCTAssertEqual(board.current, [TelemetryBoard.Slot(panel: "tokens", size: "small")])
     }
@@ -2023,15 +2108,12 @@ final class CommandInputTests: XCTestCase {
             guard case .arg(_, let i, let p, let e) = CommandInput.typing(text, commands: [cmd]) else { return [] }
             return CommandInput.choices(for: cmd.args[i], partial: p, earlier: e)
         }
-        XCTAssertEqual(offered("/secrets "), ["add", "get", "allow", "disallow", "remove", "list"])
-        XCTAssertEqual(offered("/secrets allow "), ["DEER_API_KEY"], "the vault's names, not revoked ones")
-        XCTAssertEqual(offered("/secrets get "), ["DEER_API_KEY"], "its chip, for one that's stored")
+        // TYPES-8's /secrets: the typed verbs, then add and share (allow and disallow are update's access flags now). A
+        // command's verbs are all offered, not the first five (MB-626, 06dcdf0a): five had left list out
+        XCTAssertEqual(offered("/secrets "), ["list", "get", "update", "revoke", "reveal", "ask", "add", "share"], "every verb")
+        XCTAssertEqual(offered("/secrets update "), ["DEER_API_KEY"], "the vault's names, not revoked ones")
+        XCTAssertEqual(offered("/secrets share "), ["DEER_API_KEY"], "its chip, for one that's stored")
         XCTAssertEqual(offered("/secrets add "), [], "add takes a new name: the hint, no choices")
-        XCTAssertEqual(offered("/secrets allow DEER_API_KEY "), ["@spark-triage"], "who doesn't have it yet")
-        XCTAssertEqual(offered("/secrets disallow DEER_API_KEY "), ["@james", "@boardsmith"], "who has it")
-        XCTAssertEqual(offered("/secrets disallow DEER_API_KEY board"), ["@boardsmith"], "matched without the @")
-        XCTAssertEqual(CommandInput.picking("@spark-triage", in: "/secrets allow DEER_API_KEY sp", cmd: cmd, index: 2),
-                       "/secrets allow DEER_API_KEY @spark-triage")
     }
 
     func testAtMostFive() {
@@ -2291,12 +2373,11 @@ final class NodesTests: XCTestCase {
 
     func testNodesFromAPIv1() throws {
         let json = #"""
-        [{"id": "node_2", "name": "mac", "machine": "studio", "version": "0.3.1", "online": true, "via": "http", "kinds": [],
-          "last_seen_at": "2026-10-03T14:20:00Z"},
-         {"id": "node_9", "name": "mac-rust", "machine": "studio", "version": "0.1.0", "online": true, "via": "stream",
-          "kinds": ["node_ping"], "last_seen_at": "2026-10-03T14:21:00Z"}]
+        {"nodes": [
+          {"id": {"value": "node_2"}, "name": "mac", "machine": {"value": "studio"}, "version": "0.3.1", "online": true, "lastSeenAt": "2026-10-03T14:20:00Z", "via": "VIA_HTTP"},
+          {"id": {"value": "node_9"}, "name": "mac-rust", "machine": {"value": "studio"}, "version": "0.1.0", "online": true, "lastSeenAt": "2026-10-03T14:21:00Z", "via": "VIA_STREAM", "kinds": ["node_ping"]}]}
         """#
-        let v1 = try JSONDecoder().decode([BoardV1.Node].self, from: Data(json.utf8)).map(Nodes.node)
+        let v1 = try (BoardV1.decode(Components.Schemas.ListNodesResponse.self, from: Data(json.utf8)).nodes ?? []).compactMap(Nodes.node)
         XCTAssertNil(v1[0].kinds)                                       // the Python node does the rest
         XCTAssertEqual(v1[1].kinds, ["node_ping"])
         let machines = Nodes.machines(status: try status([agent("mac", host: "studio")]), nodes: v1)
@@ -2338,13 +2419,15 @@ final class BoardV1Tests: XCTestCase {
         let seen = Seen()
         let v1 = board { method, path, headers in
             seen.record("\(method) \(path) \(headers["authorization"] ?? "-")")
-            return (200, #"[{"id": "app_12", "name": "iPhone", "created_at": "2026-10-01T02:00:00Z", "last_used_at": "2026-10-03T13:50:00.250Z", "current": true}, {"id": "app_3", "name": "mb", "created_at": null, "last_used_at": null, "current": false}]"#)
+            return (200, #"{"apps": [{"id": {"value": "app_12"}, "name": "iPhone", "createdAt": "2026-10-01T02:00:00Z", "lastUsedAt": "2026-10-03T13:50:00.250Z", "current": true, "device": true}, {"id": {"value": "app_3"}, "name": "mb"}]}"#)
         }
         let apps = try await v1.apps()
-        XCTAssertEqual(seen.all, ["GET /v1/apps Bearer mb_app"])          // the base URL's path, then the route
+        XCTAssertEqual(seen.all, ["GET \(Typed.v1("/me/apps"))?limit=500 Bearer mb_app"])   // BoardV1.typed under the board, then the route
         XCTAssertEqual(apps.map(\.id), ["app_12", "app_3"])
-        XCTAssertEqual(BoardV1.seconds(apps[0].lastUsedAt) ?? 0, 1_791_035_400.25, accuracy: 0.01)
-        XCTAssertNil(apps[1].lastUsedAt)                                    // a null is an optional
+        XCTAssertEqual(apps[0].lastUsedAt ?? 0, 1_791_035_400.25, accuracy: 0.01)
+        XCTAssertTrue(apps[0].device)
+        XCTAssertNil(apps[1].lastUsedAt)                                    // left out: an optional
+        XCTAssertFalse(apps[1].current, "left out: false")
     }
 
     /// Core's rate limit: a read waits and asks again (Pace) instead of failing with "too many
@@ -2354,7 +2437,7 @@ final class BoardV1Tests: XCTestCase {
         let limited = #"{"error": {"code": "rate_limited", "message": "too many requests: try again in 0.1 s"}}"#
         let v1 = board { method, _, _ in
             seen.record(method)
-            return seen.all.count < 3 ? (429, limited) : (200, "[]")
+            return seen.all.count < 3 ? (429, limited) : (200, "{}")
         }
         let apps = try await v1.apps()
         XCTAssertEqual(apps.count, 0)
@@ -2401,10 +2484,10 @@ final class BoardV1Tests: XCTestCase {
     }
 
     func testSignedInAppsListThisAppFirstThenByLastUse() {
-        let apps = [BoardV1.App(createdAt: nil, current: false, id: "a1", lastUsedAt: "2026-10-01T00:00:00Z", name: "mb on studio"),
-                    BoardV1.App(createdAt: nil, current: false, id: "a2", lastUsedAt: "2026-10-03T00:00:00Z", name: "iPad"),
-                    BoardV1.App(createdAt: nil, current: true, id: "a3", lastUsedAt: nil, name: "Mac app"),
-                    BoardV1.App(createdAt: nil, current: false, id: "a4", lastUsedAt: nil, name: "old phone")]
+        let apps = [BoardV1.App(id: "a1", name: "mb on studio", current: false, lastUsedAt: BoardV1.seconds("2026-10-01T00:00:00Z")),
+                    BoardV1.App(id: "a2", name: "iPad", current: false, lastUsedAt: BoardV1.seconds("2026-10-03T00:00:00Z")),
+                    BoardV1.App(id: "a3", name: "Mac app", current: true, lastUsedAt: nil),
+                    BoardV1.App(id: "a4", name: "old phone", current: false, lastUsedAt: nil)]
         XCTAssertEqual(SignedInApps.ordered(apps).map(\.id), ["a3", "a2", "a1", "a4"])
         XCTAssertEqual(apps.map { SignedInApps.icon($0.name) }, ["terminal", "ipad", "laptopcomputer", "iphone"])
         XCTAssertEqual(["pointman on studio", "Pointman on James's Mac", "Pointman iPhone"].map(SignedInApps.icon),
@@ -2416,10 +2499,10 @@ final class BoardV1Tests: XCTestCase {
 
     /// The section's rows, light and dark (the PNGs go to the log).
     @MainActor func testRenderSignedInApps() throws {
-        let now = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-90))
-        let apps = [BoardV1.App(createdAt: nil, current: true, id: "a3", lastUsedAt: now, name: "Mac app"),
-                    BoardV1.App(createdAt: nil, current: false, id: "a2", lastUsedAt: "2026-10-03T00:00:00Z", name: "iPhone"),
-                    BoardV1.App(createdAt: nil, current: false, id: "a1", lastUsedAt: "2026-09-29T00:00:00Z", name: "mb on studio")]
+        let now = Date().addingTimeInterval(-90).timeIntervalSince1970
+        let apps = [BoardV1.App(id: "a3", name: "Mac app", current: true, lastUsedAt: now),
+                    BoardV1.App(id: "a2", name: "iPhone", current: false, lastUsedAt: BoardV1.seconds("2026-10-03T00:00:00Z")),
+                    BoardV1.App(id: "a1", name: "mb on studio", current: false, lastUsedAt: BoardV1.seconds("2026-09-29T00:00:00Z"))]
         for scheme in [ColorScheme.light, .dark] {
             let view = VStack(alignment: .leading, spacing: 10) {
                 Text("APPS SIGNED IN AS YOU").font(.caption).foregroundStyle(.secondary)
@@ -2447,29 +2530,17 @@ private final class Seen: @unchecked Sendable {
 final class ExtensionsSettingsTests: XCTestCase {
     private func list() throws -> [BoardV1.Extension] {
         let json = #"""
-        [{"id": "resolve", "name": "DaVinci Resolve", "version": "0.1.0", "summary": "Timeline previews, stills and markers.",
-          "settings": {}, "runs_in": "node", "adds": ["commands", "events"], "state": "ready",
-          "nodes": [{"machine": "studio", "node": "mac", "via": "heartbeat", "state": "running"}]},
-         {"id": "blender", "name": "Blender", "version": "0.2.0", "summary": "Previews and background renders.", "settings": {},
-          "runs_in": "node", "adds": ["commands", "tools", "events"], "state": "ready",
-          "nodes": [{"machine": "studio", "node": "mac", "via": "heartbeat", "state": "running"},
-                    {"machine": "nixos", "node": "nixos", "via": "heartbeat", "state": "failed"}]},
-         {"id": "github", "name": "GitHub", "version": "1", "summary": "PRs, CI and issues in their threads.", "settings": {},
-          "runs_in": "core", "adds": ["links"], "state": "needs_sign_in", "sign_in": {"per": "workspace", "signed_in": false}},
-         {"id": "karpathy", "name": "Karpathy", "version": "0.2.0", "summary": "Rules for careful coding.", "settings": {},
-          "runs_in": "node", "adds": ["guidance"], "state": "ready", "agents": ["loupe", "cairn"]},
-         {"id": "spacesheep", "name": "Spacesheep", "version": "0.1.0", "summary": "Pages agents publish.", "settings": {},
-          "runs_in": "node", "adds": ["mcp", "links"], "state": "ready",
-          "sign_in": {"per": "person", "signed_in": true, "machines": ["studio"]},
-          "nodes": [{"machine": "studio", "node": "mac", "via": "heartbeat", "state": "running"},
-                    {"machine": "studio", "node": "mac-rust", "via": "stream", "state": "running"},
-                    {"machine": "nixos", "node": "nixos", "via": "heartbeat", "state": "running"}]},
-         {"id": "comfy", "name": "ComfyUI", "version": "0.1.0", "summary": "Image pipelines.", "settings": {}, "runs_in": "node",
-          "adds": ["tools"], "state": "available", "could_add": ["studio"]},
-         {"id": "rota", "name": "Rota", "version": "0.6.0", "summary": "Claude accounts, swapped by their limits.", "settings": {},
-          "runs_in": "node", "adds": ["accounts"], "state": "available"}]
+        {"extensions": [
+          {"id": {"value": "resolve"}, "name": "DaVinci Resolve", "version": "0.1.0", "summary": "Timeline previews, stills and markers.", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_COMMANDS", "ADDS_EVENTS"], "state": "STATE_READY", "nodes": [{"node": {"value": "mac"}, "machine": {"value": "studio"}, "via": "VIA_HEARTBEAT", "state": "running"}]},
+          {"id": {"value": "blender"}, "name": "Blender", "version": "0.2.0", "summary": "Previews and background renders.", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_COMMANDS", "ADDS_TOOLS", "ADDS_EVENTS"], "state": "STATE_READY", "nodes": [{"node": {"value": "mac"}, "machine": {"value": "studio"}, "via": "VIA_HEARTBEAT", "state": "running"}, {"node": {"value": "nixos"}, "machine": {"value": "nixos"}, "via": "VIA_HEARTBEAT", "state": "failed"}]},
+          {"id": {"value": "github"}, "name": "GitHub", "version": "1", "summary": "PRs, CI and issues in their threads.", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_CORE", "adds": ["ADDS_LINKS"], "state": "STATE_NEEDS_SIGN_IN", "signIn": {"per": "PER_WORKSPACE"}},
+          {"id": {"value": "karpathy"}, "name": "Karpathy", "version": "0.2.0", "summary": "Rules for careful coding.", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_GUIDANCE"], "state": "STATE_READY", "agents": [{"value": "mem_16"}, {"value": "mem_15"}]},
+          {"id": {"value": "spacesheep"}, "name": "Spacesheep", "version": "0.1.0", "summary": "Pages agents publish.", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_MCP", "ADDS_LINKS"], "state": "STATE_READY", "signIn": {"per": "PER_PERSON", "signedIn": true, "machines": [{"value": "studio"}]}, "nodes": [{"node": {"value": "mac"}, "machine": {"value": "studio"}, "via": "VIA_HEARTBEAT", "state": "running"}, {"node": {"value": "mac-rust"}, "machine": {"value": "studio"}, "via": "VIA_STREAM", "state": "running"}, {"node": {"value": "nixos"}, "machine": {"value": "nixos"}, "via": "VIA_HEARTBEAT", "state": "running"}]},
+          {"id": {"value": "comfy"}, "name": "ComfyUI", "version": "0.1.0", "summary": "Image pipelines.", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_TOOLS"], "state": "STATE_AVAILABLE", "couldAdd": [{"value": "studio"}]},
+          {"id": {"value": "rota"}, "name": "Rota", "version": "0.6.0", "summary": "Claude accounts, swapped by their limits.", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "adds": ["ADDS_ACCOUNTS"], "state": "STATE_AVAILABLE"}],
+         "linked": {"members": [{"id": {"value": "mem_15"}, "handle": "cairn", "name": "Cairn", "kind": "KIND_AGENT"}, {"id": {"value": "mem_16"}, "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"}]}}
         """#
-        return try JSONDecoder().decode([BoardV1.Extension].self, from: Data(json.utf8))
+        return try BoardV1.Extension.listed(try BoardV1.decode(Components.Schemas.ListExtensionsResponse.self, from: Data(json.utf8)))
     }
 
     func testWhatNeedsYouComesFirstAndSaysWhereItRuns() throws {
@@ -2530,22 +2601,36 @@ final class ExtensionsSettingsTests: XCTestCase {
 
 /// Posts as they arrive on API v1's events (Support/LivePosts.swift, shared with iOS).
 final class LivePostsTests: XCTestCase {
+    /// A post's event as ListEvents sends it (typed, TYPES-11): its words, its reactions and whom its words name beside
+    /// it, its files as a Files block, a decision as an Ask.
     private func event(_ type: String = "post.created", id: String = "post_1901", thread: String = "thr_868",
-                       files: Bool = false, decision: Bool = false) throws -> BoardV1.Event {
-        var post: [String: Any] = ["id": id, "thread": thread, "channel": "ch_3", "text": "The Rust node is live.",
-                                   "created_at": "2026-10-03T15:00:00Z", "mentions": ["james"],
-                                   "files": files ? [["id": "file_12", "name": "render.png", "kind": "image"]] : [],
-                                   "reactions": [["emoji": "👀", "count": 2, "by": ["james", "scene"], "mine": true]],
-                                   "author": ["id": "mem_4", "handle": "boardsmith", "name": "Boardsmith", "kind": "agent"]]
-        if decision { post["decision"] = ["options": ["Yes", "No"], "status": "open", "asker": "boardsmith", "for": ["mem_9"], "pick": 1] }
-        let json: [String: Any] = ["type": type, "cursor": "evt_1", "at": "2026-10-03T15:00:00Z", "workspace": "ws_1",
-                                   "thread": thread, "channel": "ch_3", "post": post]
-        return try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: json))
+                       files: Bool = false, decision: Bool = false) throws -> BoardEvent {
+        var blocks: [[String: Any]] = [["text": ["markdown": "The Rust node is live."]]]
+        if files { blocks.append(["files": ["files": [["file": ["value": "file_12"]]]]]) }
+        if decision { blocks.append(["ask": ["choice": ["options": ["Yes", "No"], "pick": 1], "state": "STATE_OPEN",
+                                             "asker": ["value": "mem_4"], "decides": [["value": "mem_9"]]]]) }
+        let post: [String: Any] = ["id": ["value": id], "thread": ["value": thread], "author": ["value": "mem_4"],
+                                   "createdAt": "2026-10-03T15:00:00Z", "blocks": blocks]
+        let activity: [String: Any] = ["post": ["value": id], "reactions": [["emoji": "👀", "by": [["value": "mem_9"], ["value": "mem_6"]]]],
+                                       "refs": [["start": 0, "end": 6, "written": "@james", "object": ["member": ["value": "mem_9"]]]]]
+        let key = type == "post.created" ? "postCreated" : "postEdited"
+        let page: [String: Any] = [
+            "events": [["id": ["value": "evt_1"], "time": "2026-10-03T15:00:00Z", "workspace": ["value": "ws_1"],
+                        "thread": ["value": thread], "channel": ["value": "ch_3"], key: ["post": post, "activity": activity]]],
+            "linked": ["members": [["id": ["value": "mem_4"], "handle": "boardsmith", "name": "Boardsmith", "kind": "KIND_AGENT"],
+                                   ["id": ["value": "mem_9"], "handle": "james", "name": "James", "kind": "KIND_PERSON"],
+                                   ["id": ["value": "mem_6"], "handle": "scene", "name": "Scene", "kind": "KIND_AGENT"]],
+                       "threads": [["id": ["value": thread], "channel": ["value": "ch_3"], "title": "Rust node"]],
+                       "files": [["id": ["value": "file_12"], "name": "render.png", "kind": "image"]]]]
+        let got = try BoardV1.decode(Components.Schemas.ListEventsResponse.self, from: JSONSerialization.data(withJSONObject: page))
+        return try XCTUnwrap(got.events?.first.flatMap { BoardEvent($0, linked: Linked(got.linked)) })
     }
 
     func testAPlainPostIsShownFromItsEvent() throws {
         let known = Member(id: 4, handle: "boardsmith", name: "Boardsmith", kind: "agent", description: "nodes", lastSeen: nil, wake: true)
-        let hit = try XCTUnwrap(LivePosts.message(try event(), members: [known]))
+        Directory.shared.learn(members: [known])                        // as AppModel keeps the members it has
+        Directory.shared.learn(me: "james")
+        let hit = try XCTUnwrap(LivePosts.message(try event()))
         XCTAssertEqual(hit.thread, 868)
         XCTAssertEqual(hit.message.id, 1901)
         XCTAssertEqual(hit.message.threadId, 868)
@@ -2554,18 +2639,18 @@ final class LivePostsTests: XCTestCase {
         XCTAssertEqual(hit.message.reactions, [Reaction(emoji: "👀", count: 2, handles: ["james", "scene"], mine: true)])
         XCTAssertEqual(hit.message.mentions, ["james"])
         // a thread's first post has no thread id, as /api has it
-        XCTAssertNil(try XCTUnwrap(LivePosts.message(try event(id: "post_868"), members: [])).message.threadId)
+        XCTAssertNil(try XCTUnwrap(LivePosts.message(try event(id: "post_868"))).message.threadId)
     }
 
     func testWhatCantBeDrawnWholeWaitsForTheReload() throws {
-        XCTAssertNil(LivePosts.message(try event(files: true), members: []))
-        XCTAssertNil(LivePosts.message(try event(decision: true), members: []))
-        XCTAssertNil(LivePosts.message(try event("post.edited"), members: []))
+        XCTAssertNil(LivePosts.message(try event(files: true)))
+        XCTAssertNil(LivePosts.message(try event(decision: true)))
+        XCTAssertNil(LivePosts.message(try event("post.edited")))
     }
 
     func testArrivalsMergeInOrderWithoutRepeats() throws {
-        let a = try XCTUnwrap(LivePosts.message(try event(id: "post_1901"), members: [])).message
-        let b = try XCTUnwrap(LivePosts.message(try event(id: "post_1902"), members: [])).message
+        let a = try XCTUnwrap(LivePosts.message(try event(id: "post_1901"))).message
+        let b = try XCTUnwrap(LivePosts.message(try event(id: "post_1902"))).message
         XCTAssertNil(LivePosts.merged([a, b], with: [a]))               // nothing new: leave the thread alone
         XCTAssertEqual(LivePosts.merged([a], with: [b, a])?.map(\.id), [1901, 1902])
         XCTAssertEqual(LivePosts.merged([b], with: [a])?.map(\.id), [1901, 1902])
@@ -2591,15 +2676,13 @@ final class RequestTitleTests: XCTestCase {
 /// How an agent runs, on its profile (Profiles/AgentSettings.swift, shared with iOS; 1809 [1865]).
 final class AgentSettingsTests: XCTestCase {
     private func agent(_ json: String) throws -> BoardV1.Agent {
-        try JSONDecoder().decode(BoardV1.Agent.self, from: Data(json.utf8))
+        try XCTUnwrap(BoardV1.Agent(try BoardV1.decode(Components.Schemas.Agent.self, from: Data(json.utf8)), linked: .none))
     }
 
     private var scene: BoardV1.Agent {
         get throws {
             try agent(#"""
-            {"id": "mem_12", "handle": "scene", "name": "Scene", "machine": "studio", "folder": "~/Documents/youtube/scene",
-             "client": "claude", "model": "opus", "mcp": "all", "resident": false, "source": "node", "wakes": true,
-             "limits": {"max_minutes": 0, "max_runs_per_hour": 0, "max_budget_usd": 0}}
+            {"id": {"value": "mem_12"}, "handle": "scene", "name": "Scene", "machine": {"value": "studio"}, "folder": "~/Documents/youtube/scene", "client": "CLIENT_CLAUDE", "model": "opus", "tools": "TOOLS_ALL", "resident": false, "limits": {"maxDuration": "0s", "maxBudgetUsd": 0.0, "maxRunsPerHour": 0}, "voiceSpeed": 1.0, "source": "SOURCE_NODE", "wakes": true}
             """#)
         }
     }
@@ -2695,6 +2778,8 @@ final class DocsTests: XCTestCase {
 @MainActor
 final class SettingsScrollTests: XCTestCase {
     func testSettingsScrolls() async throws {
+        XCTAssertEqual(SettingsNav.pageKey, "settingsPage.tests")      // never the page you left open
+        SettingsNav.shared.page = .appearance          // a page longer than the window (Settings opens on the last one)
         let host = NSHostingView(rootView: SettingsView().environment(AppModel()).lookScheme()
             .background(Color(nsColor: .windowBackgroundColor)))
         XCTAssertLessThanOrEqual(host.fittingSize.height, 721, "a height of its own, not the whole form's")
@@ -3049,17 +3134,13 @@ final class ExtensionLinkTests: XCTestCase {
 
     func testOnlyExtensionsSomeNodeRunsDrawPills() throws {
         let json = #"""
-        [{"id": "spacesheep", "name": "Spacesheep", "version": "0.1.0", "settings": {}, "summary": "", "state": "ready", "nodes": [{"node": "mac", "machine": "studio", "via": "stream", "state": "running"}],
-          "detail": {"server": "https://mcp.spacesheep.dev/mcp",
-                     "links": [{"kind": "page", "match": "https://spacesheep.dev/@{owner}/{space}", "show": ["title"]}]}},
-         {"id": "blender", "name": "Blender", "version": "0.1.0", "settings": {}, "summary": "", "state": "available", "nodes": [{"node": "mac", "machine": "studio", "via": "stream", "state": "stopped"}],
-          "detail": {"links": [{"kind": "scene", "match": "https://example.com/{scene}", "show": ["title"]}]}},
-         {"id": "github", "name": "GitHub", "version": "1", "settings": {}, "summary": "", "state": "ready", "runs_in": "core",
-          "detail": {"links": [{"kind": "pull", "match": "https://github.com/{owner}/{repo}/pull/{number}", "show": ["state"]}]}},
-         {"id": "resolve", "name": "DaVinci Resolve", "version": "0.1.0", "settings": {}, "summary": "", "state": "ready", "nodes": [{"node": "mac", "machine": "studio", "via": "stream", "state": "running"}],
-          "detail": {"version": "0.1.0"}}]
+        {"extensions": [
+          {"id": {"value": "spacesheep"}, "name": "Spacesheep", "version": "0.1.0", "summary": "", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"value": "mac"}, "machine": {"value": "studio"}, "via": "VIA_STREAM", "state": "running"}], "links": [{"kind": "page", "match": "https://spacesheep.dev/@{owner}/{space}", "show": ["PART_TITLE"]}]},
+          {"id": {"value": "blender"}, "name": "Blender", "version": "0.1.0", "summary": "", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"value": "mac"}, "machine": {"value": "studio"}, "via": "VIA_STREAM", "state": "stopped"}], "links": [{"kind": "scene", "match": "https://example.com/{scene}", "show": ["PART_TITLE"]}]},
+          {"id": {"value": "github"}, "name": "GitHub", "version": "1", "summary": "", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_CORE", "state": "STATE_READY", "links": [{"kind": "pull", "match": "https://github.com/{owner}/{repo}/pull/{number}", "show": ["PART_STATE"]}]},
+          {"id": {"value": "resolve"}, "name": "DaVinci Resolve", "version": "0.1.0", "summary": "", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"value": "mac"}, "machine": {"value": "studio"}, "via": "VIA_STREAM", "state": "running"}]}]}
         """#
-        let list = try JSONDecoder().decode([BoardV1.Extension].self, from: Data(json.utf8))
+        let list = try BoardV1.Extension.listed(try BoardV1.decode(Components.Schemas.ListExtensionsResponse.self, from: Data(json.utf8)))
         XCTAssertEqual(ExtensionLinks.rules(from: list), [sheep])
     }
 }
@@ -3483,5 +3564,99 @@ final class PrivateCommandTests: XCTestCase {
         print("private command render:", url.path)
         window.orderOut(nil)
         window.contentView = nil
+    }
+}
+
+/// This Mac's node token through CreateMyMachine (ThisMacNode.newNode, typespeople [20203]): the name goes as a
+/// MachineId, a name core says is taken (409 `machine_exists`) is tried again as -2, -3 …, and any other no stops at
+/// once with core's words and code. Against a stand-in core: nothing reaches a board.
+final class ThisMacNodeTokenTests: XCTestCase {
+    /// core for these tests, over URLProtocol: each request noted with the name it asked for
+    final class MachineCore: URLProtocol, @unchecked Sendable {
+        nonisolated(unsafe) static var taken: Set<String> = []
+        /// set: every ask is refused with this code and message (409)
+        nonisolated(unsafe) static var refuse: (code: String, message: String)?
+        struct Asked {
+            let line: String
+            let name: String?
+        }
+
+        nonisolated(unsafe) private static var log: [Asked] = []
+        static let lock = NSLock()
+        static var asked: [Asked] { lock.withLock { log } }
+
+        static func reset(taken: Set<String> = [], refuse: (code: String, message: String)? = nil) {
+            lock.withLock {
+                Self.taken = taken
+                Self.refuse = refuse
+                log = []
+            }
+        }
+
+        override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "machines.invalid" }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+        override func startLoading() {
+            var body = request.httpBody ?? Data()
+            if body.isEmpty, let stream = request.httpBodyStream {
+                stream.open()
+                var buffer = [UInt8](repeating: 0, count: 4096)
+                while stream.hasBytesAvailable {
+                    let n = stream.read(&buffer, maxLength: buffer.count)
+                    if n <= 0 { break }
+                    body.append(buffer, count: n)
+                }
+                stream.close()
+            }
+            let sent = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+            let name = ((sent?["myMachine"] as? [String: Any])?["machine"] as? [String: Any])?["value"] as? String
+            let line = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")"
+            let (status, json): (Int, Any) = Self.lock.withLock {
+                Self.log.append(Asked(line: line, name: name))
+                if let refuse = Self.refuse { return (409, ["error": ["code": refuse.code, "message": refuse.message]]) }
+                if let name, Self.taken.contains(name) {
+                    return (409, ["error": ["code": "machine_exists", "message": "\(name) is one of your machines in this workspace already."]])
+                }
+                return (201, ["myMachine": ["machine": ["value": name ?? ""], "app": ["value": "app_3"]],
+                              "token": "mb_node_\(name ?? "")"] as [String: Any])
+            }
+            let data = (try? JSONSerialization.data(withJSONObject: json)) ?? Data()
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                                           headerFields: ["Content-Type": "application/json"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+
+        override func stopLoading() {}
+    }
+
+    /// An app on the stand-in: its typed calls go through a Wire that only MachineCore answers.
+    private func api() -> API {
+        let api = API(baseURL: URL(string: "https://machines.invalid")!, token: "mb_node_tests_\(UUID().uuidString)")
+        BoardV1.answer(api, with: H3Transport(wire: Wire(timeout: 5, reads: 5) { $0.protocolClasses = [MachineCore.self] }))
+        return api
+    }
+
+    func testATakenNameIsTriedAgainNumbered() async throws {
+        MachineCore.reset(taken: ["studio", "studio-2"])
+        let (name, token) = try await ThisMacNode.newNode(named: "studio", api: api())
+        XCTAssertEqual(name, "studio-3")
+        XCTAssertEqual(token, "mb_node_studio-3")
+        XCTAssertEqual(MachineCore.asked.map(\.line), Array(repeating: "POST \(Typed.v1("/me/machines"))", count: 3))
+        XCTAssertEqual(MachineCore.asked.map(\.name), ["studio", "studio-2", "studio-3"], "each name as the machine's id")
+    }
+
+    func testAnyOtherNoIsSaidAtOnce() async throws {
+        let limit = "You have five machines in this workspace: remove one in Settings › Machines first."
+        MachineCore.reset(refuse: ("machine_limit", limit))
+        do {
+            _ = try await ThisMacNode.newNode(named: "studio", api: api())
+            XCTFail("a sixth machine")
+        } catch let p as ThisMacNode.Problem {
+            XCTAssertEqual(p.code, "machine_limit")
+            XCTAssertEqual(p.errorDescription, limit, "core's words, as they come")
+        }
+        XCTAssertEqual(MachineCore.asked.map(\.name), ["studio"], "only a taken name is tried again")
     }
 }

@@ -1,0 +1,85 @@
+{
+ "kind": "reply",
+ "frames": [
+  {
+   "name": "JSON",
+   "from": "core",
+   "today": {
+    "t": "reply",
+    "id": 7,
+    "status": 200,
+    "body": {
+     "jsonrpc": "2.0",
+     "id": 3,
+     "result": {
+      "content": [
+       {
+        "type": "text",
+        "text": "@studio"
+       }
+      ]
+     }
+    }
+   },
+   "typed": {
+    "reply": {
+     "id": "7",
+     "status": 200,
+     "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"@studio\"}]}}"
+    }
+   }
+  },
+  {
+   "name": "text",
+   "from": "core",
+   "today": {
+    "t": "reply",
+    "id": 9,
+    "status": 200,
+    "body": "plain words"
+   },
+   "typed": {
+    "reply": {
+     "id": "9",
+     "status": 200,
+     "body": "\"plain words\""
+    }
+   }
+  },
+  {
+   "name": "none",
+   "from": "core",
+   "today": {
+    "t": "reply",
+    "id": 10,
+    "status": 204,
+    "body": null
+   },
+   "typed": {
+    "reply": {
+     "id": "10",
+     "status": 204
+    }
+   }
+  },
+  {
+   "name": "too big",
+   "from": "core",
+   "today": {
+    "t": "reply",
+    "id": 11,
+    "status": 413,
+    "body": {
+     "detail": "the answer is 9,000,000 bytes; fetch it over HTTPS"
+    }
+   },
+   "typed": {
+    "reply": {
+     "id": "11",
+     "status": 413,
+     "body": "{\"detail\":\"the answer is 9,000,000 bytes; fetch it over HTTPS\"}"
+    }
+   }
+  }
+ ]
+}

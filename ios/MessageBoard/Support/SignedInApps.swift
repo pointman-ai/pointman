@@ -2,7 +2,7 @@ import SwiftUI
 
 // Settings › Apps signed in as you (James's words, thread 1777 [1798]): each app that acts as you
 // (the iPhone, iPad and Mac apps, `pointman`), when it was last used, and Sign Out for the others, from
-// core's API v1 (GET /v1/apps, DELETE /v1/apps/{id}). A lost phone is signed out from here. This
+// core's API (ListApps, DeleteApp). A lost phone is signed out from here. This
 // app signs out with Disconnect / Sign Out further down, as before. Shared with the Mac.
 
 struct SignedInAppsSection: View {
@@ -63,7 +63,7 @@ enum SignedInApps {
     static func ordered(_ apps: [BoardV1.App]) -> [BoardV1.App] {
         apps.sorted {
             if $0.current != $1.current { return $0.current }
-            return (BoardV1.seconds($0.lastUsedAt) ?? 0) > (BoardV1.seconds($1.lastUsedAt) ?? 0)
+            return ($0.lastUsedAt ?? 0) > ($1.lastUsedAt ?? 0)
         }
     }
 
@@ -79,7 +79,7 @@ enum SignedInApps {
 
     /// "This app · used just now", "Last used 2 h ago", "Never used".
     static func detail(_ app: BoardV1.App) -> String {
-        let used = BoardV1.seconds(app.lastUsedAt).map { "used \(Fmt.ago($0))" }
+        let used = app.lastUsedAt.map { "used \(Fmt.ago($0))" }
         if app.current { return ["This app", used].compactMap { $0 }.joined(separator: " · ") }
         return used.map { "Last \($0)" } ?? "Never used"
     }

@@ -20,9 +20,13 @@ use serde_json::{json, Map, Value};
 use tracing::{info, warn};
 
 use crate::config;
+use crate::jobparams;
 use crate::jobs::Outcome;
 use crate::proto::Command;
 use crate::signed::{self, Here, Nonces};
+use crate::types::pointman::v1::{
+    MachineId, PermissionAddParams, PermissionAddResult, PermissionId, PermissionListParams, PermissionListResult,
+};
 use crate::wakes::Allow;
 
 /// The job kind: a rule added, signed by a pinned device.
@@ -209,21 +213,6 @@ pub fn lists(path: &Path) -> Result<Map<String, Value>, String> {
     Ok(out)
 }
 
-/// Each list's rules, in [`LISTS`]' order (empty lists left out).
-pub fn rules(path: &Path) -> Result<Vec<(&'static str, Vec<String>)>, String> {
-    let settings = read(path)?;
-    let mut out = vec![];
-    for list in LISTS {
-        let have: Vec<String> = list_in(&settings, list)?
-            .map(|a| a.iter().map(|r| r.as_str().map(str::to_string).unwrap_or_else(|| r.to_string())).collect())
-            .unwrap_or_default();
-        if !have.is_empty() {
-            out.push((list, have));
-        }
-    }
-    Ok(out)
-}
-
 // ------------------------------------------------------------------------------- the record
 
 /// One line appended to the node's permissions log (owner-only JSON lines): what changed, and who said so.
@@ -321,15 +310,22 @@ impl Permissions {
     }
 
     pub async fn perform(&self, cmd: &Command) -> Outcome {
-        // the devices a signature may come from: pinned here, and the signer if it joined
-        let devices = match (cmd.params.get("signed").filter(|v| !v.is_null()), Allow::load(&self.opts.allow_file)) {
-            (Some(signed), Ok(allow)) => self.opts.joined.devices(signed, &allow).await,
-            (_, Ok(allow)) => allow.devices,
-            _ => vec![],
-        };
         let done = match cmd.kind.as_str() {
-            LIST_KIND => self.list(cmd),
-            _ => self.add(cmd, &devices),
+            LIST_KIND => jobparams::params::<PermissionListParams>(&cmd.params).and_then(|_| self.list(cmd)),
+            _ => match jobparams::params::<PermissionAddParams>(&cmd.params) {
+                Ok(p) => {
+                    // the signature as the device wrote it ({device, payload, signature}), and the devices it may
+                    // come from: pinned here, and the signer if it joined
+                    let signed = p.signed.as_option().map(jobparams::value);
+                    let devices = match (&signed, Allow::load(&self.opts.allow_file)) {
+                        (Some(signed), Ok(allow)) => self.opts.joined.devices(signed, &allow).await,
+                        (_, Ok(allow)) => allow.devices,
+                        _ => vec![],
+                    };
+                    self.add(cmd, &p, signed.as_ref(), &devices)
+                }
+                Err(e) => Err(e),
+            },
         };
         match done {
             Ok((message, result)) => Outcome { status: "done", message, result: Some(result) },
@@ -348,29 +344,43 @@ impl Permissions {
         }
         let lists = lists(&self.opts.settings)?;
         let n: usize = lists.values().map(|l| l.as_array().map_or(0, Vec::len)).sum();
-        Ok((format!("{n} rules in {FILE} on {m}"), json!({"machine": m, "file": FILE, "lists": lists})))
+        let result = PermissionListResult {
+            machine: MachineId { value: m.clone(), ..Default::default() }.into(),
+            file: FILE.into(),
+            lists: serde_json::from_value(Value::Object(lists)).map_err(|e| format!("the lists: {e}"))?,
+            ..Default::default()
+        };
+        Ok((format!("{n} rules in {FILE} on {m}"), jobparams::value(&result)))
     }
 
     /// `permission.add`: checked (module docs), then written.
-    fn add(&self, cmd: &Command, devices: &[signed::Device]) -> Result<(String, Value), String> {
+    fn add(
+        &self,
+        cmd: &Command,
+        p: &PermissionAddParams,
+        signed: Option<&Value>,
+        devices: &[signed::Device],
+    ) -> Result<(String, Value), String> {
         let m = &self.opts.machine;
         if let Some(other) = cmd.machine.as_deref().filter(|x| x != m) {
             return Err(format!("this is for machine {other}; this node is on {m}"));
         }
-        let field = |k: &str| cmd.params.get(k).cloned().unwrap_or(Value::Null);
-        let text = |k: &str| field(k).as_str().unwrap_or_default().to_string();
+        let request = &p.request.value;
+        let result = |request: &str, rule: &str, list: &str| PermissionAddResult {
+            request: PermissionId { value: request.into(), ..Default::default() }.into(),
+            rule: rule.into(),
+            list: list.into(),
+            file: FILE.into(),
+            ..Default::default()
+        };
         // the same job again (core sends running ones again after a reconnect): it's in, nothing to write
-        if let Some((list, rule)) = self.used.lock().unwrap().get(&text("request")) {
-            if (list.as_str(), rule.as_str()) != (text("list").as_str(), text("rule").as_str()) {
-                return Err(format!("request {} was added here before, for another rule", text("request")));
+        if let Some((list, rule)) = self.used.lock().unwrap().get(request) {
+            if (list.as_str(), rule.as_str()) != (p.list.as_str(), p.rule.as_str()) {
+                return Err(format!("request {request} was added here before, for another rule"));
             }
-            let message =
-                format!("`{rule}` is in {list} in {FILE} on {m}: request {} was added before", text("request"));
-            return Ok((
-                message,
-                json!({"request": text("request"), "rule": rule, "list": list, "file": FILE,
-                                       "added": false, "again": true}),
-            ));
+            let message = format!("`{rule}` is in {list} in {FILE} on {m}: request {request} was added before");
+            let again = PermissionAddResult { added: Some(false), again: Some(true), ..result(request, rule, list) };
+            return Ok((message, jobparams::value(&again)));
         }
         let allow = Allow::load(&self.opts.allow_file)?;
         if allow.permission_grants == Some(false) {
@@ -378,27 +388,26 @@ impl Permissions {
                 "{m} takes no permission rules from the apps (node-allow.toml: permission_grants = false)"
             ));
         }
-        let signed = cmd
-            .params
-            .get("signed")
-            .filter(|v| !v.is_null())
-            .ok_or_else(|| format!("adding a permission rule has to be signed by a device {m} trusts"))?;
+        let signed =
+            signed.ok_or_else(|| format!("adding a permission rule has to be signed by a device {m} trusts"))?;
         let here = Here { machine: m, workspace: allow.workspace.as_deref(), devices };
         let v = signed::verify_queued(signed, KIND, &here, &self.opts.nonces, QUEUED_FOR)?;
+        // what was signed is the job's params, as today's JSON has them
+        let today = jobparams::value(p);
+        let field = |k: &str| today.get(k).cloned().unwrap_or(Value::Null);
         v.matches(&[
             ("request", field("request")),
             ("rule", field("rule")),
             ("list", field("list")),
             ("file", field("file")),
         ])?;
-        let request =
-            field("request").as_str().filter(|r| !r.is_empty()).ok_or("the job names no request")?.to_string();
-        if field("file").as_str() != Some(FILE) {
+        let request = Some(request.as_str()).filter(|r| !r.is_empty()).ok_or("the job names no request")?.to_string();
+        if p.file != FILE {
             return Err(format!("rules go only in {FILE} here"));
         }
-        let list = field("list").as_str().unwrap_or_default().to_string();
+        let list = p.list.clone();
         split_list(&list)?;
-        let rule = clean_rule(field("rule").as_str().unwrap_or_default())?;
+        let rule = clean_rule(&p.rule)?;
         let mut used = self.used.lock().unwrap();
         if used.get(&request).is_some() {
             return Err(format!("request {request} was added here before"));
@@ -423,11 +432,12 @@ impl Permissions {
         } else {
             format!("`{rule}` was in {list} in {FILE} on {m} already")
         };
-        Ok((
-            message,
-            json!({"request": request, "rule": rule, "list": list, "file": FILE, "added": added,
-                            "device": by.fingerprint}),
-        ))
+        let done = PermissionAddResult {
+            added: Some(added),
+            device: Some(by.fingerprint.clone()),
+            ..result(&request, &rule, &list)
+        };
+        Ok((message, jobparams::value(&done)))
     }
 }
 
@@ -523,14 +533,8 @@ mod tests {
         assert!(!remove(&f, "permissions.allow", "A").unwrap());
         assert!(remove(&f, "permissions.deny", "C").is_err());
         assert!(remove(&f, "permissions.ask", "D").is_err());
-        assert_eq!(
-            rules(&f).unwrap(),
-            vec![
-                ("permissions.allow", vec!["B".to_string()]),
-                ("permissions.ask", vec!["D".to_string()]),
-                ("permissions.deny", vec!["C".to_string()])
-            ]
-        );
+        let left: Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+        assert_eq!(left["permissions"], json!({"allow": ["B"], "deny": ["C"], "ask": ["D"]}));
     }
 
     struct Fixture {
@@ -570,7 +574,14 @@ mod tests {
         let mut params = json!({"request": "perm_12", "rule": "Edit(//**/DeviceKey.swift)", "list": "permissions.allow",
                                 "file": FILE, "thread": 4841, "handle": "loupe", "signed": signed});
         change(&mut params);
-        Command { id, kind: KIND.into(), params, machine: Some("studio".into()), created_by: Some("james".into()) }
+        Command {
+            id,
+            kind: KIND.into(),
+            params: crate::jobs::wire(KIND, &params),
+            machine: Some("studio".into()),
+            created_at: None,
+            created_by: Some("james".into()),
+        }
     }
 
     #[tokio::test]
@@ -709,6 +720,7 @@ mod tests {
             kind: LIST_KIND.into(),
             params: json!({}),
             machine: Some("studio".into()),
+            created_at: None,
             created_by: None,
         };
         let out = f.perms.perform(&cmd).await;
@@ -718,5 +730,66 @@ mod tests {
         assert!(!r.to_string().contains("TOKEN"));
         let elsewhere = Command { machine: Some("nixos".into()), ..cmd };
         assert_eq!(f.perms.perform(&elsewhere).await.status, "failed");
+    }
+
+    fn job_fixture(kind: &str) -> Value {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../proto/fixtures/jobs/{kind}.json"));
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    /// Each kind's job as core sends it, through its message: permission.add's reaches the signature check, with
+    /// the fields matched against what was signed as core sent them; permission.list's answers as the fixture has it.
+    #[tokio::test]
+    async fn the_fixtures_jobs() {
+        let add = job_fixture(KIND);
+        let p: PermissionAddParams = jobparams::params(&crate::jobs::fixture_params(KIND)).unwrap();
+        let today = jobparams::value(&p);
+        for k in ["request", "rule", "list", "file", "thread", "handle", "signed"] {
+            assert_eq!(today[k], add["params"][k], "{k}");
+        }
+        let f = fixture("fixtures");
+        let cmd = Command {
+            id: 1,
+            kind: KIND.into(),
+            params: crate::jobs::fixture_params(KIND),
+            machine: None,
+            created_at: None,
+            created_by: None,
+        };
+        let out = f.perms.perform(&cmd).await;
+        assert!(out.status == "failed" && out.message.contains("hasn't joined"), "{}", out.message);
+        let done = PermissionAddResult {
+            added: Some(true),
+            device: Some("1A2B-3C4D-5E6F-7A8B".into()),
+            ..PermissionAddResult {
+                request: p.request.clone(),
+                rule: p.rule.clone(),
+                list: p.list.clone(),
+                file: p.file.clone(),
+                ..Default::default()
+            }
+        };
+        assert_eq!(jobparams::value(&done), add["result"]);
+        let bad = Command { params: json!({"request": {"value": "perm_1"}, "rule": ["Read"]}), ..cmd };
+        let out = f.perms.perform(&bad).await;
+        assert_eq!(out.status, "failed");
+        assert!(out.message.starts_with("PermissionAddParams: "), "{}", out.message);
+
+        let list = job_fixture(LIST_KIND);
+        let settings = f.dir.join("home/.claude/settings.json");
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        let text = r#"{"permissions": {"allow": ["Bash(git status:*)", "Read"], "deny": ["Bash(rm -rf:*)"]},
+                       "autoMode": {"allow": ["$defaults"]}, "env": {"TOKEN": "x"}}"#;
+        std::fs::write(&settings, text).unwrap();
+        let cmd = Command {
+            id: 2,
+            kind: LIST_KIND.into(),
+            params: crate::jobs::fixture_params(LIST_KIND),
+            machine: None,
+            created_at: None,
+            created_by: None,
+        };
+        let out = f.perms.perform(&cmd).await;
+        assert_eq!(out.result, Some(list["result"].clone()), "{}", out.message);
     }
 }

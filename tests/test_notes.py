@@ -234,22 +234,23 @@ def test_notes_go_to_the_service_as_notes(t):
 
 
 def test_v1_recall_leads_with_notes(env):
-    from tests.test_board import call
+    from tests.test_board import call, line, num
 
     c, scene = env["client"], env["scene"]
-    text, _ = call(c, scene, "post_message", channel="#general", title="Hosting",
-                   text="Qdrant runs beside Postgres on core, capped at 512 MB")
-    root = int(text.split("[")[1].split("]")[0])
+    text, _ = call(c, scene, "create_thread", channel="#general", title="Hosting",
+                   blocks=["Qdrant runs beside Postgres on core, capped at 512 MB"])
+    root = num(line(text, "id"))          # a thread's number is its first post's
     conn = db.connect(env["data"] / "board.db")
     conn.execute("UPDATE messages SET created_at = created_at - 3 * 3600 WHERE id = ?", (root,))
     note = notes.apply(conn, root, notes.span_input(conn, root), [
         {"action": "add", "kind": "decision", "about": "vector store", "note": "Qdrant beside Postgres on core",
          "post_ids": [root]}])["added"][0]
     conn.close()
-    got = c.get("/v1/workspaces/ws_1/recall", headers=scene, params={"q": "qdrant postgres"}).json()
-    assert [(n["id"], n["kind"], n["about"], n["thread_title"], n["posts"]) for n in got["notes"]] == \
-        [(f"memo_{note}", "decision", "vector store", "Hosting", [f"post_{root}"])]
-    assert got["hits"][0]["post"] == f"post_{root}" and "note_words" in got["hits"][0]["lanes"]
+    got = c.post("/v1/workspaces/ws_1/memories:recall", headers=scene, json={"query": "qdrant postgres"}).json()
+    titles = {t["id"]["value"]: t["title"] for t in got["linked"]["threads"]}
+    assert [(n["id"]["value"], n["kind"], n["about"], titles[n["thread"]["value"]], n["posts"]) for n in got["notes"]] \
+        == [(f"memo_{note}", "KIND_DECISION", "vector store", "Hosting", [{"value": f"post_{root}"}])]
+    assert got["hits"][0]["post"]["id"] == {"value": f"post_{root}"} and "note_words" in got["hits"][0]["lanes"]
 
 
 # ---------------------------------------------------------------- the writer, with a fake Anthropic

@@ -23,7 +23,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
+use buffa::{Enumeration, MessageName};
+use buffa_types::google::protobuf::{Duration as PbDuration, Timestamp};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use tokio::task::JoinSet;
@@ -32,10 +34,15 @@ use tracing::{info, warn};
 use crate::config;
 use crate::fileoffer::{self, Offered, Offers, RangeError, IDLE};
 use crate::files::{self, Files};
+use crate::jobparams;
 use crate::jobs::Outcome;
 use crate::proto::Command;
 use crate::stream::Stream;
 use crate::terminals::Terminals;
+use crate::types::pointman::v1::{
+    file_fetch_result::Via, FileFetchParams, FileFetchResult, FileOffer, FileOfferParams, FileOfferResult,
+    FileUploadParams, FileUploadResult,
+};
 
 pub const OFFER: &str = "file.offer";
 pub const FETCH: &str = "file.fetch";
@@ -119,6 +126,25 @@ fn there(message: impl Into<String>) -> Failure {
     Failure { message: message.into(), relay: true }
 }
 
+/// A delivery job's params, read through its kind's message: one of the wrong shape can't be taken any way.
+fn read<T: DeserializeOwned + MessageName>(params: &Value) -> Result<T, Failure> {
+    jobparams::params(params).map_err(here)
+}
+
+/// What a job that failed for good says: not by the relay either (`{"relay": false}`), as its kind's result.
+fn refused(kind: &str) -> Value {
+    match kind {
+        OFFER => jobparams::value(&FileOfferResult { relay: Some(false), ..Default::default() }),
+        UPLOAD => jobparams::value(&FileUploadResult { relay: Some(false), ..Default::default() }),
+        _ => jobparams::value(&FileFetchResult { relay: Some(false), ..Default::default() }),
+    }
+}
+
+/// The way a fetch came (direct, local, relay, already), as FileFetchResult's word.
+fn via(word: &str) -> Option<buffa::EnumValue<Via>> {
+    Via::from_proto_name(&format!("VIA_{}", word.to_uppercase())).map(Into::into)
+}
+
 pub struct Options {
     pub stream: Arc<Stream>,
     pub terminals: Arc<Terminals>,
@@ -153,14 +179,14 @@ impl Deliveries {
             Ok((message, result)) => Outcome { status: "done", message, result: Some(result) },
             Err(f) => {
                 warn!("{}: {}", cmd.kind, f.message);
-                Outcome { status: "failed", message: f.message, result: (!f.relay).then(|| json!({"relay": false})) }
+                Outcome { status: "failed", message: f.message, result: (!f.relay).then(|| refused(&cmd.kind)) }
             }
         }
     }
 
     /// The file `path` names, if it's under a folder this node sends from.
-    fn sendable(&self, params: &Value) -> Result<PathBuf, Failure> {
-        let given = params["path"].as_str().filter(|p| !p.trim().is_empty()).ok_or_else(|| here("no path"))?;
+    fn sendable(&self, path: &str) -> Result<PathBuf, Failure> {
+        let given = Some(path).filter(|p| !p.trim().is_empty()).ok_or_else(|| here("no path"))?;
         let roots: Vec<PathBuf> = self.opts.config.send.iter().filter_map(|r| r.canonicalize().ok()).collect();
         if roots.is_empty() {
             return Err(here("this machine sends from no folder: agent.toml has no `root` (or [deliveries] send)"));
@@ -169,7 +195,8 @@ impl Deliveries {
     }
 
     async fn offer(&self, params: &Value, saying: &Saying) -> Result<(String, Value), Failure> {
-        let real = self.sendable(params)?;
+        let p: FileOfferParams = read(params)?;
+        let real = self.sendable(&p.path)?;
         let name = name_of(&real);
         let before = std::fs::metadata(&real).map_err(|e| here(format!("{}: {e}", real.display())))?;
         let size = before.len();
@@ -185,8 +212,8 @@ impl Deliveries {
         let key = self.opts.offers.offer(&sha, &real, &after);
         let mtime = fileoffer::mtime_of(&after);
         let offer = match self.opts.terminals.iroh_endpoint().await {
-            Some(endpoint) => fileoffer::offer_of(&endpoint, &key),
-            None => Value::Null,
+            Some(endpoint) => Some(jobparams::v1::<FileOffer>(&fileoffer::offer_of(&endpoint, &key)).map_err(here)?),
+            None => None,
         };
         let rel = self
             .opts
@@ -195,21 +222,29 @@ impl Deliveries {
             .as_ref()
             .and_then(|r| r.canonicalize().ok())
             .and_then(|r| real.strip_prefix(&r).ok().map(posix));
-        let message = if offer.is_null() {
+        let message = if offer.is_none() {
             format!("{name} ({}) hashed; iroh is off here, so it goes by the board", gb(size))
         } else {
             format!("{name} ({}) on offer over iroh", gb(size))
         };
         info!("files: {message}");
-        Ok((
-            message,
-            json!({"sha256": sha, "size": size, "name": name, "mime": crate::media::mime_of(&real), "rel": rel,
-                   "path": real.to_string_lossy(), "mtime": mtime.0 as f64 + mtime.1 as f64 / 1e9, "offer": offer}),
-        ))
+        let offered = FileOfferResult {
+            sha256: Some(sha),
+            size: Some(size),
+            name: Some(name),
+            mime: Some(crate::media::mime_of(&real)),
+            rel,
+            path: Some(real.to_string_lossy().into_owned()),
+            mtime: Some(Timestamp { seconds: mtime.0 as i64, nanos: mtime.1 as i32, ..Default::default() }).into(),
+            offer: offer.into(),
+            ..Default::default()
+        };
+        Ok((message, jobparams::value(&offered)))
     }
 
     async fn upload(&self, params: &Value, saying: &Saying) -> Result<(String, Value), Failure> {
-        let real = self.sendable(params)?;
+        let p: FileUploadParams = read(params)?;
+        let real = self.sendable(&p.path)?;
         let name = name_of(&real);
         let size = std::fs::metadata(&real).map(|m| m.len()).map_err(|e| here(format!("{}: {e}", real.display())))?;
         let started = Instant::now();
@@ -220,43 +255,57 @@ impl Deliveries {
             .upload(&real, Some(&crate::media::mime_of(&real)), &progress)
             .await
             .map_err(|e| here(format!("uploading {name}: {e:#}")))?;
-        let secs = started.elapsed().as_secs_f64();
+        let took = started.elapsed();
+        let secs = took.as_secs_f64();
+        let up = FileUploadResult {
+            sha256: Some(sha),
+            size: Some(size),
+            seconds: Some(PbDuration::from(took)).into(),
+            ..Default::default()
+        };
         Ok((
             format!("{name} ({}) up to the board in {secs:.0} s, {:.1} MB/s", gb(size), mb_s(size, secs)),
-            json!({"sha256": sha, "size": size, "seconds": secs}),
+            jobparams::value(&up),
         ))
     }
 
     async fn fetch(&self, params: &Value, saying: &Saying) -> Result<(String, Value), Failure> {
-        let sha = params["sha256"]
-            .as_str()
+        let p: FileFetchParams = read(params)?;
+        let sha = Some(p.sha256.as_str())
             .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
             .ok_or_else(|| here("no sha256"))?
             .to_string();
-        let size = params["size"].as_u64().ok_or_else(|| here("no size"))?;
-        let name = clean_name(params["name"].as_str().unwrap_or_default())?;
-        let into = clean_into(params["into"].as_str())?;
+        let size = p.size.ok_or_else(|| here("no size"))?;
+        let name = clean_name(&p.name)?;
+        let into = clean_into(p.into.as_deref())?;
         let (inbox, folder) = folder_in(&self.opts.config.inbox, &into)?;
 
         let lock = self.fetching.lock().unwrap().entry(sha.clone()).or_default().clone();
         let _one = lock.lock().await;
         if let Some(there) = already(&folder, &name, size, &sha).await {
             let shown = there.to_string_lossy().into_owned();
-            return Ok((
-                format!("{name} is in {shown} already"),
-                json!({"path": shown, "size": size, "sha256": sha, "via": "already", "seconds": 0.0}),
-            ));
+            let kept = FileFetchResult {
+                path: Some(shown.clone()),
+                size: Some(size),
+                sha256: Some(sha),
+                via: via("already"),
+                seconds: Some(PbDuration::default()).into(),
+                ..Default::default()
+            };
+            return Ok((format!("{name} is in {shown} already"), jobparams::value(&kept)));
         }
-        let from = params["from"].as_str().unwrap_or("its machine");
-        let (source, via) = match params["url"].as_str().filter(|u| !u.is_empty()) {
+        let from = p.from_machine.as_option().map_or("its machine", |m| m.value.as_str());
+        let (source, way) = match p.url.as_deref().filter(|u| !u.is_empty()) {
             Some(url) => {
                 let url = if url.starts_with('/') { format!("{}{url}", self.opts.server) } else { url.to_string() };
                 (Source::Http { client: self.http.clone(), url }, "relay")
             }
             None => {
-                let offer = &params["offer"];
-                let key = offer["key"].as_str().filter(|k| !k.is_empty());
-                let (Some(key), Some(id)) = (key, offer["iroh"].as_str()) else {
+                // the offer as the sending node wrote it (fileoffer::offer_of)
+                let offer = jobparams::value(&*p.offer);
+                let key = p.offer.key.as_deref().filter(|k| !k.is_empty());
+                let id = Some(p.offer.iroh.as_str()).filter(|i| !i.is_empty());
+                let (Some(key), Some(id)) = (key, id) else {
                     return Err(there(format!("{from} offers it over no iroh")));
                 };
                 let Some(endpoint) = self.opts.terminals.iroh_endpoint().await else {
@@ -267,7 +316,7 @@ impl Deliveries {
                     let o = self.opts.offers.get(&sha, key).ok_or_else(|| there("it's not on offer here"))?;
                     (Source::Local(o), "local")
                 } else {
-                    (Source::Iroh { endpoint, offer: offer.clone(), key: key.to_string() }, "direct")
+                    (Source::Iroh { endpoint, offer, key: key.to_string() }, "direct")
                 }
             }
         };
@@ -292,15 +341,28 @@ impl Deliveries {
                 Err(e) => warn!("files: telling {from} {name} is here: {e}"),
             }
         }
-        let secs = started.elapsed().as_secs_f64();
+        let took = started.elapsed();
+        let secs = took.as_secs_f64();
         let rate = mb_s(fetched.fetched, secs);
         let shown = landed.to_string_lossy().into_owned();
         let resumed = if fetched.fetched < size { format!(", {} of it here before", gb(size - fetched.fetched)) } else { String::new() };
-        info!("files: {name} into {shown}: {} in {secs:.1} s, {rate:.1} MB/s ({via}{resumed})", gb(size));
+        info!("files: {name} into {shown}: {} in {secs:.1} s, {rate:.1} MB/s ({way}{resumed})", gb(size));
+        let got = FileFetchResult {
+            path: Some(shown.clone()),
+            size: Some(size),
+            sha256: Some(sha),
+            via: via(way),
+            seconds: Some(PbDuration::from(took)).into(),
+            mb_s: Some(rate),
+            fetched: Some(fetched.fetched),
+            ranges: Some(fetched.ranges),
+            drops: Some(fetched.drops),
+            way: fetched.way,
+            ..Default::default()
+        };
         Ok((
-            format!("{name} into {shown}: {} in {secs:.0} s, {rate:.0} MB/s ({via}{resumed})", gb(size)),
-            json!({"path": shown, "size": size, "sha256": sha, "via": via, "seconds": secs, "mb_s": rate,
-                   "fetched": fetched.fetched, "ranges": fetched.ranges, "drops": fetched.drops, "way": fetched.way}),
+            format!("{name} into {shown}: {} in {secs:.0} s, {rate:.0} MB/s ({way}{resumed})", gb(size)),
+            jobparams::value(&got),
         ))
     }
 }
@@ -1083,6 +1145,58 @@ pub async fn bench(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn job_fixture(kind: &str) -> Value {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../proto/fixtures/jobs/{kind}.json"));
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    /// core's delivery jobs as the fixtures have them, read through their messages as the jobs read them; what a
+    /// fetch gives back, and a refusal, as each kind's result.
+    #[test]
+    fn the_fixtures_jobs() {
+        let offer: FileOfferParams = read(&crate::jobs::fixture_params(OFFER)).unwrap();
+        assert_eq!(offer.path, "~/Documents/youtube/cut-v2.mp4");
+        let up: FileUploadParams = read(&crate::jobs::fixture_params(UPLOAD)).unwrap();
+        assert_eq!(up.path, "/Users/james/Documents/youtube/cut-v2.mp4");
+        let job = job_fixture(FETCH);
+        let p: FileFetchParams = read(&crate::jobs::fixture_params(FETCH)).unwrap();
+        assert_eq!(
+            (p.sha256.len(), p.size, clean_name(&p.name).unwrap().as_str()),
+            (64, Some(73_400_320), "cut-v2.mp4")
+        );
+        assert_eq!(clean_into(p.into.as_deref()).unwrap(), PathBuf::from("renders"));
+        assert_eq!((p.from_machine.value.as_str(), p.url.as_deref()), ("mac-m4", None));
+        // the offer handed to fileoffer::dial is the sender's, as it wrote it
+        assert_eq!(jobparams::value(&*p.offer), job["params"]["offer"]);
+        let got = FileFetchResult {
+            path: Some("/Users/james/inbox/renders/cut-v2.mp4".into()),
+            size: p.size,
+            sha256: Some(p.sha256.clone()),
+            via: super::via("direct"),
+            seconds: Some(PbDuration::from(Duration::from_millis(2500))).into(),
+            mb_s: Some(28.5),
+            fetched: Some(73_400_320),
+            ranges: Some(9),
+            drops: Some(0),
+            way: Some("lan".into()),
+            ..Default::default()
+        };
+        let mut want = job["result"].clone();
+        want.as_object_mut().unwrap().remove("delivered"); // core's, once it's posted
+        want["mb_s"] = json!(28.5);
+        assert_eq!(jobparams::value(&got), want);
+        for (word, way) in [("direct", Via::VIA_DIRECT), ("local", Via::VIA_LOCAL), ("relay", Via::VIA_RELAY)] {
+            assert_eq!(super::via(word), Some(way.into()));
+        }
+        for kind in KINDS {
+            assert_eq!(refused(kind), json!({"relay": false}), "{kind}");
+        }
+        // no size is none (a 0 is an empty file's), so the fetch says so
+        assert_eq!(read::<FileFetchParams>(&json!({"sha256": "ab", "name": "a"})).unwrap().size, None);
+        let bad = read::<FileFetchParams>(&json!({"sha256": "ab", "size": "big"})).unwrap_err();
+        assert!(bad.message.starts_with("FileFetchParams: ") && !bad.relay, "{bad:?}");
+    }
     use crate::irohpaths::{Iroh, Mode};
     use std::net::SocketAddr;
 

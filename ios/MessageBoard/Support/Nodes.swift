@@ -108,25 +108,27 @@ enum Nodes {
     /// The machine a Python node runs on: the name it reports (its config's name), else its token's.
     static func machine(of a: AgentStatus) -> String { a.info.hostname ?? a.name }
 
-    /// A node from API v1 (GET /v1/workspaces/{ws}/nodes). A node not on the stream does every job
-    /// the others haven't taken, so its `kinds` are left out.
-    static func node(_ n: BoardV1.Node) -> NodeInfo {
-        let stream = n.via == "stream"
-        return NodeInfo(node: n.name, machine: n.machine ?? n.name, version: n.version, via: n.via ?? "http",
-                        kinds: stream ? (n.kinds ?? []) : nil, online: n.online, lastSeen: BoardV1.seconds(n.lastSeenAt),
-                        extensions: n.extensions?.compactMap { V1Models.decoded($0, as: NodeExtension.self) },
-                        usage: n.usage?.map(usage))
-    }
-
-    /// A session's usage from API v1; `top` comes as [name, MB] pairs.
-    static func usage(_ u: Components.Schemas.SessionUsageOut) -> SessionUsage {
-        let top: [SessionUsage.Process] = (u.top ?? []).compactMap { pair in
-            guard case .array(let v)? = V1Models.json(pair), v.count == 2,
-                  case .string(let name) = v[0], case .number(let mb) = v[1] else { return nil }
-            return SessionUsage.Process(name: name, mb: mb)
+    /// The same from the typed …/nodes: kinds as their words; nil without a name.
+    static func node(_ n: Components.Schemas.Node) -> NodeInfo? {
+        guard let name = n.name else { return nil }
+        let via = BoardV1.word(n.via, "VIA_") ?? "http", stream = via == "stream"
+        let extensions = n.extensions?.compactMap { e -> NodeExtension? in
+            guard let id = e.id?.value else { return nil }
+            let forms = e.credentials?.compactMap { c -> CredentialForm? in
+                guard let form = c.id, let title = c.title, let item = c.item else { return nil }
+                return CredentialForm(id: form, title: title, help: c.help, item: item, value: c.value, placeholder: c.placeholder,
+                                      needed: c.needed.map(Int.init), have: c.have.map(Int.init), signIn: c.signIn)
+            }
+            return NodeExtension(id: id, version: e.version, state: e.state, credentials: forms)
         }
-        return SessionUsage(who: u.who, agent: u.agent, ramMb: u.ramMb, procs: u.procs, top: top,
-                            scratchMb: u.scratchMb, scratchPartial: u.scratchPartial ?? false)
+        let usage = n.usage?.map { u in
+            SessionUsage(who: u.who ?? "", agent: u.agent ?? false, ramMb: u.ramMb, procs: u.procs.map(Int.init),
+                         top: (u.top ?? []).compactMap { p in p.name.map { SessionUsage.Process(name: $0, mb: p.mb ?? 0) } },
+                         scratchMb: u.scratchMb, scratchPartial: u.scratchPartial ?? false)
+        }
+        return NodeInfo(node: name, machine: n.machine?.value ?? name, version: n.version, via: via,
+                        kinds: stream ? (n.kinds ?? []) : nil, online: n.online ?? false, lastSeen: BoardV1.seconds(n.lastSeenAt),
+                        extensions: extensions, usage: usage)
     }
 
     /// The Python node, from its heartbeat.

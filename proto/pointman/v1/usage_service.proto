@@ -1,0 +1,159 @@
+// Usage's, telemetry's and timings' calls (v1/usage.py).
+//
+//   GetUsage                GET   /v1/workspaces/{workspace}/usage
+//   GetTelemetry            GET   /v1/workspaces/{workspace}/telemetry
+//   UpdateTelemetryLayout   PATCH /v1/workspaces/{workspace}/telemetry/layout
+//   ListTelemetryEvents     GET   /v1/workspaces/{workspace}/telemetry/events
+//   RecordTimings           POST  /v1/workspaces/{workspace}/timings:record
+//   ListTimings             GET   /v1/workspaces/{workspace}/timings
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "google/type/date.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
+import "pointman/v1/usage.proto";
+
+service UsageService {
+  // Tokens by agent, model, machine and day, time spent working, woken runs, and who wrote to whom, over the last
+  // `days` days in your time zone.
+  rpc GetUsage(GetUsageRequest) returns (GetUsageResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+}
+
+service TelemetryService {
+  // The telemetry board: its panels in order, each with a size and a chart, and every panel there is, extensions'
+  // among them.
+  rpc GetTelemetry(GetTelemetryRequest) returns (GetTelemetryResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+}
+
+service TelemetryLayoutService {
+  // Which panels the telemetry board shows, at what size, in what order; none puts the default back.
+  rpc UpdateTelemetryLayout(UpdateTelemetryLayoutRequest) returns (UpdateTelemetryLayoutResponse);
+}
+
+service TelemetryEventService {
+  // The events behind a telemetry panel's points (its drill): from one day to another, in your time zone, newest
+  // first.
+  rpc ListTelemetryEvents(ListTelemetryEventsRequest) returns (ListTelemetryEventsResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+}
+
+service TimingService {
+  // What an app timed: how long you waited for a thread, the first screen, a post to send. Any person's app in the
+  // workspace sends them, about once a minute; one that doesn't make sense is dropped, so the rest are kept.
+  rpc RecordTimings(RecordTimingsRequest) returns (RecordTimingsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // The apps' timings, newest first, for the workspace's owners and admins (the latency bench).
+  rpc ListTimings(ListTimingsRequest) returns (ListTimingsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+}
+
+message GetUsageRequest {
+  WorkspaceId workspace = 1;
+  // How many days, today the last: 7 unless you say.
+  optional int32 days = 2 [(buf.validate.field).int32 = {gte: 1, lte: 90}];
+  // Your time zone: minutes east of UTC.
+  optional int32 tz = 3 [(buf.validate.field).int32 = {gte: -840, lte: 840}];
+}
+
+message GetUsageResponse {
+  Usage usage = 1;
+  Linked linked = 2;  // the agents whose runs it counts
+}
+
+message GetTelemetryRequest {
+  WorkspaceId workspace = 1;
+  // How many days, today the last: 7 unless you say.
+  optional int32 days = 2 [(buf.validate.field).int32 = {gte: 1, lte: 90}];
+  // Your time zone: minutes east of UTC.
+  optional int32 tz = 3 [(buf.validate.field).int32 = {gte: -840, lte: 840}];
+}
+
+message GetTelemetryResponse {
+  Telemetry telemetry = 1;
+}
+
+message UpdateTelemetryLayoutRequest {
+  WorkspaceId workspace = 1;
+  // The panels, in order: none for the default.
+  repeated PanelPlace panels = 2 [(buf.validate.field).repeated.max_items = 60];
+}
+
+message UpdateTelemetryLayoutResponse {
+  TelemetryLayout telemetry_layout = 1;
+}
+
+message ListTelemetryEventsRequest {
+  WorkspaceId workspace = 1;
+  // Which panel's: its drill, like agents.
+  string events = 2 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  // The first day.
+  google.type.Date from_day = 3 [(buf.validate.field).required = true];
+  // The last day.
+  google.type.Date to_day = 4 [(buf.validate.field).required = true];
+  // Your time zone: minutes east of UTC.
+  optional int32 tz = 5 [(buf.validate.field).int32 = {gte: -840, lte: 840}];
+}
+
+// The days' events, whole: they have no id to page by, and a drill is a day or a few.
+message ListTelemetryEventsResponse {
+  repeated TelemetryEvent telemetry_events = 1;
+}
+
+message RecordTimingsRequest {
+  WorkspaceId workspace = 1;
+  // The device's name, like James's iPhone.
+  string device = 2 [(buf.validate.field).string.max_len = 200];
+  TimingApp app = 3 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  // Like 1.4 (212).
+  string build = 4 [(buf.validate.field).string.max_len = 200];
+  // At most 200.
+  repeated Item items = 5 [(buf.validate.field).repeated.max_items = 200];
+
+  message Item {
+    string name = 1;
+    google.protobuf.Duration took = 2;
+    optional string origin = 3;
+    optional string detail = 4;
+    google.protobuf.Timestamp at = 5;
+  }
+}
+
+message RecordTimingsResponse {}
+
+message ListTimingsRequest {
+  WorkspaceId workspace = 1;
+  // Only this one, like thread.
+  optional string name = 2 [(buf.validate.field).string.max_len = 32];
+  // Only those timed at or after it.
+  optional google.protobuf.Timestamp since = 3;
+  // At most 5000 a page; 500 unless you say.
+  PageRequest page = 4;
+}
+
+message ListTimingsResponse {
+  repeated Timing timings = 1;
+  Linked linked = 2;  // whose apps
+  PageInfo page = 3;
+}

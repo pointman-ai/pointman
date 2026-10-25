@@ -11,13 +11,13 @@ import SwiftUI
 // with KEYS_SMOKE_SHOTS set, each step by day and by night as taskclose-*.png.
 
 /// The stand-in core's tasks for these checks: PFE's cards as they are now (moved, closed, deleted), and each change
-/// asked of it with its body.
+/// asked of it with its body, as the typed calls send them (TYPES-11).
 final class TaskCloseCore: @unchecked Sendable {
     struct Card { var n: Int; var title: String; var state: String; var category: String; var rank: String
-        var outcome: String? = nil; var duplicates: [String] = []; var revision = 1 }
+        var outcome: String? = nil; var duplicateOf: Int? = nil; var revision = 1 }
 
     static let cards = Locked<[Card]>([])
-    /// "POST /v1/workspaces/ws_1/items/item_13/moves {"outcome":"not_planned","to":"done"}"
+    /// "POST /v1/workspaces/ws_1/tasks/task_13:transition {"outcome":"OUTCOME_NOT_PLANNED",…}"
     static let changes = Locked<[String]>([])
     static let refusal = "PFE-15 has items under it: move or delete those first"
 
@@ -27,51 +27,66 @@ final class TaskCloseCore: @unchecked Sendable {
                   Card(n: 14, title: "Cost guard for stuck streams", state: "Todo", category: "todo", rank: "c"),
                   Card(n: 12, title: "Ship the Singapore relay", state: "In progress", category: "active", rank: "a"),
                   Card(n: 15, title: "Relay registry picks by latency", state: "In review", category: "review", rank: "d"),
-                  Card(n: 11, title: "Relays for the editors' Macs", state: "Done", category: "done", rank: "e", outcome: "completed")]
+                  Card(n: 11, title: "Relays for the editors' Macs", state: "Done", category: "done", rank: "e", outcome: "OUTCOME_COMPLETED")]
         }
         changes.withLock { $0 = [] }
     }
 
-    static func json(_ c: Card) -> String {
-        let outcome = c.outcome.map { "\"\($0)\"" } ?? "null"
-        let dups = c.duplicates.map { "\"\($0)\"" }.joined(separator: ", ")
-        return #"{"id": "item_\#(c.n)", "ref": "PFE-\#(c.n)", "level": "task", "kind": "feature", "project": "PFE", "title": "\#(c.title)", "state": "\#(c.state)", "category": "\#(c.category)", "outcome": \#(outcome), "duplicates": [\#(dups)], "owner": "configurate", "rank": "\#(c.rank)", "ready": true, "revision": \#(c.revision), "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"}"#
+    static func task(_ c: Card) -> [String: Any] {
+        var work: [String: Any] = ["owner": TypedJSON.id("mem", 5), "ready": true]
+        if let outcome = c.outcome { work["outcome"] = outcome }
+        return TypedJSON.task(c.n, c.title, c.state, c.category, rank: c.rank, revision: c.revision, work: work,
+                              extra: c.duplicateOf.map { ["duplicateOf": TypedJSON.id("task", $0)] } ?? [:])
     }
 
-    static func answer(_ method: String, _ path: String, _ body: String) -> (Int, String) {
-        if method != "GET" { changes.withLock { $0.append("\(method) \(path) \(body)".trimmingCharacters(in: .whitespaces)) } }
-        let project = #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z", "auto": false}"#
+    /// What its answers link: the people, PFE, and every card's summary (a duplicate's original among them).
+    static func linked() -> [String: Any] {
+        TypedJSON.linked(tasks: cards.withLock { $0 }.map { TypedJSON.taskSummary($0.n, $0.title, $0.state, $0.category) },
+                         projects: [TypedJSON.projectSummary(1, key: "PFE", title: "Pointman for Editors")])
+    }
+
+    static func answer(_ method: String, _ path: String, _ body: String) -> (Int, Data) {
         let bare = path.split(separator: "?").first.map(String.init) ?? path
-        let parts = bare.split(separator: "/").map(String.init)            // v1 workspaces ws_1 items item_13 [moves]
-        let n = parts.count >= 5 && parts[3] == "items" ? Int(parts[4].replacingOccurrences(of: "item_", with: "")
-            .replacingOccurrences(of: "PFE-", with: "")) : nil
-        let notFound = (404, #"{"error": {"code": "not_found", "message": "Not Found"}}"#)
-        if path.hasSuffix("/me") {
-            return (200, #"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
+        // the tasks' changes only: a pane's layout and the app's timings go through the typed client too now
+        if method != "GET", bare.hasPrefix(TypedJSON.path("/tasks")) {
+            changes.withLock { $0.append("\(method) \(path) \(body)".trimmingCharacters(in: .whitespaces)) }
         }
-        switch (method, parts.count) {
-        case ("GET", 4) where parts[3] == "items":
-            if path.contains("level=project") { return (200, #"{"items": [\#(project)]}"#) }
-            return (200, #"{"items": [\#(cards.withLock { $0 }.map(json).joined(separator: ", "))]}"#)
-        case ("GET", 5):
+        let named = bare.hasPrefix(TypedJSON.path("/tasks/")) ? String(bare.dropFirst(TypedJSON.path("/tasks/").count)) : nil
+        let verb = named?.split(separator: ":").dropFirst().first.map(String.init)
+        let n = named.flatMap { Int($0.split(separator: ":")[0].replacingOccurrences(of: "task_", with: "").replacingOccurrences(of: "PFE-", with: "")) }
+        let notFound = (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+        if path.hasSuffix("/me") {
+            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+        }
+        switch (method, verb) {
+        case ("GET", nil) where bare == TypedJSON.path("/projects") && path.contains("archived=true"):
+            return (200, Data("{}".utf8))                    // none archived: ListProjects takes the archived ones by its query
+        case ("GET", nil) where bare == TypedJSON.path("/projects"):
+            return (200, TypedJSON.data(["projects": [TypedJSON.project(1, key: "PFE", title: "Pointman for Editors")]]))
+        case ("GET", nil) where bare == TypedJSON.path("/tasks"):
+            return (200, TypedJSON.data(["tasks": cards.withLock { $0 }.map(task), "linked": linked()]))
+        case ("GET", nil) where named != nil:
             guard let n, let c = cards.withLock({ $0.first { $0.n == n } }) else { return notFound }
-            return (200, json(c))
-        case ("GET", _) where path.contains("/posts"): return (200, #"{"items": []}"#)
-        case ("GET", _) where path.contains("/evidence") || path.contains("/sprints") || path.contains("/milestones"): return (200, "[]")
-        case ("POST", 6) where parts[5] == "moves":
+            return (200, TypedJSON.data(["task": task(c), "linked": linked()]))
+        case ("GET", _):
+            return (200, Data("{}".utf8))           // the epics, a task's posts and moves, the sprints and milestones: none
+        case ("POST", "transition"?):
             let o = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] ?? [:]
             guard let n, let i = cards.withLock({ $0.firstIndex { $0.n == n } }) else { return notFound }
             let from = cards.withLock { $0[i] }
+            let original = ((o["duplicateOf"] as? [String: Any])?["ref"] as? String).flatMap { Int($0.replacingOccurrences(of: "PFE-", with: "")) }
             cards.withLock {
-                $0[i].state = "Done"; $0[i].category = "done"; $0[i].outcome = o["outcome"] as? String ?? "completed"
-                if let original = o["duplicate_of"] as? String { $0[i].duplicates = [original] }
+                $0[i].state = "Done"; $0[i].category = "done"; $0[i].outcome = o["outcome"] as? String ?? "OUTCOME_COMPLETED"
+                if let original { $0[i].duplicateOf = original }
                 $0[i].revision += 1
             }
-            return (201, #"{"id": "move_\#(n)", "item": "item_\#(n)", "from_state": "\#(from.state)", "to_state": "Done", "from_category": "\#(from.category)", "to_category": "done", "by": "james", "at": "2026-10-21T09:30:00Z"}"#)
-        case ("DELETE", 5):
-            if n == 15 { return (409, #"{"error": {"code": "conflict", "message": "\#(refusal)"}}"#) }
+            let moved = cards.withLock { $0[i] }
+            return (200, TypedJSON.data(["task": task(moved), "linked": linked(),
+                                         "move": TypedJSON.move(n, task: n, from: (from.state, from.category), to: ("Done", "done"))]))
+        case ("DELETE", nil) where named != nil:
+            if n == 15 { return (409, Data(#"{"error": {"code": "conflict", "message": "\#(refusal)"}}"#.utf8)) }
             cards.withLock { $0.removeAll { $0.n == n } }
-            return (204, "")
+            return (200, Data("{}".utf8))
         default:
             return notFound
         }
@@ -87,8 +102,8 @@ private struct TaskCloseTransport: ClientTransport {
            let sorted = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]) {
             sent = String(decoding: sorted, as: UTF8.self)
         }
-        let (status, text) = TaskCloseCore.answer(request.method.rawValue, baseURL.path + (request.path ?? ""), sent)
-        return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(text))
+        let (status, data) = TaskCloseCore.answer(request.method.rawValue, baseURL.path + (request.path ?? ""), sent)
+        return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(data))
     }
 }
 
@@ -153,7 +168,7 @@ private struct TaskCloseTransport: ClientTransport {
     for _ in 0..<20 where card(13)?.category != "done" || changes().isEmpty { await settle(0.25) }
     await settle(0.6)
     check("⌥⌘X closes the selected card as not needed: one move to done, outcome not_planned, \"Not needed\" on its card",
-          changes() == [#"POST /v1/workspaces/ws_1/items/item_13/moves {"outcome":"not_planned","to":"done"}"#]
+          changes() == [#"POST \#(TypedJSON.path("/tasks/task_13:transition")) {"outcome":"OUTCOME_NOT_PLANNED","task":{"id":{"value":"task_13"}},"to":"done"}"#]
           && card(13).flatMap(ProjectsModel.outcome) == "Not needed" && projects.lastMove?.text == "PFE-13 closed: not needed"
           && !MacActions(model: model, nav: nav).can("task.close_not_needed"), said())
     await shoot("not-needed")
@@ -178,7 +193,7 @@ private struct TaskCloseTransport: ClientTransport {
     for _ in 0..<20 where card(14)?.category != "done" { await settle(0.25) }
     await settle(0.8)
     check("typing 12 and Return closes it as a duplicate of PFE-12: duplicate_of sent, \"Duplicate of PFE-12\" on its card",
-          changes().last == #"POST /v1/workspaces/ws_1/items/item_14/moves {"duplicate_of":"PFE-12","outcome":"duplicate","to":"done"}"#
+          changes().last == #"POST \#(TypedJSON.path("/tasks/task_14:transition")) {"duplicateOf":{"ref":"PFE-12"},"outcome":"OUTCOME_DUPLICATE","task":{"id":{"value":"task_14"}},"to":"done"}"#
           && card(14)?.duplicateKeys == ["PFE-12"] && card(14).flatMap(ProjectsModel.outcome) == "Duplicate of PFE-12"
           && window.attachedSheet == nil, said())
     await shoot("duplicate")
@@ -199,7 +214,7 @@ private struct TaskCloseTransport: ClientTransport {
     for _ in 0..<20 where card(12) != nil { await settle(0.25) }
     await settle(0.6)
     check("Return deletes it: DELETE sent once, the card off the board, \"Deleted PFE-12\"",
-          changes().filter { $0.hasPrefix("DELETE") } == ["DELETE /v1/workspaces/ws_1/items/item_12"] && card(12) == nil
+          changes().filter { $0.hasPrefix("DELETE") } == ["DELETE \(TypedJSON.path("/tasks/task_12"))"] && card(12) == nil
           && !(projects.boards["PFE"] ?? []).contains("item_12") && model.notice == "Deleted PFE-12", said())
     await shoot("deleted")
 
@@ -238,7 +253,7 @@ private struct TaskCloseTransport: ClientTransport {
     for _ in 0..<20 where card(15)?.category != "done" { await settle(0.25) }
     await settle(0.6)
     check("its Close as › Done closes it as done (outcome completed)",
-          changes().last == #"POST /v1/workspaces/ws_1/items/item_15/moves {"outcome":"completed","to":"done"}"#
+          changes().last == #"POST \#(TypedJSON.path("/tasks/task_15:transition")) {"outcome":"OUTCOME_COMPLETED","task":{"id":{"value":"task_15"}},"to":"done"}"#
           && card(15)?.category == "done", said())
     await shoot("done")
 

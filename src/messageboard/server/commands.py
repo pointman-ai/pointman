@@ -7,15 +7,21 @@ which `python -m messageboard.server.commands --json` writes from it (a pytest f
 `LOCAL` lists what only a machine does for itself, so has no slash command (docs/dev/cli.md). An extension's own
 commands (`/rota usage`) come from its manifest instead (ext_commands.py).
 
+The .proto's groups (TYPES-8, docs/dev/types.md) are commands too, `typed`, made from the same doors as the CLI's
+(typed/doors.py): `/tasks list --query x` is `pointman tasks list --query x`, run by typed/slash.py. A group that
+shares a name with a hand-written command is one entry, its verbs both's: the typed verb wins where both have one
+(`/secrets get`), and the hand-written handler keeps the rest (`/secrets add`). One that shares an extension's name
+(`/github`: the API's get, the github extension's add) is folded with its verbs in the menu (ext_commands.py).
+
 `app` ones make a token or a pairing, so only an app runs them, never `pointman` on a machine acting as you
 (approvals.NEVER; v1/commands.py's `under_card`). `private` commands are run, never posted: the apps send them to …/commands/run, with the thread they're in, and show
-the reply to the person who ran it only; one that acts in a thread (`/secrets allow`) still posts its note there.
+the reply to the person who ran it only; one that acts in a thread (`/secrets share`) still posts there.
 
 The menu gives each command's arguments, with what each can be right now: the agent types and their models,
 the machines whose agent has checked in, the agents this member may despawn. A `rest` argument takes words (a
 machine name has spaces) until one starts with a later argument's `prefixes`. A `flag` argument is an option
 written `<flag> <value>`, after any of the arguments before it (/spawn's `--profile`). A new command is one entry
-in COMMANDS, its arguments here, and its handling: posted ones in v1/conversations.py's `command`, run ones in
+in HAND_WRITTEN, its arguments here, and its handling: posted ones in v1/conversations.py's `command`, run ones in
 v1/commands.py.
 """
 
@@ -25,23 +31,20 @@ import json
 import sys
 from pathlib import Path
 
-from . import board, secret_access, spawning
+from ..typed.doors import descriptors, doors
+from . import approvals, board, secret_access, spawning
 
 NODES = "[--nodes a,b|all]"
 
-COMMANDS: list[dict] = [
+HAND_WRITTEN: list[dict] = [
     # posted: each makes a post in the thread (or a new agent's card)
     {"name": "spawn", "usage": spawning.USAGE,
      "summary": "Start a new agent in this thread, or bring back a despawned one; lines below the command are its task, "
                 "which it starts on at once"},
     {"name": "despawn", "usage": "/despawn <name>", "summary": "Remove an agent spawned from the board (its posts stay)"},
     {"name": "pin", "usage": "/pin <link> [title]", "thread": True,
-     "summary": "Pin a link to this thread's title bar (agents see it in read_thread)"},
+     "summary": "Pin a link to this thread's title bar (agents see it in get_thread)"},
     {"name": "unpin", "usage": "/unpin <link or title>", "thread": True, "summary": "Take a pinned link off this thread"},
-    {"name": "github", "usage": "/github watch <PR link or #123> · /github unwatch [PR] · /github watching",
-     "verbs": ["watch", "unwatch", "watching"], "thread": True,
-     "summary": "Watch a PR's CI from this thread: when every check has finished, the result comes here with an "
-                "@mention of you"},
     {"name": "agent", "usage": "/agent <name> add|remove <extension> · /agent <name> notes <text> · /agent <name> "
                                "profile <id|none> · /agent <name>",
      "verbs": ["add", "remove", "notes", "profile"],
@@ -78,50 +81,73 @@ COMMANDS: list[dict] = [
      "summary": "Sign in to an MCP server (OAuth) or an extension that runs in core, once for you: the link to open"},
     {"name": "ext", "private": True, "usage": "/ext list · /ext remove <id>", "verbs": ["list", "remove"],
      "cli": "core ext", "summary": "The workspace's catalogue of extensions: what its machines can install"},
-    {"name": "secrets", "private": True, "verbs": ["list", "add", "get", "remove", "allow", "disallow"],
-     "usage": secret_access.USAGE,
+    {"name": "secrets", "private": True, "verbs": ["add", "share"], "usage": secret_access.USAGE,
      "summary": "The vault: a value is sealed on your device and only its pointer is sent (the apps' form, or "
-                "`pointman secrets add`); get posts one's pointer again, to reveal and copy; who may use each"},
-    {"name": "permissions", "private": True, "verbs": ["list", "request"],
-     "usage": "/permissions list [--machine M] · /permissions request <list> <rule> --why <why> [--machine M]",
-     "summary": "Claude Code permission rules on a machine: what's there, or ask for one (a card in this thread for a "
-                "person to approve)"},
-    {"name": "config", "private": True, "verbs": ["list", "get", "set", "unset"],
-     "usage": "/config list [key] [--on L] · /config get <key> [--on L] · /config set <key> <value> [--on L] · "
-              "/config unset <key> [--on L]",
-     "summary": "Your app settings, which follow you to every device (--on: a group's or a device's)"},
-    {"name": "themes", "private": True, "verbs": ["list", "new"],
-     "usage": "/themes list · /themes new <id> [--from <theme>] [--force]",
+                "`pointman secrets add`); share posts one's pointer in the thread again, to reveal and copy"},
+    {"name": "themes", "private": True, "verbs": ["new"], "usage": "/themes new <id> [--from <theme>] [--force]",
      "summary": "Themes: the built-in ones and yours, or a new one of yours copied from another"},
-    {"name": "health", "private": True, "verbs": ["show", "check", "fix"],
-     "usage": "/health [show|check|fix] [machine] [part] [--what update|auth|restart] [--force] [--all]",
-     "summary": "What each node runs that's outdated, needs signing in or a restart; check again; fix it"},
-    {"name": "nodes", "private": True, "usage": "/nodes",
-     "summary": "The nodes core knows: how each reaches it, its jobs, its resident sessions"},
     {"name": "status", "private": True, "usage": f"/status {NODES}",
      "summary": "Each node: connected?, its agents' sessions, its jobs"},
-    {"name": "devices", "private": True, "usage": "/devices [list]", "verbs": ["list"],
-     "summary": "Your devices and machines, in or waiting"},
-    {"name": "tasks", "private": True, "verbs": ["search", "move"],
-     "usage": "/tasks search <words> [--project KEY] [--all] [--mine] [--limit N] · /tasks move <task> <KEY> [--epic REF]",
-     "summary": "Find tasks: by number as typed (286, MB-28) or by words, best match first; move one to another "
-                "project, keeping it (its old ref still opens it)"},
-    {"name": "projects", "private": True, "usage": "/projects list · /projects archive <KEY> · /projects restore <KEY>",
-     "verbs": ["list", "archive", "restore"],
-     "summary": "The workspace's projects; archive one (out of the lists, task search and auto mode) or restore it"},
-    # FLOW-5 (docs/dev/workflows.md, "The API and CLI"): `edit` edits a file, so it's `pointman`'s alone (LOCAL)
-    {"name": "workflows", "private": True, "verbs": ["list", "show", "test", "runs"],
-     "usage": "/workflows list · /workflows show <name> · /workflows test <name> · /workflows runs <name> [<run>]",
-     "summary": "Workflows: each one's trigger and last run, its file, a dry run step by step, its runs and logs"},
 ]
 
 # what only a machine does for itself, so `pointman` has it and "/" doesn't (docs/dev/cli.md): a command, or
 # "command verb" when only that verb is
 LOCAL = ["init", "run", "node", "restart", "gc", "hook", "allow", "channel", "push", "post", "import-mcp", "mcp",
-         "agents", "machine fingerprint", "machine key", "devices add", "devices remove", "secrets run",
-         "permissions add", "permissions remove", "config edit", "themes check", "projects export", "projects apply",
-         "projects check", "workflows edit"]
+         "agents restart", "agents export", "agents add", "agents remove", "machine fingerprint", "machine key",
+         "devices add", "devices remove", "secrets run", "permissions add", "permissions remove", "config edit",
+         "config set", "config unset", "themes check", "projects export", "projects apply", "projects check",
+         "workflows edit"]
 
+
+def apps_only(d: dict) -> bool:
+    """A door only an app runs: a person's, on a route no card may carry (approvals.NEVER: devices, pairings,
+    approvals), so `pointman` never calls it as you."""
+    return d["callers"] == ["people"] and bool(d["path"]) and approvals.never(d["path"])
+
+
+def typed_commands(services: list[dict] | None = None) -> dict[str, dict]:
+    """Each group of the .proto's doors (`services`: all of them) as a command (TYPES-8): its name the `cli`
+    string's second word, its verbs the third words in door order, its usage each door's with `pointman ` as `/`,
+    and its summary its service's doc (the first sentence), else the group and its verbs. A group whose every verb
+    only an app runs is `app`, as /pair is; one with some of those and some not is refused, since the table marks
+    whole commands."""
+    groups: dict[str, dict] = {}
+    for s in doors(descriptors())["services"] if services is None else services:
+        doc = s["doc"].split(". ", 1)[0].rstrip(".")
+        for d in s["methods"]:
+            _, name, verb = d["cli"].split(" ", 2)
+            g = groups.setdefault(name, {"name": name, "verbs": [], "usages": [], "doc": "", "apps": []})
+            g["verbs"].append(verb)
+            g["usages"].append("/" + d["usage"].removeprefix("pointman "))
+            g["doc"] = g["doc"] or doc
+            g["apps"].append(apps_only(d))
+    for name, g in groups.items():
+        if any(g["apps"]) and not all(g["apps"]):
+            raise ValueError(f"/{name}: {', '.join(v for v, a in zip(g['verbs'], g['apps']) if a)} only an app runs, "
+                             f"but not {', '.join(v for v, a in zip(g['verbs'], g['apps']) if not a)}: a command is "
+                             "the apps' whole or not at all")
+    return {name: {"name": name, "usage": " · ".join(g["usages"]),
+                   "summary": g["doc"] or f"{name}: {', '.join(g['verbs'])}", "verbs": g["verbs"], "private": True,
+                   "typed": True, **({"app": True} if all(g["apps"]) else {})}
+            for name, g in groups.items()}
+
+
+def merged(hand: list[dict], typed: dict[str, dict]) -> list[dict]:
+    """The hand-written commands, then the typed groups. One that shares a hand-written command's name is one
+    entry: its verbs the typed ones, then the hand-written ones the typed don't have (the typed verb wins), and its
+    usage both's."""
+    out = []
+    for c in hand:
+        t = typed.get(c["name"])
+        own = [v for v in c.get("verbs", []) if t is None or v not in t["verbs"]]
+        out.append(c if t is None else {**c, "usage": t["usage"] + " · " + c["usage"], "verbs": t["verbs"] + own,
+                                        "typed": True})
+    return out + [t for name, t in typed.items() if name not in {c["name"] for c in hand}]
+
+
+TYPED = typed_commands()
+HAND = {c["name"]: c for c in HAND_WRITTEN}
+COMMANDS: list[dict] = merged(HAND_WRITTEN, TYPED)
 BY_NAME = {c["name"]: c for c in COMMANDS}
 JSON_PATH = Path(__file__).resolve().parents[3] / "docs" / "dev" / "commands.json"
 
@@ -130,7 +156,7 @@ def table() -> dict:
     """What docs/dev/commands.json holds: each command's name, usage and verbs (no live choices), and LOCAL."""
     return {"commands": [{"name": c["name"], "usage": c["usage"], "summary": c["summary"], "verbs": c.get("verbs", []),
                           "thread": c.get("thread", False), **({"cli": c["cli"]} if "cli" in c else {}),
-                          **({"app": True} if c.get("app") else {})}
+                          **({"app": True} if c.get("app") else {}), **({"typed": True} if c.get("typed") else {})}
                          for c in COMMANDS],
             "local": LOCAL}
 
@@ -170,15 +196,7 @@ def listing(conn, member_id: int, ctx=None, workspace_id: int | None = None) -> 
              "hint": "a,b: only those nodes (default every one)"}
     secrets = [r[0] for r in conn.execute("SELECT name FROM vault_items WHERE workspace_id = ? AND revoked_at IS NULL "
                                           "ORDER BY name", (ws,))]
-    live, archived = [], []         # projects' keys: /projects archive's choices, and restore's
-    for key, gone in conn.execute("SELECT ref, archived_at IS NOT NULL FROM items WHERE workspace_id = ? "
-                                  "AND level = 'project' ORDER BY ref", (ws,)):
-        (archived if gone else live).append(key)
-    flows = [r[0] for r in conn.execute("SELECT name FROM workflows WHERE workspace_id = ? ORDER BY name", (ws,))]
-    handles = [f"@{r[0]}" for r in conn.execute(
-        "SELECT m.handle FROM members m JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ? "
-        "ORDER BY m.handle", (ws,))]
-    return [
+    hand = [
         menu("spawn", [
             {"name": "name", "hint": "a new handle: lowercase letters, digits, - and _"},
             # each type, then each type with a model its client knows (`claude:opus`), so a model is
@@ -196,8 +214,6 @@ def listing(conn, member_id: int, ctx=None, workspace_id: int | None = None) -> 
         menu("pin", [{"name": "link", "hint": "https://… or pointman://…"},
                      {"name": "title", "optional": True, "rest": True, "hint": "what to call it (default: from the link)"}]),
         menu("unpin", [{"name": "pin", "rest": True, "hint": "the pinned link, or its title"}]),
-        menu("github", [{"name": "action", "choices": ["watch", "unwatch", "watching"]},
-                        {"name": "pr", "optional": True, "hint": "the PR's link, owner/repo#123, or #123 in a PR's thread"}]),
         menu("add", [{"name": "extension", "choices": exts,
                       "hint": "its id, with a version as uv has it (rota==0.3.0), or a new MCP server's name"}, nodes]),
         menu("remove", [{"name": "extension", "choices": exts}, nodes]),
@@ -207,36 +223,15 @@ def listing(conn, member_id: int, ctx=None, workspace_id: int | None = None) -> 
         menu("sign-in", [{"name": "name", "choices": exts}, nodes]),
         menu("ext", [_verb("ext"), {"name": "id", "optional": True, "choices": exts}]),
         menu("secrets", [_verb("secrets"), {"name": "name", "optional": True, "choices": secrets},
-                         {"name": "who", "optional": True, "rest": True, "prefixes": ["@"], "choices": handles,
-                          "hint": "allow, disallow: @handle …"}]),
-        menu("permissions", [_verb("permissions"),
-                             {"name": "list", "optional": True,
-                              "choices": ["allow", "ask", "deny", "autoMode.allow", "autoMode.environment"]},
-                             {"name": "rule", "optional": True, "hint": "Bash(gh pr merge:*)"},
-                             {"name": "why", "flag": "--why", "optional": True, "hint": "what it's for, in a line"},
-                             {"name": "machine", "flag": "--machine", "optional": True, "choices": machines}]),
-        menu("config", [_verb("config"), {"name": "key", "optional": True, "hint": "app.theme"},
-                        {"name": "value", "optional": True, "rest": True},
-                        {"name": "on", "flag": "--on", "optional": True,
-                         "hint": "a layer: mobile, desktop, one of your groups or devices"}]),
-        menu("themes", [_verb("themes"), {"name": "id", "optional": True, "hint": "a-z, 0-9 and -"},
+                         {"name": "words", "optional": True, "rest": True, "hint": BY_NAME["secrets"]["usage"]}]),
+        menu("themes", [_verb("themes"), {"name": "id", "optional": True, "hint": "new: a-z, 0-9 and -"},
                         {"name": "from", "flag": "--from", "optional": True, "choices": sorted(themes.builtin_ids())}]),
-        menu("health", [{"name": "action", "optional": True, "choices": ["show", "check", "fix"]},
-                        {"name": "machine", "optional": True, "choices": machines},
-                        {"name": "part", "optional": True, "hint": "fix: one part, like client/claude"}]),
-        menu("nodes", []),
         menu("status", [nodes]),
-        menu("devices", [{"name": "verb", "optional": True, "choices": ["list"]}]),
-        menu("tasks", [_verb("tasks"), {"name": "words", "rest": True,
-                                        "hint": "search: 286, MB-28, or words; move: MB-12 GTM [--epic GTM-3]"}]),
-        menu("projects", [_verb("projects"),
-                          {"name": "key", "optional": True, "choices": live + archived,
-                           "choices_by": {"arg": "verb", "values": {"archive": live, "restore": archived}},
-                           "hint": "archive, restore: a project's key (MB)"}]),
-        menu("workflows", [_verb("workflows"),
-                           {"name": "name", "optional": True, "choices": flows, "hint": "show, test, runs: its name"},
-                           {"name": "run", "optional": True, "hint": "runs: one run's number, for its log"}]),
     ]
+    # each typed group: its verbs, then the rest of the line, as its usage says (typed/slash.py reads it)
+    return hand + [menu(c["name"], [_verb(c["name"]), {"name": "words", "optional": True, "rest": True,
+                                                        "hint": c["usage"]}])
+                   for c in COMMANDS if c.get("typed") and c["name"] not in {m["name"] for m in hand}]
 
 
 def main(argv: list[str]) -> int:

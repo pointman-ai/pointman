@@ -114,10 +114,30 @@ final class GitHubTests: XCTestCase {
         XCTAssertEqual(GitHub.lines(pr)?.words, "120 lines added, 1 removed")
     }
 
+    /// GetGithubLink's link: its kind, state, CI and parts as the words the pills read; a part a newer core adds is
+    /// its own word, which `show` skips.
+    func testALinkAsCoreSaysIt() throws {
+        let got = try BoardV1.decode(Components.Schemas.GetGithubLinkResponse.self, from: Data(#"""
+        {"link": {"repo": "pointman-ai/message-board", "kind": "KIND_PULL", "number": 42, "state": "STATE_NOT_PLANNED",
+                  "checks": "CHECKS_FAILING", "title": "A PR", "additions": 120, "deletions": 3, "changedFiles": 4,
+                  "show": ["PART_STATE", "PART_NUMBER", "PART_LINES", "PART_SPARKLE"]}}
+        """#.utf8))
+        let link = BoardV1.GitHubLink(try XCTUnwrap(got.link))
+        XCTAssertEqual(link, BoardV1.GitHubLink(additions: 120, changedFiles: 4, checks: "failing", deletions: 3, kind: "pull", number: 42,
+                                                repo: "pointman-ai/message-board", show: ["state", "number", "lines", "sparkle"],
+                                                state: "not_planned", title: "A PR"))
+        XCTAssertEqual(GitHub.show(link), ["state", "number", "lines"])
+        XCTAssertEqual(GitHub.checks(link)?.words, "CI failing")
+        // kept between launches with /v1's keys, as before
+        let kept = try JSONDecoder().decode(BoardV1.GitHubLink.self, from: JSONEncoder().encode(link))
+        XCTAssertEqual(kept, link)
+        XCTAssertTrue(String(decoding: try JSONEncoder().encode(link), as: UTF8.self).contains(#""changed_files":4"#))
+    }
+
     func testReposFollowedFirstAndWhere() {
-        let repos = [BoardV1.GitHubRepo(account: "jamescalam", followedIn: [], _private: false, repo: "jamescalam/youtube"),
-                     BoardV1.GitHubRepo(account: "pointman-ai", followedIn: ["ch_2"], _private: true, repo: "pointman-ai/loft"),
-                     BoardV1.GitHubRepo(account: "jamescalam", followedIn: [], _private: false, repo: "jamescalam/Atlas")]
+        let repos = [BoardV1.GitHubRepo(account: "jamescalam", followedIn: [], isPrivate: false, repo: "jamescalam/youtube"),
+                     BoardV1.GitHubRepo(account: "pointman-ai", followedIn: ["ch_2"], isPrivate: true, repo: "pointman-ai/loft"),
+                     BoardV1.GitHubRepo(account: "jamescalam", followedIn: [], isPrivate: false, repo: "jamescalam/Atlas")]
         XCTAssertEqual(GitHub.ordered(repos).map(\.repo), ["pointman-ai/loft", "jamescalam/Atlas", "jamescalam/youtube"])
         let names = ["ch_2": "board-eng", "ch_3": "loft"]
         XCTAssertEqual(GitHub.channels([], names: names), "Not followed")
@@ -126,20 +146,11 @@ final class GitHubTests: XCTestCase {
 
     func testTheExtensionsRowSaysWhatsConnected() throws {
         let json = #"""
-        [{"id": "github", "name": "GitHub", "version": "1", "summary": "PRs.", "settings": {}, "runs_in": "core",
-          "adds": ["links"], "state": "ready", "sign_in": {"per": "workspace", "signed_in": true},
-          "detail": {"connected": true, "hook_url": "https://core/v1/hooks/github",
-                     "installations": [{"id": "ghi_77", "account": "pointman-ai", "repos": "selected", "suspended": false},
-                                       {"id": "ghi_78", "account": "jamescalam", "repos": "all", "suspended": false}],
-                     "follows": [{"repo": "jamescalam/message-board", "channel": "ch_2"},
-                                 {"repo": "jamescalam/message-board", "channel": "ch_3"},
-                                 {"repo": "pointman-ai/loft", "channel": "ch_3"}],
-                     "app": {"slug": "message-board", "owner": "pointman-ai"}}},
-         {"id": "github", "name": "GitHub", "version": "1", "summary": "PRs.", "settings": {}, "runs_in": "core",
-          "state": "needs_sign_in", "sign_in": {"per": "workspace", "signed_in": false},
-          "detail": {"connected": false, "follows": [], "installations": [], "app": null}}]
+        {"extensions": [
+          {"id": {"value": "github"}, "name": "GitHub", "version": "1", "summary": "PRs.", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_CORE", "adds": ["ADDS_LINKS"], "state": "STATE_READY", "signIn": {"per": "PER_WORKSPACE", "signedIn": true}, "github": {"connected": true, "hookUrl": "https://core/v1/hooks/github", "follows": [{"repo": "jamescalam/message-board", "channel": {"value": "ch_2"}}, {"repo": "jamescalam/message-board", "channel": {"value": "ch_3"}}, {"repo": "pointman-ai/loft", "channel": {"value": "ch_3"}}], "installations": [{"id": {"value": "ghi_77"}, "account": "pointman-ai", "repos": "REPOS_SELECTED"}, {"id": {"value": "ghi_78"}, "account": "jamescalam", "repos": "REPOS_ALL"}], "app": {"slug": "message-board", "owner": "pointman-ai"}}},
+          {"id": {"value": "github"}, "name": "GitHub", "version": "1", "summary": "PRs.", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_CORE", "state": "STATE_NEEDS_SIGN_IN", "signIn": {"per": "PER_WORKSPACE"}, "github": {}}]}
         """#
-        let rows = try JSONDecoder().decode([BoardV1.Extension].self, from: Data(json.utf8))
+        let rows = try AgentProfilesTests.extensions(json)
         XCTAssertEqual(ExtensionList.place(rows[0]), "Connected to pointman-ai, jamescalam · 2 repos followed")
         XCTAssertNil(GitHub.place(rows[1]))
         XCTAssertEqual(ExtensionList.problem(rows[1]), "Not connected")

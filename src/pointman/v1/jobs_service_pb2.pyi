@@ -1,0 +1,90 @@
+from buf.validate import validate_pb2 as _validate_pb2
+from pointman.v1 import common_pb2 as _common_pb2
+from pointman.v1 import ids_pb2 as _ids_pb2
+from pointman.v1 import jobs_pb2 as _jobs_pb2
+from pointman.v1 import options_pb2 as _options_pb2
+from google.protobuf.internal import containers as _containers
+from google.protobuf import descriptor as _descriptor
+from google.protobuf import message as _message
+from collections.abc import Iterable as _Iterable, Mapping as _Mapping
+from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
+
+DESCRIPTOR: _descriptor.FileDescriptor
+
+class ListJobsRequest(_message.Message):
+    __slots__ = ("workspace", "open", "state", "kind", "page")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    OPEN_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    PAGE_FIELD_NUMBER: _ClassVar[int]
+    workspace: _ids_pb2.WorkspaceId
+    open: bool
+    state: _jobs_pb2.Job.State
+    kind: str
+    page: _common_pb2.PageRequest
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., open: _Optional[bool] = ..., state: _Optional[_Union[_jobs_pb2.Job.State, str]] = ..., kind: _Optional[str] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+
+class ListJobsResponse(_message.Message):
+    __slots__ = ("jobs", "linked", "page")
+    JOBS_FIELD_NUMBER: _ClassVar[int]
+    LINKED_FIELD_NUMBER: _ClassVar[int]
+    PAGE_FIELD_NUMBER: _ClassVar[int]
+    jobs: _containers.RepeatedCompositeFieldContainer[_jobs_pb2.Job]
+    linked: _common_pb2.Linked
+    page: _common_pb2.PageInfo
+    def __init__(self, jobs: _Optional[_Iterable[_Union[_jobs_pb2.Job, _Mapping]]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageInfo, _Mapping]] = ...) -> None: ...
+
+class GetJobRequest(_message.Message):
+    __slots__ = ("workspace", "job")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    JOB_FIELD_NUMBER: _ClassVar[int]
+    workspace: _ids_pb2.WorkspaceId
+    job: _ids_pb2.JobId
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., job: _Optional[_Union[_ids_pb2.JobId, _Mapping]] = ...) -> None: ...
+
+class GetJobResponse(_message.Message):
+    __slots__ = ("job", "linked")
+    JOB_FIELD_NUMBER: _ClassVar[int]
+    LINKED_FIELD_NUMBER: _ClassVar[int]
+    job: _jobs_pb2.Job
+    linked: _common_pb2.Linked
+    def __init__(self, job: _Optional[_Union[_jobs_pb2.Job, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+
+class CreateJobRequest(_message.Message):
+    __slots__ = ("workspace", "job", "request_id", "thread", "split")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    JOB_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    THREAD_FIELD_NUMBER: _ClassVar[int]
+    SPLIT_FIELD_NUMBER: _ClassVar[int]
+    workspace: _ids_pb2.WorkspaceId
+    job: _jobs_pb2.Job
+    request_id: str
+    thread: _ids_pb2.ThreadId
+    split: bool
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., job: _Optional[_Union[_jobs_pb2.Job, _Mapping]] = ..., request_id: _Optional[str] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., split: _Optional[bool] = ...) -> None: ...
+
+class CreateJobResponse(_message.Message):
+    __slots__ = ("job", "linked")
+    JOB_FIELD_NUMBER: _ClassVar[int]
+    LINKED_FIELD_NUMBER: _ClassVar[int]
+    job: _jobs_pb2.Job
+    linked: _common_pb2.Linked
+    def __init__(self, job: _Optional[_Union[_jobs_pb2.Job, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+
+class CancelJobRequest(_message.Message):
+    __slots__ = ("workspace", "job")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    JOB_FIELD_NUMBER: _ClassVar[int]
+    workspace: _ids_pb2.WorkspaceId
+    job: _ids_pb2.JobId
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., job: _Optional[_Union[_ids_pb2.JobId, _Mapping]] = ...) -> None: ...
+
+class CancelJobResponse(_message.Message):
+    __slots__ = ("job", "linked")
+    JOB_FIELD_NUMBER: _ClassVar[int]
+    LINKED_FIELD_NUMBER: _ClassVar[int]
+    job: _jobs_pb2.Job
+    linked: _common_pb2.Linked
+    def __init__(self, job: _Optional[_Union[_jobs_pb2.Job, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...

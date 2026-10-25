@@ -7,7 +7,7 @@
 //!   report it again. Core keeps the agent's type, model and folder for its wakes, so there's no
 //!   wake.toml here. One from a profile (AP1, MB-399) needs it installed here, as its wakes read it
 //!   (profiles.rs); otherwise it fails before the folder is made (`profile_missing`).
-//! - **rename_agent** (its set_name): the token file follows it to the new name; its MCP configs go,
+//! - **rename_agent** (its update_me handle): the token file follows it to the new name; its MCP configs go,
 //!   made again under the new name at its next wake.
 //! - **despawn** (a /despawn post): the agent's resident session closes (or its `claude -p` run stops),
 //!   as `agent.stop` does, so it doesn't stay open in the node or in Machines; then the token file goes
@@ -25,11 +25,13 @@ use serde_json::{Map, Value};
 use tracing::info;
 
 use crate::clients::{self, label};
+use crate::jobparams;
 use crate::jobs::{Outcome, FINISHED_IN_CORE};
 use crate::proto::Command;
 use crate::runs::off_runtime;
 use crate::sessions;
 use crate::stream::Stream;
+use crate::types::pointman::v1::{DespawnParams, RenameAgentParams, SpawnParams, SpawnResult};
 use crate::wakes::Waker;
 
 /// The job kinds this module answers.
@@ -84,16 +86,25 @@ impl Spawns {
     }
 
     pub async fn perform(&self, cmd: &Command) -> Outcome {
-        let p = &cmd.params;
-        let field = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+        let read = |e: String| failed(format!("{}'s params: {e}", cmd.kind));
         match cmd.kind.as_str() {
             "spawn" => {
-                let profile = p.get("profile").and_then(Value::as_str).filter(|id| !id.is_empty());
-                let from = profile.map(|id| (id, p.get("profile_version").and_then(Value::as_str)));
-                self.spawn(cmd.id, &field("handle"), p.get("type").and_then(Value::as_str), &field("dir"), from).await
+                let p: SpawnParams = match jobparams::params(&cmd.params) {
+                    Ok(p) => p,
+                    Err(e) => return read(e),
+                };
+                let profile = p.profile.as_deref().filter(|id| !id.is_empty());
+                let from = profile.map(|id| (id, p.profile_version.as_deref()));
+                self.spawn(cmd.id, &p.handle, p.r#type.as_deref(), &p.dir, from).await
             }
-            "despawn" => self.despawn(&field("handle")).await,
-            "rename_agent" => off_runtime(|| self.rename(&field("old"), &field("new"))),
+            "despawn" => match jobparams::params::<DespawnParams>(&cmd.params) {
+                Ok(p) => self.despawn(&p.handle).await,
+                Err(e) => read(e),
+            },
+            "rename_agent" => match jobparams::params::<RenameAgentParams>(&cmd.params) {
+                Ok(p) => off_runtime(|| self.rename(&p.old, &p.new)),
+                Err(e) => read(e),
+            },
             other => failed(format!("this node doesn't do {other} jobs")),
         }
     }
@@ -127,11 +138,12 @@ impl Spawns {
                         format!(", from profile {name} {}{}", p.version, named.unwrap_or_default())
                     }
                     Err(why) => {
+                        let missing = SpawnResult { profile_missing: Some(name.to_string()), ..Default::default() };
                         return Outcome {
                             status: "failed",
                             message: format!("@{handle}'s profile isn't on this machine: {why}"),
-                            result: Some(serde_json::json!({"profile_missing": name})),
-                        }
+                            result: Some(jobparams::value(&missing)),
+                        };
                     }
                 }
             }
@@ -377,6 +389,47 @@ mod tests {
         assert_eq!(std::fs::metadata(agents.join("scout.token")).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::metadata(&agents).unwrap().permissions().mode() & 0o777, 0o700);
         assert_eq!(std::fs::read_dir(&agents).unwrap().count(), 1); // no temporary file left
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// The fixtures' jobs, read through their messages: a spawn from a profile this machine hasn't got fails before
+    /// anything's made, naming it; a despawn and a rename of an agent that has nothing here change nothing.
+    #[tokio::test]
+    async fn the_fixtures_jobs() {
+        let d = scratch("fixtures");
+        let s = Spawns::new(
+            Options {
+                clients: clients::Search::here(None),
+                machine: "studio".into(),
+                agents_dir: d.join("agents"),
+                mcp_dir: d.join("mcp"),
+                extensions_dir: d.join("extensions"),
+                extension_state: d.join("state"),
+            },
+            Stream::with_wait(std::time::Duration::from_millis(10), Default::default()),
+            None,
+        );
+        let job = |kind: &str| Command {
+            id: 9,
+            kind: kind.into(),
+            params: crate::jobs::fixture_params(kind),
+            machine: None,
+            created_at: None,
+            created_by: None,
+        };
+        let out = s.perform(&job("spawn")).await;
+        assert_eq!(out.status, "failed");
+        assert!(out.message.starts_with("@typesjobs's profile isn't on this machine"), "{}", out.message);
+        assert_eq!(out.result, Some(serde_json::json!({"profile_missing": "shipwright"})));
+        assert!(!d.join("agents").exists(), "nothing made");
+        let out = s.perform(&job("despawn")).await;
+        assert_eq!((out.status, out.message.as_str()), ("done", "@typesjobs despawned"));
+        let out = s.perform(&job("rename_agent")).await;
+        assert_eq!((out.status, out.message.as_str()), ("done", "no @typesjob on this node"));
+        // a handle that isn't text isn't the kind's
+        let bad = Command { params: serde_json::json!({"handle": 7}), ..job("despawn") };
+        let message = s.perform(&bad).await.message;
+        assert!(message.starts_with("despawn's params: DespawnParams: "), "{message}");
         std::fs::remove_dir_all(&d).ok();
     }
 

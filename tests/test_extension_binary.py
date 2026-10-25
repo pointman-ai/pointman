@@ -20,7 +20,7 @@ from messageboard.extensions.host import ExtensionHost
 from messageboard.server import github_app
 from tests.fake_ext_node import BUILD, CoreError, fetch_package
 from tests.test_board import env  # noqa: F401  (env is a fixture)
-from tests.test_extension_releases import FakeReleases
+from tests.test_extension_releases import FakeReleases, approved, versions
 from tests.test_github_app import CONVERSION, connect
 from tests.test_v1 import app_token
 
@@ -56,7 +56,7 @@ int main(void) {
         long n = strtol(id + 5, NULL, 10);
         if (strstr(line, "\"method\":\"initialize\"")) {
             printf("{\"jsonrpc\":\"2.0\",\"id\":%ld,"
-                   "\"result\":{\"protocol\":1,\"version\":\"0.1.0\",\"status\":{}}}\n", n);
+                   "\"result\":{\"protocol\":\"PROTOCOL_TYPED\",\"id\":\"tick\",\"version\":\"0.1.0\"}}\n", n);
         } else if (strstr(line, "\"method\":\"shutdown\"")) {
             printf("{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{}}\n", n);
             return 0;
@@ -181,9 +181,9 @@ def test_a_compiled_release_keeps_a_package_per_platform(gh):
 
     r = add(gh)
     assert r.status_code == 201, r.text
-    src = r.json()["source"]
-    assert r.json()["platforms"] == ["macos-arm64", "linux-x86_64"] and "sha256" not in src
-    assert list(src["builds"]) == ["macos-arm64", "linux-x86_64"]           # the manifest's order
+    src = r.json()["extension"]["source"]
+    assert r.json()["extension"]["platforms"] == ["macos-arm64", "linux-x86_64"] and "sha256" not in src
+    assert set(src["builds"]) == {"macos-arm64", "linux-x86_64"}    # a map: the manifest's order is platforms'
     # fetched through the App, as bytes, and the signed link never sees the App's token
     assert sorted(fake.fetched) == [("tick-0.1.0-linux-x86_64.tar.gz", None), ("tick-0.1.0-macos-arm64.tar.gz", None)]
 
@@ -209,12 +209,11 @@ def test_a_compiled_release_keeps_a_package_per_platform(gh):
     r = c.get("/v1/extensions/tick/package", headers=mac)
     assert r.status_code == 400 and "say which platform's build" in r.json()["error"]["message"]
     assert c.get("/v1/extensions/tick/package?platform=..%2Fetc", headers=mac).status_code == 422
-    assert c.get("/v1/extensions/tick/versions", headers=mac).json() == {"id": "tick", "versions": ["0.1.0"],
-                                                                         "pending": []}
+    assert versions(c, mac, "tick") == approved("0.1.0")
 
     # the same release again changes nothing; Python ones ignore the platform
     again = add(gh, tag="v0.1.0")
-    assert again.status_code == 201 and again.json()["source"] == src
+    assert again.status_code == 201 and again.json()["extension"]["source"] == src
     assert add(gh, "pointman-ai/mb-rota").status_code == 201
     for ext in ("rota", "blender"):
         r = c.get(f"/v1/extensions/{ext}/package?platform=linux-arm64", headers=mac)
@@ -232,11 +231,11 @@ def test_a_compiled_release_keeps_a_package_per_platform(gh):
     from tests.test_extension_releases import release, until
     fake.add(REPO, "v0.2.0", source("0.2.0", ["linux-x86_64"]), builds("0.2.0", ["linux-x86_64"]))
     assert release(c, REPO, "v0.2.0").status_code == 202
-    until(lambda: c.get("/v1/extensions/tick/versions", headers=mac).json()["versions"] == ["0.2.0", "0.1.0"])
+    until(lambda: versions(c, mac, "tick") == approved("0.2.0", "0.1.0"))
     r = c.get("/v1/extensions/tick/package?platform=macos-arm64", headers=mac)
     assert r.status_code == 404 and "tick 0.2.0 has no build for macos-arm64" in r.text
     assert c.get("/v1/extensions/tick/package?platform=macos-arm64&version=0.1.0", headers=mac).status_code == 200
-    assert c.delete("/v1/workspaces/ws_1/extensions/tick", headers=james).json() == {"removed": "tick", "versions": 2}
+    assert c.delete("/v1/workspaces/ws_1/extensions/tick", headers=james).json() == {"versions": 2}
 
 
 @pytest.mark.parametrize("why, assets, error", [
@@ -269,7 +268,7 @@ def test_a_compiled_release_that_doesnt_check_isnt_kept(gh, why, assets, error):
     gh["fake"].add(REPO, "v0.1.0", source(), assets())
     r = add(gh)
     assert r.status_code == 400 and r.json()["error"]["message"].startswith(error), (why, r.text)
-    assert gh["client"].get("/v1/extensions/tick/versions", headers=gh["env"]["mac"]).status_code == 404
+    assert gh["client"].get("/v1/packages/tick/versions", headers=gh["env"]["mac"]).status_code == 404
 
 
 def test_a_binary_runs_from_its_package():
@@ -306,7 +305,7 @@ def test_a_compiled_extension_end_to_end(gh, tick_binary, tmp_path):
     gh["fake"].add(REPO, "v0.1.0", source(platforms=platforms), assets)
 
     r = add(gh, repo="tick")                    # an owner's add brings it into the catalogue by its name
-    assert r.status_code == 201 and r.json()["source"]["repo"] == REPO
+    assert r.status_code == 201 and r.json()["extension"]["source"]["repo"] == REPO
     got, dest = fetch_package(c, mac, "tick", tmp_path / "installed")
     assert dest == tmp_path / "installed" / "tick" / "0.1.0" and got.binary
     assert (dest / "bin" / "tick").read_bytes() == tick_binary and os.access(dest / "bin" / "tick", os.X_OK)

@@ -128,7 +128,7 @@ final class TrustedDevicesTests: XCTestCase {
 
     /// Remove says what happens to a device's sign-in to the board, and signs it out when it has its own
     /// (loupe, thread 9175 [9208]): James's removed iPhone could still read the board, on the Mac's sign-in.
-    func testRemoveSaysWhatHappensToItsSignIn() {
+    func testRemoveSaysWhatHappensToItsSignIn() throws {
         var mac = Self.mac, ipad = Self.ipad, phone = Self.phone
         (mac.app, ipad.app, phone.app) = ("app_9", "app_12", "app_9")
         let studio = MyDevice(id: "dev_9", name: "studio", key: "k", fingerprint: "5757-0000-1111-2222", state: .joined,
@@ -151,8 +151,9 @@ final class TrustedDevicesTests: XCTestCase {
         waiting.state = .waiting
         XCTAssertEqual(DevicesSection.removing(waiting, net: DeviceNetwork(devices: [mac, waiting])),
                        "James's iPad comes off your list and is signed out of the board: it needs a new pairing to come back.")
-        let decoded = try? JSONDecoder().decode(MyDevice.self, from: Data(#"{"id": "dev_2", "name": "iPad", "key": "k", "fingerprint": "1A2B-3C4D-5E6F-7A8B", "app": "app_12"}"#.utf8))
-        XCTAssertEqual(decoded?.app, "app_12")
+        let decoded = try BoardV1.decode(Components.Schemas.Device.self, from: Data(
+            #"{"id": {"value": "dev_2"}, "name": "iPad", "key": "k", "fingerprint": "1A2B-3C4D-5E6F-7A8B", "app": {"value": "app_12"}}"#.utf8))
+        XCTAssertEqual(MyDevice(decoded).app, "app_12")
     }
 
     /// This device is the one with this app's key, whatever core says is current: the Mac and the iPhone
@@ -174,22 +175,27 @@ final class TrustedDevicesTests: XCTestCase {
                        ["James's MacBook Pro", "James's iPad", "James's iPhone"])
     }
 
-    /// Core's list (N2): `state` and `approved_by` per device (its `roots_on` isn't read); a core before N2 leaves them out.
+    /// Core's list (ListDevices, N2): `state` and `approvedBy` per device (its `rootsOn` isn't read); one that doesn't
+    /// say its state, or says one this app doesn't know, has none.
     func testCoresList() throws {
         let json = #"""
-        [{"id": "dev_1", "name": "James's MacBook Pro", "key": "BMac", "fingerprint": "CA7B-1CD5-F5D4-94AD", "created_at": "2026-10-08T00:00:00Z",
-          "current": true, "state": "root", "approved_by": null, "roots_on": ["mac-m4", "nixos"]},
-         {"id": "dev_3", "name": "James's iPhone", "key": "BPhone", "fingerprint": "D8B2-3032-8BB5-B46F", "created_at": "2026-10-12T00:00:00Z",
-          "state": "waiting", "roots_on": []},
-         {"id": "dev_4", "name": "Old", "key": "k", "fingerprint": "0000-0000-0000-0000", "created_at": "2026-10-01T00:00:00Z"}]
+        {"devices": [
+          {"id": {"value": "dev_1"}, "name": "James's MacBook Pro", "key": "BMac", "fingerprint": "CA7B-1CD5-F5D4-94AD",
+           "createdAt": "2026-10-08T00:00:00Z", "current": true, "state": "STATE_ROOT", "rootsOn": [{"value": "mac-m4"}, {"value": "nixos"}]},
+          {"id": {"value": "dev_3"}, "name": "James's iPhone", "key": "BPhone", "fingerprint": "D8B2-3032-8BB5-B46F",
+           "createdAt": "2026-10-12T00:00:00Z", "state": "STATE_WAITING"},
+          {"id": {"value": "dev_4"}, "name": "Old", "key": "k", "fingerprint": "0000-0000-0000-0000", "createdAt": "2026-10-01T00:00:00Z"},
+          {"id": {"value": "dev_5"}, "name": "Later", "key": "k", "fingerprint": "0000-0000-0000-0001", "state": "STATE_PAUSED"}]}
         """#
-        let got = try JSONDecoder().decode([MyDevice].self, from: Data(json.utf8))
+        let got = try BoardV1.decode(Components.Schemas.ListDevicesResponse.self, from: Data(json.utf8)).devices?.map(MyDevice.init) ?? []
         XCTAssertEqual(got[0], Self.mac)
         XCTAssertEqual(got[1], Self.phone)
         XCTAssertNil(got[2].state)
         XCTAssertFalse(DeviceNetwork(devices: [got[2]]).told)
+        XCTAssertNil(got[3].state, "a state a newer core adds: none, not a failure")
 
-        let machine = try JSONDecoder().decode(MyDevice.self, from: Data(#"{"id": "dev_9", "name": "studio", "key": "k", "fingerprint": "5757-0000-1111-2222", "state": "waiting", "kind": "machine"}"#.utf8))
+        let machine = MyDevice(try BoardV1.decode(Components.Schemas.Device.self, from: Data(
+            #"{"id": {"value": "dev_9"}, "name": "studio", "key": "k", "fingerprint": "5757-0000-1111-2222", "state": "STATE_WAITING", "kind": "KIND_MACHINE"}"#.utf8)))
         XCTAssertTrue(machine.isMachine)
         XCTAssertEqual(machine.symbol, "server.rack")
         XCTAssertFalse(Self.mac.isMachine)
@@ -218,18 +224,38 @@ final class TrustedDevicesTests: XCTestCase {
                        "This device isn't in itself, so it can't let studio in. Let it in from another of yours that is.")
     }
 
-    /// Let in and Remove go to the device's own routes, with the signed envelope as core's `Signed` takes it.
-    func testTheRoutes() throws {
-        let api = API(baseURL: URL(string: "https://core.test")!, token: "tok")
+    /// Let in and Remove go to the device's own calls (JoinDevice, DeleteDevice), with the signed envelope as core's
+    /// `Signed` takes it.
+    func testTheRoutes() async throws {
+        CoreRoutes.start { _, path in   // the joined device back, as JoinDevice answers
+            path.hasSuffix(":join") ? (200, #"{"device": {"id": {"value": "dev_3"}, "name": "iPhone", "key": "k", "state": "STATE_JOINED"}}"#) : (200, "{}")
+        }
+        let v1 = BoardV1(base: URL(string: "https://core.test")!, token: "tok", transport: CoreRoutes.transport)
         let signed = SignedRequest(device: "CA7B-1CD5-F5D4-94AD", payload: "{}", signature: "sig")
-        let join = try DeviceRegistration.request("POST", "v1/me/devices/dev_3/join", ["signed": DeviceRegistration.envelope(signed)], api: api)
-        XCTAssertEqual(join.httpMethod, "POST")
-        XCTAssertEqual(join.url?.absoluteString, "https://core.test/v1/me/devices/dev_3/join")
-        XCTAssertEqual(join.value(forHTTPHeaderField: "Authorization"), "Bearer tok")
-        XCTAssertEqual(String(decoding: join.httpBody ?? Data(), as: UTF8.self),
-                       #"{"signed":{"device":"CA7B-1CD5-F5D4-94AD","payload":"{}","signature":"sig"}}"#)
-        let forget = try DeviceRegistration.request("DELETE", "v1/me/devices/dev_3", nil, api: api)
-        XCTAssertNil(forget.httpBody)
+        let joined = try await v1.joinDevice("dev_3", signed: signed)
+        XCTAssertEqual(joined.id, "dev_3")
+        try await v1.removeDevice("dev_3")
+        let asked = CoreRoutes.asked.withLock { $0 }
+        XCTAssertEqual(asked.map(\.method), ["POST", "DELETE"])
+        XCTAssertEqual(asked.map(\.url), ["https://core.test\(Typed.v1("/me/devices/dev_3:join"))", "https://core.test\(Typed.v1("/me/devices/dev_3"))"])
+        XCTAssertEqual(asked.map(\.auth), ["Bearer tok", "Bearer tok"])
+        XCTAssertEqual(asked[0].body, .object(["device": .object(["value": .string("dev_3")]),
+                                               "signed": .object(["device": .string("CA7B-1CD5-F5D4-94AD"), "payload": .string("{}"),
+                                                                  "signature": .string("sig")])]))
+        XCTAssertNil(asked[1].body)
+    }
+
+    /// An answer without its device fails in core's words for it, rather than as a device with no id whose next call
+    /// would be a puzzling 404.
+    func testAnAnswerWithoutItsDeviceFails() async throws {
+        CoreRoutes.start { _, _ in (201, "{}") }     // CreateDevice's 201, with nothing in it
+        let v1 = BoardV1(base: URL(string: "https://core.test")!, token: "tok", transport: CoreRoutes.transport)
+        do {
+            _ = try await v1.addDevice(name: "iPhone", key: "k", kind: "mobile")
+            XCTFail("a device with no id")
+        } catch let failure as BoardV1.Failure {
+            XCTAssertEqual(failure.message, "Core's answer had no device.")
+        }
     }
 
     /// A leave takes out everything a device let in, all the way down: Remove says which, this device too.
@@ -339,6 +365,52 @@ final class TrustedDevicesTests: XCTestCase {
     #endif
 }
 
+/// A stand-in core on https://core.test for a typed call's whole request (StubTransport's closure sees no body): each
+/// request's method, address, token and JSON body, kept in order, and `answer`'s status and body for it (`{}` unless a
+/// test says). The device calls' tests here, and Pairing's and Timings'.
+final class CoreRoutes: URLProtocol, @unchecked Sendable {
+    struct Asked { let method: String; let url: String; let auth: String?; let body: JSONValue? }
+    static let asked = Locked<[Asked]>([])
+    static let answer = Locked<@Sendable (_ method: String, _ path: String) -> (Int, String)>({ _, _ in (200, "{}") })
+    /// a client's transport to it
+    static let transport = H3Transport(wire: Wire(timeout: 5, reads: 5) { $0.protocolClasses = [CoreRoutes.self] })
+
+    /// Nothing asked yet, and every answer `{}` unless `answer` says otherwise.
+    static func start(_ answer: @escaping @Sendable (_ method: String, _ path: String) -> (Int, String) = { _, _ in (200, "{}") }) {
+        asked.withLock { $0 = [] }
+        self.answer.withLock { $0 = answer }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "core.test" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        var data = request.httpBody
+        if data == nil, let stream = request.httpBodyStream {
+            stream.open()
+            var all = Data(), buffer = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let n = stream.read(&buffer, maxLength: buffer.count)
+                if n <= 0 { break }
+                all.append(buffer, count: n)
+            }
+            stream.close()
+            data = all.isEmpty ? nil : all
+        }
+        let asked = Asked(method: request.httpMethod ?? "GET", url: request.url?.absoluteString ?? "",
+                          auth: request.value(forHTTPHeaderField: "Authorization"),
+                          body: data.flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) })
+        Self.asked.withLock { $0.append(asked) }
+        let answer = Self.answer.withLock { $0 }
+        let (status, body) = answer(asked.method, request.url?.path ?? "")
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
 #if os(iOS) && targetEnvironment(simulator)
 /// Let in, Remove and a key's replacement against a real core (devjoin/core, N2; thread 8284): run with
 /// TEST_RUNNER_DEVCORE_URL, TEST_RUNNER_DEVCORE_TOKEN (an app's, paired) and TEST_RUNNER_DEVCORE_TOKEN2 (another
@@ -381,8 +453,8 @@ final class DevicesLiveTests: XCTestCase {
 
         // another of James's devices (its own sign-in), waiting; this one lets it in, then removes it
         let other = P256.Signing.PrivateKey()
-        let added: DeviceRegistration.Device = try await DeviceRegistration.send(
-            "POST", "v1/me/devices", ["name": "e2e iPad", "key": other.publicKey.x963Representation.base64EncodedString(), "kind": "mobile"], api: ipad)
+        let added = try await BoardV1(ipad).addDevice(name: "e2e iPad", key: other.publicKey.x963Representation.base64EncodedString(),
+                                                      kind: "mobile")
         all = try await mine()
         let waiting = try XCTUnwrap(all.first { $0.id == added.id })
         XCTAssertEqual(waiting.state, .waiting)

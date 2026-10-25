@@ -2,8 +2,8 @@
 # (.github/workflows/core-image.yml), never on the server: its own build ran it out of memory (9 Oct).
 
 # `pointman` for Linux, which core serves to nodes (GET /v1/node/binary/{platform}; MB-191): static
-# (musl), so it runs on any Linux, NixOS too. Rebuilt only when node/, crates/, themes/, keys/, settings/ or the
-# extensions' SDK change.
+# (musl), so it runs on any Linux, NixOS too. Rebuilt only when node/, crates/, themes/, keys/, settings/, the
+# extensions' SDK or the API's descriptors change.
 FROM rust:1.98-alpine AS pointman
 RUN apk add --no-cache musl-dev
 WORKDIR /build
@@ -16,6 +16,9 @@ COPY keys ./keys
 COPY settings ./settings
 # the Python extensions' SDK, which the binary builds in and writes out for them (node/src/extensions/sdk.rs)
 COPY src/messageboard/extensions/sdk ./src/messageboard/extensions/sdk
+# the API's descriptors, which the binary's types and its commands from the .proto files come from (node/build.rs,
+# TYPES-4)
+COPY src/pointman/descriptors.pb ./src/pointman/descriptors.pb
 COPY node ./node
 RUN cd node && cargo build --release --locked \
     && mkdir -p /out && cp target/release/pointman "/out/pointman-$(uname -m)-linux"

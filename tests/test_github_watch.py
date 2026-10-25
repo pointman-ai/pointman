@@ -1,10 +1,13 @@
-"""Watching a PR's CI from a thread (server/github_watch.py): `/github watch <PR>` by a person in the
-apps or an agent over MCP, the result posted in the thread with an @mention once every check has
-finished. GitHub is the stand-in from test_github_app."""
+"""Watching a PR's CI from a thread (server/github_watch.py): GithubWatchService's create (`pointman github-watches
+create`, `/github-watches create`) by a person or an agent, or `/github watch <PR>` an agent posts over MCP, the
+result posted in the thread with an @mention once every check has finished. GitHub is the stand-in from
+test_github_app."""
 
 from messageboard.server import db, github_app, github_watch
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_github_app import REPO, connect, fake, made, signed  # noqa: F401  (fixtures)
+from tests.test_typed_mcp import line
+from tests.test_v1 import text_of
 
 PR_URL = "https://github.com/pointman-ai/message-board/pull/42"
 RUNNING = [{"name": "tests", "status": "in_progress", "conclusion": None, "started_at": "2026-10-05T05:00:00Z"}]
@@ -15,16 +18,38 @@ FAILED = PASSED + [{"name": "lint", "status": "completed", "conclusion": "failur
 
 
 def thread(made):
+    """James's thread in #general (CreateThread): (its id, the channel's number)."""
     c = made["client"]
     ch = channel_id(c, made["env"]["james"], "general")
-    r = c.post(f"/v1/workspaces/ws_1/channels/ch_{ch}/threads", json={"title": "CI", "text": "Is #42 green?"},
-               headers=made["james"])
+    r = c.post("/v1/workspaces/ws_1/threads", headers=made["james"], json={
+        "channel": {"value": f"ch_{ch}"}, "title": "CI", "blocks": [{"text": {"markdown": "Is #42 green?"}}]})
     assert r.status_code == 201, r.text
-    return r.json()["id"], ch
+    return r.json()["thread"]["id"]["value"], ch
+
+
+NEXT = "/v1/workspaces/ws_1"
 
 
 def say(made, thr, text):
-    return made["client"].post(f"/v1/workspaces/ws_1/threads/{thr}/posts", json={"text": text}, headers=made["james"])
+    """James posts `text` in the thread (CreatePost)."""
+    return made["client"].post(f"{NEXT}/posts", headers=made["james"], json={
+        "thread": {"value": thr}, "blocks": [{"text": {"markdown": text}}]})
+
+
+def watch(made, thr, pr):
+    """James's thread watches the PR (CreateGithubWatch), its note posted there."""
+    return made["client"].post(f"{NEXT}/threads/{thr}/github-watches", json={"pr": pr}, headers=made["james"])
+
+
+def note(made, r, status=201) -> str:
+    """The note a watch's call posted in the thread: its words (GetPost's text blocks)."""
+    assert r.status_code == status, r.text
+    return text_of(made["client"].get(f"{NEXT}/posts/{r.json()['post']['value']}", headers=made["james"]).json()["post"])
+
+
+def refused(r) -> str:
+    assert r.status_code == 400, r.text
+    return r.json()["error"]["message"]
 
 
 def board_rows(made, sql, *args):
@@ -46,12 +71,9 @@ def test_a_person_watches_a_pr_and_hears_when_ci_passes(made):
     connect(made)
     thr, _ = thread(made)
     fake.checks = RUNNING
-    r = say(made, thr, f"/github watch {PR_URL}")
-    assert r.status_code == 201, r.text
-    assert r.json()["text"].startswith(f"👀 Watching CI on {PR_URL} at `abc1234` (1 check so far)")
+    assert note(made, watch(made, thr, PR_URL)).startswith(f"👀 Watching CI on {PR_URL} at `abc1234` (1 check so far)")
     # the same person, the same PR, the same thread: once is enough
-    again = say(made, thr, "/github watch pointman-ai/message-board#42")
-    assert again.status_code == 400 and "already watching" in again.json()["error"]["message"]
+    assert "already watching" in refused(watch(made, thr, "pointman-ai/message-board#42"))
 
     assert sync(made) == 0                     # still running: nothing posted, checked again in 30 s
     assert board_rows(made, "SELECT due_at FROM github_watches")[0]["due_at"] > db.now()
@@ -78,12 +100,13 @@ def test_an_agent_watches_with_a_number_and_hears_what_failed(made):
     connect(made)
     thr, ch = thread(made)
     # #42 alone: the channel follows one repo, so it's that repo's
-    assert c.post("/v1/workspaces/ws_1/github/follows", json={"repo": "pointman-ai/message-board", "channel": f"ch_{ch}"},
-                  headers=made["james"]).status_code == 201
+    assert c.post("/v1/workspaces/ws_1/github/follows", headers=made["james"], json={"follow": {   # CreateGithubFollow
+        "repo": "pointman-ai/message-board", "channel": {"value": f"ch_{ch}"}}}).status_code == 201
     fake.checks = RUNNING
-    tid = int(thr.removeprefix("thr_"))
-    text, err = call(c, scene, "post_message", thread_id=tid, text="/github watch #42")
-    assert not err and text.startswith("Watching [") and "wakes you" in text
+    text, err = call(c, scene, "create_github_watch", thread=thr, pr="#42")
+    assert not err and line(text, "number") == "42" and line(text, "repo") == "pointman-ai/message-board", text
+    note = board_rows(made, f"SELECT body FROM messages WHERE id = {int(line(text, 'post').removeprefix('post_'))}")
+    assert note[0]["body"].startswith(f"👀 Watching CI on {PR_URL} at `") and "with an @mention" in note[0]["body"]
 
     fake.checks = FAILED
     board_rows(made, "UPDATE github_watches SET due_at = 0")
@@ -97,35 +120,34 @@ def test_already_finished_unwatch_watching_and_mistakes(made):
     c, fake = made["client"], made["fake"]
     thr, _ = thread(made)
     # no App installed on the owner: nothing could arrive, so it says so
-    r = say(made, thr, f"/github watch {PR_URL}")
-    assert r.status_code == 400 and "isn't installed on pointman-ai" in r.json()["error"]["message"]
+    assert "isn't installed on pointman-ai" in refused(watch(made, thr, PR_URL))
     connect(made)
 
     fake.checks = PASSED
-    r = say(made, thr, f"/github watch {PR_URL}")
-    assert r.status_code == 201 and "already finished. ✅ CI passed" in r.json()["text"]
+    assert "already finished. ✅ CI passed" in note(made, watch(made, thr, PR_URL))
     assert board_rows(made, "SELECT * FROM github_watches") == []
 
     fake.checks = RUNNING
-    assert say(made, thr, f"/github watch {PR_URL}").status_code == 201
-    listed = say(made, thr, "/github watching").json()["text"]
-    assert PR_URL in listed and "@⁠james" in listed          # named, not mentioned
-    assert say(made, thr, "/github unwatch #42").status_code == 400     # #42 alone: which repo?
-    assert "Stopped watching CI on" in say(made, thr, "/github unwatch").json()["text"]
+    w = watch(made, thr, PR_URL).json()["githubWatch"]
+    listed = c.get(f"{NEXT}/threads/{thr}/github-watches", headers=made["james"]).json()["githubWatches"]
+    assert [(x["repo"], x["number"]) for x in listed] == [("pointman-ai/message-board", 42)]
+    r = c.delete(f"{NEXT}/threads/{thr}/github-watches/{w['id']['value']}", headers=made["james"])
+    assert note(made, r, 200).startswith("Stopped watching CI on")
     assert board_rows(made, "SELECT result FROM github_watches")[0]["result"] == "unwatched"
 
-    for bad, says in (("/github", "usage"), ("/github watch", "which PR"), ("/github watch nope", "a PR is"),
-                      ("/github watch https://github.com/torvalds/linux/pull/1", "isn't installed on torvalds")):
-        r = say(made, thr, bad)
-        assert r.status_code == 400 and says in r.json()["error"]["message"], (bad, r.text)
-    # a new thread can't hold a watch's result before it exists
+    for bad, says in (("nope", "a PR is"), ("https://github.com/torvalds/linux/pull/1", "isn't installed on torvalds")):
+        assert says in refused(watch(made, thr, bad)), bad
+    # posted, `/github watch` is no command of core's now: refused, and nothing is watched
+    for text in (f"/github watch {PR_URL}", "/github unwatch", "/github watching"):
+        assert refused(say(made, thr, text)) == "/github takes one of: get", text
     ch = channel_id(c, made["env"]["james"], "general")
-    r = c.post(f"/v1/workspaces/ws_1/channels/ch_{ch}/threads", json={"title": "x", "text": f"/github watch {PR_URL}"},
-               headers=made["james"])
-    assert r.status_code == 400
+    r = c.post(f"{NEXT}/threads", headers=made["james"], json={                                  # CreateThread
+        "channel": {"value": f"ch_{ch}"}, "title": "x", "blocks": [{"text": {"markdown": f"/github watch {PR_URL}"}}]})
+    assert r.status_code == 400, r.text
+    assert board_rows(made, "SELECT COUNT(*) AS n FROM github_watches WHERE done_at IS NULL") == [{"n": 0}]
 
     names = [x["name"] for x in c.get("/api/commands", headers=made["env"]["james"]).json()["commands"]]
-    assert "github" in names
+    assert "github" not in names                        # (run now, as the API's get: an app this old can't)
 
 
 def test_new_commits_move_the_watch_and_it_gives_up_in_the_end(made, monkeypatch):
@@ -133,7 +155,7 @@ def test_new_commits_move_the_watch_and_it_gives_up_in_the_end(made, monkeypatch
     connect(made)
     thr, _ = thread(made)
     fake.checks = RUNNING
-    say(made, thr, f"/github watch {PR_URL}")
+    assert watch(made, thr, PR_URL).status_code == 201
     real = github_app.call
 
     def moved(method, path, **kw):            # the PR got a new commit
@@ -191,8 +213,8 @@ def test_github_is_asked_outside_the_posting_transaction(made, monkeypatch):
     monkeypatch.setattr(db, "transaction", tracked)
     monkeypatch.setattr(github_app, "call", call)
     fake.checks = RUNNING
-    assert say(made, thr, f"/github watch {PR_URL}").status_code == 201                       # the apps (/v1)
-    text, err = call_tool(made, thr, "/github watch pointman-ai/message-board#42")             # agents (MCP)
+    assert watch(made, thr, PR_URL).status_code == 201                                        # the apps (/next)
+    text, err = call_tool(made, thr, "pointman-ai/message-board#42")                           # agents (MCP)
     assert not err, text
     tid = int(thr.removeprefix("thr_"))
     old_api = c.post(f"/api/threads/{tid}/posts", json={"body": "/github watch " + PR_URL},     # the old /api
@@ -201,5 +223,5 @@ def test_github_is_asked_outside_the_posting_transaction(made, monkeypatch):
     assert asked and all(n == 0 for _, n in asked), asked
 
 
-def call_tool(made, thr, text):
-    return call(made["client"], made["env"]["scene"], "post_message", thread_id=int(thr.removeprefix("thr_")), text=text)
+def call_tool(made, thr, pr):
+    return call(made["client"], made["env"]["scene"], "create_github_watch", thread=thr, pr=pr)

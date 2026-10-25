@@ -1,19 +1,22 @@
 //! The board's slash commands from the command line (James, thread 7431 [13755]: "CLI and slash commands must
 //! always mirror each other"). `pointman pin`, `unpin`, `github`, `agent`, `machine rename` and an extension's own
-//! (`pointman rota usage`) each make the slash command's text, in the same words, and send it to core's `POST
-//! …/commands/run` as you, approved on your device, as `pointman spawn` does. Core runs it through the handler a
-//! post uses. `--thread` is the thread a thread-bound one runs in. /token, /member add|remove and /pair make a token
+//! (`pointman rota usage`) each make the slash command's text, in the same words, and run it through core's
+//! CommandService.RunCommand (`POST …/commands/{command}:run`) as you, approved on your device, as `pointman spawn`
+//! does. Core runs it through the handler a post uses. `--thread` is the thread a thread-bound one runs in. /token, /member add|remove and /pair make a token
 //! or a pairing, which only the apps do (commands.json's `app`), so they have no `pointman` form (James, [13870]).
 
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 
-use super::api::{self, Card, Core};
+use super::api::{Card, Core};
 
-/// The run route, as a card names it.
-const RUN: &str = "/v1/workspaces/{ws}/commands/run";
-/// Core's table of commands, where an extension's verbs are.
+/// Core's table of commands (CommandService.ListCommands), where an extension's verbs are.
 const TABLE: &str = "/v1/workspaces/{ws}/commands";
+
+/// RunCommand's route for `command` alone, as a card names it: a card for /spawn runs /spawn, no other.
+pub fn run_route(command: &str) -> String {
+    format!("/v1/workspaces/{{ws}}/commands/{command}:run")
+}
 
 /// A slash command to run: its text and, for a thread-bound one, its thread (`thr_N`).
 #[derive(Debug, Clone, PartialEq)]
@@ -61,11 +64,6 @@ pub fn unpin(pin: &[String], thread: &str) -> Result<Slash> {
     Slash::new(format!("/unpin {}", pin.join(" ")), Some(thread))
 }
 
-/// `/github watch <PR>`, `/github unwatch [PR]`, `/github watching`.
-pub fn github(verb: &str, pr: Option<&str>, thread: &str) -> Result<Slash> {
-    Slash::new(line(&format!("/github {verb}"), pr.unwrap_or_default()), Some(thread))
-}
-
 /// `/agent <name> [add|remove <extension> | notes <text> | profile <id|none>]`: alone, what it has; notes with no
 /// text clears them.
 pub fn agent(name: &str, verb: Option<&str>, rest: &[String]) -> Result<Slash> {
@@ -93,10 +91,10 @@ pub fn secrets_add(name: &str, thread: Option<&str>) -> Result<Slash> {
     Slash::new(format!("/secrets add {name} {}", pointer(name)), thread)
 }
 
-/// `/secrets get NAME`: one that's stored already, its pointer posted in the thread for the apps' chip (James, thread
+/// `/secrets share NAME`: one that's stored already, its pointer posted in the thread for the apps' chip (James, thread
 /// 649 [15747]); core checks you may use it, and the value never comes here.
-pub fn secrets_get(name: &str, thread: &str) -> Result<Slash> {
-    Slash::new(format!("/secrets get {name}"), Some(thread))
+pub fn secrets_share(name: &str, thread: &str) -> Result<Slash> {
+    Slash::new(format!("/secrets share {name}"), Some(thread))
 }
 
 /// A secret in the vault, as a post points at it.
@@ -106,34 +104,34 @@ pub fn pointer(name: &str) -> String {
 
 // ------------------------------------------------------------------------------- running one
 
-/// Core's answer to one, as you on `core` (CommandResult: `reply`, and `setup` or `post`). What core turns down
-/// reads as `server: <why>`.
+/// Core's answer to one, as you on `core` (RunCommandResponse: `reply`, and `setup` or `post`). What core turns
+/// down reads as `server: <why>`.
 pub fn send(core: &Core, text: &str, thread: Option<&str>) -> Result<Value> {
-    let ws = api::workspace(core)?;
-    let path = format!("/v1/workspaces/{ws}/commands/run");
-    let mut body = json!({"text": text});
+    let (command, args) = split(text)?;
+    let mut req = json!({"command": command, "args": args});
     if let Some(t) = thread {
-        body["thread"] = json!(t);
+        req["thread"] = json!({"value": t});
     }
-    core.post(&path, &body).map_err(|e| {
-        // api::Core's "POST <path>: <status> <why>"
-        let said = e.to_string();
-        match said.strip_prefix(&format!("POST {path}: ")).and_then(|r| r.split_once(' ')) {
-            Some((status, why)) if status.len() == 3 && status.starts_with('4') => anyhow!("server: {why}"),
-            _ => e,
-        }
-    })
+    super::typed::call(core, "CommandService.RunCommand", req)
+}
+
+/// A command's text as RunCommand takes it: its name and the rest of the line (`/pin 3 notes` is `pin`, `3 notes`).
+pub fn split(text: &str) -> Result<(&str, &str)> {
+    let line = text.trim().strip_prefix('/').ok_or_else(|| anyhow!("{text}: a slash command starts with /"))?;
+    let (name, args) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    Ok((name, args.trim_start()))
 }
 
 /// The card for running `slash`: one call to the run route.
 pub fn card(slash: &Slash) -> Card {
-    Card::new(format!("Run {}", slash.text), 1).route("POST", RUN)
+    let name = split(&slash.text).map_or("", |(name, _)| name);
+    Card::new(format!("Run {}", slash.text), 1).route("POST", &run_route(name))
 }
 
 /// What to print of core's answer: its reply, plain, else the post it made.
 pub fn said(answer: &Value) -> String {
     let reply = answer["reply"].as_str().unwrap_or_default().replace("**", "");
-    match answer["post"].as_str() {
+    match answer["post"]["value"].as_str() {
         _ if !reply.trim().is_empty() => reply,
         Some(post) => format!("Posted ({post})"),
         None => "Done".into(),
@@ -196,16 +194,16 @@ pub fn extension_args(args: &[String]) -> Result<ExtensionArgs> {
     Ok(ExtensionArgs { ext, verb, words, machine, thread })
 }
 
-/// An extension's verbs in core's table (GET …/commands): its entry's `verbs`, or None when it has no entry there
+/// An extension's verbs in core's table (ListCommands): its entry's `verbs`, or None when it has no entry there
 /// (no machine of the workspace has it).
 pub fn verbs_of(table: &Value, ext: &str) -> Option<Vec<(String, String)>> {
-    let entry = table.as_array()?.iter().find(|c| c["name"] == ext && c["extension"].is_string())?;
+    let entry = table["commands"].as_array()?.iter().find(|c| c["name"] == ext && c["extension"].is_string())?;
     let verbs = entry["verbs"].as_array().map(Vec::as_slice).unwrap_or_default();
     Some(
         verbs
             .iter()
             .filter_map(|v| {
-                let name = v["name"].as_str().or_else(|| v.as_str())?;
+                let name = v["name"].as_str()?;
                 Some((name.to_string(), v["summary"].as_str().unwrap_or_default().to_string()))
             })
             .collect(),
@@ -233,14 +231,12 @@ fn command_name(name: &str) -> bool {
         && c.all(|x| x.is_ascii_lowercase() || x.is_ascii_digit() || x == '_')
 }
 
-/// Whether the workspace has an extension `ext` with commands, from its list (GET …/extensions, which the node's
-/// own token reads): only then is your device asked.
-pub fn has_commands(listed: &Value, ext: &str) -> bool {
+/// Whether the workspace has an extension `ext` with commands, from its list (ListExtensions, which the node's own
+/// token reads): only then is your device asked.
+pub fn has_commands(listed: &[Value], ext: &str) -> bool {
     listed
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|e| e["id"] == ext && e["adds"].as_array().into_iter().flatten().any(|a| a == "commands"))
+        .iter()
+        .any(|e| e["id"]["value"] == ext && e["adds"].as_array().into_iter().flatten().any(|a| a == "ADDS_COMMANDS"))
 }
 
 /// A command clap doesn't know, as an extension's: its verb run from core's table, or its verbs listed.
@@ -254,7 +250,10 @@ pub fn extension_here(args: &[String]) -> Result<()> {
     let board = super::board().map_err(|e| not_one(format!(" ({e:#})")))?;
     let listed = board
         .workspace()
-        .and_then(|ws| board.core(None)?.get(&format!("/v1/workspaces/{ws}/extensions")))
+        .and_then(|ws| {
+            let req = json!({"workspace": {"value": ws}});
+            super::typed::every(&board.core(None)?, "ExtensionService.ListExtensions", req, "extensions")
+        })
         .map_err(|e| not_one(format!(" (and core couldn't say whether an extension has it: {e:#})")))?;
     if !has_commands(&listed, ext) {
         return Err(not_one(", and the workspace has no extension by that name with commands".into()));
@@ -263,9 +262,8 @@ pub fn extension_here(args: &[String]) -> Result<()> {
         // your device isn't asked: a thread is needed whatever the verb
         bail!("pointman {ext} {verb} runs in a thread: --thread N");
     }
-    let ws = board.workspace()?;
     let person = board.as_person(extension_card(&a))?;
-    let table = person.get(&format!("/v1/workspaces/{ws}/commands"))?;
+    let table = super::typed::call(&person, "CommandService.ListCommands", json!({}))?;
     let verbs = verbs_of(&table, ext)
         .ok_or_else(|| anyhow!("{ext} isn't on any machine here, so it has no commands to run: pointman add {ext}"))?;
     if a.verb.is_none() {
@@ -281,7 +279,9 @@ pub fn extension_here(args: &[String]) -> Result<()> {
 fn extension_card(a: &ExtensionArgs) -> Card {
     match &a.verb {
         None => Card::new(format!("List the verbs of /{}", a.ext), 1).route("GET", TABLE),
-        Some(verb) => Card::new(format!("Run /{} {verb}", a.ext), 2).route("GET", TABLE).route("POST", RUN),
+        Some(verb) => {
+            Card::new(format!("Run /{} {verb}", a.ext), 2).route("GET", TABLE).route("POST", &run_route(&a.ext))
+        }
     }
 }
 
@@ -306,13 +306,11 @@ mod tests {
     }
 
     #[test]
-    fn pins_and_github_as_the_slash_commands_say_them() {
+    fn pins_as_the_slash_commands_say_them() {
         let p = pin("https://x.dev/docs", &s(&["Dev", "docs"]), "812").unwrap();
         assert_eq!(p, Slash { text: "/pin https://x.dev/docs Dev docs".into(), thread: Some("thr_812".into()) });
         assert_eq!(pin("pointman://thread/3", &[], "[812]").unwrap().text, "/pin pointman://thread/3");
         assert_eq!(unpin(&s(&["Dev", "docs"]), "thr_812").unwrap().text, "/unpin Dev docs");
-        assert_eq!(github("watch", Some("#12"), "812").unwrap().text, "/github watch #12");
-        assert_eq!(github("watching", None, "812").unwrap().text, "/github watching");
         assert!(pin("https://x.dev", &[], "eight").unwrap_err().to_string().contains("a thread's number"));
     }
 
@@ -347,19 +345,28 @@ mod tests {
         assert_eq!(s.text, "/secrets add GRAFANA_API_KEY pointman://secret/GRAFANA_API_KEY");
         assert_eq!(s.thread.as_deref(), Some("thr_812"));
         assert!(secrets_add("X", None).unwrap().thread.is_none());
-        let s = secrets_get("GRAFANA_API_KEY", "[812]").unwrap();
-        assert_eq!((s.text.as_str(), s.thread.as_deref()), ("/secrets get GRAFANA_API_KEY", Some("thr_812")));
-        assert!(secrets_get("X", "general").is_err());
+        let s = secrets_share("GRAFANA_API_KEY", "[812]").unwrap();
+        assert_eq!((s.text.as_str(), s.thread.as_deref()), ("/secrets share GRAFANA_API_KEY", Some("thr_812")));
+        assert!(secrets_share("X", "general").is_err());
     }
 
     #[test]
     fn what_core_said_plainly() {
         assert_eq!(said(&json!({"reply": "**cairn** has karpathy now."})), "cairn has karpathy now.");
-        assert_eq!(said(&json!({"reply": "", "post": "post_9"})), "Posted (post_9)");
+        assert_eq!(said(&json!({"post": {"value": "pst_9"}})), "Posted (pst_9)");
         assert_eq!(said(&json!({})), "Done");
         let c = card(&agent("cairn", None, &[]).unwrap());
         assert_eq!((c.summary.as_str(), c.limit), ("Run /agent cairn", 1));
-        assert!(c.allows("POST", "/v1/workspaces/ws_1/commands/run"));
+        assert!(c.allows("POST", "/v1/workspaces/ws_1/commands/agent:run"));
+        assert!(!c.allows("POST", "/v1/workspaces/ws_1/commands/spawn:run"), "its own command only");
+    }
+
+    #[test]
+    fn a_line_as_runcommand_takes_it() {
+        assert_eq!(split("/pin 3 the notes").unwrap(), ("pin", "3 the notes"));
+        assert_eq!(split("/spawn docs\n  studio").unwrap(), ("spawn", "docs\n  studio"));
+        assert_eq!(split(" /despawn ").unwrap(), ("despawn", ""));
+        assert!(split("pin 3").is_err());
     }
 
     #[test]
@@ -395,11 +402,11 @@ mod tests {
 
     #[test]
     fn an_extensions_verbs_from_cores_table() {
-        let table = json!([
+        let table = json!({"commands": [
             {"name": "spawn", "usage": "/spawn …"},
             {"name": "rota", "extension": "rota", "verbs": [{"name": "usage", "summary": "Usage by account"},
                                                             {"name": "add", "form": "account"}]},
-        ]);
+        ]});
         assert_eq!(
             verbs_of(&table, "rota").unwrap(),
             [("usage".to_string(), "Usage by account".to_string()), ("add".into(), String::new())]
@@ -408,16 +415,20 @@ mod tests {
         assert_eq!(verbs_of(&table, "cam"), None);
         assert!(command_name("rota") && command_name("github") && command_name("x_2"));
         assert!(!command_name("mcp-servers") && !command_name("Rota") && !command_name("x") && !command_name("2fa"));
-        let listed = json!([{"id": "rota", "adds": ["commands", "events"]}, {"id": "spacesheep", "adds": ["mcp"]}]);
+        let listed = [
+            json!({"id": {"value": "rota"}, "adds": ["ADDS_COMMANDS", "ADDS_EVENTS"]}),
+            json!({"id": {"value": "spacesheep"}, "adds": ["ADDS_MCP"]}),
+        ];
         assert!(has_commands(&listed, "rota"));
         assert!(!has_commands(&listed, "spacesheep") && !has_commands(&listed, "nope"));
         let c = card_of(&["rota", "usage", "--thread", "5"]);
         assert_eq!((c.summary.as_str(), c.limit), ("Run /rota usage", 2));
         assert!(
-            c.allows("GET", "/v1/workspaces/ws_1/commands") && c.allows("POST", "/v1/workspaces/ws_1/commands/run")
+            c.allows("GET", "/v1/workspaces/ws_1/commands")
+                && c.allows("POST", "/v1/workspaces/ws_1/commands/rota:run")
         );
         let c = card_of(&["rota"]);
-        assert_eq!((c.limit, c.allows("POST", "/v1/workspaces/ws_1/commands/run")), (1, false));
+        assert_eq!((c.limit, c.allows("POST", "/v1/workspaces/ws_1/commands/rota:run")), (1, false));
         assert_eq!(
             verbs_lines("rota", &verbs_of(&table, "rota").unwrap()),
             "pointman rota <verb> [words…] [--machine M] --thread N, as /rota <verb> …:\n  usage        Usage by \

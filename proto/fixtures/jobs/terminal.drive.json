@@ -1,0 +1,31 @@
+{
+  "kind": "terminal.drive",
+  "params": {
+    "terminal": "term_88",
+    "handle": "scene",
+    "op": "wait",
+    "pattern": "\\$ $",
+    "timeout": 20
+  },
+  "typed": {
+    "terminalDrive": {
+      "terminal": {
+        "value": "term_88"
+      },
+      "handle": "scene",
+      "op": "OP_WAIT",
+      "pattern": "\\$ $",
+      "timeout": "20s"
+    }
+  },
+  "result": {
+    "matched": true,
+    "text": "james@studio ~ $"
+  },
+  "typedResult": {
+    "terminalDrive": {
+      "text": "james@studio ~ $",
+      "matched": true
+    }
+  }
+}

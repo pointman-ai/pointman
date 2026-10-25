@@ -355,6 +355,8 @@ targets:
       - path: ../ios/MessageBoardTests/SignInTests.swift
       # panes' frames, patches and blocks, and the boxes code and diffs are drawn in (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/Panes
+      # the typed calls' answers as core writes them, for the shared tests' stand-ins (TYPES-11)
+      - path: ../ios/MessageBoardTests/TypedFixtures.swift
       # Today's sections, store and look (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/Today
       # theme files: the TOML reader, the schema's checks, the built-ins, yours (shared with the iOS tests)

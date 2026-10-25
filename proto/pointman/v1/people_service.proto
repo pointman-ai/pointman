@@ -1,18 +1,51 @@
 // Members: people and agents. DRAFT for review.
+//
+//   ListMembers   GET   /v1/workspaces/{workspace}/members
+//   GetMember     GET   /v1/workspaces/{workspace}/members/{member}
+//   UpdateMember  PATCH /v1/workspaces/{workspace}/members/{member}
+//   GetProfile    GET   /v1/workspaces/{workspace}/members/{member}/profile
 syntax = "proto3";
 
 package pointman.v1;
 
 import "buf/validate/validate.proto";
+import "google/protobuf/field_mask.proto";
 import "pointman/v1/common.proto";
+import "pointman/v1/conversations.proto";
 import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
 import "pointman/v1/people.proto";
+import "pointman/v1/workspaces.proto";
 
 service MemberService {
-  // Everyone in the workspace: people and agents.
-  rpc ListMembers(ListMembersRequest) returns (ListMembersResponse);
+  // Everyone in the workspace, people first, each with their role, picture, description and whether they're here
+  // now. Agents taken away (/despawn) aren't listed, nor ones that have never posted and nothing would answer for.
+  rpc ListMembers(ListMembersRequest) returns (ListMembersResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // One member, by id or handle.
-  rpc GetMember(GetMemberRequest) returns (Member);
+  rpc GetMember(GetMemberRequest) returns (GetMemberResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Change a member: open everything the apps unlock for them, for testing. A workspace's owners and admins,
+  // through an app; audited.
+  rpc UpdateMember(UpdateMemberRequest) returns (UpdateMemberResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+}
+
+service ProfileService {
+  // Someone's profile: who they are, what they've done that you can see, and their posts in this workspace,
+  // newest first.
+  rpc GetProfile(GetProfileRequest) returns (GetProfileResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
 }
 
 message ListMembersRequest {
@@ -24,9 +57,52 @@ message ListMembersRequest {
 message ListMembersResponse {
   repeated Member members = 1;
   PageInfo page = 2;
+  // The summaries of who they link: an agent session's parent, when it isn't listed.
+  Linked linked = 3;
 }
 message GetMemberRequest {
   WorkspaceId workspace = 1;
   // The member: an id or a handle.
   MemberRef member = 2 [(buf.validate.field).required = true];
+}
+
+// What GetMember answers: the member, with the summaries of what it links.
+message GetMemberResponse {
+  Member member = 1;
+  Linked linked = 2;
+}
+
+// Each field to change, given as itself; the change list is the fields given (AIP-134).
+message UpdateMemberRequest {
+  WorkspaceId workspace = 1;
+  // The member: an id or a handle.
+  MemberRef member = 2 [(buf.validate.field).required = true];
+  // Their new values.
+  Member changes = 3;
+  // Which of them to change: the fields given.
+  google.protobuf.FieldMask update_mask = 4;
+}
+
+message UpdateMemberResponse {
+  Member member = 1;
+}
+
+message GetProfileRequest {
+  WorkspaceId workspace = 1;
+  // The member: an id or a handle.
+  MemberRef member = 2 [(buf.validate.field).required = true];
+  // Their posts, a page at a time: 1 to 100, 30 unless you say.
+  PageRequest page = 3;
+}
+
+message GetProfileResponse {
+  Profile profile = 1;
+  Member member = 2;
+  // Their posts you can see, newest first.
+  repeated Post posts = 3;
+  // Reactions and side threads, beside the posts.
+  repeated PostActivity activity = 6;
+  // The summaries of the threads and channels they're in, and the channels they post in most.
+  Linked linked = 4;
+  PageInfo page = 5;
 }

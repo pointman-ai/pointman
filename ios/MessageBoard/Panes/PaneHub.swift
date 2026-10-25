@@ -21,6 +21,9 @@ import UIKit
 // nobody wants it then; and a close goes to core over HTTP as well as the stream, so one made while the
 // stream is down isn't lost. Each open and close is logged (subsystem ai.aurelio.messageboard, category
 // panes).
+//
+// The stream's frames are stream.proto's (StreamFrames). A core that turns this app's stream down at hello
+// (StreamRefused: it needs an update) is taken at its word: every pane says why, and nothing tries again.
 
 /// What to open: one of an extension's `[[panes]]` (its manifest id), on what, with what the person is
 /// looking at. `machine` nil lets core pick, the asker's own first.
@@ -30,13 +33,6 @@ struct PaneRequest: Hashable {
     var target: JSONValue
     var machine: String?
     var context = PaneContext()
-
-    /// `POST …/panes`'s body
-    var body: [String: Any] {
-        var b: [String: Any] = ["extension": ext, "open": open, "target": PaneJSON.any(target) ?? [:], "context": context.json]
-        if let machine { b["machine"] = machine }
-        return b
-    }
 }
 
 @MainActor @Observable
@@ -46,15 +42,18 @@ final class PaneHub: PaneLink {
     /// the stream is up (else what shows may be behind, and inputs wait)
     private(set) var connected = false
     private(set) var reconnected = 0
+    /// core turned the stream down (an app it can't talk to), in its words: every pane shows them, and no open, retry
+    /// or reconnect asks again (a new sign-in's hub does)
+    private(set) var refused: String?
 
-    @ObservationIgnored private let connect: () async throws -> TermSocket
+    @ObservationIgnored private let connect: () async throws -> CoreSocket
     @ObservationIgnored private let opener: (PaneRequest) async throws -> PaneOpened
-    @ObservationIgnored private var socket: TermSocket?
+    @ObservationIgnored private var socket: CoreSocket?
     @ObservationIgnored private var reader: Task<Void, Never>?
-    @ObservationIgnored private var connecting: Task<TermSocket, Error>?
+    @ObservationIgnored private var connecting: Task<CoreSocket, Error>?
     /// frames for a pane whose open hasn't answered yet (kept only while an open is out: the person's
     /// other apps' panes come on this stream too)
-    @ObservationIgnored private var early: [[String: Any]] = []
+    @ObservationIgnored private var early: [Frame] = []
     @ObservationIgnored private var opening = 0
     @ObservationIgnored private var retry: Task<Void, Never>?
     @ObservationIgnored private var awaySince: Date?
@@ -82,7 +81,7 @@ final class PaneHub: PaneLink {
     /// what each view showed last, drawn while its open is out (PaneMemory)
     @ObservationIgnored let memory: PaneMemory
 
-    init(connect: @escaping () async throws -> TermSocket, open: @escaping (PaneRequest) async throws -> PaneOpened,
+    init(connect: @escaping () async throws -> CoreSocket, open: @escaping (PaneRequest) async throws -> PaneOpened,
          close: @escaping (String) async throws -> Void = { _ in }, memory: PaneMemory? = nil) {
         self.connect = connect
         self.opener = open
@@ -109,6 +108,7 @@ final class PaneHub: PaneLink {
     /// for its content again, so nothing the node sent first is missed.
     @discardableResult
     func open(_ asked: PaneRequest, in slot: UUID = UUID(), fresh: Bool = false) async throws -> UUID {
+        if let refused { throw StreamRefused(message: refused) }
         tickets += 1
         let ticket = tickets
         asks[slot] = (ticket, asked)
@@ -170,7 +170,7 @@ final class PaneHub: PaneLink {
         heldDue = false
         var ids = Set(panes.values.filter { !$0.unopened }.flatMap(\.everyID))         // a group's: each machine's
         for (_, kept) in parked where !kept.pane.unopened { ids.formUnion(kept.pane.everyID) }
-        socket.send(["t": "panes_held", "ids": ids.sorted()])
+        socket.send(Frame(panesHeld: .init(ids: ids.isEmpty ? nil : ids.sorted().map { .init($0) })))
         Self.log.notice("panes held, told core: \(ids.sorted().joined(separator: " "), privacy: .public)")
     }
 
@@ -196,13 +196,19 @@ final class PaneHub: PaneLink {
         }
         let opened = try await opener(r)
         let pane = PaneSession(opened, request: asked, link: self)
-        if (try? await streaming.value) == nil, !reconnecting {         // no stream yet: it comes back by itself
-            Task { await self.dropped() }
+        do {
+            _ = try await streaming.value
+        } catch let no as StreamRefused {                              // opened on core, but this app can't use it
+            refuse(no.message)
+            retire(pane, why: "the stream was refused")
+            throw no
+        } catch {
+            if !reconnecting { Task { await self.dropped() } }        // no stream yet: it comes back by itself
         }
         let ids = Set(pane.everyID)                                    // a group's other machines' frames too
-        let mine = early.filter { ($0["id"] as? String).map(ids.contains) ?? false }
-        early.removeAll { ($0["id"] as? String).map(ids.contains) ?? false }
-        for frame in mine { if let id = frame["id"] as? String { pane.session(for: id)?.receive(frame) } }
+        let mine = early.filter { Self.paneID($0).map(ids.contains) ?? false }
+        early.removeAll { Self.paneID($0).map(ids.contains) ?? false }
+        for frame in mine { if let id = Self.paneID(frame) { pane.session(for: id)?.receive(frame) } }
         if !wasUp, !pane.unopened, mine.isEmpty { pane.resend() }
         return pane
     }
@@ -244,13 +250,13 @@ final class PaneHub: PaneLink {
     /// Panes waiting to open again (their node away, or closed by core for a reason that passes) are
     /// asked for every 15 s, the first soon, until a node takes them.
     private func retryWaiting(first: Duration = .seconds(15)) {
-        guard retry == nil else { return }
+        guard retry == nil, refused == nil else { return }
         retry = Task { [weak self] in
             var wait = first
             while !Task.isCancelled {
                 try? await Task.sleep(for: wait)
                 wait = .seconds(15)
-                guard let self, !Task.isCancelled else { return }
+                guard let self, !Task.isCancelled, self.refused == nil else { return }
                 let waiting = self.panes.filter { $0.value.unopened || $0.value.reopens }
                 if waiting.isEmpty { break }
                 for (slot, pane) in waiting {
@@ -305,11 +311,12 @@ final class PaneHub: PaneLink {
         }
     }
 
-    func send(_ frame: [String: Any]) { socket?.send(frame) }
+    func send(_ frame: Frame) { socket?.send(frame) }
 
     // MARK: the stream
 
-    private func stream() async throws -> TermSocket {
+    private func stream() async throws -> CoreSocket {
+        if let refused { throw StreamRefused(message: refused) }
         if let socket { return socket }
         if let connecting { return try await connecting.value }
         let task = Task { try await connect() }
@@ -320,7 +327,7 @@ final class PaneHub: PaneLink {
         return s
     }
 
-    private func attach(_ s: TermSocket) {
+    private func attach(_ s: CoreSocket) {
         socket = s
         connected = true
         reader = Task { [weak self] in await self?.read(s) }
@@ -346,9 +353,9 @@ final class PaneHub: PaneLink {
         early.removeAll()
     }
 
-    private func read(_ s: TermSocket) async {
+    private func read(_ s: CoreSocket) async {
         while !Task.isCancelled {
-            let frame: [String: Any]
+            let frame: Frame
             do { frame = try await s.receive() } catch {
                 guard !Task.isCancelled, socket === s else { return }
                 await dropped()
@@ -360,16 +367,32 @@ final class PaneHub: PaneLink {
 
     /// A frame from the stream: to its pane, or kept for an open that hasn't answered yet. A pane core
     /// closed for a reason that passes opens again, `gone` (core no longer holds it) at once.
-    func take(_ frame: [String: Any]) {
-        guard let t = frame["t"] as? String, t == "pane" || t == "pane_ctl", let id = frame["id"] as? String else { return }
+    func take(_ frame: Frame) {
+        guard let id = Self.paneID(frame) else { return }
         if let pane = panes.values.lazy.compactMap({ $0.session(for: id) }).first {   // a group's member too
             pane.receive(frame)
-            if t == "pane_ctl", frame["op"] as? String == "closed", pane.reopens {
-                retryWaiting(first: frame["reason"] as? String == "gone" ? .milliseconds(200) : .seconds(15))
+            if let closed = frame.paneCtl?.closed, pane.reopens {
+                retryWaiting(first: closed.reason == "gone" ? .milliseconds(200) : .seconds(15))
             }
         } else if opening > 0, early.count < 256 {
             early.append(frame)
         }
+    }
+
+    /// The pane a `pane` or `pane_ctl` frame is for; nil for any other frame (events, terminals', none of this app's).
+    private static func paneID(_ frame: Frame) -> String? {
+        (frame.pane?.id ?? frame.paneCtl?.id)?.value.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// Core turned the stream down: every pane closes saying why, and nothing asks again.
+    private func refuse(_ why: String) {
+        guard refused == nil else { return }
+        refused = why
+        Self.log.notice("stream refused: \(why, privacy: .public)")
+        retry?.cancel()
+        retry = nil
+        for pane in panes.values { pane.refuse(why) }
+        for (_, kept) in parked { kept.pane.refuse(why) }
     }
 
     /// The stream dropped: tries 1, 3 and 8 s on, then every 15 s while panes are open. Back within the
@@ -382,10 +405,17 @@ final class PaneHub: PaneLink {
         connected = false
         let since = Date()
         var tries = 0
-        while !Task.isCancelled, !panes.isEmpty {
+        while !Task.isCancelled, !panes.isEmpty, refused == nil {
             try? await Task.sleep(for: .seconds(tries < 3 ? [1.0, 3.0, 8.0][tries] : 15))
             tries += 1
-            guard !Task.isCancelled, !panes.isEmpty, let s = try? await connect() else { continue }
+            guard !Task.isCancelled, !panes.isEmpty else { continue }
+            let s: CoreSocket
+            do { s = try await connect() } catch let no as StreamRefused {
+                refuse(no.message)
+                return
+            } catch {
+                continue
+            }
             reconnected += 1
             attach(s)
             if Date().timeIntervalSince(since) < 25 {
@@ -418,7 +448,7 @@ final class PaneHub: PaneLink {
     func cameBack() async {
         let since = awaySince
         awaySince = nil
-        guard !panes.isEmpty else { return }
+        guard !panes.isEmpty, refused == nil else { return }
         if let since, Date().timeIntervalSince(since) > 25 {
             stop()
             await reopenAll()

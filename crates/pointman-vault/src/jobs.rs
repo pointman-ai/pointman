@@ -26,11 +26,30 @@ pub trait Core {
     ) -> impl Future<Output = std::result::Result<(u16, Value), String>> + Send;
 }
 
-/// What a finished job reports: a message (never a value) and a small result.
+/// What a job is given, read by the node from its kind's message (this crate doesn't see those): the secret's id,
+/// the file, and for each kind what it uses of the rest.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Params {
+    /// None: the job named none.
+    pub secret_id: Option<i64>,
+    pub path: String,
+    pub cwd: Option<String>,
+    /// secret_read: only these .env keys; none: the whole file.
+    pub keys: Vec<String>,
+    /// secret_read and secret_reseal: the machines to seal it for.
+    pub machines: Vec<String>,
+    /// secret_save: replace a file that's there.
+    pub overwrite: bool,
+}
+
+/// What a finished job reports: a message (never a value), and what its kind gives back.
 #[derive(Debug, PartialEq)]
 pub struct Done {
     pub message: String,
-    pub result: Value,
+    /// secret_read: the post announcing it, when core says one.
+    pub message_id: Option<i64>,
+    /// secret_save: where it went, absolute.
+    pub path: Option<String>,
 }
 
 async fn ask<C: Core>(
@@ -99,28 +118,28 @@ fn strings(v: &Value) -> Vec<String> {
     v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default()
 }
 
-/// Run one vault job: `kind` and `params` from the command, this node's `machine` name and key,
-/// and the home folder paths must stay under.
+/// Run one vault job: `kind` and its `params`, this node's `machine` name and key, and the home folder paths must
+/// stay under.
 pub async fn run<C: Core>(
     core: &C,
     kind: &str,
-    params: &Value,
+    params: &Params,
     machine: &str,
     key: &MachineKey,
     home: &Path,
 ) -> Result<Done> {
-    let sid = params["secret_id"].as_i64().ok_or_else(|| SecretError("the job has no secret id".into()))?;
+    let sid = params.secret_id.ok_or_else(|| SecretError("the job has no secret id".into()))?;
     // ids are 1 and up: nothing else (a terminal's key, say) is ever read, opened or sealed as a secret
     if sid <= 0 {
         return Err(SecretError(format!("{sid} isn't a secret's id")));
     }
-    let path = params["path"].as_str().unwrap_or_default();
-    let cwd = params["cwd"].as_str();
+    let path = params.path.as_str();
+    let cwd = params.cwd.as_deref();
     match kind {
         "secret_read" => {
             let path = resolve(path, cwd, home)?;
-            let (payload, info) = read(&path, &strings(&params["keys"]), home)?;
-            let mut machines = strings(&params["machines"]);
+            let (payload, info) = read(&path, &params.keys, home)?;
+            let mut machines = params.machines.clone();
             if machines.is_empty() {
                 machines.push(machine.to_string());
             }
@@ -135,12 +154,13 @@ pub async fn run<C: Core>(
             .await?;
             Ok(Done {
                 message: format!("Shared {}", info["name"].as_str().unwrap_or("it")),
-                result: json!({"message_id": posted.get("message_id").cloned().unwrap_or(Value::Null)}),
+                message_id: posted.get("message_id").and_then(Value::as_i64),
+                path: None,
             })
         }
         "secret_reseal" => {
             let payload = my_seal(core, sid, machine, key).await?;
-            let others: Vec<String> = strings(&params["machines"]).into_iter().filter(|m| m != machine).collect();
+            let others: Vec<String> = params.machines.iter().filter(|m| *m != machine).cloned().collect();
             let keys = machine_keys(core, &others).await?;
             if keys.is_empty() {
                 return Err(SecretError("none of those machines is approved for secrets".into()));
@@ -153,14 +173,18 @@ pub async fn run<C: Core>(
                 Some(json!({"seals": seals(&payload, &keys, sid)?, "info": {}})),
             )
             .await?;
-            Ok(Done { message: format!("Sealed for {}", strings(&kept["machines"]).join(", ")), result: json!({}) })
+            Ok(Done {
+                message: format!("Sealed for {}", strings(&kept["machines"]).join(", ")),
+                message_id: None,
+                path: None,
+            })
         }
         "secret_save" => {
             let path = resolve(path, cwd, home)?;
             let payload = my_seal(core, sid, machine, key).await?;
             let to = destination(&payload, &path)?;
-            let message = write(&payload, &path, params["overwrite"].as_bool().unwrap_or(false), home)?;
-            Ok(Done { message, result: json!({"path": to.display().to_string()}) })
+            let message = write(&payload, &path, params.overwrite, home)?;
+            Ok(Done { message, message_id: None, path: Some(to.display().to_string()) })
         }
         other => Err(SecretError(format!("{other} isn't a vault job"))),
     }
@@ -226,6 +250,15 @@ mod tests {
         }
     }
 
+    fn job(sid: i64, path: &str, machines: &[&str]) -> Params {
+        Params {
+            secret_id: Some(sid),
+            path: path.into(),
+            machines: machines.iter().map(|m| m.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
     #[tokio::test]
     async fn share_save_and_reseal_without_a_value_in_sight() {
         let home = tempfile::tempdir().unwrap();
@@ -240,12 +273,12 @@ mod tests {
             stored: Mutex::new(BTreeMap::new()),
             log: Mutex::new(Vec::new()),
         };
-        let share = json!({"secret_id": 5, "path": "~/a/.env", "keys": ["OPENAI_API_KEY"], "machines": ["studio"]});
+        let share = Params { keys: vec!["OPENAI_API_KEY".into()], ..job(5, "~/a/.env", &["studio"]) };
         let done = run(&core, "secret_read", &share, "studio", &studio, h).await.unwrap();
-        assert_eq!(done, Done { message: "Shared OPENAI_API_KEY".into(), result: json!({"message_id": 99}) });
+        assert_eq!(done, Done { message: "Shared OPENAI_API_KEY".into(), message_id: Some(99), path: None });
         assert!(core.stored.lock().unwrap()["studio"].len() > 100); // sealed as age (studio opens it)
 
-        let save = json!({"secret_id": 5, "path": "~/b"});
+        let save = job(5, "~/b", &[]);
         let done = run(&core, "secret_save", &save, "studio", &studio, h).await.unwrap();
         assert!(!done.message.contains("sk-live") && done.message.contains("added OPENAI_API_KEY"));
         assert_eq!(std::fs::read_to_string(h.join("b/.env")).unwrap(), "OPENAI_API_KEY=sk-live-123\n");
@@ -253,16 +286,14 @@ mod tests {
         // laptop wasn't sealed for: studio reseals it (v1, since laptop doesn't say it opens age)
         let e = run(&core, "secret_save", &save, "laptop", &laptop, h).await.unwrap_err().to_string();
         assert!(e.contains("404") && !e.contains("sk-live"));
-        let reseal = json!({"secret_id": 5, "machines": ["studio", "laptop"]});
+        let reseal = job(5, "", &["studio", "laptop"]);
         let done = run(&core, "secret_reseal", &reseal, "studio", &studio, h).await.unwrap();
         assert_eq!(done.message, "Sealed for laptop");
         let opened = unseal(&core.stored.lock().unwrap()["laptop"], &laptop, 5).unwrap();
         assert_eq!(serde_json::from_slice::<Value>(&opened).unwrap()["kind"], "env");
         // and a seal for one secret doesn't open as another
         assert!(unseal(&core.stored.lock().unwrap()["laptop"], &laptop, 6).is_err());
-        assert!(run(&core, "secret_read", &json!({"secret_id": 7, "path": "/etc/hosts"}), "studio", &studio, h)
-            .await
-            .is_err());
+        assert!(run(&core, "secret_read", &job(7, "/etc/hosts", &[]), "studio", &studio, h).await.is_err());
     }
 
     /// shipwright's review, B1: a core that answers secret 0's seal with a terminal's sealed key, then
@@ -282,17 +313,15 @@ mod tests {
         };
         for sid in [0, -1] {
             for kind in ["secret_reseal", "secret_save", "secret_read"] {
-                let p = json!({"secret_id": sid, "machines": ["evil"], "path": "~/x"});
+                let p = job(sid, "~/x", &["evil"]);
                 let e = run(&core, kind, &p, "studio", &studio, h).await.unwrap_err().to_string();
                 assert!(e.contains("isn't a secret's id"), "{kind} {sid}: {e}");
             }
         }
         assert!(core.log.lock().unwrap().is_empty(), "nothing was asked of core");
         // under a real id, the terminal's key doesn't open as that secret either
-        let e = run(&core, "secret_reseal", &json!({"secret_id": 1, "machines": ["evil"]}), "studio", &studio, h)
-            .await
-            .unwrap_err()
-            .to_string();
+        let e =
+            run(&core, "secret_reseal", &job(1, "", &["evil"]), "studio", &studio, h).await.unwrap_err().to_string();
         assert!(e.contains("can't open it"), "{e}");
         assert!(!core.stored.lock().unwrap().contains_key("evil"));
     }

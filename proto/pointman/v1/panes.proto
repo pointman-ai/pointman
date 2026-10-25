@@ -1,0 +1,233 @@
+// Panes and layouts (panes.py, docs/dev/panes.md; MB-339): a person opens an extension's pane, which a node fills,
+// and keeps a layout per workspace on each device (or one the devices that share use). A pane's frames go on the
+// stream with its id, never through these calls.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/blocks.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/people.proto";
+import "pointman/v1/traces.proto";
+import "pointman/v1/waterfall.proto";
+
+// What a pane draws.
+enum PaneFormat {
+  PANE_FORMAT_UNSPECIFIED = 0;  // not said yet
+  PANE_FORMAT_BLOCKS = 1;
+  PANE_FORMAT_BOARD = 2;
+  PANE_FORMAT_PAGE = 3;
+  PANE_FORMAT_VIDEO = 4;
+  PANE_FORMAT_CALL = 5;
+}
+
+// An extension's pane on a machine. Away: no node runs its extension now, so it has no id, only what it last
+// showed.
+message Pane {
+  option (google.api.resource) = { type: "pointman.ai/Pane" pattern: "workspaces/{workspace}/panes/{pane}" };
+  optional PaneId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // The extension, like linear.
+  string extension = 2;
+  // Which of the extension's panes, like board.
+  string open = 3;
+  optional MachineId machine = 4;
+  State state = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // What it draws, once its node has said (a video or call pane's from its open).
+  PaneFormat format = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional string title = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The agent that opened it for you.
+  optional MemberId opened_by = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional google.protobuf.Timestamp opened_at = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional google.protobuf.Timestamp closed_at = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional string close_reason = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // What it last showed you, drawn at once while the node sends the live content.
+  optional Snapshot snapshot = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // A pane that opens on every node, opened with no machine named: every machine's pane, this one first (those
+  // opening, then the away ones). Empty for one pane.
+  repeated Pane group = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_OPENING = 1;
+    STATE_OPEN = 2;
+    STATE_AWAY = 3;  // its node is to claim it again
+    STATE_CLOSED = 4;
+  }
+
+  // What a blocks or board pane last showed, kept by core: shown greyed while its node is away.
+  message Snapshot {
+    PaneFormat format = 1;
+    optional string title = 2;
+    google.protobuf.Timestamp as_of = 3;
+    // A blocks pane's.
+    repeated Block blocks = 4;
+    // A board pane's: its project, states and items as the extension's tracker gives them (docs/dev/panes.md,
+    // Boards). Free-form on purpose until boards are typed with projects' own types.
+    optional google.protobuf.Struct board = 5;
+  }
+}
+
+// What the person is looking at, ids only, passed to the pane.
+message PaneContext {
+  optional ThreadId thread = 1;
+  // A task, epic or project: its ref (MB-321) or id.
+  optional string item = 2 [(buf.validate.field).string.pattern = "^[A-Za-z0-9_.:-]{1,64}$"];
+  optional MemberRef agent = 3;
+  optional PostId post = 4;
+  optional FileId file = 5;
+  // A place in a file: its path, and lines from `line` to `end`.
+  optional string path = 6 [(buf.validate.field).string.max_len = 1024];
+  optional int32 line = 7 [(buf.validate.field).int32 = {gte: 1, lte: 10000000}];
+  optional int32 end = 8 [(buf.validate.field).int32 = {gte: 1, lte: 10000000}];
+}
+
+// One of your devices, as its panes go: its own layout, or the one its person's devices that share use.
+message PaneDevice {
+  DeviceId id = 1;
+  string name = 2;
+  // Uses the layout shared by your devices that share; off by default.
+  bool shares = 3;
+}
+
+// A device's layout in a workspace: windows, each with tabs, each tab a tree of splits and panes. A pane in it says
+// how to open it, never its id, so a layout is safe to share.
+message PaneLayout {
+  option (google.api.resource) = {
+    type: "pointman.ai/PaneLayout"
+    pattern: "workspaces/{workspace}/layout"
+    plural: "layout"
+    singular: "layout"
+  };
+  // 0: none saved yet. Send it back with a change.
+  int32 version = 1;
+  repeated Window windows = 2;
+  optional google.protobuf.Timestamp updated_at = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Who saved it last: you, or an agent of yours.
+  optional MemberId updated_by = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The device whose layout this is, the caller's; unset for a token with no device (the CLI, a node), which reads
+  // the shared one.
+  optional PaneDevice device = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  message Window {
+    repeated Tab tabs = 1 [(buf.validate.field).repeated = {min_items: 1, max_items: 20}];
+    // The tab in front, by its place.
+    int32 tab = 2 [(buf.validate.field).int32.gte = 0];
+  }
+  message Tab {
+    optional string title = 1 [(buf.validate.field).string.max_len = 100];
+    Node root = 2 [(buf.validate.field).required = true];
+  }
+  message Node {
+    oneof kind {
+      Split split = 1;
+      // How to open a pane: one of core's kinds (thread, project, terminal, inbox, asset, page, extensions) with
+      // its fields, or an extension's (extension, open, target), with its state and instructions. Free-form on
+      // purpose: the apps keep it as JSON too (PaneLayout.Spec), and an extension's target and state are its own.
+      google.protobuf.Struct pane = 2;
+    }
+  }
+  message Split {
+    Axis axis = 1 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+    // Between 0 and 1: the first child's share.
+    optional double ratio = 2 [(buf.validate.field).double = {gt: 0, lt: 1}];
+    repeated Node children = 3 [(buf.validate.field).repeated = {min_items: 1, max_items: 8}];
+    enum Axis {
+      AXIS_UNSPECIFIED = 0;
+      AXIS_H = 1;  // side by side
+      AXIS_V = 2;  // one above another
+    }
+  }
+}
+
+// A blocks or board pane's whole content (docs/dev/panes.md): what an extension's pane.open answers and pane.set sends
+// (extension/v1/protocol.proto), and what the stream's pane frame carries to the apps as it is.
+message PaneContent {
+  // A blocks pane's. Each block's `name` is its own, unique in the pane: edits and inputs say it.
+  repeated Block blocks = 1;
+  // A board pane's: its project, states and items as the extension's tracker gives them. Free-form on purpose until
+  // boards are typed (as Pane.Snapshot's).
+  optional google.protobuf.Struct board = 2;
+}
+
+// One change to a pane's content (TYPES-9; shipwright, 5918 [19936]): a block by its name, as BlockService edits a
+// post's, or the items of a block that has them, by their ids, so a waterfall's tick sends its new spans, not all of
+// it. An extension sends them in pane.edit, and the stream's pane frame carries them to the apps as they are. They
+// apply in order, all or none: a list with one that can't (a name or item that isn't there, a name twice, an item of
+// the wrong kind) is dropped whole by the node, so the apps only get lists that apply. messageboard/typed/
+// pane_edits.py is how they apply, and proto/fixtures/panes/edits.json holds the cases every side checks.
+message PaneEdit {
+  oneof edit {
+    Insert insert = 1;
+    Replace replace = 2;
+    // A block's name: it goes, with what it holds.
+    string remove = 3;
+    Move move = 4;
+    Items put_items = 5;
+    ItemIds remove_items = 6;
+  }
+
+  // A new block.
+  message Insert {
+    Block block = 1;
+    // The stack it goes in, by name, or a tab, by its id; unset: the top.
+    optional string parent = 2;
+    // The block it follows there, by name; unset: first.
+    optional string after = 3;
+  }
+  // A block by its name, wherever it is: replaced whole. With keep_items, only its own fields (a waterfall's totals
+  // and state), and its items stay as they are.
+  message Replace {
+    Block block = 1;
+    bool keep_items = 2;
+  }
+  message Move {
+    // The block, by name.
+    string block = 1;
+    optional string parent = 2;
+    optional string after = 3;
+  }
+  // Items of one block, each by its id: replaced whole, or added at the end when it has none with that id.
+  message Items {
+    // The block, by name; unset: a board's items.
+    optional string block = 1;
+    repeated Item items = 2 [(buf.validate.field).repeated.min_items = 1];
+  }
+  message ItemIds {
+    optional string block = 1;
+    repeated string ids = 2 [(buf.validate.field).repeated.min_items = 1];
+  }
+  // One item, of the kind its block holds.
+  message Item {
+    oneof kind {
+      // A list's or a timeline's.
+      List.Item list = 1;
+      // A table's.
+      Row row = 2;
+      WaterfallView.Span span = 3;
+      TracesView.Row trace = 4;
+      // A board's, free-form as the board is: its `id` says which.
+      google.protobuf.Struct board = 5;
+    }
+  }
+  // A table's row: its id and its cells, in the table's columns.
+  message Row {
+    string id = 1 [(buf.validate.field).string.min_len = 1];
+    google.protobuf.ListValue cells = 2;
+  }
+}
+
+// Something done in a pane, for its extension: the stream's pane frame brings it from the apps, and pane.input passes it
+// on (docs/dev/panes.md lists each kind's fields).
+message PaneInput {
+  // tap, submit, select, scroll_end, resize, more; a board's move, rank, open, edit, create, comment; a video's hint; a
+  // call's mute and hand; a remote control's pointer, scroll, key, text; a page's own. An open list.
+  string kind = 1 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  // The rest of it: the block or item it's on, its value, as its kind has them. Free-form on purpose, as a page's
+  // own kinds are.
+  google.protobuf.Struct fields = 2;
+}

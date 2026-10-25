@@ -12,7 +12,7 @@ import SystemConfiguration
 //    macOS refuses a sandboxed app registering a job that isn't sandboxed (James, thread 1018 [13712]). It takes
 //    over from a node `pointman init` set up here (`run --from-app`, node/src/cli/setup.rs), so two never run, and
 //    on a Mac not set up yet it makes ~/.config/pointman and waits there, needing no token;
-// 2. once the job runs, asks core for this Mac's node token, as a device of yours that's in (`POST /v1/me/nodes`,
+// 2. once the job runs, asks core for this Mac's node token, as a device of yours that's in (CreateMyMachine,
 //    platformer 9927 [11657]): core makes the machine, yours, and binds the token to it. Asked only now, so an app
 //    quit while the job waits for Login Items leaves no token behind (loupe, [11845]);
 // 3. at once runs the node's own `init` (`--no-service`, the token on stdin, out of `ps`), which writes agent.toml
@@ -552,19 +552,20 @@ final class ThisMacNode {
         }
     }
 
-    /// This Mac's node token, from core (`POST /v1/me/nodes`): the machine it makes is yours, and the token is
-    /// bound to it. Core's message when it says no (the name's taken, five machines already).
+    /// This Mac's node token, from core (CreateMyMachine): the machine it makes is yours, and the token is bound to it.
+    /// Core's message and code when it says no (`machine_exists`: the name's taken; `machine_limit`: five already).
     nonisolated static func newNode(name: String, api: API) async throws -> String {
-        let req = try DeviceRegistration.request("POST", "v1/me/nodes", ["name": name], api: api)
-        let (data, response) = try await API.session.data(for: req)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        struct Made: Decodable { let token: String }
-        struct Envelope: Decodable { struct E: Decodable { let code: String?; let message: String }; let error: E }
-        guard (200..<300).contains(status), let made = try? JSONDecoder().decode(Made.self, from: data) else {
-            let said = (try? JSONDecoder().decode(Envelope.self, from: data))?.error
-            throw Problem(said?.message ?? "Core answered \(status).", code: said?.code)
+        let body = Components.Schemas.CreateMyMachineRequest(myMachine: .init(machine: .init(name)))
+        do {
+            switch try await BoardV1(api).client.createMyMachine(body: .json(body)) {
+            case .created(let made):
+                guard let token = try made.body.json.token, !token.isEmpty else { throw Problem("Core's answer had no token.") }
+                return token
+            case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+            }
+        } catch let f as BoardV1.Failure {
+            throw Problem(f.message, code: f.code)
         }
-        return made.token
     }
 
     /// The token for this Mac under its name, or the name with -2, -3 … -9 while another machine in the workspace

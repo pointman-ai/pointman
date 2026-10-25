@@ -455,7 +455,7 @@ struct MessageRow: View {
 }
 
 /// A chart full screen: bigger, with every row of its data. Reads the live post, so it redraws as
-/// update_chart adds data.
+/// update_block adds data.
 struct ChartSheet: View {
     @Environment(\.dismiss) private var dismiss
     let message: Message
@@ -729,6 +729,8 @@ struct Composer: View {
     var focusTrigger = 0
     /// you've put the cursor in the box (the thread closes the agents' rows above it)
     var onFocus: () -> Void = {}
+    /// whether the cursor's in the box, for a caller that shows more while you write (a side thread's Also post in the thread)
+    var typing: Binding<Bool>? = nil
     /// Send while files are still uploading: the caller's outbox waits for them (Outbox.swift)
     var sendsWhileUploading = false
     var onSend: () -> Void
@@ -830,6 +832,7 @@ struct Composer: View {
         .onChange(of: focused) { _, now in
             clipboardImage = UIPasteboard.general.hasImages
             if now { onFocus() }
+            typing?.wrappedValue = now
         }
         .onChange(of: focusTrigger) { _, _ in focused = true }
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
@@ -1160,80 +1163,6 @@ struct WorkingRow: View {
         var bits = [pace.label]
         if let steps = run.steps, steps > 0 { bits.append(steps == 1 ? "1 step" : "\(steps) steps") }
         return bits.joined(separator: " · ")
-    }
-}
-
-/// Agents at work in a thread, just above the reply box. One agent gets its row; more get one
-/// line, "3 agents working" with their faces, that opens their rows (with Stop). The thread closes
-/// it again when you start typing, so the posts stay in view above the keyboard.
-struct WorkingRuns: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let runs: [AgentRun]
-    let posts: [Message]
-    /// the thread's status lines, for the runs that have one (Support/ThreadStatus.swift)
-    var status: [StatusLine] = []
-    @Binding var open: Bool
-    var onStop: (AgentRun) -> Void
-
-    var body: some View {
-        VStack(spacing: 6) {
-            if runs.count == 1, let run = runs.first {
-                WorkingRow(run: run, end: Estimate.end(of: run, posts: posts), status: line(run)) { onStop(run) }
-            } else {
-                summary
-                if open {
-                    ForEach(runs) { run in
-                        WorkingRow(run: run, end: Estimate.end(of: run, posts: posts), status: line(run)) { onStop(run) }
-                            .transition(.opacity)
-                    }
-                }
-            }
-        }
-    }
-
-    private func line(_ run: AgentRun) -> StatusLine? { status.first { $0.run == run.id } }
-
-    /// "Gantt · Cairn (quiet)": a run that's gone quiet or whose machine is offline says so
-    private var names: [String] {
-        runs.map { run in
-            let name = model.members.first { $0.handle == run.handle }?.name ?? run.name
-            guard let l = line(run), l.warm else { return name }
-            return "\(name) (\(l.state))"
-        }
-    }
-
-    private var warm: Bool { runs.contains { line($0)?.warm == true } }
-
-    private var summary: some View {
-        Button {
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { open.toggle() }
-        } label: {
-            HStack(spacing: 10) {
-                HStack(spacing: -8) {                   // their faces, overlapping, like a group in Messages
-                    ForEach(runs.prefix(3)) { run in
-                        Avatar(member: model.members.first { $0.handle == run.handle }, size: 24)
-                            .background(Circle().fill(.background).padding(-1.5))
-                    }
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("\(runs.count) agents working").font(.subheadline.weight(.medium))
-                    Text(names.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.up").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(open ? 180 : 0))
-            }
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-            .statusCard(warm ? Tone.warm : Tone.working)
-            .padding(.horizontal, 12)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(runs.count) agents working: \(names.joined(separator: ", "))")
-        .accessibilityHint(open ? "Hides them" : "Shows them, with Stop")
-        .accessibilityIdentifier("working-summary")
     }
 }
 

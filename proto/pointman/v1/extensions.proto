@@ -1,0 +1,375 @@
+// Extensions (TYPES-5): anything added to Pointman. Each runs in core (GitHub) or on nodes (Resolve, Rota, an MCP
+// server, a behaviour, an agent profile, a coding client). A package is an extension as the catalogue keeps it; an
+// Extension is one as a workspace has it: where it runs, whether it's ready, its sign-in. An extension's own
+// settings (a JSON Schema) and the events its nodes report are its own, so they stay free-form.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/github.proto";
+import "pointman/v1/ids.proto";
+
+// An extension as the catalogue keeps it: its newest release, what it adds, and its settings.
+message Package {
+  option (google.api.resource) = { type: "pointman.ai/Package" pattern: "packages/{package}" };
+  ExtensionId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string name = 2;
+  // Its newest approved version.
+  string version = 3;
+  optional string summary = 4;
+  // The platforms it runs on, like macos-arm64.
+  repeated string platforms = 5;
+  repeated Command commands = 6;
+  // The tools it gives agents.
+  repeated string tools = 7;
+  // Its settings as a JSON Schema (type object), drawn as a form per machine: the extension's own, so free-form.
+  google.protobuf.Struct settings = 8;
+  // Where it's from: its own repo. Unset for one core ships.
+  optional Source source = 9;
+  // The panes it fills, so the apps know which opens for a link it claims.
+  repeated Pane panes = 10;
+  // Paths whose presence means a machine could use it, by platform: what a node says it could add.
+  Detect detect = 11;
+
+  // A command people and agents run as a job.
+  message Command {
+    // The job's kind: rota.status.
+    string kind = 1;
+    string title = 2;
+    // The kinds of output it makes, which the apps already draw.
+    repeated string outputs = 3;
+    bool cancellable = 4;
+  }
+  // A release from its own repo.
+  message Source {
+    // owner/name.
+    string repo = 1;
+    string tag = 2;
+    optional string commit = 3;
+    // The package's SHA-256; a compiled one has a build per platform instead.
+    optional string sha256 = 4;
+    // A compiled one's builds: platform, and its package's SHA-256.
+    map<string, string> builds = 5;
+    optional google.protobuf.Timestamp added_at = 6;
+  }
+  message Pane {
+    string id = 1;
+    string title = 2;
+    Format format = 3;
+    // What opens it.
+    repeated Opens opens = 4;
+    // The command that lists what it can open, for the Project pane's Add.
+    optional string targets = 5;
+
+    enum Format {
+      FORMAT_UNSPECIFIED = 0;
+      FORMAT_BLOCKS = 1;
+      FORMAT_BOARD = 2;
+      FORMAT_PAGE = 3;
+      FORMAT_VIDEO = 4;
+      FORMAT_CALL = 5;
+    }
+    enum Opens {
+      OPENS_UNSPECIFIED = 0;
+      OPENS_LINK = 1;
+      OPENS_ITEM = 2;
+      OPENS_COMMAND = 3;
+      OPENS_MENU = 4;   // picked by hand, no target
+    }
+  }
+  message Detect {
+    repeated string macos = 1;
+    repeated string linux = 2;
+    repeated string windows = 3;
+  }
+}
+
+// One of a package's versions: approved, or one that waits for an owner's OK (an agent profile's upgrade).
+message PackageVersion {
+  option (google.api.resource) = { type: "pointman.ai/PackageVersion" pattern: "packages/{package}/versions/{version}" };
+  string version = 1 [(google.api.field_behavior) = IDENTIFIER];
+  State state = 2;
+  // A pending one: what it adds over the newest approved one.
+  optional Added added = 3;
+  // A pending one: its persona changed.
+  bool persona_changed = 4;
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_APPROVED = 1;
+    STATE_PENDING = 2;   // waits for an owner's OK
+  }
+  message Added {
+    // Its new required dependencies.
+    repeated string dependencies = 1;
+    // Its new permission rules for agents.
+    repeated string rules = 2;
+    repeated string capabilities = 3;
+  }
+}
+
+// An extension as the workspace has it, what Settings › Extensions shows: where it runs, whether it's ready, the
+// nodes that have it, its sign-in.
+message Extension {
+  option (google.api.resource) = { type: "pointman.ai/Extension" pattern: "workspaces/{workspace}/extensions/{extension}" };
+  ExtensionId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string name = 2;
+  // Its version; empty for a client (each node has its own) and an MCP server.
+  string version = 3;
+  optional string summary = 4;
+  repeated string platforms = 5;
+  repeated Package.Command commands = 6;
+  // The tools it gives agents.
+  repeated string tools = 7;
+  // Its settings as a JSON Schema, drawn as a form per machine: the extension's own, so free-form.
+  google.protobuf.Struct settings = 8;
+  optional Package.Source source = 9;
+  repeated Package.Pane panes = 10;
+  Kind kind = 11;
+  // Where it's meant to be.
+  Scope scope = 12;
+  RunsIn runs_in = 13;
+  // What it adds, in this order.
+  repeated Adds adds = 14;
+  State state = 15;
+  // When it has a sign-in of its own.
+  optional SignInState sign_in = 16;
+  // The workspace's nodes that have it.
+  repeated OnNode nodes = 17;
+  // Machines that have the app it drives but don't run it: "Blender is installed here: add it?"
+  repeated MachineId could_add = 18;
+  // A behaviour or an MCP server: the agents given it. A profile: the agents spawned from it.
+  repeated MemberId agents = 19;
+  // The kinds of output it makes, which every app already draws.
+  repeated string outputs = 20;
+  // The file types it understands, and what opens them.
+  repeated Files files = 21;
+  // Its links in posts, drawn as pills.
+  repeated Link links = 22;
+  // GitHub: connected or not, the follows, installations and App.
+  optional GithubDetail github = 23;
+  // An MCP server, or an extension that serves one (its [mcp]): the server.
+  optional McpServer mcp_server = 24;
+  // An agent profile: what an agent spawned from it is.
+  optional Profile profile = 25;
+  // A client: npm's package, where its newest version is said.
+  optional string npm = 26;
+
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_EXTENSION = 1;   // packaged: from core or its own repo
+    KIND_BEHAVIOUR = 2;   // guidance an agent is given
+    KIND_MCP = 3;         // an MCP server
+    KIND_CLIENT = 4;      // a coding client agents run on
+    KIND_PROFILE = 5;     // an agent profile: /spawn <name> --profile <profile>
+  }
+  enum RunsIn {
+    RUNS_IN_UNSPECIFIED = 0;
+    RUNS_IN_CORE = 1;
+    RUNS_IN_NODE = 2;
+  }
+  enum Adds {
+    ADDS_UNSPECIFIED = 0;
+    ADDS_COMMANDS = 1;
+    ADDS_TOOLS = 2;      // for agents
+    ADDS_EVENTS = 3;
+    ADDS_MCP = 4;        // an MCP server for sessions
+    ADDS_GUIDANCE = 5;   // a behaviour
+    ADDS_LINKS = 6;      // link pills
+    ADDS_ACCOUNTS = 7;   // forms for its accounts
+    ADDS_AGENT = 8;      // an agent profile
+  }
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_READY = 1;          // on a node, connected, on for an agent, or a profile an agent is from
+    STATE_AVAILABLE = 2;      // nothing has it yet
+    STATE_NEEDS_SIGN_IN = 3;
+  }
+  // Every node (ones that join later too), or these machines.
+  message Scope {
+    bool all = 1;
+    repeated MachineId machines = 2;
+  }
+  message SignInState {
+    Per per = 1;
+    // The workspace, or you (an agent: its person), signed in already.
+    bool signed_in = 2;
+    // Per person: the machines your sign-in works on; each machine that runs it needs its own.
+    repeated MachineId machines = 3;
+    enum Per {
+      PER_UNSPECIFIED = 0;
+      PER_WORKSPACE = 1;   // GitHub's App, installed once for everyone
+      PER_PERSON = 2;      // an MCP server's: each person's own
+    }
+  }
+  // A node that has it.
+  message OnNode {
+    NodeId node = 1;
+    optional MachineId machine = 2;
+    Via via = 3;
+    optional string version = 4;
+    // As the node says: running, starting, failed, off; installed for a client.
+    optional string state = 5;
+    // A client: how it was installed.
+    optional string how = 6;
+    // Its latest status event (resolve.status): the extension's own, so free-form.
+    google.protobuf.Struct status = 7;
+    // Each event kind's latest, as the node last sent it (rota.accounts): the extension's own, so free-form.
+    map<string, google.protobuf.Struct> events = 8;
+    enum Via {
+      VIA_UNSPECIFIED = 0;
+      VIA_STREAM = 1;      // the node stream
+      VIA_HEARTBEAT = 2;   // the Python node's
+    }
+  }
+  message Files {
+    // Like .blend.
+    repeated string extensions = 1;
+    // The app a Mac opens them in, when it has it.
+    optional string open_with = 2;
+    // The command that makes something every app can show.
+    optional string preview = 3;
+  }
+  // A kind of link to the service in a post, drawn as a pill with these parts in this order.
+  message Link {
+    // The service's name for it: pull, issue, commit.
+    string kind = 1;
+    // What such a link looks like: https://github.com/{owner}/{repo}/pull/{number}.
+    string match = 2;
+    repeated GithubLink.Part show = 3;
+  }
+  message GithubDetail {
+    // Core takes GitHub's deliveries and, with the App, the workspace has installed it somewhere.
+    bool connected = 1;
+    string hook_url = 2;
+    repeated GithubFollow follows = 3;
+    repeated GithubInstallation installations = 4;
+    optional GithubApp app = 5;
+  }
+  message Profile {
+    // The agent's profile on the board.
+    string description = 1;
+    // The clients it's written for.
+    repeated ExtensionId clients = 2;
+    // The client it spawns on; unset: the first of clients.
+    optional ExtensionId client = 3;
+    // The model it spawns on; unset: its client's own default.
+    optional string model = 4;
+  }
+}
+
+// One of the workspace's MCP servers, for its agents. Its headers and env name vault secrets (secret:NAME), never
+// values.
+message McpServer {
+  option (google.api.resource) = { type: "pointman.ai/McpServer" pattern: "workspaces/{workspace}/mcp-servers/{mcp_server}" };
+  // Its name: its id among the workspace's extensions.
+  ExtensionId name = 1 [(google.api.field_behavior) = IDENTIFIER];
+  Transport transport = 2;
+  // An http server's address: https://, or http:// on the node's own machine.
+  optional string url = 3 [(buf.validate.field).string.pattern = "^https?://", (buf.validate.field).string.max_len = 2000];
+  // A stdio server's program.
+  optional string command = 4 [(buf.validate.field).string = {min_len: 1, max_len: 500}];
+  // A stdio server's arguments.
+  repeated string args = 5 [(buf.validate.field).repeated = {max_items: 64, items: {string: {max_len: 1000}}}];
+  // Signed in to, each person once: an http server with no headers.
+  bool oauth = 6;
+  // An http server's headers, each a vault secret: secret:NAME (the whole value, like `Bearer …`).
+  map<string, string> headers = 7 [(buf.validate.field).map = {
+    keys: {string: {pattern: "^[A-Za-z0-9_-]{1,64}$"}},
+    values: {string: {pattern: "^secret:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"}}
+  }];
+  // A stdio server's environment, each a vault secret: secret:NAME.
+  map<string, string> env = 8 [(buf.validate.field).map = {
+    keys: {string: {pattern: "^[A-Za-z_][A-Za-z0-9_]{0,63}$"}},
+    values: {string: {pattern: "^secret:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"}}
+  }];
+  // Where it is: `all` every node, ones that join later too, else these machines; none of them is on no machine.
+  // Unset when it's made: every node. (A list alone couldn't say "none": proto's JSON writes [] as unset. v1ext,
+  // thread 20439 [20893].)
+  optional Extension.Scope scope = 12;
+  reserved 9;
+  reserved "nodes";
+  // The agents given it.
+  repeated MemberId agents = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // OAuth: the nodes in its scope that hold your tokens.
+  repeated MachineId signed_in = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  enum Transport {
+    TRANSPORT_UNSPECIFIED = 0;
+    TRANSPORT_HTTP = 1;
+    TRANSPORT_STDIO = 2;
+  }
+}
+
+// What an agent has been given: a behaviour, one of the workspace's MCP servers, or a claude.ai connector.
+message AgentExtension {
+  option (google.api.resource) = { type: "pointman.ai/AgentExtension" pattern: "workspaces/{workspace}/agents/{agent}/extensions/{agent_extension}" };
+  // Its name: a behaviour's or an MCP server's id, or a connector's (claude.ai Gmail).
+  string name = 1 [(google.api.field_behavior) = IDENTIFIER];
+  Kind kind = 2;
+
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_BEHAVIOUR = 1;   // its guidance in the agent's runs
+    KIND_MCP_SERVER = 2;  // the agent's session restarts with it once it's idle
+    KIND_CONNECTOR = 3;   // a claude.ai connector
+  }
+}
+
+// What installing or removing an extension sent: a job for each node there now.
+message ExtensionJob {
+  MachineId machine = 1;
+  // Its job's updates say when that node is done.
+  JobId job = 2;
+}
+
+// One of an extension's dependencies, once per state, with the machines where that holds.
+message Dependency {
+  ExtensionId id = 1;
+  // What it is: node, mcp, client, behaviour, profile, service.
+  string kind = 2;
+  bool required = 3;
+  optional string why = 4;
+  // The versions it needs, as uv's.
+  optional string version = 5;
+  State state = 6;
+  // The marketplace's tier for its publisher: official, verified, community.
+  optional string tier = 7;
+  // What would satisfy it.
+  optional Action action = 8;
+  optional string name = 9;
+  // Where that state holds.
+  repeated MachineId machines = 10;
+  // This call added it to the catalogue.
+  bool added = 11;
+  // The installs this call sent for it.
+  repeated ExtensionJob jobs = 12;
+  // Why it wasn't added.
+  optional string error = 13;
+  // One not in the catalogue that the extensions index lists: its GitHub repo (someone/pointman-notes), for
+  // `pointman add` to name.
+  optional string repo = 14 [(buf.validate.field).string.max_len = 200];
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_OK = 1;
+    STATE_MISSING = 2;
+    STATE_OUTDATED = 3;
+    STATE_NOT_IN_CATALOGUE = 4;
+    STATE_UNSUPPORTED = 5;
+    STATE_UNCONNECTED = 6;
+  }
+  enum Action {
+    ACTION_UNSPECIFIED = 0;
+    ACTION_ADD = 1;
+    ACTION_INSTALL = 2;
+    ACTION_UPGRADE = 3;
+    ACTION_GRANT = 4;
+    ACTION_CONNECT = 5;
+  }
+}

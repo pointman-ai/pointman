@@ -101,17 +101,19 @@ final class CallPaneTests: XCTestCase {
 
     /// `opened`'s `call`: Opus at one of its rates both ways, mono or stereo; else nothing this app does
     func testWhatTheOpenedSays() {
-        func opened(_ call: [String: Any]) -> [String: Any] { ["t": "pane_ctl", "op": "opened", "format": "call", "call": call] }
-        let good = CallInfo(opened: opened(["down": ["codec": "opus", "rate": 48000, "channels": 1],
+        func opened(_ call: [String: Any]) -> Components.Schemas.PaneCtlFrameOpenedCall? {
+            PaneFrames.opened("pane_40", "call", ["call": call]).paneCtl?.opened?.call
+        }
+        let good = CallInfo(opened(["down": ["codec": "opus", "rate": 48000, "channels": 1],
                                             "up": ["codec": "opus", "rate": 16000, "channels": 1]]))
         XCTAssertEqual(good, CallInfo(down: .init(rate: 48000), up: .init(rate: 16000)))
         XCTAssertEqual(good?.up.frameCount, 320, "20 ms at 16 kHz")
-        XCTAssertNil(CallInfo(opened: opened(["down": ["codec": "opus", "rate": 44100, "channels": 1],
+        XCTAssertNil(CallInfo(opened(["down": ["codec": "opus", "rate": 44100, "channels": 1],
                                               "up": ["codec": "opus", "rate": 16000, "channels": 1]])), "not a rate Opus takes")
-        XCTAssertNil(CallInfo(opened: opened(["down": ["codec": "opus", "rate": 48000, "channels": 1]])), "no up")
-        XCTAssertNil(CallInfo(opened: opened(["down": ["codec": "aac", "rate": 48000, "channels": 1],
+        XCTAssertNil(CallInfo(opened(["down": ["codec": "opus", "rate": 48000, "channels": 1]])), "no up")
+        XCTAssertNil(CallInfo(opened(["down": ["codec": "aac", "rate": 48000, "channels": 1],
                                               "up": ["codec": "opus", "rate": 16000, "channels": 1]])), "v1 is Opus")
-        XCTAssertNil(CallInfo(opened: opened(["down": ["codec": "opus", "rate": 48000, "channels": 3],
+        XCTAssertNil(CallInfo(opened(["down": ["codec": "opus", "rate": 48000, "channels": 3],
                                               "up": ["codec": "opus", "rate": 16000, "channels": 1]])))
     }
 
@@ -325,11 +327,11 @@ final class CallPaneTests: XCTestCase {
         XCTAssertTrue(pane.direct)
         let feed = try XCTUnwrap(pane.call)
         XCTAssertNil(pane.video)
-        pane.receive(Self.opened(addrs: []))
+        pane.receive(Self.openedFrame(addrs: []))
         XCTAssertEqual(pane.title, "Call in #board-eng")
         XCTAssertEqual(feed.info, CallInfo(down: .init(rate: 48000), up: .init(rate: 16000)))
         XCTAssertEqual(FakeCallSound.made.count, 1, "its sound started (a stand-in here)")
-        pane.receive(["t": "pane_ctl", "id": "pane_40", "op": "closed", "reason": "node_gone"])
+        pane.receive(PaneFrames.ctl("pane_40", "closed", ["reason": "node_gone"]))
         XCTAssertTrue(FakeCallSound.made[0].stopped, "closed: the mic and voices stop")
         XCTAssertFalse(pane.reopens, "a call is joined by asking, never again by itself")
 
@@ -337,7 +339,7 @@ final class CallPaneTests: XCTestCase {
         again.call = VideoKey(raw: Data(0..<32), machine: "mac-m4")
         let ended = PaneSession(again, link: nil)
         ended.call?.stage([["kind": "ended", "reason": "ended", "by": "james"]])
-        ended.receive(["t": "pane_ctl", "id": "pane_41", "op": "closed", "reason": "node_gone"])
+        ended.receive(PaneFrames.ctl("pane_41", "closed", ["reason": "node_gone"]))
         XCTAssertFalse(ended.reopens, "a call that ended isn't joined again")
 
         let plain = PaneSession(PaneOpened(id: "pane_9", extension: "rota", state: "opening", format: .blocks), link: nil)
@@ -415,7 +417,7 @@ final class CallPaneTests: XCTestCase {
         XCTAssertEqual(calls, 1)
         let pane = try XCTUnwrap(hub.session(slot))
         XCTAssertEqual(pane.format, .call)
-        pane.receive(["t": "pane_ctl", "id": pane.id, "op": "closed", "reason": "node_gone"])
+        pane.receive(PaneFrames.ctl(pane.id, "closed", ["reason": "node_gone"]))
         XCTAssertFalse(pane.reopens, "closed under it, it isn't joined again by itself")
         hub.close(slot)
     }
@@ -623,9 +625,7 @@ final class CallPaneTests: XCTestCase {
         defer { node.stop() }
         CallFeed.ownAddresses = { [] }
         let feed = CallFeed(paneID: "pane_40", machine: "mac-m4", key: Self.key)
-        var opened = Self.opened(addrs: ["127.0.0.1"])
-        opened["direct"] = ["port": Int(port), "addrs": ["127.0.0.1"]]
-        feed.opened(opened)
+        feed.opened(Self.opened(addrs: ["127.0.0.1"], port: Int(port)))
         try await waitFor(seconds: 5) { feed.path != nil }
         XCTAssertEqual(feed.path, .home)
         node.send(try Self.event(0, ["kind": "joined", "handle": "loupe", "role": "agent"]))
@@ -746,13 +746,26 @@ final class CallPaneTests: XCTestCase {
         CallFeed(paneID: "pane_40", machine: "mac-m4", key: Self.key, dial: net.dial, iroh: { try await net.iroh($0, $1) })
     }
 
-    static func opened(addrs: [String], iroh: String? = nil) -> [String: Any] {
+    /// the node's `opened` for a call pane, as its JSON: Opus down at 48 kHz and up at 16 kHz, reached on `addrs` (port
+    /// 7744, or `port`) or iroh
+    static func openedJSON(addrs: [String], iroh: String? = nil, port: Int = 7744) -> [String: Any] {
         var direct: [String: Any] = [:]
-        if !addrs.isEmpty { direct = ["port": 7744, "addrs": addrs] }
+        if !addrs.isEmpty { direct = ["port": port, "addrs": addrs] }
         if let iroh { direct["iroh"] = iroh; direct["relay"] = "https://relay.example/" }
-        return ["t": "pane_ctl", "id": "pane_40", "op": "opened", "format": "call", "title": "Call in #board-eng",
-                "call": ["down": ["codec": "opus", "rate": 48000, "channels": 1], "up": ["codec": "opus", "rate": 16000, "channels": 1]],
-                "direct": direct]
+        var said: [String: Any] = ["title": "Call in #board-eng",
+                                   "call": ["down": ["codec": "opus", "rate": 48000, "channels": 1], "up": ["codec": "opus", "rate": 16000, "channels": 1]]]
+        if !direct.isEmpty { said["direct"] = direct }
+        return said
+    }
+
+    /// that `opened` as the stream brings it (stream.proto's PaneCtlFrame)
+    static func openedFrame(addrs: [String], iroh: String? = nil, port: Int = 7744, id: String = "pane_40") -> Frame {
+        PaneFrames.opened(id, "call", openedJSON(addrs: addrs, iroh: iroh, port: port))
+    }
+
+    /// and the `opened` inside it, as a feed takes it
+    static func opened(addrs: [String], iroh: String? = nil, port: Int = 7744) -> Components.Schemas.PaneCtlFrameOpened {
+        openedFrame(addrs: addrs, iroh: iroh, port: port).paneCtl?.opened ?? .init()
     }
 
     static func event(_ seq: UInt64, _ object: [String: Any]) throws -> Data {

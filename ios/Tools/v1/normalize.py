@@ -1,61 +1,34 @@
-"""Core's /v1 spec as Apple's swift-openapi-generator reads it (ios/Tools/generate-v1-client.sh).
+"""Core's typed spec (/v1/openapi.json, from the .proto files) as Apple's swift-openapi-generator reads it for the
+apps (ios/Tools/generate-v1-client.sh, TYPES-11).
 
-Pydantic writes an optional field as `anyOf: [<its type>, {"type": "null"}]`, which the generator
-skips ("Schema null is not supported"), so those fields would vanish from the Swift types. Here each
-becomes its type (or the anyOf of its types, without the null), and a property drops out of `required`: the Swift field is an optional, which
-reads both a null and a missing value. A map's values and a list's items lose the null the same way.
-Nothing else changes.
+- **Open lists** (docs/dev/types.md, "Four rules", rule 3): a kind or a state is a string on the reading side, never
+  a closed enum, so a value a newer core adds reads as itself instead of failing the whole answer. Each enum becomes
+  a plain string; its known values stay in its description.
+- A field with its own comment comes as `allOf: [{$ref}]` beside its description; the generator would make a wrapper
+  type of each (`MachinePayload.value1`), so it becomes the `$ref` itself, its description kept beside it.
+
+Nothing else changes. Unknown fields are skipped by the generated types already (no `additionalProperties: false`).
 """
 
 import json
 import sys
 
 
-def unwrap(schema):
-    """`anyOf: [X, null]` -> X (keeping the outer description and title), and `anyOf: [X, Y, null]`
-    -> `anyOf: [X, Y]` (a version's timeline: an object or a list); None if it has no null."""
-    options = schema.get("anyOf")
-    if not isinstance(options, list) or len(options) < 2:
-        return None
-    rest = [o for o in options if o != {"type": "null"}]
-    if len(rest) == len(options) or not rest:
-        return None
-    inner = dict(rest[0]) if len(rest) == 1 else {"anyOf": rest}
-    for key in ("description", "title", "default", "examples"):
-        if key in schema and key not in inner:
-            inner[key] = schema[key]
-    return inner
-
-
 def walk(node):
     if isinstance(node, list):
-        for item in node:
-            walk(item)
-        return
+        return [walk(item) for item in node]
     if not isinstance(node, dict):
-        return
-    props = node.get("properties")
-    if isinstance(props, dict):
-        required = node.get("required", [])
-        for name, prop in list(props.items()):
-            inner = unwrap(prop) if isinstance(prop, dict) else None
-            if inner is not None:
-                props[name] = inner
-                if name in required:
-                    required.remove(name)
-        if "required" in node and not required:
-            del node["required"]
-    # a request's or answer's schema, a map's values (`dict[str, str | None]`) and a list's items
-    for key in ("schema", "additionalProperties", "items"):
-        sub = node.get(key)
-        if isinstance(sub, dict):
-            inner = unwrap(sub)
-            if inner is not None:
-                node[key] = inner
-    for value in node.values():
-        walk(value)
+        return node
+    node = {key: walk(value) for key, value in node.items()}
+    if node.get("type") == "string" and isinstance(node.get("enum"), list):
+        known = node.pop("enum")
+        node["description"] = (node.get("description", "") + "\n\nKnown values: " + ", ".join(known)).strip()
+    one = node.get("allOf")
+    if isinstance(one, list) and len(one) == 1 and isinstance(one[0], dict) and "$ref" in one[0]:
+        del node["allOf"]
+        node["$ref"] = one[0]["$ref"]
+    return node
 
 
-spec = json.load(sys.stdin)
-walk(spec)
-json.dump(spec, sys.stdout, indent=1, sort_keys=True)
+spec = walk(json.load(sys.stdin))
+json.dump(spec, sys.stdout, indent=1, sort_keys=True, ensure_ascii=False)   # an emoji as itself: the generator reads no surrogate pairs

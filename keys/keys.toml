@@ -128,6 +128,13 @@ doc = "Stop the agent working in the open thread (ctrl+c, as in a terminal)"
 on = ["mac"]
 
 [[action]]
+id = "thread.status"
+name = "Show or Hide Agents at Work"
+keys = ["opt+cmd+s"]
+doc = "Open the open thread's agents at work, waiting or late, above the reply box, or fold them back into one line"
+on = ["mac"]
+
+[[action]]
 id = "thread.mark_channel_read"
 name = "Mark Channel Read"
 keys = []

@@ -238,21 +238,23 @@ def shown(need: dict) -> dict:
 
 def plan(needs: list[dict], ws: str, machine: str, agent: str | None) -> list[dict]:
     """The calls that put a spawn's required needs in place, in order, each `{method, path, body}` on /v1 as the
-    person who allows them: the catalogue adds (`allow_unverified` for a community publisher's), the installs on
-    that machine (an upgrade is an install of the newest), then MCP grants to the agent. A service's sign-in is a
-    person's to do, so it has none."""
+    person who allows them, typed (TYPES-12): the catalogue adds (CreateExtension, `allowUnverified` for a community
+    publisher's), the installs on that machine (InstallExtension; an upgrade is an install of the newest), then MCP
+    grants to the agent (GrantAgentExtension). A service's sign-in is a person's to do, so it has none."""
     adds, installs, grants = [], [], []
     for n in needs:
         if not n["required"] or n["action"] is None or n["state"] == "unsupported":
             continue
-        base = f"/v1/workspaces/{ws}/extensions"
+        base = f"/v1/workspaces/{ws}"
         if n["action"] == "add":
-            adds.append({"method": "POST", "path": base, "body": {
-                "repo": n.get("repo") or n["id"], **({"allow_unverified": True} if n["tier"] == "community" else {})}})
+            adds.append({"method": "POST", "path": f"{base}/extensions", "body": {
+                "repo": n.get("repo") or n["id"], **({"allowUnverified": True} if n["tier"] == "community" else {})}})
         if n["action"] in ("add", "install", "upgrade") and n["kind"] in HOLDS:
-            installs.append({"method": "POST", "path": f"{base}/{n['id']}/install", "body": {"nodes": [machine]}})
+            installs.append({"method": "POST", "path": f"{base}/extensions/{n['id']}:install",
+                             "body": {"nodes": [{"value": machine}]}})
         if n["action"] == "grant" and agent:
-            grants.append({"method": "PUT", "path": f"{base}/{n['id']}/agents/{agent}", "body": None})
+            grants.append({"method": "POST", "path": f"{base}/agents/{agent}/extensions:grant",
+                           "body": {"name": n["id"]}})
     return adds + installs + grants
 
 
@@ -265,7 +267,7 @@ def how(need: dict, machine: str | None) -> str:
     if need["state"] == "unconnected":
         return f"ask an owner to connect {need.get('name') or ext} (Settings › Extensions)"
     if need["action"] == "grant":
-        return f'ask for it with request_access(server="{ext}")'
+        return f'ask for it with ask_mcp_server(server="{ext}", why=…, thread=…)'
     if need["state"] == "unsupported":
         return f"{machine or 'this machine'} can't run it: ask an owner to move you to a machine that can"
     if need["action"] == "upgrade":

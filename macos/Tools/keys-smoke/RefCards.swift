@@ -10,60 +10,78 @@ import SwiftUI
 // its card beside the board. `KEYS_SMOKE_ONLY=refcards` runs just these; with KEYS_SMOKE_SHOTS set, each step by day and
 // by night as refcards-*.png.
 
-/// The stand-in core's tasks for these checks: PFE-12 needs PFE-13 (open), PFE-11 (done) and PFE-99 (not there), is
-/// under the epic PFE-20, names PFE-14 in its words, is configurate's and reviewed by loupe, and links a PR.
+/// The stand-in core's tasks for these checks, as the typed calls answer them (TYPES-11): PFE-12 needs PFE-13 (open)
+/// and PFE-11 (done), is under the epic PFE-20, names PFE-14 and PFE-99 (not there) in its words, is configurate's and
+/// reviewed by loupe, and links a PR. What was asked of it is kept.
 enum RefCardsCore {
     struct Card { let n: Int; let title: String; let state: String; let category: String; let rank: String; var level = "task"
-        var extra = "" }
+        var work: [String: Any] = [:]; var extra: [String: Any] = [:] }
+
+    static let asked = Locked<[String]>([])
 
     static let cards = [
         Card(n: 12, title: "Relay costs on the dashboard", state: "Todo", category: "todo", rank: "a",
-             extra: #""needs": ["PFE-13", "PFE-11", "PFE-99"], "parent": "item_20", "reviewers": ["loupe"], "attention": ["blocked"], "body": "Its numbers come from PFE-14's meter.", "links": ["https://github.com/pointman-ai/pointman/pull/42"], "#),
+             work: ["needs": [["task": TypedJSON.id("task", 13)], ["task": TypedJSON.id("task", 11)]],
+                    "reviewers": [TypedJSON.id("mem", 6)], "attention": ["ATTENTION_BLOCKED"],
+                    "body": "Its numbers come from PFE-14's meter; PFE-99 had the old ones.",
+                    "links": ["https://github.com/pointman-ai/pointman/pull/42"]],
+             extra: ["epic": TypedJSON.id("epic", 20)]),
         Card(n: 13, title: "Cost guard for stuck streams", state: "Todo", category: "todo", rank: "b"),
         Card(n: 14, title: "Meter each relay's bytes", state: "In progress", category: "active", rank: "c"),
         Card(n: 11, title: "Relays for the editors' Macs", state: "Done", category: "done", rank: "d"),
         Card(n: 20, title: "Relays near the editors", state: "In progress", category: "active", rank: "e", level: "epic"),
     ]
 
-    static func json(_ c: Card) -> String {
-        #"{"id": "item_\#(c.n)", "ref": "PFE-\#(c.n)", "level": "\#(c.level)", "kind": "feature", "project": "PFE", "title": "\#(c.title)", "state": "\#(c.state)", "category": "\#(c.category)", "owner": "configurate", \#(c.extra)"rank": "\#(c.rank)", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"}"#
+    static func typed(_ c: Card) -> [String: Any] {
+        let work = c.work.merging(["owner": TypedJSON.id("mem", 5), "ready": true]) { a, _ in a }
+        if c.level == "epic" { return TypedJSON.epic(c.n, c.title, c.state, c.category, rank: c.rank, work: work) }
+        return TypedJSON.task(c.n, c.title, c.state, c.category, rank: c.rank, work: work, extra: c.extra)
     }
 
-    static func answer(_ method: String, _ path: String) -> (Int, String) {
-        let project = #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z", "auto": false}"#
+    /// What its answers link: the people, PFE, and each card's summary (the needs' and the parent's among them).
+    static var linked: [String: Any] {
+        TypedJSON.linked(tasks: cards.filter { $0.level == "task" }.map { TypedJSON.taskSummary($0.n, $0.title, $0.state, $0.category) },
+                         epics: cards.filter { $0.level == "epic" }.map { TypedJSON.epicSummary($0.n, $0.title, $0.state, $0.category) },
+                         projects: [TypedJSON.projectSummary(1, key: "PFE", title: "Pointman for Editors")])
+    }
+
+    static func answer(_ method: String, _ path: String) -> (Int, Data) {
+        asked.withLock { $0.append("\(method) \(path)") }
         let bare = path.split(separator: "?").first.map(String.init) ?? path
-        let parts = bare.split(separator: "/").map(String.init)            // v1 workspaces ws_1 items item_12|PFE-12 [evidence]
-        let n = parts.count >= 5 && parts[3] == "items" ? Int(parts[4].replacingOccurrences(of: "item_", with: "")
-            .replacingOccurrences(of: "PFE-", with: "")) : nil
-        let notFound = (404, #"{"error": {"code": "not_found", "message": "Not Found"}}"#)
+        let notFound = (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         if path.hasSuffix("/me") {
-            return (200, #"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
+            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
-        switch (method, parts.count) {
-        case ("GET", 4) where parts[3] == "items":
-            if path.contains("level=project") { return (200, #"{"items": [\#(project)]}"#) }
-            return (200, #"{"items": [\#(cards.map(json).joined(separator: ", "))]}"#)
-        case ("GET", 5):
-            guard let n, let c = cards.first(where: { $0.n == n }) else { return notFound }
-            return (200, json(c))
-        case ("GET", _) where path.contains("/posts"): return (200, #"{"items": []}"#)
-        case ("GET", _) where path.contains("/evidence") || path.contains("/sprints") || path.contains("/milestones"): return (200, "[]")
-        default:
-            return notFound
+        guard method == "GET" else { return notFound }
+        if bare == TypedJSON.path("/projects") {
+            if path.contains("archived=true") { return (200, Data("{}".utf8)) }      // none archived (ListProjects' query)
+            return (200, TypedJSON.data(["projects": [TypedJSON.project(1, key: "PFE", title: "Pointman for Editors")]]))
         }
+        for level in ["task", "epic"] {
+            let list = cards.filter { $0.level == level }
+            if bare == TypedJSON.path("/\(level)s") { return (200, TypedJSON.data(["\(level)s": list.map(typed), "linked": linked])) }
+            if bare.hasPrefix(TypedJSON.path("/\(level)s/")) {
+                let name = String(bare.dropFirst(TypedJSON.path("/\(level)s/").count))
+                guard let c = list.first(where: { "\(level)_\($0.n)" == name || "PFE-\($0.n)" == name }) else { return notFound }
+                return (200, TypedJSON.data([level: typed(c), "linked": linked]))
+            }
+        }
+        if ["/posts", "/moves", "/sprints", "/milestones"].contains(where: { bare == TypedJSON.path($0) }) { return (200, Data("{}".utf8)) }
+        return notFound
     }
 }
 
 private struct RefCardsTransport: ClientTransport {
     func send(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String) async throws -> (HTTPResponse, HTTPBody?) {
-        let (status, text) = RefCardsCore.answer(request.method.rawValue, baseURL.path + (request.path ?? ""))
-        return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(text))
+        let (status, data) = RefCardsCore.answer(request.method.rawValue, baseURL.path + (request.path ?? ""))
+        return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(data))
     }
 }
 
 @MainActor func refCardsChecks(model: AppModel, nav: Navigator, window: SmokeWindow) async {
     guard let api = model.api else { check("refcards: an API", false); return }
     let configBefore = model.config
+    RefCardsCore.asked.withLock { $0 = [] }
     BoardV1.answer(api, with: RefCardsTransport())
     _ = try? await model.workspaceID(BoardV1(api))
     var own = configBefore ?? AppConfig()
@@ -128,16 +146,22 @@ private struct RefCardsTransport: ClientTransport {
     await shoot("board-picker")
     await send("escape", gap: 0.8)
     check("⌥⌘L on the selected card lists its references: Needs, Under, its words' refs, its people and its links",
-          can && picking && names == ["PFE-13", "PFE-11", "PFE-99", "PFE-20", "PFE-14", "@configurate", "@loupe", "pointman #42"],
+          can && picking && names == ["PFE-13", "PFE-11", "PFE-20", "PFE-14", "PFE-99", "@configurate", "@loupe", "pointman #42"],
           "names \(names); \(said())")
     check("Esc backs out of it, opening nothing", model.taskAsked == nil && window.attachedSheet == nil && nav.detailPath.isEmpty, said())
 
-    // typing 99 and Return: PFE-99 isn't there for you, and still opens (its card says so)
+    // typing 99 and Return: PFE-99 isn't there for you, and still opens (its card says so, once core has said it's no
+    // task and no epic)
     await pick("9", "9")
     for _ in 0..<12 where nav.detailPath.isEmpty { await settle(0.25) }
+    @Sendable func askedFor99() -> Bool {
+        let asked = RefCardsCore.asked.withLock { $0 }
+        return asked.contains("GET \(TypedJSON.path("/tasks/PFE-99"))") && asked.contains("GET \(TypedJSON.path("/epics/PFE-99"))")
+    }
+    for _ in 0..<12 where !askedFor99() { await settle(0.25) }
     await settle(1.0)
-    check("typing 99 and Return opens PFE-99, which core hasn't for you, as its link does",
-          nav.detailPath == [.item("PFE-99")] && window.attachedSheet == nil, said())
+    check("typing 99 and Return opens PFE-99, which core hasn't for you, as its link does (asked as a task, then an epic)",
+          nav.detailPath == [.item("PFE-99")] && window.attachedSheet == nil && askedFor99(), said())
     await shoot("not-there")
 
     // a person: typing loupe and Return opens their profile
@@ -155,16 +179,16 @@ private struct RefCardsTransport: ClientTransport {
     projects.keyTask = nil                                          // so onTheBoard opens the board and selects again
     await settle(0.8)
     await onTheBoard()
-    await press("enter", window: window, gap: 1.4)                  // PFE-12's card beside the board, its references looked up
-    for _ in 0..<12 where !projects.missing.contains("PFE-99") { await settle(0.25) }
+    await press("enter", window: window, gap: 1.4)                  // PFE-12's card beside the board
+    await settle(0.6)
     await shoot("card")
     await press("opt+cmd+l", window: window, gap: 0.9)
     let fromCard = model.taskAsked?.kind == .references && model.taskAsked?.item == "item_12" && window.attachedSheet != nil
     await shoot("card-picker")
     await send("enter", gap: 0.9)
     for _ in 0..<12 where nav.detailPath.isEmpty { await settle(0.25) }
-    check("from its card beside the board, ⌥⌘L lists the same and Return opens the first, PFE-13; PFE-99 was looked up as not there",
-          fromCard && nav.detailPath == [.item("PFE-13")] && projects.missing.contains("PFE-99"), said())
+    check("from its card beside the board, ⌥⌘L lists the same and Return opens the first, PFE-13",
+          fromCard && nav.detailPath == [.item("PFE-13")], said())
     await settle(1.0)
     await shoot("opened")
 

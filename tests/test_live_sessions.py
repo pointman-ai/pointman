@@ -7,6 +7,7 @@ agent's new posts wait, and wake it as usual once it ends (James, thread 17032 [
 import time
 
 from messageboard.server import board, db, spawning
+from messageboard.typed import jobparams
 from tests.conftest import put_in_catalogue
 from tests.fake_waker import general, kept, on_node, post, world  # noqa: F401  (world is a fixture)
 from tests.test_clients import FULL
@@ -199,6 +200,7 @@ def test_posts_wait_during_the_call_and_wake_the_agent_after(world):
     assert f"[{asked['id']}]" in wake["prompt"] and f"[{also['id']}]" in wake["prompt"]
     assert wake["session"] == {"id": call["session"]["id"], "how": "resume"}
     # one shape, made in one place: the call's answer is the wake's but its prompt and `resident`, with the voice
+    wake, call = jobparams.bare(wake), jobparams.bare(call)       # the stream leaves out what's null or empty
     assert set(wake) - {"prompt", "resident"} == set(call) - {"voice", "voice_speed"}
     same = set(call) - {"voice", "voice_speed", "run_id", "thread", "session"}
     assert {k: wake[k] for k in same} == {k: call[k] for k in same}
@@ -211,8 +213,8 @@ def test_a_person_stops_a_call_as_any_run(world):
     root = post(http, james, general(http, james), "Call about the loft")
     pane = call_pane(data)
     rid = live(http, mac, "scene", pane, root["id"]).json()["run_id"]
-    stopped = http.post(f"/v1/workspaces/ws_1/runs/run_{rid}/stop", headers=james)
-    assert stopped.status_code == 200 and stopped.json()["status"] == "cancelling", stopped.text
+    stopped = http.post(f"/v1/workspaces/ws_1/runs/run_{rid}:stop", headers=james)
+    assert stopped.status_code == 200 and stopped.json()["run"]["state"] == "STATE_CANCELLING", stopped.text
     cmd = node.take("agent.stop")
     assert (cmd["params"], cmd["machine"]) == ({"handle": "scene"}, "studio")
     # while it stops, another call waits; once its node says it has, one starts

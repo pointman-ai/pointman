@@ -7,44 +7,110 @@ import SwiftUI
 // sign-in is its own person's, updates and restarts are owners' and admins'. Shared with the Mac.
 
 extension BoardV1 {
-    typealias NodeHealth = Components.Schemas.NodeHealthOut
-    typealias Part = Components.Schemas.HealthPartOut
-    typealias HealthJob = Components.Schemas.HealthJobOut
+    /// A machine's parts as its node last said (core's Health): kinds and states as their words.
+    struct NodeHealth: Hashable, Sendable {
+        var machine: String
+        var parts: [Part]
+        var reportedAt: Date?
+        var stale: Bool
+        var summary: String
+    }
+
+    /// One part: the node, a client, an extension, an MCP server or a credential.
+    struct Part: Hashable, Sendable {
+        var id: String
+        /// `node`, `client`, `extension`, `mcp`, `credential`…
+        var kind: String
+        var latest: String? = nil
+        var name: String? = nil
+        /// what it needs: `update`, `auth`, `restart`, `check`
+        var needs: [String]? = nil
+        var parent: String? = nil
+        var pending: String? = nil
+        /// whose sign-in it is, by handle: theirs alone to do
+        var person: String? = nil
+        /// `ok`, `failing`, `stopped`
+        var state: String? = nil
+        var version: String? = nil
+        var want: String? = nil
+        var why: String? = nil
+    }
+
+    /// A fix's or a check's job on a machine.
+    struct HealthJob: Hashable, Sendable {
+        var action: String
+        var job: String
+        var machine: String
+        var part: String?
+    }
 
     /// Each machine's parts: only what needs something (or is failing), unless `all`.
     func health(machine: String? = nil, all: Bool = false, in ws: String) async throws -> [NodeHealth] {
-        switch try await client.health(path: .init(ws: ws), query: .init(machine: machine, all: all)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't read that.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        try await Self.everyPage { after in
+            switch try await client.listHealth(path: .init(workspace: ws),
+                                               query: .init(machine: machine, all: all ? true : nil, after: after, limit: Self.most)) {
+            case .ok(let ok):
+                let got = try ok.body.json, linked = Linked(got.linked)
+                return ((got.health ?? []).compactMap { NodeHealth($0, linked: linked) }, got.page?.next)
+            case .undocumented(let status, let payload): throw await Failure(status, payload)
+            }
         }
     }
 
     /// One job per fix. Core refuses the lot if any isn't yours to do.
     func fix(_ items: [(machine: String, part: String, action: String)], force: Bool = false, in ws: String) async throws -> [HealthJob] {
-        let body = Components.Schemas.HealthFix(items: items.map { .init(action: $0.action, force: force, machine: $0.machine, part: $0.part) })
-        switch try await client.healthFix(path: .init(ws: ws), body: .json(body)) {
-        case .created(let made): return try made.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take those fixes.")
+        let fixes = items.map {
+            Components.Schemas.FixHealthRequestFix(action: BoardV1.enumValue($0.action, "ACTION_"), force: force, machine: .init($0.machine),
+                                                   part: $0.part)
+        }
+        switch try await client.fixHealth(path: .init(workspace: ws), body: .json(.init(fixes: fixes))) {
+        case .ok(let ok): return (try ok.body.json.jobs ?? []).compactMap(HealthJob.init)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     /// Asks machines to look again now (all of them, or one).
     func checkHealth(machine: String? = nil, in ws: String) async throws -> [HealthJob] {
-        switch try await client.healthCheck(path: .init(ws: ws), body: .json(.init(machine: machine))) {
-        case .created(let made): return try made.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't ask that machine.")
+        switch try await client.checkHealth(path: .init(workspace: ws), body: .json(.init(machine: machine.map { .init($0) }))) {
+        case .ok(let ok): return (try ok.body.json.jobs ?? []).compactMap(HealthJob.init)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
-    func job(_ id: String, in ws: String) async throws -> Job {
-        switch try await client.getJob(path: .init(job: id, ws: ws)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a job's id.")
+    func job(_ id: String, in ws: String) async throws -> ReviewRequest {
+        switch try await client.getJob(path: .init(workspace: ws, job: id)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return try got.job.flatMap { V1Models.job($0, linked: Linked(got.linked)) }.orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
+    }
+}
+
+extension BoardV1.NodeHealth {
+    /// core's Health; nil without its machine.
+    init?(_ h: Components.Schemas.Health, linked: Linked) {
+        guard let machine = h.machine?.value else { return nil }
+        self.init(machine: machine, parts: (h.parts ?? []).compactMap { BoardV1.Part($0, linked: linked) }, reportedAt: h.reportedAt,
+                  stale: h.stale ?? false, summary: h.summary ?? "")
+    }
+}
+
+extension BoardV1.Part {
+    /// core's HealthPart; nil without its id.
+    init?(_ p: Components.Schemas.HealthPart, linked: Linked) {
+        guard let id = p.id else { return nil }
+        self.init(id: id, kind: p.kind ?? "", latest: p.latest, name: p.name, needs: p.needs?.compactMap { BoardV1.word($0, "ACTION_") },
+                  parent: p.parent, pending: p.pending, person: p.person?.handle ?? linked.member(p.person?.id)?.handle, state: BoardV1.word(p.state, "STATE_"),
+                  version: p.version, want: p.want, why: p.why)
+    }
+}
+
+extension BoardV1.HealthJob {
+    /// core's HealthJob; nil without its job or machine.
+    init?(_ j: Components.Schemas.HealthJob) {
+        guard let job = j.job?.value, let machine = j.machine?.value else { return nil }
+        self.init(action: BoardV1.word(j.action, "ACTION_") ?? "", job: job, machine: machine, part: j.part)
     }
 }
 
@@ -108,7 +174,7 @@ final class UpkeepModel {
     /// Something failing with nothing to do about it here has no fix.
     static func canFix(_ need: PartNeed, me: String?, role: String?) -> Bool {
         if need.actions.isEmpty { return false }
-        if need.action == "auth", let person = need.part._for { return person == me }
+        if need.action == "auth", let person = need.part.person { return person == me }
         return ["owner", "admin"].contains(role ?? "")
     }
 
@@ -184,7 +250,7 @@ final class UpkeepModel {
             switch j.status {
             case "done":
                 Perf.mark("fix \(job) done: \(j.message ?? "")")
-                if let link = j.result?.additionalProperties.value["url"] as? String, let url = URL(string: link) {
+                if let link = j.result?["url"]?.string, let url = URL(string: link) {
                     open(url)
                     progress[key] = FixProgress(words: "Finish signing in, in the page that opened", running: false)
                 } else {
@@ -227,7 +293,7 @@ final class UpkeepModel {
         if action == "update", let v = p.version, let latest = p.latest, v != latest { return "\(v) → \(latest)\(then)" }
         if let why = p.why, !why.isEmpty { return why }
         switch action {
-        case "auth": return p._for.map { "Needs @\($0) to sign in" } ?? "Needs a sign-in"
+        case "auth": return p.person.map { "Needs @\($0) to sign in" } ?? "Needs a sign-in"
         case "restart": return "Needs a restart"
         case "": return "Not answering"
         default: return "Out of date"
@@ -366,7 +432,7 @@ struct UpkeepRow: View {
                     .buttonStyle(.bordered).controlSize(.small)
                     .hoverTarget()
                     .accessibilityIdentifier("upkeep-\(need.action)-\(need.part.id)")
-            } else if let person = need.part._for, need.action == "auth" {
+            } else if let person = need.part.person, need.action == "auth" {
                 Text("@\(person)'s").font(.caption).foregroundStyle(.secondary)
             } else if need.actions.isEmpty {
                 Text("Failing").font(.caption.weight(.semibold)).foregroundStyle(Tone.needsYou)

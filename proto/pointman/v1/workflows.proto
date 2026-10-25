@@ -1,0 +1,228 @@
+// Workflows (docs/dev/workflows.md): a trigger, then saved steps, kept in core as one TOML file each with its
+// revisions, and run by core. Only a person's save switches one on, and it then runs as them; an agent's save is a
+// draft that switches nothing.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
+
+// What starts a workflow's run: its file's `trigger.kind`.
+enum WorkflowTriggerKind {
+  WORKFLOW_TRIGGER_KIND_UNSPECIFIED = 0;
+  WORKFLOW_TRIGGER_KIND_WEBHOOK = 1;   // a delivery to its secret address
+  WORKFLOW_TRIGGER_KIND_CANARY = 2;    // a canary token that fired (a webhook from canarytokens.org)
+  WORKFLOW_TRIGGER_KIND_SCHEDULE = 3;  // a cron schedule
+  WORKFLOW_TRIGGER_KIND_EVENT = 4;     // one of the board's events
+}
+
+// A kind of step: its key in the file (`needs_you = { … }`).
+enum WorkflowStepKind {
+  WORKFLOW_STEP_KIND_UNSPECIFIED = 0;
+  WORKFLOW_STEP_KIND_POST = 1;       // post in a channel or thread
+  WORKFLOW_STEP_KIND_WAKE = 2;       // wake an agent with instructions
+  WORKFLOW_STEP_KIND_PANEL = 3;      // open a pane on a person's device
+  WORKFLOW_STEP_KIND_NEEDS_YOU = 4;  // put something in a person's Needs you
+  WORKFLOW_STEP_KIND_ASK = 5;        // ask a person, then wait for the answer
+  WORKFLOW_STEP_KIND_WAIT = 6;       // wait for a reply or a time
+  WORKFLOW_STEP_KIND_STOP = 7;       // end the run, done or failed
+}
+
+// A workflow named the way people name it: its id, or its name (canary, ci-failed).
+message WorkflowRef {
+  oneof kind {
+    WorkflowId id = 1;
+    // Lowercase letters, digits and -, starting with a letter, up to 48 (workflows.NAME).
+    string name = 2 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9-]{0,47}$"];
+  }
+}
+
+// One of the workspace's workflows: whether it's on, what starts it, its revisions and its last run. Its file says
+// all of it, so it changes only by saving the file.
+message Workflow {
+  option (google.api.resource) = {
+    type: "pointman.ai/Workflow"
+    pattern: "workspaces/{workspace}/workflows/{workflow}"
+  };
+  WorkflowId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // Its name, given when it's first saved: how people, links and routes name it.
+  string name = 2 [(google.api.field_behavior) = IMMUTABLE];
+  // What its file calls it (its `name`).
+  string title = 3 [(pointman.v1.text) = TEXT_KIND_TITLE, (google.api.field_behavior) = OUTPUT_ONLY];
+  // A person switched it on, and it runs as them. Off: a draft, or switched off.
+  bool on = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // What starts it; unspecified when its file no longer parses.
+  WorkflowTriggerKind trigger = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Its newest revision, which may be an agent's draft.
+  int32 revision = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The revision that runs, saved on by a person; unset when it's off.
+  optional int32 live_revision = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // It has a webhook secret: a new one replaces it, and the old address stops working.
+  bool has_secret = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp updated_at = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Its last run's state; unset before its first.
+  optional WorkflowRun.State last_run = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional google.protobuf.Timestamp last_run_at = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// A workflow's file at one revision: the TOML it is (docs/dev/workflows.md), kept as written, and who saved it.
+message WorkflowFile {
+  // Which revision: send it back as `revision` with your edit.
+  int32 revision = 1;
+  // The file, TOML. Its rules are the file's own (a trigger, then steps), checked whole when it's saved.
+  string text = 2 [(buf.validate.field).string.max_bytes = 65536];
+  // Who saved this revision.
+  optional MemberId saved_by = 3;
+}
+
+// What a workflow can say, as data, for an editor: each trigger and step, their fields, and what each gives to the
+// steps after it (the `{{ }}` picker).
+message WorkflowSchema {
+  option (google.api.resource) = {
+    type: "pointman.ai/WorkflowSchema"
+    pattern: "workspaces/{workspace}/workflowSchema"
+    singular: "workflowSchema"
+    plural: "workflowSchemas"
+  };
+  repeated Trigger triggers = 1;
+  repeated Step steps = 2;
+  // The tests a `where` or `if` condition can make, as the file writes them: is, is_not, has, exists, above, below.
+  repeated string tests = 3;
+  // The board's events an event trigger can name, as the file writes them (post.created).
+  repeated string board_events = 4;
+
+  // One of a trigger's or step's fields in the file.
+  message Field {
+    string name = 1;
+    bool required = 2;
+    // What it takes, in a line.
+    string help = 3;
+  }
+
+  message Trigger {
+    WorkflowTriggerKind kind = 1;
+    repeated Field fields = 2;
+    // What it gives the steps: `event`, or its fields (event.memo).
+    repeated string gives = 3;
+  }
+
+  message Step {
+    WorkflowStepKind kind = 1;
+    repeated Field fields = 2;
+    // What it gives the steps after it, as steps.<id>.<field>.
+    repeated string gives = 3;
+  }
+}
+
+// A webhook or canary workflow's secret, and the address its deliveries go to. Shown once, when it's made
+// (RekeyWorkflow), and never again.
+message WorkflowSecret {
+  // Give it to the sender as its webhook's secret, or keep only `url`.
+  string secret = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Where deliveries go: the secret is in it.
+  string url = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// The sender's own signing key, for a webhook whose sender makes its key (Stripe's whsec_…, most HMAC senders): its
+// deliveries are checked with it rather than the workflow's secret. Kept encrypted, never shown again.
+message WorkflowSenderKey {
+  option (google.api.resource) = {
+    type: "pointman.ai/WorkflowSenderKey"
+    pattern: "workspaces/{workspace}/workflows/{workflow}/senderKey"
+    singular: "workflowSenderKey"
+    plural: "workflowSenderKeys"
+  };
+  // The key; leave it out to take the kept one away.
+  optional string key = 1 [
+    (google.api.field_behavior) = INPUT_ONLY,
+    (buf.validate.field).string = {min_len: 8, max_len: 512}
+  ];
+  // A key is kept: deliveries are checked with it.
+  bool set = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// What a workflow's trigger saw: kept a week, the last 50, matched or not.
+message WorkflowEvent {
+  option (google.api.resource) = {
+    type: "pointman.ai/WorkflowEvent"
+    pattern: "workspaces/{workspace}/workflows/{workflow}/events/{event}"
+  };
+  WorkflowEventId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  google.protobuf.Timestamp at = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Its trigger's `where` held.
+  bool matched = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The run it started; unset when it was off, didn't match, or was over the limit.
+  optional WorkflowRunId run = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // What came, as the file's `{{ event.… }}` reads it: a webhook's body is whatever its sender posted, so it's free
+  // JSON here (a board event as the apps get it, a schedule's time).
+  google.protobuf.Struct event = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// One run of a workflow: where it is in the file's steps, what it waits on, and each step as it ran.
+message WorkflowRun {
+  option (google.api.resource) = {
+    type: "pointman.ai/WorkflowRun"
+    pattern: "workspaces/{workspace}/workflows/{workflow}/runs/{run}"
+  };
+  WorkflowRunId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  State state = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The next step's place in the file, from 0.
+  int32 step = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The file's revision it runs.
+  int32 revision = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp started_at = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp updated_at = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Why it failed.
+  optional string error = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Firings over the limit (5 a minute) while it was the newest run.
+  int32 skipped = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // What it waits on, while it's waiting.
+  optional Wait waiting = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Each step as it ran, in order.
+  repeated Ran log = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The event it runs with: free JSON, as WorkflowEvent's.
+  google.protobuf.Struct event = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_QUEUED = 1;
+    STATE_RUNNING = 2;
+    STATE_WAITING = 3;
+    STATE_DONE = 4;
+    STATE_FAILED = 5;
+  }
+
+  // What a waiting run waits on: an answer to its ask, a reply, or a time.
+  message Wait {
+    // The step that waits: its id in the file.
+    string step = 1;
+    oneof on {
+      // The answer to the ask in this post, its decision card.
+      PostId ask = 2;
+      // A reply to this post.
+      PostId reply = 3;
+    }
+    // A reply from this member only.
+    optional MemberId from = 4;
+    // A wait for a time: when it goes on. For a reply: when it stops waiting.
+    optional google.protobuf.Timestamp until = 5;
+  }
+
+  // One step as it ran.
+  message Ran {
+    // Its id in the file.
+    string step = 1;
+    WorkflowStepKind kind = 2;
+    google.protobuf.Timestamp at = 3;
+    // What it did, in a line, or why it was skipped.
+    optional string did = 4;
+    // Why it didn't: it's tried again, or the run fails.
+    optional string error = 5;
+  }
+}

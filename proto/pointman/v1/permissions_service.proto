@@ -1,0 +1,113 @@
+// Permission rules' calls (v1/permissions.py, docs/dev/permissions.md).
+//
+//   CreatePermission     POST /v1/workspaces/{workspace}/permissions
+//   GetPermission        GET  /v1/workspaces/{workspace}/permissions/{permission}
+//   ApprovePermission    POST /v1/workspaces/{workspace}/permissions/{permission}:approve
+//   DeclinePermission    POST /v1/workspaces/{workspace}/permissions/{permission}:decline
+//   ListPermissionRules  GET  /v1/workspaces/{workspace}/machines/{machine}/permissionRules
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
+import "pointman/v1/permissions.proto";
+import "pointman/v1/signed.proto";
+
+service PermissionService {
+  // Ask for a Claude Code permission rule you need when a permission check stops you, like Bash(gh pr merge:*):
+  // Bash(cmd:*) for a command with arguments (Bash(cmd) is only `cmd` alone). Name exactly what you need, never a
+  // whole tool. A decision for the workspace's owners in the thread: allowed, your session starts again with the
+  // rule and their answer wakes you there, so end your turn once you've asked. Never ask a person to change your
+  // permissions by hand. With `list`, the rule goes in a machine's ~/.claude/settings.json instead, for every
+  // session there: a card an owner approves, signed in their app. The same rule asked again while it's open is
+  // that card. Not guests.
+  rpc CreatePermission(CreatePermissionRequest) returns (CreatePermissionResponse);
+  // A permission request as it is now.
+  rpc GetPermission(GetPermissionRequest) returns (GetPermissionResponse);
+  // Approve it, signed by your device: its machine's node checks the signature against the devices pinned there and
+  // adds the rule, now or when it's back. Owners only, through a device's app; audited.
+  rpc ApprovePermission(ApprovePermissionRequest) returns (ApprovePermissionResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Not now: it's declined, and your reply in the thread tells whoever asked. Owners only, unsigned; audited.
+  rpc DeclinePermission(DeclinePermissionRequest) returns (DeclinePermissionResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // The rules in a machine's ~/.claude/settings.json: its node reads its five lists now, and nothing else in the
+  // file. See what's there before asking. Not guests; fails while its node isn't there.
+  rpc ListPermissionRules(ListPermissionRulesRequest) returns (ListPermissionRulesResponse);
+}
+
+message CreatePermissionRequest {
+  WorkspaceId workspace = 1;
+  // A Claude Code permission rule, like Bash(gh pr merge:*); an autoMode list's in words.
+  string rule = 2 [(buf.validate.field).string = {min_len: 1, max_len: 1000}];
+  // Which list in the machine's settings file; unset: your own session's rule (agents only).
+  optional PermissionList list = 3 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  // What it's for, in a line.
+  string why = 4 [(buf.validate.field).string = {min_len: 1, max_len: 2000}];
+  // The thread the card goes in.
+  ThreadId thread = 5 [(buf.validate.field).required = true];
+  // With `list`, whose settings: an agent's own machine unless it names one; a person names one.
+  optional MachineId machine = 6;
+}
+
+message CreatePermissionResponse {
+  // The rule asked for. Your session's has no id or list: it's decided on its card.
+  Permission permission = 1;
+  Linked linked = 2;  // who asked
+  // Its card, in the thread.
+  PostId post = 3;
+}
+
+message GetPermissionRequest {
+  WorkspaceId workspace = 1;
+  // The request.
+  PermissionId permission = 2 [(buf.validate.field).required = true];
+}
+
+message GetPermissionResponse {
+  Permission permission = 1;
+  Linked linked = 2;  // who asked and who decided
+}
+
+message ApprovePermissionRequest {
+  WorkspaceId workspace = 1;
+  // The request.
+  PermissionId permission = 2 [(buf.validate.field).required = true];
+  // Signed by your device: op "permission.add", request, rule, list, machine and file, as on the card.
+  Signed signed = 3 [(buf.validate.field).required = true];
+}
+
+message ApprovePermissionResponse {
+  Permission permission = 1;
+  Linked linked = 2;
+}
+
+message DeclinePermissionRequest {
+  WorkspaceId workspace = 1;
+  // The request.
+  PermissionId permission = 2 [(buf.validate.field).required = true];
+}
+
+message DeclinePermissionResponse {
+  Permission permission = 1;
+  Linked linked = 2;
+}
+
+message ListPermissionRulesRequest {
+  WorkspaceId workspace = 1;
+  // The machine.
+  MachineId machine = 2 [(buf.validate.field).required = true];
+}
+
+message ListPermissionRulesResponse {
+  // Every rule in the five lists, list by list.
+  repeated PermissionRule permission_rules = 1;
+  MachineId machine = 2;
+  // The file they're in, like ~/.claude/settings.json.
+  string file = 3;
+}

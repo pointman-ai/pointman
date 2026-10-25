@@ -6,30 +6,31 @@ import SwiftUI
 // Moving a task to another project on the Mac (MB-627; James, thread 5918 [19407]; keyboard-only, 5179 [5994]): on a
 // board's selected card, ⌥⌘P asks which project (the others, its own left out) and Esc closes it asking nothing; typing
 // "voi" and Return shows VOICE's epics, None first, under what the move changes, and Esc goes back to the projects; ↓ and
-// Return sends one PATCH (project, parent, If-Match its revision): the card and its subtasks leave the board, the notice
+// Return sends one MoveTask (to, epic, its revision): the card and its subtasks leave the board, the notice
 // says "PFE-12 is now VOICE-7", and its old ref still opens its card. An item.moved from elsewhere takes PFE-14 off the
 // board; a refused move shows core's words, the card left where it was; the task's menu starts with Move to Project….
 // `KEYS_SMOKE_ONLY=movetask` runs just these; with KEYS_SMOKE_SHOTS set, each step by day and by night as movetask-*.png.
 
-/// The stand-in core's items for these checks, changed as core changes them on a move (MB-625), and each change asked of it
-/// with its If-Match and body.
+/// The stand-in core's items for these checks, on the typed calls, changed as core changes them on a move (MB-625), and
+/// each MoveTask asked of it with its body.
 final class MoveTaskCore: @unchecked Sendable {
     struct Card { var n: Int; var ref: String; var title: String; var project = "PFE"; var level = "task"; var state = "Todo"
-        var category = "todo"; var rank: String; var parent: String? = nil; var sprint: String? = nil; var milestone: String? = nil
+        var category = "todo"; var rank: String; var parent: String? = nil; var sprint: Int? = nil; var milestone: Int? = nil
         var revision = 1; var former: [String] = [] }
 
     static let cards = Locked<[Card]>([])
     static let next = Locked<[String: Int]>([:])
-    /// "PATCH /v1/workspaces/ws_1/items/item_12 If-Match 2 {"parent":"VOICE-3","project":"VOICE"}"
+    /// "POST /v1/workspaces/ws_1/tasks/task_12:move {"epic":{"ref":"VOICE-3"},"revision":2,"task":{"id":{"value":"task_12"}},"to":{"key":"VOICE"}}"
     static let changes = Locked<[String]>([])
     /// the projects list: PFE alone until its board is open, so the sidebar's walk to it is taskclose's
     static let listsAll = Locked(false)
     static let refusal = "GTM is archived: restore it first"
+    static let projects = [(1, "PFE", "Pointman for Editors"), (2, "VOICE", "Voice calls"), (3, "GTM", "Go to market")]
 
     static func reset() {
         cards.withLock {
             $0 = [Card(n: 12, ref: "PFE-12", title: "Ship the Singapore relay", state: "In progress", category: "active", rank: "a",
-                       sprint: "Sprint 9", milestone: "Beta", revision: 2),
+                       sprint: 9, milestone: 1, revision: 2),
                   Card(n: 13, ref: "PFE-13", title: "Relay costs on the dashboard", rank: "b"),
                   Card(n: 16, ref: "PFE-16", title: "Relay health checks", rank: "c", parent: "item_12"),
                   Card(n: 17, ref: "PFE-17", title: "Page on a dead relay", rank: "d", parent: "item_16"),
@@ -43,13 +44,38 @@ final class MoveTaskCore: @unchecked Sendable {
         listsAll.withLock { $0 = false }
     }
 
-    static func json(_ c: Card) -> String {
-        func q(_ s: String?) -> String { s.map { "\"\($0)\"" } ?? "null" }
-        return #"{"id": "item_\#(c.n)", "ref": "\#(c.ref)", "level": "\#(c.level)", "kind": "feature", "project": "\#(c.project)", "title": "\#(c.title)", "state": "\#(c.state)", "category": "\#(c.category)", "parent": \#(q(c.parent)), "sprint": \#(q(c.sprint)), "milestone": \#(q(c.milestone)), "owner": "configurate", "rank": "\#(c.rank)", "ready": true, "revision": \#(c.revision), "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"}"#
+    /// what every answer links: the projects, and these tasks' summaries
+    static func linked(tasks: [[String: Any]] = []) -> [String: Any] {
+        TypedJSON.linked(tasks: tasks, projects: projects.map { TypedJSON.projectSummary($0.0, key: $0.1, title: $0.2) })
     }
 
-    static func find(_ key: String) -> Card? {
-        cards.withLock { all in all.first { "item_\($0.n)" == key || $0.ref == key } ?? all.first { $0.former.contains(key) } }
+    /// A card as ListTasks, GetTask and MoveTask answer it (an epic as ListEpics does): what it's under, its sprint and
+    /// milestone by their ids, the refs it had.
+    static func json(_ c: Card) -> [String: Any] {
+        let pn = projects.first { $0.1 == c.project }?.0 ?? 1
+        guard c.level == "task" else {
+            var e = TypedJSON.epic(c.n, c.title, c.state, c.category, key: c.project, project: pn, rank: c.rank)
+            e["ref"] = c.ref
+            return e
+        }
+        var extra: [String: Any] = ["ref": c.ref]
+        if let parent = c.parent, let p = BoardV1.idNumber(parent) {
+            let epic = cards.withLock { all in all.first { "item_\($0.n)" == parent }?.level == "epic" }
+            extra[epic ? "epic" : "parentTask"] = TypedJSON.id(epic ? "epic" : "task", p)
+        }
+        if let s = c.sprint { extra["sprint"] = TypedJSON.id("sprint", s) }
+        if let m = c.milestone { extra["milestone"] = TypedJSON.id("milestone", m) }
+        if !c.former.isEmpty { extra["pastRefs"] = c.former }
+        return TypedJSON.task(c.n, c.title, c.state, c.category, key: c.project, project: pn, rank: c.rank, revision: c.revision,
+                              work: ["owner": TypedJSON.id("mem", 5)], extra: extra)
+    }
+
+    /// a card by its typed id (`task_12`, `epic_30`), its ref, or a ref it had
+    static func find(_ name: String, level: String = "task") -> Card? {
+        cards.withLock { all in
+            let mine = all.filter { $0.level == level }
+            return mine.first { "\(level)_\($0.n)" == name || "item_\($0.n)" == name || $0.ref == name } ?? mine.first { $0.former.contains(name) }
+        }
     }
 
     /// core's transfer: it and what's under it get the next refs there, sprint and milestone cleared
@@ -73,45 +99,58 @@ final class MoveTaskCore: @unchecked Sendable {
         }
     }
 
-    static func answer(_ method: String, _ path: String, ifMatch: String?, _ body: String) -> (Int, String) {
-        let notFound = (404, #"{"error": {"code": "not_found", "message": "Not Found"}}"#)
-        if path.hasSuffix("/me") {
-            return (200, #"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
-        }
+    static func answer(_ method: String, _ path: String, _ body: String) -> (Int, Any) {
+        let notFound = (404, ["error": ["code": "not_found", "message": "Not Found"]])
         let bare = path.split(separator: "?").first.map(String.init) ?? path
         let query = path.contains("?") ? String(path.split(separator: "?", maxSplits: 1)[1]) : ""
-        let parts = bare.split(separator: "/").map(String.init)            // v1 workspaces ws_1 items item_12|PFE-12 [evidence]
-        switch (method, parts.count) {
-        case ("GET", 4) where parts[3] == "items":
-            if query.contains("level=project") {
-                let all = [(1, "PFE", "Pointman for Editors"), (2, "VOICE", "Voice calls"), (3, "GTM", "Go to market")]
-                let listed = listsAll.withLock { $0 } ? all : Array(all.prefix(1))
-                return (200, #"{"items": [\#(listed.map { n, key, title in #"{"id": "item_\#(n)", "ref": "\#(key)", "level": "project", "kind": "project", "title": "\#(title)", "state": "Active", "category": "active", "rank": "\#(n)", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z", "auto": false}"# }.joined(separator: ", "))]}"#)
-            }
-            let key = query.split(separator: "&").first { $0.hasPrefix("project=") }.map { String($0.dropFirst("project=".count)) }
-            return (200, #"{"items": [\#(cards.withLock { $0 }.filter { $0.project == key }.map(json).joined(separator: ", "))]}"#)
-        case ("GET", 5):
-            return find(parts[4]).map { (200, json($0)) } ?? notFound
-        case ("GET", _) where path.contains("/posts"): return (200, #"{"items": []}"#)
-        case ("GET", _) where path.contains("/evidence") || path.contains("/sprints") || path.contains("/milestones"): return (200, "[]")
-        case ("PATCH", 5):
-            changes.withLock { $0.append("PATCH \(bare) If-Match \(ifMatch ?? "-") \(body)") }
-            guard let c = find(parts[4]) else { return notFound }
+        let project = query.split(separator: "&").first { $0.hasPrefix("project=") }.map { String($0.dropFirst("project=".count)) }
+        switch (method, bare) {
+        case ("GET", TypedJSON.v1("/me")):
+            return (200, TypedJSON.me)
+        case ("GET", TypedJSON.path("/projects")):
+            let listed = listsAll.withLock { $0 } ? projects : Array(projects.prefix(1))
+            return (200, ["projects": listed.map { TypedJSON.project($0.0, key: $0.1, title: $0.2, rank: "\($0.0)") }])
+        case ("GET", TypedJSON.path("/tasks")), ("GET", TypedJSON.path("/epics")):
+            let level = bare.hasSuffix("/epics") ? "epic" : "task"
+            let listed = cards.withLock { $0 }.filter { $0.project == project && $0.level == level }
+            return (200, [level == "epic" ? "epics" : "tasks": listed.map(json), "linked": linked()])
+        case ("GET", TypedJSON.path("/sprints")):
+            return (200, ["sprints": [["id": TypedJSON.id("sprint", 9), "name": "Sprint 9", "team": "editors"]]])
+        case ("GET", TypedJSON.path("/milestones")):
+            return (200, ["milestones": [["id": TypedJSON.id("milestone", 1), "project": TypedJSON.id("project", 1), "slug": "beta",
+                                          "title": "Beta"]]])
+        case ("GET", TypedJSON.path("/posts")): return (200, ["posts": [Any]()])
+        case ("GET", TypedJSON.path("/moves")): return (200, ["moves": [Any]()])
+        case ("GET", TypedJSON.path("/threads")): return (200, ["threads": [Any]()])
+        default: break
+        }
+        let parts = bare.dropFirst(TypedJSON.path("").count).split(separator: "/").map(String.init)   // tasks task_12|PFE-12[:move]
+        guard parts.count == 2, ["tasks", "epics"].contains(parts[0]) else { return notFound }
+        let level = parts[0] == "tasks" ? "task" : "epic"
+        let segment = parts[1].split(separator: ":").map(String.init)
+        guard let c = find(segment[0], level: level) else { return notFound }
+        switch (method, segment.count > 1 ? segment[1] : nil) {
+        case ("GET", nil):
+            return (200, [level: json(c), "linked": linked()])
+        case ("POST", "move"?):
+            changes.withLock { $0.append("POST \(bare) \(body)") }
             let o = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] ?? [:]
-            guard let key = o["project"] as? String else { return (400, #"{"error": {"code": "invalid_request", "message": "nothing to change"}}"#) }
-            if key == "GTM" { return (400, #"{"error": {"code": "invalid_request", "message": "\#(refusal)"}}"#) }
-            if let ifMatch, ifMatch != "\(c.revision)" {
-                return (409, #"{"error": {"code": "conflict", "message": "changed since revision \#(ifMatch): it's at \#(c.revision) (revision \#(c.revision))"}}"#)
+            guard let key = (o["to"] as? [String: Any])?["key"] as? String else {
+                return (400, ["error": ["code": "invalid_request", "message": "to: a project"]])
             }
-            move("item_\(c.n)", to: key, parent: o["parent"] as? String)
-            return find("item_\(c.n)").map { (200, json($0)) } ?? notFound
+            if key == "GTM" { return (400, ["error": ["code": "invalid_request", "message": refusal]]) }
+            if let sent = o["revision"] as? Int, sent != c.revision {
+                return (409, ["error": ["code": "conflict", "message": "changed since revision \(sent): it's at \(c.revision) (revision \(c.revision))"]])
+            }
+            move("item_\(c.n)", to: key, parent: (o["epic"] as? [String: Any])?["ref"] as? String)
+            return find("item_\(c.n)").map { (200, ["task": json($0), "linked": linked()]) } ?? notFound
         default:
             return notFound
         }
     }
 }
 
-/// Core's answers from MoveTaskCore, each request's If-Match and body (one line, its keys sorted).
+/// Core's answers from MoveTaskCore, each request's body (one line, its keys sorted).
 private struct MoveTaskTransport: ClientTransport {
     func send(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String) async throws -> (HTTPResponse, HTTPBody?) {
         var sent = ""
@@ -120,9 +159,8 @@ private struct MoveTaskTransport: ClientTransport {
            let sorted = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]) {
             sent = String(decoding: sorted, as: UTF8.self)
         }
-        let (status, text) = MoveTaskCore.answer(request.method.rawValue, baseURL.path + (request.path ?? ""),
-                                                 ifMatch: request.headerFields[.ifMatch], sent)
-        return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(text))
+        let (status, answer) = MoveTaskCore.answer(request.method.rawValue, baseURL.path + (request.path ?? ""), sent)
+        return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(TypedJSON.data(answer)))
     }
 }
 
@@ -211,15 +249,15 @@ private struct MoveTaskTransport: ClientTransport {
           epics && model.taskAsked?.kind == .move && model.taskAsked?.project == nil && window.attachedSheet != nil
           && changes().isEmpty, "line \(line); \(said())")
 
-    // "voi", Return, ↓ to VOICE-3, Return: one PATCH, and the card and its subtasks are VOICE's
+    // "voi", Return, ↓ to VOICE-3, Return: one MoveTask, and the card and its subtasks are VOICE's
     await send("v", "o", "i", gap: 0.25)
     await send("enter", gap: 0.8)
     await send("down", gap: 0.4)
     await send("enter", gap: 0.8)
     for _ in 0..<20 where card(12)?.ref != "VOICE-7" || card(17)?.ref != "VOICE-9" { await settle(0.25) }
     await settle(0.6)
-    check("↓ and Return moves it under VOICE-3: one PATCH with If-Match, \"PFE-12 is now VOICE-7\", it and its subtasks off PFE's board",
-          changes() == [#"PATCH /v1/workspaces/ws_1/items/item_12 If-Match 2 {"parent":"VOICE-3","project":"VOICE"}"#]
+    check("↓ and Return moves it under VOICE-3: one MoveTask with its revision, \"PFE-12 is now VOICE-7\", it and its subtasks off PFE's board",
+          changes() == [#"POST \#(TypedJSON.path("/tasks/task_12:move")) {"epic":{"ref":"VOICE-3"},"revision":2,"task":{"id":{"value":"task_12"}},"to":{"key":"VOICE"}}"#]
           && window.attachedSheet == nil && model.taskAsked == nil && model.notice == "PFE-12 is now VOICE-7"
           && card(12)?.projectKey == "VOICE" && card(12)?.sprintName == nil && card(16)?.ref == "VOICE-8" && card(17)?.ref == "VOICE-9"
           && onBoard("PFE").sorted() == ["PFE-13", "PFE-14"], said())
@@ -234,11 +272,19 @@ private struct MoveTaskTransport: ClientTransport {
     nav.detailPath = []
     await settle(0.6)
 
-    // a move made elsewhere (item.moved with to_ref): PFE-14 leaves the board
+    // a move made elsewhere (item.moved to another project): PFE-14 leaves the board
     MoveTaskCore.move("item_14", to: "VOICE", parent: nil)
-    if let moved = MoveTaskCore.find("item_14"), let event = try? JSONDecoder().decode(BoardV1.Event.self, from: Data(
-        #"{"type": "item.moved", "cursor": "ev_900", "at": "2026-10-23T11:00:00Z", "workspace": "ws_1", "item": \#(MoveTaskCore.json(moved)), "move": {"id": "move_14", "item": "item_14", "from_state": "In review", "to_state": "In review", "from_category": "review", "to_category": "review", "by": "shipwright", "at": "2026-10-23T11:00:00Z", "from_ref": "PFE-14", "to_ref": "\#(moved.ref)"}}"#.utf8)) {
-        model.apply([event])
+    if let moved = MoveTaskCore.find("item_14") {
+        var move = TypedJSON.move(14, task: 14, from: ("In review", "review"), to: ("In review", "review"), by: 6, at: "2026-10-23T11:00:00Z")
+        move["fromProject"] = TypedJSON.id("project", 1)
+        move["toProject"] = TypedJSON.id("project", 2)
+        move["oldRef"] = "PFE-14"
+        let summary: [String: Any] = ["id": TypedJSON.id("task", 14), "ref": moved.ref, "title": moved.title,
+                                      "state": TypedJSON.state(moved.state, moved.category)]
+        if let event = TypedJSON.event("ev_900", "item.moved", ["task": MoveTaskCore.json(moved), "move": move],
+                                       linked: MoveTaskCore.linked(tasks: [summary])) {
+            model.apply([event])
+        }
     }
     await settle(0.8)
     check("an item.moved from elsewhere takes PFE-14 off PFE's board, and PFE-14 still finds it",
@@ -256,7 +302,7 @@ private struct MoveTaskTransport: ClientTransport {
     await settle(0.4)
     check("a refused move shows core's words, the card left on PFE's board",
           model.notice == "Couldn't move PFE-13: \(MoveTaskCore.refusal)" && card(13)?.ref == "PFE-13" && onBoard("PFE") == ["PFE-13"]
-          && changes().last == #"PATCH /v1/workspaces/ws_1/items/item_13 If-Match 1 {"project":"GTM"}"#, said())
+          && changes().last == #"POST \#(TypedJSON.path("/tasks/task_13:move")) {"revision":1,"task":{"id":{"value":"task_13"}},"to":{"key":"GTM"}}"#, said())
     await shoot("refused")
 
     // the task's menu (its card's ⋯, a card's menu, My work, the Schedule and Timeline rows): Move to Project… first

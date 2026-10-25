@@ -1,6 +1,7 @@
 //! P3 of the CLI's switch to Rust (MB-332, docs/dev/rust-cli-switch.md): the board and file verbs,
 //! with the Python `pointman`'s arguments, help and printed lines (cli.py's `cmd_push`, `cmd_sync`,
-//! `cmd_projects`, `cmd_tasks`, `cmd_pair`, and agent/channel.py).
+//! `cmd_projects`, `cmd_pair`, and agent/channel.py). Projects' and tasks' other verbs are the commands from the
+//! .proto files (`pointman projects list`, `pointman tasks list --query`, typed.rs).
 
 pub mod channel;
 
@@ -8,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::{bail, Context, Result};
-use clap::Args;
+use clap::{Args, Subcommand};
 use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -50,42 +51,44 @@ pub struct PushArgs {
 
 #[derive(Args)]
 pub struct ProjectsArgs {
-    #[arg(value_parser = ["export", "apply", "check", "list", "archive", "restore"])]
-    pub action: String,
-    #[arg(help = "export: a project key (MB) or 'workspace'; apply: a file (projects.toml is the workspace file); \
-                  check: files; archive, restore: a project key (MB)")]
-    pub files: Vec<String>,
-    #[arg(short = 'o', long, help = "export: write to this file instead of stdout")]
-    pub output: Option<PathBuf>,
-    #[arg(long, help = "apply: let the file win (no revision check; nothing dropped)")]
-    pub force: bool,
-    #[arg(long, help = "apply: don't write the applied file (refs, states) back")]
-    pub no_write: bool,
-    #[arg(long, help = "a person's or agent's token (default $POINTMAN_TOKEN, else agent.toml's projects_token)")]
-    pub token: Option<String>,
-    #[arg(long, help = "core's URL (default $POINTMAN_SERVER, else this machine's agent.toml)")]
-    pub server: Option<String>,
+    #[command(subcommand)]
+    pub cmd: ProjectsCmd,
 }
 
+#[derive(Subcommand)]
+pub enum ProjectsCmd {
+    /// A project's file, or the workspace's, with the revision line `apply` sends back
+    Export {
+        #[arg(help = "a project key (MB) or 'workspace'")]
+        key: String,
+        #[arg(short = 'o', long, help = "write to this file instead of stdout")]
+        output: Option<PathBuf>,
+        #[command(flatten)]
+        who: Who,
+    },
+    /// A file applied to its project (projects.toml: the workspace's), then written back with its refs and revision
+    Apply {
+        #[arg(help = "the file (projects.toml is the workspace file)")]
+        file: String,
+        #[arg(long, help = "let the file win (no revision check; nothing dropped)")]
+        force: bool,
+        #[arg(long, help = "don't write the applied file (refs, states) back")]
+        no_write: bool,
+        #[command(flatten)]
+        who: Who,
+    },
+    /// Files checked by core's own parser as an apply would take them, with nothing saved
+    Check {
+        #[arg(required = true)]
+        files: Vec<String>,
+        #[command(flatten)]
+        who: Who,
+    },
+}
+
+/// Who `projects` calls core as.
 #[derive(Args)]
-pub struct TasksArgs {
-    #[arg(value_parser = ["search", "move"])]
-    pub action: String,
-    #[arg(required = true, help = "search: a number or ref (286, MB-286), or words; move: the task, then the \
-                                   project's key (MB-12 GTM)")]
-    pub query: Vec<String>,
-    #[arg(long, help = "move: put it under this epic there (GTM-3); else under the project")]
-    pub epic: Option<String>,
-    #[arg(long, help = "only this project (its key, MB)")]
-    pub project: Option<String>,
-    #[arg(long, help = "done and cancelled ones too")]
-    pub all: bool,
-    #[arg(long, help = "only ones you own or do")]
-    pub mine: bool,
-    #[arg(long, default_value_t = 20)]
-    pub limit: i64,
-    #[arg(long, help = "the items as JSON")]
-    pub json: bool,
+pub struct Who {
     #[arg(long, help = "a person's or agent's token (default $POINTMAN_TOKEN, else agent.toml's projects_token)")]
     pub token: Option<String>,
     #[arg(long, help = "core's URL (default $POINTMAN_SERVER, else this machine's agent.toml)")]
@@ -757,7 +760,7 @@ fn watch_add(cfg: &Setup, target: &str, a: &PushArgs) -> Result<()> {
     Ok(())
 }
 
-// ---------------------------------------------------------------- projects and tasks
+// ---------------------------------------------------------------- projects
 
 /// cli.py's ProjectsClient: projects on /v1 as a person or agent (nodes don't read projects, so a
 /// member's token, not the machine's).
@@ -766,60 +769,65 @@ struct Projects {
     ws: std::cell::OnceCell<String>,
 }
 
+/// Core as a person or an agent, for what the machine's own token can't do (read projects, post): `--token`, else
+/// $POINTMAN_TOKEN, else agent.toml's `projects_token`, so in an agent's run it's the agent; the server `--server`,
+/// else $POINTMAN_SERVER, else agent.toml's. `command` is what needs it, for the error.
+pub(crate) fn person_or_agent(token: Option<&str>, server: Option<&str>, command: &str) -> Result<Core> {
+    let from_env = |k: &str| config::env(k).map(|v| v.to_string_lossy().into_owned()).filter(|v| !v.is_empty());
+    let token = token
+        .map(str::to_string)
+        .filter(|t| !t.is_empty())
+        .or_else(|| from_env("TOKEN"))
+        .or_else(|| agent_toml().ok().and_then(|(_, t)| t.projects_token).filter(|t| !t.is_empty()));
+    let Some(token) = token else {
+        bail!(
+            "pointman {command} needs a person's or agent's token: --token, $POINTMAN_TOKEN or agent.toml's \
+             projects_token (the machine's own token can't read projects or post)"
+        )
+    };
+    let server = match server.map(str::to_string).filter(|s| !s.is_empty()).or_else(|| from_env("SERVER")) {
+        Some(s) => s,
+        None => setup()?.server,
+    };
+    Core::new(&server, &token)
+}
+
 impl Projects {
     fn connect(token: Option<&str>, server: Option<&str>, command: &str) -> Result<Projects> {
-        let from_env = |k: &str| config::env(k).map(|v| v.to_string_lossy().into_owned()).filter(|v| !v.is_empty());
-        let token = token
-            .map(str::to_string)
-            .filter(|t| !t.is_empty())
-            .or_else(|| from_env("TOKEN"))
-            .or_else(|| agent_toml().ok().and_then(|(_, t)| t.projects_token).filter(|t| !t.is_empty()));
-        let Some(token) = token else {
-            bail!(
-                "pointman {command} needs a person's or agent's token: --token, $POINTMAN_TOKEN or agent.toml's \
-                 projects_token (the machine's own token can't read projects)"
-            )
-        };
-        let server = match server.map(str::to_string).filter(|s| !s.is_empty()).or_else(|| from_env("SERVER")) {
-            Some(s) => s,
-            None => setup()?.server,
-        };
-        Ok(Projects { core: Core::new(&server, &token)?, ws: std::cell::OnceCell::new() })
+        Ok(Projects { core: person_or_agent(token, server, command)?, ws: std::cell::OnceCell::new() })
     }
 
     fn ws(&self) -> Result<&str> {
         if let Some(w) = self.ws.get() {
             return Ok(w);
         }
-        let (status, me) = self.core.request("GET", "/v1/me", None, &[])?;
-        if status != 200 {
-            bail!("server: {}", plain(&me["message"]));
-        }
-        let Some(id) = me["workspaces"].get(0).and_then(|w| w["id"].as_str()) else {
+        let me = super::typed::call(&self.core, "MeService.GetMe", serde_json::json!({}))?;
+        let Some(id) = me["me"]["workspaces"].get(0).and_then(|w| w["id"]["value"].as_str()) else {
             bail!("server: this token's member isn't in a workspace")
         };
         Ok(self.ws.get_or_init(|| id.to_string()))
     }
 
-    /// A GET whose answer must be a 200.
-    fn get(&self, path: &str) -> Result<Value> {
-        let (status, out) = self.core.request("GET", path, None, &[])?;
-        if status != 200 {
-            bail!("server: {}", plain(&out["message"]));
-        }
-        Ok(out)
-    }
-
-    fn file_url(&self, key: &str) -> Result<String> {
-        Ok(if key == WORKSPACE {
-            format!("/v1/workspaces/{}/projects.toml", self.ws()?)
+    /// `verb` (Get, Update) on the project's file, or the workspace's: core's status, and its answer (`file`, and an
+    /// update's `changes` and `created`) or its error (a file's `problems`, a conflict's `conflicts`).
+    fn file(&self, key: &str, verb: &str, mut req: Value) -> Result<(u16, Value)> {
+        req["workspace"] = json!({"value": self.ws()?});
+        let method = if key == WORKSPACE {
+            format!("WorkspaceFileService.{verb}WorkspaceFile")
         } else {
-            format!("/v1/workspaces/{}/projects/{}/toml", self.ws()?, api::part(key))
-        })
+            req["project"] = json!({"key": key});
+            format!("ProjectFileService.{verb}ProjectFile")
+        };
+        super::typed::send(&self.core, &method, req)
     }
 }
 
 const WORKSPACE: &str = "workspace";
+
+/// A file's revision (standard JSON leaves out a 0).
+fn revision(file: &Value) -> Value {
+    json!(file["revision"].as_i64().unwrap_or(0))
+}
 
 /// The first line of an exported file: which project (or the workspace) and revision it is, and
 /// where the file's own text starts.
@@ -839,32 +847,18 @@ fn with_revision(key: &str, revision: &Value, text: &str) -> String {
 }
 
 pub fn projects(a: ProjectsArgs) -> Result<()> {
-    let client = Projects::connect(a.token.as_deref(), a.server.as_deref(), "projects")?;
-    match a.action.as_str() {
-        "check" => {
-            if a.files.is_empty() {
-                bail!("pointman projects check FILE...");
-            }
-            if !projects_check(&client, &a.files)? {
+    let (ProjectsCmd::Export { who, .. } | ProjectsCmd::Apply { who, .. } | ProjectsCmd::Check { who, .. }) = &a.cmd;
+    let client = Projects::connect(who.token.as_deref(), who.server.as_deref(), "projects")?;
+    match a.cmd {
+        ProjectsCmd::Check { files, .. } => {
+            if !projects_check(&client, &files)? {
                 std::process::exit(1);
             }
         }
-        "list" => {
-            let q = api::query(&[("level", "project"), ("limit", "500")]);
-            let out = client.get(&format!("/v1/workspaces/{}/items{q}", client.ws()?))?;
-            for it in out["items"].as_array().into_iter().flatten() {
-                println!("{:<8} {:<10} {}", plain(&it["ref"]), plain(&it["state"]), plain(&it["title"]));
-            }
-        }
-        "archive" | "restore" => {
-            let [key] = a.files.as_slice() else { bail!("pointman projects {} KEY", a.action) };
-            println!("{}", projects_archive(&client, &a.action, &key.to_uppercase())?);
-        }
-        "export" => {
-            let Some(key) = a.files.first() else { bail!("pointman projects export KEY [-o FILE]") };
+        ProjectsCmd::Export { key, output, .. } => {
             let key = if key.to_lowercase() == WORKSPACE { WORKSPACE.to_string() } else { key.to_uppercase() };
             let text = projects_export(&client, &key)?;
-            match &a.output {
+            match &output {
                 Some(out) => {
                     std::fs::write(out, text)?;
                     println!("wrote {}", out.display());
@@ -872,13 +866,12 @@ pub fn projects(a: ProjectsArgs) -> Result<()> {
                 None => print!("{text}"),
             }
         }
-        _ => {
-            let Some(file) = a.files.first() else { bail!("pointman projects apply FILE [--force]") };
-            let path = Path::new(file);
+        ProjectsCmd::Apply { file, force, no_write, .. } => {
+            let path = Path::new(&file);
             let text = std::fs::read_to_string(path).with_context(|| format!("reading {file}"))?;
             let workspace = path.file_name().is_some_and(|n| n == "projects.toml");
-            let (applied, summary) = projects_apply(&client, &text, workspace.then_some(WORKSPACE), a.force)?;
-            if !a.no_write {
+            let (applied, summary) = projects_apply(&client, &text, workspace.then_some(WORKSPACE), force)?;
+            if !no_write {
                 std::fs::write(path, applied)?;
             }
             println!("{summary}");
@@ -887,31 +880,14 @@ pub fn projects(a: ProjectsArgs) -> Result<()> {
     Ok(())
 }
 
-/// `pointman projects archive|restore KEY` (MB-537), the twin of `/projects archive|restore`: out of the lists,
-/// task search and auto mode, or back. Core says who may (any person; an agent only a project it owns) in its own
-/// words, and a `projects` token reaches only the files, so it needs `--token` or `$POINTMAN_TOKEN`.
-fn projects_archive(client: &Projects, verb: &str, key: &str) -> Result<String> {
-    let path = format!("/v1/workspaces/{}/projects/{}/{verb}", client.ws()?, api::part(key));
-    let (status, out) = client.core.request("POST", &path, None, &[])?;
+fn projects_export(client: &Projects, key: &str) -> Result<String> {
+    let (status, out) = client.file(key, "Get", json!({}))?;
     if status != 200 {
         bail!("server: {}", plain(&out["message"]));
     }
-    Ok(if verb == "archive" {
-        format!(
-            "Archived {}: it's out of the project lists, task search and auto mode, and still opens by its key. \
-             `pointman projects restore {}` brings it back.",
-            plain(&out["key"]),
-            plain(&out["key"])
-        )
-    } else {
-        format!("Restored {}: it's back in the project lists, task search and auto mode.", plain(&out["key"]))
-    })
-}
-
-fn projects_export(client: &Projects, key: &str) -> Result<String> {
-    let out = client.get(&client.file_url(key)?)?;
-    let shown = if key == WORKSPACE { WORKSPACE.to_string() } else { plain(&out["project"]) };
-    Ok(with_revision(&shown, &out["revision"], out["text"].as_str().unwrap_or("")))
+    let file = &out["file"];
+    let shown = if key == WORKSPACE { WORKSPACE.to_string() } else { plain(&file["key"]) };
+    Ok(with_revision(&shown, &revision(file), file["text"].as_str().unwrap_or("")))
 }
 
 /// A project file (or the workspace's) as core takes it: the revision line it was exported with, if any,
@@ -956,7 +932,7 @@ impl<'a> ProjectFile<'a> {
 }
 
 /// `pointman projects check FILE...`: each file checked by core's own parser, as an apply would take it,
-/// with nothing saved (`?dry_run=true`; MB-379). Lines as cli.py's check printed them: `FILE: ok`, else
+/// with nothing saved (`dry_run`; MB-379). Lines as cli.py's check printed them: `FILE: ok`, else
 /// `FILE:LINE:COLUMN: problem` for each. False when any had problems.
 fn projects_check(client: &Projects, files: &[String]) -> Result<bool> {
     let mut ok = true;
@@ -972,9 +948,8 @@ fn projects_check(client: &Projects, files: &[String]) -> Result<bool> {
                 continue;
             }
         };
-        // no If-Match: a file exported long ago is still checked, as the file would win
-        let url = format!("{}?dry_run=true", client.file_url(&f.key)?);
-        let (status, out) = client.core.request("PUT", &url, Some(&json!({"text": f.body})), &[])?;
+        // no revision: a file exported long ago is still checked, as the file would win
+        let (status, out) = client.file(&f.key, "Update", json!({"text": f.body, "dryRun": true}))?;
         match status {
             200 | 201 => println!("{file}: ok"),
             422 if !f.problems(&out).is_empty() => {
@@ -995,9 +970,11 @@ fn projects_check(client: &Projects, files: &[String]) -> Result<bool> {
 fn projects_apply(client: &Projects, text: &str, key: Option<&str>, force: bool) -> Result<(String, String)> {
     let f = ProjectFile::read(text, key)?;
     let (head, workspace, key) = (&f.head, f.workspace, f.key.as_str());
-    let tag = head.as_ref().filter(|_| !force).map(|h| h.1.clone());
-    let headers: Vec<(&str, &str)> = tag.as_deref().map(|t| vec![("If-Match", t)]).unwrap_or_default();
-    let (status, out) = client.core.request("PUT", &client.file_url(key)?, Some(&json!({"text": f.body})), &headers)?;
+    let mut req = json!({"text": f.body});
+    if let Some(h) = head.as_ref().filter(|_| !force) {
+        req["revision"] = json!(h.1.parse::<i32>().with_context(|| format!("revision {}: too large", h.1))?);
+    }
+    let (status, out) = client.file(key, "Update", req)?;
     if status == 422 {
         let probs: Vec<String> = f
             .problems(&out)
@@ -1036,8 +1013,9 @@ fn projects_apply(client: &Projects, text: &str, key: Option<&str>, force: bool)
         bail!("server: {}", plain(&out["message"]));
     }
     let summary = apply_summary(key, &out);
-    let shown = if workspace { WORKSPACE.to_string() } else { plain(&out["project"]) };
-    Ok((with_revision(&shown, &out["revision"], out["text"].as_str().unwrap_or("")), summary))
+    let file = &out["file"];
+    let shown = if workspace { WORKSPACE.to_string() } else { plain(&file["key"]) };
+    Ok((with_revision(&shown, &revision(file), file["text"].as_str().unwrap_or("")), summary))
 }
 
 /// The file's `[project]` key, when it has one in capitals.
@@ -1050,12 +1028,14 @@ fn project_key(body: &str) -> Option<String> {
     ok.then(|| key.to_string())
 }
 
-/// "MB: 2 create, 1 update; new: MB-1 (projects), MB-2 (spec) (revision 3)": operations counted by
-/// kind, in order of their names; new items in the order core made them.
+/// "MB: 2 create, 1 update; new: MB-1 (projects), MB-2 (spec) (revision 3)": changes counted by
+/// kind (as the file's words name them: OP_MILESTONE_CREATE is milestone.create), in order of their names; new
+/// items in the order core made them.
 fn apply_summary(key: &str, out: &Value) -> String {
     let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
-    for o in out["operations"].as_array().into_iter().flatten() {
-        *counts.entry(plain(&o["op"])).or_default() += 1;
+    for c in out["changes"].as_array().into_iter().flatten() {
+        let op = plain(&c["op"]).trim_start_matches("OP_").to_lowercase().replacen('_', ".", 1);
+        *counts.entry(op).or_default() += 1;
     }
     let kinds: Vec<String> = counts.iter().map(|(op, n)| format!("{n} {op}")).collect();
     let mut made: Vec<(String, String)> = out["created"]
@@ -1072,7 +1052,7 @@ fn apply_summary(key: &str, out: &Value) -> String {
         "{key}: {}{} (revision {})",
         if kinds.is_empty() { "nothing to change".to_string() } else { kinds.join(", ") },
         if made.is_empty() { String::new() } else { format!("; new: {}", made.join(", ")) },
-        plain(&out["revision"])
+        plain(&revision(&out["file"]))
     )
 }
 
@@ -1108,80 +1088,6 @@ fn py_repr(v: &Value) -> String {
                 o.iter().map(|(k, v)| format!("{}: {}", py_repr(&Value::String(k.clone())), py_repr(v))).collect();
             format!("{{{}}}", pairs.join(", "))
         }
-    }
-}
-
-/// `pointman tasks search`: a number or ref as typed (286, MB-28), or words, best match first and
-/// open ones first: the apps' task menu's search (GET /v1/.../items?q=). `pointman tasks move`: see [`move_task`].
-pub fn tasks(a: TasksArgs) -> Result<()> {
-    let client = Projects::connect(a.token.as_deref(), a.server.as_deref(), "tasks")?;
-    if a.action == "move" {
-        return move_task(&client, &a);
-    }
-    let (q, limit) = (a.query.join(" "), a.limit.to_string());
-    let project = a.project.as_ref().map(|p| p.to_uppercase());
-    let mut params = vec![("q", q.as_str()), ("limit", limit.as_str())];
-    if let Some(p) = &project {
-        params.push(("project", p));
-    }
-    if !a.all {
-        params.push(("open", "true"));
-    }
-    if a.mine {
-        params.push(("mine", "true"));
-    }
-    let out = client.get(&format!("/v1/workspaces/{}/items{}", client.ws()?, api::query(&params)))?;
-    let items = out["items"].as_array().cloned().unwrap_or_default();
-    if a.json {
-        println!("{}", serde_json::to_string_pretty(&items)?);
-        return Ok(());
-    }
-    if items.is_empty() {
-        println!("no tasks match{}", if a.all { "" } else { " (--all looks in done ones too)" });
-        return Ok(());
-    }
-    for it in &items {
-        let owner = person(&it["owner"]).unwrap_or("-".into());
-        let r = it["ref"].as_str().filter(|r| !r.is_empty()).map(str::to_string).unwrap_or_else(|| plain(&it["id"]));
-        println!("{r:<9} {:<12} {owner:<12} {}", plain(&it["state"]), plain(&it["title"]));
-    }
-    Ok(())
-}
-
-/// `pointman tasks move MB-12 GTM [--epic GTM-3]`, the twin of /tasks move (MB-625): the task goes to another
-/// project with everything under it, keeping its id, history, posts and links (the item PATCH's `project`). It
-/// gets a ref there, and its old one still opens it.
-fn move_task(client: &Projects, a: &TasksArgs) -> Result<()> {
-    let [task, key] = a.query.as_slice() else {
-        bail!("usage: pointman tasks move <task> <KEY> [--epic REF] (MB-12 GTM)")
-    };
-    let key = key.to_uppercase();
-    let mut body = json!({"project": key});
-    if let Some(epic) = &a.epic {
-        body["parent"] = json!(epic);
-    }
-    let path = format!("/v1/workspaces/{}/items/{}", client.ws()?, api::part(task));
-    let was = client.get(&path)?;
-    let (status, now) = client.core.request("PATCH", &path, Some(&body), &[])?;
-    if status != 200 {
-        bail!("server: {}", plain(&now["message"]));
-    }
-    if a.json {
-        println!("{}", serde_json::to_string_pretty(&now)?);
-        return Ok(());
-    }
-    let (from, to) = (plain(&was["ref"]), plain(&now["ref"]));
-    println!("moved {from} to {key}: it's {to} now, with its history, posts and links; {from} still opens it");
-    Ok(())
-}
-
-/// A task's owner as a handle (`loupe`), or as the Ref core moves its task fields to (MB-611,
-/// docs/dev/references.md): its `label`, `@loupe`. Both read the same until every client has moved.
-fn person(v: &Value) -> Option<String> {
-    match v {
-        Value::String(s) if !s.is_empty() => Some(format!("@{}", s.trim_start_matches('@'))),
-        Value::Object(_) => v["label"].as_str().filter(|l| !l.is_empty()).map(str::to_string),
-        _ => None,
     }
 }
 
@@ -1269,27 +1175,17 @@ mod tests {
     #[test]
     fn apply_summaries_as_python_prints_them() {
         let out = json!({
-            "revision": 3,
-            "operations": [{"op": "create"}, {"op": "update"}, {"op": "create"}],
-            "created": {"projects": "MB-1", "core": "MB-3", "spec": "MB-2", "gone": null},
+            "file": {"key": "MB", "revision": 3},
+            "changes": [{"op": "OP_CREATE"}, {"op": "OP_UPDATE"}, {"op": "OP_CREATE"}, {"op": "OP_MILESTONE_CREATE"}],
+            "created": {"projects": "MB-1", "core": "MB-3", "spec": "MB-2"},
         });
         assert_eq!(
             apply_summary("MB", &out),
-            "MB: 2 create, 1 update; new: MB-1 (projects), MB-2 (spec), MB-3 (core) (revision 3)"
+            "MB: 2 create, 1 milestone.create, 1 update; new: MB-1 (projects), MB-2 (spec), MB-3 (core) (revision 3)"
         );
-        let none = json!({"revision": 4, "operations": [], "created": {}});
+        let none = json!({"file": {"revision": 4}});
         assert_eq!(apply_summary("workspace", &none), "workspace: nothing to change (revision 4)");
-    }
-
-    #[test]
-    fn a_tasks_owner_as_a_handle_or_a_ref() {
-        let r = json!({"kind": "agent", "id": "mem_7", "label": "@loupe", "url": "pointman://member/loupe",
-                       "state": "open"});
-        assert_eq!(person(&r).as_deref(), Some("@loupe"));
-        assert_eq!(person(&json!("loupe")).as_deref(), Some("@loupe"));
-        for none in [json!(null), json!(""), json!({"kind": "agent", "label": ""})] {
-            assert_eq!(person(&none), None, "{none}");
-        }
+        assert_eq!(apply_summary("workspace", &json!({"file": {}})), "workspace: nothing to change (revision 0)");
     }
 
     #[test]

@@ -6,19 +6,28 @@ import time
 
 from messageboard.server import db
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
+from tests.test_typed_conversations import new_thread
+from tests.test_typed_events import cursor, since
+from tests.test_typed_projects import ok
+
+
+def number(typed_id: dict) -> int:
+    return int(typed_id["value"].rsplit("_", 1)[1])
 
 
 def test_a_run_says_which_item_it_works_on(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     base = "/v1/workspaces/ws_1"
-    c.post(f"{base}/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
-    c.post(f"{base}/items", json={"level": "epic", "title": "Presence", "parent": "MB"}, headers=james)         # MB-1
+    ok(c.post(f"{base}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}}, headers=james),
+       201)
+    epic = ok(c.post(f"{base}/epics", json={"project": {"key": "MB"}, "epic": {"work": {"title": "Presence"}}},
+                     headers=james), 201)["epic"]                                                             # MB-1
     for title in ("Activity", "Kanban"):                                                                        # MB-2, MB-3
-        c.post(f"{base}/items", json={"level": "task", "title": title, "parent": "MB-1"}, headers=james)
+        ok(c.post(f"{base}/tasks", json={"project": {"key": "MB"}, "task": {"work": {"title": title},
+                                                                           "epic": epic["id"]}}, headers=james), 201)
     general = channel_id(c, james, "general")
-    root = c.post(f"{base}/channels/ch_{general}/threads", json={"title": "Work", "text": "@scene please do MB-3"},
-                  headers=james).json()
-    thread = int(root["id"][4:])
+    root = new_thread(c, james, "Work", "@scene please do MB-3", channel=f"ch_{general}")
+    thread = number(root["id"])
 
     def run_in(channel: int, thread_id: int, trigger: int | None) -> int:
         conn = db.connect(env["data"] / "board.db")
@@ -31,27 +40,35 @@ def test_a_run_says_which_item_it_works_on(env):  # noqa: F811
             conn.close()
 
     def item(run: int) -> dict | None:
-        runs = {r["id"]: r for r in c.get(f"{base}/runs?active=true", headers=james).json()["items"]}
-        assert c.get(f"{base}/runs/run_{run}", headers=james).json()["item"] == runs[f"run_{run}"]["item"]
-        return runs[f"run_{run}"]["item"]
+        """The run's item as the at-work page has it: its RunItem, with the task's summary from linked."""
+        listed = ok(c.get(f"{base}/runs", params={"active": True}, headers=james))
+        runs = {r["id"]["value"]: r for r in listed["runs"]}
+        one = ok(c.get(f"{base}/runs/run_{run}", headers=james))
+        assert one["run"].get("item") == runs[f"run_{run}"].get("item")
+        got = runs[f"run_{run}"].get("item")
+        if got is None:
+            return None
+        summary = next(t for t in listed["linked"]["tasks"] if t["id"] == got["item"]["task"])
+        return {**summary, "how": got["how"]}
 
     run = run_in(general, thread, thread)
     got = item(run)                                           # the post that woke it names MB-3
-    assert (got["ref"], got["title"], got["how"], got["state"]) == ("MB-3", "Kanban", "mentioned", "Backlog")
-    assert got["epic"]["ref"] == "MB-1" and got["epic"]["title"] == "Presence"
-    cursor = c.get(f"{base}/events", headers=james).json()["next"]
-    c.post(f"{base}/items/MB-2/moves", json={"to": "active"}, headers=scene)    # it changes MB-2: that's its work now
-    assert (item(run)["ref"], item(run)["how"]) == ("MB-2", "changed")
-    said = c.get(f"{base}/events?after={cursor}", headers=james).json()["items"]
-    assert any(e["type"] == "run.updated" and (e.get("run") or {}).get("item", {}).get("ref") == "MB-2" for e in said)
+    assert (got["ref"], got["title"], got["how"], got["state"]["name"]) == ("MB-3", "Kanban", "HOW_MENTIONED", "Backlog")
+    assert ok(c.get(f"{base}/tasks/MB-3", headers=james))["task"]["epic"] == epic["id"]   # (its epic: Presence)
+    after = cursor(c, james)
+    ok(c.post(f"{base}/tasks/MB-2:transition", json={"to": "active"}, headers=scene))  # it changes MB-2: its work now
+    assert (item(run)["ref"], item(run)["how"]) == ("MB-2", "HOW_CHANGED")
+    said = since(c, james, after)
+    mb2 = ok(c.get(f"{base}/tasks/MB-2", headers=james))["task"]["id"]
+    assert any(((e.get("runUpdated") or {}).get("run") or {}).get("item", {}).get("item") == {"task": mb2}
+               for e in said.get("events", []))
     # in an item's own thread: that item, whatever it changes
-    own = c.post(f"{base}/items/MB-3/thread", headers=james).json()["thread"]
-    projects = int(c.get(f"{base}/threads/{own}", headers=james).json()["channel"][3:])
+    own = ok(c.post(f"{base}/tasks/MB-3:discuss", headers=james))["task"]["work"]["thread"]["value"]
+    projects = number(ok(c.get(f"{base}/threads/{own}", headers=james))["thread"]["channel"])
     there = run_in(projects, int(own[4:]), None)
-    assert (item(there)["ref"], item(there)["how"]) == ("MB-3", "thread")
+    assert (item(there)["ref"], item(there)["how"]) == ("MB-3", "HOW_THREAD")
     # a run with no item in sight has none
-    plain = run_in(general, int(c.post(f"{base}/channels/ch_{general}/threads", json={"title": "Chat", "text": "hi"},
-                                       headers=james).json()["id"][4:]), None)
+    plain = run_in(general, number(new_thread(c, james, "Chat", "hi", channel=f"ch_{general}")["id"]), None)
     assert item(plain) is None
     # the first ref a post names that is an item, however many it names: looked up together, so the list
     # costs the same for a post naming twenty as for one naming one (loupe, thread 2800 [5063]: 74 lookups)
@@ -61,12 +78,12 @@ def test_a_run_says_which_item_it_works_on(env):  # noqa: F811
         r = c.get(f"{base}/runs", headers=james)
         return int(re.search(r'desc="(\d+) statements"', r.headers["server-timing"])[1])
 
-    one = c.post(f"{base}/channels/ch_{general}/threads", json={"title": "One", "text": "MB-3 please"}, headers=james)
-    run_in(general, int(one.json()["id"][4:]), int(one.json()["id"][4:]))
+    one = number(new_thread(c, james, "One", "MB-3 please", channel=f"ch_{general}")["id"])
+    run_in(general, one, one)
     statements()                                              # the token's first call notes it was seen
     before = statements()
-    many = c.post(f"{base}/channels/ch_{general}/threads", headers=james, json={
-        "title": "Refs", "text": "UTF-8, ISO-8601, MB-99, " + ", ".join(f"XY-{i}" for i in range(20)) + ", MB-2, MB-3"})
-    lots = run_in(general, int(many.json()["id"][4:]), int(many.json()["id"][4:]))
-    assert (item(lots)["ref"], item(lots)["how"]) == ("MB-2", "mentioned")
+    many = number(new_thread(c, james, "Refs", "UTF-8, ISO-8601, MB-99, " + ", ".join(f"XY-{i}" for i in range(20)) +
+                             ", MB-2, MB-3", channel=f"ch_{general}")["id"])
+    lots = run_in(general, many, many)
+    assert (item(lots)["ref"], item(lots)["how"]) == ("MB-2", "HOW_MENTIONED")
     assert statements() == before

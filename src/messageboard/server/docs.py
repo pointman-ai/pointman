@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 
 from ..env import env
+from ..typed import jobparams
 from . import db
 
 KIND = "docs.publish"
@@ -40,7 +41,7 @@ def queue(conn, *, commit: str, member_id: int, by: str, workspace_id: int = 1) 
     one already waiting, moved to it."""
     known = {r["name"]: {"url": r["url"], "space": r["space"], "sha": r["sha"]} for r in pages(conn, workspace_id)}
     owner = conn.execute("SELECT handle FROM members WHERE id = ?", (db.owner_member(conn),)).fetchone()["handle"]
-    params = {"repo": repo(), "commit": commit, "person": owner, "pages": known}
+    params = jobparams.params(KIND, {"repo": repo(), "commit": commit, "person": owner, "pages": known})
     waiting = conn.execute("SELECT id FROM requests WHERE kind = ? AND status = 'queued' AND workspace_id = ? "
                            "ORDER BY id LIMIT 1", (KIND, workspace_id)).fetchone()
     t = db.now()

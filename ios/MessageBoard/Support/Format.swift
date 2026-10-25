@@ -121,7 +121,7 @@ enum BareLinks {
 }
 
 /// Agents cite threads and posts by number: "thread 217" in a post links to the thread
-/// (messageboard://thread/217), and "[2578]", the way read_thread shows a post, to that post
+/// (messageboard://thread/217), and "[2578]", the way get_thread shows a post, to that post
 /// (messageboard://message/2578), which opens its thread there.
 enum ThreadRefs {
     private static let ref = try! NSRegularExpression(pattern: #"(?<![\w/])[Tt]hread #?(\d+)\b"#)
@@ -387,15 +387,9 @@ enum ExtensionLinks {
 
     /// The rules of the extensions some node runs, from the extensions list. GitHub's pills are its own.
     static func rules(from list: [BoardV1.Extension]) -> [Rule] {
-        struct Detail: Decodable {
-            struct Raw: Decodable { let kind: String; let match: String; let show: [String]? }
-            let links: [Raw]?
-        }
         let running = list.filter { i in i.id != "github" && (i.nodes ?? []).contains { $0.state == "running" } }
         return running.flatMap { i -> [Rule] in
-            guard let data = try? JSONEncoder().encode(i.detail),
-                  let links = (try? JSONDecoder().decode(Detail.self, from: data))?.links else { return [] }
-            return links.map { Rule(ext: i.id, name: i.name, kind: $0.kind, match: $0.match, show: $0.show ?? []) }
+            (i.links ?? []).map { Rule(ext: i.id, name: i.name, kind: $0.kind, match: $0.match, show: $0.show) }
         }
     }
 

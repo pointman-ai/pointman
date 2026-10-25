@@ -44,6 +44,7 @@ import logging
 import re
 import tarfile
 
+from ..typed import jobparams
 from . import agent_registry, approvals, avatars, board, db, dependencies, extension_releases, memory, needs
 
 log = logging.getLogger("messageboard.spawning")
@@ -468,15 +469,16 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
     rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at,
                                                 status, workspace_id)
                           VALUES ('spawn', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                       (db.dumps({"handle": handle, "type": kind, "dir": folder, "thread_id": thread_id,
-                                  "channel_id": channel_id, "spawned_by": spawner_id, "card_id": mid,
-                                  **({"model": model} if model else {}),
-                                  # the node checks it has the package; ready() seeds the registry from it
-                                  **({"profile": profile, "profile_version": version,
-                                      "resident": made.agent.resident} if made is not None else {}),
-                                  **({"task": task} if task else {}),
-                                  # waiting on its setup card: the job goes once that's done (release)
-                                  **({"setup": {"approvals": cards}} if setup else {})}),
+                       (db.dumps(jobparams.params("spawn", {
+                           "handle": handle, "type": kind, "dir": folder, "thread_id": thread_id,
+                           "channel_id": channel_id, "spawned_by": spawner_id, "card_id": mid,
+                           **({"model": model} if model else {}),
+                           # the node checks it has the package; ready() seeds the registry from it
+                           **({"profile": profile, "profile_version": version,
+                               "resident": made.agent.resident} if made is not None else {}),
+                           **({"task": task} if task else {}),
+                           # waiting on its setup card: the job goes once that's done (release)
+                           **({"setup": {"approvals": cards}} if setup else {})})),
                         spawner["handle"], spawner_id, machine, t, t, "setup" if setup else "queued",
                         ws)).fetchone()[0]
     return {"handle": handle, "type": kind, "label": label, "machine": machine, "dir": folder,
@@ -493,14 +495,14 @@ def _what(plan: list[dict]) -> str:
     """What a setup card's calls do, in words: 'add opendesign, install opendesign'."""
     words = []
     for step in plan:
-        tail = step["path"].rsplit("/", 1)[-1]
-        if step["method"] == "PUT":
-            words.append(f"give it {step['path'].split('/')[-3]}")
-        elif tail == "install":
-            words.append(f"install {step['path'].split('/')[-2]}")
+        name, _, verb = step["path"].rsplit("/", 1)[-1].partition(":")   # a typed call's verb (dependencies.plan)
+        if verb == "grant":
+            words.append(f"give it {step['body']['name']}")
+        elif verb == "install":
+            words.append(f"install {name}")
         else:
             words.append(f"add {step['body']['repo']}" + (" (an unverified publisher's)"
-                                                          if step["body"].get("allow_unverified") else ""))
+                                                          if step["body"].get("allowUnverified") else ""))
     return ", ".join(words)
 
 
@@ -587,7 +589,8 @@ def setup_ran(conn, a: dict, failed: str | None) -> None:
         return
     p = db.loads(req["params"], {}) or {}
     p["setup"] = {**p.get("setup", {}), "ran": True}
-    conn.execute("UPDATE requests SET params = ?, updated_at = ? WHERE id = ?", (db.dumps(p), db.now(), req["id"]))
+    conn.execute("UPDATE requests SET params = ?, updated_at = ? WHERE id = ?",
+                 (db.dumps(jobparams.params("spawn", p)), db.now(), req["id"]))
     update_card(conn, p.get("card_id"), note=f"Setting up on {req['machine']}: waiting for its node to install "
                                              "what it needs")
     release(conn, a["workspace_id"], req["machine"])
@@ -818,7 +821,7 @@ def _take_away(conn, m, actor) -> int:
     conn.execute("DELETE FROM tokens WHERE member_id = ?", (m["id"],))
     return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at)
                            VALUES ('despawn', ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (db.dumps({"handle": m["handle"]}), actor["handle"], actor["id"], m["spawned_machine"],
+                        (db.dumps(jobparams.params("despawn", {"handle": m["handle"]})), actor["handle"], actor["id"], m["spawned_machine"],
                          t, t)).fetchone()[0]
 
 

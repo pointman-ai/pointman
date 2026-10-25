@@ -109,7 +109,7 @@ def test_woken_sessions_get_the_thread_and_are_told_how_to_reply(world):
     ask = post(http, james, ch, "@scene the window light is too blue, warm it up?", thread_id=root["id"])
     prompt = node.take("agent.wake")["params"]["prompt"]
     # the prompt carries the thread so far and says exactly how to reply
-    assert "Loft v3 is up" in prompt and f"post_message(thread_id={root['id']}" in prompt
+    assert "Loft v3 is up" in prompt and f"create_post(thread={root['id']}, reply_to={ask['id']}, side=true" in prompt
     assert "leave the @ off" in prompt
     # and core took the post from the agent's inbox for it
     assert kept(data, "SELECT inbox_cursor FROM members WHERE handle = 'scene'") == ask["id"]
@@ -161,7 +161,7 @@ def test_long_messages_are_marked_as_cut_in_the_prompt():
     item = {"id": 7, "thread_id": None, "why": "mention", "author": "james", "channel": "#general",
             "body": "x " * 3000, "length": 6000, "root": 7, "context": []}
     text = prompt_v4("scene", [item])
-    assert "cut short: get_message(7) has all of it" in text
+    assert "cut short: get_post(7) has all of it" in text
     short = {**item, "body": "hi", "length": 2}
     assert "cut short" not in prompt_v4("scene", [short])
 
@@ -172,7 +172,7 @@ def test_a_reported_problem_goes_on_the_board_before_the_first_reply():
             "body": "the page is grey", "length": 16, "root": 7, "context": []}
     text = prompt_v4("scene", [item])
     rule = next(line for line in text.splitlines() if "goes on the board before your first reply" in line)
-    assert "find_items" in rule and "add_item" in rule and "In progress" in rule and "task_id" in rule
+    assert "list_tasks" in rule and "create_task" in rule and "In progress" in rule and "passes task" in rule
 
 
 def test_another_agents_post_in_a_thread_doesnt_wake_the_agents_in_it(world):
@@ -184,8 +184,8 @@ def test_another_agents_post_in_a_thread_doesnt_wake_the_agents_in_it(world):
     msg = post(http, james, ch, "@scene relight the loft please")
     node.finish(node.take("agent.wake")["params"]["run_id"])
     # scene is in the thread now (it replied); an update from another agent doesn't wake it
-    assert not call(http, world["scene"], "post_message", thread_id=msg["id"], text="Relit, 4200K.")[1]
-    assert not call(http, editor, "post_message", thread_id=msg["id"], text="FYI the cut uses this shot.")[1]
+    assert not call(http, world["scene"], "create_post", thread=msg["id"], blocks=["Relit, 4200K."])[1]
+    assert not call(http, editor, "create_post", thread=msg["id"], blocks=["FYI the cut uses this shot."])[1]
     node.quiet()
     # James answering in the thread does
     post(http, james, ch, "Can you make it a bit warmer?", thread_id=msg["id"])

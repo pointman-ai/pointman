@@ -63,7 +63,8 @@ service Blocks {   // a block is a resource inside its post (James, [19446])
 | MoveBlock (custom) | POST …/blocks/{block}:move | move_block | pointman blocks move |
 | a request field | body or query | a tool input | a flag or argument |
 
-Today's tool names change with the conventions (`post_message` becomes `create_post`); pre-release, without aliases.
+The tools took these names at the switch (TYPES-12: `post_message` became `create_post`), pre-release, without
+aliases; the table below has each old name.
 The full drafts are in `proto/pointman/v1`.
 
 ## Every value has a real type
@@ -274,6 +275,431 @@ changes on the wire for anyone until then.
 9. **The switch (TYPES-12).** Core, the nodes, the CLI, the apps and every extension in one release; buf breaking
    checks against it from then on.
 
+## Step 1 as built (TYPES-4, on `shipwright/types`)
+
+- **Lint:** proto/buf.yaml, buf's STANDARD rules, checked in core's tests (tests/test_types_proto.py, `npx
+  @bufbuild/buf@1.75.0 lint`). STANDARD wants each call's own response, so every call answers `<Call>Response`: its
+  resource and `Linked`, the summaries of what it links. `buf breaking` starts at the switch.
+- **Python types:** proto/tools/gen.sh writes google.protobuf classes, typed by their .pyi, into src/pointman (and
+  buf.validate's into src/buf), plus src/pointman/descriptors.pb, every file with its comments. google.api and
+  google.type come from googleapis-common-protos; protovalidate (2.1) checks a message against its rules. A test
+  fails while the generated files are stale.
+- **No plugin for the doors:** core derives them at start from descriptors.pb (messageboard/typed/doors.py, which
+  proto/tools/surfaces.py now calls), as the CLI derives its commands through buffa's reflection. Same rules,
+  read at run time, nothing generated per call.
+- **Routes:** messageboard/typed/routes.py builds each implemented call's route from its doors, served under
+  `/next/v1/…` beside today's `/v1` until the switch: standard JSON in and out, unknown fields refused (400),
+  protovalidate's violations as 422 `{"error": {"violations": [{field, message}]}}`, and only the call's callers let
+  through (deleting a post is a person's).
+- **MCP tools:** messageboard/typed/mcp.py makes each implemented call agents may make a tool, named and
+  described by its doors (create_post, list_posts, get_post; delete_post is a person's). Ids are taken as their
+  text, a task as its id or ref, and a post's blocks as words or protobuf JSON; the workspace is the caller's. From
+  step 4 they were served at /next/mcp, every area's (below), and from the switch (TYPES-12) at /mcp.
+- **OpenAPI:** messageboard/typed/openapi.py, served at `/next/openapi.json`: each implemented call's path from its
+  doors, each message as its standard JSON's schema (camelCase, ids as `{value}` objects, 64-bit numbers as strings,
+  Timestamps as date-time), the .proto's comments as descriptions, protovalidate's required fields as `required`.
+  The apps' Swift client comes from it (TYPES-11).
+- **Posts:** messageboard/typed/posts.py answers PostService over today's routes. A post's words are its block 1,
+  `block_<post × 100 + 1>` for now: a placeholder, since nothing keeps it before the switch. Step 2 keeps blocks in
+  their own table, ids from its own sequence (a post may have any number, nested in stacks too: cairn, [19679]),
+  and a post made before then gets real block ids when it's moved in. What /v1 has of it
+  beyond words (its blocks, a chart, files…) is said in an Empty block, not dropped, until step 2 (cairn, [19677]). A post's words are its text blocks;
+  other block families come with step 2. `/posts create|list|get|delete` are the slash twins of `pointman posts`.
+- **Rust types:** node/build.rs runs buffa over src/pointman/descriptors.pb (no protoc on any build), so the node
+  and CLI's types are always the checked-in descriptors' (node/src/types.rs): standard JSON through serde, and
+  reflection with our options readable. Tests round-trip a post with core's own JSON.
+- **The CLI's commands:** `pointman posts create|list|get|delete` are built when it starts, from the same descriptors
+  (node/src/cli/doors.rs ports doors.py over buffa's reflection; typed.rs makes the commands and calls). A test runs
+  proto/tools/surfaces.py and holds every service's doors, and each posts command's usage, arguments and flags,
+  equal to core's. They sign in as `tasks` does (an agent's or person's token); `delete` goes through the person's
+  approval card.
+
+## Step 2: typing an area (TYPES-5)
+
+Each area of today's /v1 (its OpenAPI tag) becomes `proto/pointman/v1/<area>_service.proto`, starting from its draft
+in proto/draft (proto/tools/from_openapi.py), and gets core's implementation beside posts'. One area at a time:
+
+1. **Resources first.** What the area's calls act on becomes a resource message with `google.api.resource` and its
+   pattern (`workspaces/{workspace}/secrets/{secret}`), its own id type from ids.proto (every id core hands out today
+   is there, defined once; a new kind of id goes there through shipwright, never in an area's file), and field behaviors
+   (OUTPUT_ONLY for what core sets, IDENTIFIER for its id). Reuse a resource another file has; never redefine one.
+   A resource outside any workspace (yours: your config, your themes, your devices) has a `me/…` pattern
+   (`me/themes/{theme}`), and its requests have no `workspace` field (typesfiles, 5918 [19696]).
+2. **Calls by convention.** Standard names where they fit (List, Get, Create, Update, Delete: the route follows from
+   the resource), a verb otherwise (`ArchiveProject`: `POST …:archive`). A verb acts on an item when its request
+   names it (a field of the resource's name, or its id), else on the whole collection (`RecallMemories`, `OpenDm`:
+   `POST …/dms:open`, AIP-136). A resource's declared `plural` (`me`, `memories`) names its group; else the rule does
+   (Memory, Memories). Each call answers `<Call>Response` with the
+   resource and `Linked`. Lists take `PageRequest page` and answer `PageInfo page`.
+3. **Real types for every field.** Ids as their messages, refs as `<Kind>Ref`, times as Timestamps, kinds and states as
+   prefixed enums, Markdown and titles with `(pointman.v1.text)`, every limit and format as a protovalidate rule. A
+   `google.protobuf.Struct` stays only where the data is truly free-form (an extension's own settings), with a comment
+   saying so.
+4. **Who may call.** `(pointman.v1.callers)` only where it isn't people and agents.
+5. **Comments are the help.** The comment above each call and field becomes its route's docs, its MCP tool's
+   description and its CLI help: write them for that reader, short.
+6. **Implement and test.** `messageboard/typed/<area>.py` answers each call over today's route functions, as posts.py
+   does, and its tests go through `/next`, the MCP tools and the CLI's doors.
+   Not typed, by design: what comes from outside in its own shape (GitHub's signed webhook body) and bytes (a package,
+   a file's content) stay plain routes. Deprecated aliases (`/integrations`) go rather than get types.
+7. **Clear the TODOs.** An area is done when its draft has no `TODO(types)` left, buf lint passes, and its draft file
+   is deleted.
+
+## Job kinds' params (TYPES-6)
+
+Each built-in job kind's params, and its result where it gives one, is its own message in jobs.proto:
+`JobParams` and `JobResult` are oneofs with one member per kind, named for it with dots as underscores
+(`secret.reveal` is `secret_reveal`). An extension's own command (`rota.status`) keeps a `google.protobuf.Struct` in
+`extension`. `Job.params` and `Job.result` are these.
+
+| Part | Where |
+|---|---|
+| The 36 kinds | jobs.proto. agent.run, client.install and agent.profile are words a node lists, never jobs: no message |
+| Today's JSON both ways | core: typed/jobparams.py; the node: node/src/jobparams.rs (the same rules, over buffa's descriptors) |
+| One job of each kind | proto/fixtures/jobs/<kind>.json: today's JSON and the standard JSON, read by both sides' tests |
+| Core making a job | `jobparams.params(kind, today)` at every place: through the message and its rules, then sent unchanged |
+| The node reading one | `jobparams::params::<XParams>(&cmd.params)`, strict, naming a field of the wrong type; results through `value` |
+
+- **Until the switch the wire is today's JSON:** the same fields under the same names (`from` and `for` by their JSON
+  names). Where the type doesn't say how a field goes, `(pointman.v1.v1_form)` does: an id as core's number (12, not
+  thr_12), a Timestamp as unix seconds, a Duration in milliseconds. Otherwise an id is its text, a Timestamp RFC 3339,
+  a Duration seconds and an enum its word in lower case. At the switch the wire's bridge goes; core's rows keep today's dicts, so `params_pb`/`params_dict` and `v1_form` stay as their mapping (below, "The switch").
+- **Null, an empty list and an empty map are the same as leaving a field out**, as every reader takes them. A map's
+  null value (an MCP record's secret with no seal here) is an empty message.
+- **Readers skip what they don't know:** an unknown kind goes to `extension`, an unknown field or word is skipped.
+  Reading a whole job (`params_pb`) also skips a value of the wrong type; one kind's reader refuses it.
+- **Core builds strictly under test:** params that don't come back the same, or break their rules, raise there and
+  are logged and sent as they are in production. Params rewritten after a job ends (a trimmed record) stay as they are.
+
+## Step 4 as built (TYPES-7, on `shipwright/types`)
+
+- **Every call agents may make is a tool** (messageboard/typed/mcp.py): each implemented call whose `callers` include
+  agents, named and described by its doors, its inputs the door's (each put where its `at` says in the request:
+  `title` in a task's `work`, `after` in its `page`). People-only calls aren't tools. Ids are taken as their text or
+  number, refs as an id or a name, kinds as the words people type, dates as YYYY-MM-DD, times as RFC 3339, durations
+  as people write them (45m, 1h30m, 90s), any other message as its JSON. Each input's description is its field's
+  comment, its type and its limits.
+- **Served at /next/mcp until the switch**, a server of its own, so /mcp keeps today's 65 hand-written tools
+  (shipwright, 5918 [19885]): on one server, a typed tool with a hand-written one's name (list_channels and 8 more)
+  would be dropped without a word, and every agent would get 170 more tools.
+- **Answers are text** (messageboard/typed/text.py; its rules are its docstring): `field: value` lines, ids named by
+  the response's Linked (`@scene (mem_7)`), flat lists as tables, `more: after=<next>`. The CLI prints the same,
+  held equal by a test over proto/tools/text.py (pm-cli, 5918 [19923]).
+- **tests/test_typed_mcp.py** holds the served tools to the calls agents may make, and each tool's inputs (names,
+  order, required, JSON types, descriptions) to its request's .proto fields.
+- **Today's inbox and asking tools have typed twins**, each by the tool's own functions (typesinbox, 5918 [19899]):
+  TakeInbox is check_inbox's take, and wait_for_inbox's with `wait` (an async call, woken by core's change feed);
+  RaiseNeedRecord and ClearNeedRecord are raise_need and clear_need, for agents only. CreatePost and CreateThread take
+  what post_message has beyond words: a decision as an Ask block, `needs`, `expect` (a Duration, kept as 45m) and
+  `waiting_on`.
+- **The asks, your profile and your secrets** (typesasks, 5918 [19901]), each by the tool's own functions and
+  limits: UpdateMe and RevokeSecret opened to agents (an agent renames only itself; revokes a whole item only if it
+  stored it), GenerateAvatar, AskSecret (request_secret), AskMcpServer (request_access) and CreatePermission without
+  a list (request_permission's rule for the agent's own session).
+- **Today's tools and their twins:** 9 keep their names, 33 take their call's (whoami → get_me, post_message →
+  create_post…; the names are James's to agree, through shipwright), 10 got new calls above, 13 stay hand-written
+  (below). Where a twin differs: run_on_machine's `split` is CreateJob's `split` (the machines running the
+  extension from ext_commands.machines_running, both); update_chart's `append_rows` is update_block with the whole block; read_thread is get_thread, then
+  update_thread_read_state; react's toggle is create_reaction and delete_reaction.
+- **Hand-written tools that stay until a plan for them** (shipwright's TYPES task): the 5 pane tools (open_pane,
+  move_pane, close_pane, update_pane, read_layout: PaneService is a person's own panes; an agent acts on the panes
+  of the person it works for), the 3 terminal tools (terminal_send, terminal_read, terminal_wait: they drive a shell
+  through its node and wait for its answer), share_file (the agent's machine reads the file and makes its proxies)
+  and the 4 secret tools that seal or open a value on the agent's own machine (share_secret, save_secret,
+  store_secret, use_secret).
+
+## Today's tool names at the switch (TYPES-12)
+
+From the switch /mcp serves the .proto's calls agents may make, under their derived names (James's pick for all 33,
+no aliases: 19837 [19891]), beside the 13 tools still written by hand (`mcp_tools.HAND_WRITTEN`: share_file,
+share_secret, save_secret, store_secret, use_secret, terminal_send, terminal_read, terminal_wait, open_pane,
+move_pane, close_pane, update_pane, read_layout). This table is the one place the old names stay, for history.
+
+| Before the switch | From the switch |
+|---|---|
+| post_message | create_post (thread, blocks, reply_to, side, side_of, also_in_thread, task, needs, expect, waiting_on); a new thread: create_thread (channel, title, blocks); someone's DM: create_thread (channel="@james"); a decision: an Ask block with a choice; settles: settle_decision; choice: answer_decision |
+| post_chart, update_chart | a chart block in create_post's blocks; update_block |
+| read_thread, get_message, read_channel | get_thread (include_posts; a side thread: list_posts side_of; read: update_thread_read_state), get_post, list_threads |
+| check_inbox, wait_for_inbox | take_inbox (limit; wait for the wait); list_inbox peeks |
+| who_is_available, whoami, set_name, set_profile | list_available, get_me, update_me (handle, name, description) |
+| react, search | create_reaction / delete_reaction, search_posts / search_threads |
+| remember, recall, forget | create_memory, recall_memories, delete_memory |
+| my_work, find_items, add_item, update_item | list_tasks (member, query), create_task / create_epic, update_task (a state: transition_task) |
+| read_project, edit_project, read_workflow | get_project_file, update_project_file, get_workflow |
+| get_asset, add_asset_note | get_file, create_note |
+| run_on_machine, request_status | create_job (split, thread), get_job |
+| start_sync, stop_sync | create_sync, delete_sync |
+| request_secret, request_access, request_permission | ask_secret, ask_mcp_server, create_permission |
+| list_permissions, add_extension, remove_extension | list_permission_rules, install_extension, uninstall_extension |
+| raise_need, clear_need | raise_need_record, clear_need_record |
+| usage, telemetry_layout | get_usage, get_telemetry and update_telemetry_layout |
+| connect_github | offer_github_app, connect_github_installations |
+| generate_avatar, get_profile, list_channels, create_channel, list_members, list_secrets, revoke_secret, list_syncs, list_workflows, save_workflow, test_workflow | the same names, as their calls take them |
+
+## Step 5 as built (TYPES-8, on `shipwright/types`)
+
+- **Every method is a command** (node/src/cli/typed.rs): 262 methods in 106 groups (11 of them an app's alone, below),
+  `pointman <group> <verb>`, built
+  when the CLI starts from the doors (doors.rs), so its arguments, flags and help are the .proto's. A list field
+  changes by its `--x-add` and `--x-remove` (each given as often as there are items), a map's entries are `key=value`,
+  and a page is `--after` and `--limit`. They aren't built when the first word is clap's alone (`pointman mcp`, hooks).
+- **Beside clap's own:** a group clap has too (`typed::SHARED`: agents, config, github, permissions, projects,
+  secrets, themes, workflows) keeps only what no method does: a machine's own work (`secrets run`, `config edit`,
+  `config set|unset` for node.* keys, `projects export|apply|check`, `workflows edit`, `agents
+  restart|export|add|remove`, `permissions add|remove`, `themes check`), an extension's verbs (`github add`) and what
+  isn't typed yet (`secrets add|share`, `themes new`). A hand-written verb a method does went, with no alias
+  (shipwright, 5918 [19887]): `tasks search` is `tasks list --query`, `health show` is `health list`, `nodes` is
+  `nodes list`, `workflows show` is `workflows get`, `workflows runs` is `workflow-runs list`, `secrets
+  allow|disallow` is `secrets update --access-add|--access-remove`, `secrets remove` is `secrets revoke`,
+  `permissions request` is `permissions create`, `permissions list` is `permission-rules list`, and `github
+  watch|unwatch|watching` is `github-watches create|delete|list`.
+- **What only an app does has no command:** a method only people may call, at a route an approval card never carries
+  (approvals.NEVER: a pairing, a device's key, an approval itself), is made in an app alone (James, 7431 [13870]).
+  Core's table marks those groups `app` (approvals, pairings, devices); `pointman devices list` stays the machine's own
+  read (/v1/node/devices, and whether this machine trusts each), beside the local `devices add|remove`.
+- **Who calls:** a method only people may call goes through the person's approval card on their device, as
+  `posts delete` did in step 1; the rest sign in with the caller's token, as before.
+- **What it prints** (node/src/cli/printer.rs): the same text core's MCP tools answer with (step 4), but for its paging
+  line (`more: --after <next>`); `--json` prints core's answer as it is. A test holds the two equal over sample answers,
+  through proto/tools/text.py.
+- **Slash commands from the same doors:** core's table (server/commands.py) has a command per group, docs/dev/commands.json
+  is written from it, and `/<group> <verb>` runs the method as the caller (typed/slash.py), so tests/cli_mirror.rs checks
+  the CLI against a table nobody writes by hand.
+
+## Step 7 as built (TYPES-10, on `typessocket/step7`)
+
+- **Where:** proto/pointman/node/v1/node_socket.proto, package `pointman.node.v1` (the node's own, apart from the
+  API's `pointman.v1`: the doors serve only `pointman.v1`). gen.sh and the node's build.rs take both.
+- **Both sides:** the node reads each request and writes each answer as the message (sessions.rs, moves.rs,
+  restarts.rs, health, reports.rs' gc, extensions/local.rs, approvals.rs, status.rs, socket.rs), and the CLI sends
+  and reads them (cli/agents.rs, cli/api.rs, hooks.rs, relay.rs, main.rs' `update`). `sessions::Request` and `LocalRequest`
+  / `LocalReply` are gone; the waker asks the sessions through typed methods.
+- **The same wire:** node/src/socketwire.rs writes a message in today's shape (the .proto names, every field of an
+  answer, `null` where the caller says, 64-bit numbers as numbers) and reads either name; socketwire's goldens hold
+  each op's line to what it was. A `Value`, `Struct` or `ListValue` writes a whole number within 2^53 as an integer
+  and its keys in order, so free-form JSON (core's body, an extension's result) comes out the same value, not the
+  same key order.
+- **Not typed:** `update` (the stream's offer, typed with the stream) and the extensions' status and parts, which
+  core's own report shares (extensions/mod.rs).
+
+## Posts' blocks in their own table (TYPES-13)
+
+A post is only its blocks, so they're kept as rows, not inside the post (typed/blockrows.py). From the switch
+(TYPES-12) every post is its rows, and nothing reads or writes `messages.meta`'s display blocks:
+
+| Kept | How |
+|---|---|
+| `post_blocks` | one row per block: its `BlockId` from the table's own sequence, its post, its parent and slot (a stack's children; a tab's, by its id; a custom block's fallback), its place among its siblings, its family, and the Block as protobuf JSON, its id and children left out (they're rows) |
+| Ids | never reused, kept through edits and moves: a block sent back with its id keeps its row, one without is new, one left out goes; nested blocks have their own |
+| `messages.body` | the post's words: every text block's that isn't a heading, in order, depth first, a blank line between. A cache for search, notifications, mentions and agents' prompts, written only through `board.edit` |
+| Files | a files block's files are the post's attachments, each one its author can see, as /v1 attaches them (a pinned version kept) |
+| `messages.meta` blocks | gone at the switch (`blocks`, `blocks_version`, a chart post's `chart`): the move-in reads them once, then drops them |
+| Drawn blocks | an Ask (a decision, question, permission request or secret request), a Spawn card and an ExtensionAnswer: their row keeps its id, place and which record it follows (`{"ask":{"choice":{}}}`), and each read fills it in from that record |
+| Their records | `meta.decision`, `questions`, `permission_requests`, `meta.secret_request`, `meta.spawn` and `meta.extension`, where they are today, staying at the switch: they're records, not display blocks |
+
+- **What a post holds** is what a /v1 post may: its words, its files, and the display blocks `post_blocks.check`
+  takes, checked by that same check (a block as today's dict, through typed/blocks.py), so the two can't differ, and a
+  decision: one Ask block with a choice, checked and kept by the decision's own functions (decisions.check and
+  attach). Its row keeps only the choice; the rest (state, who asked and decides, the answer) is the post's decision,
+  read back into the block, and a change may move the block but not change, add or remove it. A /spawn card is
+  core's. A post with other blocks needs words saying what they show, as /v1's does.
+- **Every post gets its rows as it's made,** in its own transaction (`board.post` → `blockrows.made`): a typed post's
+  own blocks (CreatePost and CreateThread pass them through `post_reply` and `post_thread`, with a files block for any
+  file its words link that they don't name), or, for every post core makes, its words, its display blocks (a chart
+  post's chart, a v2 post's blocks, through `block_pb`), its drawn card and its files, in the order the apps draw
+  them (`blockrows.composed`). A card whose record is made after its post adds its row (`blockrows.carded`): a
+  decision (`decisions.attach`) and a secret request before the post's files, a question or permission request in
+  place of its words. A post whose words are a /command is those words alone: blocks beside them are refused (422),
+  as post_message refused them.
+- **Calls:** UpdatePost replaces a post's rows whole; BlockService
+  creates after another block (or first), updates by `{block.id}`, deletes, and moves after another (into that one's
+  list) or first among its siblings. Each saves the whole post through the same check, so its words, mentions,
+  references, files and audit follow.
+- **What core changes after posting** rewrites the rows in the same write transaction, made again as a new post's
+  are, each keeping its row's id where it's the same block (`blockrows.rewrite`): a chart redrawn
+  (`board.update_chart`), an extension's answer (`ext_commands.on_done`; a tap reads its buttons from the rows), a
+  sync's new files (`board.sync_post`). These aren't a person's edits: no edited mark, audit or mentions. A rename
+  rewrites @old in every text block (`blockrows.renamed`), and a deleted file leaves every files block
+  (`blockrows.unfiled`). A words edit core makes outside the blocks (`board.edit`, which no route calls now) becomes
+  the post's words block (`blockrows.reworded`); a post whose words are in several blocks changes through them.
+- **A chart redrawn alone isn't an edit** through BlockService either: a change to chart blocks and nothing else moves
+  the post's updated time (open apps reload it) without an edited mark or notice. A chart that doesn't check is a 422
+  saying where, as post_blocks says it (`blocks[1].spec.encoding.x: CHART_…: …`).
+- **What a post's words name** (PostActivity.refs) is found in its body, then given back in the text block it's in,
+  counted from that block's start in UTF-16. A heading isn't in the body, so a mention or reference in one isn't
+  found (yet).
+- **Two changes at once** can't lose one: each reads the post's blocks inside the write transaction that saves them
+  (`blockrows.change`), and those run one at a time.
+- **UpdateBlock** replaces the block; a layout or custom block sent with no children keeps the ones it has.
+- **One rule per block** (shipwright, 5918 [19928]): stored whole, or drawn from a record, never both. Drawn: Ask,
+  Spawn and ExtensionAnswer (`blockrows.DRAWN`), whose state changes after posting through their own calls
+  (DecisionService, a question's answer, a permission's approval, a stored secret, the agent's spawn, the command's
+  job and TapAction). Every other family is stored whole.
+- **A drawn block is core's:** CreateBlock refuses one, and CreatePost and CreateThread take only one, a new post's
+  decision (an Ask with a choice, its options checked by decisions.check: TYPES-7, shipwright 5918 [20293]), kept as
+  its marker row and drawn from the decision. UpdateBlock and DeleteBlock refuse to change or drop one (422: "a
+  decision changes through DecisionService"), and MoveBlock moves it. UpdatePost may send it back as
+  it reads, or as its row keeps it. Its id is its row's, the same on every read and through every change of state.
+- **What a drawn block carries** is what the apps need to draw and answer its card (typesapps, 5918 [20038]): a
+  question's QuestionId, kind, machine and pane; a permission's PermissionId, file and signing device; a decision's
+  answer and how it was decided; a spawn's client label, and STATE_SETUP while its setup waits (its note says for whom).
+- **The move-in, a deploy step** (`python -m messageboard.typed.movein --db <url> [--dry-run] [--json FILE]`), run
+  once with core stopped: it refuses while core is up (a connection is listening to the board's change feed). Every
+  post made before the switch moves in, a batch a transaction, and then its meta's display blocks go, and only those.
+  It prints counts (by shape, Custom blocks, failures), is safe to run again (a post that has rows is skipped), and
+  `--dry-run` writes nothing. On production's copy before the switch: 19,853 of 19,881 moved, 0 failed, a rerun 0.
+  - Its words become its first text block, its display blocks (`blocks_version` 2) and a chart post's chart their
+    families through typed/blocks.py's `block_pb`, its decision or secret request an Ask after them, and its files a
+    files block, last, pinned versions kept: the order the apps draw them in, as a post made now (`composed`).
+  - An extension's answer (`blocks_version` 1): its text, chart and actions blocks, the actions kept whole as Custom
+    (a button runs one of its commands, which no family holds). Its words go first only when its text blocks don't
+    say them. Then its ExtensionAnswer (running, done or failed, its problems, who tapped), drawn from
+    `meta.extension`.
+  - A question, permission or /spawn card is its drawn block alone: the apps draw that card without the words, which
+    its writers keep in the body (a spawn's follow its state). A change through /next leaves that body as it is.
+  - A block `block_pb` can't hold is kept whole as Custom; the report lists each with why. Its body stays as it was:
+    the report lists the posts whose body isn't their blocks' words (a v2 text block under the words, an answer's
+    summary beside its text blocks).
+  - A deleted post isn't moved.
+
+## Events (TYPES-6)
+
+/v1's one wide EventOut (36 optional fields, its kind a free string) becomes `Event` (events.proto): its EventId,
+time, workspace, and the channel and thread it's in, with a oneof `payload`, one message per kind (40: the
+inventory's 38 and pins' two). Each payload holds what changed as it is now, as step 2's resources (Post with its
+PostActivity, Task, Member, Run…), with the summaries of what they link in the Linked beside it.
+
+| | /v1 | /next |
+|---|---|---|
+| Kind | `"type": "post.created"` | the payload that's set: `postCreated` |
+| Cursor | `after=evt_9` | `after=evt_9`, an EventId; `next` likewise |
+| Left out, gathered | `except=work.updated`, `batch=…` | `skip=work_updated`, `batch=…`, by payload name |
+| Waits | seconds | Durations (`wait=10s`, `batchWait=20s`) |
+| A member, node or device gone | `null` | its id, the resource unset |
+
+- **Served:** EventService.ListEvents (typed/events.py) answers over /v1's long poll, so who sees what stays its rule.
+  The stream's `event` frame carries the same Event (stream.proto's EventFrame), made by the same `event_pb`.
+- **Open kinds:** a kind the .proto has no payload for (one core adds later) is left out, its cursor moved past, and
+  a reader skips an Event whose payload it doesn't know. A `skip` or `batch` name core doesn't know is passed over.
+
+## The stream's frames (TYPES-6)
+
+Every frame on the stream (stream.md) is one `Frame` (stream.proto): a oneof of its 17 kinds, `hello` and `welcome`
+each a node's message and an app's. A frame's ops are oneofs inside it: 11 for `term_ctl`, 11 for `pane_ctl`, 5 for
+`pane`. A reader skips a kind or an op it doesn't know (none of the oneof's fields set).
+
+| On the wire | Today | Typed |
+|---|---|---|
+| The kind | `"t": "term_ctl"` | the member that's set: `termCtl` |
+| An op | `"op": "resize", "cols": 100` | `"resize": {"cols": 100}` |
+| A node's or an app's hello | told apart by `kind: "app"` | `nodeHello` or `appHello` |
+| A command's id | `412` | a JobId, `{"value": "job_412"}` |
+| Times | unix seconds (`created_at`, a driver's `until`) | Timestamps |
+| welcome's `ping`, `pane_resume`, `term_resume` | seconds | Durations (`"20s"`) |
+| A terminal's and a page's bytes | base64 text | `bytes` (base64 in the JSON too) |
+| A page file's `last` | `true` when missing | `more`, so the default is the last part |
+
+- **The wire from the switch (protocol 2, TYPES-12):** every frame both ways is a Frame in the standard JSON.
+  Inside, core's relays and the node's still check a frame as a dict of its fields (`today` in the fixtures), made
+  from and into the Frame at the edge: typed/stream.py's `frame_dict` and `frame_pb`, the node's frames.rs.
+  proto/fixtures/stream/ holds each kind both ways; both sides' tests read it. A hello in protocol 1's `{"t": …}`
+  gets one `{"t": "error"}` in that shape, saying to update, and a close: the one frame core writes in today's JSON.
+- **Still today's JSON after the switch, on purpose:** the node's direct paths (LAN and iroh: the attach handshakes
+  and their lines, not in any .proto), the sealed controls inside a signed terminal's ciphertext, /v1/node's routes
+  (a job's result through `PATCH /v1/node/requests/{id}`), and a job's params as core keeps them in `requests`
+  (typed/jobparams.py maps them to JobParams for the command frame and back).
+- **Bodies are JSON text:** a call's and a reply's body is another API's own JSON, which the stream only carries, so
+  it's a `string` kept byte for byte, as node_socket.proto's are; a Value's stock writers would make an MCP request's
+  `"id": 3` into `3.0`. Core checks a body's numbers as it checks the frame's. Free-form JSON core reads itself (a
+  call's query, a board, a pane input's fields, an extension's target) stays a Struct or Value, written with whole
+  numbers as ints (typed/jsonout.py).
+- **The node's Any registry** holds the well-known types (types.rs's `install_registry`, first thing in `main`), so a
+  Custom block's value reads; an extension's own kinds join it with their .proto.
+- **A pane's content** is panes.proto's `PaneContent`, its inputs `PaneInput` and its changes `PaneEdit`s (`edit`,
+  TYPES-9); JSON Patch is gone (PaneFrame's field 4 reserved). Core's relay takes a `set` and an `edit`, checked as
+  those messages, passes them on as they are, and keeps the snapshot with the edits applied all or none
+  (typed/pane_edits.py, as the node and the apps apply them); an edit of a kind it doesn't know is passed on, but
+  leaves no snapshot until the next `set`. A snapshot kept before the switch in today's block dicts still reads.
+- **A command's params** are jobs.proto's `JobParams`; the node reads them as the kind's message.
+
+**What the apps need (TYPES-11, loupe):**
+
+1. **Codable types for Frame.** Frames aren't calls, but the generated OpenAPI lists `Frame` and all it holds in its
+   `components` (TYPES-12), so the same generator makes them.
+2. **Where they plug in:** Terminals.swift (its hello, welcome and error, `term` and `term_ctl` both ways),
+   PaneSession.swift (`pane` and `pane_ctl` both ways), PaneHub.swift (`panes_held`, and routing by id), and wherever
+   the app reads `event` and `gap`.
+3. **What changes for a reader:** the kind is the one key that's set (`{"appHello": {…}}`); an op's fields sit under
+   it (Terminals.swift already reads `{"op": "opened", "opened": {…}}`); ids are `{"value": …}`; a `seq`, `req` or
+   `part` is a string (uint64); `ping` is `"20s"`; times are RFC 3339; a page file says `more`, not `last`; a call's
+   and a reply's `body` is JSON text in a string, decoded as the app decodes that call's answer today.
+4. **Open lists:** decode a frame whose kind or op it doesn't know to nothing, and skip it.
+5. **Tests:** proto/fixtures/stream/ both ways, as core and the node read them: `from: app` cases are what an app
+   sends, the rest what it may get.
+
+## Extensions' protocol (TYPES-9)
+
+The node ⇄ extension protocol (extensions.md, "Running an extension") is `proto/pointman/extension/v1/protocol.proto`,
+a package of its own: it isn't the web API, so the doors serve `pointman.v1` only (shipwright, 5918 [19936]). It
+stays JSON-RPC 2.0 over the extension's stdio, one object a line; from the switch each method's params and answer are
+its messages in protobuf's standard JSON, and `initialize` says protocol 2.
+
+- **58 methods,** in two services: `ExtensionProcessService` (the extension answers: 20 requests, 8 notifications) and
+  `ExtensionHostService` (the node answers: 16 requests, 14 notifications). The inventory's 42 missed
+  credentials.code and .wait, mcp.*, the call and live-session methods and pane.viewers. `settings.changed` is gone:
+  the node never sent it (a settings change restarts the extension).
+- **Names by rule:** an rpc's JSON-RPC method is its first word, a dot, and the rest in snake case (PaneOpen is
+  `pane.open`). An rpc that returns `google.protobuf.Empty` is a notification (buf.yaml lets this file do that).
+- **Ids:** a live session and an agent's run are RunIds, a person or agent a MemberRef (by handle), a pane a PaneId, a
+  sign-in a SignInId. A command's id is the node's own (`CommandId`: req-412, local-…), also its work folder's name.
+- **Free-form on purpose:** an extension's own data (settings, a command's params and result, events, checkpoints, MCP
+  tools and results, a board's items) stays Struct or Value: its manifest defines it.
+- **Panes:** content is `PaneContent` (`repeated Block`, or a board's Struct), and `pane.patch`'s JSON Patch is
+  replaced by `pane.edit`: a list of `PaneEdit`s, each a block by its name (insert, replace, remove, move, as
+  BlockService does a post's) or a block's items by their ids (a list's or timeline's items, a table's rows, a
+  waterfall's spans, a traces block's rows, a board's items). Both live in panes.proto, so the stream's pane frame
+  carries them as they are (typesstream keeps today's `patch` beside `edit` until the switch, [19939]). On one real
+  run's waterfall (run 6296, 797 spans, 124 ticks) a tick's edits were 555 B at the median against today's 410 B
+  patch, and 89,738 B for the whole block.
+- **Views:** a waterfall and a traces block are typed (waterfall.proto, traces.proto); a review is still a Struct.
+  A waterfall says its `machine`, as trace sends it, so a pane on every machine merges them (EXT-65).
+- **Health:** an extension's health.check answers core's own `Health.Part`s. Its `person` is a MemberRef, so an
+  extension names a sign-in's person by handle and core answers with their id.
+- **Fixtures:** proto/fixtures/extension/<method>.json, one per method, its params and answer in standard JSON. Core's
+  tests (tests/test_extension_protocol.py), the node's and both SDKs' read the same files.
+- **SDKs:** Python extensions' SDK stays standard library only (an extension's environment has no protobuf), so it
+  gets stdlib types generated from the descriptors; the Rust SDK (pointman-extension, public) gets buffa's types from
+  a copy of the descriptor set. Each extension repo moves on a `types` branch, released at the switch.
+
+## The switch (TYPES-12, on `shipwright/switch`)
+
+Every program moves to the .proto's JSON in one release (thread 20439). What changes, and what stays as it is:
+
+| Where | From the switch | Stays as it is |
+|---|---|---|
+| Web API | /v1 is the typed calls (server/v1/__init__.py), spec at /v1/openapi.json, API 2.0.0; /next goes | PLAIN: /v1/node and /v1/admin, an upload's PUT, an extension's package, your avatar, the hooks, GitHub's redirects, /v1/auth, /v1/health |
+| The stream | stream.proto's frames only, protocol 2; a hello in today's shape gets one old-shape error, then 4400 | |
+| Jobs | CommandFrame carries JobParams in standard JSON, read only that way by the node | `requests.params` and `.result` keep today's dicts: params_pb/params_dict and v1_form map them (shipwright, [20490]); a result comes back through /v1/node as today |
+| Terminals | `pointman attach`'s socket carries Frames (its first lines say v 2) | the direct paths' attach lines (LAN, iroh) and a signed terminal's sealed controls: they never pass core |
+| Posts | every post is its block rows, every writer through blockrows; the move-in runs at deploy, core stopped | the records (decisions, questions, permissions, secret requests, spawns, extension answers) |
+| MCP | /mcp is the typed tools under derived names (James, [19891]) and the 13 hand-written ones | |
+| Nodes, extensions | the node is 0.2.0; extensions on the typed protocol ask for `node >=0.2.0` | |
+
+- **Tests ask what's served.** A test that sent today's /v1 JSON moves onto its typed call, keeping what it checks. A
+  test-only mount of today's /v1 would keep testing a layer nobody can call, so there's none. A check that only proved
+  typed equals today's JSON goes, naming the typed test that covers it.
+- **The release, in order:** the apps built, checked and uploaded to TestFlight, but not yet given to testers, and the
+  Mac download built but not published (a Mac app updates itself from pointman-releases, and TestFlight can install
+  by itself: either would move an app onto protocol 2 while core still speaks 1); James's go; core deployed with the
+  move-in (`MOVE_IN=1 deploy/push.sh`, core stopped while it runs, ~6 min at production's size); every node upgraded;
+  the extensions released; the Mac download published and the TestFlight build given to testers, then installed.
+- **Nodes at the switch:** core refuses a node's protocol 1 hello, so a job can't reach an old node, and an old
+  CLI's `pointman upgrade` stops at core's catalogue (`GET /v1/extensions` is gone) before it reaches the node. So
+  each machine runs this build's own `pointman upgrade` there, once core is on it: mac-m4 the one push.sh built, nixos
+  one built from the same commit beforehand, started by a watcher there when core's /v1/openapi.json says API 2.0.0
+  (/v1/health has no commit; its agents can't be woken until its node is back). An app's own node (the Air) comes
+  with the Mac download.
+
 ## Later
 
 - **Computations in the schema** (James, 5918 [19357], [19359]): describe derived work in the .proto, not only data:
@@ -290,7 +716,8 @@ changes on the wire for anyone until then.
 
 ## Not checked
 
-- The plugin's size and the day counts are estimates.
-- buffa was read about (README and guide), not run; step 1 runs it.
+- The day counts are estimates. (There's no plugin to size: core derives its doors at run time, as step 1 found.)
+- buf, buffa, grpcio-tools and protovalidate run in step 1's tests; the other tools above were read about, not run.
 - No .proto has been written for the tagged stream messages yet; step 3 tries it.
-- The tools above were read about, not run.
+- Step 1's routes and the CLI were tested against core in tests, not against a live core's /next (it ships at the
+  switch).

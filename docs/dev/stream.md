@@ -1,6 +1,6 @@
 # The stream: one connection between core and each node
 
-**Status:** protocol 1, being built (build log: #board-eng thread 1808) · **Owner:** boardsmith ·
+**Status:** protocol 2 (stream.proto's frames, TYPES-12), being built (build log: #board-eng thread 1808) · **Owner:** boardsmith ·
 **PRD:** step 4, "One stream"
 
 Today a node (the Mac's background program, nixos's) talks to core over about seven protocols:
@@ -35,14 +35,29 @@ it, rides on it.
 | `event` | core → app | Something happened in its person's workspaces (apps only). |
 | `gap` | core → app | Too far behind to replay: reload, then follow from its cursor (apps only). |
 | `term` | app ↔ node, through core | A terminal's encrypted bytes, relayed by id ([below](#terminals-on-the-stream)). |
-| `term_ctl` | app ↔ node, through core | A terminal's control: resize, keys, reattach, opened, resumed, closed, close. |
+| `term_ctl` | app ↔ node, through core | A terminal's control: resize, keys, close, reattach (an app's); opened, closed, direct, driver, resumed, resume (a node's); away (core's). |
+| `pane` | node ↔ app, through core | A pane's content and inputs: set, edit (or a node before TYPES-9's patch), refused, file (the node's); input (an app's) ([panes.md](panes.md#frames)). |
+| `pane_ctl` | node ↔ app, through core | A pane's control: opened, title, closed, direct, controlled, resume (a node's); context, resend, get (an app's); close (either's); control (core's). |
+| `panes_held` | app → core | The panes it shows now, once per connection: core closes the others its token opened. |
+| `config` | core → node | A person's settings changed (their new `version`): the node reads them again and writes its files. |
+| `themes` | core → node | The same for their themes. |
+
+Every frame on the stream is a `Frame` of [proto/pointman/v1/stream.proto](../../proto/pointman/v1/stream.proto), in
+protobuf's standard JSON (protocol 2, TYPES-12): its one key is its kind (`nodeHello`, `termCtl`), an op is its own
+key inside (`{"termCtl": {"id": …, "resize": {…}}}`), ids are messages (`{"value": "term_7"}`), 64-bit numbers are
+text, durations `"20s"`. `hello` and `welcome` are a node's or an app's message each. A reader skips a kind, an op or a
+field it doesn't know, and drops a frame whose values aren't their fields' types: core refuses a string where a message
+goes and true for a float too, which protobuf's Python parser would read as an empty message and 1 (typed/stream.py's
+`_shaped`). Nothing null or empty is sent: a field left out is its default. proto/fixtures/stream/ holds each kind; core's tests and the node's read them. Inside core and
+the node the relays still check a frame as a dict of its fields (typed/stream.py, frames.rs), made from and into the
+Frame at the edge.
 
 ### hello and welcome
 
 ```json
-{"t": "hello", "protocol": 1, "node": "studio", "machine": "studio", "version": "0.1.0",
- "kinds": ["node_ping"], "extensions": [{"id": "resolve", "version": "1.0.0", "state": "running"}],
- "clients": [{"id": "claude", "version": "", "how": "cask"}, {"id": "codex", "version": "0.154.0", "how": "pointman"}]}
+{"nodeHello": {"protocol": 2, "node": "studio", "machine": {"value": "studio"}, "version": "0.1.0",
+ "offer": {"kinds": ["node_ping"], "extensions": [{"id": {"value": "resolve"}, "version": "1.0.0", "state": "running"}],
+ "clients": [{"id": "claude", "how": "cask"}, {"id": "codex", "version": "0.154.0", "how": "pointman"}]}}}
 ```
 
 - `kinds`: the request kinds this node takes. Core sends it commands of those kinds only, so a new node
@@ -58,34 +73,37 @@ it, rides on it.
   `pointman` for the copy the node installed, else how its person did (npm, cask, formula, native, nix, other).
   Core refuses a spawn or wake for a client that isn't there, saying `pm add <client> --nodes <machine>`,
   unless the node takes `client.install`: then it installs the client itself before the spawn or wake goes on, so
-  core lets both through (spawning.missing_client). A node that leaves `clients` out (one from before) decides
-  itself.
+  core lets both through (spawning.missing_client). Every protocol-2 node says its clients: one that leaves them
+  out has none. Only with no node of the machine on the stream does the node that takes the job decide.
 - `machine`: the computer it runs on. Commands meant for a machine (`requests.machine`) go only to a
   node on it.
 
 ```json
-{"t": "welcome", "protocol": 1, "core": "0.1.0", "node": "studio", "ping": 20}
+{"nodeWelcome": {"protocol": 2, "core": "0.1.0", "node": "studio", "ping": "20s", "paneResume": "60s", "termResume": "60s"}}
 ```
 
-A protocol core doesn't speak gets `{"t": "error", "error": "…"}` and a close (code 4400). A bad token
-is refused before the upgrade.
+A protocol core doesn't speak gets an `error` frame and a close (code 4400). A hello in protocol 1's `{"t": "hello",
+…}` (a build from before the switch) gets the one frame core still writes in that shape, `{"t": "error", "error":
+"…update…"}`, so it says why, then the close. A bad token is refused before the upgrade.
 
 ### call and reply: the existing API, carried
 
 ```json
-{"t": "call", "id": 7, "method": "POST", "path": "/api/agent/heartbeat",
- "query": {}, "headers": {}, "body": {"info": {}}}
+{"call": {"id": "7", "method": "POST", "path": "/api/agent/heartbeat", "body": "{\"info\": {}}"}}
 ```
 
 ```json
-{"t": "reply", "id": 7, "status": 200, "body": {"ok": true}}
+{"reply": {"id": "7", "status": 200, "body": "{\"ok\":true}"}}
 ```
+
+A call's and a reply's `body` is JSON text: the other API's own, carried byte for byte and never re-encoded (an
+answer that isn't JSON is a JSON string of its text). Its numbers are still checked, as the frame's are.
 
 - **Any path of core's HTTP API,** run inside core as if it had come over HTTPS with the stream's
   token: the same checks, the same answers, the same code. The stream is a transport, so no endpoint
   has two implementations. The Python node could move onto it with no new endpoints, and `/v1` routes
   join as paths as they land.
-- **Calls run side by side.** A long one (`wait_for_inbox` waits up to five minutes) never holds up
+- **Calls run side by side.** A long one (`take_inbox` with `wait`, up to 55 s) never holds up
   the others. Replies come back in whatever order calls finish, matched by `id`.
 - **Headers a call may carry:** `authorization` (a session's own token, for `/mcp`), `x-mb-session`,
   `x-mb-machine`, `accept`, `content-type`, `mcp-protocol-version`, `mcp-session-id`. Others are
@@ -97,8 +115,11 @@ is refused before the upgrade.
 ### command: jobs from core
 
 ```json
-{"t": "command", "id": 412, "kind": "node_ping", "params": {}, "machine": "studio"}
+{"command": {"id": {"value": "job_412"}, "kind": "node_ping", "params": {"nodePing": {}}, "machine": {"value": "studio"},
+ "createdAt": "2026-10-03T15:06:40.250Z", "createdBy": {"handle": "james"}}}
 ```
+
+`params` is the kind's own message in jobs.proto's JobParams (an extension's command's, its fields as they are).
 
 - `id` is the request's id in core's log. Core marks it running and this node's before sending it,
   exactly as `POST /v1/node/requests/claim` does.
@@ -127,15 +148,16 @@ is refused before the upgrade.
 ### cancel and update
 
 ```json
-{"t": "cancel", "id": 412}
-{"t": "update", "kinds": ["node_ping", "resolve_render"], "extensions": [{"id": "resolve", "version": "1.0.0", "state": "running"}], "clients": []}
+{"cancel": {"id": {"value": "job_412"}}}
+{"update": {"offer": {"kinds": ["node_ping", "resolve_render"], "extensions": [{"id": {"value": "resolve"}, "version": "1.0.0", "state": "running"}]}}}
 ```
 
 - **cancel:** a job this node has was cancelled (from the phone, or by whoever asked for it). The node
   stops it and reports it with `PATCH /v1/node/requests/{id}`.
 - **update:** what the node takes changed without reconnecting, e.g. an extension started, stopped or
-  failed, or a client was installed or removed (the node looks every 10 s, and right after `pm add`). Any
-  field may be left out. Core starts sending the new kinds' jobs at once.
+  failed, or a client was installed or removed (the node looks every 10 s, and right after `pm add`). The node
+  sends all three: an update is the whole offer (stream.proto's UpdateFrame), so a list it leaves out is empty.
+  Core starts sending the new kinds' jobs at once.
 
 ## Liveness
 
@@ -186,10 +208,10 @@ An app (iPhone, iPad, the Mac app, a signed-in `mb`) opens the same stream with 
 has one connection for everything: its calls, and what happens, pushed.
 
 ```json
-{"t": "hello", "protocol": 1, "kind": "app", "app": "iPhone", "version": "2.0", "after": "evt_90210"}
-{"t": "welcome", "protocol": 1, "core": "0.1.0", "app": "iPhone", "cursor": "evt_90233", "ping": 20, "keeps_shells": true}
-{"t": "event", "cursor": "evt_90211", "type": "post.created", "data": {"at": "…", "workspace": "ws_1", "channel": "ch_5", "thread": "thr_868", "post_id": "post_1850", "post": {}}}
-{"t": "gap", "cursor": "evt_90233"}
+{"appHello": {"protocol": 2, "app": "iPhone", "version": "2.0", "after": {"value": "evt_90210"}}}
+{"appWelcome": {"protocol": 2, "core": "0.1.0", "app": "iPhone", "cursor": {"value": "evt_90233"}, "ping": "20s", "keepsShells": true}}
+{"event": {"event": {"id": {"value": "evt_90211"}, "time": "…", "workspace": {"value": "ws_1"}, "channel": {"value": "ch_5"}, "thread": {"value": "thr_868"}, "postCreated": {"post": {…}}}, "linked": {…}}}
+{"gap": {"cursor": {"value": "evt_90233"}}}
 ```
 
 - **Events:** from `after` (the last cursor it applied), then live, for every workspace its person is
@@ -216,8 +238,8 @@ HTTPS (`POST /v1/workspaces/{ws}/terminals`), and its node is sent `terminal.ope
 its bytes go on the stream, both ways, as frames core relays without opening:
 
 ```json
-{"t": "term", "id": "term_7", "seq": 0, "data": "<base64 of ChaCha20-Poly1305 ciphertext and tag>"}
-{"t": "term_ctl", "id": "term_7", "op": "resize", "cols": 100, "rows": 30}
+{"term": {"id": {"value": "term_7"}, "seq": "0", "data": "<base64 of ChaCha20-Poly1305 ciphertext and tag>"}}
+{"termCtl": {"id": {"value": "term_7"}, "resize": {"cols": 100, "rows": 30}}}
 ```
 
 - **Relayed by id:** from the app that opened the terminal (its token's streams) to the node that was
@@ -244,7 +266,7 @@ its heartbeats; `kinds: null` means it takes everything a stream node doesn't). 
 each machine's page.
 
 ```json
-{"node": "studio-rs", "machine": "studio", "version": "0.1.0", "via": "stream", "protocol": 1,
+{"node": "studio-rs", "machine": "studio", "version": "0.1.0", "via": "stream", "protocol": 2,
  "kinds": ["node_ping"], "online": true, "since": 1791040000.0, "last_seen": 1791040123.0}
 ```
 
@@ -274,8 +296,9 @@ node token and machine (`scripts/load_stream.py`, 4 October):
 
 ## Versions
 
-`protocol` is 1. Core accepts the current protocol and the one before it (PRD step 0), so nodes can
-update after core.
+`protocol` is 2: stream.proto's frames (TYPES-12). The switch is one release for every program, so core takes 2
+only; a hello in protocol 1's shape is told to update. From here core accepts the current protocol and the one before
+it (PRD step 0), so nodes can update after core.
 
 ## Measured
 
@@ -285,7 +308,7 @@ From the Mac in Bali to core in Nuremberg, 3 October, production (build log thre
 | | Over the stream | Today, `mb mcp` over HTTPS |
 |---|---|---|
 | Open the connection and say hello | 838 ms, once per node | each session opens its own |
-| A session's first tool call (`whoami`) | 213 ms | 664 ms |
+| A session's first tool call (who it is) | 213 ms | 664 ms |
 | Later tool calls | 210 ms median | 212 ms median |
 | A job end to end (`node_ping`: queued, sent down, done) | 525 ms | (polled) |
 

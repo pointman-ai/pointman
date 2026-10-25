@@ -1,0 +1,18 @@
+{
+ "kind": "error",
+ "frames": [
+  {
+   "name": "error",
+   "from": "core",
+   "today": {
+    "t": "error",
+    "error": "core speaks protocol [1]; say hello with one of them"
+   },
+   "typed": {
+    "error": {
+     "message": "core speaks protocol [1]; say hello with one of them"
+    }
+   }
+  }
+ ]
+}

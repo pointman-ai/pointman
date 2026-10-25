@@ -44,6 +44,17 @@ def keys(hits):
     return [(h["kind"], h["id"]) for h in hits]
 
 
+def found(hit):
+    """What a typed hit (SearchThreads) found: a thread or an item."""
+    return next(k for k in ("thread", "item") if k in hit)
+
+
+def task_refs(got):
+    """The refs of the tasks a post search (SearchPosts) found, from the summaries it links."""
+    refs = {t["id"]["value"]: t["ref"] for t in got.get("linked", {}).get("tasks", [])}
+    return [refs[i["task"]["value"]] for i in got.get("items", [])]
+
+
 def test_rank_is_the_shared_helper():
     assert rank.nav_score(0, 0) == 0.5 and rank.nav_score(3, 0) == 0.8
     assert rank.decay(8, 0, 2 * DAY, DAY) == 2 and rank.recency(10 * DAY, 10 * DAY, DAY) == 1
@@ -224,34 +235,37 @@ def test_the_items_outbox_keeps_the_service_current(b):
 def test_ranked_on_v1_and_api(env):
     c, james = env["client"], env["james"]
     base = "/v1/workspaces/ws_1"
-    general = c.get(f"{base}/channels", headers=james).json()[0]["id"]
-    t = c.post(f"{base}/channels/{general}/threads", json={"title": "Herdr", "text": "where does herdr run"},
-               headers=james)
+    general = c.get(f"{base}/channels", headers=james).json()["channels"][0]["id"]
+    t = c.post(f"{base}/threads", json={"channel": general, "title": "Herdr",
+                                        "blocks": [{"text": {"markdown": "where does herdr run"}}]}, headers=james)
     assert t.status_code == 201, t.text
-    assert c.post(f"{base}/items", json={"level": "project", "title": "Message Board", "key": "MB"},
+    assert c.post(f"{base}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}},
                   headers=james).status_code == 201
-    assert c.post(f"{base}/items", json={"level": "task", "title": "Herdr on Rust", "parent": "MB"},
+    assert c.post(f"{base}/tasks", json={"project": {"key": "MB"}, "task": {"work": {"title": "Herdr on Rust"}}},
                   headers=james).status_code == 201
-    r = c.get(f"{base}/search/ranked", params={"q": "herdr"}, headers=james)
+    r = c.post(f"{base}/threads:search", json={"query": "herdr"}, headers=james)
     assert r.status_code == 200, r.text
-    got = r.json()["results"]
-    assert {h["kind"] for h in got} == {"thread", "item"}
-    assert next(h for h in got if h["kind"] == "thread")["thread"]["title"] == "Herdr"
-    assert next(h for h in got if h["kind"] == "item")["item"]["title"] == "Herdr on Rust"
-    only = c.get(f"{base}/search/ranked", params={"q": "herdr", "kinds": "item"}, headers=james).json()["results"]
-    assert [h["kind"] for h in only] == ["item"]
-    assert c.get(f"{base}/search/ranked", params={"q": "herdr", "kinds": "post"}, headers=james).status_code == 400
+    got = r.json()["hits"]
+    assert {found(h) for h in got} == {"thread", "item"}
+    assert next(h for h in got if found(h) == "thread")["thread"]["title"] == "Herdr"
+    task = next(h for h in got if found(h) == "item")["item"]["task"]
+    assert next(x for x in r.json()["linked"]["tasks"] if x["id"] == task)["title"] == "Herdr on Rust"
+    only = c.post(f"{base}/threads:search", json={"query": "herdr", "kinds": ["KIND_ITEM"]}, headers=james)
+    assert [found(h) for h in only.json()["hits"]] == ["item"]
+    assert c.post(f"{base}/threads:search", json={"query": "herdr", "kinds": ["KIND_POST"]},
+                  headers=james).status_code == 400
     # the post search is as it was
-    assert c.get(f"{base}/search", params={"q": "herdr"}, headers=james).json()["posts"][0]["text"] == "where does herdr run"
+    posts = c.post(f"{base}/posts:search", json={"query": "herdr"}, headers=james).json()["posts"]
+    assert posts[0]["blocks"][0]["text"]["markdown"] == "where does herdr run"
     api = c.get("/api/search/ranked", params={"q": "herdr"}, headers=james).json()["results"]
     assert {(h["kind"], h["title"]) for h in api} == {("thread", "Herdr"), ("item", "Herdr on Rust")}
-    # agents: the search tool's find=
-    text, err = call(c, env["scene"], "search", query="herdr", find="threads,tasks")
-    assert not err and "thread " in text and "Herdr on Rust" in text, text
-    text, _ = call(c, env["scene"], "search", query="herdr", find="tasks")
-    assert "Herdr on Rust" in text and "thread " not in text
-    assert "where does herdr run" in call(c, env["scene"], "search", query="herdr")[0]
-    assert call(c, env["scene"], "search", query="herdr", find="people")[1]
+    # agents: search_threads' kinds, and search_posts
+    text, err = call(c, env["scene"], "search_threads", query="herdr", kinds=["thread", "item"])
+    assert not err and "  title: Herdr\n" in text and "“Herdr on Rust”" in text, text
+    text, _ = call(c, env["scene"], "search_threads", query="herdr", kinds=["item"])
+    assert "“Herdr on Rust”" in text and "thread:" not in text
+    assert "where does herdr run" in call(c, env["scene"], "search_posts", query="herdr")[0]
+    assert call(c, env["scene"], "search_threads", query="herdr", kinds=["people"])[1]
 
 
 def test_many_near_posts_never_crowd_an_item_out(b):
@@ -315,23 +329,26 @@ def test_a_ref_typed_whole_finds_its_task_first(b):
 def test_the_apps_search_has_the_tasks_a_ref_names(env):
     c, james = env["client"], env["james"]
     base = "/v1/workspaces/ws_1"
-    general = c.get(f"{base}/channels", headers=james).json()[0]["id"]
-    assert c.post(f"{base}/items", json={"level": "project", "title": "Message Board", "key": "MB"},
+    general = c.get(f"{base}/channels", headers=james).json()["channels"][0]["id"]
+    assert c.post(f"{base}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}},
                   headers=james).status_code == 201
-    made = c.post(f"{base}/items", json={"level": "task", "title": "Herdr on Rust", "parent": "MB"}, headers=james)
+    made = c.post(f"{base}/tasks", json={"project": {"key": "MB"}, "task": {"work": {"title": "Herdr on Rust"}}},
+                  headers=james)
     assert made.status_code == 201, made.text
-    ref = made.json()["ref"]
-    other = c.post(f"{base}/items", json={"level": "task", "title": "Herdr docs", "parent": "MB"}, headers=james)
+    ref = made.json()["task"]["ref"]
+    other = c.post(f"{base}/tasks", json={"project": {"key": "MB"}, "task": {"work": {"title": "Herdr docs"}}},
+                   headers=james)
     assert other.status_code == 201, other.text
-    c.post(f"{base}/channels/{general}/threads", json={"title": "Talk", "text": f"{ref} is next"}, headers=james)
-    got = c.get(f"{base}/search", params={"q": ref}, headers=james).json()
+    c.post(f"{base}/threads", json={"channel": general, "title": "Talk",
+                                    "blocks": [{"text": {"markdown": f"{ref} is next"}}]}, headers=james)
+    find = lambda q: c.post(f"{base}/posts:search", json={"query": q}, headers=james).json()
+    got = find(ref)
     # a ref typed whole: that task alone, not MB's other tasks (their refs share "mb"), nor the project
-    assert [t["ref"] for t in got["items"]] == [ref] and got["posts"][0]["text"] == f"{ref} is next"
+    assert task_refs(got) == [ref] and got["posts"][0]["blocks"][0]["text"]["markdown"] == f"{ref} is next"
     # words: tasks, never a project
-    found = c.get(f"{base}/search", params={"q": "herdr"}, headers=james).json()["items"]
-    assert {t["ref"] for t in found} == {ref, other.json()["ref"]}
-    assert [t["level"] for t in c.get(f"{base}/search", params={"q": "mb"}, headers=james).json()["items"]] == ["task", "task"]
-    assert c.get(f"{base}/search", params={"q": "nothing like it"}, headers=james).json()["items"] == []
+    assert set(task_refs(find("herdr"))) == {ref, other.json()["task"]["ref"]}
+    assert [next(iter(i)) for i in find("mb")["items"]] == ["task", "task"]
+    assert find("nothing like it").get("items", []) == []
 
 
 def test_tasks_indexed_before_refs_were_words_get_them_at_start(tmp_path):

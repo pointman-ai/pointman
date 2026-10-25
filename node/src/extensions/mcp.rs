@@ -39,9 +39,12 @@ use tracing::{debug, info, warn};
 
 use super::host::{Host, Launch, NodeMethods};
 use super::manifest::Manifest;
+use super::wire::{self, Call, Reply};
 use super::{read_json, stop_and_wait, write_json, Extensions};
+use crate::jobparams;
 use crate::jobs::Outcome;
 use crate::proto::Command;
+use crate::types::pointman::v1::{OauthCodeParams, OauthCodeResult, OauthStartParams, OauthStartResult};
 
 /// Core's jobs for these: signing in.
 pub const KINDS: &[&str] = &["oauth_start", "oauth_code"];
@@ -163,6 +166,19 @@ fn done(message: String, result: Value) -> Outcome {
 
 fn failed(message: String) -> Outcome {
     Outcome { status: "failed", message, result: None }
+}
+
+/// One of [`KINDS`]' params, read through its message.
+enum OauthJob {
+    Start(OauthStartParams),
+    Code(OauthCodeParams),
+}
+
+/// `oauth_code`'s result: whom the extension signed in (a handle, null if it didn't say), and how many tools they
+/// have now.
+fn signed_in(person: Option<&str>, tools: i32) -> OauthCodeResult {
+    let free = |v: Value| serde_json::from_value::<buffa_types::google::protobuf::Value>(v).ok();
+    OauthCodeResult { person: free(json!(person)).into(), tools: free(json!(tools)).into(), ..Default::default() }
 }
 
 impl Extensions {
@@ -315,47 +331,65 @@ impl Extensions {
 
     /// What `health.check` gets: an MCP server's people, whose sign-ins this machine has used, so it
     /// can say whose needs signing in again.
-    pub(super) fn health_params(&self, host: &Host) -> Value {
-        if host.manifest.mcp.is_some() {
-            json!({"people": self.mcp_people(&host.id)})
+    pub(super) fn health_params(&self, host: &Host) -> wire::HealthCheckRequest {
+        let people = if host.manifest.mcp.is_some() {
+            self.mcp_people(&host.id).iter().map(|p| wire::member(p)).collect()
         } else {
-            json!({})
-        }
+            vec![]
+        };
+        wire::HealthCheckRequest { people, ..Default::default() }
     }
 
     // ------------------------------------------------------------ jobs from core
 
     /// `oauth_start` and `oauth_code`.
     pub(super) async fn perform_mcp(&self, cmd: &Command) -> Outcome {
-        let ext = str_of(&cmd.params, "extension");
+        let job = if cmd.kind == "oauth_start" {
+            jobparams::params(&cmd.params).map(OauthJob::Start)
+        } else {
+            jobparams::params(&cmd.params).map(OauthJob::Code)
+        };
+        let job = match job {
+            Ok(job) => job,
+            Err(e) => return failed(e),
+        };
+        let ext = match &job {
+            OauthJob::Start(p) => p.extension.as_str(),
+            OauthJob::Code(p) => p.extension.as_str(),
+        };
         let Some(host) = self.mcp_host(ext) else {
             let what = if ext.is_empty() { "that extension" } else { ext };
             return failed(format!("{} doesn't have {what} on", self.opts.machine));
         };
         let name = name_of(&host);
-        let out = if cmd.kind == "oauth_start" {
-            self.oauth_start(&host, &name, &cmd.params).await
-        } else {
-            self.oauth_code(&host, &name, &cmd.params).await
+        let out = match &job {
+            OauthJob::Start(p) => self.oauth_start(&host, &name, p).await,
+            OauthJob::Code(p) => self.oauth_code(&host, &name, p).await,
         };
         // never the code: the errors say what failed, and the code isn't in them
         out.unwrap_or_else(|e| failed(format!("{name}: {e}")))
     }
 
-    async fn oauth_start(&self, host: &Arc<Host>, name: &str, p: &Value) -> Result<Outcome, String> {
-        let person = str_of(p, "person");
+    async fn oauth_start(&self, host: &Arc<Host>, name: &str, p: &OauthStartParams) -> Result<Outcome, String> {
+        let person = p.person.as_str();
         if person.is_empty() {
             return Err("who's signing in? (no person)".into());
         }
-        let out = self.start_sign_in(host, person, p.get("started_by").and_then(Value::as_str)).await?;
-        Ok(match out.get("url").and_then(Value::as_str).filter(|u| !u.is_empty()) {
-            Some(url) => done(format!("Open the link to sign in to {name}"), json!({"url": url})),
-            None => done(format!("Already signed in to {name}"), json!({"signed_in": true})),
+        let out = self.start_sign_in(host, person, p.started_by.as_deref()).await?;
+        Ok(match out.url.as_deref().filter(|u| !u.is_empty()) {
+            Some(url) => {
+                let r = OauthStartResult { url: Some(url.into()), ..Default::default() };
+                done(format!("Open the link to sign in to {name}"), jobparams::value(&r))
+            }
+            None => {
+                let r = OauthStartResult { signed_in: Some(true), ..Default::default() };
+                done(format!("Already signed in to {name}"), jobparams::value(&r))
+            }
         })
     }
 
-    async fn oauth_code(&self, host: &Arc<Host>, name: &str, p: &Value) -> Result<Outcome, String> {
-        let state = str_of(p, "state");
+    async fn oauth_code(&self, host: &Arc<Host>, name: &str, p: &OauthCodeParams) -> Result<Outcome, String> {
+        let state = p.state.as_str();
         if state.is_empty() {
             return Err("which sign-in? (no state)".into());
         }
@@ -368,22 +402,35 @@ impl Extensions {
         if code.is_empty() {
             return Err("core gave no code for that sign-in".into());
         }
-        let back = json!({"state": state, "code": code, "iss": got.get("iss").cloned().unwrap_or(Value::Null)});
-        let out =
-            host.call("oauth.callback", back, Duration::from_secs(120), START_WAIT).await.map_err(|e| e.message)?;
-        let person = out.get("person").cloned().unwrap_or(Value::Null);
-        let shown = person.as_str().unwrap_or("?");
-        Ok(done(format!("Signed in to {name} for @{shown}"), json!({"person": person, "tools": out.get("tools")})))
+        let back = wire::OauthCallbackRequest {
+            state: state.to_string(),
+            code: code.to_string(),
+            iss: got.get("iss").and_then(Value::as_str).map(str::to_string),
+            ..Default::default()
+        };
+        let out = host.call(&back, Duration::from_secs(120), START_WAIT).await.map_err(|e| e.message)?;
+        let person = wire::handle_of(&out.person).map(str::to_string);
+        let shown = person.as_deref().unwrap_or("?");
+        Ok(done(format!("Signed in to {name} for @{shown}"), jobparams::value(&signed_in(person.as_deref(), out.tools))))
     }
 
     /// The extension's sign-in link for `person`, and core told its state (so the code comes back to
     /// this machine). An answer without a link: they're signed in already.
-    async fn start_sign_in(&self, host: &Arc<Host>, person: &str, started_by: Option<&str>) -> Result<Value, String> {
+    async fn start_sign_in(
+        &self,
+        host: &Arc<Host>,
+        person: &str,
+        started_by: Option<&str>,
+    ) -> Result<wire::OauthStartResponse, String> {
         let redirect = self.mcp.redirect_uri.get().ok_or("this node doesn't know core's address")?;
-        let ask = json!({"person": person, "redirect_uri": redirect});
-        let out = host.call("oauth.start", ask, Duration::from_secs(90), START_WAIT).await.map_err(|e| e.message)?;
-        if out.get("url").and_then(Value::as_str).is_some_and(|u| !u.is_empty()) {
-            let body = json!({"state": out.get("state"), "extension": host.id, "person": person,
+        let ask = wire::OauthStartRequest {
+            person: wire::member(person).into(),
+            redirect_uri: redirect.to_string(),
+            ..Default::default()
+        };
+        let out = host.call(&ask, Duration::from_secs(90), START_WAIT).await.map_err(|e| e.message)?;
+        if out.url.as_deref().is_some_and(|u| !u.is_empty()) {
+            let body = json!({"state": out.state, "extension": host.id, "person": person,
                               "machine": self.opts.machine, "started_by": started_by});
             let (status, got) = self.core("POST", "/v1/node/agent/oauth/states", Map::new(), Some(body)).await?;
             if status >= 300 {
@@ -414,7 +461,7 @@ impl Extensions {
         let host = self.mcp_host(ext).ok_or_else(|| format!("{ext} isn't running on {}", self.opts.machine))?;
         let name = name_of(&host);
         let out = self.start_sign_in(&host, own, asker.or(started_by)).await?;
-        Ok(match out.get("url").and_then(Value::as_str).filter(|u| !u.is_empty()) {
+        Ok(match out.url.as_deref().filter(|u| !u.is_empty()) {
             Some(url) => {
                 json!({"ok": true, "message": format!("Open the link to sign in to {name} as @{own}"), "url": url})
             }
@@ -426,26 +473,38 @@ impl Extensions {
 
     /// The extension's `oauth.load` and `oauth.save`: its person's tokens, sealed to this machine's key, and
     /// whether this machine refreshes them. And `oauth.people`: whose this machine refreshes.
-    pub(super) async fn oauth(&self, manifest: &Manifest, method: &str, p: Value) -> Result<Value, String> {
+    pub(super) async fn oauth(&self, manifest: &Manifest, call: Call) -> Result<Reply, String> {
         let (ext, machine) = (manifest.id(), self.opts.machine.as_str());
-        if method == "oauth.people" {
-            return self.refreshes(ext).await.map(|people| json!({"people": people}));
-        }
-        let person = str_of(&p, "person");
+        let method = call.method();
+        let (person, save) = match call {
+            Call::OauthPeople(_) => {
+                return self.refreshes(ext).await.map(|people| {
+                    Reply::OauthPeople(wire::OauthPeopleResponse {
+                        people: people.iter().map(|p| wire::member(p)).collect(),
+                        ..Default::default()
+                    })
+                });
+            }
+            Call::OauthLoad(r) => (r.person, None),
+            Call::OauthSave(r) => (r.person.clone(), Some(r)),
+            other => return Err(format!("no method {}", other.method())),
+        };
+        let person = wire::handle_of(&person).unwrap_or("").to_string();
+        let person = person.as_str();
         if person.is_empty() {
             return Err(format!("{method}: whose? (no person)"));
         }
         let key = self.vault.key().map_err(|e| {
             format!("{machine}'s key for secrets isn't set up yet (approve it in Settings › Machines): {e}")
         })?;
-        if method == "oauth.load" {
+        let Some(save) = save else {
             let mut q = Map::new();
             q.insert("extension".into(), json!(ext));
             q.insert("person".into(), json!(person));
             q.insert("machine".into(), json!(machine));
             let (status, got) = self.core("GET", "/v1/node/agent/oauth/tokens", q, None).await?;
             if status == 404 {
-                return Ok(json!({"data": null})); // not signed in here
+                return Ok(Reply::OauthLoad(Default::default())); // not signed in here
             }
             if status >= 300 {
                 return Err(format!("core answered {status} for @{person}'s {ext} sign-in: {}", detail(&got)));
@@ -459,12 +518,16 @@ impl Extensions {
             self.mcp_seen(ext, person);
             // a core from before one refresher per token doesn't say: every machine refreshes its own
             let refresh = got.get("refresh").and_then(Value::as_bool).unwrap_or(true);
-            return Ok(json!({"data": data, "refresh": refresh}));
-        }
+            return Ok(Reply::OauthLoad(wire::OauthLoadResponse {
+                data: Some(wire::to_struct(&data)).into(),
+                refresh,
+                ..Default::default()
+            }));
+        };
         // a sign-in's first save says which sign-in it is (the state whose code this machine took), so core
         // takes it from any machine; any other save is a refresh, which only the refresher may make
         let mut ask = json!({"extension": ext, "person": person, "machine": machine});
-        if let Some(state) = p.get("state").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        if let Some(state) = save.state.as_deref().filter(|s| !s.is_empty()) {
             ask["state"] = json!(state);
         }
         let (status, got) = self.core("POST", "/v1/node/agent/oauth/tokens", Map::new(), Some(ask)).await?;
@@ -488,7 +551,7 @@ impl Extensions {
             return Err(format!("{machine}'s key for secrets isn't approved yet (Settings › Machines)"));
         };
         let age = k.get("opens").and_then(Value::as_array).is_some_and(|o| o.iter().any(|x| x == "age"));
-        let data = p.get("data").filter(|d| !d.is_null()).cloned().unwrap_or_else(|| json!({}));
+        let data = save.data.as_option().map(wire::from_struct).unwrap_or_else(|| json!({}));
         let payload = serde_json::to_vec(&data).expect("JSON always encodes");
         let sealed = pointman_vault::seal(&payload, str_of(k, "key"), sid, age)
             .map_err(|e| format!("sealing @{person}'s {ext} sign-in: {e}"))?;
@@ -499,7 +562,7 @@ impl Extensions {
             return Err(format!("core didn't keep @{person}'s {ext} sign-in ({status}): {}", detail(&got)));
         }
         self.mcp_seen(ext, person);
-        Ok(json!({}))
+        Ok(Reply::OauthSave(Default::default()))
     }
 
     /// The people whose tokens for an extension this machine refreshes, from core
@@ -630,8 +693,9 @@ impl Extensions {
                 Ok((server, who, info)) => {
                     let mut ok =
                         json!({"ok": true, "member": who.member, "person": who.person, "machine": self.opts.machine});
-                    for (k, v) in info.as_object().into_iter().flatten() {
-                        ok[k] = v.clone();
+                    ok["name"] = json!(info.name);
+                    if let Some(instructions) = &info.instructions {
+                        ok["instructions"] = json!(instructions);
                     }
                     let _ = tx.send(ok);
                     let mut n = 0u64;
@@ -661,7 +725,7 @@ impl Extensions {
 
     /// A session's hello: the server it wants, whose it is (from its own board token), and the
     /// server's name and instructions.
-    async fn mcp_hello(&self, hello: &Value) -> Result<(String, Who, Value), String> {
+    async fn mcp_hello(&self, hello: &Value) -> Result<(String, Who, wire::McpInfoResponse), String> {
         let h = hello.get("hello").cloned().unwrap_or(Value::Null);
         let server = str_of(&h, "server").to_string();
         let Some(host) = self.mcp_host(&server) else {
@@ -673,9 +737,8 @@ impl Extensions {
             ));
         };
         let who = self.whose(str_of(&h, "token")).await?;
-        let info =
-            host.call("mcp.info", json!({}), Duration::from_secs(10), START_WAIT).await.map_err(|e| e.message)?;
-        Ok((server, who, info))
+        let info = host.call(&wire::McpInfoRequest::default(), Duration::from_secs(10), START_WAIT).await;
+        Ok((server, who, info.map_err(|e| e.message)?))
     }
 
     /// Whose a session is, from its own board token (core's `oauth/person`), remembered ten minutes by
@@ -724,26 +787,39 @@ impl Extensions {
                 return Err(format!("@{} isn't given the MCP server {server} in the workspace's settings", who.member));
             }
         }
-        let call = |method: &'static str, params: Value, wait: Duration| {
-            let host = host.clone();
-            async move { host.call(method, params, wait, START_WAIT).await.map_err(|e| e.message) }
-        };
+        // the session's own protocol (mcp.sock, mcp_bridge.rs) keeps its shape; the extension's answers are read
+        // into their messages and written out as it has them
+        let (person_ref, wait) = (wire::member(person), START_WAIT);
         match str_of(msg, "method") {
             "tools/list" => {
-                let fresh = p.get("fresh").and_then(Value::as_bool).unwrap_or(false);
-                call("mcp.list_tools", json!({"person": person, "fresh": fresh}), Duration::from_secs(120)).await
+                let ask = wire::McpListToolsRequest {
+                    person: person_ref.into(),
+                    fresh: p.get("fresh").and_then(Value::as_bool).unwrap_or(false),
+                    ..Default::default()
+                };
+                let got = host.call(&ask, Duration::from_secs(120), wait).await.map_err(|e| e.message)?;
+                let tools: Vec<Value> = got.tools.iter().map(wire::from_struct).collect();
+                Ok(json!({"signed_in": got.signed_in, "tools": tools}))
             }
             "tools/call" => {
-                let arguments = p.get("arguments").filter(|a| !a.is_null()).cloned().unwrap_or_else(|| json!({}));
-                call(
-                    "mcp.call_tool",
-                    json!({"person": person, "name": p.get("name"), "arguments": arguments}),
-                    CALL_WAIT,
-                )
-                .await
+                let ask = wire::McpCallToolRequest {
+                    person: person_ref.into(),
+                    name: p.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+                    arguments: wire::to_struct(p.get("arguments").unwrap_or(&Value::Null)).into(),
+                    ..Default::default()
+                };
+                let got = host.call(&ask, CALL_WAIT, wait).await.map_err(|e| e.message)?;
+                Ok(got.result.as_option().map(wire::from_struct).unwrap_or_else(|| json!({})))
             }
-            "status" => call("mcp.status", json!({"person": person}), Duration::from_secs(60)).await,
-            "sign_in" => self.start_sign_in(&host, person, Some(&who.member)).await,
+            "status" => {
+                let ask = wire::McpStatusRequest { person: person_ref.into(), ..Default::default() };
+                let got = host.call(&ask, Duration::from_secs(60), wait).await.map_err(|e| e.message)?;
+                Ok(json!({"signed_in": got.signed_in, "url": got.url}))
+            }
+            "sign_in" => {
+                let got = self.start_sign_in(&host, person, Some(&who.member)).await?;
+                Ok(json!({"signed_in": got.signed_in, "url": got.url, "state": got.state, "expires_in": got.expires_in}))
+            }
             other => Err(format!("no method {other}")),
         }
     }
@@ -785,6 +861,34 @@ mod tests {
         }
         let no = x.fix_sign_in("spacesheep", "../james", Some("../james"), None).await;
         assert_eq!(no.unwrap_err(), "no part \"../james\" under spacesheep");
+
+        // core's jobs, as the fixtures have them: read through their messages to the extension they name
+        for kind in KINDS {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../proto/fixtures/jobs/{kind}.json"));
+            let job: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            let cmd = Command {
+                id: 1,
+                kind: kind.to_string(),
+                params: crate::jobs::fixture_params(kind),
+                machine: None,
+                created_at: None,
+                created_by: None,
+            };
+            let out = x.perform_mcp(&cmd).await;
+            assert_eq!((out.status, out.message.as_str()), ("failed", "studio doesn't have linear on"), "{kind}");
+            let bad = Command { params: json!({"extension": "linear", "person": 7, "state": 7}), ..cmd };
+            let out = x.perform_mcp(&bad).await;
+            assert!(out.message.starts_with("Oauth") && out.message.contains("Params: "), "{kind}: {}", out.message);
+            if *kind == "oauth_code" {
+                // the extension's answer (TYPES-9): whom it signed in, by handle, and how many tools they have
+                assert_eq!(jobparams::value(&signed_in(Some("james"), 2)), job["result"]);
+                assert_eq!(jobparams::value(&signed_in(None, 0)), json!({"person": null, "tools": 0}));
+            } else {
+                let r =
+                    OauthStartResult { url: job["result"]["url"].as_str().map(str::to_string), ..Default::default() };
+                assert_eq!(jobparams::value(&r), job["result"]);
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

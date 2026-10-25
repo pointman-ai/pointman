@@ -1,0 +1,43 @@
+{
+  "kind": "agents.register",
+  "params": {
+    "handles": [
+      "scene",
+      "loupe"
+    ],
+    "folders": {
+      "scene": "/Users/james/agents/scene",
+      "loupe": "/Users/james/agents/loupe"
+    }
+  },
+  "typed": {
+    "agentsRegister": {
+      "handles": [
+        "scene",
+        "loupe"
+      ],
+      "folders": {
+        "scene": "/Users/james/agents/scene",
+        "loupe": "/Users/james/agents/loupe"
+      }
+    }
+  },
+  "result": {
+    "registered": [
+      "scene"
+    ],
+    "refused": {
+      "loupe": "its session isn't running here"
+    }
+  },
+  "typedResult": {
+    "agentsRegister": {
+      "registered": [
+        "scene"
+      ],
+      "refused": {
+        "loupe": "its session isn't running here"
+      }
+    }
+  }
+}

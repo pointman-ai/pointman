@@ -56,52 +56,61 @@ import SwiftUI
     defer { LocalFiles.shared.reveal = reveal; LocalFiles.shared.home = homeBefore; LocalFiles.shared.forget() }
 
     let sent = Locked<[String]>([]), bodies = Locked<[String]>([])
-    let james = #"{"id": "mem_9", "handle": "james", "name": "James Briggs", "kind": "human"}"#
-    let thumbs = #"{"id": "mem_5", "handle": "thumbs", "name": "Thumbs", "kind": "agent"}"#
     let n = text.count
-    /// a file as a post has it: its name, never its path
-    func attached(_ id: Int, _ name: String) -> String {
-        let rendition = #"{"role": "file", "name": "\#(name)", "mime": "application/x-subrip", "size": \#(n), "sha256": "keys-smoke-finder-\#(id)", "url": "/media/keys-smoke-finder-\#(id)/\#(name)"}"#
-        return #"{"id": "file_\#(id)", "name": "\#(name)", "kind": "other", "version": "ver_\#(id)1", "number": 1, "role": "file", "mime": "application/x-subrip", "size": \#(n), "url": "/media/keys-smoke-finder-\#(id)/\#(name)", "renditions": [\#(rendition)]}"#
-    }
-    /// the whole file (GET …/files/{id}): its path, and the size its machine read
+    /// the whole file (GetFile, in the typed JSON): its path, and the size its machine read
     func whole(_ id: Int, _ path: String) -> String {
         let name = (path as NSString).lastPathComponent
-        let rendition = #"{"role": "file", "name": "\#(name)", "mime": "application/x-subrip", "size": \#(n), "sha256": "keys-smoke-finder-\#(id)", "url": "/media/keys-smoke-finder-\#(id)/\#(name)"}"#
-        let version = #"{"id": "ver_\#(id)1", "number": 1, "created_at": "2026-10-21T01:21:00Z", "by": "thumbs", "renditions": [\#(rendition)], "meta": {}, "source": {"path": "\#(path)", "size": \#(n)}}"#
-        return #"{"id": "file_\#(id)", "name": "\#(name)", "kind": "other", "project": "eng", "path": "\#(path)", "created_at": "2026-10-21T01:21:00Z", "updated_at": "2026-10-21T01:21:00Z", "version_count": 1, "open_notes": 0, "latest": \#(version), "versions": [\#(version)]}"#
+        let rendition = #"{"role": "file", "name": "\#(name)", "mime": "application/x-subrip", "size": "\#(n)", "sha256": "keys-smoke-finder-\#(id)", "url": "/media/keys-smoke-finder-\#(id)/\#(name)"}"#
+        let version = #"{"id": {"value": "ver_\#(id)1"}, "number": 1, "at": "2026-10-21T01:21:00Z", "by": {"value": "mem_5"}, "renditions": [\#(rendition)], "meta": {}, "source": {"path": "\#(path)", "size": \#(n)}}"#
+        let file = #"{"id": {"value": "file_\#(id)"}, "name": "\#(name)", "other": {}, "project": "eng", "path": "\#(path)", "createdAt": "2026-10-21T01:21:00Z", "updatedAt": "2026-10-21T01:21:00Z", "versionCount": 1, "latest": \#(version), "versions": [\#(version)]}"#
+        return #"{"file": \#(file), "linked": {"members": [{"id": {"value": "mem_5"}, "handle": "thumbs", "name": "Thumbs", "kind": "KIND_AGENT"}]}}"#
     }
-    func post(_ id: Int, _ text: String, by: String, file: String? = nil) -> String {
+    // thread 150 as the typed GetThread answers it (TYPES-11): each post's file in a Files block, its summary in Linked
+    func post(_ id: Int, _ text: String, by: Int, file: Int? = nil) -> [String: Any] {
         let at = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: 1_792_500_000 + Double(id % 100) * 60))
-        return #"{"id": "post_\#(id)", "thread": "thr_150", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "\#(at)", "files": [\#(file ?? "")]}"#
+        var p = TypedJSON.post(id, thread: 150, by: by, text, at: at)
+        if let file, var blocks = p["blocks"] as? [[String: Any]] {
+            blocks.append(["files": ["files": [["file": TypedJSON.id("file", file), "version": TypedJSON.id("ver", file * 10 + 1)]]]])
+            p["blocks"] = blocks
+        }
+        return p
     }
-    let posts = [post(1500, "The captions for the Spacesheep video.", by: thumbs, file: attached(9501, "captions.srt")),
-                 post(1501, "And last week's, which went.", by: thumbs, file: attached(9502, "gone.srt")),
-                 post(1502, "The edited ones, before I changed them.", by: thumbs, file: attached(9503, "edited.srt")),
-                 post(1503, "Thanks, can I see them in Finder?", by: james)]
-    let head = #"{"id": "thr_150", "channel": "ch_3", "title": "Captions", "created_at": "2026-10-21T01:00:00Z", "replies": 3, "posts": [\#(posts.joined(separator: ", "))]}"#
+    func summary(_ id: Int, _ name: String) -> [String: Any] {
+        ["id": TypedJSON.id("file", id), "kind": "other", "name": name, "version": TypedJSON.id("ver", id * 10 + 1)]
+    }
+    let head: [String: Any] = [
+        "thread": ["id": TypedJSON.id("thr", 150), "channel": TypedJSON.id("ch", 3), "title": "Captions", "createdAt": "2026-10-21T01:00:00Z",
+                   "replies": 3],
+        "posts": [post(1500, "The captions for the Spacesheep video.", by: 5, file: 9501),
+                  post(1501, "And last week's, which went.", by: 5, file: 9502),
+                  post(1502, "The edited ones, before I changed them.", by: 5, file: 9503),
+                  post(1503, "Thanks, can I see them in Finder?", by: 9)],
+        "linked": ["members": [TypedJSON.james, TypedJSON.member(5, "thumbs", "Thumbs")],
+                   "threads": [TypedJSON.threadSummary(150, title: "Captions")],
+                   "files": [summary(9501, "captions.srt"), summary(9502, "gone.srt"), summary(9503, "edited.srt")]]]
     let wholes = [9501: whole(9501, "eng/publish/captions.srt"), 9502: whole(9502, "eng/publish/gone.srt"),
                   9503: whole(9503, "eng/publish/edited.srt")]
     BoardV1.answer(api, with: TaskSmokeStub(sent: sent, bodies: bodies) { method, path in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
-        if method == "GET", path.contains("/folders") {                       // the Mac's watched folder, as its node sent it
-            return (200, Data(#"{"root": "~/youtube", "path": "", "updated_at": "2026-10-21T01:20:00Z", "entries": []}"#.utf8))
+        let route = String(path.split(separator: "?").first ?? "")
+        if method == "GET", route.hasSuffix("/folder") {                      // the Mac's watched folder, as its node sent it
+            return (200, Data(#"{"folder": {"root": "~/youtube", "updatedAt": "2026-10-21T01:20:00Z"}}"#.utf8))
         }
-        if method == "GET", path.hasSuffix("/syncs") { return (200, Data("[]".utf8)) }
-        if method == "GET", path.hasSuffix("/notes") { return (200, Data("[]".utf8)) }
-        if method == "GET", path.contains("/threads/thr_150"), !path.contains("/threads/thr_150/") { return (200, Data(head.utf8)) }
+        if method == "GET", route.hasSuffix("/syncs") { return (200, Data("{}".utf8)) }
+        if method == "GET", route.hasSuffix("/notes") { return (200, Data("{}".utf8)) }
+        if method == "GET", path.contains("/threads/thr_150"), !path.contains("/threads/thr_150/") { return (200, TypedJSON.data(head)) }
         if method == "GET", let id = wholes.keys.first(where: { path.hasSuffix("/files/file_\($0)") }), let body = wholes[id] {
             return (200, Data(body.utf8))
         }
-        if method == "GET", path.contains("/follows") { return (200, Data("[]".utf8)) }
-        if method == "POST", path.hasSuffix("/read") { return (204, Data()) }
+        if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }
+        if method == "PATCH", path.hasSuffix("/readState") { return (200, Data("{}".utf8)) }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
     })
     _ = try? await model.workspaceID(BoardV1(api))
-    if let h = try? JSONDecoder().decode(BoardV1.Thread.self, from: Data(head.utf8)) {
-        model.threadCache[150] = V1Models.detail(h, posts: h.posts ?? [], pins: [])
+    if let h = try? BoardV1.decode(Components.Schemas.GetThreadResponse.self, from: TypedJSON.data(head)) {
+        model.threadCache[150] = V1Models.detail(h)
     }
     model.adoptConfig(AppConfig(version: 960, values: [AppConfig.vimKey: .bool(false)]))
     if nav.panels.zoomed != nil { nav.panels.toggleZoom() }
@@ -190,7 +199,7 @@ import SwiftUI
         window.appearance = appearance
         await settle(0.4)
     }
-    let folders = sent.withLock { $0 }.filter { $0.contains("/folders") }.count
+    let folders = sent.withLock { $0 }.filter { $0.split(separator: "?").first?.hasSuffix("/folder") == true }.count
     check("core's watched folder is asked for once, however many files are looked at", folders == 1, "\(folders) asks")
     nav.detailPath = []
     model.notice = nil

@@ -114,11 +114,17 @@ show the last 50 per workflow, and a run's log step by step.
   `revision`, the newest is an agent's draft.
 - `GET …/workflows/schema`: the triggers, the steps, and the fields each gives, as data, so the editor's `{{ }}`
   picker lists `steps.ask.choice` and the rest without the apps naming them (loupe, [18293]).
-- MCP: `list_workflows`, `read_workflow`, `save_workflow` (an agent's is a draft; `ask` sends the card to a person),
-  `test_workflow`.
-- `pointman workflows list | show | edit | test | runs` (pm-cli, FLOW-5; [cli.md](cli.md#pointman-workflows)), and
-  `/workflows list | show | test | runs`. Neither saves as a person by itself: `edit` and `test` take `--token`
-  or `$POINTMAN_TOKEN`, so an agent's edit is a draft.
+- Typed (TYPES-5, [types.md](types.md)): proto/pointman/v1/workflows_service.proto has the same 11 calls, served
+  under `/next` until the switch: a workflow by its id (`flow_12`) or name, `GetWorkflow` with its file,
+  `SaveWorkflow` (`:save`, `revision` in the body rather than If-Match), `:test`, `:propose` (ask-on), `:rekey` (a
+  new secret), `…/senderKey`, `…/events` and `…/runs` paged newest first (`flowevt_`, `flowrun_` ids), and
+  `…/workflowSchema` as messages. A run's wait and log are typed; an event stays free JSON (whatever its sender posted).
+- MCP: `list_workflows`, `get_workflow`, `save_workflow` (an agent's is a draft), `propose_workflow` (sends the card
+  to a person), `test_workflow`.
+- `pointman workflows edit` (pm-cli, FLOW-5; [cli.md](cli.md#pointman-workflows-edit)) edits a file here; the rest
+  are the API's calls (`workflows list|get|save|test|propose|rekey`, `workflow-runs list`) and `/workflows …`.
+  Neither saves as a person by itself: `edit` takes `--token` or `$POINTMAN_TOKEN`, so an agent's edit is a
+  draft.
 
 ## In the apps
 

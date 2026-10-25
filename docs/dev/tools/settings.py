@@ -220,7 +220,7 @@ def group(id_: str, tier: str, emoji: str, title: str, path: str, how: str, keys
 
 
 def example(k) -> str:
-    """A value to show in `pointman config set`'s example: another than the default."""
+    """A value to show in `pointman config update`'s example: another than the default."""
     if k.type == "enum":
         return next(v for v in k.values if v != k.default)
     if k.type == "bool":
@@ -290,9 +290,9 @@ def app_settings() -> list[AppSetting]:
 def you() -> list[dict]:
     keys = [key(k.key, k.type, k.doc, [k.source],
                 default=k.default, values=list(k.values) or ([True, False] if k.type == "bool" else None),
-                takes=takes(k), set=f"pointman config set {k.key} {example(k)}") for k in app_settings()]
+                takes=takes(k), set=f"pointman config update --values {k.key}={example(k)}") for k in app_settings()]
     return [group("app", YOU, "🧑", "App settings", "core, with a copy in `~/.config/pointman/app.toml`",
-                  "`pointman config set <key> <value>`, app.toml, or the apps' settings", keys,
+                  "`pointman config update --values <key>=<value>`, app.toml, or the apps' settings", keys,
                   "Kept in core, the same on every device of yours; each machine whose key you approved keeps app.toml "
                   "in step both ways. The apps and the CLI check a value against this list before they send it (core "
                   "stores them as they come), so an unknown key or a value one doesn't take is an error, not ignored.")]
@@ -353,7 +353,7 @@ def workspace_files() -> list[dict]:
                   "built-in task, bug, feature, epic, project and initiative."),
             group("project-file", WORKSPACE, "📋", "Project files (<KEY>.toml)",
                   "core: `GET`/`PUT /v1/workspaces/{ws}/projects/{KEY}/toml`",
-                  "`pointman projects apply`, or edit_project", pf,
+                  "`pointman projects apply`, or update_project_file", pf,
                   strict + " `[project.<github|linear|jira>]` tables say how the project is mirrored; their keys are "
                   "the tool's (extensions/<tool>/tracker.toml). Removing an item's table drops it (not_planned).")]
 

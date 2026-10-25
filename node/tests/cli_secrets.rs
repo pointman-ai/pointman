@@ -1,8 +1,7 @@
-//! P4 (MB-333): `pointman secrets add | list | remove | allow | disallow`, the real binary against a
-//! stand-in core, as tests/cli.rs does for the other board commands. The lines it prints are the Python
-//! `cmd_secrets`'s (tests/test_secrets_cli.py pins those); `add` seals on this machine, so what core gets
-//! opens with the machine's key and never holds the value. node/scripts/e2e_secrets_cli.py does the
-//! same against a real local core, beside the Python command.
+//! P4 (MB-333): `pointman secrets add`, the real binary against a stand-in core, as tests/cli.rs does for the other
+//! board commands. The lines it prints are the Python `cmd_secrets`'s (tests/test_secrets_cli.py pins those); `add`
+//! seals on this machine, so what core gets opens with the machine's key and never holds the value.
+//! node/scripts/e2e_secrets_cli.py does the same against a real local core, beside the Python command.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -122,10 +121,25 @@ fn text(b: &[u8]) -> String {
 }
 
 fn me() -> (u16, Value) {
-    (200, json!({"handle": "james", "workspaces": [{"id": "ws_1"}]}))
+    (200, json!({"me": {"handle": "james", "workspaces": [{"id": {"value": "ws_1"}}]}}))
 }
 
-/// Two machines' keys, as core lists them in `seal_to`.
+/// CreateSecretVersion's answer: the version `id` of `name`, to seal to each of `to` (a machine and its key).
+fn made(id: &str, name: &str, version: i64, to: &[(&str, String)]) -> (u16, Value) {
+    let seal_to: Vec<Value> = to.iter().map(|(m, k)| json!({"machine": {"value": m}, "key": k})).collect();
+    (
+        201,
+        json!({"secretVersion": {"id": {"value": id}, "secret": name, "version": version, "status": "STATUS_READING"},
+               "sealTo": seal_to}),
+    )
+}
+
+/// SealSecretVersion's answer.
+fn sealed(name: &str, version: i64) -> (u16, Value) {
+    (200, json!({"secret": {"name": name, "kind": "KIND_ENV", "version": version}}))
+}
+
+/// Two machines' keys, as core lists them in `sealTo`.
 fn machine_keys(dir: &Path) -> Vec<(String, pointman_vault::MachineKey)> {
     ["studio", "laptop"]
         .iter()
@@ -138,11 +152,11 @@ fn add_seals_here_to_each_machine_and_core_never_has_the_value() {
     let keys_dir = std::env::temp_dir().join(format!("pointman-p4-keys-{}", std::process::id()));
     std::fs::create_dir_all(&keys_dir).unwrap();
     let keys = machine_keys(&keys_dir);
-    let seal_to: Vec<Value> = keys.iter().map(|(m, k)| json!({"machine": m, "key": k.public_key()})).collect();
+    let to: Vec<(&str, String)> = keys.iter().map(|(m, k)| (m.as_str(), k.public_key())).collect();
     let core = Core::start(vec![
         me(),
-        (201, json!({"id": "sec_412", "item": "GRAFANA_API_KEY", "version": 3, "seal_to": seal_to})),
-        (200, json!({"name": "GRAFANA_API_KEY", "version": 3})),
+        made("sec_412", "GRAFANA_API_KEY", 3, &to),
+        sealed("GRAFANA_API_KEY", 3),
         (200, json!({"reply": "GRAFANA_API_KEY is in the vault"})),
     ]);
     let (dir, node) = scratch(&core);
@@ -171,9 +185,9 @@ fn add_seals_here_to_each_machine_and_core_never_has_the_value() {
         core.calls(),
         [
             "GET /v1/me",
-            "POST /v1/workspaces/ws_1/secrets",
-            "PUT /v1/workspaces/ws_1/secrets/sec_412/seals",
-            "POST /v1/workspaces/ws_1/commands/run"
+            "POST /v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions",
+            "POST /v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions/sec_412:seal",
+            "POST /v1/workspaces/ws_1/commands/secrets:run"
         ]
     );
     let got = core.got();
@@ -189,19 +203,32 @@ fn add_seals_here_to_each_machine_and_core_never_has_the_value() {
     assert_eq!(cards[0]["summary"], "Run /secrets add GRAFANA_API_KEY: a new version of it, its value sealed here");
     assert_eq!(
         cards[0]["routes"],
-        json!([{"method": "POST", "path": "/v1/workspaces/ws_1/secrets"},
-               {"method": "PUT", "path": "/v1/workspaces/ws_1/secrets/{secret}/seals"},
-               {"method": "POST", "path": "/v1/workspaces/ws_1/commands/run"}])
+        json!([{"method": "POST", "path": "/v1/workspaces/ws_1/secrets/{secret}/versions"},
+               {"method": "POST", "path": "/v1/workspaces/ws_1/secrets/{secret}/versions/{secret_version}:seal"},
+               {"method": "POST", "path": "/v1/workspaces/ws_1/commands/secrets:run"}])
     );
     assert_eq!((cards[0]["limit"].clone(), cards[0]["calls"].as_array().unwrap().len()), (json!(3), 3));
     // then said as /secrets add says it, by its pointer (thread 7431 [13774])
-    assert_eq!(got[3].body, json!({"text": "/secrets add GRAFANA_API_KEY pointman://secret/GRAFANA_API_KEY"}));
+    assert_eq!(
+        got[3].body,
+        json!({"workspace": {"value": "ws_1"}, "command": "secrets",
+               "args": "add GRAFANA_API_KEY pointman://secret/GRAFANA_API_KEY"})
+    );
     assert!(!cards[0].to_string().contains(VALUE), "the value went on the card");
-    assert_eq!(got[1].body, json!({"name": "GRAFANA_API_KEY", "access": ["scene", "editor"], "note": "dashboards"}));
+    let ws = json!({"value": "ws_1"});
+    assert_eq!(
+        got[1].body,
+        json!({"workspace": ws, "secret": "GRAFANA_API_KEY", "access": [{"handle": "scene"}, {"handle": "editor"}],
+               "note": "dashboards"})
+    );
+    assert_eq!(
+        (&got[2].body["workspace"], &got[2].body["secret"], &got[2].body["secretVersion"]),
+        (&ws, &json!("GRAFANA_API_KEY"), &json!({"value": "sec_412"}))
+    );
     let seals = got[2].body["seals"].as_array().unwrap();
     assert_eq!(seals.len(), 2);
     for ((machine, key), seal) in keys.iter().zip(seals) {
-        assert_eq!(seal["machine"], json!(machine));
+        assert_eq!(seal["machine"], json!({"value": machine}));
         let opened = pointman_vault::unseal(seal["sealed"].as_str().unwrap(), key, 412).unwrap();
         assert_eq!(pointman_vault::environment(&opened).unwrap(), [("GRAFANA_API_KEY".to_string(), VALUE.to_string())]);
     }
@@ -219,11 +246,8 @@ fn a_value_piped_in_less_one_newline_and_none_stores_nothing() {
     let key = pointman_vault::MachineKey::load(&keys_dir.join("studio.key")).unwrap();
     let core = Core::start(vec![
         me(),
-        (
-            201,
-            json!({"id": "sec_9", "item": "PIPED", "version": 1, "seal_to": [{"machine": "studio", "key": key.public_key()}]}),
-        ),
-        (200, json!({})),
+        made("sec_9", "PIPED", 1, &[("studio", key.public_key())]),
+        sealed("PIPED", 1),
         (200, json!({"reply": ""})),
     ]);
     let (dir, _node) = scratch(&core);
@@ -232,7 +256,11 @@ fn a_value_piped_in_less_one_newline_and_none_stores_nothing() {
     let seal = core.got()[2].body["seals"][0]["sealed"].as_str().unwrap().to_string();
     let opened = pointman_vault::unseal(&seal, &key, 9).unwrap();
     assert_eq!(pointman_vault::environment(&opened).unwrap(), [("PIPED".to_string(), "from-a-pipe\n".to_string())]);
-    assert_eq!(core.got()[1].body, json!({"name": "PIPED", "access": []}), "no note: none sent");
+    assert_eq!(
+        core.got()[1].body,
+        json!({"workspace": {"value": "ws_1"}, "secret": "PIPED", "access": []}),
+        "no note: none sent"
+    );
 
     let core = Core::start(vec![]);
     let (dir, node) = scratch(&core);
@@ -252,20 +280,15 @@ fn add_says_it_in_a_thread_by_its_pointer() {
     let keys_dir = std::env::temp_dir().join(format!("pointman-p4-thread-{}", std::process::id()));
     std::fs::create_dir_all(&keys_dir).unwrap();
     let key = pointman_vault::MachineKey::load(&keys_dir.join("studio.key")).unwrap();
-    let made = || {
-        (
-            201,
-            json!({"id": "sec_5", "item": "K", "version": 1, "seal_to": [{"machine": "studio", "key": key.public_key()}]}),
-        )
-    };
+    let new_k = || made("sec_5", "K", 1, &[("studio", key.public_key())]);
     let core = Core::start(vec![
         me(),
-        made(),
-        (200, json!({})),
-        (200, json!({"reply": "🔑 **K** is in the vault", "post": "post_77"})),
+        new_k(),
+        sealed("K", 1),
+        (200, json!({"reply": "🔑 **K** is in the vault", "post": {"value": "post_77"}})),
         me(),
-        made(),
-        (200, json!({})),
+        new_k(),
+        sealed("K", 1),
         (400, json!({"error": {"code": "invalid_request", "message": "no thread 9"}})),
     ]);
     let (dir, _node) = scratch(&core);
@@ -275,7 +298,11 @@ fn add_says_it_in_a_thread_by_its_pointer() {
         text(&out.stdout),
         "Stored K (version 1), sealed to studio. Core never had the value.\n🔑 K is in the vault\n"
     );
-    assert_eq!(core.got()[3].body, json!({"text": "/secrets add K pointman://secret/K", "thread": "thr_812"}));
+    assert_eq!(
+        core.got()[3].body,
+        json!({"workspace": {"value": "ws_1"}, "command": "secrets", "args": "add K pointman://secret/K",
+               "thread": {"value": "thr_812"}})
+    );
     let out = pointman(&dir, &["secrets", "add", "K", VALUE, "--thread", "9"], "");
     assert_eq!(out.status.code(), Some(1));
     assert!(
@@ -294,35 +321,6 @@ fn add_says_it_in_a_thread_by_its_pointer() {
     std::fs::remove_dir_all(keys_dir).unwrap();
 }
 
-#[test]
-fn list_as_the_python_command_printed_it() {
-    let core = Core::start(vec![
-        me(),
-        (
-            200,
-            json!([
-                {"name": "GRAFANA_API_KEY", "version": 1, "access": ["james", "scene"], "machines": ["studio"]},
-                {"name": "NEW", "version": 2, "access": [], "machines": []}
-            ]),
-        ),
-        me(),
-        (200, json!([])),
-    ]);
-    let (dir, node) = scratch(&core);
-    let out = pointman(&dir, &["secrets", "list"], "");
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(
-        text(&out.stdout),
-        "GRAFANA_API_KEY              v1  for @james, @scene  on studio\n\
-         NEW                          v2  for nobody  (not sealed yet)\n"
-    );
-    let out = pointman(&dir, &["secrets", "list"], "");
-    assert_eq!(text(&out.stdout), "no secrets yet\n", "{}", text(&out.stderr));
-    assert_eq!(core.calls(), ["GET /v1/me", "GET /v1/workspaces/ws_1/secrets"].repeat(2));
-    let card = &node.cards()[0];
-    assert_eq!((card["command"].as_str(), card["limit"].as_u64()), (Some("pointman secrets list"), Some(1)));
-}
-
 /// Nothing acts as you that your device didn't approve: denied there, it says so, and core is asked nothing as you.
 #[test]
 fn denied_on_your_device_nothing_is_done() {
@@ -334,7 +332,7 @@ fn denied_on_your_device_nothing_is_done() {
     )
     .unwrap();
     let _node = Approver::denying(&dir);
-    let out = pointman(&dir, &["secrets", "list"], "");
+    let out = pointman(&dir, &["secrets", "add", "K", VALUE], "");
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).contains("this acts as you, and it was denied on your device"), "{}", text(&out.stderr));
     assert_eq!(core.calls(), ["GET /v1/me"]);
@@ -351,80 +349,12 @@ fn no_node_running_nothing_acts_as_you() {
         format!("server = \"{}\"\ntoken = \"{TOKEN}\"\nname = \"studio\"\n", core.url),
     )
     .unwrap();
-    let out = pointman(&dir, &["secrets", "list"], "");
+    let out = pointman(&dir, &["secrets", "add", "K", VALUE], "");
     assert_eq!(out.status.code(), Some(1));
     let err = text(&out.stderr);
     assert!(
         err.contains("this acts as you: this machine's node asks your device first, and it isn't running"),
         "{err}"
-    );
-}
-
-#[test]
-fn remove_says_where_copies_were_saved() {
-    let core = Core::start(vec![me(), (200, json!([])), me(), (200, json!(["studio:~/b/.env", "laptop:~/b/.env"]))]);
-    let (dir, _node) = scratch(&core);
-    let out = pointman(&dir, &["secrets", "remove", "OLD_KEY"], "");
-    assert_eq!(text(&out.stdout), "Removed OLD_KEY: nothing can use it any more.\n", "{}", text(&out.stderr));
-    let out = pointman(&dir, &["secrets", "remove", "OLD KEY"], "");
-    assert_eq!(
-        text(&out.stdout),
-        "Removed OLD KEY: nothing can use it any more. Copies were saved as files at: studio:~/b/.env, laptop:~/b/.env\n"
-    );
-    let got = core.got();
-    assert_eq!(got[1].path, "/v1/workspaces/ws_1/secrets/OLD_KEY/revoke");
-    assert_eq!(got[3].path, "/v1/workspaces/ws_1/secrets/OLD%20KEY/revoke");
-    assert_eq!((got[1].method.as_str(), got[1].raw.as_str()), ("POST", ""), "no body, as Python sent none");
-}
-
-#[test]
-fn allow_and_disallow_each_handle() {
-    let core = Core::start(vec![
-        me(),
-        (200, json!({"name": "DEER_API_KEY", "access": ["james", "scene"]})),
-        (200, json!({"name": "DEER_API_KEY", "access": ["james", "scene", "editor"]})),
-        me(),
-        (200, json!({"name": "DEER_API_KEY", "access": ["james", "scene"]})),
-        me(),
-        (404, json!({"error": {"code": "not_found", "message": "there's no member"}})),
-    ]);
-    let (dir, node) = scratch(&core);
-    let out = pointman(&dir, &["secrets", "allow", "DEER_API_KEY", "@scene", "editor"], "");
-    assert_eq!(
-        text(&out.stdout),
-        "@scene, @editor may use DEER_API_KEY. It's for @james, @scene, @editor now. Tell an agent in its thread \
-         (or post `/secrets allow` there, which @mentions it) so it knows.\n",
-        "{}",
-        text(&out.stderr)
-    );
-    let out = pointman(&dir, &["secrets", "disallow", "DEER_API_KEY", "@editor"], "");
-    assert_eq!(text(&out.stdout), "@editor can no longer use DEER_API_KEY. It's for @james, @scene now.\n");
-    let out = pointman(&dir, &["secrets", "allow", "DEER_API_KEY", "@nobody-here"], "");
-    assert_eq!(out.status.code(), Some(1));
-    assert!(text(&out.stderr).contains("there's no member"), "{}", text(&out.stderr));
-    let out = pointman(&dir, &["secrets", "allow", "DEER_API_KEY"], "");
-    assert_eq!(out.status.code(), Some(2), "who is needed");
-    assert_eq!(
-        core.calls(),
-        [
-            "GET /v1/me",
-            "PUT /v1/workspaces/ws_1/secrets/DEER_API_KEY/access/scene",
-            "PUT /v1/workspaces/ws_1/secrets/DEER_API_KEY/access/editor",
-            "GET /v1/me",
-            "DELETE /v1/workspaces/ws_1/secrets/DEER_API_KEY/access/editor",
-            "GET /v1/me",
-            "PUT /v1/workspaces/ws_1/secrets/DEER_API_KEY/access/nobody-here",
-        ]
-    );
-    let cards = node.cards();
-    assert_eq!(
-        (cards[0]["summary"].as_str(), cards[0]["limit"].as_u64()),
-        (Some("Let @scene, @editor use the secret DEER_API_KEY"), Some(2))
-    );
-    assert_eq!(cards[1]["summary"], "Stop @editor using the secret DEER_API_KEY");
-    assert_eq!(
-        cards[1]["routes"],
-        json!([{"method": "DELETE", "path": "/v1/workspaces/ws_1/secrets/{name}/access/{handle}"}])
     );
 }
 
@@ -441,7 +371,7 @@ fn nothing_passes_through_to_python_any_more() {
     assert!(text(&out.stderr).contains("unrecognized subcommand"), "{}", text(&out.stderr));
     let help = Command::new(env!("CARGO_BIN_EXE_pointman")).args(["secrets", "--help"]).output().unwrap();
     let help = text(&help.stdout);
-    for verb in ["add", "list", "remove", "allow", "disallow", "run"] {
+    for verb in ["add", "share", "run"] {
         assert!(help.lines().any(|l| l.trim_start().starts_with(verb)), "{verb} in:\n{help}");
     }
 }

@@ -30,9 +30,9 @@ struct CallInfo: Equatable, Sendable {
         }
 
         /// nil for one this app can't play or record: v1 is Opus at one of its rates, mono or stereo
-        init?(_ v: [String: Any]?) {
-            guard let v, v["codec"] as? String == "opus", let rate = (v["rate"] as? NSNumber)?.intValue, Self.opusRates.contains(rate),
-                  let channels = (v["channels"] as? NSNumber)?.intValue, (1...2).contains(channels) else { return nil }
+        init?(_ v: Components.Schemas.PaneCtlFrameOpenedAudio?) {
+            guard let v, v.codec == "opus", let rate = v.rate.map(Int.init), Self.opusRates.contains(rate),
+                  let channels = v.channels.map(Int.init), (1...2).contains(channels) else { return nil }
             self.init(rate: rate, channels: channels)
         }
 
@@ -48,10 +48,9 @@ struct CallInfo: Equatable, Sendable {
         self.up = up
     }
 
-    /// nil when `call` is missing, or either way isn't one this app does
-    init?(opened frame: [String: Any]) {
-        guard let c: [String: Any] = TermFrame.field(frame, "call"),
-              let down = Sound(c["down"] as? [String: Any]), let up = Sound(c["up"] as? [String: Any]) else { return nil }
+    /// nil when `opened` has no `call`, or either way isn't one this app does (stream.proto's PaneCtlFrame.Opened.Call)
+    init?(_ c: Components.Schemas.PaneCtlFrameOpenedCall?) {
+        guard let c, let down = Sound(c.down), let up = Sound(c.up) else { return nil }
         self.init(down: down, up: up)
     }
 }
@@ -481,18 +480,18 @@ final class CallFeed {
     // MARK: from core
 
     /// `opened`: what the call sends and wants, and where the node can be reached. Sound starts, then the path.
-    func opened(_ frame: [String: Any]) {
+    func opened(_ opened: Components.Schemas.PaneCtlFrameOpened) {
         guard !stopped else { return }
-        info = CallInfo(opened: frame)
-        direct = DirectInfo(opened: frame)
+        info = CallInfo(opened.call)
+        direct = DirectInfo(opened.direct)
         if let info { startSound(info) } else { soundProblem = "This call's sound isn't one this app can play." }
         startNoPathClock()
         attachSoon()
     }
 
-    /// `pane_ctl direct`: where the node can be reached now. With no path attached it's tried at once.
-    func reachable(_ frame: [String: Any]) {
-        guard !stopped, let info = DirectInfo(opened: frame) else { return }
+    /// `paneCtl direct`: where the node can be reached now. With no path attached it's tried at once.
+    func reachable(_ said: Components.Schemas.PaneCtlFrameDirect) {
+        guard !stopped, let info = DirectInfo(said.direct) else { return }
         direct = info
         guard link == nil else { return }
         attaching?.cancel()

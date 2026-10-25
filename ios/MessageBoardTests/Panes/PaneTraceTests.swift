@@ -7,15 +7,19 @@ import XCTest
 #endif
 
 /// The waterfall block (EXT-53; docs/dev/panes.md, "The waterfall block"), on a real trace: patchbay's export of thread
-/// 17856's security work (trace-17856.json, 7 agents, 27 runs, 1,138 spans; 17979 [17986]). It decodes as the node
-/// checks it, grows by the shape's patches, groups repeated calls ("Bash ×12"), and folds idle gaps out of its axis.
+/// 17856's security work (trace-17856.json, 7 agents, 27 runs, 1,138 spans; 17979 [17986]), as blocks.proto's block. It
+/// decodes as the node checks it, grows by the shape's edits, groups repeated calls ("Bash ×12"), and folds idle gaps out
+/// of its axis.
 @MainActor
 final class PaneTraceTests: XCTestCase {
-    /// the fixture as the node would send it: one `waterfall` block
-    static func fixture() throws -> JSONValue {
+    /// the fixture as the node sends it: one block, its view a waterfall (blocks.proto's)
+    static func typedFixture() throws -> Components.Schemas.Block {
         let url = try XCTUnwrap(Bundle(for: PaneTraceTests.self).url(forResource: "trace-17856", withExtension: "json"))
-        return try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: url))
+        return try BoardV1.decode(Components.Schemas.Block.self, from: Data(contentsOf: url))
     }
+
+    /// the fixture as a pane draws it: today's `waterfall` block (TypedBlocks)
+    static func fixture() throws -> JSONValue { try XCTUnwrap(TypedBlocks.dict(try typedFixture())) }
 
     /// a card's input and output, made up (the fixture keeps none of the real runs')
     static let syntheticInput = #"{"command": "grep -c 'AAA Certificate Services' cacert.pem", "description": "Check the bundle"}"#
@@ -57,6 +61,27 @@ final class PaneTraceTests: XCTestCase {
         XCTAssertNil(t.thread)
     }
 
+    /// A waterfall in a typed post or pane (a View, waterfall.proto) reads as the block core's typed/blocks.py writes:
+    /// enums as words, counts as numbers, every total, its agents by handle; and the pane draws it with no problems.
+    func testATypedWaterfallReadsAsItsBlock() throws {
+        let b = try BoardV1.decode(Components.Schemas.Block.self, from: Data(#"""
+        {"name": "tr", "view": {"waterfall": {"title": "t", "state": "STATE_LIVE", "thread": {"value": "thr_17856"}, "compact": true,
+          "totals": {"ms": "1200", "costUsd": 0.5, "tokens": "300"},
+          "spans": [{"id": "a", "kind": "KIND_AGENT", "name": "@a", "startMs": "0", "state": "STATE_RUNNING", "agent": {"handle": "scene"}},
+                    {"id": "b", "parent": "a", "kind": "KIND_LLM", "name": "think", "startMs": "10", "endMs": "900", "state": "STATE_OK",
+                     "model": "opus", "tokensIn": "40"}]}}}
+        """#.utf8))
+        let got = try XCTUnwrap(TypedBlocks.dict(b))
+        XCTAssertEqual(got, PaneFixture.json(#"""
+        {"type": "waterfall", "id": "tr", "title": "t", "state": "live", "compact": true, "thread": 17856,
+         "totals": {"ms": 1200, "cost_usd": 0.5, "tokens": 300, "tokens_cached": 0, "llm_calls": 0, "tool_calls": 0, "errors": 0},
+         "spans": [{"id": "a", "kind": "agent", "name": "@a", "start_ms": 0, "state": "running", "agent": "scene"},
+                   {"id": "b", "parent": "a", "kind": "llm", "name": "think", "start_ms": 10, "end_ms": 900, "state": "ok",
+                    "model": "opus", "tokens_in": 40}]}
+        """#))
+        XCTAssertEqual(PaneBlocks.decode(.array([got])).problems, [])
+    }
+
     /// What the node refuses (EXT-54) the app leaves out and says why; a parent it hasn't had yet puts a span at the top.
     func testLeavesOutWhatTheNodeWouldRefuse() {
         func problems(_ spans: String, state: String = "live") -> [String] {
@@ -93,100 +118,110 @@ final class PaneTraceTests: XCTestCase {
         XCTAssertEqual(note, "“waterfall” blocks work in panes.")
     }
 
-    // MARK: the patch flow
+    // MARK: the edit flow
 
-    /// A live trace grows as the shape says (17979 [18057]): spans append (`add /b/tr/spans/-`), then their `end_ms`,
-    /// `state` and `cost_usd` are replaced, then `totals` and `state`. Played through a pane, it ends as the export is.
-    func testThePatchFlowEndsAsTheExport() throws {
-        guard case .object(var block) = try Self.fixture(), case .array(let all)? = block["spans"] else { return XCTFail("no spans") }
-        // a set carries no input or output (it would pass 1 MiB)
-        let bare: [JSONValue] = all.map { v in
-            guard case .object(var o) = v else { return v }
-            o["input"] = nil
-            o["output"] = nil
-            return .object(o)
-        }
+    typealias Span = Components.Schemas.WaterfallViewSpan
+
+    /// An edit frame for the trace's pane: the spans put by id into its waterfall `tr`.
+    static func put(_ spans: [Span], seq: UInt64) -> Frame {
+        Frame(pane: .init(edit: .init(edits: [.init(putItems: .init(block: "tr", items: spans.map { .init(span: $0) }))]),
+                          id: .init("pane_trace"), seq: StreamFrames.text(seq)))
+    }
+
+    /// A live trace grows as the shape says (17979 [18057]), in edits: its new spans put as they start (running), each
+    /// put again as it ends, then the block's own fields replaced with its spans kept (`totals`, `state`). Played through
+    /// a pane, it ends as the export is.
+    func testTheEditFlowEndsAsTheExport() throws {
+        let block = try Self.typedFixture()
+        let all = try XCTUnwrap(block.view?.waterfall?.spans)
+        XCTAssertFalse(all.contains { $0.input != nil || $0.output != nil }, "a set carries no input or output (it would pass 1 MiB)")
         let cut = 600
-        let at = try XCTUnwrap(bare[cut].object?["start_ms"]?.double)
+        let at = try XCTUnwrap(all[cut].startMs.flatMap(Double.init))
         /// as the span was at `at`: running if it ended later, its cost not known yet
-        func then(_ v: JSONValue) -> (JSONValue, ended: Bool) {
-            guard case .object(var o) = v, let end = o["end_ms"]?.double, end > at else { return (v, true) }
-            o["end_ms"] = .null
-            o["state"] = .string("running")
-            if o["cost_usd"] != nil { o["cost_usd"] = .null }
-            return (.object(o), false)
+        func then(_ s: Span) -> (Span, ended: Bool) {
+            guard let end = s.endMs.flatMap(Double.init), end > at else { return (s, true) }
+            var o = s
+            o.endMs = nil
+            o.state = "STATE_RUNNING"
+            o.costUsd = nil
+            return (o, false)
         }
         var first = block
-        first["spans"] = .array(bare.prefix(cut).map { then($0).0 })
-        first["state"] = .string("live")
-        first["totals"] = .object(["ms": .number(at), "llm_calls": .number(0), "tool_calls": .number(0), "errors": .number(0)])
+        first.view?.waterfall?.spans = all.prefix(cut).map { then($0).0 }
+        first.view?.waterfall?.state = "STATE_LIVE"
+        first.view?.waterfall?.totals = .init(ms: String(Int(at)))
 
         final class Sent: PaneLink {
-            var frames: [[String: Any]] = []
-            func send(_ frame: [String: Any]) { frames.append(frame) }
+            var frames: [Frame] = []
+            func send(_ frame: Frame) { frames.append(frame) }
         }
         let link = Sent()
         let pane = PaneSession(PaneOpened(id: "pane_trace", extension: "trace", machine: "mac-m4", state: "opening"), link: link)
-        pane.receive(["t": "pane_ctl", "id": "pane_trace", "op": "opened", "format": "blocks", "title": "Trace"])
-        let set = try XCTUnwrap(PaneJSON.any(.array([.object(first)])))
-        pane.receive(["t": "pane", "id": "pane_trace", "seq": 0, "op": "set", "blocks": set])
+        pane.receive(PaneFrames.opened("pane_trace", "blocks", ["title": "Trace"]))
+        pane.receive(Frame(pane: .init(id: .init("pane_trace"), set: .init(blocks: [first]))))
         guard case .waterfall(let live)? = PaneBlocks.decode(try XCTUnwrap(pane.content)).blocks.first?.kind else { return XCTFail("no trace") }
         XCTAssertEqual(live.state, .live)
         XCTAssertEqual(live.spans.count, cut)
         XCTAssertFalse(live.spans.filter { $0.state == .running }.isEmpty, "some were running at the cut")
         XCTAssertTrue(PaneTrace.Tree(live).roots.contains { live.spans[$0].state == .running }, "an agent still at work")
 
-        // what's left, in frames of 40 operations: the new spans as they'd start (running), then every end
-        var ops: [JSONValue] = []
-        for v in bare[cut...] { ops.append(.object(["op": .string("add"), "path": .string("/b/tr/spans/-"), "value": then(v).0])) }
-        for (n, v) in bare.enumerated() where !then(v).ended {
-            guard case .object(let o) = v else { continue }
-            for key in ["end_ms", "state", "cost_usd"] where o[key] != nil {
-                ops.append(.object(["op": .string("replace"), "path": .string("/b/tr/spans/\(n)/\(key)"), "value": o[key]!]))
-            }
-        }
-        let totals = try XCTUnwrap(block["totals"])
-        ops.append(.object(["op": .string("replace"), "path": .string("/b/tr/totals"), "value": totals]))
-        ops.append(.object(["op": .string("replace"), "path": .string("/b/tr/state"), "value": .string("done")]))
-        var seq = 1
-        for start in stride(from: 0, to: ops.count, by: 40) {
-            let frame = try XCTUnwrap(PaneJSON.any(.array(Array(ops[start..<min(start + 40, ops.count)]))))
-            pane.receive(["t": "pane", "id": "pane_trace", "seq": seq, "op": "patch", "patch": frame])
+        // what's left, 40 spans to an edit: the new spans as they'd start (running), then every end
+        let puts = all[cut...].map { then($0).0 } + all.filter { !then($0).ended }
+        var seq: UInt64 = 1
+        for start in stride(from: 0, to: puts.count, by: 40) {
+            pane.receive(Self.put(Array(puts[start..<min(start + 40, puts.count)]), seq: seq))
             seq += 1
         }
-        XCTAssertFalse(pane.stale, "every patch applied")
-        block["spans"] = .array(bare)
-        let done = try Self.trace(.object(block))
-        guard case .waterfall(let patched)? = PaneBlocks.decode(try XCTUnwrap(pane.content)).blocks.first?.kind else { return XCTFail("gone") }
-        XCTAssertEqual(patched, done, "the patched trace is the export, inputs and outputs aside")
+        var own = block                                                 // its totals and state, its spans kept
+        own.view?.waterfall?.spans = nil
+        pane.receive(Frame(pane: .init(edit: .init(edits: [.init(replace: .init(block: own, keepItems: true))]),
+                                       id: .init("pane_trace"), seq: StreamFrames.text(seq))))
+        seq += 1
+        XCTAssertFalse(pane.stale, "every edit applied")
+        XCTAssertTrue(link.frames.isEmpty, "nothing asked again")
+        let done = try Self.trace(Self.fixture())
+        guard case .waterfall(let edited)? = PaneBlocks.decode(try XCTUnwrap(pane.content)).blocks.first?.kind else { return XCTFail("gone") }
+        XCTAssertEqual(edited, done, "the edited trace is the export")
+        XCTAssertEqual(pane.typed?.blocks?.first, block, "and kept as the node's own")
 
-        // its card asks for a span's input and output, and they're added (the set carried none)
+        // its card asks for a span's input and output, and the extension puts the span again with them (the set had none)
         pane.send(.openSpan(block: "tr", span: "t:toolu_01YEGBeb21Wct1qaWZ9ouqrx"))
-        let event = try XCTUnwrap(link.frames.last?["event"] as? [String: Any])
+        let event = try XCTUnwrap(link.frames.last.flatMap(PaneFrames.event))
         XCTAssertEqual(event["kind"] as? String, "open")
         XCTAssertEqual(event["block"] as? String, "tr")
         XCTAssertEqual(event["span"] as? String, "t:toolu_01YEGBeb21Wct1qaWZ9ouqrx")
-        let n = try XCTUnwrap(patched.spans.firstIndex { $0.id == "t:toolu_01YEGBeb21Wct1qaWZ9ouqrx" })
-        pane.receive(["t": "pane", "id": "pane_trace", "seq": seq, "op": "patch", "patch": [
-            ["op": "add", "path": "/b/tr/spans/\(n)/input", "value": #"{"thread_id": 17856}"#],
-            ["op": "add", "path": "/b/tr/spans/\(n)/output", "value": "announcements"]]])
+        let n = try XCTUnwrap(edited.spans.firstIndex { $0.id == "t:toolu_01YEGBeb21Wct1qaWZ9ouqrx" })
+        var opened = all[n]
+        opened.input = #"{"thread_id": 17856}"#
+        opened.output = "announcements"
+        pane.receive(Self.put([opened], seq: seq))
         seq += 1
-        guard case .waterfall(let opened)? = PaneBlocks.decode(try XCTUnwrap(pane.content)).blocks.first?.kind else { return XCTFail("gone") }
-        XCTAssertEqual(opened.spans[n].input, #"{"thread_id": 17856}"#)
-        XCTAssertEqual(opened.spans[n].output, "announcements")
+        guard case .waterfall(let filled)? = PaneBlocks.decode(try XCTUnwrap(pane.content)).blocks.first?.kind else { return XCTFail("gone") }
+        XCTAssertEqual(filled.spans[n].input, #"{"thread_id": 17856}"#)
+        XCTAssertEqual(filled.spans[n].output, "announcements")
 
-        // a replace of a field that isn't there doesn't apply: the pane asks for the whole set again (PanePatch)
+        // an item of another kind doesn't apply: the pane asks for the whole set again
         let before = link.frames.count
-        pane.receive(["t": "pane", "id": "pane_trace", "seq": seq, "op": "patch", "patch": [
-            ["op": "replace", "path": "/b/tr/spans/5/input", "value": "x"]]])
+        pane.receive(PaneFrames.edit("pane_trace", seq: seq, [["putItems": ["block": "tr", "items": [["list": ["id": "x", "title": "x"]]]]]]))
         XCTAssertTrue(pane.stale)
         XCTAssertEqual(link.frames.count, before + 1)
-        XCTAssertEqual(link.frames.last?["op"] as? String, "resend")
+        XCTAssertNotNil(link.frames.last?.paneCtl?.resend)
     }
 
-    /// What each patch costs at this size (the content decoded, its tree, every row open), printed for the report. The
-    /// bound only catches a slide into something far slower: a frame is 16 ms, and patches come a few a second.
-    func testWhatAPatchCosts() throws {
+    /// What each edit costs at this size (applied, the content drawn and decoded, its tree, every row open), printed for
+    /// the report. The bound only catches a slide into something far slower: a frame is 16 ms, and edits come a few a
+    /// second.
+    func testWhatAnEditCosts() throws {
+        let typed = Components.Schemas.PaneContent(blocks: [try Self.typedFixture()])
+        let span = try XCTUnwrap(typed.blocks?.first?.view?.waterfall?.spans?.last)
+        let edit = Components.Schemas.PaneEdit(putItems: .init(block: "tr", items: [.init(span: span)]))
+        var drawn: JSONValue?
+        let apply = ContinuousClock().measure {
+            let after = try? PaneEdits.apply(typed, [edit])
+            drawn = after.map { .array(($0.blocks ?? []).compactMap { TypedBlocks.dict($0) }) }
+        }
+        XCTAssertNotNil(drawn)
+        XCTAssertLessThan(apply, .milliseconds(500))
         let content = JSONValue.array([try Self.fixture()])
         let clock = ContinuousClock()
         var tree: PaneTrace.Tree!
@@ -197,7 +232,7 @@ final class PaneTraceTests: XCTestCase {
         var rows = 0
         let lay = clock.measure { rows = tree.rows(open: all).count }
         let folded = clock.measure { _ = tree.rows(open: []) }
-        print("trace timings: decode \(decode), tree \(build), \(rows) rows open \(lay), folded \(folded)")
+        print("trace timings: edit applied and drawn \(apply), decode \(decode), tree \(build), \(rows) rows open \(lay), folded \(folded)")
         XCTAssertLessThan(decode + build, .milliseconds(500))
         XCTAssertLessThan(folded, .milliseconds(5))
     }
@@ -411,8 +446,8 @@ final class PaneTraceTests: XCTestCase {
 
         // the group's two panes, on one link: a card's open goes to the pane of the span's machine, unprefixed
         final class Sent: PaneLink {
-            var frames: [[String: Any]] = []
-            func send(_ frame: [String: Any]) { frames.append(frame) }
+            var frames: [Frame] = []
+            func send(_ frame: Frame) { frames.append(frame) }
         }
         let link = Sent()
         let lead = PaneSession(PaneOpened(id: "pane_1", extension: "trace", machine: "mac-m4", state: "open", format: .blocks, group: [
@@ -432,8 +467,8 @@ final class PaneTraceTests: XCTestCase {
             let pane = try XCTUnwrap(panes.first { $0.machine == home.part.machine })
             pane.send(.openSpan(block: home.part.block, span: home.span))
         }
-        let sent = link.frames.map { ($0["id"] as? String ?? "", ($0["event"] as? [String: Any])?["block"] as? String ?? "",
-                                      ($0["event"] as? [String: Any])?["span"] as? String ?? "") }
+        let sent = link.frames.map { ($0.pane?.id?.value ?? "", PaneFrames.event($0)?["block"] as? String ?? "",
+                                      PaneFrames.event($0)?["span"] as? String ?? "") }
         XCTAssertEqual(sent.map { $0.0 }, ["pane_2", "pane_1"])
         XCTAssertEqual(sent.map { $0.1 }, ["tr-n", "tr"])
         XCTAssertEqual(sent.map { $0.2 }, ["t:1", "t:1"])
@@ -468,8 +503,7 @@ final class PaneTraceTests: XCTestCase {
     func testAGroupIsOnePaneInItsSlot() async throws {
         var sockets: [PaneHubTests.FakeSocket] = []
         var deleted: [String] = []
-        let early: [String: Any] = ["t": "pane", "id": "pane_2", "seq": 0, "op": "set",
-                                    "blocks": [["type": "empty", "id": "e", "title": "Nothing running"]]]
+        let early = PaneFrames.set("pane_2", seq: 0, blocks: [["name": "e", "empty": ["title": "Nothing running"]]])
         let hub = PaneHub(connect: {
             let s = PaneHubTests.FakeSocket()
             sockets.append(s)
@@ -491,7 +525,7 @@ final class PaneTraceTests: XCTestCase {
         XCTAssertEqual(lead.members.map(\.machine), ["nixos", "jamess-macbook-air"])
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertNotNil(lead.members[0].content, "the frame that beat the answer reached nixos's pane")
-        sockets[0].push(["t": "pane", "id": "pane_3", "seq": 0, "op": "set", "blocks": [["type": "text", "id": "t", "markdown": "air"]]])
+        sockets[0].push(PaneFrames.set("pane_3", seq: 0, blocks: [PaneFrames.text("t", "air")]))
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertNotNil(lead.members[1].content)
         XCTAssertNil(lead.content, "each machine's frames to its own pane")

@@ -1,50 +1,260 @@
-// Files and their versions. DRAFT for review.
+// Files' calls (v1/files.py): files and their versions, the uploads that bring their bytes, notes on them and the
+// posts they're on. Who sees a file: whoever can see one of its posts; one published to the workspace and never
+// posted, its members; one uploaded and not yet posted, whoever uploaded it. An upload's bytes themselves go to
+// /v1's upload (through core) or the bucket's part URLs, never as JSON.
+//
+//   ListFiles          GET    /v1/workspaces/{workspace}/files
+//   GetFile            GET    /v1/workspaces/{workspace}/files/{file}
+//   CreateFile         POST   /v1/workspaces/{workspace}/files
+//   DeleteFile         DELETE /v1/workspaces/{workspace}/files/{file}
+//   CreateFileVersion  POST   /v1/workspaces/{workspace}/files/{file}/versions
+//   ListFilePosts      GET    /v1/workspaces/{workspace}/files/{file}/posts
+//   CreateUpload       POST   /v1/workspaces/{workspace}/uploads
+//   CompleteUpload     POST   /v1/workspaces/{workspace}/uploads/{upload}:complete
+//   ListNotes          GET    /v1/workspaces/{workspace}/notes?file=…
+//   CreateNote         POST   /v1/workspaces/{workspace}/notes
+//   UpdateNote         PATCH  /v1/workspaces/{workspace}/notes/{note}
+//   DeleteNote         DELETE /v1/workspaces/{workspace}/notes/{note}
 syntax = "proto3";
 
 package pointman.v1;
 
 import "buf/validate/validate.proto";
+import "google/protobuf/duration.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/files.proto";
 import "pointman/v1/ids.proto";
-import "pointman/v1/projects.proto";
+import "pointman/v1/options.proto";
 
 service FileService {
-  // A project's files, newest first.
-  rpc ListFiles(ListFilesRequest) returns (ListFilesResponse);
-  // One file, with its versions and where to fetch each.
-  rpc GetFile(GetFileRequest) returns (File);
-  // Start a file's upload: where to send its bytes. It becomes a version once they're in.
+  // Files you can see in the workspace, the most recently changed first, each with its latest version.
+  rpc ListFiles(ListFilesRequest) returns (ListFilesResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // One file and every version, newest first, with signed links to each rendition.
+  rpc GetFile(GetFileRequest) returns (GetFileResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // A file from uploaded bytes, to attach to a post. Until it's posted, only you see it.
   rpc CreateFile(CreateFileRequest) returns (CreateFileResponse);
+  // Delete a file, every version and note, and its place in posts: whoever uploaded it, or the workspace's owners
+  // and admins, through an app. Audited.
+  rpc DeleteFile(DeleteFileRequest) returns (DeleteFileResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+}
+
+service FileVersionService {
+  // A new version of a file you can see: the same renditions as the latest is no new version. Not guests.
+  rpc CreateFileVersion(CreateFileVersionRequest) returns (CreateFileVersionResponse);
+}
+
+service FilePostService {
+  // The posts a file is on that you can see, newest first, each with its thread.
+  rpc ListFilePosts(ListFilePostsRequest) returns (ListFilePostsResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+}
+
+service UploadService {
+  // Start sending bytes, or resume: done if the workspace has them already. `via` says how to send them.
+  rpc CreateUpload(CreateUploadRequest) returns (CreateUploadResponse);
+  // After the last part goes to the bucket: core checks them all, and the workspace has the bytes.
+  rpc CompleteUpload(CompleteUploadRequest) returns (CompleteUploadResponse);
+}
+
+service NoteService {
+  // A file's notes, in time order (those without a timecode last).
+  rpc ListNotes(ListNotesRequest) returns (ListNotesResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // A note on a file, at a moment and a spot if you give them. The machine with the project applies it (a marker
+  // in Resolve); a mention in it is a post.
+  rpc CreateNote(CreateNoteRequest) returns (CreateNoteResponse);
+  // Resolve a note, or open it again: anyone but a guest. Change its words: whoever wrote it.
+  rpc UpdateNote(UpdateNoteRequest) returns (UpdateNoteResponse);
+  // Delete a note: whoever wrote it, or the workspace's owners and admins.
+  rpc DeleteNote(DeleteNoteRequest) returns (DeleteNoteResponse);
 }
 
 message ListFilesRequest {
   WorkspaceId workspace = 1;
-  // Only this project's: its id or key (MB).
-  optional ProjectRef project = 2;
+  // Only this publishing project's: its slug.
+  optional string project = 2 [(buf.validate.field).string.max_len = 200];
   PageRequest page = 3;
+  // Only this kind.
+  optional FileKind kind = 4 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  // Words in the name or path.
+  optional string query = 5 [(buf.validate.field).string.max_len = 200];
 }
+
 message ListFilesResponse {
   repeated File files = 1;
   PageInfo page = 2;
+  Linked linked = 3;  // who published their latest versions
 }
+
 message GetFileRequest {
   WorkspaceId workspace = 1;
   // The file.
   FileId file = 2 [(buf.validate.field).required = true];
 }
+
+// What GetFile answers: the file, with the summaries of what it links.
+message GetFileResponse {
+  File file = 1;
+  Linked linked = 2;
+}
+
 message CreateFileRequest {
   WorkspaceId workspace = 1;
   // Its name, with its extension.
-  string name = 2 [(buf.validate.field).string.min_len = 1];
-  // Its size in bytes.
-  int64 size = 3;
-  // Its type, like video/mp4.
-  string mime = 4;
-  // The project it belongs to: its id or key (MB).
-  optional ProjectRef project = 5;
+  string name = 2 [(buf.validate.field).string = {min_len: 1, max_len: 255}];
+  // What it is: from its first rendition unless you say.
+  optional FileKind kind = 3 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  // Its files, the original first: bytes this workspace has uploaded.
+  repeated NewRendition renditions = 4 [(buf.validate.field).repeated = {min_items: 1, max_items: 500}];
+  // What to say of it.
+  optional string caption = 5 [(buf.validate.field).string.max_len = 2000];
+  // A key of yours for this one request: sent again, it makes nothing new and answers the same.
+  optional string request_id = 6 [(buf.validate.field).string.max_len = 200];
 }
+
 message CreateFileResponse {
-  FileId file = 1;
-  string upload_url = 2;  // PUT the bytes here, signed for an hour
+  File file = 1;
+  Linked linked = 2;
 }
+
+message DeleteFileRequest {
+  WorkspaceId workspace = 1;
+  // The file.
+  FileId file = 2 [(buf.validate.field).required = true];
+}
+
+message DeleteFileResponse {}
+
+message CreateFileVersionRequest {
+  WorkspaceId workspace = 1;
+  // The file.
+  FileId file = 2 [(buf.validate.field).required = true];
+  // Its files, the original first: bytes this workspace has uploaded.
+  repeated NewRendition renditions = 3 [(buf.validate.field).repeated = {min_items: 1, max_items: 500}];
+  // What to say of it.
+  optional string caption = 4 [(buf.validate.field).string.max_len = 2000];
+  // A key of yours for this one request: sent again, it makes nothing new and answers the same.
+  optional string request_id = 5 [(buf.validate.field).string.max_len = 200];
+}
+
+// The file, with its new version first.
+message CreateFileVersionResponse {
+  File file = 1;
+  Linked linked = 2;
+}
+
+message ListFilePostsRequest {
+  WorkspaceId workspace = 1;
+  // The file.
+  FileId file = 2 [(buf.validate.field).required = true];
+  PageRequest page = 3;
+}
+
+message ListFilePostsResponse {
+  repeated FilePost file_posts = 1;
+  PageInfo page = 2;
+  // The summaries of everything they link: authors, the files and what the posts name.
+  Linked linked = 3;
+}
+
+message CreateUploadRequest {
+  WorkspaceId workspace = 1;
+  // The bytes' sha256.
+  string sha256 = 2 [(buf.validate.field).string.pattern = "^[0-9a-f]{64}$"];
+  // How many bytes: at most 1 TiB.
+  int64 size = 3 [(buf.validate.field).int64 = {gte: 0, lte: 1099511627776}];
+  // Their type, like video/mp4.
+  optional string mime = 4 [(buf.validate.field).string.max_len = 200];
+}
+
+message CreateUploadResponse {
+  Upload upload = 1;
+}
+
+message CompleteUploadRequest {
+  WorkspaceId workspace = 1;
+  // The upload.
+  UploadId upload = 2 [(buf.validate.field).required = true];
+}
+
+message CompleteUploadResponse {
+  Upload upload = 1;
+}
+
+message ListNotesRequest {
+  WorkspaceId workspace = 1;
+  // The file.
+  FileId file = 2 [(buf.validate.field).required = true];
+  PageRequest page = 3;
+}
+
+message ListNotesResponse {
+  repeated Note notes = 1;
+  Linked linked = 2;  // their authors
+  PageInfo page = 3;
+}
+
+message CreateNoteRequest {
+  WorkspaceId workspace = 1;
+  // The file.
+  FileId file = 2 [(buf.validate.field).required = true];
+  // What it says.
+  string text = 3 [(buf.validate.field).string = {min_len: 1, max_len: 10000}];
+  // The version it's about: none in particular unless you say.
+  optional FileVersionId version = 4;
+  // How far into a video or audio: at most a week.
+  optional google.protobuf.Duration timecode = 5
+      [(buf.validate.field).duration = {gte: {seconds: 0}, lte: {seconds: 604800}}];
+  // Where across, 0 to 1.
+  optional double x = 6 [(buf.validate.field).double = {gte: 0, lte: 1}];
+  // Where down, 0 to 1.
+  optional double y = 7 [(buf.validate.field).double = {gte: 0, lte: 1}];
+}
+
+message CreateNoteResponse {
+  Note note = 1;
+  Linked linked = 2;
+}
+
+message UpdateNoteRequest {
+  WorkspaceId workspace = 1;
+  // The note.
+  NoteId note = 2 [(buf.validate.field).required = true];
+  // Its new words.
+  optional string text = 3 [(buf.validate.field).string = {min_len: 1, max_len: 10000}];
+  // Resolved, or open again.
+  optional bool resolved = 4;
+}
+
+message UpdateNoteResponse {
+  Note note = 1;
+  Linked linked = 2;
+}
+
+message DeleteNoteRequest {
+  WorkspaceId workspace = 1;
+  // The note.
+  NoteId note = 2 [(buf.validate.field).required = true];
+}
+
+message DeleteNoteResponse {}

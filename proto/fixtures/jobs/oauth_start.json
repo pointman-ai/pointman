@@ -1,0 +1,23 @@
+{
+  "kind": "oauth_start",
+  "params": {
+    "extension": "linear",
+    "person": "james",
+    "started_by": "james"
+  },
+  "typed": {
+    "oauthStart": {
+      "extension": "linear",
+      "person": "james",
+      "startedBy": "james"
+    }
+  },
+  "result": {
+    "url": "https://linear.app/oauth/authorize?client_id=pointman&state=s7Hq2LmN9pRt4VwX"
+  },
+  "typedResult": {
+    "oauthStart": {
+      "url": "https://linear.app/oauth/authorize?client_id=pointman&state=s7Hq2LmN9pRt4VwX"
+    }
+  }
+}

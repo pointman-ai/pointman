@@ -66,11 +66,16 @@ use tokio::sync::{mpsc, watch, Notify, Semaphore};
 use tokio::time::Instant;
 use tracing::{debug, info, warn};
 
+use super::content::{self, clean};
 use super::host::{Host, PaneNote};
+use super::wire::{self, PaneContent, PaneInput};
+use buffa_types::google::protobuf::Timestamp;
 use crate::call::Call;
+use crate::jobparams;
 use crate::jobs::Outcome;
 use crate::proto::Command;
 use crate::stream::{Stream, MAX_FRAME};
+use crate::types::pointman::v1::{PaneOpenParams, PaneOpenResult};
 use crate::video::{self, Video};
 
 /// The command kind this module answers.
@@ -108,22 +113,6 @@ const CONTROL_WAIT: Duration = Duration::from_secs(10);
 /// Each grant's number, so its end ends only it.
 static GRANTS: AtomicU64 = AtomicU64::new(0);
 
-/// The most operations one patch carries (core's too).
-const MAX_OPS: usize = 1000;
-/// Blocks inside blocks, at most.
-const MAX_DEPTH: usize = 32;
-/// How deep a pane's content nests as JSON, at most (core's MAX_DEPTH): `[]` is 1 deep.
-const MAX_JSON_DEPTH: usize = 64;
-const MAX_ID: usize = 128;
-/// A board's categories (projects.md): the apps' columns.
-const CATEGORIES: [&str; 7] = ["triage", "backlog", "todo", "active", "review", "done", "dropped"];
-/// What a form's field may be. Never a secret: `secret-ref` names a vault item for the app's own sheet.
-const FIELD_KINDS: [&str; 5] = ["text", "secret-ref", "select", "toggle", "number"];
-/// A waterfall's spans: what each is, how it's going, how many, and how much of its input and output it shows.
-const SPAN_KINDS: [&str; 5] = ["agent", "run", "llm", "tool", "task"];
-const SPAN_STATES: [&str; 3] = ["running", "ok", "error"];
-const MAX_SPANS: usize = 10_000;
-const SPAN_TEXT: usize = 300;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -172,664 +161,14 @@ pub fn valid_page_path(p: &str) -> bool {
         && p.split('/').all(|part| !part.is_empty() && !part.starts_with('.'))
 }
 
-// ------------------------------------------------------------------------------- blocks v2
-
-fn id_of(v: Option<&Value>) -> Option<&str> {
-    v.and_then(Value::as_str).filter(|s| (1..=MAX_ID).contains(&s.len()))
-}
-
-fn is_text(v: &Value) -> bool {
-    v.is_string()
-}
-
-fn is_text_or_number(v: &Value) -> bool {
-    v.is_string() || v.is_number()
-}
-
-/// A number that can't be below 0: a time in ms, a cost, a count.
-fn is_amount(v: &Value) -> bool {
-    v.as_f64().is_some_and(|n| n >= 0.0)
-}
-
-/// One of a waterfall's spans, given the ids of the spans before it. Only what the apps' tree and bars rely on:
-/// a live trace's spans can start out of order, or end a ms before they start, and a patch that didn't check
-/// would leave every later one's index wrong.
-fn span(s: &Map<String, Value>, before: &HashSet<&str>) -> Result<(), String> {
-    let field = |k: &str, ok: fn(&Value) -> bool, need: bool, want: &str| match s.get(k) {
-        None | Some(Value::Null) if !need => Ok(()),
-        Some(v) if ok(v) => Ok(()),
-        _ => Err(format!("{k} must be {want}")),
-    };
-    field("kind", |v| v.as_str().is_some_and(|k| SPAN_KINDS.contains(&k)), true, "agent, run, llm, tool or task")?;
-    field("name", is_text, true, "text")?;
-    field("state", |v| v.as_str().is_some_and(|k| SPAN_STATES.contains(&k)), true, "running, ok or error")?;
-    field("start_ms", is_amount, true, "a number of ms, 0 or more")?;
-    field("end_ms", is_amount, false, "null or a number of ms, 0 or more")?;
-    for k in ["detail", "agent", "model", "service"] {
-        field(k, is_text, false, "text")?;
-    }
-    for k in ["cost_usd", "tokens_in", "tokens_out", "tokens_cached"] {
-        field(k, is_amount, false, "null or a number, 0 or more")?;
-    }
-    for k in ["input", "output"] {
-        field(
-            k,
-            |v| v.as_str().is_some_and(|t| t.chars().count() <= SPAN_TEXT),
-            false,
-            "text of at most 300 characters",
-        )?;
-    }
-    match s.get("parent") {
-        None | Some(Value::Null) => Ok(()),
-        Some(Value::String(p)) if before.contains(p.as_str()) => Ok(()),
-        Some(p) => Err(format!("parent {p} must be null or a span before it")),
-    }
-}
-
-/// One block's own fields, not its children's (the spec's table, "Blocks, version 2").
-fn block_fields(b: &Map<String, Value>) -> Result<(), String> {
-    let ty = b.get("type").and_then(Value::as_str).ok_or("a block without a type")?;
-    let id = id_of(b.get("id")).ok_or_else(|| format!("a {ty} block without an id"))?;
-    let bad = |k: &str, want: &str| format!("{ty} block {id:?}: {k} must be {want}");
-    let has = |k: &str, ok: fn(&Value) -> bool, want: &str| match b.get(k) {
-        Some(v) if ok(v) => Ok(()),
-        _ => Err(bad(k, want)),
-    };
-    let opt = |k: &str, ok: fn(&Value) -> bool, want: &str| match b.get(k) {
-        None | Some(Value::Null) => Ok(()),
-        Some(v) if ok(v) => Ok(()),
-        _ => Err(bad(k, want)),
-    };
-    // a list of objects, each with an id unique in the list and these text fields
-    let rows = |k: &str, need: &[&str], max: usize| -> Result<(), String> {
-        let list = b.get(k).and_then(Value::as_array).ok_or_else(|| bad(k, "a list"))?;
-        if list.len() > max {
-            return Err(bad(k, &format!("at most {max}")));
-        }
-        let mut seen = HashSet::new();
-        for row in list {
-            let o = row.as_object().ok_or_else(|| bad(k, "a list of objects"))?;
-            let rid = id_of(o.get("id")).ok_or_else(|| bad(k, "a list whose entries each have an id"))?;
-            if !seen.insert(rid) {
-                return Err(bad(k, &format!("a list without two entries {rid:?}")));
-            }
-            if let Some(f) = need.iter().find(|f| !o.get(**f).is_some_and(Value::is_string)) {
-                return Err(bad(k, &format!("a list whose entries each have a {f}")));
-            }
-        }
-        Ok(())
-    };
-    // a diff's (or a review's) files, each with its path
-    let files = || match b.get("files").and_then(Value::as_array) {
-        Some(files) if files.iter().all(|f| f.get("path").is_some_and(Value::is_string)) => Ok(()),
-        Some(_) => Err(bad("files", "a list of files, each with a path")),
-        None => Err(bad("files", "a list")),
-    };
-    match ty {
-        "stack" => {
-            opt("children", Value::is_array, "a list of blocks")?;
-            opt("axis", |v| v == "v" || v == "h", "v or h")?;
-            opt("gap", Value::is_number, "a number")
-        }
-        "tabs" => {
-            rows("tabs", &["title"], 100)?;
-            let tabs = b["tabs"].as_array().map(Vec::as_slice).unwrap_or_default();
-            if !tabs.iter().all(|t| t.get("children").is_none_or(|c| c.is_array() || c.is_null())) {
-                return Err(bad("tabs", "tabs whose children are lists of blocks"));
-            }
-            opt("selected", is_text, "a tab's id")
-        }
-        "text" => has("markdown", is_text, "text"),
-        "heading" => {
-            has("text", is_text, "text")?;
-            opt("level", |v| v.as_u64().is_some_and(|n| (1..=3).contains(&n)), "1, 2 or 3")?;
-            opt("subtitle", is_text, "text")
-        }
-        "stat" => {
-            has("label", is_text, "text")?;
-            has("value", is_text_or_number, "text or a number")?;
-            opt("delta", is_text_or_number, "text or a number")?;
-            opt("tone", is_text, "text")
-        }
-        "meter" => {
-            has("label", is_text, "text")?;
-            has("value", Value::is_number, "a number")?;
-            opt("max", Value::is_number, "a number")?;
-            opt("tone", is_text, "text")?;
-            opt("note", is_text, "text")
-        }
-        "table" => {
-            has("columns", Value::is_array, "a list")?;
-            rows("rows", &[], 10_000)?;
-            opt("tap", Value::is_boolean, "true or false")
-        }
-        "list" => {
-            rows("items", &["title"], 10_000)?;
-            opt("tap", Value::is_boolean, "true or false")?;
-            opt("more", Value::is_boolean, "true or false")
-        }
-        "chart" => has("spec", Value::is_object, "a chart (chart/v1)"),
-        "code" => {
-            has("text", is_text, "text")?;
-            opt("language", is_text, "text")?;
-            opt("path", is_text, "text")?;
-            opt("lines", |v| v.as_array().is_some_and(|l| l.len() == 2 && l.iter().all(Value::is_u64)), "[from, to]")?;
-            opt("start", Value::is_u64, "a line number")
-        }
-        "diff" => {
-            files()?;
-            opt("lines", Value::is_array, "a list")
-        }
-        // the diff block's files, with the review's comments as threads on their lines, its rounds, and what a
-        // send posts (docs/dev/review.md, "The review block"; EXT-16)
-        "review" => {
-            has("review", is_text, "text")?;
-            has("rev", Value::is_u64, "a whole number")?;
-            has("files_rev", Value::is_u64, "a whole number")?;
-            files()?;
-            let each = |k: &str, max: usize, ok: fn(&Map<String, Value>) -> bool, want: &str| match b.get(k) {
-                None | Some(Value::Null) => Ok(()),
-                Some(Value::Array(l)) if l.len() <= max && l.iter().all(|x| x.as_object().is_some_and(ok)) => Ok(()),
-                _ => Err(bad(k, &format!("a list of at most {max} {want}"))),
-            };
-            each(
-                "threads",
-                10_000,
-                |t| {
-                    t.get("path").is_some_and(Value::is_string)
-                        && ["line", "end"].iter().all(|k| t.get(*k).is_some_and(Value::is_u64))
-                },
-                "threads, each with a path, line and end",
-            )?;
-            each("rounds", 1_000, |r| r.get("state").is_some_and(Value::is_string), "rounds, each with a state")?;
-            opt("waiting", Value::is_u64, "a whole number")?;
-            opt(
-                "outbox",
-                |v| {
-                    v.get("key").is_some_and(Value::is_string)
-                        && v.get("thread").is_some_and(Value::is_u64)
-                        && v.get("text").is_some_and(Value::is_string)
-                },
-                "null or a post: key, thread and text",
-            )
-        }
-        // agents' work as timed spans, live: a tree of agents, runs, model and tool calls (docs/dev/panes.md, "The
-        // waterfall block"; EXT-54). Spans only append, each after its parent
-        "waterfall" => {
-            has("title", is_text, "text")?;
-            has("state", |v| v == "live" || v == "done", "live or done")?;
-            opt("started", is_text, "an ISO time")?;
-            opt("compact", Value::is_boolean, "true or false")?;
-            opt("thread", Value::is_u64, "a thread's id")?;
-            opt(
-                "totals",
-                |v| v.as_object().is_some_and(|t| t.values().all(|n| n.is_null() || is_amount(n))),
-                "an object of numbers, none below 0",
-            )?;
-            let spans = b.get("spans").and_then(Value::as_array).ok_or_else(|| bad("spans", "a list"))?;
-            if spans.len() > MAX_SPANS {
-                return Err(bad("spans", &format!("at most {MAX_SPANS}")));
-            }
-            let mut before = HashSet::new();
-            for (n, s) in spans.iter().enumerate() {
-                let o = s.as_object().ok_or_else(|| bad("spans", "a list of objects"))?;
-                let sid = id_of(o.get("id")).ok_or_else(|| format!("{ty} block {id:?}: spans/{n} has no id"))?;
-                span(o, &before).map_err(|why| format!("{ty} block {id:?}: spans/{n} ({sid:?}): {why}"))?;
-                if !before.insert(sid) {
-                    return Err(format!("{ty} block {id:?}: spans/{n}: a second span with the id {sid:?}"));
-                }
-            }
-            Ok(())
-        }
-        "image" => {
-            has("file", is_text, "an asset's id or a URL")?;
-            opt("alt", is_text, "text")?;
-            opt("width", Value::is_number, "a number")
-        }
-        "timeline" => rows("events", &[], 10_000),
-        "actions" => rows("buttons", &["title"], 6),
-        "form" => {
-            rows("fields", &[], 100)?;
-            let fields = b["fields"].as_array().map(Vec::as_slice).unwrap_or_default();
-            if let Some(f) =
-                fields.iter().find(|f| !f.get("kind").and_then(Value::as_str).is_some_and(|k| FIELD_KINDS.contains(&k)))
-            {
-                return Err(bad(
-                    "fields",
-                    &format!(
-                        "text, secret-ref, select, toggle or number fields, not {}",
-                        f.get("kind").unwrap_or(&Value::Null)
-                    ),
-                ));
-            }
-            opt("submit", is_text, "text")
-        }
-        "credential" => {
-            has("form", is_text, "one of the extension's [[credentials]] forms")?;
-            opt("title", is_text, "text")?;
-            opt("label", is_text, "text")
-        }
-        "empty" => {
-            opt("title", is_text, "text")?;
-            opt("note", is_text, "text")
-        }
-        // a newer block than this node knows: the apps draw one they don't know as `empty`
-        _ => Ok(()),
-    }
-}
-
-/// A block's lists of child blocks, whatever its type: its `children`, and each of its `tabs`'
-/// `children`. The same tree `/b/<id>` searches ([`find_block`]), so ids are unique and blocks checked
-/// wherever a patch can reach them, in a block type the node doesn't know too (shipwright, 5179 [5294]).
-fn child_lists_mut(b: &mut Map<String, Value>) -> Vec<&mut Vec<Value>> {
-    let mut lists = vec![];
-    for (k, v) in b.iter_mut() {
-        match (k.as_str(), v) {
-            ("children", Value::Array(children)) => lists.push(children),
-            ("tabs", Value::Array(tabs)) => {
-                lists.extend(tabs.iter_mut().filter_map(|t| t.get_mut("children").and_then(Value::as_array_mut)))
-            }
-            _ => {}
-        }
-    }
-    lists
-}
-
-fn child_lists(b: &Map<String, Value>) -> impl Iterator<Item = &Vec<Value>> {
-    let tabs = b.get("tabs").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-    let in_tabs = tabs.iter().filter_map(|t| t.get("children").and_then(Value::as_array));
-    b.get("children").and_then(Value::as_array).into_iter().chain(in_tabs)
-}
-
-/// Whether `v` nests deeper than `max` as JSON (`[]` and `{}` are 1 deep), looking no further down.
-fn deeper_than(v: &Value, max: usize) -> bool {
-    match v {
-        Value::Array(a) => max == 0 || a.iter().any(|x| deeper_than(x, max - 1)),
-        Value::Object(o) => max == 0 || o.values().any(|x| deeper_than(x, max - 1)),
-        _ => false,
-    }
-}
-
-/// Leaves out of `list` each block that doesn't check (and what's in it), saying why in `problems`.
-fn clean_list(list: &mut Vec<Value>, ids: &mut HashSet<String>, problems: &mut Vec<String>, depth: usize) {
-    list.retain_mut(|b| {
-        let Some(o) = b.as_object_mut() else {
-            problems.push("a block that isn't an object".into());
-            return false;
-        };
-        if depth > MAX_DEPTH {
-            problems.push(format!("blocks nested more than {MAX_DEPTH} deep"));
-            return false;
-        }
-        if let Err(why) = block_fields(o) {
-            problems.push(why);
-            return false;
-        }
-        let id = o["id"].as_str().unwrap_or_default().to_string();
-        if !ids.insert(id.clone()) {
-            problems.push(format!("a second block with the id {id:?}"));
-            return false;
-        }
-        for children in child_lists_mut(o) {
-            clean_list(children, ids, problems, depth + 1);
-        }
-        true
-    });
-}
-
-/// The first problem in a list of blocks, or none.
-fn check_list<'a>(list: &'a [Value], ids: &mut HashSet<&'a str>, depth: usize) -> Result<(), String> {
-    for b in list {
-        let o = b.as_object().ok_or("a block that isn't an object")?;
-        if depth > MAX_DEPTH {
-            return Err(format!("blocks nested more than {MAX_DEPTH} deep"));
-        }
-        block_fields(o)?;
-        let id = o["id"].as_str().unwrap_or_default();
-        if !ids.insert(id) {
-            return Err(format!("a second block with the id {id:?}"));
-        }
-        for children in child_lists(o) {
-            check_list(children, ids, depth + 1)?;
-        }
-    }
-    Ok(())
-}
-
-// ------------------------------------------------------------------------------- boards
-
-fn board_state(s: &Value) -> Result<(), String> {
-    let name = s.get("name").and_then(Value::as_str).ok_or("a board state without a name")?;
-    match s.get("category").and_then(Value::as_str) {
-        Some(c) if CATEGORIES.contains(&c) => Ok(()),
-        c => Err(format!(
-            "board state {name:?}: category {} isn't one of {}",
-            c.unwrap_or("(none)"),
-            CATEGORIES.join(", ")
-        )),
-    }
-}
-
-fn board_item(i: &Value) -> Result<&str, String> {
-    let o = i.as_object().ok_or("a board item that isn't an object")?;
-    let id = id_of(o.get("id")).ok_or("a board item without an id")?;
-    if !o.get("title").is_some_and(Value::is_string) {
-        return Err(format!("board item {id:?} has no title"));
-    }
-    for k in ["ref", "level", "kind", "state", "owner", "parent", "sprint", "target", "priority", "rank", "url"] {
-        if !o.get(k).is_none_or(|v| v.is_string() || v.is_null()) {
-            return Err(format!("board item {id:?}: {k} must be text"));
-        }
-    }
-    match o.get("category") {
-        None | Some(Value::Null) => Ok(id),
-        Some(Value::String(c)) if CATEGORIES.contains(&c.as_str()) => Ok(id),
-        Some(c) => Err(format!("board item {id:?}: category {c} isn't one of {}", CATEGORIES.join(", "))),
-    }
-}
-
-fn board_frame(o: &Map<String, Value>) -> Result<(), String> {
-    for k in ["project", "groups"] {
-        if !o.get(k).is_none_or(|v| v.is_object() || v.is_null()) {
-            return Err(format!("a board's {k} must be an object"));
-        }
-    }
-    if !o.get("states").is_none_or(|v| v.is_array() || v.is_null()) {
-        return Err("a board's states must be a list".into());
-    }
-    if !o.get("items").is_some_and(Value::is_array) {
-        return Err("a board without a list of items".into());
-    }
-    Ok(())
-}
-
-// ------------------------------------------------------------------------------- content
-
-/// A `set`'s content as the node passes it on: what doesn't check left out, and why. Err when it
-/// can't be shown at all (not a list of blocks, not a board, too big).
-pub fn clean(format: Format, mut content: Value) -> Result<(Value, Vec<String>), String> {
-    if deeper_than(&content, MAX_JSON_DEPTH) {
-        return Err(format!("content nested more than {MAX_JSON_DEPTH} deep"));
-    }
-    let mut problems = vec![];
-    match format {
-        Format::Blocks => {
-            let list = content.as_array_mut().ok_or("blocks must be a list")?;
-            clean_list(list, &mut HashSet::new(), &mut problems, 0);
-        }
-        Format::Board => {
-            let o = content.as_object_mut().ok_or("a board must be an object")?;
-            board_frame(o)?;
-            if let Some(states) = o.get_mut("states").and_then(Value::as_array_mut) {
-                states.retain(|s| board_state(s).map_err(|why| problems.push(why)).is_ok());
-            }
-            let mut ids = HashSet::new();
-            if let Some(items) = o.get_mut("items").and_then(Value::as_array_mut) {
-                items.retain(|i| match board_item(i) {
-                    Ok(id) if ids.insert(id.to_string()) => true,
-                    Ok(id) => {
-                        problems.push(format!("a second board item with the id {id:?}"));
-                        false
-                    }
-                    Err(why) => {
-                        problems.push(why);
-                        false
-                    }
-                });
-            }
-        }
-        Format::Page => return Err("a page has no content: its files are served".into()),
-        Format::Video => return Err("a video pane has no content: its frames go direct".into()),
-        Format::Call => return Err("a call pane has no content: its sound goes direct".into()),
-    }
-    let size = json_size(&content);
-    if size > MAX_CONTENT {
-        return Err(format!("{size} bytes, over the {MAX_CONTENT} a pane may hold (a pane that needs more is a page)"));
-    }
-    Ok((content, problems))
-}
-
-/// The first problem in content as it is, or none: what a patch's result must pass.
-pub fn check(format: Format, content: &Value) -> Result<(), String> {
-    if deeper_than(content, MAX_JSON_DEPTH) {
-        return Err(format!("content nested more than {MAX_JSON_DEPTH} deep"));
-    }
-    match format {
-        Format::Blocks => check_list(content.as_array().ok_or("blocks must be a list")?, &mut HashSet::new(), 0)?,
-        Format::Board => {
-            let o = content.as_object().ok_or("a board must be an object")?;
-            board_frame(o)?;
-            for s in o.get("states").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default() {
-                board_state(s)?;
-            }
-            let mut ids = HashSet::new();
-            for i in o["items"].as_array().map(Vec::as_slice).unwrap_or_default() {
-                let id = board_item(i)?;
-                if !ids.insert(id) {
-                    return Err(format!("a second board item with the id {id:?}"));
-                }
-            }
-        }
-        Format::Page => return Err("a page has no content".into()),
-        Format::Video => return Err("a video pane has no content".into()),
-        Format::Call => return Err("a call pane has no content".into()),
-    }
-    let size = json_size(content);
-    if size > MAX_CONTENT {
-        return Err(format!("{size} bytes, over the {MAX_CONTENT} a pane may hold"));
-    }
-    Ok(())
-}
-
-/// Bytes `v` takes as compact JSON, counted without building the text.
-fn json_size(v: &Value) -> usize {
-    struct Count(usize);
-    impl std::io::Write for Count {
-        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-            self.0 += b.len();
-            Ok(b.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let mut n = Count(0);
-    let _ = serde_json::to_writer(&mut n, v);
-    n.0
-}
-
-// ------------------------------------------------------------------------------- patches
-
-/// Where the block with this id is, from the top of a list of blocks: indexes, `children`, `tabs`.
-fn find_block(list: &[Value], id: &str) -> Option<Vec<String>> {
-    for (i, b) in list.iter().enumerate() {
-        if b.get("id").and_then(Value::as_str) == Some(id) && b.get("type").is_some() {
-            return Some(vec![i.to_string()]);
-        }
-        if let Some(children) = b.get("children").and_then(Value::as_array) {
-            if let Some(mut at) = find_block(children, id) {
-                at.splice(0..0, [i.to_string(), "children".into()]);
-                return Some(at);
-            }
-        }
-        for (j, tab) in
-            b.get("tabs").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default().iter().enumerate()
-        {
-            if let Some(mut at) = tab.get("children").and_then(Value::as_array).and_then(|c| find_block(c, id)) {
-                at.splice(0..0, [i.to_string(), "tabs".into(), j.to_string(), "children".into()]);
-                return Some(at);
-            }
-        }
-    }
-    None
-}
-
-/// A path as plain tokens from the top of the content: `/b/<id>` and `/i/<id>` found by id, or a
-/// plain pointer from the frame's own object (`/blocks/…`, `/board/…`).
-fn resolve(content: &Value, format: Format, path: &str) -> Result<Vec<String>, String> {
-    let rest = path.strip_prefix('/').ok_or("a path that doesn't start with /")?;
-    let t: Vec<String> = rest.split('/').map(|x| x.replace("~1", "/").replace("~0", "~")).collect();
-    let top = format.as_str();
-    let mut at = match (t[0].as_str(), format) {
-        ("b", Format::Blocks) if t.len() >= 2 => {
-            let list = content.as_array().map(Vec::as_slice).unwrap_or_default();
-            find_block(list, &t[1]).ok_or_else(|| format!("no block {:?}", t[1]))?
-        }
-        ("i", Format::Board) if t.len() >= 2 => {
-            let items = content["items"].as_array().map(Vec::as_slice).unwrap_or_default();
-            let n = items.iter().position(|i| i["id"].as_str() == Some(t[1].as_str()));
-            vec!["items".into(), n.ok_or_else(|| format!("no item {:?}", t[1]))?.to_string()]
-        }
-        (k, _) if k == top && t.len() >= 2 => return Ok(t[1..].to_vec()),
-        _ => {
-            let by = if format == Format::Board { "/i/<item id>" } else { "/b/<block id>" };
-            return Err(format!("paths go {by}/… or /{top}/… from the top"));
-        }
-    };
-    at.extend(t[2..].iter().cloned());
-    Ok(at)
-}
-
-/// An array index as RFC 6901 writes them: digits, no leading zero.
-fn index(token: &str) -> Option<usize> {
-    let ok =
-        !token.is_empty() && token.bytes().all(|b| b.is_ascii_digit()) && (token == "0" || !token.starts_with('0'));
-    ok.then(|| token.parse().ok()).flatten()
-}
-
-fn walk_mut<'a>(mut v: &'a mut Value, path: &[String]) -> Option<&'a mut Value> {
-    for t in path {
-        v = match v {
-            Value::Object(m) => m.get_mut(t)?,
-            Value::Array(a) => a.get_mut(index(t)?)?,
-            _ => return None,
-        };
-    }
-    Some(v)
-}
-
-/// What undoes one operation, so a patch applies whole or not at all.
-enum Undo {
-    Put(Vec<String>, String, Value),
-    Take(Vec<String>, String),
-    InsertAt(Vec<String>, usize, Value),
-    RemoveAt(Vec<String>, usize),
-    SetAt(Vec<String>, usize, Value),
-}
-
-fn revert(content: &mut Value, u: Undo) {
-    match u {
-        Undo::Put(p, k, v) => {
-            if let Some(Value::Object(m)) = walk_mut(content, &p) {
-                m.insert(k, v);
-            }
-        }
-        Undo::Take(p, k) => {
-            if let Some(Value::Object(m)) = walk_mut(content, &p) {
-                m.remove(&k);
-            }
-        }
-        Undo::InsertAt(p, i, v) => {
-            if let Some(Value::Array(a)) = walk_mut(content, &p) {
-                a.insert(i.min(a.len()), v);
-            }
-        }
-        Undo::RemoveAt(p, i) => {
-            if let Some(Value::Array(a)) = walk_mut(content, &p) {
-                if i < a.len() {
-                    a.remove(i);
-                }
-            }
-        }
-        Undo::SetAt(p, i, v) => {
-            if let Some(Value::Array(a)) = walk_mut(content, &p) {
-                if let Some(slot) = a.get_mut(i) {
-                    *slot = v;
-                }
-            }
-        }
-    }
-}
-
-fn apply_one(content: &mut Value, at: Vec<String>, op: &str, value: Option<Value>) -> Result<Undo, String> {
-    let Some((last, parent)) = at.split_last() else {
-        return Err("a path to the whole content: send a set".into());
-    };
-    let (last, parent) = (last.clone(), parent.to_vec());
-    match walk_mut(content, &parent).ok_or("nothing there")? {
-        Value::Object(m) => match (op, value) {
-            ("add", Some(v)) => Ok(match m.insert(last.clone(), v) {
-                Some(old) => Undo::Put(parent, last, old),
-                None => Undo::Take(parent, last),
-            }),
-            ("replace", Some(v)) => match m.get_mut(&last) {
-                Some(slot) => Ok(Undo::Put(parent, last, std::mem::replace(slot, v))),
-                None => Err(format!("no {last:?} to replace")),
-            },
-            ("remove", None) => match m.remove(&last) {
-                Some(old) => Ok(Undo::Put(parent, last, old)),
-                None => Err(format!("no {last:?} to remove")),
-            },
-            _ => Err("an operation without its value".into()),
-        },
-        Value::Array(a) => {
-            let i = if last == "-" && op == "add" { Some(a.len()) } else { index(&last) };
-            let i = i.ok_or_else(|| format!("{last:?} isn't a place in a list"))?;
-            match (op, value) {
-                ("add", Some(v)) if i <= a.len() => {
-                    a.insert(i, v);
-                    Ok(Undo::RemoveAt(parent, i))
-                }
-                ("replace", Some(v)) if i < a.len() => Ok(Undo::SetAt(parent, i, std::mem::replace(&mut a[i], v))),
-                ("remove", None) if i < a.len() => Ok(Undo::InsertAt(parent, i, a.remove(i))),
-                _ => Err(format!("no place {i} in a list of {}", a.len())),
-            }
-        }
-        _ => Err("a path through something that isn't a list or an object".into()),
-    }
-}
-
-/// A patch applied to the content, all of it or none, and the result checked (as [`check`]).
-pub fn apply(content: &mut Value, format: Format, ops: Vec<Value>) -> Result<(), String> {
-    if ops.is_empty() || ops.len() > MAX_OPS {
-        return Err(format!("a patch has 1 to {MAX_OPS} operations"));
-    }
-    let mut undo = Vec::with_capacity(ops.len());
-    let run = || -> Result<(), String> {
-        for mut op in ops {
-            let kind = op.get("op").and_then(Value::as_str).unwrap_or_default().to_string();
-            if !matches!(kind.as_str(), "add" | "replace" | "remove") {
-                return Err(format!("{kind:?}: a pane's patches add, replace and remove"));
-            }
-            let path = op.get("path").and_then(Value::as_str).ok_or("an operation without a path")?.to_string();
-            let value = match kind.as_str() {
-                "remove" => None,
-                _ => {
-                    Some(op.get_mut("value").map(Value::take).ok_or_else(|| format!("{kind} {path} without a value"))?)
-                }
-            };
-            let at = resolve(content, format, &path).map_err(|e| format!("{kind} {path}: {e}"))?;
-            undo.push(apply_one(content, at, &kind, value).map_err(|e| format!("{kind} {path}: {e}"))?);
-        }
-        check(format, content)
-    };
-    let out = run();
-    if out.is_err() {
-        for u in undo.into_iter().rev() {
-            revert(content, u);
-        }
-    }
-    out
-}
-
 // ------------------------------------------------------------------------------- one pane
 
 /// A pane's content as its own task keeps it (no other task touches it): what the apps have, or will
 /// once the stream has room.
 #[derive(Default)]
 struct View {
-    /// Blocks (a list) or a board. None for a page, and until it's opened.
-    content: Option<Value>,
+    /// Blocks or a board. None for a page, and until it's opened.
+    content: Option<PaneContent>,
     /// Changed since the apps last had all of it: one `set` goes once the stream has room.
     dirty: bool,
 }
@@ -928,8 +267,32 @@ pub struct Panes {
 pub type CallClosed = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// A thread's id as a pane's context names it: `thr_<id>`, or the number.
-fn thread_id(v: &Value) -> Option<u64> {
-    v.as_u64().or_else(|| v.as_str()?.strip_prefix("thr_")?.parse().ok()).filter(|t| *t > 0)
+fn thread_id(v: Option<&str>) -> Option<u64> {
+    v?.strip_prefix("thr_")?.parse().ok().filter(|t| *t > 0)
+}
+
+/// A pane's context as core and the apps write it (`{thread: "thr_4159", item: "MB-3"}`), as the message the
+/// extension reads: ids are text there, a number or `thr_<id>`.
+fn pane_context(v: &Value) -> wire::PaneContext {
+    let text = |k: &str| v.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+    let number = |k: &str, prefix: &str| {
+        let n = v.get(k).and_then(|x| x.as_u64().or_else(|| x.as_str()?.strip_prefix(prefix)?.strip_prefix('_')?.parse().ok()));
+        n.filter(|n| *n > 0)
+    };
+    let line = |k: &str| v.get(k).and_then(Value::as_i64).and_then(|n| i32::try_from(n).ok());
+    wire::PaneContext {
+        thread: number("thread", "thr").map(|n| wire::thread_id(n as i64)).into(),
+        item: text("item"),
+        agent: text("agent").map(|h| wire::member(&h)).into(),
+        post: number("post", "post").map(|n| wire::post_id(n as i64)).into(),
+        file: number("file", "file")
+            .map(|n| crate::types::pointman::v1::FileId { value: format!("file_{n}"), ..Default::default() })
+            .into(),
+        path: text("path"),
+        line: line("line"),
+        end: line("end"),
+        ..Default::default()
+    }
 }
 
 /// What a video or call pane's task keeps of its paths.
@@ -941,6 +304,27 @@ struct Watching {
     alone_until: Option<Instant>,
     /// The next hint's seq, the node's own count for the pane.
     hints: u64,
+}
+
+/// The `pane.input` for something done in a pane: the apps' count of its inputs, and the event.
+fn input_request(pane: &str, seq: u64, event: PaneInput) -> wire::PaneInputRequest {
+    wire::PaneInputRequest {
+        pane: wire::pane_id(pane).into(),
+        seq: i64::try_from(seq).unwrap_or(i64::MAX),
+        event: event.into(),
+        ..Default::default()
+    }
+}
+
+/// The `pane.control` for a grant to control the pane until a time (unix seconds), or its end (`until` None).
+fn control_request(pane: &str, until: Option<i64>, by: &str, device: &str) -> wire::PaneControlRequest {
+    wire::PaneControlRequest {
+        pane: wire::pane_id(pane).into(),
+        until: until.map(|seconds| Timestamp { seconds, nanos: 0, ..Default::default() }).into(),
+        by: Some(by).filter(|b| !b.is_empty()).map(wire::member).into(),
+        device: Some(device.to_string()).filter(|d| !d.is_empty()),
+        ..Default::default()
+    }
 }
 
 /// Forgets a request to the extension once nothing waits for its answer (a pane closed while opening).
@@ -1073,55 +457,52 @@ fn short(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
-/// A video pane's `video`, as its extension answered `pane.open`: `{codec: "mjpeg", width, height, fps}` and,
-/// when it has sound, `audio: {codec: "aac", rate, channels}`, each checked, nothing else passed on.
-fn video_shape(v: Option<&Value>) -> Result<Value, String> {
-    let v = v.filter(|v| v.is_object()).ok_or("no video: {codec, width, height, fps}")?;
-    if v["codec"] != "mjpeg" {
-        return Err(format!("the codec {}: mjpeg is the one", v["codec"]));
+/// A video pane's `video`, as its extension answered `pane.open`, for core (`{codec: "mjpeg", width, height, fps}`
+/// and, when it has sound, `audio: {codec: "aac", rate, channels}`), each checked, nothing else passed on.
+fn video_shape(v: Option<&wire::pane_open_response::Video>) -> Result<Value, String> {
+    use wire::pane_open_response::video::{audio, Codec};
+    let v = v.ok_or("no video: {codec, width, height, fps}")?;
+    if v.codec != Codec::CODEC_MJPEG {
+        return Err(format!("the codec {}: mjpeg is the one", v.codec.to_i32()));
     }
-    let dim = |k: &str| v[k].as_u64().filter(|n| (1..=u64::from(u16::MAX)).contains(n));
-    let (Some(width), Some(height)) = (dim("width"), dim("height")) else {
+    let dim = |n: i32| u16::try_from(n).ok().filter(|n| *n > 0);
+    let (Some(width), Some(height)) = (dim(v.width), dim(v.height)) else {
         return Err("a video's width and height: 1–65535".into());
     };
-    if !v["fps"].as_f64().is_some_and(|f| f > 0.0 && f <= 240.0) {
+    if !(v.fps > 0.0 && v.fps <= 240.0) {
         return Err("a video's fps: above 0, at most 240".into());
     }
-    let mut shape = json!({"codec": "mjpeg", "width": width, "height": height, "fps": v["fps"]});
-    match v.get("audio").filter(|a| !a.is_null()) {
-        None => {}
-        Some(a) => {
-            let rate = a["rate"].as_u64().filter(|r| (8000..=96000).contains(r));
-            let channels = a["channels"].as_u64().filter(|c| matches!(c, 1 | 2));
-            match (a["codec"].as_str(), rate, channels) {
-                (Some("aac"), Some(rate), Some(channels)) => {
-                    shape["audio"] = json!({"codec": "aac", "rate": rate, "channels": channels})
-                }
-                _ => return Err("a video's audio: {codec: \"aac\", rate 8000–96000, channels 1 or 2}".into()),
+    let mut shape = json!({"codec": "mjpeg", "width": width, "height": height, "fps": v.fps});
+    if let Some(a) = v.audio.as_option() {
+        let rate = Some(a.rate).filter(|r| (8000..=96000).contains(r));
+        let channels = Some(a.channels).filter(|c| matches!(c, 1 | 2));
+        match (a.codec == audio::Codec::CODEC_AAC, rate, channels) {
+            (true, Some(rate), Some(channels)) => {
+                shape["audio"] = json!({"codec": "aac", "rate": rate, "channels": channels})
             }
+            _ => return Err("a video's audio: {codec: \"aac\", rate 8000–96000, channels 1 or 2}".into()),
         }
     }
     Ok(shape)
 }
 
-/// A call pane's `call`, as its extension answered `pane.open`: `{down, up}`, each `{codec: "opus", rate,
+/// A call pane's `call`, as its extension answered `pane.open`, for core: `{down, up}`, each `{codec: "opus", rate,
 /// channels}` with a rate Opus takes (8, 12, 16, 24 or 48 kHz) and 1 or 2 channels, nothing else passed on.
-fn call_shape(v: Option<&Value>) -> Result<Value, String> {
-    let v = v.filter(|v| v.is_object()).ok_or("no call: {down, up}")?;
-    let way = |k: &str| {
-        let a = &v[k];
-        let rate = a["rate"].as_u64().filter(|r| OPUS_RATES.contains(r));
-        let channels = a["channels"].as_u64().filter(|c| matches!(c, 1 | 2));
-        match (a["codec"].as_str(), rate, channels) {
-            (Some("opus"), Some(rate), Some(channels)) => {
-                Ok(json!({"codec": "opus", "rate": rate, "channels": channels}))
-            }
+fn call_shape(v: Option<&wire::pane_open_response::Call>) -> Result<Value, String> {
+    use wire::pane_open_response::call::{sound, Sound};
+    let v = v.ok_or("no call: {down, up}")?;
+    let way = |k: &str, a: Option<&Sound>| {
+        let a = a.cloned().unwrap_or_default();
+        let rate = u64::try_from(a.rate).ok().filter(|r| OPUS_RATES.contains(r));
+        let channels = Some(a.channels).filter(|c| matches!(c, 1 | 2));
+        match (a.codec == sound::Codec::CODEC_OPUS, rate, channels) {
+            (true, Some(rate), Some(channels)) => Ok(json!({"codec": "opus", "rate": rate, "channels": channels})),
             _ => Err(format!(
                 "a call's {k}: {{codec: \"opus\", rate 8000, 12000, 16000, 24000 or 48000, channels 1 or 2}}"
             )),
         }
     };
-    Ok(json!({"down": way("down")?, "up": way("up")?}))
+    Ok(json!({"down": way("down", v.down.as_option())?, "up": way("up", v.up.as_option())?}))
 }
 
 impl Panes {
@@ -1320,7 +701,11 @@ impl Panes {
         }
         live.host.unwatch_pane(id);
         if ext {
-            let _ = live.host.notify("pane.close", json!({"pane": id, "reason": reason}));
+            let _ = live.host.notify(&wire::PaneCloseRequest {
+                pane: wire::pane_id(id).into(),
+                reason: reason.clone(),
+                ..Default::default()
+            });
         }
         if live.format == Format::Call {
             if let Some(f) = self.call_closed.get() {
@@ -1388,7 +773,7 @@ impl Panes {
     }
 
     /// All of its content: checked, kept, and sent as soon as the stream has room.
-    fn set(&self, live: &Live, view: &mut View, content: Value) {
+    fn set(&self, live: &Live, view: &mut View, content: PaneContent) {
         let (content, problems) = match clean(live.format, content) {
             Ok(c) => c,
             Err(why) => return self.drop_one(live, "set", &why),
@@ -1399,22 +784,23 @@ impl Panes {
         self.flush(live, view);
     }
 
-    /// A patch, applied to the kept content or dropped whole. It goes as it came while the apps have
+    /// Edits, applied to the kept content or dropped whole. They go as they came while the apps have
     /// the rest and the stream has room; else the pane sends all of it as one `set` once there's room,
     /// so an extension's flood never piles up on the stream (shipwright, 5179 [5294]).
-    fn patch(&self, live: &Live, view: &mut View, ops: Value) {
-        let Value::Array(ops) = ops else { return self.drop_one(live, "patch", "it isn't a list") };
+    fn edit(&self, live: &Live, view: &mut View, edits: Vec<wire::PaneEdit>) {
         let Some(content) = view.content.as_mut() else {
-            return self.drop_one(live, "patch", "there's no content to patch");
+            return self.drop_one(live, "edit", "there's no content to edit");
         };
-        let now = (!view.dirty && self.room()).then(|| frame(&live.id, "patch", "patch", &ops));
-        if let Err(why) = apply(content, live.format, ops) {
-            return self.drop_one(live, "patch", &why);
+        if let Err(why) = content::apply(content, live.format, &edits) {
+            return self.drop_one(live, "edit", &why);
         }
-        match now {
-            Some(f) if f.len() + 24 <= MAX_FRAME => self.emit(live, f),
-            _ => view.dirty = true,
+        if !view.dirty && self.room() {
+            let f = frame(&live.id, "edit", "edits", &edits);
+            if f.len() + 24 <= MAX_FRAME {
+                return self.emit(live, f);
+            }
         }
+        view.dirty = true;
     }
 
     /// All of the kept content as one `set`, when it changed since the apps had all of it (or they
@@ -1428,7 +814,11 @@ impl Panes {
         }
         view.dirty = false;
         if let Some(content) = &view.content {
-            self.emit(live, frame(&live.id, "set", live.format.as_str(), content));
+            let f = match live.format {
+                Format::Board => frame(&live.id, "set", "board", &content.board.as_option()),
+                _ => frame(&live.id, "set", "blocks", &content.blocks),
+            };
+            self.emit(live, f);
         }
     }
 
@@ -1501,27 +891,22 @@ impl Panes {
     }
 
     /// One notification from the extension, in the order it sent them.
-    fn note(&self, live: &Live, view: &mut View, method: &str, mut p: Value) {
-        let mut take = |k: &str| p.get_mut(k).map(Value::take).unwrap_or(Value::Null);
-        match method {
-            "pane.set" if !matches!(live.format, Format::Page | Format::Video | Format::Call) => {
-                let content = take(live.format.as_str());
-                self.set(live, view, content)
-            }
-            "pane.patch" if !matches!(live.format, Format::Page | Format::Video | Format::Call) => {
-                let ops = take("patch");
-                self.patch(live, view, ops)
-            }
-            "pane.title" => match take("title") {
-                Value::String(title) => self.ctl_of(live, "title", json!({"title": short(&title, 200)})),
-                _ => self.drop_one(live, "title", "it isn't text"),
-            },
-            "pane.closed" => {
-                let reason = take("reason");
-                let reason = reason.as_str().filter(|r| !r.is_empty()).unwrap_or("closed");
+    fn note(&self, live: &Live, view: &mut View, note: PaneNote) {
+        let content_pane = !matches!(live.format, Format::Page | Format::Video | Format::Call);
+        match note {
+            PaneNote::Set(p) if content_pane => self.set(live, view, p.content.into_option().unwrap_or_default()),
+            PaneNote::Edit(p) if content_pane => self.edit(live, view, p.edits),
+            PaneNote::Title(p) => self.ctl_of(live, "title", json!({"title": short(&p.title, 200)})),
+            PaneNote::Closed(p) => {
+                let reason = Some(p.reason.as_str()).filter(|r| !r.is_empty()).unwrap_or("closed");
                 self.close(&live.id, reason, true, false);
             }
-            other => self.drop_one(live, other, &format!("a {} pane takes no {other}", live.format.as_str())),
+            PaneNote::Set(_) => self.drop_one(live, "pane.set", &format!("a {} pane takes no pane.set", live.format.as_str())),
+            PaneNote::Edit(_) => {
+                self.drop_one(live, "pane.edit", &format!("a {} pane takes no pane.edit", live.format.as_str()))
+            }
+            // the answer to a pane.open is taken where it's asked; the process stopping, where the pane's task waits
+            PaneNote::Answer(_) | PaneNote::Stopped(_) => {}
         }
     }
 
@@ -1567,10 +952,10 @@ impl Panes {
                 return;
             }
             live.inputs.fetch_add(1, Ordering::Relaxed);
-            let event = f["event"].take();
+            let event = wire::input_of(&f["event"].take());
             // asked now, in the order inputs came; answered whenever the extension does, or not at all
             // once the pane's closed
-            match live.host.ask("pane.input", json!({"pane": id, "seq": seq, "event": event})) {
+            match live.host.ask(&input_request(&id, seq, event)) {
                 Err(e) => self.refused(&live, seq, &e.message),
                 Ok(asked) => {
                     let me = self.clone();
@@ -1591,8 +976,12 @@ impl Panes {
         }
         match f["op"].as_str().unwrap_or_default() {
             "context" => {
-                let context = f["context"].take();
-                let _ = live.host.notify("pane.context", json!({"pane": id, "context": context}));
+                let context = pane_context(&f["context"]);
+                let _ = live.host.notify(&wire::PaneContextRequest {
+                    pane: wire::pane_id(&id).into(),
+                    context: context.into(),
+                    ..Default::default()
+                });
             }
             // a megabyte to encode: the pane's own task sends it, not this one, which takes every pane's frames
             "resend" => {
@@ -1651,8 +1040,8 @@ impl Panes {
             }
         };
         let by = if g.by.is_empty() { person } else { g.by };
-        let ask = json!({"pane": live.id, "until": g.until, "by": by, "device": g.device});
-        let answer = match live.host.ask("pane.control", ask) {
+        let ask = control_request(&live.id, Some(g.until), &by, &g.device);
+        let answer = match live.host.ask(&ask) {
             Ok(asked) => live.host.answer(asked, CONTROL_WAIT).await.map_err(|e| e.message),
             Err(e) => Err(e.message),
         };
@@ -1694,8 +1083,8 @@ impl Panes {
         };
         if let Some(g) = ended {
             info!("pane {}: control by {} ended: {reason}", live.id, g.by);
-            let ask = json!({"pane": live.id, "until": null, "by": g.by, "device": g.device});
-            if let Ok(asked) = live.host.ask("pane.control", ask) {
+            let ask = control_request(&live.id, None, &g.by, &g.device);
+            if let Ok(asked) = live.host.ask(&ask) {
                 let host = live.host.clone();
                 tokio::spawn(async move {
                     let _ = host.answer(asked, CONTROL_WAIT).await;
@@ -1707,9 +1096,17 @@ impl Panes {
 
     /// One `pane.open`. Its job lasts as long as the pane: done once it's closed, or failed with why
     /// it couldn't open. Cancelling the job closes the pane.
-    pub async fn perform(self: &Arc<Self>, host: Option<Arc<Host>>, cmd: &Command) -> Outcome {
-        let id = cmd.params["pane"].as_str().unwrap_or_default().to_string();
-        let (live, mut notes) = match self.register(host, cmd) {
+    pub async fn perform(self: &Arc<Self>, host_of: impl FnOnce(&str) -> Option<Arc<Host>>, cmd: &Command) -> Outcome {
+        let p = match jobparams::params::<PaneOpenParams>(&cmd.params) {
+            Ok(p) => p,
+            Err(why) => {
+                warn!("pane.open refused: {why}");
+                return Outcome { status: "failed", message: why, result: None };
+            }
+        };
+        let id = p.pane.value.clone();
+        let host = host_of(&p.extension.value);
+        let (live, mut notes) = match self.register(host, cmd, &p) {
             Ok(r) => r,
             Err(why) => {
                 warn!("pane.open refused: {why}");
@@ -1737,11 +1134,11 @@ impl Panes {
             r = async {
                 // a video or call pane's key, checked before its extension hears of it
                 match live.format {
-                    Format::Video => watching = Some(self.video_key(&live, cmd).await?),
-                    Format::Call => watching = Some(self.call_key(&live, cmd).await?),
+                    Format::Video => watching = Some(self.video_key(&live, &p).await?),
+                    Format::Call => watching = Some(self.call_key(&live, &p).await?),
                     _ => {}
                 }
-                self.open_one(&live, cmd, &mut notes, &mut view).await
+                self.open_one(&live, &p, &mut notes, &mut view).await
             } => r,
         };
         if let Err(why) = opened.or_else(|why| if *live.closed.borrow() { Ok(()) } else { Err(why) }) {
@@ -1764,10 +1161,9 @@ impl Panes {
                 biased;
                 _ = closed.wait_for(|c| *c) => break,
                 note = notes.recv() => match note {
-                    Some(PaneNote::Note(method, p)) => self.note(&live, &mut view, &method, p),
                     // why names the extension: "github stopped: exited with …"
                     Some(PaneNote::Stopped(why)) => self.close(&id, &why, true, false),
-                    Some(PaneNote::Answer(_)) => {}
+                    Some(note) => self.note(&live, &mut view, note),
                     None => self.close(&id, &format!("{} stopped", live.ext), true, false),
                 },
                 Some(e) = async {
@@ -1798,26 +1194,27 @@ impl Panes {
         }
         let reason = live.reason.lock().unwrap().clone().unwrap_or_else(|| "closed".into());
         let seconds = live.opened.elapsed().as_secs();
-        let mut result = json!({
-            "seconds": seconds,
-            "inputs": live.inputs.load(Ordering::Relaxed),
-            "sent": live.sent.load(Ordering::Relaxed),
-            "dropped": live.dropped.load(Ordering::Relaxed),
-        });
+        let mut result = PaneOpenResult {
+            seconds: Some(buffa_types::google::protobuf::Duration { seconds: seconds as i64, ..Default::default() })
+                .into(),
+            inputs: Some(live.inputs.load(Ordering::Relaxed)),
+            sent: Some(live.sent.load(Ordering::Relaxed)),
+            dropped: Some(live.dropped.load(Ordering::Relaxed)),
+            ..Default::default()
+        };
         if let Some(v) = live.video.get() {
-            result["bytes_down"] = json!(v.bytes_down());
+            result.bytes_down = Some(v.bytes_down());
             // sound that went before a slow path could write it
-            result["sound_dropped"] = json!(v.sound_dropped());
+            result.sound_dropped = Some(v.sound_dropped());
         }
         if let Some(c) = live.call.get() {
-            result["bytes_down"] = json!(c.bytes_down());
-            result["bytes_up"] = json!(c.bytes_up());
-            result["sound_dropped"] = json!(c.sound_dropped());
+            (result.bytes_down, result.bytes_up) = (Some(c.bytes_down()), Some(c.bytes_up()));
+            result.sound_dropped = Some(c.sound_dropped());
         }
         Outcome {
             status: "done",
             message: format!("{} {} closed after {seconds} s: {reason}", live.ext, live.open),
-            result: Some(result),
+            result: Some(jobparams::value(&result)),
         }
     }
 
@@ -1825,9 +1222,9 @@ impl Panes {
 
     /// A video pane's key from its signed open (terminals.rs checks both), and its frames and paths from now
     /// on: findable by an app attaching, and fed by the extension's `pane.frame`s.
-    async fn video_key(&self, live: &Live, cmd: &Command) -> Result<Watching, String> {
+    async fn video_key(&self, live: &Live, p: &PaneOpenParams) -> Result<Watching, String> {
         let terminals = self.terminals.get().ok_or("this node has no direct paths for video")?;
-        let key = terminals.pane_key(&cmd.params, "video").await?;
+        let key = terminals.pane_key(p, "video").await?;
         let (video, events) = Video::new(&live.id, &key);
         live.host.watch_video(&live.id, video.clone());
         terminals.videos().add(video.clone());
@@ -1838,9 +1235,9 @@ impl Panes {
 
     /// A call pane's key from its signed open, as a video pane's, and its sound and paths from now on: findable
     /// by an app attaching, and fed by the extension's `pane.audio`, `pane.flush` and `pane.event`.
-    async fn call_key(&self, live: &Live, cmd: &Command) -> Result<Watching, String> {
+    async fn call_key(&self, live: &Live, p: &PaneOpenParams) -> Result<Watching, String> {
         let terminals = self.terminals.get().ok_or("this node has no direct paths for calls")?;
-        let key = terminals.pane_key(&cmd.params, "call").await?;
+        let key = terminals.pane_key(p, "call").await?;
         let (call, events) = Call::new(&live.id, &key);
         live.host.watch_call(&live.id, call.clone());
         terminals.calls().add(call.clone());
@@ -1863,7 +1260,11 @@ impl Panes {
                 if n == w.viewers {
                     return;
                 }
-                let _ = live.host.notify("pane.viewers", json!({"pane": live.id, "attached": n}));
+                let _ = live.host.notify(&wire::PaneViewersRequest {
+                    pane: wire::pane_id(&live.id).into(),
+                    attached: i32::try_from(n).unwrap_or(i32::MAX),
+                    ..Default::default()
+                });
                 if (n == 0) != (w.viewers == 0) {
                     self.ctl_of(live, "direct", json!({"on": n > 0}));
                 }
@@ -1874,7 +1275,7 @@ impl Panes {
                 let seq = w.hints;
                 w.hints += 1;
                 live.inputs.fetch_add(1, Ordering::Relaxed);
-                match live.host.ask("pane.input", json!({"pane": live.id, "seq": seq, "event": event})) {
+                match live.host.ask(&input_request(&live.id, seq, event)) {
                     Err(e) => debug!("pane {}: a hint not sent to {}: {e}", live.id, live.ext),
                     Ok(asked) => {
                         let live = live.clone();
@@ -1893,15 +1294,14 @@ impl Panes {
                 }
             }
             video::Event::Reach(direct) => self.ctl_of(live, "direct", json!({"direct": direct})),
-            video::Event::Mic(mut mic) => {
-                mic["pane"] = json!(live.id);
-                if let Err(e) = live.host.notify("pane.mic", mic) {
+            video::Event::Mic(mic) => {
+                if let Err(e) = live.host.notify(&mic) {
                     debug!("pane {}: the mic not sent to {}: {e}", live.id, live.ext);
                 }
             }
             video::Event::Control(seq, event) => {
                 live.inputs.fetch_add(1, Ordering::Relaxed);
-                match live.host.ask("pane.input", json!({"pane": live.id, "seq": seq, "event": event})) {
+                match live.host.ask(&input_request(&live.id, seq, event)) {
                     Err(e) => debug!("pane {}: a control not sent to {}: {e}", live.id, live.ext),
                     Ok(asked) => {
                         let live = live.clone();
@@ -1937,7 +1337,7 @@ impl Panes {
     /// can't go are logged as any dropped change is. Decoding and sealing megabytes is CPU work, done off the
     /// node's async threads: inline, a frame held its thread long enough that the path woken to write the last
     /// one waited behind the next (tokio's LIFO slot isn't stolen), and frames were skipped on a reader that kept up.
-    async fn video_frame(&self, live: &Live, frames: &crate::direct::Latest<Value>) {
+    async fn video_frame(&self, live: &Live, frames: &crate::direct::Latest<wire::PaneFrameRequest>) {
         let (Some(p), Some(video)) = (frames.take(), live.video.get().cloned()) else { return };
         let Ok(sent) = tokio::task::spawn_blocking(move || video.send(&p)).await else { return };
         match sent {
@@ -1964,17 +1364,16 @@ impl Panes {
         &self,
         host: Option<Arc<Host>>,
         cmd: &Command,
+        p: &PaneOpenParams,
     ) -> Result<(Arc<Live>, mpsc::Receiver<PaneNote>), String> {
         if let Some(m) = cmd.machine.as_deref().filter(|m| *m != self.machine) {
             return Err(format!("this pane is for machine {m}; this node is on {}", self.machine));
         }
-        let p = &cmd.params;
-        let id = p["pane"].as_str().unwrap_or_default();
+        let id = p.pane.value.as_str();
         if !valid_pane_id(id) {
             return Err("pane: an id like pane_12".into());
         }
-        let ext = p["extension"].as_str().unwrap_or_default();
-        let open = p["open"].as_str().unwrap_or_default();
+        let (ext, open) = (p.extension.value.as_str(), p.open.as_str());
         let host = host.ok_or_else(|| format!("{ext} doesn't run on {}", self.machine))?;
         let decl = host.manifest.pane(open).ok_or_else(|| format!("{open:?} isn't one of {ext}'s panes"))?;
         let format = Format::parse(&decl.format).ok_or_else(|| {
@@ -1992,9 +1391,10 @@ impl Panes {
             id: id.to_string(),
             ext: ext.to_string(),
             open: open.to_string(),
-            target: p["target"].clone(),
-            person: p["viewer"]["person"].clone(),
-            thread: thread_id(&p["context"]["thread"]),
+            // the target as the app sent it
+            target: jobparams::value(p)["target"].take(),
+            person: Some(&p.viewer.person).filter(|h| !h.is_empty()).map_or(Value::Null, |h| json!(h)),
+            thread: thread_id(p.context.thread.as_deref()),
             held: AtomicBool::new(false),
             format,
             host,
@@ -2027,7 +1427,7 @@ impl Panes {
     async fn open_one(
         &self,
         live: &Live,
-        cmd: &Command,
+        p: &PaneOpenParams,
         notes: &mut mpsc::Receiver<PaneNote>,
         view: &mut View,
     ) -> Result<(), String> {
@@ -2035,46 +1435,66 @@ impl Panes {
         if !host.wait_ready(START_WAIT).await {
             return Err(format!("{} isn't running: {}", live.ext, host.error().unwrap_or_else(|| "starting".into())));
         }
-        let p = &cmd.params;
-        let ask = json!({"pane": live.id, "open": live.open, "target": p["target"], "context": p["context"],
-                         "viewer": p["viewer"]});
-        let asked = host.ask_pane(&live.id, "pane.open", ask).map_err(|e| e.message)?;
+        // the open as the app sent it, typed and written as today's JSON
+        let p = jobparams::value(p);
+        let person = p["viewer"]["person"].as_str().filter(|h| !h.is_empty()).map(wire::member);
+        let ask = wire::PaneOpenRequest {
+            pane: wire::pane_id(&live.id).into(),
+            open: live.open.clone(),
+            target: wire::to_struct(&p["target"]).into(),
+            context: pane_context(&p["context"]).into(),
+            viewer: wire::PaneViewer { person: person.into(), ..Default::default() }.into(),
+            ..Default::default()
+        };
+        let asked = host.ask_pane(&live.id, &ask).map_err(|e| e.message)?;
         let _forget = Forget(host, asked);
         let mut early_title = None;
         let answered = async {
             loop {
                 match notes.recv().await {
                     Some(PaneNote::Answer(answer)) => return answer.map_err(|e| e.message),
-                    Some(PaneNote::Note(method, mut p)) => match method.as_str() {
-                        "pane.title" => early_title = p.get_mut("title").map(Value::take),
-                        "pane.closed" => {
-                            return Err(p["reason"].as_str().filter(|r| !r.is_empty()).unwrap_or("closed").to_string())
-                        }
-                        _ => debug!(
-                            "pane {}: {}'s {method} came before its open answer, which replaces it",
-                            live.id, live.ext
-                        ),
-                    },
+                    Some(PaneNote::Title(t)) => early_title = Some(t.title),
+                    Some(PaneNote::Closed(c)) => {
+                        return Err(Some(c.reason).filter(|r| !r.is_empty()).unwrap_or_else(|| "closed".into()))
+                    }
+                    Some(PaneNote::Set(_) | PaneNote::Edit(_)) => debug!(
+                        "pane {}: {}'s content came before its open answer, which replaces it",
+                        live.id, live.ext
+                    ),
                     Some(PaneNote::Stopped(why)) => return Err(why),
                     None => return Err(format!("{} stopped", live.ext)),
                 }
             }
         };
         let waited = tokio::time::timeout(OPEN_WAIT, answered).await;
-        let mut answer = waited
+        let answer = waited
             .unwrap_or_else(|_| Err(format!("{} didn't answer pane.open in {} s", live.ext, OPEN_WAIT.as_secs())))?;
         let format = live.format.as_str();
-        if let Some(said) = answer.get("format").and_then(Value::as_str).filter(|f| *f != format) {
+        use crate::types::pointman::extension::v1::__buffa::oneof::pane_open_response::First;
+        use crate::types::pointman::v1::PaneFormat;
+        let said = match answer.format.as_known() {
+            Some(PaneFormat::PANE_FORMAT_BLOCKS) => Some("blocks"),
+            Some(PaneFormat::PANE_FORMAT_BOARD) => Some("board"),
+            Some(PaneFormat::PANE_FORMAT_PAGE) => Some("page"),
+            Some(PaneFormat::PANE_FORMAT_VIDEO) => Some("video"),
+            Some(PaneFormat::PANE_FORMAT_CALL) => Some("call"),
+            _ => None,
+        };
+        if let Some(said) = said.filter(|f| *f != format) {
             return Err(format!("{} opened it as {said}, and its manifest says {format}", live.ext));
         }
-        let text = |v: Option<&Value>| v.and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_string);
-        let title = text(answer.get("title"))
-            .or_else(|| text(early_title.as_ref()))
+        let text = |v: Option<String>| v.filter(|t| !t.is_empty());
+        let title = text(answer.title.clone())
+            .or_else(|| text(early_title))
             .or_else(|| host.manifest.pane(&live.open).map(|d| d.title.clone()))
             .unwrap_or_default();
         let title = short(&title, 200);
         if let Some(video) = live.video.get() {
-            let shape = video_shape(answer.get("video")).map_err(|why| format!("{} sent {why}", live.ext))?;
+            let first = match &answer.first {
+                Some(First::Video(v)) => Some(&**v),
+                _ => None,
+            };
+            let shape = video_shape(first).map_err(|why| format!("{} sent {why}", live.ext))?;
             video.set_sound(shape.get("audio").is_some());
             let mut opened = json!({"format": format, "title": title, "video": shape});
             let terminals = self.terminals.get().ok_or("this node has no direct paths for video")?;
@@ -2085,7 +1505,11 @@ impl Panes {
             return Ok(());
         }
         if let Some(call) = live.call.get() {
-            let shape = call_shape(answer.get("call")).map_err(|why| format!("{} sent {why}", live.ext))?;
+            let first = match &answer.first {
+                Some(First::Call(c)) => Some(&**c),
+                _ => None,
+            };
+            let shape = call_shape(first).map_err(|why| format!("{} sent {why}", live.ext))?;
             let mut opened = json!({"format": format, "title": title, "call": shape});
             let terminals = self.terminals.get().ok_or("this node has no direct paths for calls")?;
             if let Some(d) = terminals.pane_opened(call.clone()).await {
@@ -2095,16 +1519,23 @@ impl Panes {
             return Ok(());
         }
         if live.format == Format::Page {
-            let path = answer.get("path").and_then(Value::as_str).unwrap_or_default();
+            let page = match &answer.first {
+                Some(First::Page(p)) => (**p).clone(),
+                _ => Default::default(),
+            };
+            let path = page.path.as_str();
             if !valid_page_path(path) {
                 return Err(format!("{} gave the page {path:?}: a file under the pane, never ..", live.ext));
             }
-            let folder = page_folder(host, answer.get("folder").and_then(Value::as_str))?;
+            let folder = page_folder(host, page.folder.as_deref())?;
             let _ = live.folder.set(folder);
             self.ctl_of(live, "opened", json!({"format": format, "title": title, "path": path}));
             return Ok(());
         }
-        let content = answer.get_mut(format).map(Value::take).unwrap_or(Value::Null);
+        let content = match answer.first {
+            Some(First::Content(c)) => *c,
+            _ => PaneContent::default(),
+        };
         // checked before `opened`, so a pane that can't be shown never looks open
         let (content, problems) = clean(live.format, content).map_err(|why| format!("{} sent {why}", live.ext))?;
         self.left_out(live, &problems);
@@ -2120,384 +1551,6 @@ impl Panes {
 mod tests {
     use super::*;
 
-    fn blocks() -> Value {
-        json!([
-            {"type": "stack", "id": "top", "children": [
-                {"type": "stat", "id": "count", "label": "Taps", "value": 0},
-                {"type": "tabs", "id": "tabs", "tabs": [
-                    {"id": "one", "title": "One", "children": [{"type": "text", "id": "deep", "markdown": "x"}]}]}]},
-            {"type": "actions", "id": "plus", "buttons": [{"id": "plus", "title": "+"}]}
-        ])
-    }
-
-    #[test]
-    fn every_type_checks_and_bad_blocks_are_left_out() {
-        let all = json!([
-            {"type": "stack", "id": "s", "axis": "h", "gap": 8, "children": []},
-            {"type": "tabs", "id": "t", "tabs": [{"id": "a", "title": "A", "children": []}], "selected": "a"},
-            {"type": "text", "id": "x", "markdown": "**hi**"},
-            {"type": "heading", "id": "h", "text": "PR 42", "level": 2, "subtitle": "open"},
-            {"type": "stat", "id": "st", "label": "CI", "value": "green", "delta": -2, "tone": "good"},
-            {"type": "meter", "id": "m", "label": "5 h", "value": 0.4, "max": 1, "note": "resets 14:00"},
-            {"type": "table", "id": "tb", "columns": ["a"], "rows": [{"id": "r1", "a": 1}], "tap": true},
-            {"type": "list", "id": "l", "items": [{"id": "i1", "title": "One"}], "more": true},
-            {"type": "chart", "id": "c", "spec": {"version": 1}},
-            {"type": "code", "id": "cd", "text": "fn x() {}", "language": "rust", "lines": [1, 2], "start": 1},
-            {"type": "diff", "id": "d", "files": [{"path": "a.rs", "status": "modified", "patch": "@@"}]},
-            review_block(),
-            {"type": "image", "id": "im", "file": "asset_12", "alt": "a still"},
-            {"type": "timeline", "id": "tl", "events": [{"id": "e1", "who": "james", "markdown": "lgtm"}]},
-            {"type": "actions", "id": "ac", "buttons": [{"id": "ok", "title": "Approve", "confirm": "Sure?"}]},
-            {"type": "form", "id": "f", "fields": [{"id": "k", "kind": "secret-ref", "label": "Key"}], "submit": "Save"},
-            {"type": "credential", "id": "cr", "form": "account", "title": "Add an account", "label": "work"},
-            {"type": "empty", "id": "e", "title": "Nothing yet"},
-            {"type": "hologram", "id": "new", "whatever": 1}
-        ]);
-        let (out, problems) = clean(Format::Blocks, all.clone()).unwrap();
-        assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(out, all);
-        check(Format::Blocks, &out).unwrap();
-
-        let bad = json!([
-            {"type": "text", "id": "ok", "markdown": "kept"},
-            {"type": "text", "id": "ok", "markdown": "a second ok"},
-            {"type": "text", "markdown": "no id"},
-            {"id": "notype"},
-            {"type": "stack", "id": "s", "children": [{"type": "stat", "id": "bad", "label": "x"}, {"type": "empty", "id": "fine"}]},
-            {"type": "actions", "id": "many", "buttons": (0..7).map(|i| json!({"id": format!("b{i}"), "title": "x"})).collect::<Vec<_>>()},
-            {"type": "form", "id": "pw", "fields": [{"id": "p", "kind": "password"}]},
-            {"type": "credential", "id": "noform", "title": "Add one"},
-            {"type": "list", "id": "dup", "items": [{"id": "a", "title": "x"}, {"id": "a", "title": "y"}]},
-            "a string"
-        ]);
-        let (out, problems) = clean(Format::Blocks, bad).unwrap();
-        assert_eq!(
-            out,
-            json!([{"type": "text", "id": "ok", "markdown": "kept"},
-                   {"type": "stack", "id": "s", "children": [{"type": "empty", "id": "fine"}]}])
-        );
-        assert_eq!(problems.len(), 9, "{problems:?}");
-        assert!(problems.iter().any(|p| p.contains("[[credentials]]")), "{problems:?}");
-        assert!(problems.iter().any(|p| p.contains("a second block with the id \"ok\"")), "{problems:?}");
-        assert!(problems.iter().any(|p| p.contains("password")), "{problems:?}");
-        assert!(check(
-            Format::Blocks,
-            &json!([{"type": "text", "id": "a", "markdown": "x"}, {"type": "empty", "id": "a"}])
-        )
-        .is_err());
-        assert!(clean(Format::Blocks, json!({"type": "stack", "id": "root"})).is_err(), "blocks are a list");
-    }
-
-    /// The gc review's block, as docs/dev/review.md draws it.
-    fn review_block() -> Value {
-        json!({"type": "review", "id": "rv", "review": "rv_7", "rev": 12, "files_rev": 9, "machine": "mac-m4",
-               "folder": "/x/mb-gc", "thread": 15864, "title": "shipwright's gc fix", "uncommitted": true,
-               "source": "agent's copy · origin/main…HEAD · uncommitted too",
-               "files": [{"path": "node/src/gc.rs", "previous_path": null, "status": "modified", "additions": 19,
-                          "deletions": 1, "patch": "@@"}],
-               "threads": [{"id": "c1", "path": "node/src/gc.rs", "side": "new", "line": 503, "end": 503,
-                            "state": "sent", "outdated": false, "key": "k_81f2",
-                            "events": [{"id": "c1", "at": "…", "who": "james", "markdown": "quiet?", "state": "sent"}]}],
-               "rounds": [{"id": "r2", "n": 2, "title": "Round 2", "answers": ["c1"], "files": [], "state": "proposed",
-                           "reason": null}],
-               "waiting": 0, "outbox": {"key": "k_send_14", "thread": 15864, "text": "…"}})
-    }
-
-    #[test]
-    fn a_review_block_checks_its_files_threads_rounds_and_outbox() {
-        let whole = review_block();
-        assert!(block_fields(whole.as_object().unwrap()).is_ok());
-        let without = |k: &str| {
-            let mut b = whole.clone();
-            b.as_object_mut().unwrap().remove(k);
-            block_fields(b.as_object().unwrap())
-        };
-        let with = |k: &str, v: Value| {
-            let mut b = whole.clone();
-            b[k] = v;
-            block_fields(b.as_object().unwrap())
-        };
-        for k in ["threads", "rounds", "waiting", "outbox"] {
-            assert!(without(k).is_ok(), "{k} is optional");
-        }
-        assert!(with("outbox", Value::Null).is_ok());
-        assert!(without("files").unwrap_err().contains("files must be a list"));
-        assert!(with("rev", json!("12")).unwrap_err().contains("rev must be a whole number"));
-        for (k, v) in [
-            ("review", json!(7)),
-            ("files_rev", json!(-1)),
-            ("files", json!([{"status": "added"}])),
-            ("threads", json!([{"path": "a.rs", "line": 3}])),
-            ("threads", json!([{"path": "a.rs", "line": "3", "end": 3}])),
-            ("threads", json!((0..10_001).map(|_| json!({"path": "a", "line": 1, "end": 1})).collect::<Vec<_>>())),
-            ("rounds", json!([{"id": "r1"}])),
-            ("rounds", json!((0..1_001).map(|_| json!({"state": "proposed"})).collect::<Vec<_>>())),
-            ("waiting", json!(1.5)),
-            ("outbox", json!({"key": "k", "thread": 1})),
-            ("outbox", json!("post this")),
-        ] {
-            assert!(with(k, v.clone()).unwrap_err().contains(&format!("{k} must be")), "{k}: {v}");
-        }
-    }
-
-    /// A trace as the trace extension sends it (loupe's shape, 17979 [18057]): an agent, its run, a model call
-    /// and the tool call it asked for.
-    fn waterfall_block() -> Value {
-        json!({"type": "waterfall", "id": "tr", "title": "Security check, 22 Oct", "state": "live",
-               "started": "2026-10-22T02:18:00Z",
-               "totals": {"ms": 6100, "cost_usd": 0.12, "tokens": 1414, "tokens_cached": 649_347, "llm_calls": 1,
-                          "tool_calls": 1, "errors": 0},
-               "spans": [
-                   {"id": "a:pm-cli", "parent": null, "kind": "agent", "name": "@pm-cli", "detail": "", "agent": "pm-cli",
-                    "model": "claude-opus-5-5", "start_ms": 0, "end_ms": null, "cost_usd": 0.12, "state": "running"},
-                   {"id": "r:5220", "parent": "a:pm-cli", "kind": "run", "name": "Run 5220", "agent": "pm-cli",
-                    "start_ms": 10, "end_ms": null, "state": "running"},
-                   {"id": "l:1", "parent": "r:5220", "kind": "llm", "name": "Model call", "detail": "Bash, Read",
-                    "agent": "pm-cli", "model": "claude-opus-5-5", "start_ms": 842, "end_ms": 6184.5, "cost_usd": null,
-                    "tokens_in": 1407, "tokens_out": 7, "tokens_cached": 649_347, "state": "ok", "output": null},
-                   {"id": "t:1", "parent": "r:5220", "kind": "tool", "name": "Bash", "detail": "git log -3",
-                    "agent": "pm-cli", "service": "shell", "start_ms": 6190, "end_ms": null, "state": "running"}]})
-    }
-
-    #[test]
-    fn a_waterfall_block_checks_its_spans_tree() {
-        let whole = waterfall_block();
-        assert!(block_fields(whole.as_object().unwrap()).is_ok());
-        let with = |k: &str, v: Value| {
-            let mut b = whole.clone();
-            b[k] = v;
-            block_fields(b.as_object().unwrap())
-        };
-        let span_with = |n: usize, k: &str, v: Value| {
-            let mut b = whole.clone();
-            b["spans"][n][k] = v;
-            block_fields(b.as_object().unwrap())
-        };
-        assert!(with("compact", json!(true)).is_ok() && with("thread", json!(17856)).is_ok());
-        for k in ["started", "totals", "compact", "thread"] {
-            let mut b = whole.clone();
-            b.as_object_mut().unwrap().remove(k);
-            assert!(block_fields(b.as_object().unwrap()).is_ok(), "{k} is optional");
-        }
-        assert!(with("spans", json!([])).is_ok());
-        assert!(with("state", json!("done")).is_ok());
-        // what a live trace does: a span that starts before the one above it, one that ends a ms before it starts
-        assert!(span_with(3, "start_ms", json!(5)).is_ok());
-        assert!(span_with(2, "end_ms", json!(841)).is_ok());
-        assert!(span_with(3, "input", json!("é".repeat(300))).is_ok());
-        for (k, v, says) in [
-            ("title", json!(null), "title must be text"),
-            ("state", json!("running"), "state must be live or done"),
-            ("compact", json!("yes"), "compact must be true or false"),
-            ("thread", json!("17856"), "thread must be a thread's id"),
-            ("totals", json!({"ms": -1}), "totals must be"),
-            ("totals", json!([1]), "totals must be"),
-            ("spans", json!({"a": 1}), "spans must be a list"),
-            ("spans", json!([1]), "spans must be a list of objects"),
-            ("spans", json!((0..10_001).map(|n| json!({"id": n.to_string()})).collect::<Vec<_>>()), "at most 10000"),
-        ] {
-            let why = with(k, v.clone()).unwrap_err();
-            assert!(why.contains(says), "{k}: {v}: {why}");
-        }
-        for (n, k, v, says) in [
-            (2, "id", json!(null), "spans/2 has no id"),
-            (2, "id", json!("r:5220"), "a second span with the id \"r:5220\""),
-            (1, "parent", json!("l:1"), "parent \"l:1\" must be null or a span before it"),
-            (1, "parent", json!("r:5220"), "must be null or a span before it"),
-            (1, "parent", json!(7), "parent 7 must be"),
-            (2, "kind", json!("handoff"), "kind must be agent, run, llm, tool or task"),
-            (2, "kind", json!(null), "kind must be"),
-            (2, "name", json!(5), "name must be text"),
-            (2, "state", json!("done"), "state must be running, ok or error"),
-            (2, "start_ms", json!(null), "start_ms must be a number of ms"),
-            (2, "start_ms", json!(-3), "start_ms must be"),
-            (2, "end_ms", json!("6184"), "end_ms must be null or a number"),
-            (2, "cost_usd", json!(-0.5), "cost_usd must be null or a number, 0 or more"),
-            (2, "tokens_out", json!("7"), "tokens_out must be"),
-            (3, "service", json!(["shell"]), "service must be text"),
-            (3, "output", json!("x".repeat(301)), "output must be text of at most 300 characters"),
-        ] {
-            let why = span_with(n, k, v.clone()).unwrap_err();
-            assert!(why.contains(says) && why.starts_with("waterfall block \"tr\": spans/"), "{n} {k}: {v}: {why}");
-        }
-    }
-
-    #[test]
-    fn a_waterfall_grows_by_patches_and_one_that_breaks_its_tree_changes_nothing() {
-        let mut content = json!([waterfall_block()]);
-        let add = |id: &str, parent: &str| {
-            json!({"op": "add", "path": "/b/tr/spans/-", "value": {"id": id, "parent": parent, "kind": "tool",
-                   "name": "Read", "start_ms": 7000, "end_ms": null, "state": "running"}})
-        };
-        // the tool call ends, a new one starts, the totals and the trace's state move: the shape's own patches
-        apply(
-            &mut content,
-            Format::Blocks,
-            vec![
-                json!({"op": "replace", "path": "/b/tr/spans/3/end_ms", "value": 6950}),
-                json!({"op": "replace", "path": "/b/tr/spans/3/state", "value": "error"}),
-                add("t:2", "r:5220"),
-                json!({"op": "replace", "path": "/b/tr/totals", "value": {"ms": 7000, "tool_calls": 2, "errors": 1}}),
-                json!({"op": "replace", "path": "/b/tr/spans/2/cost_usd", "value": 0.04}),
-            ],
-        )
-        .unwrap();
-        assert_eq!(content[0]["spans"].as_array().unwrap().len(), 5);
-        assert_eq!((&content[0]["spans"][3]["state"], &content[0]["spans"][4]["id"]), (&json!("error"), &json!("t:2")));
-        // an input shown once asked for, then the trace done
-        apply(
-            &mut content,
-            Format::Blocks,
-            vec![
-                json!({"op": "add", "path": "/b/tr/spans/4/input", "value": "{\"file_path\": \"node/src/gc.rs\"}"}),
-                json!({"op": "replace", "path": "/b/tr/state", "value": "done"}),
-            ],
-        )
-        .unwrap();
-        let before = content.clone();
-        for ops in [
-            vec![add("t:3", "nobody")],
-            vec![add("t:2", "r:5220")],
-            vec![add("t:3", "r:5220"), json!({"op": "replace", "path": "/b/tr/spans/5/state", "value": "stuck"})],
-            vec![json!({"op": "add", "path": "/b/tr/spans/4/output", "value": "x".repeat(301)})],
-        ] {
-            let why = apply(&mut content, Format::Blocks, ops.clone()).unwrap_err();
-            assert!(why.contains("spans/"), "{ops:?}: {why}");
-            assert_eq!(content, before, "{ops:?} changed nothing");
-        }
-    }
-
-    #[test]
-    fn content_over_the_limit_is_refused() {
-        let big = json!([{"type": "text", "id": "t", "markdown": "x".repeat(MAX_CONTENT)}]);
-        assert!(clean(Format::Blocks, big.clone()).unwrap_err().contains("over the"));
-        assert!(check(Format::Blocks, &big).is_err());
-    }
-
-    #[test]
-    fn boards_keep_their_good_items() {
-        let board = json!({
-            "project": {"key": "ALA", "title": "Spark", "leading_tool": "linear"},
-            "states": [{"name": "In QA", "category": "review"}, {"name": "Doing", "category": "started"}],
-            "items": [
-                {"id": "lin_1", "ref": "ALA-1", "title": "One", "state": "In QA", "category": "review", "rank": "a0"},
-                {"id": "lin_1", "title": "Again"},
-                {"id": "lin_2", "title": "Two", "category": "started"},
-                {"title": "No id"}],
-            "groups": {"sprints": []}});
-        let (out, problems) = clean(Format::Board, board).unwrap();
-        assert_eq!(out["items"].as_array().unwrap().len(), 1);
-        assert_eq!(out["states"], json!([{"name": "In QA", "category": "review"}]));
-        assert_eq!(problems.len(), 4, "{problems:?}");
-        check(Format::Board, &out).unwrap();
-        assert!(clean(Format::Board, json!({"project": {}})).is_err(), "a board has items");
-        assert!(clean(Format::Board, json!([])).is_err());
-    }
-
-    #[test]
-    fn patches_go_by_id_and_apply_whole() {
-        let mut c = blocks();
-        // a field there before or not (add), deep in tabs, and a plain pointer from the top
-        apply(
-            &mut c,
-            Format::Blocks,
-            vec![
-                json!({"op": "add", "path": "/b/count/value", "value": 3}),
-                json!({"op": "add", "path": "/b/count/tone", "value": "good"}),
-                json!({"op": "replace", "path": "/b/deep/markdown", "value": "y"}),
-                json!({"op": "add", "path": "/blocks/-", "value": {"type": "empty", "id": "end"}}),
-            ],
-        )
-        .unwrap();
-        assert_eq!(c[0]["children"][0]["value"], 3);
-        assert_eq!(c[0]["children"][0]["tone"], "good");
-        assert_eq!(c[0]["children"][1]["tabs"][0]["children"][0]["markdown"], "y");
-        assert_eq!(c[2]["id"], "end");
-
-        // a block by its id alone: replaced, inserted before, removed
-        apply(
-            &mut c,
-            Format::Blocks,
-            vec![json!({"op": "replace", "path": "/b/plus", "value": {"type": "empty", "id": "plus"}})],
-        )
-        .unwrap();
-        assert_eq!(c[1], json!({"type": "empty", "id": "plus"}));
-        apply(
-            &mut c,
-            Format::Blocks,
-            vec![json!({"op": "add", "path": "/b/plus", "value": {"type": "empty", "id": "before"}})],
-        )
-        .unwrap();
-        assert_eq!(c[1]["id"], "before");
-        apply(&mut c, Format::Blocks, vec![json!({"op": "remove", "path": "/b/before"})]).unwrap();
-        assert_eq!(c[1]["id"], "plus");
-
-        // all or nothing: a later op that fails, or a result that doesn't check, undoes the earlier ones
-        let before = c.clone();
-        for ops in [
-            vec![
-                json!({"op": "add", "path": "/b/count/value", "value": 9}),
-                json!({"op": "replace", "path": "/b/missing/x", "value": 1}),
-            ],
-            vec![json!({"op": "remove", "path": "/b/count/label"})],
-            vec![json!({"op": "add", "path": "/b/top/children/0", "value": {"type": "empty", "id": "plus"}})],
-            vec![json!({"op": "move", "from": "/b/count", "path": "/b/plus"})],
-            vec![json!({"op": "test", "path": "/b/count/value", "value": 3})],
-            vec![json!({"op": "replace", "path": "/b/count/nothing", "value": 1})],
-            vec![json!({"op": "add", "path": "/b/top/children/9", "value": {"type": "empty", "id": "far"}})],
-            vec![json!({"op": "add", "path": "/b/top/children/01", "value": {"type": "empty", "id": "zero"}})],
-            vec![json!({"op": "add", "path": "/other/x", "value": 1})],
-            vec![json!({"op": "add", "path": "/blocks", "value": []})],
-            vec![json!({"op": "add", "path": "/b/count/value"})],
-            vec![
-                json!({"op": "add", "path": "/b/count/value", "value": 1}),
-                json!({"op": "add", "path": "/b/deep/markdown", "value": "x".repeat(MAX_CONTENT)}),
-            ],
-            vec![],
-        ] {
-            assert!(apply(&mut c, Format::Blocks, ops.clone()).is_err(), "{ops:?}");
-            assert_eq!(c, before, "{ops:?} left a change");
-        }
-    }
-
-    #[test]
-    fn board_patches_go_by_item_and_from_the_top() {
-        let mut b = json!({"states": [{"name": "Done", "category": "done"}],
-                           "items": [{"id": "lin_1", "title": "One", "state": "In Progress", "category": "active"}]});
-        apply(
-            &mut b,
-            Format::Board,
-            vec![
-                json!({"op": "add", "path": "/i/lin_1/state", "value": "Done"}),
-                json!({"op": "replace", "path": "/i/lin_1/category", "value": "done"}),
-                json!({"op": "add", "path": "/board/items/-", "value": {"id": "lin_2", "title": "Two"}}),
-            ],
-        )
-        .unwrap();
-        assert_eq!(b["items"][0]["state"], "Done");
-        assert_eq!(b["items"][1]["id"], "lin_2");
-        let before = b.clone();
-        assert!(apply(
-            &mut b,
-            Format::Board,
-            vec![json!({"op": "add", "path": "/i/lin_1/category", "value": "started"})]
-        )
-        .is_err());
-        assert!(
-            apply(&mut b, Format::Board, vec![json!({"op": "add", "path": "/b/lin_1/title", "value": "x"})]).is_err()
-        );
-        assert!(apply(
-            &mut b,
-            Format::Board,
-            vec![json!({"op": "add", "path": "/board/items/-", "value": {"id": "lin_1", "title": "dup"}})]
-        )
-        .is_err());
-        assert_eq!(b, before);
-        apply(&mut b, Format::Board, vec![json!({"op": "remove", "path": "/i/lin_2"})]).unwrap();
-        assert_eq!(b["items"].as_array().unwrap().len(), 1);
-    }
-
-    /// All of a page's file, as the parts come.
     fn read_all(folder: &Path, path: &str) -> Result<(Vec<u8>, &'static str), u16> {
         let mut file = PageFile::open(folder, path)?;
         let mut all = vec![];
@@ -2579,58 +1632,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn ids_are_unique_in_blocks_the_node_doesnt_know() {
-        // `/b/x` would find the first, inside the unknown block: the second is the one left out
-        let shadow = json!([
-            {"type": "hologram", "id": "h", "children": [{"type": "text", "id": "x", "markdown": "inside"}],
-             "tabs": [{"id": "t", "title": "T", "children": [{"type": "stat", "id": "bad"}]}]},
-            {"type": "text", "id": "x", "markdown": "outside"}
-        ]);
-        let (out, problems) = clean(Format::Blocks, shadow.clone()).unwrap();
-        assert_eq!(out.as_array().unwrap().len(), 1, "{out}");
-        assert_eq!(out[0]["children"][0]["markdown"], "inside");
-        assert_eq!(out[0]["tabs"][0]["children"], json!([]), "what's in an unknown block is checked too");
-        assert_eq!(problems.len(), 2, "{problems:?}");
-        assert!(check(Format::Blocks, &shadow).unwrap_err().contains("stat block"));
-        assert!(check(Format::Blocks, &json!([shadow[0]["children"][0], shadow[1]])).is_err());
-        // and a patch can't make one
-        let mut c = out.clone();
-        let ops = vec![json!({"op": "add", "path": "/blocks/-", "value": {"type": "empty", "id": "x"}})];
-        assert!(apply(&mut c, Format::Blocks, ops).is_err());
-        assert_eq!(c, out);
-    }
-
-    #[test]
-    fn depth_is_capped_however_its_built() {
-        let nested = |n: usize| (0..n).fold(json!(1), |v, _| json!({"x": v}));
-        // the set's own JSON, past 64
-        let deep = json!([{"type": "chart", "id": "c", "spec": nested(63)}]);
-        assert!(clean(Format::Blocks, deep.clone()).unwrap_err().contains("nested more than 64"));
-        assert!(check(Format::Blocks, &deep).is_err());
-        let fine = json!([{"type": "chart", "id": "c", "spec": nested(62)}]);
-        clean(Format::Blocks, fine.clone()).unwrap();
-        check(Format::Blocks, &fine).unwrap();
-        // patches that each nest a little, until the next would pass it: that one's dropped whole
-        let mut c = json!([{"type": "chart", "id": "c", "spec": {}}]);
-        let mut path = "/b/c/spec".to_string();
-        let mut added = 0;
-        loop {
-            let before = c.clone();
-            let ops = vec![json!({"op": "add", "path": format!("{path}/y"), "value": nested(9)})];
-            if apply(&mut c, Format::Blocks, ops).is_err() {
-                assert_eq!(c, before);
-                break;
-            }
-            added += 1;
-            path += "/y";
-            path += &"/x".repeat(8);
-        }
-        assert!(!deeper_than(&c, MAX_JSON_DEPTH) && deeper_than(&c, MAX_JSON_DEPTH - 10), "{added} patches");
-        // a board too
-        let board = json!({"items": [{"id": "a", "title": "A", "extra": nested(63)}]});
-        assert!(check(Format::Board, &board).is_err());
-    }
 
     // ---------------------------------------------------------------- a pane on a test stream
 
@@ -2640,15 +1641,19 @@ mod tests {
         fn answer<'a>(
             &'a self,
             _: &'a super::super::manifest::Manifest,
-            _: &'a str,
-            _: Value,
-        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, String>> + Send + 'a>> {
+            _: super::super::wire::Call,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<super::super::wire::Reply, String>> + Send + 'a>> {
             Box::pin(async { Err("nothing here".to_string()) })
         }
     }
 
     /// A blocks pane on an extension that isn't running, its frames on a test stream.
     fn test_pane(name: &str) -> (Arc<Panes>, Arc<Live>, Arc<Stream>, PathBuf) {
+        test_pane_for(name, json!({"pane": "pane_1", "extension": "demo", "open": "counter"}))
+    }
+
+    /// [`test_pane`], opened with `params`.
+    fn test_pane_for(name: &str, params: Value) -> (Arc<Panes>, Arc<Live>, Arc<Stream>, PathBuf) {
         let dir = std::env::temp_dir().join(format!("mbn-{name}-{}", std::process::id()));
         let root = dir.join("package");
         std::fs::create_dir_all(&root).unwrap();
@@ -2673,19 +1678,68 @@ mod tests {
         let host = Host::new(root, manifest, &dir.join("state"), launch, Arc::new(NoMethods), None);
         let stream = Stream::new(crate::proto::Offer::default());
         let panes = Panes::new(stream.clone(), "m".into());
-        let cmd = Command {
-            id: 1,
-            kind: OPEN_KIND.into(),
-            params: json!({"pane": "pane_1", "extension": "demo", "open": "counter"}),
-            machine: None,
-            created_by: None,
-        };
-        let (live, _notes) = panes.register(Some(host), &cmd).unwrap();
+        let params = crate::jobs::wire(OPEN_KIND, &params);
+        let cmd = Command { id: 1, kind: OPEN_KIND.into(), params, machine: None, created_at: None, created_by: None };
+        let (live, _notes) = panes.register(Some(host), &cmd, &jobparams::params(&cmd.params).unwrap()).unwrap();
         (panes, live, stream, dir)
     }
 
+    /// core's open as the fixture has it, read through PaneOpenParams: what the pane keeps of it; and what it gives
+    /// back once it's closed, as PaneOpenResult.
+    #[tokio::test]
+    async fn the_fixtures_open() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../proto/fixtures/jobs/pane.open.json");
+        let job: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let mut params = job["params"].clone();
+        params["open"] = json!("counter"); // the stand-in's pane
+        let (panes, live, _stream, dir) = test_pane_for("fixture-open", params);
+        assert_eq!((live.id.as_str(), live.ext.as_str(), live.open.as_str()), ("pane_42", "resolve", "counter"));
+        assert_eq!(live.target, json!({"project": "Episode 12", "timeline": 2}));
+        assert_eq!((&live.person, live.thread), (&json!("james"), Some(5918)));
+        let closed = PaneOpenResult {
+            seconds: Some(buffa_types::google::protobuf::Duration { seconds: 900, ..Default::default() }).into(),
+            inputs: Some(12),
+            sent: Some(840),
+            dropped: Some(0),
+            ..Default::default()
+        };
+        assert_eq!(jobparams::value(&closed), job["result"]);
+        // an open of the wrong shape fails, naming the field
+        let bad = Command {
+            id: 2,
+            kind: OPEN_KIND.into(),
+            params: json!({"pane": {"value": "pane_43"}, "open": ["counter"]}),
+            machine: None,
+            created_at: None,
+            created_by: None,
+        };
+        let out = panes.perform(|_| None, &bad).await;
+        assert_eq!(out.status, "failed");
+        assert!(out.message.starts_with("PaneOpenParams: "), "{}", out.message);
+        assert_eq!((thread_id(Some("thr_0")), thread_id(Some("5918")), thread_id(None)), (None, None, None));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn content_of(v: Value) -> PaneContent {
+        serde_json::from_value(v).unwrap()
+    }
+
+    fn set_of(content: PaneContent) -> wire::PaneSetRequest {
+        wire::PaneSetRequest { pane: wire::pane_id("pane_1").into(), content: content.into(), ..Default::default() }
+    }
+
+    fn edit_of(edit: Value) -> wire::PaneEditRequest {
+        serde_json::from_value(json!({"pane": {"value": "pane_1"}, "edits": [edit]})).unwrap()
+    }
+
+    /// The edit that sets the stat block `n`'s one value.
+    fn row_edit(n: i32) -> Value {
+        json!({"replace": {"block": {"name": "n", "chart": {"type": "TYPE_STAT", "title": "n",
+            "data": {"columns": ["value"], "rows": [[n]]}}}}})
+    }
+
     fn frames(rx: &mut mpsc::UnboundedReceiver<String>) -> Vec<Value> {
-        std::iter::from_fn(|| rx.try_recv().ok()).map(|f| serde_json::from_str(&f).unwrap()).collect()
+        std::iter::from_fn(|| rx.try_recv().ok()).map(|f| Stream::today_for_test(&f)).collect()
     }
 
     #[tokio::test]
@@ -2693,27 +1747,21 @@ mod tests {
         let (panes, live, stream, dir) = test_pane("flood");
         let mut rx = stream.connect_for_test();
         let mut view = View::default();
-        let big = |n: usize| {
-            json!([{"type": "text", "id": "t", "markdown": format!("{n} {}", "x".repeat(900 << 10))},
-                                    {"type": "stat", "id": "n", "label": "n", "value": 0}])
-        };
+        let big = |n: usize| content_of(json!({"blocks": [
+            {"name": "t", "text": {"markdown": format!("{n} {}", "x".repeat(900 << 10))}},
+            {"name": "n", "chart": {"type": "TYPE_STAT", "title": "n", "data": {"columns": ["value"], "rows": [[0]]}}}]}));
         // nothing drains the stream: it stops taking sets once the backlog's high, and the pane keeps
         // up with what the extension sends
         for n in 0..60 {
-            panes.note(&live, &mut view, "pane.set", json!({"pane": "pane_1", "blocks": big(n)}));
+            panes.note(&live, &mut view, PaneNote::Set(set_of(big(n))));
             panes.flush(&live, &mut view);
         }
         let sent = frames(&mut rx);
         assert!(stream.backlog() <= BACKLOG + MAX_FRAME, "{} bytes waiting", stream.backlog());
         assert!((4..=6).contains(&sent.len()), "{} sets sent", sent.len());
         assert!(view.dirty);
-        // patches while it's behind apply to what's kept, and aren't sent
-        panes.note(
-            &live,
-            &mut view,
-            "pane.patch",
-            json!({"pane": "pane_1", "patch": [{"op": "add", "path": "/b/n/value", "value": 7}]}),
-        );
+        // edits while it's behind apply to what's kept, and aren't sent
+        panes.note(&live, &mut view, PaneNote::Edit(edit_of(row_edit(7))));
         assert!(frames(&mut rx).is_empty());
         // it drains: one set, all of it, the next seq
         let mut rx = stream.connect_for_test();
@@ -2721,17 +1769,12 @@ mod tests {
         let after = frames(&mut rx);
         assert_eq!(after.len(), 1);
         assert_eq!((after[0]["op"].as_str(), after[0]["seq"].as_u64()), (Some("set"), Some(sent.len() as u64)));
-        assert!(after[0]["blocks"][0]["markdown"].as_str().unwrap().starts_with("59 "));
-        assert_eq!(after[0]["blocks"][1]["value"], 7);
-        // then patches go as they come again
-        panes.note(
-            &live,
-            &mut view,
-            "pane.patch",
-            json!({"pane": "pane_1", "patch": [{"op": "add", "path": "/b/n/value", "value": 8}]}),
-        );
+        assert!(after[0]["blocks"][0]["text"]["markdown"].as_str().unwrap().starts_with("59 "));
+        assert_eq!(after[0]["blocks"][1]["chart"]["data"]["rows"][0][0], 7.0);
+        // then edits go as they come again
+        panes.note(&live, &mut view, PaneNote::Edit(edit_of(row_edit(8))));
         let patch = frames(&mut rx);
-        assert_eq!((patch[0]["op"].as_str(), patch[0]["seq"].as_u64()), (Some("patch"), Some(sent.len() as u64 + 1)));
+        assert_eq!((patch[0]["op"].as_str(), patch[0]["seq"].as_u64()), (Some("edit"), Some(sent.len() as u64 + 1)));
         assert!(!view.dirty);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2830,7 +1873,7 @@ mod tests {
         let (panes, live, stream, dir) = test_pane("resend");
         let mut rx = stream.connect_for_test();
         let mut view = View::default();
-        panes.note(&live, &mut view, "pane.set", json!({"pane": "pane_1", "blocks": [{"type": "empty", "id": "e"}]}));
+        panes.note(&live, &mut view, PaneNote::Set(set_of(content_of(json!({"blocks": [{"name": "e", "empty": {}}]})))));
         assert_eq!(frames(&mut rx).len(), 1);
         // the frames task only marks it; the pane's task sends it
         panes.on_frame(json!({"t": "pane_ctl", "id": "pane_1", "op": "resend"}));
@@ -2840,11 +1883,13 @@ mod tests {
         let again = frames(&mut rx);
         assert_eq!(again.len(), 1, "two asks, one set");
         assert_eq!((again[0]["op"].as_str(), again[0]["seq"].as_u64()), (Some("set"), Some(1)));
-        // a title that isn't text is dropped, not sent empty
-        panes.note(&live, &mut view, "pane.title", json!({"pane": "pane_1", "title": 3}));
+        // an edit that can't apply is dropped whole, not sent
+        let bad = edit_of(json!({"remove": "nothing"}));
+        panes.note(&live, &mut view, PaneNote::Edit(bad));
         assert!(frames(&mut rx).is_empty());
         assert_eq!(live.dropped.load(Ordering::Relaxed), 1);
-        panes.note(&live, &mut view, "pane.title", json!({"pane": "pane_1", "title": "Three"}));
+        let title = wire::PaneTitleRequest { title: "Three".into(), ..Default::default() };
+        panes.note(&live, &mut view, PaneNote::Title(title));
         assert_eq!(frames(&mut rx)[0], json!({"t": "pane_ctl", "id": "pane_1", "op": "title", "title": "Three"}));
         // a get on a blocks pane: 404
         panes.on_frame(json!({"t": "pane_ctl", "id": "pane_1", "op": "get", "req": 4, "path": "index.html"}));

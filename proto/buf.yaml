@@ -1,0 +1,22 @@
+# Pointman's .proto files (docs/dev/types.md). `buf lint` checks them in core's tests (tests/test_types_proto.py);
+# `buf breaking` against the last release starts at the switch (TYPES-12). google/ and buf/ are vendored copies.
+version: v2
+modules:
+  - path: .
+    excludes:
+      - draft   # step 2's converted drafts (proto/tools/from_openapi.py), typed by hand before they join
+lint:
+  use:
+    - STANDARD
+  ignore:
+    - google
+    - buf
+  # A notification has no answer, so its rpc returns google.protobuf.Empty (extension/v1/protocol.proto's header).
+  ignore_only:
+    RPC_REQUEST_RESPONSE_UNIQUE:
+      - pointman/extension/v1/protocol.proto
+    RPC_RESPONSE_STANDARD_NAME:
+      - pointman/extension/v1/protocol.proto
+breaking:
+  use:
+    - WIRE_JSON

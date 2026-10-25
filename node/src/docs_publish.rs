@@ -21,6 +21,8 @@ use std::time::Duration;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
+use crate::types::pointman::v1::{docs_publish_result, DocsPublishParams, DocsPublishResult};
+
 pub const KIND: &str = "docs.publish";
 /// One page's deploy's longest wait: staged, uploaded and deployed (and npx fetching the CLI first).
 const DEPLOY_WAIT: Duration = Duration::from_secs(300);
@@ -68,12 +70,12 @@ impl Publisher {
     }
 
     /// The job: (its message, its result: `{commit, pages, changed}`).
-    pub async fn publish(&self, params: &Value) -> Result<(String, Value), String> {
-        let known = params.get("pages").and_then(Value::as_object).cloned().unwrap_or_default();
+    pub async fn publish(&self, p: &DocsPublishParams) -> Result<(String, DocsPublishResult), String> {
+        let known = &p.pages;
         let work = Work(scratch().map_err(|e| format!("a folder to build in: {e}"))?);
-        let asked = params.get("commit").and_then(Value::as_str).filter(|c| !c.is_empty()).unwrap_or("main");
+        let asked = Some(p.commit.as_str()).filter(|c| !c.is_empty()).unwrap_or("main");
         let commit = self.checkout(asked, &work.0.join("src")).await?;
-        let mut built = self.build(&work.0, &known).await?;
+        let mut built = self.build(&work.0, p).await?;
         // a page goes up again when it changed, or when core has it somewhere other than its home
         // (spaces.json's space for it), so its own space gets the newest version
         let changed: Vec<usize> = built
@@ -81,8 +83,8 @@ impl Publisher {
             .enumerate()
             .filter(|(_, b)| {
                 let k = known.get(&b.name);
-                let k_sha = k.and_then(|k| k.get("sha")).and_then(Value::as_str);
-                let k_url = k.and_then(|k| k.get("url")).and_then(Value::as_str).filter(|u| !u.is_empty());
+                let k_sha = k.and_then(|k| k.sha.as_deref());
+                let k_url = k.map(|k| k.url.as_str()).filter(|u| !u.is_empty());
                 k_sha != Some(b.sha.as_str()) || k_url.or(b.url.as_deref()) != b.url.as_deref()
             })
             .map(|(i, _)| i)
@@ -101,20 +103,13 @@ impl Publisher {
                 b.space = Some(uuid.to_string());
             }
         }
-        let pages: Vec<Value> = built
-            .iter()
-            .map(|b| {
-                json!({"name": b.name, "title": b.entry.get("title"), "source": b.entry.get("source"),
-                       "url": b.url, "space": b.space, "sha": b.sha})
-            })
-            .collect();
         let names: Vec<&str> = changed.iter().map(|i| built[*i].name.as_str()).collect();
         let what = if names.is_empty() {
             format!("The docs at {short} haven't changed")
         } else {
             format!("Published {} of {} doc pages at {short}: {}", names.len(), built.len(), names.join(", "))
         };
-        Ok((what, json!({"commit": commit, "pages": pages, "changed": names})))
+        Ok((what, published(&commit, &built, &changed)))
     }
 
     async fn checkout(&self, commit: &str, dest: &Path) -> Result<String, String> {
@@ -135,7 +130,7 @@ impl Publisher {
         Ok(commit)
     }
 
-    async fn build(&self, work: &Path, known: &Map<String, Value>) -> Result<Vec<Page>, String> {
+    async fn build(&self, work: &Path, p: &DocsPublishParams) -> Result<Vec<Page>, String> {
         let src = work.join("src");
         let spaces: Value = std::fs::read_to_string(src.join("docs/dev/tools/spaces.json"))
             .ok()
@@ -144,20 +139,17 @@ impl Publisher {
         // where each page lives: where core last had it published, except that spaces.json, the repo's
         // own list of the pages' spaces, is the home of the pages it names
         let mut urls = Map::new();
-        let mut add = |name: &str, v: &Value| {
-            if let Some(url) = v.get("url").and_then(Value::as_str).filter(|u| !u.is_empty()) {
-                urls.insert(
-                    name.to_string(),
-                    json!({"url": url, "space": v.get("space").cloned().unwrap_or(Value::Null)}),
-                );
+        let mut add = |name: &str, url: Option<&str>, space: Value| {
+            if let Some(url) = url.filter(|u| !u.is_empty()) {
+                urls.insert(name.to_string(), json!({"url": url, "space": space}));
             }
         };
-        for (n, v) in known {
-            add(n, v);
+        for (n, v) in &p.pages {
+            add(n, Some(v.url.as_str()), json!(v.space));
         }
         for (n, v) in spaces.as_object().into_iter().flatten() {
             if v.is_object() {
-                add(n, v);
+                add(n, v.get("url").and_then(Value::as_str), v.get("space").cloned().unwrap_or(Value::Null));
             }
         }
         let urls_file = work.join("urls.json");
@@ -306,6 +298,28 @@ fn find_cli() -> Option<Vec<String>> {
 
 /// Where a page not published yet will be: the index's URL with the page's name for `docs`
 /// (https://spacesheep.dev/@james/message-board-docs -> …/@james/message-board-).
+/// The job's result: every page built, and those that went up.
+fn published(commit: &str, built: &[Page], changed: &[usize]) -> DocsPublishResult {
+    // a page's title and source as pages.json has them (null when it hasn't)
+    let free = |b: &Page, k: &str| -> Option<buffa_types::google::protobuf::Value> {
+        serde_json::from_value(b.entry.get(k).cloned().unwrap_or(Value::Null)).ok()
+    };
+    let pages = built
+        .iter()
+        .map(|b| docs_publish_result::Page {
+            name: b.name.clone(),
+            title: free(b, "title").into(),
+            source: free(b, "source").into(),
+            url: b.url.clone(),
+            space: b.space.clone(),
+            sha: b.sha.clone(),
+            ..Default::default()
+        })
+        .collect();
+    let changed = changed.iter().map(|i| built[*i].name.clone()).collect();
+    DocsPublishResult { commit: commit.into(), pages, changed, ..Default::default() }
+}
+
 fn prefix(urls: &Map<String, Value>) -> String {
     let index = urls.get("index").and_then(|i| i.get("url")).and_then(Value::as_str).unwrap_or("");
     match index.strip_suffix("docs") {
@@ -481,6 +495,30 @@ mod tests {
         assert!(e.starts_with("the Spacesheep CLI isn't on this machine"), "{e}");
         assert!(!none.available());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// core's job as the fixture has it: its pages read through DocsPublishParams, and the result as
+    /// DocsPublishResult.
+    #[test]
+    fn the_fixtures_job() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../proto/fixtures/jobs/docs.publish.json");
+        let job: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let p: DocsPublishParams = crate::jobparams::params(&crate::jobs::fixture_params("docs.publish")).unwrap();
+        assert_eq!((p.repo.as_str(), p.commit.as_str(), p.person.as_str()), ("pointman-ai/pointman", "main", "james"));
+        let (types, stream) = (&p.pages["types"], &p.pages["stream"]);
+        assert_eq!((types.space.as_deref(), types.sha.as_ref().map(String::len)), (Some("5c1e9f0a"), Some(64)));
+        assert_eq!((stream.url.as_str(), stream.space.as_deref()), ("https://spacesheep.dev/@james/stream", None));
+        let r = &job["result"]["pages"][0];
+        let built = Page {
+            entry: json!({"name": "types", "title": r["title"], "source": r["source"]}).as_object().cloned().unwrap(),
+            name: "types".into(),
+            path: PathBuf::new(),
+            sha: r["sha"].as_str().unwrap().into(),
+            url: r["url"].as_str().map(str::to_string),
+            space: r["space"].as_str().map(str::to_string),
+        };
+        let commit = job["result"]["commit"].as_str().unwrap();
+        assert_eq!(crate::jobparams::value(&published(commit, &[built], &[0])), job["result"]);
     }
 
     #[test]

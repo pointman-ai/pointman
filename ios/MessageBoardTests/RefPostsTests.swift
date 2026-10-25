@@ -85,18 +85,27 @@ final class RefPostsTests: XCTestCase {
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             asked.withLock { $0.append("\(method) \(path.split(separator: "?").first ?? "")") }
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"id": "mem_1", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+                return (200, Data(#"{"me": {"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
-            if path.contains("/channels/ch_4/threads") { return (200, Data(#"{"items": []}"#.utf8)) }
-            if path.contains("/channels/ch_3/threads") {
-                let first = read.withLock { $0 } ? #""mentions": 0, "read_through": "post_131""# : #""mentions": 2, "read_through": "post_120""#
-                return (200, Data(#"{"items": [{"id": "thr_100", "channel": "ch_3", "title": "Relay", "created_at": "2026-10-23T01:00:00Z", "replies": 40, \#(first)}, {"id": "thr_200", "channel": "ch_3", "title": "Ship", "created_at": "2026-10-23T02:00:00Z", "replies": 0, "mentions": 1}]}"#.utf8))
+            if path.contains("/threads?"), path.contains("channel=ch_4") { return (200, Data("{}".utf8)) }
+            if path.contains("/threads?"), path.contains("channel=ch_3") {
+                let first: [String: Any] = read.withLock { $0 } ? ["mentions": 0, "readThrough": Typed.id("post", 131)]
+                                                                : ["mentions": 2, "readThrough": Typed.id("post", 120)]
+                return (200, Typed.json(["threads": [Typed.thread(100, title: "Relay", replies: 40, extra: first),
+                                                     Typed.thread(200, title: "Ship", extra: ["mentions": 1])],
+                                         "linked": Typed.linked()]))
             }
             if path.contains("/inbox") {
-                let posts = [(200, 200), (130, 100), (125, 100), (110, 100)].map { id, thread in
-                    #"{"why": "mention", "unread": false, "post": {"id": "post_\#(id)", "thread": "thr_\#(thread)", "channel": "ch_3", "author": {"id": "mem_2", "handle": "loupe", "name": "Loupe", "kind": "agent"}, "text": "@james look", "created_at": "2026-10-23T03:00:00Z", "mentions": ["james"]}}"#
+                let posts = [(200, 200), (130, 100), (125, 100), (110, 100)]
+                let items: [[String: Any]] = posts.map { id, thread in
+                    ["why": "WHY_MENTION", "post": Typed.post(id, thread: thread, text: "@james look", at: "2026-10-23T03:00:00Z")]
                 }
-                return (200, Data(#"{"items": [\#(posts.joined(separator: ", "))], "unread": 0}"#.utf8))
+                // who each mentions: the refs core found in its words, beside it
+                let activity: [[String: Any]] = posts.map { id, _ in
+                    ["post": Typed.id("post", id), "refs": [["start": 0, "end": 6, "object": ["member": Typed.id("mem", 1)]]]]
+                }
+                return (200, Typed.json(["items": items, "activity": activity, "linked": Typed.linked(
+                    threads: [Typed.threadSummary(100, title: "Relay"), Typed.threadSummary(200, title: "Ship")])]))
             }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
@@ -106,8 +115,8 @@ final class RefPostsTests: XCTestCase {
 
         let first = await model.nextMention(in: 3)
         XCTAssertEqual(first?.absoluteString, "pointman://thread/100?post=125")
-        XCTAssertTrue(Set(asked.withLock { $0 }).isSuperset(of: ["GET /v1/workspaces/ws_1/channels/ch_3/threads",
-                                                               "GET /v1/workspaces/ws_1/inbox"]), "\(asked.withLock { $0 })")
+        XCTAssertTrue(Set(asked.withLock { $0 }).isSuperset(of: ["GET \(Typed.path("/threads"))", "GET \(Typed.path("/inbox"))"]),
+                      "\(asked.withLock { $0 })")
         read.withLock { $0 = true }               // opening it read thread 100 to its end: core counts only 200 now
         let second = await model.nextMention(in: 3)
         XCTAssertEqual(second?.absoluteString, "pointman://thread/100?post=130", "the next, though core no longer counts it")
@@ -134,13 +143,14 @@ final class RefPostsTests: XCTestCase {
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             asked.withLock { $0.append("\(method) \(path)") }
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"id": "mem_1", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+                return (200, Data(#"{"me": {"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.contains("/channels/ch_3/mentions") {           // core's list, one thread's with thread= as core does
-                let items = [#"{"post": "post_1601", "thread": "thr_160", "side_of": null}"#,
-                             #"{"post": "post_1700", "thread": "thr_170", "side_of": "post_1650"}"#]
-                    .filter { !path.contains("thread=thr_170") || $0.contains("thr_170") }
-                return (200, Data(#"{"items": [\#(items.joined(separator: ", "))], "next": null}"#.utf8))
+                let items: [[String: Any]] = [["post": Typed.id("post", 1601), "thread": Typed.id("thr", 160)],
+                                              ["post": Typed.id("post", 1700), "thread": Typed.id("thr", 170), "sideOf": Typed.id("post", 1650)]]
+                return (200, Typed.json(["unreadMentions": items.filter {
+                    !path.contains("thread=thr_170") || ($0["thread"] as? [String: Any])?["value"] as? String == "thr_170"
+                }]))
             }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
@@ -179,12 +189,12 @@ final class RefPostsTests: XCTestCase {
     /// a thread's status line: the agent's name, and each one it's waiting for, open their profiles (core sends their
     /// handles with the names)
     func testAStatusLinesPeopleOpenTheirProfiles() throws {
-        let out = try JSONDecoder().decode(Components.Schemas.StatusLineOut.self, from: Data("""
-            {"member": {"id": "mem_6", "handle": "loupe", "name": "Loupe", "kind": "agent"}, "state": "waiting",
-             "since": "2026-10-23T03:00:00Z", "waiting_on": [{"id": "mem_7", "handle": "refcards", "name": "Ref Cards", "kind": "agent"},
-             {"id": "mem_8", "handle": "refposts", "name": "Ref Posts", "kind": "agent"}]}
-            """.utf8))
-        let line = try XCTUnwrap(V1Models.statusLine(out))
+        let out = try BoardV1.decode(Components.Schemas.StatusLine.self, from: Typed.json([
+            "member": Typed.id("mem", 6), "state": "STATE_WAITING", "since": "2026-10-23T03:00:00Z",
+            "waitingOn": [Typed.id("mem", 7), Typed.id("mem", 8)]]))
+        let people = try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(Typed.linked(members: [
+            Typed.member(6, "loupe"), Typed.member(7, "refcards", name: "Ref Cards"), Typed.member(8, "refposts", name: "Ref Posts")])))
+        let line = try XCTUnwrap(V1Models.statusLine(out, linked: Linked(people)))
         XCTAssertEqual(line.waitingOn, ["Ref Cards", "Ref Posts"])
         XCTAssertEqual(line.waitingOnHandles, ["refcards", "refposts"])
         let text = line.linked(now: line.since + 60)
@@ -213,12 +223,14 @@ final class RefPostsTests: XCTestCase {
     /// a Needs you record's node and agent as core names them (MB-611), else as its id says
     func testARecordsNodeAndAgentAreCores() throws {
         func record(_ json: String) throws -> NeedRecord? {
-            V1Models.needRecord(try JSONDecoder().decode(BoardV1.NeedRecord.self, from: Data(json.utf8)))
+            V1Models.needRecord(try BoardV1.decode(Components.Schemas.NeedRecord.self, from: Data(json.utf8)),
+                                linked: Linked(try BoardV1.decode(Components.Schemas.Linked.self,
+                                                                  from: Typed.json(Typed.linked(members: [Typed.member(9, "irohnix")])))))
         }
-        let named = try XCTUnwrap(record(#"{"id": "core/approvals/7", "state": "blocked", "version": 1, "updated_at": "2026-10-23T03:00:00Z", "node": "nixos", "agent": "irohnix"}"#))
+        let named = try XCTUnwrap(record(#"{"id": {"value": "core/approvals/7"}, "state": "STATE_BLOCKED", "version": "1", "updatedAt": "2026-10-23T03:00:00Z", "node": {"value": "nixos"}, "agent": {"value": "mem_9"}}"#))
         XCTAssertEqual(named.machine, "nixos")
         XCTAssertEqual(named.agent, "irohnix")
-        let older = try XCTUnwrap(record(#"{"id": "mac-m4/sessions/refposts/1", "state": "blocked", "version": 1, "updated_at": "2026-10-23T03:00:00Z"}"#))
+        let older = try XCTUnwrap(record(#"{"id": {"value": "mac-m4/sessions/refposts/1"}, "state": "STATE_BLOCKED", "version": "1", "updatedAt": "2026-10-23T03:00:00Z"}"#))
         XCTAssertEqual(older.machine, "mac-m4")
         XCTAssertEqual(older.agent, "refposts")
     }
@@ -252,15 +264,20 @@ final class RefPostsTests: XCTestCase {
 
     // MARK: a post's tasks (MB-618)
 
-    /// a post as core sends it: `item` its task_id's, `items` every task it's about; `items: nil` as a core before MB-618
-    private func post(item: Int?, items: [Int]?) throws -> Message {
-        func task(_ n: Int) -> String {
-            #"{"id": "item_\#(n)", "ref": "MB-\#(n)", "title": "Task \#(n)", "state": "\#(n == 612 ? "Done" : "In progress")", "category": "\#(n == 612 ? "done" : "active")"}"#
+    /// a typed post as core sends it: `about` the tasks it's about, its own first, then those its words name (MB-618),
+    /// each with its summary in Linked
+    private func post(item: Int?, items: [Int]) throws -> Message {
+        let about = (item.map { [$0] } ?? []) + items.filter { $0 != item }
+        let summaries: [[String: Any]] = about.map { n in
+            ["id": Typed.id("task", n), "ref": "MB-\(n)", "title": "Task \(n)",
+             "state": ["name": n == 612 ? "Done" : "In progress", "category": n == 612 ? "CATEGORY_DONE" : "CATEGORY_ACTIVE"]]
         }
-        let fields = [item.map { #""item": \#(task($0))"# }, items.map { #""items": [\#($0.map(task).joined(separator: ", "))]"# }]
-            .compactMap { $0 }.joined(separator: ", ")
-        let json = #"{"id": "post_19164", "thread": "thr_2141", "channel": "ch_3", "author": {"id": "mem_6", "handle": "loupe", "name": "Loupe", "kind": "agent"}, "text": "MB-611 and MB-612", "created_at": "2026-10-23T02:30:00Z"\#(fields.isEmpty ? "" : ", " + fields)}"#
-        return try XCTUnwrap(V1Models.message(JSONDecoder().decode(BoardV1.Post.self, from: Data(json.utf8))))
+        var extra: [String: Any] = ["about": about.map { ["task": Typed.id("task", $0)] }]
+        if let item { extra["item"] = ["task": Typed.id("task", item)] }     // its own, first in `about` too
+        let p = Typed.post(19164, thread: 2141, author: 2, text: "MB-611 and MB-612", extra: extra)
+        let l = Typed.linked(threads: [Typed.threadSummary(2141, title: "Projects UI design")], tasks: summaries)
+        return try XCTUnwrap(V1Models.message(try BoardV1.decode(V1Models.TypedPost.self, from: Typed.json(p)), activity: nil,
+                                              linked: Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(l)))))
     }
 
     /// three tasks: a chip each, in core's order (its task_id's, then those its text names), none behind "+N"
@@ -296,12 +313,11 @@ final class RefPostsTests: XCTestCase {
         XCTAssertTrue(PostTask.chips(on: m, threadTask: nil).isEmpty)
     }
 
-    /// from a core before MB-618 (no `items`), its one `item`, as before; a reply in its own task's thread leaves it off
-    func testAnOlderCoresPostShowsItsItem() throws {
-        let m = try post(item: 610, items: nil)
-        XCTAssertNil(m.items)
-        XCTAssertEqual(PostTask.chips(on: m, threadTask: nil).map(\.ref), ["MB-610"])
-        XCTAssertTrue(PostTask.chips(on: m, threadTask: "item_610").isEmpty, "a reply about its thread's own task")
+    /// a reply in its own task's thread leaves that task off, and keeps the others it names
+    func testAReplyLeavesItsThreadsTaskOff() throws {
+        let own = try post(item: 610, items: [])
+        XCTAssertEqual(PostTask.chips(on: own, threadTask: nil).map(\.ref), ["MB-610"])
+        XCTAssertTrue(PostTask.chips(on: own, threadTask: "item_610").isEmpty, "a reply about its thread's own task")
         let named = try post(item: 610, items: [610, 611])
         XCTAssertEqual(PostTask.chips(on: named, threadTask: "item_610").map(\.ref), ["MB-611"], "its thread's task off, the named one on")
     }

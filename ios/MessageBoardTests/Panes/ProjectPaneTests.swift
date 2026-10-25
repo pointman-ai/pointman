@@ -32,20 +32,22 @@ final class ProjectPaneTests: XCTestCase {
         XCTAssertEqual(ConnectedProject.Source.native.json, .string("native"))
     }
 
-    func testBoardsWithTargetsOnARunningNodeAreOffered() {
-        let extensions = json("""
-        [{"id": "linear", "name": "Linear", "nodes": [{"node": "n1", "machine": "mac-m4", "state": "running"}],
-          "panes": [{"id": "board", "title": "Board", "format": "board", "opens": ["command"], "targets": "linear.teams"},
-                    {"id": "issue", "title": "Issue", "format": "blocks", "opens": ["link"], "targets": "linear.issues"}]},
-         {"id": "jira", "name": "Jira", "nodes": [{"node": "n2", "machine": "nixos", "state": "off"}],
-          "panes": [{"id": "board", "title": "Board", "format": "board", "targets": "jira.projects"}]},
-         {"id": "github", "name": "GitHub", "nodes": [{"node": "n1", "machine": "mac-m4", "state": "running"}],
-          "panes": [{"id": "view", "title": "View", "format": "blocks", "opens": ["link"]}]}]
+    /// The workspace's extensions as ListExtensions answers them: a board pane with targets, on a node that runs it.
+    func testBoardsWithTargetsOnARunningNodeAreOffered() throws {
+        let extensions = try Typed.extensions("""
+        {"extensions": [
+          {"id": {"value": "linear"}, "name": "Linear", "nodes": [{"node": {"value": "n1"}, "machine": {"value": "mac-m4"}, "state": "running"}],
+           "panes": [{"id": "board", "title": "Board", "format": "FORMAT_BOARD", "opens": ["OPENS_COMMAND"], "targets": "linear.teams"},
+                     {"id": "issue", "title": "Issue", "format": "FORMAT_BLOCKS", "opens": ["OPENS_LINK"], "targets": "linear.issues"}]},
+          {"id": {"value": "jira"}, "name": "Jira", "nodes": [{"node": {"value": "n2"}, "machine": {"value": "nixos"}, "state": "off"}],
+           "panes": [{"id": "board", "title": "Board", "format": "FORMAT_BOARD", "targets": "jira.projects"}]},
+          {"id": {"value": "github"}, "name": "GitHub", "nodes": [{"node": {"value": "n1"}, "machine": {"value": "mac-m4"}, "state": "running"}],
+           "panes": [{"id": "view", "title": "View", "format": "FORMAT_BLOCKS", "opens": ["OPENS_LINK"]}]}]}
         """)
         let offers = ProjectOffer.offers(in: extensions)
         XCTAssertEqual(offers, [ProjectOffer(ext: "linear", title: "Linear", pane: "board", command: "linear.teams",
                                              machines: ["mac-m4"])])
-        XCTAssertEqual(ProjectOffer.offers(in: .null), [])
+        XCTAssertEqual(ProjectOffer.offers(in: []), [])
     }
 
     func testATargetsAnswerListsWhatItOpens() {
@@ -102,11 +104,12 @@ final class ProjectArchiveTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://archive.test")!, token: token)
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"id": "mem_1", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+                return (200, Data(#"{"me": {"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
-            if method == "GET", path.contains("/items"), path.contains("level=project") {
-                let rows = live.withLock { $0 }.map { #"{"id": "item_\#($0)", "ref": "\#($0)", "level": "project", "kind": "project", "title": "\#($0) board", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"}"# }
-                return (200, Data(#"{"items": [\#(rows.joined(separator: ", "))]}"#.utf8))
+            if method == "GET", path == Typed.path("/projects") {
+                return (200, Typed.json(["projects": live.withLock { $0 }.enumerated().map { i, key in
+                    Typed.project(i + 1, key: key, title: "\(key) board", rank: "\(i)")
+                }]))
             }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
@@ -117,7 +120,7 @@ final class ProjectArchiveTests: XCTestCase {
 
     override func setUp() async throws { ArchiveCore.reset() }
 
-    func testArchivedAtIsReadAndAnOlderCoresRowsHaveNone() {
+    func testArchivedAtIsReadAndAnOlderCoresRowsHaveNone() throws {
         let at = ConnectedProject(json(#"{"key": "MB", "name": "Message Board", "source": "native", "archived_at": "2026-10-21T02:30:00Z"}"#))
         XCTAssertEqual(at?.archivedAt, Date(timeIntervalSince1970: 1_792_549_800))
         XCTAssertEqual(at?.archives, true)
@@ -127,6 +130,17 @@ final class ProjectArchiveTests: XCTestCase {
         let older = ConnectedProject(json(#"{"key": "MB", "name": "Message Board", "source": "native"}"#))
         XCTAssertNil(older?.archivedAt)
         XCTAssertEqual(older?.archives, false)
+        // as typed /v1 lists them: an archived one has its time, a live one none (standard JSON leaves it out)
+        let typed = try XCTUnwrap(ConnectedProject(BoardV1.decode(Components.Schemas.Project.self, from: Typed.json(
+            Self.project("MB", "Message Board", archived: "2026-10-21T02:30:00Z")))))
+        XCTAssertEqual(typed.archivedAt, Date(timeIntervalSince1970: 1_792_549_800))
+        XCTAssertEqual(typed.archives, true)
+        XCTAssertEqual(typed.source, .native)
+        let liveTyped = try XCTUnwrap(ConnectedProject(BoardV1.decode(Components.Schemas.Project.self, from: Typed.json(
+            Self.project("ALA", "Linear's ALA", source: ["extension": "linear", "target": ["team": "ALA"]])))))
+        XCTAssertNil(liveTyped.archivedAt)
+        XCTAssertEqual(liveTyped.archives, false)
+        XCTAssertEqual(liveTyped.source, .ext(name: "linear", open: "board", target: .object(["team": .string("ALA")])))
         let fractional = ConnectedProject(json(#"{"key": "PFE", "name": "Editors", "source": "native", "archived_at": "2026-10-20T09:00:00.123Z"}"#))
         XCTAssertNotNil(fractional?.archivedAt)
         XCTAssertEqual(ProjectArchive.ordered([fractional!, at!]).map(\.key), ["MB", "PFE"], "the latest archived first")
@@ -140,16 +154,15 @@ final class ProjectArchiveTests: XCTestCase {
         let api = try XCTUnwrap(model.api)
         ArchiveCore.answer = { req, _ in
             switch (req.httpMethod, req.url?.path, req.url?.query) {
-            case ("POST", "/v1/workspaces/ws_1/projects/PFE/archive", _):
+            case ("POST", Typed.path("/projects/PFE:archive"), _):
                 live.withLock { $0 = ["MB"] }
-                return (200, ["key": "PFE", "name": "Pointman for Editors", "source": "native", "archived_at": "2026-10-21T02:30:00Z"])
-            case ("POST", "/v1/workspaces/ws_1/projects/PFE/restore", _):
+                return (200, ["project": Self.project("PFE", "Pointman for Editors", archived: "2026-10-21T02:30:00Z")])
+            case ("POST", Typed.path("/projects/PFE:restore"), _):
                 live.withLock { $0 = ["MB", "PFE"] }
-                return (200, ["key": "PFE", "name": "Pointman for Editors", "source": "native", "archived_at": NSNull()])
-            case ("GET", "/v1/workspaces/ws_1/projects", "archived=true"):
-                let shelf: [[String: Any]] = live.withLock { $0 }.contains("PFE") ? []
-                    : [["key": "PFE", "name": "Pointman for Editors", "source": "native", "archived_at": "2026-10-21T02:30:00Z"]]
-                return (200, shelf)
+                return (200, ["project": Self.project("PFE", "Pointman for Editors")])
+            case ("GET", Typed.path("/projects"), "archived=true"):
+                let shelf = live.withLock { $0 }.contains("PFE") ? [] : [Self.project("PFE", "Pointman for Editors", archived: "2026-10-21T02:30:00Z")]
+                return (200, ["projects": shelf])
             default:
                 return (404, ["error": ["code": "not_found", "message": "Not Found"]])
             }
@@ -180,10 +193,10 @@ final class ProjectArchiveTests: XCTestCase {
         XCTAssertEqual(model.connectedProjects.project("PFE")?.archivedAt, nil)
         XCTAssertEqual(model.projects.projects.compactMap(\.ref), ["MB", "PFE"], "back in the list")
         XCTAssertEqual(model.notice, "Restored PFE")
-        XCTAssertEqual(ArchiveCore.asked, ["GET /v1/workspaces/ws_1/projects?archived=true",
-                                           "POST /v1/workspaces/ws_1/projects/PFE/archive",
-                                           "GET /v1/workspaces/ws_1/projects?archived=true",
-                                           "POST /v1/workspaces/ws_1/projects/PFE/restore"])
+        XCTAssertEqual(ArchiveCore.asked, ["GET \(Typed.path("/projects"))?archived=true",
+                                           "POST \(Typed.path("/projects/PFE:archive"))",
+                                           "GET \(Typed.path("/projects"))?archived=true",
+                                           "POST \(Typed.path("/projects/PFE:restore"))"])
         XCTAssertTrue(ArchiveCore.authorized.allSatisfy { $0 == "Bearer archive-flow" })
     }
 
@@ -206,13 +219,13 @@ final class ProjectArchiveTests: XCTestCase {
     }
 
     /// An older core: its 404 "Not Found" (no such route) takes Archive out of the menus, and so does an `archived=true`
-    /// it doesn't know, which lists the live boards with no `archived_at`.
+    /// it doesn't take, which lists the live boards, with no archived time.
     func testAnOlderCoreLeavesArchiveOut() async throws {
         let live = Locked(["MB"])
         let model = app("archive-older", live: live)
         let api = try XCTUnwrap(model.api)
         ArchiveCore.answer = { req, _ in
-            if req.httpMethod == "GET" { return (200, [["key": "MB", "name": "Message Board", "source": "native"]]) }
+            if req.httpMethod == "GET" { return (200, ["projects": [Self.project("MB", "Message Board")]]) }
             return (404, ["detail": "Not Found"])
         }
         await model.reloadProjects()
@@ -238,6 +251,14 @@ final class ProjectArchiveTests: XCTestCase {
         await third.archiveProject("ZZ")
         XCTAssertEqual(third.notice, "Couldn't archive ZZ: no project ZZ in this workspace")
         XCTAssertTrue(third.connectedProjects.canArchive)
+    }
+
+    /// A project as typed /v1 answers it: archived at a time, or served by an extension.
+    nonisolated static func project(_ key: String, _ title: String, archived: String? = nil, source: [String: Any]? = nil) -> [String: Any] {
+        var extra: [String: Any] = [:]
+        if let archived { extra["archivedAt"] = archived }
+        if let source { extra["source"] = source }
+        return Typed.project(key == "MB" ? 1 : 2, key: key, title: title, extra: extra)
     }
 
     func testAForgottenBoardLeavesOnlyTheList() async {
@@ -303,31 +324,32 @@ final class ArchiveCore: URLProtocol, @unchecked Sendable {
 final class ArchiveRenderTests: XCTestCase {
     private func model() async throws -> AppModel {
         let api = API(baseURL: URL(string: "https://archive-renders.test")!, token: "archive-renders-\(UUID().uuidString)")
-        func project(_ n: Int, _ key: String, _ title: String, _ open: [String: Int]) -> String {
-            let progress = open.map { #""\#($0.key)": \#($0.value)"# }.joined(separator: ", ")
-            return #"{"id": "item_\#(n)", "ref": "\#(key)", "level": "project", "kind": "project", "title": "\#(title)", "state": "Active", "category": "active", "rank": "\#(n)", "ready": true, "revision": 1, "owner": "james", "progress": {\#(progress)}, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"}"#
+        func project(_ n: Int, _ key: String, _ title: String, _ open: [String: Int]) -> [String: Any] {
+            Typed.project(n, key: key, title: title, rank: "\(n)", work: ["owner": Typed.id("mem", 1)], extra: ["progress": open])
         }
-        func card(_ n: Int, _ title: String, _ state: String, _ category: String) -> String {
-            #"{"id": "item_\#(n)", "ref": "OLD-\#(n)", "level": "task", "kind": "feature", "project": "OLD", "title": "\#(title)", "state": "\#(state)", "category": "\#(category)", "owner": "loupe", "rank": "\#(n)", "ready": true, "revision": 1, "created_at": "2026-09-01T14:00:00Z", "updated_at": "2026-09-20T14:00:00Z"}"#
+        func card(_ n: Int, _ title: String, _ state: String, _ category: String) -> [String: Any] {
+            Typed.task(n, title, state, category, ref: "OLD-\(n)", project: 9, rank: "\(n)", kind: "feature",
+                       work: ["owner": Typed.id("mem", 2), "createdAt": "2026-09-01T14:00:00Z", "updatedAt": "2026-09-20T14:00:00Z"])
         }
-        let live = [project(1, "MB", "Message Board", ["todo": 12, "active": 4, "done": 30]),
-                    project(2, "PFE", "Pointman for Editors", ["todo": 5, "active": 2, "done": 9])]
-        let cards = [card(3, "Dailies upload from the iPad", "Todo", "todo"), card(4, "Review notes on frames", "In progress", "active"),
-                     card(5, "Versions side by side", "Done", "done"), card(6, "Old sync settings", "Done", "done")]
+        let linked = Typed.linkedItems(members: [Typed.james, Typed.loupe], projects: [Typed.projectSummary(9, key: "OLD", title: "Dailies v1")])
+        let live = Typed.json(["projects": [project(1, "MB", "Message Board", ["todo": 12, "active": 4, "done": 30]),
+                                            project(2, "PFE", "Pointman for Editors", ["todo": 5, "active": 2, "done": 9])], "linked": linked])
+        let cards = Typed.json(["tasks": [card(3, "Dailies upload from the iPad", "Todo", "todo"), card(4, "Review notes on frames", "In progress", "active"),
+                                          card(5, "Versions side by side", "Done", "done"), card(6, "Old sync settings", "Done", "done")],
+                                "linked": linked])
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"id": "mem_1", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+                return (200, Data(#"{"me": {"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
-            if method == "GET", path.contains("/items"), path.contains("level=project") { return (200, Data(#"{"items": [\#(live.joined(separator: ", "))]}"#.utf8)) }
-            if method == "GET", path.contains("/items"), path.contains("project=OLD") { return (200, Data(#"{"items": [\#(cards.joined(separator: ", "))]}"#.utf8)) }
-            if method == "GET", path.contains("/sprints") || path.contains("/milestones") { return (200, Data("[]".utf8)) }
-            if method == "GET", path.contains("/items") { return (200, Data(#"{"items": []}"#.utf8)) }
+            if method == "GET", path == Typed.path("/projects") { return (200, live) }
+            if method == "GET", path.hasPrefix(Typed.path("/tasks") + "?"), path.contains("project=OLD") { return (200, cards) }
+            if method == "GET" { return (200, Data("{}".utf8)) }       // OLD's epics, the sprints and milestones: none
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
         ArchiveCore.reset()
         ArchiveCore.answer = { _, _ in
-            (200, [["key": "OLD", "name": "Dailies v1", "source": "native", "archived_at": "2026-10-21T02:30:00.000Z"],
-                   ["key": "SITE", "name": "pointman.ai, first site", "source": "native", "archived_at": "2026-10-02T09:00:00.000Z"]])
+            (200, ["projects": [Typed.project(9, key: "OLD", title: "Dailies v1", extra: ["archivedAt": "2026-10-21T02:30:00.000Z"]),
+                                Typed.project(10, key: "SITE", title: "pointman.ai, first site", extra: ["archivedAt": "2026-10-02T09:00:00.000Z"])]])
         }
         let model = AppModel(api: api)
         model.columns = false

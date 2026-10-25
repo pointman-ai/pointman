@@ -1,0 +1,264 @@
+"""Every typed call agents may make, as an MCP tool at /mcp (TYPES-7, TYPES-12; docs/dev/types.md): the tools served and
+each one's inputs come from the .proto (its doors, over descriptors.pb), calls only people may make are left out, and
+beside them are only the 13 written by hand (mcp_tools.HAND_WRITTEN: what runs on the agent's machine or acts on its
+person's panes). A tool's answer is its response as text (typed/text.py)."""
+
+import re
+from pathlib import Path
+
+from pointman.v1 import options_pb2
+
+from messageboard.server.mcp_tools import HAND_WRITTEN
+from messageboard.typed.doors import descriptors, doors, snake
+from messageboard.typed.routes import all_impls, message
+from tests.test_board import call, env, mcp  # noqa: F401  (a fixture)
+from tests.test_terminals import core  # noqa: F401  (a fixture: a node and James's device, for a read card)
+
+TIMES = ("google.protobuf.Timestamp", "google.protobuf.Duration", "google.type.Date")
+
+
+def calls() -> dict[str, tuple[dict, dict]]:
+    """Every implemented call, by its tool's name: (its service's doors, its method's)."""
+    impls = all_impls()
+    return {snake(m["method"]): (s, m) for s in doors(descriptors())["services"] for m in s["methods"]
+            if f"{s['service']}.{m['method']}" in impls}
+
+
+def field_at(method: str, at: list[str]):
+    """The .proto field a door's input fills, from its request down."""
+    svc = next(x for f in descriptors().file for x in f.service if any(m.name == method for m in x.method))
+    d, f = message(next(m for m in svc.method if m.name == method).input_type).DESCRIPTOR, None
+    for name in at:
+        f = d.fields_by_name[name]
+        d = f.message_type
+    return f
+
+
+def json_type(d: dict, f) -> dict:
+    """What a tool's input schema says of a door's input, from its field's .proto type alone."""
+    m = f.message_type
+    if m is not None and m.GetOptions().map_entry:   # a map: its entries, or (`_remove`) the keys to take off
+        return ({"type": "array", "items": {"type": "string"}} if d["name"] == f"{f.name}_remove"
+                else {"type": "object", "additionalProperties": True})
+    if m is None:
+        if f.enum_type is not None:
+            prefix = re.sub(r"(?<!^)(?=[A-Z])", "_", f.enum_type.name).upper() + "_"
+            one = {"type": "string", "enum": [v.name.removeprefix(prefix).lower() for v in f.enum_type.values
+                                              if not v.name.endswith("UNSPECIFIED")]}
+        else:
+            one = {"type": {f.TYPE_BOOL: "boolean", f.TYPE_DOUBLE: "number", f.TYPE_FLOAT: "number",
+                            f.TYPE_STRING: "string", f.TYPE_BYTES: "string"}.get(f.type, "integer")}
+    elif [x.name for x in m.fields] == ["value"] or (m.name.endswith("Ref") and m.oneofs):
+        one = {"anyOf": [{"type": "string"}, {"type": "integer"}]}   # an id or ref: its text, or its number
+    elif m.full_name in TIMES:
+        one = {"type": "string"}
+    elif m.full_name == "pointman.v1.Block":
+        one = {"anyOf": [{"type": "string"}, {"type": "object", "additionalProperties": True}]}
+    else:
+        one = {"type": "object", "additionalProperties": True}
+    return {"type": "array", "items": one} if f.is_repeated else one
+
+
+def plain(schema: dict) -> dict:
+    """An input's schema without its words and its null (left out)."""
+    s = {k: v for k, v in schema.items() if k not in ("title", "description", "default")}
+    if "anyOf" in s and {"type": "null"} in s["anyOf"]:
+        rest = [x for x in s["anyOf"] if x != {"type": "null"}]
+        s = rest[0] if len(rest) == 1 else {"anyOf": rest}
+    return s
+
+
+def test_the_tools_are_the_calls_agents_may_make(env):  # noqa: F811
+    c, scene = env["client"], env["scene"]
+    listed = {t["name"]: t for t in mcp(c, scene, "tools/list")["result"]["tools"]}
+    every = calls()
+    agents = {name for name, (_, m) in every.items() if "agents" in m["callers"]}
+    assert set(listed) == agents | set(HAND_WRITTEN) and len(agents) > 150
+    # calls only people (or nodes) make aren't tools: deleting a post, approving, your devices
+    assert not {name for name, (_, m) in every.items() if "agents" not in m["callers"]} & set(listed)
+    assert {"delete_post", "approve_approval", "list_devices"} & set(listed) == set()
+    for name in agents:   # each described by its call's comment (create_job's then lists the extensions' commands)
+        assert listed[name]["description"].startswith(every[name][1]["doc"]) and listed[name]["description"], name
+    assert "Commands an extension's job may be" in listed["create_job"]["description"]
+
+
+def test_only_the_13_are_written_by_hand(env):  # noqa: F811
+    """What runs on the agent's own machine or acts on its person's panes stays hand-written (TYPES-14), and nothing
+    else: no typed call has one's name, and today's tools with a typed twin are gone (no aliases: James, 19837
+    [19891])."""
+    c, scene = env["client"], env["scene"]
+    listed = {t["name"] for t in mcp(c, scene, "tools/list")["result"]["tools"]}
+    assert len(HAND_WRITTEN) == 13 and set(HAND_WRITTEN) <= listed and not set(HAND_WRITTEN) & set(calls())
+    assert listed - set(calls()) == set(HAND_WRITTEN)
+    gone = renamed()
+    assert len(gone) > 40 and {"post_message", "check_inbox"} <= gone and not gone & listed
+    r = c.post("/next/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+               headers={**scene, "Accept": "application/json, text/event-stream", "Content-Type": "application/json"})
+    assert r.status_code == 404   # one server, at /mcp
+
+
+def renamed() -> set[str]:
+    """The tools before the switch that have other names now: types.md's table of them, the one place they stay."""
+    text = (Path(__file__).parents[1] / "docs/dev/types.md").read_text()
+    table = text.split("## Today's tool names at the switch", 1)[1].split("\n## ", 1)[0]
+    rows = [r.split("|")[1:3] for r in table.splitlines() if r.startswith("| ") and not r.startswith("| Before")]
+    return {n for before, after in rows if not after.strip().startswith("the same names")
+            for n in re.findall(r"[a-z][a-z_]+", before)}
+
+
+def test_what_a_woken_run_answers_with_comes_with_the_session(env):  # noqa: F811
+    """The methods marked always_load (options.proto) are loaded with an agent's session, not behind its client's tool
+    search (MB-203), as the six the board's hand tools loaded were (types.md's table names them)."""
+    c, scene = env["client"], env["scene"]
+    loaded = {t["name"] for t in mcp(c, scene, "tools/list")["result"]["tools"]
+              if (t.get("_meta") or {}).get("anthropic/alwaysLoad") is True}
+    marked = {snake(m.name) for f in descriptors().file for svc in f.service for m in svc.method
+              if m.options.Extensions[options_pb2.always_load]}
+    assert loaded == marked == {"take_inbox", "get_thread", "get_post", "create_post", "create_reaction"}
+
+
+def test_each_tools_inputs_are_its_requests(env):  # noqa: F811
+    c, scene = env["client"], env["scene"]
+    listed = {t["name"]: t for t in mcp(c, scene, "tools/list")["result"]["tools"]}
+    for name, (_, m) in calls().items():
+        if name not in listed:
+            continue
+        schema = listed[name]["inputSchema"]
+        props = schema.get("properties", {})
+        assert list(props) == [d["name"] for d in m["fields"]], name   # every input, in the request's order
+        assert "workspace" not in props   # the caller's own
+        assert set(schema.get("required", [])) == {d["name"] for d in m["fields"] if d["required"]}, name
+        for d in m["fields"]:
+            p = props[d["name"]]
+            assert plain(p) == json_type(d, field_at(m["method"], d["at"])), (name, d["name"], p)
+            assert p["description"].startswith(d["doc"]), (name, d["name"])
+            assert all(limit in p["description"] for limit in d["limits"]), (name, d["name"])
+
+
+def line(text: str, field: str) -> str:
+    """A field's value in a tool's answer (typed/text.py's `field: value` lines): its first, at any depth."""
+    found = re.search(rf"^ *{field}: (.*)$", text, re.M)
+    assert found, (field, text)
+    return found.group(1)
+
+
+def test_calls_through_the_tools(env):  # noqa: F811
+    """Ids as text or numbers, a post's blocks as words, a task's fields inside its Work, kinds as words, dates as
+    YYYY-MM-DD; the request checked as the route checks it; and the answer as text, its ids named."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    chans = {ch["name"]: ch["id"]["value"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]
+             if "name" in ch}
+    text, err = call(c, scene, "create_thread", channel=chans["general"], title="Types",
+                     blocks=["Step 4: every tool."])
+    assert not err, text
+    thread = line(text, "id")
+    assert thread.startswith("thr_") and "“Types”" not in line(text, "id")
+    text, err = call(c, scene, "create_post", thread=thread, blocks=["Release 51 is live.", "Both nodes too."])
+    assert not err, text
+    post = line(text, "id")
+    assert line(text, "author").startswith("@scene (mem_") and f"“Types” ({thread})" == line(text, "thread")
+    assert re.search(r"^  - \[block_\d+\] Release 51 is live\.$", text, re.M), text
+    text, err = call(c, scene, "create_post", thread=thread, blocks=["On it."], expect="45m")   # a duration in words
+    assert not err, text
+    text, err = call(c, scene, "create_post", thread=thread, blocks=["On it."], expect="soon")
+    assert err and "expect: a duration, such as 45m" in text, text
+    # a channel by its name, and a DM by whom it's with, in the caller's workspace (channel_named)
+    text, err = call(c, scene, "create_thread", channel="#general", title="By name", blocks=["Found by its name."])
+    assert not err and line(text, "channel").startswith("#general (ch_"), text
+    text, err = call(c, scene, "create_thread", channel="@james", title="Just us", blocks=["A DM by handle."])
+    assert not err and line(text, "channel").startswith("ch_"), text
+    text, err = call(c, scene, "create_thread", channel="#nowhere", title="Lost", blocks=["x"])
+    assert err and "no channel #nowhere" in text, text
+    got, err = call(c, james, "get_post", post=int(post.removeprefix("post_")))   # an id's number is the id
+    assert not err and line(got, "id") == post
+    listed, err = call(c, scene, "list_posts", thread=thread, limit=1)
+    assert not err and listed.splitlines()[-1].startswith("more: after="), listed
+    # a task: its title and target inside its Work, its priority as the word inputs take
+    made, err = call(c, james, "create_project", key="TY", title="Types")
+    assert not err, made
+    text, err = call(c, scene, "create_task", project="TY", title="Every tool", priority="high", target="2026-11-01")
+    assert not err, text
+    assert line(text, "ref") == "TY-1" and line(text, "priority") == "high"
+    assert re.search(r"^  title: Every tool$", text, re.M) and re.search(r"^  target: 2026-11-01$", text, re.M)
+    # an error says what its details say (ApiError.more): a project file's problems by line
+    text, err = call(c, scene, "update_project_file", project="TY", text='[project]\nkey = "TY"\ntitle = \n')
+    assert err and "- line 3, column" in text, text
+    text, err = call(c, scene, "update_task", task="TY-1", title="Every typed tool")
+    assert not err and re.search(r"^  title: Every typed tool$", text, re.M), text
+    # what the route refuses, the tool refuses: no blocks, a call only people make, a missing post
+    text, err = call(c, scene, "create_post", thread=thread, blocks=[])
+    assert err and "blocks" in text
+    text, err = call(c, scene, "delete_post", post=post)
+    assert err and "delete_post" in text
+    text, err = call(c, scene, "get_post", post="post_999999")
+    assert err, text
+    # a node's token doesn't post (node_binding.is_node), as through /next
+    text, err = call(c, env["mac"], "create_post", thread=thread, blocks=["From the machine"])
+    assert err and "people and agents" in text
+
+
+def test_a_read_cards_token_writes_nothing(core):  # noqa: F811
+    """A read card's token (PT-3) is its person's, for reading: no tool writes with it (PT-11: /mcp's session refuses
+    it whole; the typed tools refuse it anything but a GET, as /next does)."""
+    from messageboard.server import approvals
+    from tests.test_approvals import approved_read
+
+    a = approved_read(core)
+    token = {"Authorization": f"Bearer {approvals._live[int(a['id']['value'][4:])]}"}
+    text, err = call(core["c"], token, "create_post", thread=str(core["thread"]), blocks=["From a read card"])
+    assert err and "only reads" in text
+
+
+def test_what_a_tool_call_leaves_behind(env):  # noqa: F811
+    """As the hand tools did: an agent shows in a thread it reads (reading) or posts in (posting), and a post made
+    through MCP by a member with no machine of its own takes the call's X-MB-Machine."""
+    from messageboard.server import db
+
+    c, james, scene = env["client"], env["james"], env["scene"]
+    chans = {ch["name"]: ch["id"]["value"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]
+             if "name" in ch}
+    made, err = call(c, james, "create_thread", channel=chans["general"], title="Here", blocks=["Who's here?"])
+    assert not err, made
+    thread = line(made, "id")
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        def doing() -> str | None:
+            scene_id = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+            row = conn.execute("SELECT doing FROM thread_presence WHERE thread_id = ? AND member_id = ?",
+                               (int(thread.split("_")[1]), scene_id)).fetchone()
+            return row[0] if row else None
+
+        assert doing() is None
+        _, err = call(c, scene, "get_thread", thread=thread)
+        assert not err and doing() == "reading"
+        out = mcp(c, {**scene, "X-MB-Machine": "RTX box"}, "tools/call",
+                  {"name": "create_post", "arguments": {"thread": thread, "blocks": ["From the box."]}})["result"]
+        assert not out.get("isError"), out
+        assert doing() == "posting"
+        post = int(line(out["content"][0]["text"], "id").split("_")[1])
+        assert conn.execute("SELECT machine FROM messages WHERE id = ?", (post,)).fetchone()[0] == "RTX box"
+    finally:
+        conn.close()
+
+
+def test_a_command_that_waits_on_the_loop_runs_through_its_tool(env):  # noqa: F811
+    """A sync call runs in a worker thread, as typed/routes.py runs it (shipwright, thread 20439 [20921]), so
+    run_command's verbs whose call is async (TakeInbox) wait on the event loop from there, as POST …/commands/run's
+    do, and nothing holds up the loop meanwhile."""
+    c, scene = env["client"], env["scene"]
+    text, err = call(c, scene, "run_command", command="inbox", args="take")
+    assert not err and "```json" in text and "not from here" not in text, text
+
+
+def test_a_structs_whole_numbers_read_as_the_json_has_them():
+    """A Struct's whole numbers in a tool's text as /v1's JSON has them and the CLI prints them: 2, not 2.0 (typesmcp,
+    thread 20439 [21015])."""
+    from pointman.v1 import jobs_pb2, jobs_service_pb2
+
+    from messageboard.typed import text
+
+    job = jobs_pb2.Job(kind="rota.status")
+    job.params.extension.update({"frames": 2, "scale": 0.5, "list": [1, 2.5]})
+    said = text.view(jobs_service_pb2.GetJobResponse(job=job))
+    js = said.split("extension: ", 1)[1]                    # (a Struct's keys come in any order)
+    assert re.search(r'"frames":2[,}]', js) and '"scale":0.5' in js and '"list":[1,2.5]' in js, said

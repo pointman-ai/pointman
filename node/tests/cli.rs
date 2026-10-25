@@ -138,7 +138,7 @@ fn post_to_a_channel_and_a_dm() {
 
 #[test]
 fn post_about_a_task() {
-    // `--task` says which project item it's about (post_message's task_id); core says so when there's none
+    // `--task` says which project item it's about (create_post's task); core says so when there's none
     let core = Core::start(vec![
         (200, json!([{"id": 4, "name": "scene", "title": "#scene"}])),
         (201, json!({"id": 43, "item": {"id": "item_12", "ref": "PFE-12"}})),
@@ -159,7 +159,7 @@ fn post_about_a_task() {
 
 #[test]
 fn post_with_blocks() {
-    // `--blocks FILE` sends its blocks with the post, as post_message's blocks (a list, or a pane's
+    // `--blocks FILE` sends its blocks with the post, as create_post's blocks (a list, or a pane's
     // `{"blocks": [...]}`); core checks them and says where one's wrong. A file that isn't a list sends nothing.
     let core = Core::start(vec![
         (200, json!([{"id": 4, "name": "scene", "title": "#scene"}])),
@@ -323,7 +323,7 @@ fn letting_in_from_a_machine_needs_sudo() {
     assert!(core.got().is_empty(), "core was never asked");
 }
 
-/// James, thread 4551 [5364]: `pointman devices` shows core's devices, each in or waiting (thread 8284 [8585]),
+/// James, thread 4551 [5364]: `pointman devices list` shows core's devices, each in or waiting (thread 8284 [8585]),
 /// and `remove` unpins one pinned here.
 #[test]
 fn devices_list_and_remove() {
@@ -354,7 +354,7 @@ fn devices_list_and_remove() {
         ),
     )
     .unwrap();
-    let out = pointman(&dir, &["devices", "--allow-file", a]);
+    let out = pointman(&dir, &["devices", "list", "--allow-file", a]);
     let said = text(&out.stdout);
     assert!(said.contains(&format!("{}  Mac (@james)  In, your network's first device", fp_of(&mac))), "{said}");
     assert!(said.contains(&format!("{}  iPhone (@james)  In, let in by Mac", fp_of(&phone))), "{said}");
@@ -440,67 +440,19 @@ fn old_names_and_cores_commands_never_reach_python() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// `pointman projects archive|restore KEY` (MB-537), the twins of `/projects archive|restore`: a POST as you, and
-/// core's refusal in its own words.
-#[test]
-fn projects_archive_and_restore_post_as_you() {
-    let me = json!({"workspaces": [{"id": "ws_1"}]});
-    let mb = |at: Value| json!({"key": "MB", "name": "Message Board", "source": "native", "archived_at": at});
-    let refused = "an agent can restore only a project it owns: MB's owner is @scene";
-    let core = Core::start(vec![
-        (200, me.clone()),
-        (200, mb(json!("2026-10-21T02:30:00.000Z"))),
-        (200, me.clone()),
-        (403, json!({"error": {"code": "forbidden", "message": refused}})),
-        (200, me),
-        (200, mb(Value::Null)),
-    ]);
-    let dir = scratch("projects-archive", &core);
-    let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_pointman"))
-            .current_dir(&dir)
-            .args(args)
-            .env("POINTMAN_AGENT_CONFIG", dir.join("agent.toml"))
-            .env("POINTMAN_TOKEN", "person")
-            .env_remove("MB_AGENT_CONFIG")
-            .env_remove("MB_TOKEN")
-            .output()
-            .unwrap()
-    };
-    let out = run(&["projects", "archive", "mb"]);
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(
-        text(&out.stdout),
-        "Archived MB: it's out of the project lists, task search and auto mode, and still opens by its key. \
-         `pointman projects restore MB` brings it back.\n"
-    );
-    let out = run(&["projects", "restore", "MB"]);
-    assert!(!out.status.success() && text(&out.stderr).contains(refused), "{}", text(&out.stderr));
-    let out = run(&["projects", "restore", "MB"]);
-    assert_eq!(text(&out.stdout), "Restored MB: it's back in the project lists, task search and auto mode.\n");
-    let posts: Vec<(String, String)> =
-        core.got().into_iter().filter(|g| g.method == "POST").map(|g| (g.path, g.auth)).collect();
-    let want = |verb: &str| (format!("/v1/workspaces/ws_1/projects/MB/{verb}"), "Bearer person".to_string());
-    assert_eq!(posts, [want("archive"), want("restore"), want("restore")]);
-    // one key, no more and no less
-    let out = run(&["projects", "archive"]);
-    assert!(!out.status.success() && text(&out.stderr).contains("pointman projects archive KEY"));
-    std::fs::remove_dir_all(dir).ok();
-}
-
 /// `pointman projects check` (MB-379): each file through core's own parser with nothing saved
-/// (`?dry_run=true`, no If-Match), lines as cli.py's offline check printed them.
+/// (UpdateProjectFile's `dryRun`, no revision), lines as cli.py's offline check printed them.
 #[test]
 fn projects_check_asks_core_for_a_dry_run() {
     let core = Core::start(vec![
-        (200, json!({"workspaces": [{"id": "ws_1"}]})),
-        (200, json!({"project": "MB", "revision": 4, "text": "", "operations": []})),
+        (200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})),
+        (200, json!({"file": {"key": "MB", "revision": 4}})),
         (
             422,
-            json!({"error": {"message": "the file has problems",
+            json!({"error": {"code": "invalid_request", "message": "the file has problems",
                              "problems": [{"line": 2, "column": 1, "message": "unknown key 'colour'"}]}}),
         ),
-        (200, json!({"revision": 2, "text": "", "operations": []})),
+        (200, json!({"file": {"revision": 2}})),
     ]);
     let dir = scratch("projects-check", &core);
     let body = "[project]\nkey = \"MB\"\nname = \"Message Board\"\n";
@@ -532,14 +484,111 @@ fn projects_check_asks_core_for_a_dry_run() {
     );
     assert_eq!(out.status.code(), Some(1));
     let got = core.got();
-    let puts: Vec<(&str, &str, &Value)> =
-        got.iter().filter(|g| g.method == "PUT").map(|g| (g.path.as_str(), g.auth.as_str(), &g.body)).collect();
+    let checks: Vec<(&str, &str, &Value)> =
+        got.iter().filter(|g| g.method == "PATCH").map(|g| (g.path.as_str(), g.auth.as_str(), &g.body)).collect();
+    let ws = json!({"value": "ws_1"});
     assert_eq!(
-        puts,
+        checks,
         [
-            ("/v1/workspaces/ws_1/projects/MB/toml?dry_run=true", "Bearer person", &json!({"text": body})),
-            ("/v1/workspaces/ws_1/projects/XY/toml?dry_run=true", "Bearer person", &json!({"text": files[1].1})),
-            ("/v1/workspaces/ws_1/projects.toml?dry_run=true", "Bearer person", &json!({"text": "[workspace]\n"})),
+            (
+                "/v1/workspaces/ws_1/projects/MB/file",
+                "Bearer person",
+                &json!({"workspace": ws, "project": {"key": "MB"}, "text": body, "dryRun": true})
+            ),
+            (
+                "/v1/workspaces/ws_1/projects/XY/file",
+                "Bearer person",
+                &json!({"workspace": ws, "project": {"key": "XY"}, "text": files[1].1, "dryRun": true})
+            ),
+            (
+                "/v1/workspaces/ws_1/workspaceFile",
+                "Bearer person",
+                &json!({"workspace": ws, "text": "[workspace]\n", "dryRun": true})
+            ),
+        ]
+    );
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// `pointman projects export`, then `apply` (MB-14): the file comes with its revision line and goes back with that
+/// revision, so what changed on the board since is merged, or each conflict is listed; with --force no revision
+/// goes, the file wins, and it's written back with its new refs and revision.
+#[test]
+fn projects_export_and_apply_send_the_revision_back() {
+    let me = (200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}}));
+    let body = "[project]\nkey = \"MB\"\nname = \"Message Board\"\n";
+    let applied = format!("{body}\n[[task]]\nref = \"MB-9\"\ntitle = \"Spec\"\n");
+    let core = Core::start(vec![
+        me.clone(),
+        (200, json!({"file": {"key": "MB", "text": body, "revision": 7}, "linked": {}})),
+        me.clone(),
+        (
+            409,
+            json!({"error": {"code": "conflict", "message": "changed since revision 7", "revision": 8,
+                             "conflicts": [{"ref": "MB-3", "field": "state", "file": "Todo", "current": "Done",
+                                            "base": "In progress"}]}}),
+        ),
+        me.clone(),
+        (
+            200,
+            json!({"file": {"key": "MB", "text": applied, "revision": 9},
+                   "changes": [{"op": "OP_CREATE", "ref": "MB-9", "slug": "spec"}, {"op": "OP_UPDATE", "ref": "MB"}],
+                   "created": {"spec": "MB-9"}, "saved": true}),
+        ),
+    ]);
+    let dir = scratch("projects-apply", &core);
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_pointman"))
+            .current_dir(&dir)
+            .args(args)
+            .env("POINTMAN_AGENT_CONFIG", dir.join("agent.toml"))
+            .env("POINTMAN_TOKEN", "person")
+            .env_remove("MB_AGENT_CONFIG")
+            .env_remove("MB_TOKEN")
+            .output()
+            .unwrap()
+    };
+    let read = || std::fs::read_to_string(dir.join("mb.toml")).unwrap();
+
+    let out = run(&["projects", "export", "mb", "-o", "mb.toml"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let exported = format!("# pointman: MB revision 7 (pointman projects apply sends it back; keep this line)\n{body}");
+    assert_eq!(read(), exported);
+
+    let out = run(&["projects", "apply", "mb.toml"]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = text(&out.stderr);
+    let said = "MB-3 state: the file has 'Todo', the board now has 'Done' (was 'In progress')\nChanged on the board \
+                since revision 7: export it again (pointman projects export MB)";
+    assert!(err.contains(said), "{err}");
+    assert_eq!(read(), exported, "a refused apply leaves the file");
+
+    let out = run(&["projects", "apply", "mb.toml", "--force"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "MB: 1 create, 1 update; new: MB-9 (spec) (revision 9)\n");
+    assert_eq!(
+        read(),
+        format!("# pointman: MB revision 9 (pointman projects apply sends it back; keep this line)\n{applied}")
+    );
+
+    let got = core.got();
+    let calls: Vec<(&str, &str, &Value)> =
+        got.iter().filter(|g| g.path != "/v1/me").map(|g| (g.method.as_str(), g.path.as_str(), &g.body)).collect();
+    let ws = json!({"value": "ws_1"});
+    assert_eq!(
+        calls,
+        [
+            ("GET", "/v1/workspaces/ws_1/projects/MB/file", &Value::Null),
+            (
+                "PATCH",
+                "/v1/workspaces/ws_1/projects/MB/file",
+                &json!({"workspace": ws, "project": {"key": "MB"}, "text": body, "revision": 7})
+            ),
+            (
+                "PATCH",
+                "/v1/workspaces/ws_1/projects/MB/file",
+                &json!({"workspace": ws, "project": {"key": "MB"}, "text": body})
+            ),
         ]
     );
     std::fs::remove_dir_all(dir).ok();

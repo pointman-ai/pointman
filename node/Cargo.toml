@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.1.0"
+version = "0.2.0"     # the switch (TYPES-12): extensions on the typed protocol ask for >=0.2.0
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"
@@ -15,7 +15,8 @@ path = "src/main.rs"
 anyhow = "1"
 base64 = "0.22"
 chacha20poly1305 = "0.10"
-clap = { version = "4", features = ["derive"] }
+# string: cli/typed.rs names the commands it reads from the .proto files at run time
+clap = { version = "4", features = ["derive", "string"] }
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # direct.rs: a terminal's attach key (HKDF) and the proofs both ways (HMAC), with fresh challenges
@@ -62,6 +63,18 @@ tar = { version = "0.4", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # cli/view.rs: the view plain `pm` opens on a terminal (PT-4), drawn with crossterm
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
+# types.rs (TYPES-4, docs/dev/types.md): core's API as Rust types, which buffa generates from proto/ (build.rs), in
+# protobuf's standard JSON through serde; and its reflection, which reads the commands cli/typed.rs builds from the
+# descriptors (with buffa-types' own, so a message holding a Timestamp reflects too)
+buffa = { version = "0.9.2", features = ["json"] }
+buffa-descriptor = { version = "0.9.2", features = ["json", "reflect"] }
+buffa-types = { version = "0.9.2", features = ["json", "reflect"] }
+
+[build-dependencies]
+# build.rs: types.rs's code, from the descriptors core keeps (src/pointman/descriptors.pb), with no protoc
+buffa = "0.9.2"
+buffa-build = "0.9.2"
+buffa-descriptor = "0.9.2"
 
 # termkeep.rs: a shell's keeper answers only the node's own program, signed as it is (its designated
 # requirement); security-framework is in the tree already, through rustls-native-certs

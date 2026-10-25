@@ -103,8 +103,8 @@ final class ThreadMenuTests: XCTestCase {
         XCTAssertTrue(core.reads.isEmpty, "nothing yet: Undo is offered")
 
         try await until("the read") { !core.reads.isEmpty && model.readPending.isEmpty }
-        XCTAssertEqual(core.reads.map(\.path), ["/v1/workspaces/ws_1/threads/thr_1018/read"])
-        XCTAssertEqual(try json(core.reads.first), [:], "all of it: no post it's read up to")
+        XCTAssertEqual(core.reads.map(\.path), [Typed.path("/threads/thr_1018/readState")])
+        XCTAssertEqual(try json(core.reads.first), ["thread": ["value": "thr_1018"]], "all of it: no post it's read up to")
         XCTAssertEqual(model.shown(try thread(1018, unread: 4, mentions: 2)).unread, 0, "a list core sent before it took it")
         let newer = model.shown(try thread(1018, unread: 1, mentions: 0, at: Date().timeIntervalSince1970 + 60))
         XCTAssertEqual(newer.unread, 1, "a post since: unread again")
@@ -158,7 +158,7 @@ final class ThreadMenuTests: XCTestCase {
         model.markRead(.side(root: 20, thread: 7945, through: 44))
         try await until("both reads") { core.reads.count == 2 && model.readPending.isEmpty }
         let side = try XCTUnwrap(core.reads.first { $0.path.contains("thr_7945") })
-        XCTAssertEqual(try json(side), ["through": "post_44"])
+        XCTAssertEqual(try json(side), ["thread": ["value": "thr_7945"], "through": ["value": "post_44"]])
         XCTAssertEqual(badge(model, 3), [1, 1], "a side thread's replies aren't in the channel's badge")
     }
 
@@ -172,7 +172,7 @@ final class ThreadMenuTests: XCTestCase {
         XCTAssertEqual(model.shown(try thread(7945, unread: 1, mentions: 1)).unread, 0)
         XCTAssertEqual(model.readPending.first?.said, "Marked channel read")
         try await until("the read") { !core.reads.isEmpty && model.readPending.isEmpty }
-        XCTAssertEqual(core.reads.map(\.path), ["/v1/workspaces/ws_1/channels/ch_3/read"])
+        XCTAssertEqual(core.reads.map(\.path), [Typed.path("/channels/ch_3/readState")])
         XCTAssertEqual(model.shown(try thread(1018, unread: 4, mentions: 2)).unread, 0, "still read after")
     }
 
@@ -197,9 +197,9 @@ final class ThreadMenuTests: XCTestCase {
 
         model.needs(.dismissed, model.needsItems(row))
         try await until("two dones") { core.dones.count == 2 && model.needsPending.isEmpty }
-        XCTAssertEqual(Set(core.dones.map(\.path)), ["/v1/workspaces/ws_1/needs-you/post_31/done",
-                                                     "/v1/workspaces/ws_1/needs-you/post_32/done"])
-        XCTAssertEqual(try core.dones.map { try json($0) }, [["reason": "dismissed"], ["reason": "dismissed"]])
+        XCTAssertEqual(Set(core.dones.map(\.path)), [Typed.path("/needsYou:clear")])
+        XCTAssertEqual(Set(try core.dones.map { try json($0) }), [["post": ["value": "post_31"], "reason": "REASON_DISMISSED"],
+                                                                 ["post": ["value": "post_32"], "reason": "REASON_DISMISSED"]])
         XCTAssertEqual(model.needsYou, 1)
         XCTAssertEqual(model.needsItems(row), [])
     }
@@ -223,19 +223,30 @@ final class ThreadMenuTests: XCTestCase {
         model.needs(.dismissed, model.needsItems(row))
         XCTAssertEqual(model.needsYou, 2, "all four off at once")
         try await until("four calls") { core.dones.count == 4 && model.needsPending.isEmpty }
-        XCTAssertEqual(Set(core.dones.map(\.path)), ["/v1/workspaces/ws_1/needs-you/post_31/done",
-                                                     "/v1/workspaces/ws_1/needs-you/post_32/done",
-                                                     "/v1/workspaces/ws_1/needs-you/records/mac-m4%2Fsessions%2Fscene%2Fpermission/dismiss",
-                                                     "/v1/workspaces/ws_1/needs-you/records/agents%2Fshipwright%2Fdeploy/seen"])
-        XCTAssertEqual(try json(core.dones.first { $0.path.hasSuffix("/dismiss") }), ["version": 6])
+        let sent = Set(try core.dones.map { done -> [String: AnyHashable] in
+            var said = try json(done)
+            said["path"] = done.path
+            said["reason"] = nil
+            said["version"] = nil
+            return said
+        })
+        XCTAssertEqual(sent, [["path": Typed.path("/needsYou:clear"), "post": ["value": "post_31"]],
+                              ["path": Typed.path("/needsYou:clear"), "post": ["value": "post_32"]],
+                              ["path": Typed.path("/needRecords:dismiss"), "record": ["value": "mac-m4/sessions/scene/permission"]],
+                              ["path": Typed.path("/needRecords:acknowledge"), "record": ["value": "agents/shipwright/deploy"]]])
+        XCTAssertEqual(try json(core.dones.first { $0.path.hasSuffix(":dismiss") }),
+                       ["record": ["value": "mac-m4/sessions/scene/permission"], "version": "6"])
         XCTAssertEqual(model.needsItems(row), [])
         XCTAssertEqual(model.shownNeeds(model.needsRecords).map(\.id), [elsewhere.id])
     }
 
-    /// Core's `thread` on a record ("thr_1018") is the app's thread number.
+    /// Core's `thread` on a record (`{"value": "thr_1018"}`) is the app's thread number.
     func testARecordsThreadFromCore() throws {
-        let r = try JSONDecoder().decode(BoardV1.NeedRecord.self, from: Data(#"{"id": "agents/loupe/ship", "state": "blocked", "version": 3, "updated_at": "2026-10-24T04:50:00Z", "thread": "thr_1018"}"#.utf8))
-        XCTAssertEqual(V1Models.needRecord(r)?.thread, 1018)
+        let r = try BoardV1.decode(Components.Schemas.NeedRecord.self, from: Typed.json([
+            "id": ["value": "agents/loupe/ship"], "state": "STATE_BLOCKED", "version": "3", "updatedAt": "2026-10-24T04:50:00Z",
+            "thread": Typed.id("thr", 1018)]))
+        XCTAssertEqual(V1Models.needRecord(r, linked: .none)?.thread, 1018)
+        XCTAssertEqual(V1Models.needRecord(r, linked: .none)?.version, 3)
     }
 
     /// An act on one alone (MB-616's) is a batch of its own: undoing it leaves another waiting.
@@ -267,7 +278,8 @@ final class ThreadMenuTests: XCTestCase {
     }
 }
 
-/// A core that answers who you are, takes reads (204, or `status`) and dones, and keeps what was sent.
+/// A core that answers who you are, takes reads (200, or `status`) and Needs-you acts as the typed calls send them, and
+/// keeps what was sent.
 final class ReadCore: ClientTransport, @unchecked Sendable {
     struct Sent { let method: String; let path: String; let body: Data }
     private let lock = NSLock()
@@ -276,19 +288,20 @@ final class ReadCore: ClientTransport, @unchecked Sendable {
 
     init(status: Int = 204) { self.status = status }
 
-    var reads: [Sent] { lock.withLock { log.filter { $0.path.hasSuffix("/read") } } }
-    /// the Needs-you acts: a post's done, a record's dismiss or seen
-    var dones: [Sent] { lock.withLock { log.filter { $0.path.hasSuffix("/done") || $0.path.hasSuffix("/dismiss") || $0.path.hasSuffix("/seen") } } }
+    var reads: [Sent] { lock.withLock { log.filter { $0.path.hasSuffix("/readState") } } }
+    /// the Needs-you acts: a post's clear, a record's dismiss or acknowledge (seen)
+    var dones: [Sent] { lock.withLock { log.filter { sent in Self.acts.contains { sent.path.hasSuffix($0) } } } }
+    private static let acts = ["/needsYou:clear", "/needRecords:dismiss", "/needRecords:acknowledge"]
 
     func send(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String) async throws -> (HTTPResponse, HTTPBody?) {
         let data = body == nil ? Data() : try await Data(collecting: body!, upTo: 1 << 20)
         let path = baseURL.path + (request.path ?? "")
         lock.withLock { log.append(Sent(method: request.method.rawValue, path: path, body: data)) }
         let (code, answer): (Int, String) = switch path {
-        case "/v1/me": (200, #"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
-        case let p where p.hasSuffix("/read") && status == 204: (204, "")
-        case let p where p.hasSuffix("/read"): (status, #"{"error": {"code": "internal", "message": "the database is busy"}}"#)
-        case let p where p.hasSuffix("/done") || p.hasSuffix("/dismiss") || p.hasSuffix("/seen"): (204, "")
+        case Typed.mePath: (200, #"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
+        case let p where p.hasSuffix("/readState") && status == 204: (200, "{}")
+        case let p where p.hasSuffix("/readState"): (status, #"{"error": {"code": "internal", "message": "the database is busy"}}"#)
+        case let p where Self.acts.contains(where: { p.hasSuffix($0) }): (200, "{}")
         default: (404, #"{"error": {"code": "not_found", "message": "no such route"}}"#)
         }
         return (HTTPResponse(status: .init(code: code), headerFields: [.contentType: "application/json"]), HTTPBody(Data(answer.utf8)))

@@ -12,16 +12,23 @@ use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use serde_json::value::RawValue;
+use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc;
 use tracing::{debug, warn};
 
-use crate::proto::{allowed_headers, LocalReply, LocalRequest, Offer, OfferChange};
+use crate::proto::{allowed_headers, Offer, OfferChange};
 use crate::secret_posts::Plan;
 use crate::secrets::{is_secret_kind, Vault};
-use crate::sessions::{self, Sessions};
+use crate::sessions::Sessions;
+use crate::socketwire::{self, Line};
 use crate::stream::{clean_kinds, Stream};
+use crate::types::pointman::node::v1::{
+    SocketCallAnswer, SocketCallRequest, SocketFailure, SocketHandleRequest, SocketNodeExtensionsAnswer,
+    SocketNodeFixAnswer, SocketNodeGcRequest, SocketSessionPromptRequest, SocketSessionReportRequest,
+    SocketSessionStartRequest, SocketUpdateBody, SocketOfferChange,
+};
 
 /// What the socket's lines reach: the stream to core, the vault, and the resident sessions.
 pub struct Ctx {
@@ -156,96 +163,28 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
         id: Option<Box<RawValue>>,
         #[serde(default)]
         op: Option<String>,
+        #[serde(default)]
+        update: Option<serde::de::IgnoredAny>,
     }
-    if let Ok(Op { id, op: Some(_) }) = serde_json::from_str::<Op>(line) {
-        // a request to the node itself (docs/dev/sessions.md): {id, ok, ...} or {id, error}
+    if let Ok(Op { id, op: Some(op), .. }) = serde_json::from_str::<Op>(line) {
+        // a request to the node itself (docs/dev/sessions.md): {…fields, id} or {error, id}
         let id: serde_json::Value = id.and_then(|i| serde_json::from_str(i.get()).ok()).unwrap_or_default();
-        let op = serde_json::from_str::<Op>(line).ok().and_then(|o| o.op).unwrap_or_default();
-        let out = match op.as_str() {
-            // node health (MB-50): the Python node adds these parts to its report, and passes their fixes
-            "node.health" => {
-                let mut got = crate::health::parts(&ctx.sessions).await;
-                if let (Some(x), Some(parts)) = (&ctx.extensions, got.get_mut("parts").and_then(|p| p.as_array_mut())) {
-                    parts.extend(x.health_parts().await);
-                }
-                Ok(got)
-            }
-            // the Python node's heartbeat carries the status of the extensions moved here (MB-191)
-            "node.extensions" => {
-                let status = ctx.extensions.as_ref().map(|x| x.status()).unwrap_or_else(|| serde_json::json!([]));
-                Ok(serde_json::json!({ "extensions": status }))
-            }
-            "node.fix" => match (&ctx.extensions, crate::health::fix_part(line)) {
-                (Some(x), Some((part, action))) if part.starts_with("extension/") => x.fix(&part, &action).await,
-                _ => crate::health::fix(line, &ctx.machine),
-            },
-            // a session moved into the node (MB-418): only from this socket, never from core
-            op if crate::moves::OPS.contains(&op) => match &ctx.moves {
-                Some(m) => m.answer(op, line).await,
-                None => Err("this node doesn't move sessions in".into()),
-            },
-            // sessions restarted when each is next idle: only from this socket, never from core
-            op if crate::restarts::OPS.contains(&op) => match &ctx.restarts {
-                Some(r) => r.answer(op, line).await,
-                None => Err("this node doesn't restart sessions".into()),
-            },
-            // garbage collection now, as the 6-hourly one (`pointman gc`): only from this socket
-            "node.gc" => match &ctx.reports {
-                Some(r) => {
-                    let dry_run =
-                        serde_json::from_str::<serde_json::Value>(line).ok().and_then(|v| v["dry_run"].as_bool())
-                            == Some(true);
-                    let (r, said) = (r.clone(), r.roster().await);
-                    tokio::task::spawn_blocking(move || r.gc(dry_run, said)).await.map_err(|e| e.to_string())
-                }
-                None => Err("this node doesn't collect what agents leave (it runs without --reports)".into()),
-            },
-            // an extension's command, or a wait on its events, from this machine (EXT-23): only from this socket
-            op if crate::extensions::local::OPS.contains(&op) => match &ctx.extensions {
-                Some(x) => Ok(x.local(op, line).await),
-                None => Ok(serde_json::json!({"error": "this node runs no extensions", "code": "not_found"})),
-            },
-            // a Claude Code session's hook: what it's doing now (status.rs)
-            "session.report" => {
-                #[derive(serde::Deserialize)]
-                struct Line {
-                    report: crate::hooks::Report,
-                }
-                match serde_json::from_str::<Line>(line) {
-                    Ok(l) => ctx.status.report(l.report),
-                    Err(e) => Err(format!("not a report: {e}")),
-                }
-            }
-            _ => match serde_json::from_str::<sessions::Request>(line) {
-                Ok(req) => ctx.sessions.handle(req).await,
-                Err(e) => Err(format!("not an op line: {e}")),
-            },
-        };
-        let mut v = match out {
-            Ok(fields) => fields,
-            Err(error) => serde_json::json!({ "error": error }),
-        };
-        v["id"] = id;
-        return v.to_string();
+        let out = op_line(&op, line, ctx).await;
+        let said = out.unwrap_or_else(|error| socketwire::answer(&SocketFailure { error, ..Default::default() }, &[]));
+        return said.with_id(id).to_json();
     }
-    let req: LocalRequest = match serde_json::from_str(line) {
-        Ok(r) => r,
-        Err(e) => {
-            return encode(None, 400, None, Some(format!("not a request line: {e}")));
+    let req = match serde_json::from_str::<Op>(line) {
+        Ok(Op { update: Some(_), .. }) => {
+            return match socketwire::read_update(line) {
+                Ok((id, change)) => update_line(id, change, ctx),
+                Err(e) => encode(&Value::Null, 400, None, Some(format!("not a request line: {e}"))),
+            }
         }
+        _ => match socketwire::read::<SocketCallRequest>(line) {
+            Ok(r) => Call::of(r),
+            Err(e) => return encode(&Value::Null, 400, None, Some(format!("not a request line: {e}"))),
+        },
     };
-    if let Some(change) = req.update {
-        // not a call: what the node takes changed (`pointman-node update`)
-        let (offer, sent) = change_kinds(change, ctx);
-        if offer.kinds.iter().any(|k| is_secret_kind(k)) {
-            vault.announce(stream.clone()); // once: core needs this machine's key before any secret
-        }
-        let body = serde_json::value::to_raw_value(&serde_json::json!({
-            "kinds": offer.kinds, "extensions": offer.extensions, "sent": sent,
-        }))
-        .expect("an offer always encodes");
-        return encode(req.id.as_deref(), 200, Some(&body), None);
-    }
     let headers = allowed_headers(req.headers.clone());
     if !headers.contains_key("authorization") {
         // a session calls as itself: without its own token, core would take the call as the node's
@@ -254,10 +193,10 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
     // an agent's `/secrets add NAME <value>`: the value into the vault from here, and the post with its pointer
     // (secret_posts.rs)
     let (body, stored) = match crate::secret_posts::plan(req.body.as_deref()) {
-        Plan::Untouched => (req.body, None),
+        Plan::Untouched => (req.body.clone(), None),
         Plan::Refuse(why) => {
             let answer = crate::secret_posts::refused(req.body.as_deref(), &why);
-            return encode(req.id.as_deref(), 200, Some(&answer), None);
+            return encode(&req.id, 200, Some(&answer), None);
         }
         Plan::Store(found) => {
             let dir = crate::secret_posts::default_dir();
@@ -265,20 +204,158 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
                 Ok(_) => (Some(found.without_value()), Some(found.name.clone())),
                 Err(why) => {
                     let answer = crate::secret_posts::refused(req.body.as_deref(), &why);
-                    return encode(req.id.as_deref(), 200, Some(&answer), None);
+                    return encode(&req.id, 200, Some(&answer), None);
                 }
             }
         }
     };
+    let _ = vault;
     match stream.call("POST", "/mcp", &serde_json::Map::new(), &headers, body.as_deref()).await {
         Ok(reply) => {
             let said = match &stored {
                 Some(name) => crate::secret_posts::told(reply.body, name),
                 None => reply.body,
             };
-            encode(req.id.as_deref(), reply.status, said.as_deref(), None)
+            encode(&req.id, reply.status, said.as_deref(), None)
         }
-        Err(e) => encode(req.id.as_deref(), e.status(), None, Some(e.message().to_string())),
+        Err(e) => encode(&req.id, e.status(), None, Some(e.message().to_string())),
+    }
+}
+
+/// A call line, as the node works on it: its id and body as JSON text.
+struct Call {
+    id: Value,
+    headers: std::collections::BTreeMap<String, String>,
+    body: Option<Box<RawValue>>,
+}
+
+impl Call {
+    fn of(r: SocketCallRequest) -> Call {
+        let json = |v: Option<&buffa_types::google::protobuf::Value>| {
+            v.map(socketwire::json_of).filter(|v| !v.is_null())
+        };
+        Call {
+            id: json(r.id.as_option()).unwrap_or_default(),
+            headers: r.headers.into_iter().collect(),
+            body: r.body.filter(|b| b.trim() != "null").and_then(|b| RawValue::from_string(b).ok()),
+        }
+    }
+}
+
+/// An `update`: not a call, what the node takes changed (`pointman-node update`), sent to core.
+fn update_line(id: Value, change: SocketOfferChange, ctx: &Ctx) -> String {
+    let change = OfferChange {
+        kinds: change.kinds.into_option().map(|k| k.kinds),
+        extensions: change
+            .extensions
+            .into_option()
+            .and_then(|e| serde_json::from_value(crate::frames::extensions_out(&e.extensions).into()).ok()),
+        clients: None,
+    };
+    let (offer, sent) = change_kinds(change, ctx);
+    if offer.kinds.iter().any(|k| is_secret_kind(k)) {
+        ctx.vault.announce(ctx.stream.clone()); // once: core needs this machine's key before any secret
+    }
+    let extensions = crate::frames::offer_of(&serde_json::json!({"extensions": offer.extensions}))
+        .map(|o| o.extensions)
+        .unwrap_or_default();
+    let body = socketwire::update_body(&SocketUpdateBody { kinds: offer.kinds, extensions, sent, ..Default::default() });
+    let body = RawValue::from_string(body).expect("an offer is JSON");
+    encode(&id, 200, Some(&body), None)
+}
+
+/// One op of the node's own, its answer.
+async fn op_line(op: &str, line: &str, ctx: &Ctx) -> Result<Line, String> {
+    let bad = |what: &str, e: String| format!("{what}: {e}");
+    match op {
+        // node health (MB-50): the Python node adds these parts to its report, and passes their fixes
+        "node.health" => {
+            let mut got = crate::health::parts(&ctx.sessions).await;
+            if let Some(x) = &ctx.extensions {
+                got.parts.extend(x.health_parts().await.iter().filter_map(crate::health::part_of));
+            }
+            Ok(socketwire::answer(&got, &crate::health::PART_NULLS))
+        }
+        // the Python node's heartbeat carries the status of the extensions moved here (MB-191)
+        "node.extensions" => {
+            let status = ctx.extensions.as_ref().map(|x| x.status()).unwrap_or_else(|| serde_json::json!([]));
+            let a = SocketNodeExtensionsAnswer {
+                extensions: Some(socketwire::pb_list(&status)).into(),
+                ..Default::default()
+            };
+            Ok(socketwire::answer(&a, &[]))
+        }
+        "node.fix" => {
+            let done = match (&ctx.extensions, crate::health::fix_part(line)) {
+                (Some(x), Some((part, action))) if part.starts_with("extension/") => {
+                    let v = x.fix(&part, &action).await?;
+                    socketwire::read::<SocketNodeFixAnswer>(&v.to_string()).map_err(|e| bad("not a fix", e))?
+                }
+                _ => crate::health::fix(line, &ctx.machine)?,
+            };
+            Ok(socketwire::answer(&done, &[]))
+        }
+        // a session moved into the node (MB-418): only from this socket, never from core
+        op if crate::moves::OPS.contains(&op) => match &ctx.moves {
+            Some(m) => m.answer(op, line).await,
+            None => Err("this node doesn't move sessions in".into()),
+        },
+        // sessions restarted when each is next idle: only from this socket, never from core
+        op if crate::restarts::OPS.contains(&op) => match &ctx.restarts {
+            Some(r) => r.answer(op, line).await,
+            None => Err("this node doesn't restart sessions".into()),
+        },
+        // garbage collection now, as the 6-hourly one (`pointman gc`): only from this socket
+        "node.gc" => match &ctx.reports {
+            Some(r) => {
+                let dry_run = socketwire::read::<SocketNodeGcRequest>(line).is_ok_and(|g| g.dry_run == Some(true));
+                let (r, said) = (r.clone(), r.roster().await);
+                let done = tokio::task::spawn_blocking(move || r.gc(dry_run, said)).await.map_err(|e| e.to_string())?;
+                Ok(done.line())
+            }
+            None => Err("this node doesn't collect what agents leave (it runs without --reports)".into()),
+        },
+        // an extension's command, or a wait on its events, from this machine (EXT-23): only from this socket
+        op if crate::extensions::local::OPS.contains(&op) => match &ctx.extensions {
+            Some(x) => Ok(x.local(op, line).await),
+            None => Ok(socketwire::answer(
+                &SocketFailure {
+                    error: "this node runs no extensions".into(),
+                    code: Some("not_found".into()),
+                    ..Default::default()
+                },
+                &[],
+            )),
+        },
+        // a Claude Code session's hook: what it's doing now (status.rs)
+        "session.report" => {
+            let req = socketwire::read::<SocketSessionReportRequest>(line).map_err(|e| bad("not a report", e))?;
+            let report = req.report.into_option().ok_or("not a report: missing field `report`")?;
+            Ok(socketwire::answer(&ctx.status.report(report)?, &[]))
+        }
+        "session.list" => Ok(socketwire::answer(&ctx.sessions.list_sessions().await?, &[])),
+        "session.start" => {
+            let req = socketwire::read::<SocketSessionStartRequest>(line).map_err(|e| bad("not an op line", e))?;
+            Ok(socketwire::answer(&ctx.sessions.start_session(&req).await?, &[]))
+        }
+        "session.status" | "session.stop" | "session.prompt" => {
+            let handle = |e| bad("not an op line", e);
+            match op {
+                "session.status" => {
+                    let req = socketwire::read::<SocketHandleRequest>(line).map_err(handle)?;
+                    Ok(socketwire::answer(&ctx.sessions.session_status(&req.handle)?, &["pane"]))
+                }
+                "session.stop" => {
+                    let req = socketwire::read::<SocketHandleRequest>(line).map_err(handle)?;
+                    Ok(socketwire::answer(&ctx.sessions.stop_session(&req.handle).await?, &[]))
+                }
+                _ => {
+                    let req = socketwire::read::<SocketSessionPromptRequest>(line).map_err(handle)?;
+                    Ok(socketwire::answer(&ctx.sessions.prompt_session(&req.handle, &req.text).await?, &[]))
+                }
+            }
+        }
+        other => Err(format!("no op {other:?}")),
     }
 }
 
@@ -295,7 +372,7 @@ fn change_kinds(change: OfferChange, ctx: &Ctx) -> (Offer, bool) {
 
 /// 401 for an MCP call with no `authorization`: as a JSON-RPC error when it's a request (so the
 /// session sees why), nothing more for a notification.
-fn refused(req: &LocalRequest) -> String {
+fn refused(req: &Call) -> String {
     const WHY: &str = "no authorization: a session calls the board with its own token (MB_TOKEN), never as the node";
     let rpc_id = req.body.as_deref().and_then(|b| {
         let v: serde_json::Value = serde_json::from_str(b.get()).ok()?;
@@ -306,16 +383,25 @@ fn refused(req: &LocalRequest) -> String {
         let e = serde_json::json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32001, "message": WHY}});
         serde_json::value::to_raw_value(&e).expect("always encodes")
     });
-    encode(req.id.as_deref(), 401, body.as_deref(), Some(WHY.into()))
+    encode(&req.id, 401, body.as_deref(), Some(WHY.into()))
 }
 
-fn encode(id: Option<&RawValue>, status: u16, body: Option<&RawValue>, error: Option<String>) -> String {
-    serde_json::to_string(&LocalReply { id, status, body, error }).expect("a reply always encodes")
+/// What the node answers a call line with: `{id, status, body, error?}`, `id` and `body` null when there's none.
+fn encode(id: &Value, status: u16, body: Option<&RawValue>, error: Option<String>) -> String {
+    let a = SocketCallAnswer {
+        id: Some(socketwire::pb_value(id)).into(),
+        status: status.into(),
+        body: body.map(|b| b.get().to_string()),
+        error,
+        ..Default::default()
+    };
+    socketwire::answer(&a, &["body"]).to_json()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sessions;
     use crate::stream::Stream;
     use serde_json::Value;
     use std::time::Duration;

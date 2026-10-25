@@ -37,6 +37,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .. import __version__
 from ..env import env
+from ..typed import jobparams
 from . import projects as pj
 from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, routing, schema, search, sessions, settings, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
 from .v1 import people as v1_people
@@ -351,10 +352,6 @@ class SyncPatch(BaseModel):
     backfilled: bool | None = None
 
 
-class EditIn(BaseModel):
-    body: str
-
-
 class ReadIn(BaseModel):
     message_id: int
 
@@ -534,10 +531,12 @@ def create_moved_app(new_url: str) -> FastAPI:
     return app
 
 
-# what a projects token (admin.PROJECTS) may do: who it is, the items list, and the workspace and project
-# files, read and applied (`pointman projects export|apply`); nothing else
-PROJECTS_ROUTES = re.compile(r"/v1/me|/v1/workspaces/[^/]+/(?:items|projects\.toml|projects/[^/]+/toml)")
-PROJECTS_WRITES = re.compile(r"/v1/workspaces/[^/]+/(?:projects\.toml|projects/[^/]+/toml)")
+# what a projects token (admin.PROJECTS) may do, through the typed calls (TYPES-12): who it is (GetMe), the items
+# lists (ListProjects, ListTasks, ListEpics, ListInitiatives), and the workspace and project files, read and applied
+# (Get/UpdateWorkspaceFile, Get/UpdateProjectFile: `pointman projects export|apply`); nothing else
+PROJECTS_ROUTES = re.compile(r"/v1/me|/v1/workspaces/[^/]+/(?:projects|tasks|epics|initiatives|workspaceFile|"
+                             r"projects/[^/]+/file)")
+PROJECTS_WRITES = re.compile(r"/v1/workspaces/[^/]+/(?:workspaceFile|projects/[^/]+/file)")
 
 
 class ReadOnlyTokens:
@@ -568,7 +567,7 @@ class ReadOnlyTokens:
                     return
                 path, method = scope.get("path") or "", scope["method"]
                 if not ((method in ("GET", "HEAD") and PROJECTS_ROUTES.fullmatch(path))
-                        or (method == "PUT" and PROJECTS_WRITES.fullmatch(path))):
+                        or (method == "PATCH" and PROJECTS_WRITES.fullmatch(path))):
                     return await self._refuse(send, "a projects token: only the workspace and project files "
                                                     "(and who it is, and the items list)")
         return await self.app(scope, receive, send)
@@ -772,7 +771,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 try:
                     if n := await asyncio.to_thread(extension_releases.fill, db_path):
                         log.info("extensions: %d default extension(s) joined workspaces' catalogues", n)
-                        await asyncio.to_thread(ctx.refresh_instructions)      # run_on_machine's commands
+                        await asyncio.to_thread(ctx.refresh_instructions)      # create_job's commands
                 except Exception:  # noqa: BLE001 - one bad pass mustn't stop it
                     log.exception("extensions: filling workspaces' default extensions failed")
             await fill()
@@ -1286,7 +1285,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.patch("/api/me")
     def rename_me(body: NameIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
         """Your handle (unique, at most once a day) and display name, and your profile's description
-        (any time); agents use set_name and set_profile over MCP."""
+        (any time); agents use update_me over MCP."""
         with db.transaction(conn):
             if body.handle:
                 board.rename(conn, p.member_id, body.handle, body.name)
@@ -1437,6 +1436,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         with db.transaction(conn):
             conn.execute("DELETE FROM notes WHERE asset_id = ?", (asset_id,))
             conn.execute("DELETE FROM message_attachments WHERE asset_id = ?", (asset_id,))
+            from ..typed import blockrows   # the posts' files blocks drop it too
+            blockrows.unfiled(conn, asset_id)
             conn.execute("DELETE FROM files WHERE version_id IN (SELECT id FROM versions WHERE asset_id = ?)",
                          (asset_id,))
             conn.execute("DELETE FROM versions WHERE asset_id = ?", (asset_id,))
@@ -2550,7 +2551,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     return c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at,
                                                               updated_at) VALUES ('oauth_start', ?, ?, ?, ?, ?, ?)
                                         RETURNING id""",
-                                     (db.dumps({"extension": extension, "person": p.handle, "started_by": p.handle}),
+                                     (db.dumps(jobparams.params("oauth_start", {"extension": extension, "person": p.handle,
+                                                                            "started_by": p.handle})),
                                       p.handle, p.member_id, body.machine, t, t)).fetchone()[0]
             finally:
                 c.close()
@@ -3413,12 +3415,6 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         out = messages_out(conn, [root, *replies], p.member_id)
         return {"root": out[0], "replies": out[1:]}
 
-    @app.patch("/api/messages/{mid}")
-    def edit_message(mid: int, body: EditIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        with db.transaction(conn):
-            board.edit(conn, mid, p.member_id, body.body, admin=p.admin)
-        return messages_out(conn, [board.message(conn, mid)], p.member_id)[0]
-
     @app.delete("/api/messages/{mid}")
     def delete_message(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
         with db.transaction(conn):
@@ -3787,7 +3783,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     oauth.off_since = streams.off_since     # and to refresh people's OAuth tokens (one machine does)
     # and its Needs you records show (needs.py): the machines whose nodes are on the stream, bound to them
     needs.streaming = lambda: {n.machine for n in streams.nodes.values() if n.bound and n.machine}
-    waking.stream_kinds = streams.kinds_on  # and who a mention wakes (who_is_available)
+    waking.stream_kinds = streams.kinds_on  # and who a mention wakes (list_available)
     spawning.stream_clients = streams.clients_on  # and the clients each machine's node has (spawns and wakes need theirs)
     spawning.stream_kinds = lambda machine: streams.kinds_on(machine) or None   # and what they take (profiles)
     # and, for extensions' dependencies, the clients' versions and the services core runs (dependencies.py)
@@ -3818,8 +3814,9 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                         "last_seen": r["last_seen"]})
         return out
 
-    # API v1 (v1/, docs/dev/api-v1.md): beside /api, which keeps working until everything has moved
-    v1_app = v1.build(ctx)
+    # /v1 (v1/, docs/dev/api-v1.md): the calls from the .proto files (TYPES-12) and the plain routes beside them
+    from ..typed import routes as typed_routes
+    v1_app = v1.build(ctx, typed_routes.all_impls())
     app.mount("/v1", v1_app)
 
     # /v1/node: every route a node uses, served by the same handlers under /v1, so a node moves off

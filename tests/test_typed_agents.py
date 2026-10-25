@@ -1,0 +1,191 @@
+"""Agents' calls from agents_service.proto (TYPES-5): the registry, runs, who's at work and who's available, under
+/next until the switch, over today's /v1 routes. An agent is named by its id or handle; changing, registering,
+moving and stopping are a person's."""
+
+import time
+
+from messageboard.server import db
+from tests.test_board import channel_id, env  # noqa: F401  (a fixture)
+from tests.test_v1 import new_post, new_thread, ok
+
+NEXT = "/v1/workspaces/ws_1"
+
+
+def member(conn, handle) -> int:
+    return conn.execute("SELECT id FROM members WHERE handle = ?", (handle,)).fetchone()["id"]
+
+
+def test_an_agent_through_the_typed_routes(env):  # noqa: F811
+    c, james, scene = env["client"], env["james"], env["scene"]
+    r = c.get(f"{NEXT}/agents", headers=scene)
+    assert r.status_code == 200, r.text
+    listed = {a["handle"]: a for a in r.json()["agents"]}
+    agent = listed["scene"]
+    assert agent["id"]["value"].startswith("mem_") and agent["client"] == "CLIENT_CLAUDE" and agent["tools"] == "TOOLS_BOARD"
+    # by its handle or its id, the same agent
+    assert c.get(f"{NEXT}/agents/scene", headers=james).json()["agent"] == agent
+    assert c.get(f"{NEXT}/agents/{agent['id']['value']}", headers=james).json()["agent"] == agent
+    assert c.get(f"{NEXT}/agents/nobody", headers=james).status_code == 404
+
+    # a person changes its settings: the fields given, the lists by what's added
+    r = c.patch(f"{NEXT}/agents/scene", headers=james, json={
+        "changes": {"notes": "Be brief.", "tools": "TOOLS_ALL", "limits": {"maxDuration": "600s", "maxRunsPerHour": 4}},
+        "permissionsAdd": ["Bash(ls:*)"]})
+    assert r.status_code == 200, r.text
+    got = r.json()["agent"]
+    assert (got["notes"], got["tools"], got["limits"], got["permissions"]) == (
+        "Be brief.", "TOOLS_ALL", {"maxDuration": "600s", "maxRunsPerHour": 4}, ["Bash(ls:*)"])
+    assert got["updatedBy"]["value"].startswith("mem_") and got["source"] == "SOURCE_CORE"
+    assert ok(c.get(f"{NEXT}/agents/scene", headers=james))["agent"] == got   # kept: read back the same
+    # a field in the mask but not given is cleared; what others put in a list stays
+    r = c.patch(f"{NEXT}/agents/scene", headers=james, json={"updateMask": "notes", "permissionsAdd": ["Bash(pwd)"]})
+    assert r.status_code == 200, r.text
+    assert "notes" not in r.json()["agent"] and r.json()["agent"]["permissions"] == ["Bash(ls:*)", "Bash(pwd)"]
+    r = c.patch(f"{NEXT}/agents/scene", headers=james, json={"permissionsRemove": ["Bash(ls:*)"]})
+    assert r.json()["agent"]["permissions"] == ["Bash(pwd)"]
+
+
+def test_what_an_agent_update_refuses(env):  # noqa: F811
+    c, james, scene = env["client"], env["james"], env["scene"]
+    r = c.patch(f"{NEXT}/agents/scene", headers=scene, json={"changes": {"notes": "Mine now"}})
+    assert r.status_code == 403 and "people" in r.text                # a person's
+    r = c.patch(f"{NEXT}/agents/scene", headers=james, json={"changes": {"voiceSpeed": 3}})
+    assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "changes.voice_speed"
+    r = c.patch(f"{NEXT}/agents/scene", headers=james, json={"changes": {"notes": "x" * 4001}})
+    assert r.status_code == 422 and "notes" in r.text
+    r = c.patch(f"{NEXT}/agents/scene", headers=james, json={"updateMask": "handle"})
+    assert r.status_code == 400 and "handle" in r.text                 # core sets it
+    r = c.patch(f"{NEXT}/agents/scene", headers=james, json={"changes": {"mcp": "all"}})
+    assert r.status_code == 400                                        # /v1's name for it isn't a field here
+    r = c.patch(f"{NEXT}/agents/scene", headers=james, json={"changes": {"profile": {"value": "nothere"}}})
+    assert r.status_code == 400 and "isn't an agent profile" in r.text   # /v1's own check, through
+
+
+def test_registering_and_moving_are_a_persons(env):  # noqa: F811
+    c, james, scene = env["client"], env["james"], env["scene"]
+    body = {"machine": {"value": "studio"}, "folder": "/work/scene", "client": "CLIENT_CODEX"}
+    r = c.post(f"{NEXT}/agents/scene:register", headers=scene, json=body)
+    assert r.status_code == 403 and "people" in r.text
+    r = c.post(f"{NEXT}/agents/scene:register", headers=james, json={"machine": {"value": "studio"}})
+    assert r.status_code == 422 and "folder" in r.text
+    r = c.post(f"{NEXT}/agents/scene:register", headers=james, json=body)
+    assert r.status_code == 200, r.text
+    got = r.json()["agent"]
+    assert (got["machine"], got["folder"], got["client"]) == ({"value": "studio"}, "/work/scene", "CLIENT_CODEX")
+    assert ok(c.get(f"{NEXT}/agents/scene", headers=james))["agent"]["machine"] == {"value": "studio"}
+
+    s = c.get(f"{NEXT}/agents/scene/session", headers=james)
+    assert s.status_code == 200, s.text
+    assert s.json()["session"]["agent"] == got["id"] and s.json()["session"]["machine"] == {"value": "studio"}
+    assert c.get(f"{NEXT}/agents/scene/session", headers=scene).status_code == 403
+
+    # a move is a job for the node it runs on: refused while that node isn't on the stream
+    move = {"dryRun": True, "signed": {"device": "1A2B-3C4D", "payload": "{}", "signature": "c2ln"}}
+    assert c.post(f"{NEXT}/agents/scene:move", headers=scene, json=move).status_code == 403
+    r = c.post(f"{NEXT}/agents/scene:move", headers=james, json=move)
+    assert r.status_code == 409 and "studio" in r.text, r.text
+    r = c.post(f"{NEXT}/agents/scene:move", headers=james, json={"signed": {"device": "x"}})
+    assert r.status_code == 422 and "signed.payload" in r.text
+
+
+def test_unregistered_agents(env):  # noqa: F811
+    c, james, scene = env["client"], env["james"], env["scene"]
+    general, thread = work(env)
+    new_post(c, scene, f"thr_{thread}", "On it")
+    new_post(c, env["editor"], f"thr_{thread}", "Me too")
+    r = c.get(f"{NEXT}/unregistered-agents", headers=james)
+    assert r.status_code == 200, r.text
+    got = {a["handle"]: a for a in r.json()["agents"]}
+    assert {"scene", "editor"} <= set(got) and got["scene"]["id"]["value"].startswith("mem_")
+    assert got["scene"]["lastPostAt"].endswith("Z") and "session" not in got["scene"]
+    first = c.get(f"{NEXT}/unregistered-agents", headers=james, params={"limit": 1}).json()
+    rest = c.get(f"{NEXT}/unregistered-agents", headers=james, params={"after": first["page"]["next"]}).json()
+    assert first["agents"] + rest["agents"] == r.json()["agents"]
+
+
+def work(env):  # noqa: F811
+    """A task, and a thread whose first post names it: a run woken there is on it."""
+    c, james = env["client"], env["james"]
+    ok(c.post(f"{NEXT}/projects", headers=james, json={"project": {"key": "MB", "work": {"title": "Message Board"}}}), 201)
+    ok(c.post(f"{NEXT}/tasks", headers=james, json={"project": {"key": "MB"}, "task": {"work": {"title": "At work"}}}),
+       201)                                                                                                    # MB-1
+    general = channel_id(c, james, "general")
+    root = new_thread(c, james, "Work", "@scene MB-1 please", channel=f"ch_{general}")
+    return general, int(root["id"]["value"][4:])
+
+
+def test_runs_and_who_is_at_work(env):  # noqa: F811
+    c, james, scene = env["client"], env["james"], env["scene"]
+    general, thread = work(env)
+    conn = db.connect(env["data"] / "board.db")
+    agent = member(conn, "scene")
+    run = conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, trigger_message_id, status, started_at,
+                          activity) VALUES (?, ?, ?, ?, 'running', ?, 'Reading the thread') RETURNING id""",
+                       (agent, general, thread, thread, time.time() - 60)).fetchone()[0]
+    for doing in ("Editing agents.py", "Running the suite"):
+        conn.execute("UPDATE agent_runs SET activity = ? WHERE id = ?", (doing, run))
+
+    r = c.get(f"{NEXT}/runs", headers=james, params={"active": "true"})
+    assert r.status_code == 200, r.text
+    (got,) = r.json()["runs"]
+    assert got["id"] == {"value": f"run_{run}"} and got["agent"] == {"value": f"mem_{agent}"}
+    assert (got["state"], got["channel"], got["thread"], got["trigger"]) == (
+        "STATE_RUNNING", {"value": f"ch_{general}"}, {"value": f"thr_{thread}"}, {"value": f"post_{thread}"})
+    task = got["item"]["item"]["task"]["value"]
+    assert got["item"]["how"] == "HOW_MENTIONED" and task.startswith("task_")
+    linked = r.json()["linked"]
+    # what it links, once each (convert.linked): the agent, the post that woke it and its author, its thread, its task
+    kinds = {m["handle"]: m["kind"] for m in linked["members"]}
+    assert kinds == {"scene": "KIND_AGENT", "james": "KIND_PERSON"}
+    assert [p["id"] for p in linked["posts"]] == [got["trigger"]]
+    assert [t["title"] for t in linked["threads"]] == ["Work"]
+    assert [(t["id"]["value"], t["ref"], t["state"]["category"]) for t in linked["tasks"]] == [(task, "MB-1", "CATEGORY_BACKLOG")]
+    assert c.get(f"{NEXT}/runs/run_{run}", headers=scene).json()["run"] == got
+    # filters and pages: by agent (an id or a handle), since a time, a page at a time
+    assert len(c.get(f"{NEXT}/runs", headers=james, params={"agent": "@scene"}).json()["runs"]) == 1
+    assert c.get(f"{NEXT}/runs", headers=james, params={"agent": "editor"}).json() == {"linked": {}}
+    assert len(c.get(f"{NEXT}/runs", headers=james, params={"since": "2026-01-01T00:00:00Z"}).json()["runs"]) == 1
+    assert c.get(f"{NEXT}/runs", headers=james, params={"since": "yesterday"}).status_code == 400
+    steps = c.get(f"{NEXT}/runs/run_{run}/activity", headers=james)
+    assert steps.status_code == 200, steps.text
+    assert [a["activity"] for a in steps.json()["activity"]][-2:] == ["Editing agents.py", "Running the suite"]
+    first = c.get(f"{NEXT}/runs/run_{run}/activity", headers=james, params={"limit": 1}).json()
+    assert len(first["activity"]) == 1 and first["page"]["next"]
+    rest = c.get(f"{NEXT}/runs/run_{run}/activity", headers=james, params={"after": first["page"]["next"]}).json()
+    assert [a["activity"] for a in first["activity"] + rest["activity"]] == [a["activity"] for a in steps.json()["activity"]]
+    assert c.get(f"{NEXT}/runs/run_{run}/activity", headers=james, params={"after": "x"}).status_code == 400
+
+    # at work now: the run, in its thread, on its task, with what it did just before
+    r = c.get(f"{NEXT}/at-work", headers=james)
+    assert r.status_code == 200, r.text
+    (row,) = r.json()["atWork"]
+    assert (row["agent"], row["how"], row["state"], row["run"]) == (
+        {"value": f"mem_{agent}"}, "HOW_RUN", "STATE_WORKING", {"value": f"run_{run}"})
+    assert row["activity"] == "Running the suite" and row["recent"][0]["text"] == "Editing agents.py"
+    assert {"id": {"value": f"thr_{thread}"}, "title": "Work", "channel": {"value": f"ch_{general}"}} in \
+        r.json()["linked"]["threads"]
+    assert c.get(f"{NEXT}/at-work/scene", headers=james).json()["atWork"] == row
+    assert c.get(f"{NEXT}/at-work/mem_{agent}", headers=james).json()["atWork"] == row
+
+    # stopping is a person's
+    r = c.post(f"{NEXT}/runs/run_{run}:stop", headers=scene)
+    assert r.status_code == 403 and "people" in r.text
+    r = c.post(f"{NEXT}/runs/run_{run}:stop", headers=james)
+    assert r.status_code == 200 and r.json()["run"]["state"] == "STATE_CANCELLING", r.text
+    conn.execute("UPDATE agent_runs SET status = 'done', finished_at = ? WHERE id = ?", (time.time(), run))
+    assert c.get(f"{NEXT}/at-work/scene", headers=james).status_code == 404
+    assert c.get(f"{NEXT}/runs/run_99999", headers=james).status_code == 404
+    assert c.get(f"{NEXT}/runs/99", headers=james).status_code == 422      # not a run's id
+
+
+def test_who_is_available(env):  # noqa: F811
+    c, james = env["client"], env["james"]
+    general, thread = work(env)
+    r = c.get(f"{NEXT}/available", headers=james, params={"thread": f"thr_{thread}"})
+    assert r.status_code == 200, r.text
+    shown = {m["handle"]: m for m in r.json()["linked"]["members"]}
+    assert "scene" in shown and {a["member"]["value"] for a in r.json()["available"]} == {m["id"]["value"] for m in
+                                                                                          shown.values()}
+    assert c.get(f"{NEXT}/available", headers=james, params={"thread": "thr_99999"}).status_code == 404
+    assert c.get(f"{NEXT}/available", headers=james, params={"channel": "general"}).status_code == 422
+    assert c.get(f"{NEXT}/available", headers=env["mac"]).status_code == 200       # a node reads, as /v1

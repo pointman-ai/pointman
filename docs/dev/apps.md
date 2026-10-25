@@ -271,7 +271,7 @@ Top to bottom, `ThreadView` draws:
 2. **Sync notice.** For an auto-synced thread, the synced path and a **Stop** button (`DELETE /api/syncs/{id}`).
 3. **Posts.** `MessageRow`, with a `DayDivider` between days. Consecutive posts by one author within 5 minutes share a header. A thread opens at your first unread post, under a "12 new" line (`Support/ReadPlace.swift`: worked out from the thread's `unread` before opening marks it read), unless it was opened at a post (`focus`).
 4. **Your unsent posts** (`Support/Outbox.swift`). Sending puts the post here at once, greyed, from `model.outbox[thread]`, and empties the box. When the board has it, it becomes a normal post. If it fails it stays as "Not sent" with the reason, **Retry**, **Edit** (back into the reply box) and **Delete**, even if you leave the thread.
-5. **Working rows**, pinned just above the composer, where **Stop** is in reach. `WorkingRow` for each active run in this thread (`GET /api/runs?active=true&channel_id=`, filtered to the thread), with `AgentRun.headline` ("Scene: Running the tests"), elapsed time, steps and **Stop** (`POST /api/runs/{id}/cancel`). When the agent gave an estimate in one of its posts during the run ("About 40 min", "~1 h"), the row shows "14 of ~40 min" with a bar, orange and "running long" past 1.5× it (`Support/Estimate.swift`).
+5. **Working rows**, pinned just above the composer, where **Stop** is in reach. `WorkingRow` for each active run in this thread (`GET /api/runs?active=true&channel_id=`, filtered to the thread), with `AgentRun.headline` ("Scene: Running the tests"), elapsed time, steps and **Stop** (`POST /api/runs/{id}/cancel`). When the agent gave an estimate in one of its posts during the run ("About 40 min", "~1 h"), the row shows "14 of ~40 min" with a bar, orange and "running long" past 1.5× it (`Support/Estimate.swift`). With the thread's status lines (waiting on someone, late, stuck, offline: `Support/ThreadStatus.swift`), one shows as its row; more fold into one pill (`ThreadStatusFold`, MB-629), counted by kind, most urgent first ("2 late · 2 waiting · 6 working"), in the most urgent's tint. A tap (on the Mac also ⌥⌘S, `thread.status`) opens their rows above it; a tap folds them, as does a swipe down on the pill or on rows that fit (rows past 420 pt scroll, and a drag there scrolls them), and so does putting the cursor in the reply box on the iPhone. It stays open, per thread, until the set of lines changes (`StatusPills`); a new line lights the pill for a moment rather than pushing the thread up.
 6. **Composer** (section 6).
 
 A failed reaction, edit, delete, rename, unpin or Stop shows as a notice (`model.notice`), never silently.
@@ -342,7 +342,7 @@ Requests queue while the Mac is offline ("runs when the Mac is back").
 - Loads `GET /api/telemetry?days=1|7|30&tz=<minutes from UTC>`: an ordered list of panels, each `{panel, size, spec}`.
 - Lays them out in a grid of 4 columns, or 2 when narrower than 560 pt. Small takes one column, medium two, full the whole row.
 - A board without the telemetry layout gets `GET /api/usage` charts instead.
-- The layout lives on the server: change it with `PUT /api/telemetry/layout` or the `telemetry_layout` MCP tool.
+- The layout lives on the server: change it with `PUT /api/telemetry/layout` or the `update_telemetry_layout` MCP tool.
 
 ### Terminals: questions as cards, sessions, shells (MB-265)
 
@@ -367,7 +367,7 @@ takes font points at 96 dpi on iOS and 72 on the Mac, so the phone's 10 pt is th
 - **Opening a terminal** (`AppModel.openTerminal`). Owners only (`canOpenTerminals`). In order:
   1. No prompt: the device key signs while the device is unlocked (N3).
   2. The machine's approved key (`key` on `GET …/machines`).
-  3. The stream (`StreamSocket`: `/v1/stream`, `hello` as an app).
+  3. The stream (`StreamSocket`: `/v1/stream`, an `appHello` at protocol 2; see "The stream's frames" below).
   4. `POST …/terminals` with a fresh key. It's sealed with the vault's v1 construction in a domain
      of its own (thread 2800 [3956], after the review's B1): HKDF info `pointman terminal v1`, with
      `"{machine}\n{kind}"` as associated data, 92 bytes. The node opens it with
@@ -396,7 +396,8 @@ takes font points at 96 dpi on iOS and 72 on the Mac, so the phone's 10 pt is th
   On the Mac, the pane hides with ⌥⌘T and leaves the banner over the columns.
 - **Dropped streams:** the app connects again three times (1, 3 and 8 s apart), inside the 30 s
   core waits. If anything the node sent in between was lost, the seq gap closes it. Away in the
-  background for over 25 s, it's closed on return.
+  background for over 25 s, it's closed on return. A core that turns the hello down (this app needs an
+  update) is said in its words and not asked again.
 - **Closed reasons** are in words (`TermFrame.reason`), with **Open again**. A node's refusal shows its own
   reason.
 - **Typing is on** (shells and "Take the keys"; James, 2800 [3955]). `-MBTerminalTyping NO` (or
@@ -623,7 +624,7 @@ meta.chart (chart/v1, every field filled in by src/messageboard/server/charts.py
 ```
 
 - `ChartTheme` colours series from a categorical palette, or green/red where `valence` says positive/negative; `focus` dims other marks to 30%. `ChartFormat` writes numbers and dates as the spec says (`style`, `notation`, `unit`, `time_unit`). The Mac shows tooltips on hover.
-- Full size: `ChartSheet` on iPhone (360 pt and up to 500 rows), `ChartWindowView` on the Mac (440 pt, Copy Data as CSV via `ChartSpec.csv`). Both redraw as `update_chart` changes the post. Telemetry panels are the same `ChartCard`s.
+- Full size: `ChartSheet` on iPhone (360 pt and up to 500 rows), `ChartWindowView` on the Mac (440 pt, Copy Data as CSV via `ChartSpec.csv`). Both follow the post, so they redraw when its chart changes. Telemetry panels are the same `ChartCard`s.
 
 ---
 
@@ -764,24 +765,62 @@ move onto it screen by screen. `/api` stays until every screen has moved and the
 
 ### The client is generated from core's spec
 
+Since TYPES-11 the client is generated from the .proto files (docs/dev/types.md): core's typed spec, the OpenAPI that
+`/v1/openapi.json` serves, read straight from core's code (`messageboard.typed.openapi.spec(all_impls(), API_VERSION)`). The wire is
+protobuf's standard JSON: camelCase keys, each id its own message (`{"value": "post_1803"}`), kinds as prefixed enums
+(`CATEGORY_REVIEW`), times as RFC 3339, empty fields left out, and every answer its resource with `linked`, the summaries
+of what it names. The calls live at `BoardV1.typed` under the board's address: `""` since the switch (TYPES-12), when
+they took /v1's place (`next` before it). Everything else that builds a typed path derives it from `BoardV1.typed`
+(`BoardV1.typedPrefix` as a path's start): the plain requests (CompleteUpload, a workflow's verbs, SignIn's CreateApp) and the tests' stand-ins (`Typed.path`,
+`Typed.v1`; `TypedJSON`'s in keys-smoke), so moving the calls again is that one line.
+
 | Piece | Where |
 |---|---|
 | The spec, as the generator reads it | `ios/Tools/v1/openapi.json` (committed) |
 | The generated client and types | `ios/MessageBoard/Networking/V1/Generated/` (committed) |
+| Each id type with its prefix (ids.proto) | `ios/MessageBoard/Networking/V1/TypedIds.swift` (made by `ios/Tools/v1/ids.py`) |
+| What every call shares | `Networking/V1/Typed.swift`: `TypedId` (`PostId(1803)`, `.number`), `BoardV1.word` (`CATEGORY_REVIEW` → `review`) and `enumValue`, `BoardV1.seconds(Date?)`, `BoardV1.decode` (protobuf JSON outside the client), `Linked` (an answer's summaries by id) |
+| A post's or a pane's blocks as today's block dicts | `Networking/V1/TypedBlocks.swift` (core's typed/blocks.py `block_dict` in Swift) |
+| Typed answers as the apps' own models | `Networking/V1/V1Models.swift`, beside each area's `BoardV1+*.swift` |
+| Events | `Networking/V1/BoardV1+Events.swift`: `BoardEvent`, each payload read through the calls' converters |
 | The one way screens use it | `ios/MessageBoard/Networking/V1/BoardV1.swift` |
 | Regenerate | `ios/Tools/generate-v1-client.sh [path/to/swift-openapi-generator]` |
 | Generator settings | `ios/Tools/v1/openapi-generator-config.yaml` (types and client, internal, idiomatic names) |
 | Runtime | Swift packages `OpenAPIRuntime` and `OpenAPIURLSession` (both apps' `project.yml`) |
 
-- **Regenerate whenever core's `/v1` changes:** the script takes the spec straight from core's code
-  (`messageboard.server.v1.build(None).openapi()`), so no server is needed, and writes both committed
-  pieces. Building the apps needs neither core nor the generator.
+- **Regenerate whenever core's .proto changes:** the script writes the spec, the client and TypedIds.swift; no server
+  is needed, and building the apps needs neither core nor the generator.
 - **The generator** is Apple's `swift-openapi-generator`, release 1.13.1. Build it once:
   `git clone --branch 1.13.1 https://github.com/apple/swift-openapi-generator`, then
   `swift build -c release --product swift-openapi-generator`.
-- **Optional fields:** Pydantic writes them as `anyOf: [<type>, null]`, which the generator skips.
-  `ios/Tools/v1/normalize.py` turns each into its type and drops it from `required`, so the Swift
-  field is an optional that reads both a null and a missing value.
+- **Open lists** (types.md's rule 3): `ios/Tools/v1/normalize.py` makes every enum a plain string, so a kind a newer core
+  adds reads as its word instead of failing the answer; a payload or block family this app doesn't know is skipped.
+- **Protobuf's empty fields:** a false, a zero or an empty list is left out of the JSON, so a missing list is empty
+  (Needs you's lists on `needs_you.changed`) and a missing flag false.
+- **Linked holds only what an answer doesn't carry whole** (core's convert.linked): GetThread's own thread, a search's
+  threads and a page's own posts aren't in it, though a post names its thread and a reply the post it answers.
+  `Linked.holding(threads:posts:)` adds them; stand-ins that link everything hide this, so check a new read against a
+  local core too.
+- **Tests' stand-ins** answer the typed JSON: `Typed` in MessageBoardTests/TypedFixtures.swift (posts, threads, Linked,
+  events), `TypedJSON` in keys-smoke. The UI tests seed a real core with the typed calls by hand (camelCase, ids as
+  messages, prefixed enums), at /v1.
+- **What the typed answers don't carry yet** is marked `// TYPES-11:` where it's read.
+- **Not through the client:** upload pieces (`PUT …/uploads/{id}?offset=`) and `/media` links are bytes, so they stay
+  plain requests at their own paths. `/v1/stream` keeps its path too; only its frames change.
+- **The stream's frames** (TYPES-12; stream.md): every frame on `/v1/stream` is one `Frame` of stream.proto in the same
+  JSON, its kind the one key that's set (`{"termCtl": {"id": {"value": "term_7"}, "resize": {…}}}`), typed by the same
+  generator (`Components.Schemas.Frame`). `Networking/V1/StreamFrames.swift` writes and reads them: the hello
+  (`{"appHello": {"protocol": 2, "app": "iPhone", "version": …}}`, no `after`, since the apps read events from
+  ListEvents), uint64s as text, and the refusal core sends a hello it can't take in the stream's old shape
+  (`{"t": "error", "error": "Pointman needs an update…"}`, then a close with 4400), which becomes `StreamRefused`: its
+  words are shown and nothing asks again. `CoreSocket` is the stream; terminals (Terminals.swift: `term`, `termCtl`) and
+  panes (PaneSession, PaneHub: `pane`, `paneCtl`, `panesHeld`) read and write Frames. A kind, op or field the app doesn't
+  know reads as unset and is skipped. Tests: `StreamFrameTests` decodes every case in proto/fixtures/stream and writes
+  each one an app sends as its `typed`.
+- **Still the paths' own JSON:** the direct paths to a node (LAN and iroh: `term_attach`, `term`, `term_ack`, `term_ctl`,
+  a video pane's `video_ctl`, `ping`; `TermSocket`, `DirectLine`) aren't stream.proto's and keep their lines, and a signed
+  terminal's sealed controls (the JSON after tag 0x01, inside the ciphertext) stay as they were. `pointman attach`'s
+  socket carries Frames, both lines at `v: 2`.
 
 ### BoardV1: the rules every call follows
 
@@ -801,8 +840,8 @@ move onto it screen by screen. `/api` stays until every screen has moved and the
   in `TryingAgain.watch` shows "Trying again…" if that takes over 400 ms.
 - **The workspace** comes from `GET /v1/me` once, and `AppModel.workspaceID(_:)` keeps it, with
   your role in it (`canEditAgents` for owners and admins).
-- **Times** are RFC 3339 strings in the spec; `BoardV1.seconds(_:)` turns one into the seconds
-  since 1970 that the rest of the apps keep, for `Fmt.ago`.
+- **Times** are protobuf Timestamps, read as `Date` (`ProtoDates`, any number of fraction digits);
+  `BoardV1.seconds(_:)` turns one into the seconds since 1970 that the rest of the apps keep, for `Fmt.ago`.
 - **Dialogs and sheets go on rows, not on a `Section`:** one hung on a List section never
   presents, so Sign Out's confirmation is on its row and the agent editor is pushed.
 - **Tests without a server:** `StubTransport` answers from a closure (`BoardV1Tests` on the Mac).

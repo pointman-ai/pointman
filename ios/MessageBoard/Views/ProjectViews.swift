@@ -133,7 +133,7 @@ struct ProjectRow: View {
             if let lead = project.leadHandle ?? project.ownerHandle {
                 Avatar(member: model.members.first { $0.handle == lead }, size: 24)
             }
-            if project.progress != nil { ProgressRing(progress: project.progress?.additionalProperties) }
+            if project.progress != nil { ProgressRing(progress: project.progress) }
         }
         .padding(.vertical, Space.xs)
         .accessibilityElement(children: .combine)
@@ -142,7 +142,7 @@ struct ProjectRow: View {
     /// "Active · 6 open · team mb"
     private var line: String {
         var parts = [project.state]
-        if let p = project.progress?.additionalProperties {
+        if let p = project.progress {
             let open = p.filter { !["done", "dropped"].contains($0.key) }.values.reduce(0, +)
             parts.append("\(open) open")
         }

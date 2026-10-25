@@ -13,7 +13,7 @@ it's resident, and its limits.
 - **MCP servers** are the workspace's (mcp_servers.py), each saying which agents it's for. `mcp_servers` here
   holds the claude.ai connectors a person granted it (mcp_access.py), which aren't servers core can describe;
   names granted before the workspace's servers wait there until a server of that name is made, which takes them.
-- **Permissions** (`permissions`, mcp_access.py's request_permission) are Claude Code permission rules
+- **Permissions** (`permissions`, mcp_access.request_permission) are Claude Code permission rules
   ("Bash(gh pr merge:*)") a person granted it: its node adds them to its runs' allowed tools, unless its
   node-allow.toml turns grants off. Nothing too broad (`rule_problem`).
 - **Profile** (`profile`) is the id of the agent profile it's from (an extension with `[agent]`;
@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import re
 
+from ..typed import jobparams
 from . import board, db, sessions
 
 CLIENTS = ("claude", "codex")
@@ -385,11 +386,12 @@ def unregistered_records(agents: list[dict]) -> list[dict]:
                f"{it} only while {its} session is open. Register {it} where {runs} ({where}) and a mention wakes "
                f"{it} there.")
         if later:
-            msg += f" {len(later)} more: run pointman agents register on {machine}."
+            msg += f" {len(later)} more: on {machine}, pointman agents register <agent> --machine {machine} --folder F."
         out.append({"key": f"{UNREGISTERED_KEY}/{_segment(machine)}", "state": "blocked", "kind": "setup",
                     "app": "pointman", "title": title[:192], "msg": msg[:2048],
                     "actions": [{"title": "Register", "type": "job", "kind": "agents.register", "machine": machine,
-                                 "params": {"handles": handles, "folders": {a["handle"]: a["folder"] for a in now}}}]})
+                                 "params": jobparams.params("agents.register", {
+                                     "handles": handles, "folders": {a["handle"]: a["folder"] for a in now}})}]})
     if unplaced:
         handles = [a["handle"] for a in unplaced]
         one = len(handles) == 1
@@ -397,7 +399,7 @@ def unregistered_records(agents: list[dict]) -> list[dict]:
                     "title": (f"Nothing wakes @{handles[0]}" if one else f"Nothing wakes {len(handles)} agents")[:192],
                     "msg": (f"{_named(handles)} {'posts' if one else 'post'} on the board, but nothing wakes "
                             f"{'it' if one else 'them'}, and core can't tell where {'it runs' if one else 'they run'}. "
-                            f"Register each where it runs: pointman agents register <handle> --machine M --folder F."
+                            f"Register each where it runs: pointman agents register <agent> --machine M --folder F."
                             )[:2048],
                     "actions": []})
     return out

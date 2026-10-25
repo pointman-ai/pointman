@@ -376,6 +376,10 @@ struct ThreadView: View {
             case .stopAgent:
                 if let run = runs.first(where: { $0.status == "running" }) { Task { await stop(run) } }
                 else { model.notice = "No agent is working here" }
+            case .status:                                   // the pill above the reply box, opened or folded (MB-629)
+                let set = ThreadStatusSet(status: status, runs: runs)
+                if set.folds { withAnimation(.snappy(duration: 0.25)) { StatusPills.shared.toggle(threadId, set) } }
+                else { model.notice = set.isEmpty ? "No agent is at work here" : "Only one line here, already in full" }
             case .attach, .jumpToLatest, .markRead:
                 break                                   // the composer, the scroll view and the list
             }
@@ -467,21 +471,15 @@ struct ThreadView: View {
         return landing
     }
 
-    /// Just above the reply box: the thread's status lines that have no run of their own (waiting on
-    /// someone, late, offline), then the agents at work, with Stop.
+    /// Just above the reply box: the agents at work (with Stop), waiting on someone, late or stuck. One shows as its row,
+    /// more as one pill that counts them and opens their rows, as on the iPhone (MB-629: in a narrow panel they piled up).
     @ViewBuilder private var atWork: some View {
-        let others = StatusLine.unmatched(status, runs: runs)
-        if !others.isEmpty {
-            ThreadStatusLines(lines: others, here: threadId, inset: 16)
+        let set = ThreadStatusSet(status: status, runs: runs)
+        if !set.isEmpty {
+            ThreadStatusFold(set: set, posts: posts, here: threadId, inset: 16) { run in Task { await stop(run) } }
                 .padding(.top, 8)
                 .frame(maxWidth: .infinity)
                 .skyEdgeBackground(top: false)
-        }
-        if !runs.isEmpty {
-            WorkingRuns(runs: runs, posts: posts, status: status) { run in Task { await stop(run) } }
-            .padding(.top, 8)
-            .frame(maxWidth: .infinity)
-            .skyEdgeBackground(top: false)
         }
     }
 

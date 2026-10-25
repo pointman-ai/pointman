@@ -27,21 +27,17 @@ import SwiftUI
     await settle(2.0)
 
     /// needs_you.changed with these waiting, as core sends it
-    func changed(_ waiting: [[String: Any]], _ cursor: String) -> [BoardV1.Event] {
-        let json: [String: Any] = ["type": "needs_you.changed", "needs_you": waiting, "cursor": cursor, "at": "2026-10-21T09:00:00Z",
-                                   "workspace": "ws_1"]
-        guard let data = try? JSONSerialization.data(withJSONObject: json),
-              let event = try? JSONDecoder().decode(BoardV1.Event.self, from: data) else {
+    func changed(_ waiting: [[String: Any]], _ cursor: String) -> [BoardEvent] {
+        let linked: [String: Any] = ["members": [TypedJSON.configurate], "threads": [TypedJSON.threadSummary(101, title: "Thread 1")]]
+        guard let event = TypedJSON.event(cursor, "needs_you.changed", waiting.isEmpty ? [:] : ["items": waiting], linked: linked) else {
             check("Today's badge: needs_you.changed decodes", false, "\(waiting.count) waiting")
             return []
         }
         return [event]
     }
-    let question: [String: Any] = [
-        "kind": "question",
-        "post": ["id": "post_812", "thread": "thr_101", "channel": "ch_3", "text": "@james which one?", "created_at": "2026-10-21T09:00:00Z",
-                 "author": ["id": "mem_5", "handle": "configurate", "name": "Configurate", "kind": "agent"]],
-        "thread": ["id": "thr_101", "channel": "ch_3", "created_at": "2026-10-21T08:00:00Z", "replies": 1, "title": "Thread 1"]]
+    let question: [String: Any] = [   // a post waiting on you, as the typed event carries it
+        "kind": "KIND_QUESTION",
+        "post": TypedJSON.post(812, thread: 101, by: 5, "@james which one?", at: "2026-10-21T09:00:00Z")]
 
     /// The red pixels at the right end of a row of the sidebar (Today's is the first, Needs you's the second), where a
     /// badge sits: Needs you's red is the only red there

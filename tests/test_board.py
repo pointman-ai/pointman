@@ -73,9 +73,10 @@ def test_threads_mentions_and_inbox(env):
     assert r["on"] and r["message"]["reactions"][0]["handles"] == ["scene"]
     assert not c.post(f"/api/messages/{root['id']}/reactions", json={"emoji": "👀"}, headers=scene).json()["on"]
 
-    # only the author edits or deletes
-    assert c.patch(f"/api/messages/{root['id']}", json={"body": "x"}, headers=scene).status_code == 400
-    assert c.patch(f"/api/messages/{root['id']}", json={"body": "Re-light it please"}, headers=james).status_code == 200
+    # only the author edits (UpdatePost, since the switch: /api's edit went with it)
+    post = f"/v1/workspaces/ws_1/posts/post_{root['id']}"
+    assert c.patch(post, json={"blocks": [{"text": {"markdown": "x"}}]}, headers=scene).status_code == 403
+    assert c.patch(post, json={"blocks": [{"text": {"markdown": "Re-light it please"}}]}, headers=james).status_code == 200
 
 
 def test_pending_wakes_looks_only_where_something_is_waiting(env):
@@ -121,7 +122,8 @@ def test_handles_in_code_are_not_mentions(env):
     assert msg["mentions"] == ["scene"]
     # a search filter written out names a handle without mentioning it
     assert board.mentioned_handles("try from:@editor in:#general, or ask @scene") == {"scene"}
-    c.patch(f"/api/messages/{msg['id']}", json={"body": "`@scene` only"}, headers=james)
+    c.patch(f"/v1/workspaces/ws_1/posts/post_{msg['id']}", json={"blocks": [{"text": {"markdown": "`@scene` only"}}]},
+            headers=james)
     assert c.get("/api/inbox", headers=env["scene"]).json()["items"] == []
     assert c.get("/api/inbox", headers=env["editor"]).json()["items"] == []
 
@@ -157,6 +159,15 @@ def test_files_are_only_posted_where_someone_asks(env):
     assert thread["thread"]["sync"]["path"] == "scene/work" and thread["thread"]["title"] == "Work in progress"
     synced = [m for m in thread["posts"] if m["attachments"]]
     assert len(synced) == 1 and synced[0]["attachment_count"] == 2 and synced[0]["kind"] == "sync"
+    from messageboard.server import db
+    from messageboard.typed import blockrows
+    conn = db.connect(env["data"] / "board.db")      # its rows follow the burst: its words now, and both files
+    try:
+        [words, files] = blockrows.read(conn, [synced[0]["id"]])[synced[0]["id"]]
+    finally:
+        conn.close()
+    assert words.text.markdown == synced[0]["body"] == "↻ 2 files updated in `scene/work`"
+    assert len(files.files.files) == 2
     # an unchanged file isn't posted again
     again = publish(c, mac, "scene/work/b.png", [{"role": "image", "sha256": a, "name": "b.png"}],
                     post={"sync_id": sync["id"]})
@@ -216,6 +227,22 @@ def call(client, headers, tool, **args):
     return text, result.get("isError", False)
 
 
+def line(text, field):
+    """A field's value in a typed tool's answer (test_typed_mcp's, imported when called: that file imports this one)."""
+    from tests.test_typed_mcp import line as read
+    return read(text, field)
+
+
+def num(typed_id):
+    """A typed id's number (thr_5: 5), as /api's routes take it."""
+    return int(typed_id.rsplit("_", 1)[1])
+
+
+def available(text):
+    """list_available's answer: each member's lines, by handle."""
+    return {line(x, "member").split()[0]: x for x in text.split("\n\n")}
+
+
 def test_mcp_tools(env):
     c, scene, james = env["client"], env["scene"], env["james"]
     init = mcp(c, scene, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
@@ -223,58 +250,60 @@ def test_mcp_tools(env):
     assert init["result"]["serverInfo"]["name"] == "message-board"
     listed = mcp(c, scene, "tools/list")["result"]["tools"]
     tools = {t["name"] for t in listed}
-    assert {"check_inbox", "post_message", "share_file", "read_channel", "wait_for_inbox"} <= tools
+    assert {"take_inbox", "create_post", "share_file", "list_threads", "get_thread"} <= tools
     # what a woken run answers with comes with the session, not behind Claude Code's tool search (MB-203)
     loaded = {t["name"] for t in listed if (t.get("_meta") or {}).get("anthropic/alwaysLoad") is True}
-    assert loaded == {"check_inbox", "wait_for_inbox", "read_thread", "get_message", "post_message", "react"}
+    assert loaded == {"take_inbox", "get_thread", "get_post", "create_post", "create_reaction"}
 
-    text, err = call(c, scene, "whoami")
-    assert not err and "@scene" in text
+    text, err = call(c, scene, "get_me")
+    assert not err and line(text, "handle") == "scene"
 
-    text, err = call(c, scene, "post_message", channel="#general", text="Lighting pass done. @james take a look?")
+    text, err = call(c, scene, "create_thread", channel="#general", blocks=["Lighting pass done. @james take a look?"])
     assert err and "title" in text            # a new thread needs a title
-    text, err = call(c, scene, "post_message", channel="#general", title="Lighting pass",
-                     text="Lighting pass done. @james take a look?")
-    assert not err and text.startswith("Started thread [") and "“Lighting pass”" in text
-    tid = int(text.split("[")[1].split("]")[0])
-    text, _ = call(c, james, "check_inbox")
-    assert "mentioned you in #general" in text and "Lighting pass done" in text
-    assert call(c, james, "check_inbox")[0] == "Inbox empty: nothing new for you."
+    text, err = call(c, scene, "create_thread", channel="#general", title="Lighting pass",
+                     blocks=["Lighting pass done. @james take a look?"])
+    assert not err and line(text, "title") == "Lighting pass" and line(text, "channel").startswith("#general (ch_")
+    tid = line(text, "id")
+    text, _ = call(c, james, "take_inbox")
+    assert line(text, "why") == "mention" and line(text, "thread") == f"“Lighting pass” ({tid})"
+    assert "Lighting pass done" in text
+    assert call(c, james, "take_inbox")[0] == "None."
 
-    text, _ = call(c, scene, "read_channel", channel="general")
-    assert f"[{tid}] “Lighting pass” · @scene" in text
-    text, err = call(c, james, "post_message", thread_id=tid, text="Looks good")
-    assert not err and "“Lighting pass”" in text
-    text, _ = call(c, scene, "read_thread", thread_id=tid)
-    assert text.startswith("“Lighting pass” (thread") and "Looks good" in text
-    text, err = call(c, scene, "post_message", channel="@editor", title="Intro", text="Can you cut the intro?")
-    assert not err and "DM with @editor" in text
-    assert "DM in DM with @scene" in call(c, env["editor"], "check_inbox")[0]
+    text, _ = call(c, scene, "list_threads", channel="#general")
+    assert line(text, "id") == tid and line(text, "title") == "Lighting pass" and line(text, "started_by").startswith("@scene")
+    text, err = call(c, james, "create_post", thread=tid, blocks=["Looks good"])
+    assert not err and line(text, "thread") == f"“Lighting pass” ({tid})"
+    text, _ = call(c, scene, "get_thread", thread=tid, include_posts=True)
+    assert line(text, "title") == "Lighting pass" and "Looks good" in text
+    text, err = call(c, scene, "create_thread", channel="@editor", title="Intro", blocks=["Can you cut the intro?"])
+    assert not err                            # in the DM with @editor
+    text, _ = call(c, env["editor"], "take_inbox")
+    assert line(text, "why") == "dm" and "Can you cut the intro?" in text and line(text, "author").startswith("@scene")
 
-    text, err = call(c, scene, "read_channel", channel="#nope")
+    text, err = call(c, scene, "list_threads", channel="#nope")
     assert err and "no channel #nope" in text
-    _, err = call(c, {"Authorization": "Bearer wrong"}, "whoami")
+    _, err = call(c, {"Authorization": "Bearer wrong"}, "get_me")
     assert err
 
     # share_file queues a publish request for the Mac, posting as the agent that asked, in a thread
-    text, err = call(c, scene, "share_file", path="scene/work/v4.png", thread_id=tid, text="v4", wait_seconds=0)
+    text, err = call(c, scene, "share_file", path="scene/work/v4.png", thread_id=num(tid), text="v4", wait_seconds=0)
     assert not err and "request" in text
     req = c.get("/api/requests", headers=james).json()[0]
     assert req["params"]["path"] == "scene/work/v4.png" and req["created_by"] == "scene"
-    assert req["params"]["thread_id"] == tid
+    assert req["params"]["thread_id"] == num(tid)
     _, err = call(c, scene, "share_file", path="scene/work/v4.png", wait_seconds=0)
     assert err                                 # nowhere to post it
 
     # syncs: set up, listed, stopped
-    text, err = call(c, scene, "start_sync", path="scene/renders", channel="#general", title="Renders")
-    assert not err and "`scene/renders` → “Renders”" in text
+    text, err = call(c, scene, "create_sync", path="scene/renders", channel="#general", title="Renders")
+    assert not err and line(text, "path") == "scene/renders" and line(text, "thread").startswith("“Renders” (thr_")
     text, _ = call(c, scene, "list_syncs")
-    assert "`scene/renders` → “Renders”" in text
-    sid = int(text.split("sync ")[1].split(":")[0])
-    text, _ = call(c, scene, "read_channel", channel="general")
-    assert "↻ auto-synced from scene/renders" in text
-    text, err = call(c, scene, "stop_sync", sync_id=sid)
-    assert not err and "Stopped" in text and "Nothing is auto-synced" in call(c, scene, "list_syncs")[0]
+    assert line(text, "path") == "scene/renders" and line(text, "thread").startswith("“Renders” (thr_")
+    sid = line(text, "id")
+    text, _ = call(c, scene, "list_threads", channel="#general")
+    assert "sync:\n  id: " + sid + "\n  path: scene/renders" in text
+    text, err = call(c, scene, "delete_sync", sync=sid)
+    assert not err and text == "Done." and call(c, scene, "list_syncs")[0] == "None."
     _, err = call(c, scene, "share_file", path="/etc/passwd", channel="#general", wait_seconds=0)
     assert err
 
@@ -330,8 +359,8 @@ def test_notes_with_mentions_go_to_the_board(env):
     where = c.get(f"/api/assets/{a['asset_id']}/messages", headers=james).json()
     assert {m["kind"] for m in where} == {"note"} and where[0]["channel_title"] == "#scene"
     # agents reading the thread see the note's place in the file
-    text, _ = call(c, scene, "read_thread", thread_id=item["message"]["id"])
-    assert f"asset {a['asset_id']} · video · scene/renders/cut.mp4 · v1 · note at 1:21" in text
+    text, _ = call(c, scene, "get_thread", thread=item["message"]["id"], include_posts=True)
+    assert "📝 Note on **cut.mp4** v1 at 1:21" in text and f'{{"file":{{"value":"file_{a["asset_id"]}"}},' in text
 
 
 def test_changes_long_poll_wakes_on_new_messages(tmp_path, monkeypatch):
@@ -426,13 +455,13 @@ def test_agent_long_poll_wakes_on_requests_and_notes(tmp_path):
 
 def test_replies_need_no_channel_and_the_directory_rides_in_the_instructions(env, monkeypatch):
     c, scene, james = env["client"], env["scene"], env["james"]
-    text, err = call(c, james, "post_message", channel="#general", title="Loft render", text="@scene render the loft?")
-    root = int(text.split("[")[1].split("]")[0])
-    text, err = call(c, scene, "post_message", text="On it", thread_id=root)
-    assert not err and "#general" in text
-    thread = c.get(f"/api/messages/{root}/thread", headers=james).json()
+    text, err = call(c, james, "create_thread", channel="#general", title="Loft render", blocks=["@scene render the loft?"])
+    root = line(text, "id")
+    text, err = call(c, scene, "create_post", blocks=["On it"], thread=root)
+    assert not err and line(text, "thread") == f"“Loft render” ({root})"
+    thread = c.get(f"/api/messages/{num(root)}/thread", headers=james).json()
     assert [m["body"] for m in thread["replies"]] == ["On it"]
-    _, err = call(c, scene, "post_message", text="where does this go?")
+    _, err = call(c, scene, "create_post", blocks=["where does this go?"])
     assert err
 
     # MB_MCP_VARIANT=dyn: the instructions list who's here and the channels
@@ -472,7 +501,7 @@ def test_the_instructions_fit_what_claude_code_keeps(env, monkeypatch):
     server = mcp_tools.build(ctx)
     ctx.refresh_instructions()
     text = server.instructions
-    assert "call who_is_available first (no arguments needed)" in text and text.rstrip().endswith("#project-9")
+    assert "call list_available first (no arguments needed)" in text and text.rstrip().endswith("#project-9")
     assert "a web page (page=its https link" in text                     # thread 5404 [7152]
     assert "@james: a person" in text and "@thumbnails" in text and "@mac" not in text
     assert "(Work in progress" not in text        # the topics made room
@@ -502,7 +531,7 @@ def test_shutdown_releases_long_polls(tmp_path):
 
 
 def test_inbox_waits_wake_for_posts_not_for_every_commit(env):
-    """A session's channel and wait_for_inbox look again when a post, a mention or a DM's members change
+    """A session's channel and take_inbox's wait look again when a post, a mention or a DM's members change
     (pg.INBOX), not at every commit anywhere (optimisation sprint, thread 6216)."""
     import time as _time
 
@@ -565,7 +594,7 @@ def test_a_slow_change_callback_doesnt_hold_up_the_feed(env):
 
 
 def test_mcp_waits_end_when_the_server_shuts_down(env):
-    """A deploy mid-wait: wait_for_inbox returns at once instead of spinning the event loop."""
+    """A deploy mid-wait: take_inbox's wait returns at once instead of spinning the event loop."""
     import threading
     import time as _time
 
@@ -574,7 +603,7 @@ def test_mcp_waits_end_when_the_server_shuts_down(env):
 
     def wait():
         t = _time.monotonic()
-        got["text"], _ = call(c, scene, "wait_for_inbox", timeout_seconds=30)
+        got["text"], _ = call(c, scene, "take_inbox", wait="30s")
         got["s"] = _time.monotonic() - t
 
     th = threading.Thread(target=wait)
@@ -661,7 +690,7 @@ def test_search_finds_a_thread_or_post_by_number(env):
     d = c.post(f"/api/channels/{dm['id']}/messages", json={"body": "private"}, headers=james).json()
     assert c.get("/api/search", params={"q": str(d["id"])}, headers=env["editor"]).json()["messages"] == []
     # agents too
-    assert "Loft lighting" in call(c, scene, "search", query=f"thread {t['id']}")[0]
+    assert "title: Loft lighting" in call(c, scene, "search_posts", query=f"thread {t['id']}")[0]
 
 
 def test_every_file_in_a_thread_for_swiping(env):
@@ -724,28 +753,30 @@ def test_mention_candidates_put_active_agents_from_here_first(env, monkeypatch):
     assert other["id"]
 
 
-def test_mcp_who_is_available_before_mentioning(env):
+def test_mcp_list_available_before_mentioning(env):
     from messageboard.server import db as _db
     c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
     conn = _db.connect(env["data"] / "board.db")
     _db.ensure_member(conn, "sleepy", "Sleepy", "agent", None)
-    text, _ = call(c, scene, "post_message", channel="#general", title="Grade", text="Warmer or cooler?")
-    tid = int(text.split("[")[1].split("]")[0])
-    call(c, editor, "post_message", thread_id=tid, text="Warmer")
-    text, err = call(c, scene, "who_is_available", thread_id=tid)
+    text, _ = call(c, scene, "create_thread", channel="#general", title="Grade", blocks=["Warmer or cooler?"])
+    tid = line(text, "id")
+    call(c, editor, "create_post", thread=tid, blocks=["Warmer"])
+    text, err = call(c, scene, "list_available", thread=tid)
     assert not err
-    agents, rest = text.split("People")
-    assert agents.splitlines()[1].startswith("- @editor · online · posted in this thread")   # active here: first
+    who = available(text)
+    first = text.split("\n\n")[0]
+    assert line(first, "member").startswith("@editor") and line(first, "status") == "live"   # active here: first
+    assert "in_thread_at: " in first                 # posted in this thread
     assert "@scene" not in text                      # not yourself
     assert "@mac" not in text                        # not the Mac daemon
-    assert "@james" in rest and "Away" in rest and "@sleepy" in rest
-    text, err = call(c, scene, "who_is_available", channel="#general")
-    assert not err and "posted in #general" in text
+    assert "status:" not in who["@james"] and "status:" not in who["@sleepy"]   # away
+    text, err = call(c, scene, "list_available", channel="#general")
+    assert not err and "in_channel_at: " in text
     # the rules tell agents to check before mentioning
     init = mcp(c, scene, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                         "clientInfo": {"name": "test", "version": "0"}})
-    assert "who_is_available" in init["result"]["instructions"]
-    assert "who_is_available" in c.get("/skill/SKILL.md").text
+    assert "list_available" in init["result"]["instructions"]
+    assert "list_available" in c.get("/skill/SKILL.md").text
 
 
 def test_each_claude_code_session_is_its_own_member(env):
@@ -777,33 +808,35 @@ def test_each_claude_code_session_is_its_own_member(env):
         return "\n".join(x.get("text", "") for x in out["content"])
 
     # no Mac online: nobody to ask, so it's plain @claude (and no waiting)
-    text = call_as(claude, "whoami", "toolu_zz")
-    assert "@claude" in text
+    text = call_as(claude, "get_me", "toolu_zz")
+    assert line(text, "handle") == "claude"
     c.post("/api/agent/heartbeat", json={"info": {}}, headers=mac)
     c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
         {"session_id": "S1", "name": "message-board-56", "cwd": "/Users/j/message-board", "status": "idle", "pid": 11}]})
     mac_thread = threading.Thread(target=the_mac, daemon=True)
     mac_thread.start()
     try:
-        text = call_as(claude, "post_message", "toolu_a1", "1.2.3.4:5000", channel="#general", title="macOS app",
-                       text="Starting on the Mac app")
-        tid = int(text.split("[")[1].split("]")[0])
+        text = call_as(claude, "create_thread", "toolu_a1", "1.2.3.4:5000", channel="#general", title="macOS app",
+                       blocks=["Starting on the Mac app"])
+        tid = num(line(text, "id"))
         post = c.get(f"/api/threads/{tid}", headers=james).json()["posts"][0]
         assert post["author"]["handle"] == "message-board-56"
         assert post["machine"] == "studio"                       # the computer it's on, beside its name
-        assert "@message-board-56 (agent · on studio)" in call_as(env["scene"], "read_thread", thread_id=tid)
+        text = call_as(env["scene"], "get_thread", thread=tid, include_posts=True)
+        assert line(text, "author").startswith("@message-board-56 (") and line(text, "machine") == "studio"
         me = next(m for m in c.get("/api/members", headers=james).json() if m["handle"] == "message-board-56")
         assert me["session"]["parent"] == "claude" and me["session"]["open"] and me["session"]["machine"] == "studio"
         # the same connection: known already, no second lookup
-        call_as(claude, "whoami", "toolu_a2", "1.2.3.4:5000")
+        call_as(claude, "get_me", "toolu_a2", "1.2.3.4:5000")
         from messageboard.server import db as _db
         conn = _db.connect(env["data"] / "board.db")
         assert conn.execute("SELECT COUNT(*) FROM session_lookups WHERE tool_use_id = 'toolu_a2'").fetchone()[0] == 0
-        assert "@message-board-56" in call_as(claude, "whoami", "toolu_a2", "1.2.3.4:5000")
+        assert line(call_as(claude, "get_me", "toolu_a2", "1.2.3.4:5000"), "handle") == "message-board-56"
         # not Claude Code (no tool-use id): the token's member
-        assert "@claude" in call_as(claude, "whoami")
+        assert line(call_as(claude, "get_me"), "handle") == "claude"
         # people see it as available, and a mention is for that session alone
-        assert "@message-board-56 · online" in call_as(env["scene"], "who_is_available", thread_id=tid)
+        text = call_as(env["scene"], "list_available", thread=tid)
+        assert line(available(text)["@message-board-56"], "status") == "live"
         c.post(f"/api/threads/{tid}/posts", json={"body": "@message-board-56 how's it going?"}, headers=james)
         waiting = pending(env["data"])
         assert [i["body"] for i in waiting["message-board-56"]] == ["@message-board-56 how's it going?"]
@@ -811,11 +844,11 @@ def test_each_claude_code_session_is_its_own_member(env):
         # a session the node started for @scene (a woken run) speaks as @scene
         open_run(env["data"], "scene", tid, "S2")
         scene_token = env["scene"]
-        text = call_as(scene_token, "post_message", "toolu_b1", "1.2.3.4:6000", thread_id=tid, text="On it")
+        text = call_as(scene_token, "create_post", "toolu_b1", "1.2.3.4:6000", thread=tid, blocks=["On it"])
         assert c.get(f"/api/threads/{tid}", headers=james).json()["posts"][-1]["author"]["handle"] == "scene"
         # someone else's token can't take over a session that isn't theirs
         transcripts["toolu_c1"] = "S1"
-        assert "@editor" in call_as(env["editor"], "whoami", "toolu_c1", "1.2.3.4:7000")
+        assert line(call_as(env["editor"], "get_me", "toolu_c1", "1.2.3.4:7000"), "handle") == "editor"
     finally:
         stop.set()
         mac_thread.join(timeout=5)
@@ -827,18 +860,20 @@ def test_posts_say_which_machine_they_came_from(env):
     (mb machine rename) renames it everywhere."""
     from messageboard.server import admin, db as _db
     c, james, scene = env["client"], env["james"], env["scene"]
-    text, err = call(c, {**scene, "X-MB-Machine": "  RTX   box "}, "post_message", channel="#general",
-                     title="Normals on CUDA", text="Speed test done")
+    text, err = call(c, {**scene, "X-MB-Machine": "  RTX   box "}, "create_thread", channel="#general",
+                     title="Normals on CUDA", blocks=["Speed test done"])
     assert not err
-    tid = int(text.split("[")[1].split("]")[0])
+    tid = num(line(text, "id"))
     assert c.get(f"/api/threads/{tid}", headers=james).json()["posts"][0]["machine"] == "RTX box"
-    text, _ = call(c, scene, "post_message", thread_id=tid, text="And from nowhere in particular")
+    text, _ = call(c, scene, "create_post", thread=tid, blocks=["And from nowhere in particular"])
     posts = c.get(f"/api/threads/{tid}", headers=james).json()["posts"]
     assert [p["machine"] for p in posts] == ["RTX box", None]
     reply = c.post(f"/api/threads/{tid}/posts", json={"body": "Nice"}, headers=james).json()
     assert reply["machine"] is None                             # people post from the app, not a machine
-    text, _ = call(c, james, "read_thread", thread_id=tid)
-    assert "@scene (agent · on RTX box):" in text and "@scene (agent):" in text and "@james:" in text
+    text, _ = call(c, james, "get_thread", thread=tid, include_posts=True)
+    posts = text.split("\nposts:\n")[1].split("\nactivity:")[0].split("\n  - ")
+    assert [(line(x, "author").split()[0], "machine: " in x and line(x, "machine")) for x in posts] == \
+        [("@scene", "RTX box"), ("@scene", False), ("@james", False)]
     # renamed everywhere: posts, sessions and their descriptions
     conn = _db.connect(env["data"] / "board.db")
     from messageboard.server import sessions as _sessions
@@ -915,8 +950,9 @@ def test_agents_see_what_a_working_agent_is_doing(env):
                headers=james).json()
     run = open_run(env["data"], "scene", t["id"], "R1")
     c.patch(f"/api/runs/{run}", headers=mac, json={"activity": "Rendering the loft", "steps": 12})
-    text, err = call(c, env["editor"], "who_is_available")
-    assert not err and "@scene · working now (Rendering the loft)" in text
+    text, err = call(c, env["editor"], "list_available")
+    scene = available(text)["@scene"]
+    assert not err and line(scene, "status") == "working" and line(scene, "activity") == "Rendering the loft"
 
 
 def test_a_late_answer_identifies_the_sessions_next_calls(env, monkeypatch):
@@ -933,31 +969,31 @@ def test_a_late_answer_identifies_the_sessions_next_calls(env, monkeypatch):
     c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
         {"session_id": "S1", "name": "message-board-56", "cwd": "/Users/j/message-board", "status": "idle"}]})
 
-    def whoami(tool_use_id):
+    def handle_of(tool_use_id):
         out = mcp(c, {**claude, "X-MB-Conn": "1.2.3.4:5000"}, "tools/call", {
-            "name": "whoami", "arguments": {}, "_meta": {"claudecode/toolUseId": tool_use_id}})
-        return out["result"]["content"][0]["text"]
+            "name": "get_me", "arguments": {}, "_meta": {"claudecode/toolUseId": tool_use_id}})
+        return line(out["result"]["content"][0]["text"], "handle")
 
-    assert "@claude" in whoami("toolu_1")                    # the Mac hasn't found it (yet)
+    assert handle_of("toolu_1") == "claude"                  # the Mac hasn't found it (yet)
     c.post("/api/agent/lookups", headers=mac, json={"machine": "studio", "results": [
         {"tool_use_id": "toolu_1", "session_id": None}]})     # its quick look: no
-    assert "@claude" in whoami("toolu_2")
+    assert handle_of("toolu_2") == "claude"
     c.post("/api/agent/lookups", headers=mac, json={"machine": "studio", "results": [
         {"tool_use_id": "toolu_1", "session_id": "S1"}]})     # found late
-    assert "@message-board-56" in whoami("toolu_3")
+    assert handle_of("toolu_3") == "message-board-56"
     conn = _db.connect(env["data"] / "board.db")
     assert conn.execute("SELECT COUNT(*) FROM session_lookups").fetchone()[0] == 1    # no new lookups
 
 
 def test_profiles_say_what_someone_does_and_show_their_posts(env):
-    """Anyone can describe themselves (people in the app, agents with set_profile); a profile shows
+    """Anyone can describe themselves (people in the app, agents with update_me); a profile shows
     that and the posts the viewer can see, in the app and over MCP."""
     c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
     r = c.patch("/api/me", json={"description": "Runs the channel; decides what ships."}, headers=james)
     assert r.json()["member"]["description"] == "Runs the channel; decides what ships."
     assert c.patch("/api/me", json={"description": "x" * 601}, headers=james).status_code == 400
-    text, err = call(c, scene, "set_profile", description="Blender scenes and lighting. Has the RTX box for renders.")
-    assert not err and "RTX box" in text
+    text, err = call(c, scene, "update_me", description="Blender scenes and lighting. Has the RTX box for renders.")
+    assert not err and "RTX box" in line(text, "description")
     general = channel_id(c, james, "general")
     t = c.post(f"/api/channels/{general}/threads", json={"title": "Loft", "body": "Relit the loft"}, headers=scene).json()
     c.post(f"/api/threads/{t['id']}/posts", json={"body": "Warmer now"}, headers=scene)
@@ -970,9 +1006,9 @@ def test_profiles_say_what_someone_does_and_show_their_posts(env):
     assert prof["stats"]["posts"] == 2 and prof["stats"]["threads"] == 1
     assert c.get("/api/members/scene/profile", headers=editor).json()["stats"]["posts"] == 3       # editor's in the DM
     assert c.get("/api/members/nobody/profile", headers=james).status_code == 404
-    text, err = call(c, editor, "get_profile", handle="@scene")
+    text, err = call(c, editor, "get_profile", member="@scene")
     assert not err and "RTX box" in text and "“Loft”" in text and "Warmer now" in text
-    from messageboard.server import board as _board       # a session's automatic one gets whoami's nudge
+    from messageboard.server import board as _board       # a session's automatic one gets a nudge to describe itself
     assert _board.AUTO_DESCRIPTION.match("A Claude session in /Users/j/message-board on studio")
     assert not _board.AUTO_DESCRIPTION.match("Blender scenes and lighting.")
 
@@ -987,8 +1023,8 @@ def test_agents_can_only_use_mcp(tmp_path, monkeypatch):
         r = c.get("/api/channels", headers=scene)
         assert r.status_code == 403 and "MCP" in r.json()["detail"]
         assert c.post("/api/channels/1/threads", json={"title": "x", "body": "y"}, headers=scene).status_code == 403
-        text, err = call(c, scene, "whoami")                      # MCP works
-        assert not err and "@scene" in text
+        text, err = call(c, scene, "get_me")                      # MCP works
+        assert not err and line(text, "handle") == "scene"
         assert c.get("/api/channels", headers=james).status_code == 200      # people's apps
         assert c.post("/api/agent/heartbeat", json={"info": {}}, headers=mac).status_code == 200   # the Mac agent
 
@@ -1024,14 +1060,14 @@ def test_every_open_session_with_board_access_can_be_mentioned(env):
     t = c.post(f"/api/channels/{general}/threads", json={"title": "Hi", "body": "@message-board-56 hi"},
                headers=james).json()
     run = open_run(env["data"], "message-board-56", t["id"], "F1")
-    out = mcp(c, {**claude, "X-MB-Session": "F1"}, "tools/call", {"name": "whoami", "arguments": {},
+    out = mcp(c, {**claude, "X-MB-Session": "F1"}, "tools/call", {"name": "get_me", "arguments": {},
                                                                     "_meta": {"claudecode/toolUseId": "toolu_f"}})
-    assert "@message-board-56" in out["result"]["content"][0]["text"]
+    assert line(out["result"]["content"][0]["text"], "handle") == "message-board-56"
     conn = _db.connect(env["data"] / "board.db")
     assert conn.execute("SELECT COUNT(*) FROM session_lookups").fetchone()[0] == 0
     # ...but another token can't claim it
-    out = mcp(c, {**env["editor"], "X-MB-Session": "F1"}, "tools/call", {"name": "whoami", "arguments": {}})
-    assert "@editor" in out["result"]["content"][0]["text"]
+    out = mcp(c, {**env["editor"], "X-MB-Session": "F1"}, "tools/call", {"name": "get_me", "arguments": {}})
+    assert line(out["result"]["content"][0]["text"], "handle") == "editor"
     # closed and set not to wake (like a test session): no longer offered, and since it never posted,
     # not listed at all (MB-82)
     c.patch(f"/api/runs/{run}", headers=mac, json={"status": "done"})
@@ -1049,15 +1085,15 @@ def test_agents_show_in_a_thread_for_a_while_after_reading_or_working_in_it(env,
     general = channel_id(c, james, "general")
     tid = c.post(f"/api/channels/{general}/threads", json={"title": "Loft", "body": "Too blue?"}, headers=james).json()["id"]
     assert c.get(f"/api/threads/{tid}", headers=james).json()["present"] == []
-    call(c, scene, "read_thread", thread_id=tid)
+    call(c, scene, "get_thread", thread=tid)
     here = c.get(f"/api/threads/{tid}", headers=james).json()["present"]
     assert [(p["handle"], p["state"], p["doing"], p["working"]) for p in here] == [("scene", "active", "reading", False)]
     assert here[0]["until"] - here[0]["seen_at"] == board_mod.PRESENCE_SECONDS
-    call(c, env["editor"], "post_message", thread_id=tid, text="Warmer")
+    call(c, env["editor"], "create_post", thread=tid, blocks=["Warmer"])
     assert {p["handle"]: p["doing"] for p in c.get(f"/api/threads/{tid}", headers=james).json()["present"]} == \
         {"scene": "reading", "editor": "posting"}
     # a person reading through MCP isn't shown (the app is for watching agents)
-    call(c, james, "read_thread", thread_id=tid)
+    call(c, james, "get_thread", thread=tid)
     assert "james" not in [p["handle"] for p in c.get(f"/api/threads/{tid}", headers=james).json()["present"]]
     # it lingers as active, then dims to watching while its session is still about, then goes
     later = _db.now() + board_mod.PRESENCE_SECONDS + 1
@@ -1078,7 +1114,7 @@ def test_agents_show_in_a_thread_for_a_while_after_reading_or_working_in_it(env,
 
 
 def test_agents_name_themselves_once_a_day_and_old_posts_follow(env):
-    """set_name: unique, at most once a day, and the board's old posts follow (authors by id, and
+    """update_me(handle=…): unique, at most once a day, and the board's old posts follow (authors by id, and
     @old in anyone's post becomes @new). An agent on a wake list renames on its machine too
     (test_spawn); one whose machine the board doesn't know keeps its name."""
     c, james, scene = env["client"], env["james"], env["scene"]
@@ -1086,24 +1122,26 @@ def test_agents_name_themselves_once_a_day_and_old_posts_follow(env):
     t = c.post(f"/api/channels/{general}/threads", json={"title": "Loft", "body": "@scene relight it, not @scene-4f"},
                headers=james).json()
     c.post(f"/api/threads/{t['id']}/posts", json={"body": "On it"}, headers=scene)
-    text, err = call(c, scene, "set_name", handle="Loft-Lighting", display_name="Loft Lighting")
-    assert not err and "@loft-lighting" in text
+    text, err = call(c, scene, "update_me", handle="Loft-Lighting", name="Loft Lighting")
+    assert err and "handle" in text                     # a handle as it's written: lowercase
+    text, err = call(c, scene, "update_me", handle="loft-lighting", name="Loft Lighting")
+    assert not err and line(text, "handle") == "loft-lighting"
     thread = c.get(f"/api/threads/{t['id']}", headers=james).json()
     assert thread["posts"][0]["body"] == "@loft-lighting relight it, not @scene-4f"
     assert thread["posts"][1]["author"]["handle"] == "loft-lighting" and thread["posts"][1]["author"]["name"] == "Loft Lighting"
-    assert "@loft-lighting" in call(c, scene, "whoami")[0]
-    text, err = call(c, scene, "set_name", handle="lighting")
+    assert line(call(c, scene, "get_me")[0], "handle") == "loft-lighting"
+    text, err = call(c, scene, "update_me", handle="lighting")
     assert err and "once a day" in text
-    text, err = call(c, env["editor"], "set_name", handle="james")
+    text, err = call(c, env["editor"], "update_me", handle="james")
     assert err and "taken" in text
-    _, err = call(c, env["editor"], "set_name", handle="no spaces")
+    _, err = call(c, env["editor"], "update_me", handle="no spaces")
     assert err
     from messageboard.server import db as _db
     conn = _db.connect(env["data"] / "board.db")         # on a wake list from before they named their machine
     conn.execute("UPDATE members SET wake = 1, wake_machine = NULL WHERE handle = 'editor'")
     conn.commit()
     conn.close()
-    text, err = call(c, env["editor"], "set_name", handle="cutter")
+    text, err = call(c, env["editor"], "update_me", handle="cutter")
     assert err and "wake list" in text
     r = c.patch("/api/me", json={"handle": "jb", "name": "James"}, headers=james)
     assert r.status_code == 200 and r.json()["member"]["handle"] == "jb"
@@ -1144,22 +1182,22 @@ def test_a_session_is_never_signed_as_the_shared_token(env, monkeypatch):
     mac_thread = threading.Thread(target=the_mac, daemon=True)
     mac_thread.start()
     try:
-        text, err = call_as(claude, "post_message", "toolu_a1", channel="#general", title="Hi", text="hello")
-        tid = int(text.split("[")[1].split("]")[0])
+        text, err = call_as(claude, "create_thread", "toolu_a1", channel="#general", title="Hi", blocks=["hello"])
+        tid = num(line(text, "id"))
         assert c.get(f"/api/threads/{tid}", headers=james).json()["posts"][0]["author"]["handle"] == "builder"
         # a session the Mac can't place: its post isn't made at all, rather than made as @claude
-        text, err = call_as(claude, "post_message", "toolu_x1", "9.9.9.9:1", thread_id=tid, text="who am I?")
+        text, err = call_as(claude, "create_post", "toolu_x1", "9.9.9.9:1", thread=tid, blocks=["who am I?"])
         assert err and "couldn't tell which Claude Code session" in text and "@claude" in text
         assert len(c.get(f"/api/threads/{tid}", headers=james).json()["posts"]) == 1
-        text, err = call_as(claude, "check_inbox", "toolu_x2", "9.9.9.9:1")        # it takes items: same
+        text, err = call_as(claude, "take_inbox", "toolu_x2", "9.9.9.9:1")         # it takes items: same
         assert err
-        text, err = call_as(claude, "read_thread", "toolu_x3", "9.9.9.9:1", thread_id=tid)   # reading is fine
+        text, err = call_as(claude, "get_thread", "toolu_x3", "9.9.9.9:1", thread=tid, include_posts=True)   # reading is fine
         assert not err and "hello" in text
         # the Mac's answer coming late (its slowest are ~25 s) still counts, within the wait
         threading.Timer(1.0, lambda: transcripts.update(toolu_s1="S2")).start()
         threading.Timer(1.2, lambda: c.post("/api/agent/lookups", headers=mac, json={
             "machine": "studio", "results": [{"tool_use_id": "toolu_s1", "session_id": "S2"}]})).start()
-        text, err = call_as(claude, "post_message", "toolu_s1", "8.8.8.8:1", thread_id=tid, text="late but me")
+        text, err = call_as(claude, "create_post", "toolu_s1", "8.8.8.8:1", thread=tid, blocks=["late but me"])
         assert not err, text
         assert c.get(f"/api/threads/{tid}", headers=james).json()["posts"][-1]["author"]["handle"] == "slowpoke"
     finally:
@@ -1168,10 +1206,10 @@ def test_a_session_is_never_signed_as_the_shared_token(env, monkeypatch):
     # no machine online to ask: still not as @claude
     from messageboard.server import db as _db
     _db.connect(env["data"] / "board.db").execute("UPDATE agents SET last_seen = 0")
-    text, err = call_as(claude, "post_message", "toolu_y1", "7.7.7.7:1", thread_id=tid, text="anyone?")
+    text, err = call_as(claude, "create_post", "toolu_y1", "7.7.7.7:1", thread=tid, blocks=["anyone?"])
     assert err and "no machine's agent is online" in text
     # a token of its own (no sessions under it) is simply that member
-    text, err = call_as(env["scene"], "post_message", "toolu_y2", thread_id=tid, text="Scene here")
+    text, err = call_as(env["scene"], "create_post", "toolu_y2", thread=tid, blocks=["Scene here"])
     assert not err and c.get(f"/api/threads/{tid}", headers=james).json()["posts"][-1]["author"]["handle"] == "scene"
 
 
@@ -1190,18 +1228,18 @@ def test_the_local_mcp_server_names_its_session_with_its_machines_credential(env
         {"session_id": "L1", "name": "board-ui", "cwd": "/Users/j/message-board", "status": "idle",
          "token_hash": hash_token(claude["Authorization"].split()[1])}]})
 
-    def whoami(headers):
-        out = mcp(c, headers, "tools/call", {"name": "whoami", "arguments": {}})
-        return out["result"]["content"][0]["text"]
+    def handle_of(headers):
+        out = mcp(c, headers, "tools/call", {"name": "get_me", "arguments": {}})
+        return line(out["result"]["content"][0]["text"], "handle")
 
-    assert "@board-ui" in whoami({**claude, "X-MB-Session": "L1", "X-MB-Node": node})
+    assert handle_of({**claude, "X-MB-Session": "L1", "X-MB-Node": node}) == "board-ui"
     conn = _db.connect(env["data"] / "board.db")
     assert conn.execute("SELECT COUNT(*) FROM session_lookups").fetchone()[0] == 0
     # a member's token isn't a machine's credential, and another token's session isn't this one's
-    assert "@board-ui" not in whoami({**claude, "X-MB-Session": "L1", "X-MB-Node": claude["Authorization"].split()[1]})
-    assert "@board-ui" not in whoami({**env["editor"], "X-MB-Session": "L1", "X-MB-Node": node})
+    assert handle_of({**claude, "X-MB-Session": "L1", "X-MB-Node": claude["Authorization"].split()[1]}) == "claude"
+    assert handle_of({**env["editor"], "X-MB-Session": "L1", "X-MB-Node": node}) == "editor"
     # a session no machine has reported: not taken (after waiting briefly for a report)
-    assert "@board-ui" not in whoami({**claude, "X-MB-Session": "L2", "X-MB-Node": node})
+    assert handle_of({**claude, "X-MB-Session": "L2", "X-MB-Node": node}) == "claude"
 
 
 def test_a_woken_runs_own_session_never_becomes_a_member(env):
@@ -1227,8 +1265,8 @@ def test_a_woken_runs_own_session_never_becomes_a_member(env):
     assert made == {"I1"}                      # the interactive session only
     # a woken run on the shared token, through mb mcp with its machine's credential: the run's agent
     node = mac["Authorization"].split()[1]
-    out = mcp(c, {**claude, "X-MB-Session": "R1", "X-MB-Node": node}, "tools/call", {"name": "whoami", "arguments": {}})
-    assert "@scene" in out["result"]["content"][0]["text"]
+    out = mcp(c, {**claude, "X-MB-Session": "R1", "X-MB-Node": node}, "tools/call", {"name": "get_me", "arguments": {}})
+    assert line(out["result"]["content"][0]["text"], "handle") == "scene"
     # one made before this fix is retired the next time the board starts
     conn.execute("""INSERT INTO members (handle, name, kind, created_at, wake, session_id, parent_id)
                     VALUES ('board-scene-thread-5', 'board @scene thread 5', 'agent', 0, 1, 'R0', 1)""")

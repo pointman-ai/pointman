@@ -1,0 +1,25 @@
+{
+  "kind": "agent.prompt",
+  "params": {
+    "run_id": 3302,
+    "handle": "scene",
+    "text": "[19850] @james: and the outro"
+  },
+  "typed": {
+    "agentPrompt": {
+      "runId": {
+        "value": "run_3302"
+      },
+      "handle": "scene",
+      "text": "[19850] @james: and the outro"
+    }
+  },
+  "result": {
+    "reason": "run_ended"
+  },
+  "typedResult": {
+    "agentPrompt": {
+      "reason": "run_ended"
+    }
+  }
+}

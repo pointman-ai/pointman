@@ -8,9 +8,11 @@ from messageboard.server import splits
 from tests.fake_ext_node import publish
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
+from tests.test_typed_mcp import line
 from tests.test_v1 import app_token
 
 SHA = "a" * 64
+WS = "/v1/workspaces/ws_1"
 
 
 def test_frames_and_parts():
@@ -40,10 +42,11 @@ def farm(env):  # noqa: F811
 
 
 def ask(farm, **params):
-    text, err = call(farm["client"], farm["scene"], "run_on_machine", command="blender.render", split=True,
-                     thread_id=farm["thread"], params={"file": "messageboard://asset/5", "frames": "1-50", **params})
+    text, err = call(farm["client"], farm["scene"], "create_job", kind="blender.render", split=True,
+                     thread=farm["thread"],
+                     params={"extension": {"file": "messageboard://asset/5", "frames": "1-50", **params}})
     assert not err, text
-    return int(text.split("Request ")[1].split(":")[0]), text
+    return int(line(text, "id").removeprefix("job_")), text
 
 
 def claim(farm, machine, kinds=("blender.render",)):
@@ -64,14 +67,14 @@ def request(farm, rid):
 def test_a_render_shared_by_two_machines_and_joined(farm, tmp_path):
     c = farm["client"]
     rid, text = ask(farm)
-    assert "split into 10 parts" in text and "nixos, studio" in text
+    assert line(text, "message") == "split into 10 parts for nixos, studio", text
     render = request(farm, rid)
     assert render["status"] == "running" and render["message"] == "split into 10 parts for nixos, studio"
 
     # an app sees the render, not its parts; a node sees every part
     james = app_token(farm["data"], "james", "iPhone")
-    jobs = c.get("/v1/workspaces/ws_1/jobs", headers=james).json()["items"]
-    assert [j["id"] for j in jobs if j["kind"] == "blender.render"] == [f"job_{rid}"]
+    jobs = c.get(f"{WS}/jobs", headers=james).json()["jobs"]                         # ListJobs
+    assert [j["id"]["value"] for j in jobs if j["kind"] == "blender.render"] == [f"job_{rid}"]
     assert [r["id"] for r in c.get("/api/requests", headers=farm["james"]).json()] == [rid]
 
     # whichever machine is free takes the next part: studio the first, nixos the second
@@ -126,8 +129,8 @@ def test_a_render_shared_by_two_machines_and_joined(farm, tmp_path):
     render = request(farm, rid)
     assert (render["status"], render["progress"]) == ("done", 100)
     assert render["result"]["asset_id"] == published["asset_id"]
-    text, _ = call(c, farm["scene"], "request_status", request_id=rid)
-    assert f"published: pointman://asset/{published['asset_id']}" in text
+    text, _ = call(c, farm["scene"], "get_job", job=rid)
+    assert line(text, "file") == f"loft (file_{published['asset_id']})", text
 
 
 def test_a_pointman_link_reaches_nodes_in_the_form_they_read(farm):
@@ -137,8 +140,8 @@ def test_a_pointman_link_reaches_nodes_in_the_form_they_read(farm):
     part = claim(farm, "studio")
     assert part["params"]["file"] == "messageboard://asset/5?v=3"
     james = app_token(farm["data"], "james", "iPhone")
-    job = farm["client"].get(f"/v1/workspaces/ws_1/jobs/job_{rid}", headers=james).json()
-    assert job["params"]["file"] == "pointman://asset/5?v=3"                     # people see what was asked
+    job = farm["client"].get(f"{WS}/jobs/job_{rid}", headers=james).json()["job"]           # GetJob
+    assert job["params"]["extension"]["file"] == "pointman://asset/5?v=3"        # people see what was asked
 
 
 def test_a_failed_part_stops_the_render(farm):
@@ -155,8 +158,8 @@ def test_cancelling_the_render_stops_its_parts(farm):
     rid, _ = ask(farm)
     running = claim(farm, "studio")
     james = app_token(farm["data"], "james", "iPhone")
-    r = farm["client"].post(f"/v1/workspaces/ws_1/jobs/job_{rid}/cancel", headers=james)
-    assert r.status_code == 200 and r.json()["status"] == "cancelled"
+    r = farm["client"].post(f"{WS}/jobs/job_{rid}:cancel", headers=james)                  # CancelJob
+    assert r.status_code == 200 and r.json()["job"]["state"] == "STATE_CANCELLED", r.text
     assert claim(farm, "nixos") is None
     # the machine rendering one hears it at its next look
     assert report(farm, "studio", running["id"], progress=50)["status"] == "cancelled"
@@ -167,10 +170,10 @@ def test_what_a_split_needs(farm):
     for params, why in (({"file": "/loft/shot.blend", "frames": "1-50"}, "share_file(as_is=True)"),
                         ({"file": "messageboard://asset/5"}, "give the frames"),
                         ({"file": "messageboard://asset/5", "frames": "1-50", "output": "/x"}, "leave out output")):
-        text, err = call(c, scene, "run_on_machine", command="blender.render", split=True, params=params)
+        text, err = call(c, scene, "create_job", kind="blender.render", split=True, params={"extension": params})
         assert err and why in text, text
-    text, err = call(c, scene, "run_on_machine", command="blender.render", split=True, machine="nixos",
-                     params={"file": "messageboard://asset/5", "frames": "1-50"})
-    assert err and "leave out machine" in text
-    text, err = call(c, scene, "run_on_machine", command="resolve.render", split=True, params={})
-    assert err and "can be split" in text
+    text, err = call(c, scene, "create_job", kind="blender.render", split=True, machine="nixos",
+                     params={"extension": {"file": "messageboard://asset/5", "frames": "1-50"}})
+    assert err and "leave out job.machine" in text, text
+    text, err = call(c, scene, "create_job", kind="resolve.render", split=True, params={"extension": {}})
+    assert err and "can be split" in text, text

@@ -8,7 +8,7 @@ import XCTest
 /// request each choice sends core, what the card shows after, core's refusals in its words, and who sees Delete….
 @MainActor
 final class TaskCloseTests: XCTestCase {
-    /// what core was sent: "POST /v1/workspaces/ws_1/items/item_1/moves {"outcome":"not_planned","to":"done"}"
+    /// what core was sent: "POST /v1/workspaces/ws_1/tasks/task_1:transition {"outcome":"OUTCOME_NOT_PLANNED",…}"
     private let sent = Locked<[String]>([])
 
     // MARK: Close as
@@ -16,7 +16,7 @@ final class TaskCloseTests: XCTestCase {
     func testDoneSendsAMoveToDoneCompleted() async throws {
         let model = try await board("done")
         await model.closeTask("item_1", as: .done)
-        XCTAssertEqual(moves(), [#"POST /v1/workspaces/ws_1/items/item_1/moves {"outcome":"completed","to":"done"}"#])
+        XCTAssertEqual(moves(), [#"POST \#(Typed.path("/tasks/task_1:transition")) {"outcome":"OUTCOME_COMPLETED","task":{"id":{"value":"task_1"}},"to":"done"}"#])
         let it = try XCTUnwrap(model.projects.items["item_1"])
         XCTAssertEqual(it.category, "done")
         XCTAssertNil(ProjectsModel.outcome(of: it))                 // done is done: nothing more on its card
@@ -27,7 +27,7 @@ final class TaskCloseTests: XCTestCase {
     func testNotNeededSendsAMoveToDoneNotPlanned() async throws {
         let model = try await board("notneeded")
         await model.closeTask("item_1", as: .notNeeded)
-        XCTAssertEqual(moves(), [#"POST /v1/workspaces/ws_1/items/item_1/moves {"outcome":"not_planned","to":"done"}"#])
+        XCTAssertEqual(moves(), [#"POST \#(Typed.path("/tasks/task_1:transition")) {"outcome":"OUTCOME_NOT_PLANNED","task":{"id":{"value":"task_1"}},"to":"done"}"#])
         let it = try XCTUnwrap(model.projects.items["item_1"])
         XCTAssertEqual(it.state, "Done")
         XCTAssertEqual(ProjectsModel.outcome(of: it), "Not needed")
@@ -37,7 +37,7 @@ final class TaskCloseTests: XCTestCase {
     func testDuplicateSendsItsOriginalAndTheCardLinksIt() async throws {
         let model = try await board("duplicate")
         await model.closeTask("item_1", as: .duplicate(of: "MB-3"))
-        XCTAssertEqual(moves(), [#"POST /v1/workspaces/ws_1/items/item_1/moves {"duplicate_of":"MB-3","outcome":"duplicate","to":"done"}"#])
+        XCTAssertEqual(moves(), [#"POST \#(Typed.path("/tasks/task_1:transition")) {"duplicateOf":{"ref":"MB-3"},"outcome":"OUTCOME_DUPLICATE","task":{"id":{"value":"task_1"}},"to":"done"}"#])
         let it = try XCTUnwrap(model.projects.items["item_1"])
         XCTAssertEqual(it.duplicateKeys, ["MB-3"])                     // core's copy, read after the move
         XCTAssertEqual(ProjectsModel.outcome(of: it), "Duplicate of MB-3")
@@ -89,7 +89,7 @@ final class TaskCloseTests: XCTestCase {
         XCTAssertEqual(ask.name, "MB-1")
         XCTAssertEqual(TaskCloseAsks.deleteLine(ask), "“Ship the relay” goes for good, with its moves, evidence and links. This can't be undone.")
         await model.deleteTask("item_1")
-        XCTAssertEqual(sent.withLock { $0.filter { $0.hasPrefix("DELETE") } }, ["DELETE /v1/workspaces/ws_1/items/item_1 "])
+        XCTAssertEqual(sent.withLock { $0.filter { $0.hasPrefix("DELETE") } }, ["DELETE \(Typed.path("/tasks/task_1")) "])
         XCTAssertNil(model.projects.items["item_1"])
         XCTAssertFalse(model.projects.boards["MB"]?.contains("item_1") ?? true)
         XCTAssertTrue(model.projects.deleted.isSuperset(of: ["item_1", "MB-1"]))  // an open card on it puts itself away
@@ -151,30 +151,48 @@ final class TaskCloseTests: XCTestCase {
     // MARK: a stand-in core
 
     /// A board on MB with four tasks, as core lists them: MB-1 In progress (the one closed here), MB-2 In progress,
-    /// MB-3 Todo, MB-4 Done.
+    /// MB-3 Todo, MB-4 Done; no epics.
     private func board(_ name: String, role: String = "owner", refuseMove: String? = nil,
                        refuseDelete: String? = nil) async throws -> AppModel {
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_taskclose_\(name)")
         let closed = Locked<String?>(nil)                            // MB-1 as core has it after the move
         let sent = sent
+        let mb = Typed.projectSummary(1, key: "MB", title: "Message Board")
+        let first = Typed.task(1, "Ship the relay", "In progress", "active", rank: "a")
         BoardV1.answer(api, with: Recorder { method, path, body in
             if method != "GET" { sent.withLock { $0.append("\(method) \(path) \(body)") } }
             switch (method, path) {
-            case ("GET", "/v1/me"):
-                return (200, #"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "\#(role)"}]}"#)
-            case ("GET", "/v1/workspaces/ws_1/items"):
-                return (200, #"{"items": [\#(Self.task(1, "Ship the relay", "In progress", "active", rank: "a")), \#(Self.task(2, "Watch the relay", "In progress", "active", rank: "b")), \#(Self.task(3, "Read the logs", "Todo", "todo", rank: "c")), \#(Self.task(4, "Old relay", "Done", "done", rank: "d", outcome: "completed"))], "next": null}"#)
-            case ("GET", "/v1/workspaces/ws_1/items/item_1"):
-                return (200, closed.withLock { $0 } ?? Self.task(1, "Ship the relay", "In progress", "active", rank: "a"))
-            case ("POST", "/v1/workspaces/ws_1/items/item_1/moves"):
+            case ("GET", Typed.mePath):
+                return (200, #"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_\#(role.uppercased())"}]}}"#)
+            case ("GET", Typed.path("/tasks")):
+                return (200, Typed.string(["tasks": [first, Typed.task(2, "Watch the relay", "In progress", "active", rank: "b"),
+                                                     Typed.task(3, "Read the logs", rank: "c"),
+                                                     Typed.task(4, "Old relay", "Done", "done", rank: "d",
+                                                                work: ["outcome": "OUTCOME_COMPLETED", "closedAt": Typed.at])],
+                                           "linked": Typed.linkedItems(projects: [mb])]))
+            case ("GET", Typed.path("/epics")):
+                return (200, "{}")
+            case ("GET", Typed.path("/tasks/task_1")):
+                return (200, closed.withLock { $0 } ?? Typed.string(["task": first, "linked": Typed.linkedItems(projects: [mb])]))
+            case ("POST", Typed.path("/tasks/task_1:transition")):
                 if let refuseMove { return (400, #"{"error": {"code": "invalid_request", "message": "\#(refuseMove)"}}"#) }
                 let o = try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any] ?? [:]
-                let outcome = o["outcome"] as? String, original = o["duplicate_of"] as? String
-                closed.withLock { $0 = Self.task(1, "Ship the relay", "Done", "done", rank: "a", outcome: outcome, duplicates: original.map { [$0] } ?? [], revision: 2) }
-                return (201, #"{"id": "move_7", "item": "item_1", "from_state": "In progress", "to_state": "Done", "from_category": "active", "to_category": "done", "by": "james", "at": "2026-10-21T09:30:00Z"}"#)
-            case ("DELETE", "/v1/workspaces/ws_1/items/item_1"):
+                var work: [String: Any] = ["closedAt": Typed.at]
+                work["outcome"] = o["outcome"]
+                var extra: [String: Any] = [:]
+                var tasks = [Typed.taskSummary(1, "Ship the relay", "Done", "done")]
+                if (o["duplicateOf"] as? [String: Any])?["ref"] as? String == "MB-3" {
+                    extra["duplicateOf"] = Typed.id("task", 3)
+                    tasks.append(Typed.taskSummary(3, "Read the logs"))
+                }
+                let after = Typed.task(1, "Ship the relay", "Done", "done", rank: "a", revision: 2, work: work, extra: extra)
+                let linked = Typed.linkedItems(tasks: tasks, projects: [mb])
+                closed.withLock { $0 = Typed.string(["task": after, "linked": linked]) }
+                return (200, Typed.string(["task": after, "linked": linked,
+                                           "move": Typed.move(7, task: 1, from: ("In progress", "active"), to: ("Done", "done"), by: 1)]))
+            case ("DELETE", Typed.path("/tasks/task_1")):
                 if let refuseDelete { return (409, #"{"error": {"code": "conflict", "message": "\#(refuseDelete)"}}"#) }
-                return (204, "")
+                return (200, "{}")
             default:
                 return (404, #"{"error": {"code": "not_found", "message": "Not Found"}}"#)
             }
@@ -187,20 +205,13 @@ final class TaskCloseTests: XCTestCase {
         return model
     }
 
-    nonisolated private static func task(_ n: Int, _ title: String, _ state: String, _ category: String, rank: String,
-                             outcome: String? = nil, duplicates: [String] = [], revision: Int = 1) -> String {
-        let o = outcome.map { "\"\($0)\"" } ?? "null"
-        let d = duplicates.map { "\"\($0)\"" }.joined(separator: ", ")
-        return #"{"id": "item_\#(n)", "ref": "MB-\#(n)", "level": "task", "kind": "task", "title": "\#(title)", "state": "\#(state)", "category": "\#(category)", "outcome": \#(o), "duplicates": [\#(d)], "project": "MB", "rank": "\#(rank)", "ready": true, "revision": \#(revision), "created_at": "2026-10-21T08:00:00Z", "updated_at": "2026-10-21T08:00:00Z"}"#
-    }
-
     /// The moves sent, in order.
-    private func moves() -> [String] { sent.withLock { $0.filter { $0.contains("/moves") } } }
+    private func moves() -> [String] { sent.withLock { $0.filter { $0.contains(":transition") } } }
 }
 
 /// Core's answers from a closure that sees each request's body as one line, its keys sorted (StubTransport doesn't
-/// see bodies).
-private struct Recorder: ClientTransport {
+/// see bodies). The projects tests share it.
+struct Recorder: ClientTransport {
     let answer: @Sendable (_ method: String, _ path: String, _ body: String) async throws -> (Int, String)
 
     func send(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String) async throws -> (HTTPResponse, HTTPBody?) {

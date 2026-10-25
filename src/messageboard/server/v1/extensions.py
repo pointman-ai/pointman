@@ -27,6 +27,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from ...extensions import manifest
+from ...typed import jobparams
 from .. import (agent_extensions, audit, dependencies, ext_scope, extension_releases, github, github_app,
                mcp_servers, node_binding, oauth, sessions, sign_ins, upgrades, vault)
 from .. import db as core_db
@@ -412,6 +413,10 @@ def _packaged(request: Request, c: sqlite3.Connection, w: Workspace, p, ext: str
                                                f"(PUT …/extensions/{ext} with `nodes`)")
     got = extension_releases.manifests(getattr(request.app.state.ctx, "registry", None), c, workspace_id=w.id).get(ext)
     if got is None:
+        if _agent(p):   # (it can't add one: say who can, as CreateExtension does)
+            raise ApiError(404, "not_found", f"no such extension: {ext} isn't in the workspace's catalogue, and "
+                                             "bringing one in is a person's: ask an owner or admin to run "
+                                             "`pointman add` for it")
         raise not_found("extension")
     return got[0]
 
@@ -578,9 +583,9 @@ def put_mcp_server(name: str, body: McpExtensionIn, request: Request, w: Workspa
     --url`, with no card; James, thread 649 [12198]), whole: a new one, or the one of that name replaced. Its
     headers (http) or env (stdio) name vault secrets you may use (secret:NAME), never values. Left out, `nodes` is
     "all". Never its agents: a replaced one keeps its grants, and a new one has those its name was granted before
-    (Allow, request_access), else none until PUT …/agents/{handle}. Each node with an agent it changes for writes
+    (Allow, ask_mcp_server), else none until PUT …/agents/{handle}. Each node with an agent it changes for writes
     that agent's MCP config again and restarts its session when it's next idle."""
-    _changer(w, p, "set up its MCP servers (an agent asks for one with request_access)")
+    _changer(w, p, "set up its MCP servers (an agent asks for one with ask_mcp_server)")
     registry = getattr(request.app.state.ctx, "registry", None)
     taken = set(extension_releases.manifests(registry, c, workspace_id=w.id)) | {"github"}
     try:
@@ -685,7 +690,7 @@ def _queue_sign_in(request: Request, c, w: Workspace, p, ext: str, nodes) -> int
         rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
                                                  created_at, updated_at)
                            VALUES ('oauth_start', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (core_db.dumps({"extension": ext, "person": p.handle, "started_by": p.handle}),
+                        (core_db.dumps(jobparams.params("oauth_start", {"extension": ext, "person": p.handle, "started_by": p.handle})),
                          p.handle, p.member_id, machine, w.id, t, t)).fetchone()[0]
         audit.by(c, p, "extension.sign_in", ext, {"machine": machine, "nodes": nodes}, w.id)
     return rid
@@ -793,7 +798,7 @@ def remove_extension(ext: str, request: Request, w: Workspace = Depends(workspac
     workspace's catalogue, every version (`{removed, versions}`): nodes that have it keep it until it's removed
     there, and GitHub's next release adds it again. Owners and admins, or one of the workspace's nodes."""
     if c.execute("SELECT 1 FROM mcp_servers WHERE workspace_id = ? AND name = ?", (w.id, ext)).fetchone():
-        _changer(w, p, "set up its MCP servers (an agent asks for one with request_access)")
+        _changer(w, p, "set up its MCP servers (an agent asks for one with ask_mcp_server)")
         with core_db.transaction(c):
             s = mcp_servers.remove(c, w.id, ext)
             audit.by(c, p, "mcp_server.remove", ext, {"transport": s["transport"], "agents": s["agents"],

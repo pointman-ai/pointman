@@ -1,0 +1,20 @@
+{
+ "kind": "cancel",
+ "frames": [
+  {
+   "name": "cancel",
+   "from": "core",
+   "today": {
+    "t": "cancel",
+    "id": 412
+   },
+   "typed": {
+    "cancel": {
+     "id": {
+      "value": "job_412"
+     }
+    }
+   }
+  }
+ ]
+}

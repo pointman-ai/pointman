@@ -1152,7 +1152,7 @@ impl WakeConfig {
         let q = |s: &str| py_json(&json!(s));
         let mut lines = vec![
             "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,".to_string(),
-            "# or replied to on Pointman. Managed with `pointman agents add|remove|list`.".to_string(),
+            "# or replied to on Pointman. Managed with `pointman agents add|remove`.".to_string(),
             format!("claude = {}", q(&self.claude)),
             format!("allowed_tools = {}   # skip the permission check for these", py_json(&json!(self.allowed_tools))),
             format!(
@@ -1188,21 +1188,6 @@ impl WakeConfig {
             lines.push(String::new());
         }
         lines.join("\n")
-    }
-
-    /// `pointman agents list`'s lines.
-    pub fn list_lines(&self, path: &Path) -> Vec<String> {
-        let mut out = vec![format!("claude: {}", self.claude)];
-        for a in &self.agents {
-            let model =
-                a.model.as_deref().filter(|m| !m.is_empty()).map(|m| format!("  (model {m})")).unwrap_or_default();
-            out.push(format!("  @{:<12} {}{model}", a.handle, a.dir.display()));
-        }
-        if self.agents.is_empty() {
-            out.push("  no agents wake yet: pointman agents add <handle> --dir <folder>".into());
-        }
-        out.push(format!("config: {}", path.display()));
-        out
     }
 }
 
@@ -1304,16 +1289,11 @@ pub struct Agents<'a> {
     pub model: Option<&'a str>,
 }
 
-/// `pointman agents add|list|remove` (cmd_wake): which agents this machine starts a session for when they're
-/// mentioned, in wake.toml. What an agent gets is `pointman agent <name> add` (thread 7431 [13773]).
+/// `pointman agents add|remove` (cmd_wake): which agents this machine starts a session for when they're mentioned,
+/// in wake.toml (`pointman status` shows this node's agents). What an agent gets is `pointman agent <name> add`
+/// (thread 7431 [13773]).
 pub fn agents(a: &Agents, path: &Path, home: &Path, out: &mut dyn Write) -> Result<()> {
     let mut cfg = load_wake(path, home)?;
-    if a.action == "list" {
-        for line in cfg.list_lines(path) {
-            writeln!(out, "{line}")?;
-        }
-        return Ok(());
-    }
     let Some(handle) = a.handle.filter(|h| !h.is_empty()) else {
         bail!("which agent? e.g. pointman agents add scene --dir ~/Documents/youtube/scene")
     };
@@ -1400,8 +1380,8 @@ pub fn spawn(a: &Spawn, w: SpawnWith, m: &mut dyn Machine, out: &mut dyn Write) 
     if let Some(p) = a.profile.filter(|p| !p.is_empty()) {
         words.extend(["--profile".to_string(), p.to_string()]);
     }
-    let said = match (w.run_command)(&words.join(" ")) {
-        Ok(said) => said,
+    let answer = match (w.run_command)(&words.join(" ")) {
+        Ok(answer) => answer,
         // core knows this machine by another name: it picks, as /spawn does
         Err(e) if node.is_none() && e.to_string().contains("no machine called") => {
             let words: Vec<&str> = words.iter().map(String::as_str).filter(|x| *x != w.here).collect();
@@ -1409,20 +1389,11 @@ pub fn spawn(a: &Spawn, w: SpawnWith, m: &mut dyn Machine, out: &mut dyn Write) 
         }
         Err(e) => return Err(e),
     };
-    let (said, setup) = (said["reply"].as_str().unwrap_or_default(), &said["setup"]);
+    let said = answer["reply"].as_str().unwrap_or_default();
     writeln!(out, "{}", said.replace("**", ""))?;
-    if setup.is_object() {
-        // core holds it until an owner allows what its profile needs (thread 7431 [13370], [13381]); its reply says
-        // whose card it is ("First, its setup waits for @james to approve it: …"), else this line does
-        let who: Vec<&str> = setup["for"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-        if who.is_empty() || !who.iter().all(|w| said.contains(w)) {
-            let with = match who.as_slice() {
-                [] => "the workspace's owners".to_string(),
-                [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-                _ => who.join(""),
-            };
-            writeln!(out, "@{handle} waits on its setup card, with {with}: it's spawned once they allow it.")?;
-        }
+    if answer["setup"].is_object() {
+        // core holds it until an owner allows what its profile needs (thread 7431 [13370], [13381]), and its reply
+        // says whose card it is ("First, its setup waits for @james to approve it: …"): nothing opens yet
         return Ok(());
     }
     if !said.contains(&format!(" on {},", w.here)) || a.no_open || !m.tty() {
@@ -1446,8 +1417,8 @@ pub fn run_command(core: &Core, text: &str) -> Result<String> {
     Ok(command(core, text)?["reply"].as_str().unwrap_or_default().to_string())
 }
 
-/// [`run_command`], core's answer whole (CommandResult): its `reply`, and a spawn's `setup` {approval, for} when it
-/// waits on its setup card (AP4, MB-402).
+/// [`run_command`], core's answer whole (RunCommandResponse): its `reply`, and a spawn's `setup` {approval, decides}
+/// when it waits on its setup card (AP4, MB-402).
 pub fn command(core: &Core, text: &str) -> Result<Value> {
     super::slash::send(core, text, None)
 }
@@ -1806,7 +1777,7 @@ pub fn spawn_here(a: &Spawn) -> Result<()> {
         if person.is_none() {
             // twice at most: once more without this machine's name, if core knows it by another
             let card =
-                api::Card::new(format!("Run {}", text.trim()), 2).route("POST", "/v1/workspaces/{ws}/commands/run");
+                api::Card::new(format!("Run {}", text.trim()), 2).route("POST", &super::slash::run_route("spawn"));
             person = Some(board.as_person(card)?);
         }
         command(person.as_ref().expect("set above"), text)
@@ -1818,7 +1789,7 @@ pub fn spawn_here(a: &Spawn) -> Result<()> {
 
 pub fn despawn_here(name: &str) -> Result<()> {
     let h = name.trim_start_matches('@').to_lowercase();
-    let card = api::Card::new(format!("Run /despawn {h}"), 1).route("POST", "/v1/workspaces/{ws}/commands/run");
+    let card = api::Card::new(format!("Run /despawn {h}"), 1).route("POST", &super::slash::run_route("despawn"));
     println!("{}", despawn(&super::board()?.as_person(card)?, name)?);
     Ok(())
 }
@@ -2005,25 +1976,19 @@ mod tests {
     }
 
     // wake.py's `save` of a config with two agents: the keys only wake.py used drop out of what's written
-    const WAKE_PY_TOML: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman agents add|remove|list`.\nclaude = \"/opt/homebrew/bin/claude\"\npermission_mode = \"auto\"   # auto: Claude Code's safety checks, no prompts\nmax_minutes = 30             # stop a run after this long; 0: no limit\nmax_budget_usd = 2.5         # per run; 0: no cap (the Claude Code subscription)\nmax_concurrent = 3          # runs at once; 0: no limit\nmax_runs_per_hour = 12     # per agent: stops agents waking each other in a loop\nmodel = \"\"              # empty: Claude Code's default\nprompt = \"v4\"             # wake prompt version (bench/agents compares them)\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nlive_runs = true   # a post in a running session's thread goes into it, not after it\nboard_mcp = \"local\"   # local: runs reach the board through `mb mcp`; node: through the Rust node's stream (`pointman-node mcp`, else `mb mcp`); remote: its /mcp\nresident_idle_minutes = 30   # a resident session idle this long is put away\n\n[[agents]]\nhandle = \"scene\"\ndir = \"/h/Documents/youtube/sc\\u00e8ne\"\nmodel = \"opus\"\n\n[[agents]]\nhandle = \"thumbs\"\ndir = \"/h/agents/thumbs\"\nmcp = \"all\"   # all: every MCP server; board: the board + the project's own\ntype = \"codex\"   # Codex CLI\nresident = true   # lives in the node (docs/dev/sessions.md)\nbehaviors = [\"karpathy\"]   # installed extensions whose guidance its wakes add\nmcp_servers = [\"spacesheep\", \"claude.ai Google Drive\"]   # from your Claude Code config, for its runs too\n";
-    // what `pointman agents` writes of it, and `pointman agents list`
-    const WAKE_TOML: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman agents add|remove|list`.\nclaude = \"/opt/homebrew/bin/claude\"\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nboard_mcp = \"local\"   # local or node: agents reach the board through this machine's node; remote: core's /mcp\n\n[[agents]]\nhandle = \"scene\"\ndir = \"/h/Documents/youtube/sc\\u00e8ne\"\nmodel = \"opus\"\n\n[[agents]]\nhandle = \"thumbs\"\ndir = \"/h/agents/thumbs\"\nmcp = \"all\"   # all: every MCP server; board: the board + the project's own\ntype = \"codex\"   # Codex CLI\nmcp_servers = [\"spacesheep\", \"claude.ai Google Drive\"]   # from your Claude Code config, for its runs too\n";
-    const WAKE_LIST: &str = "claude: /opt/homebrew/bin/claude\n  @scene        /h/Documents/youtube/scène  (model opus)\n  @thumbs       /h/agents/thumbs\nconfig: /tmp/wake.toml\n";
-    const WAKE_DEFAULTS: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman agents add|remove|list`.\nclaude = \"claude\"\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nboard_mcp = \"local\"   # local or node: agents reach the board through this machine's node; remote: core's /mcp\n";
-    const DEFAULTS_LIST: &str =
-        "claude: claude\n  no agents wake yet: pointman agents add <handle> --dir <folder>\nconfig: /tmp/wake.toml\n";
-
+    const WAKE_PY_TOML: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman agents add|remove`.\nclaude = \"/opt/homebrew/bin/claude\"\npermission_mode = \"auto\"   # auto: Claude Code's safety checks, no prompts\nmax_minutes = 30             # stop a run after this long; 0: no limit\nmax_budget_usd = 2.5         # per run; 0: no cap (the Claude Code subscription)\nmax_concurrent = 3          # runs at once; 0: no limit\nmax_runs_per_hour = 12     # per agent: stops agents waking each other in a loop\nmodel = \"\"              # empty: Claude Code's default\nprompt = \"v4\"             # wake prompt version (bench/agents compares them)\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nlive_runs = true   # a post in a running session's thread goes into it, not after it\nboard_mcp = \"local\"   # local: runs reach the board through `mb mcp`; node: through the Rust node's stream (`pointman-node mcp`, else `mb mcp`); remote: its /mcp\nresident_idle_minutes = 30   # a resident session idle this long is put away\n\n[[agents]]\nhandle = \"scene\"\ndir = \"/h/Documents/youtube/sc\\u00e8ne\"\nmodel = \"opus\"\n\n[[agents]]\nhandle = \"thumbs\"\ndir = \"/h/agents/thumbs\"\nmcp = \"all\"   # all: every MCP server; board: the board + the project's own\ntype = \"codex\"   # Codex CLI\nresident = true   # lives in the node (docs/dev/sessions.md)\nbehaviors = [\"karpathy\"]   # installed extensions whose guidance its wakes add\nmcp_servers = [\"spacesheep\", \"claude.ai Google Drive\"]   # from your Claude Code config, for its runs too\n";
+    // what `pointman agents` writes of it
+    const WAKE_TOML: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman agents add|remove`.\nclaude = \"/opt/homebrew/bin/claude\"\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nboard_mcp = \"local\"   # local or node: agents reach the board through this machine's node; remote: core's /mcp\n\n[[agents]]\nhandle = \"scene\"\ndir = \"/h/Documents/youtube/sc\\u00e8ne\"\nmodel = \"opus\"\n\n[[agents]]\nhandle = \"thumbs\"\ndir = \"/h/agents/thumbs\"\nmcp = \"all\"   # all: every MCP server; board: the board + the project's own\ntype = \"codex\"   # Codex CLI\nmcp_servers = [\"spacesheep\", \"claude.ai Google Drive\"]   # from your Claude Code config, for its runs too\n";
+    const WAKE_DEFAULTS: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman agents add|remove`.\nclaude = \"claude\"\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nboard_mcp = \"local\"   # local or node: agents reach the board through this machine's node; remote: core's /mcp\n";
     #[test]
     fn wake_toml_reads_and_writes_as_wake_py() {
         let cfg = WakeConfig::parse(WAKE_TOML, "/elsewhere/claude", Path::new("/h")).unwrap();
         assert_eq!(cfg.text(), WAKE_TOML);
-        assert_eq!(cfg.list_lines(Path::new("/tmp/wake.toml")).join("\n") + "\n", WAKE_LIST);
         let thumbs = cfg.agent("thumbs").unwrap();
         assert_eq!((thumbs.kind.as_str(), thumbs.mcp.as_str()), ("codex", "all"));
         assert_eq!(WakeConfig::parse(WAKE_PY_TOML, "/elsewhere/claude", Path::new("/h")).unwrap().text(), WAKE_TOML);
         let none = WakeConfig::defaults("claude");
         assert_eq!(none.text(), WAKE_DEFAULTS);
-        assert_eq!(none.list_lines(Path::new("/tmp/wake.toml")).join("\n") + "\n", DEFAULTS_LIST);
         // a hand-written file: `~`, an @ and capitals in the handle, the machine's claude when it names none
         let cfg =
             WakeConfig::parse("[[agents]]\nhandle = \"@Scene\"\ndir = \"~/x/\"\n", "/c", Path::new("/h")).unwrap();
@@ -2092,9 +2057,8 @@ mod tests {
             run("remove", Some("scene"), None, None).unwrap(),
             "@scene no longer wakes by itself.\nThe Mac agent picks this up within a few seconds.\n"
         );
-        let listed = run("list", None, None, None).unwrap();
-        assert!(listed.contains("  @thumbs ") && !listed.contains("@scene"), "{listed}");
-        assert!(listed.ends_with(&format!("config: {}\n", path.display())));
+        let left = std::fs::read_to_string(&path).unwrap();
+        assert!(left.contains("handle = \"thumbs\"") && !left.contains("handle = \"scene\""), "{left}");
     }
 
     // install-macos.sh --alone's job as plistlib writes it, and install-linux.sh --alone's unit
@@ -2937,7 +2901,7 @@ mod tests {
         here_now.set(false);
         let r = go(Spawn { name: "docs", rest: &[], profile: None, node: None, no_open: true }, &mut m, &|t| {
             if t.contains("studio") {
-                Err(anyhow!("POST /v1/workspaces/ws_1/commands/run: 400 no machine called 'studio'"))
+                Err(anyhow!("server: no machine called 'studio'"))
             } else {
                 Ok("Spawning docs: Claude Code on mac".into())
             }
@@ -2999,7 +2963,7 @@ mod tests {
     /// A spawn from a profile that needs setting up first (AP4, MB-402): core holds it on its setup card, so the
     /// command says who has the card and ends, with nothing to wait for or open here.
     #[test]
-    fn a_spawn_waiting_on_its_setup_card_says_who_has_it() {
+    fn a_spawn_waiting_on_its_setup_card_says_so_and_opens_nothing() {
         let opened = std::cell::Cell::new(false);
         let go = |answer: Value| {
             let on = || false;
@@ -3014,22 +2978,11 @@ mod tests {
             spawn(&a, with, &mut m, &mut out).unwrap();
             (text(out), m.slept)
         };
-        let reply = "Spawning **ux2** from Loupe on studio, once its setup card is allowed";
-        let (said, slept) = go(json!({"reply": reply, "setup": {"approval": "apr_3", "for": ["@james"]}}));
-        assert_eq!(
-            said,
-            "Spawning ux2 from Loupe on studio, once its setup card is allowed\n\
-             @ux2 waits on its setup card, with @james: it's spawned once they allow it.\n"
-        );
-        assert_eq!((slept, opened.get()), (Duration::ZERO, false));
-        let (said, _) = go(json!({"reply": reply, "setup": {"approval": "apr_3", "for": ["@james", "@ana", "@bo"]}}));
-        assert!(said.ends_with("with @james, @ana and @bo: it's spawned once they allow it.\n"), "{said}");
-        let (said, _) = go(json!({"reply": reply, "setup": {"approval": "apr_3"}}));
-        assert!(said.ends_with("with the workspace's owners: it's spawned once they allow it.\n"), "{said}");
-        // core's reply says whose card it is (spawning.from_terminal): said once, not again
+        // core's reply says whose card it is (spawning.from_terminal), and nothing opens yet
         let reply = "Spawning **ux2** from the loupe profile: Claude Code on studio, working in `~/agents/ux2`.\n\n\
                      First, its setup waits for @james and @ana to approve it: install opendesign on studio.";
-        let (said, slept) = go(json!({"reply": reply, "setup": {"approval": "apr_3", "for": ["@james", "@ana"]}}));
+        let setup = json!({"approval": {"value": "apr_3"}, "decides": [{"value": "mem_1"}, {"value": "mem_4"}]});
+        let (said, slept) = go(json!({"reply": reply, "setup": setup}));
         assert_eq!(said, format!("{}\n", reply.replace("**", "")));
         assert_eq!((slept, opened.get()), (Duration::ZERO, false));
     }

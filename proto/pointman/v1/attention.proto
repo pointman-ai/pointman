@@ -1,0 +1,236 @@
+// What's for you and how far you've read (TYPES-5): your inbox, Needs you and its records, unread mentions, read
+// states, the side threads you follow, and the visits the apps log. Each resource's address names its routes; the
+// calls are in attention_service.proto.
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/conversations.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/projects.proto";
+
+// A post that's for you, and why (docs/dev/replies.md): what your inbox lists, newest first. Not every post in
+// threads you're in.
+message InboxItem {
+  option (google.api.resource) = {
+    type: "pointman.ai/InboxItem"
+    pattern: "workspaces/{workspace}/inbox/{post}"
+    plural: "inbox"
+  };
+  Post post = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Why it's for you: the first reason that holds.
+  Why why = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Newer than what you've seen of your inbox.
+  bool unread = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // It notifies you (alerts.py): it's in your Needs you, @mentions you or is a DM with you. The apps put up a banner
+  // for these only.
+  bool alert = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  enum Why {
+    WHY_UNSPECIFIED = 0;
+    WHY_JOB = 1;      // the result of a job you asked for, posted as you
+    WHY_NEEDS = 2;    // it needs you, or puts a decision to you
+    WHY_MENTION = 3;  // it @mentions you
+    WHY_DM = 4;       // in a DM you're in
+    WHY_REPLY = 5;    // it answers a post of yours
+    WHY_SIDE = 6;     // in a side thread you follow
+    WHY_THREAD = 7;   // a person's post in a thread you're in: an agent's TakeInbox has these, as they wake it
+  }
+}
+
+// What's waiting on you: a decision put to you, an agent's question or request, or a run your post woke that's
+// stuck or lost its machine. What Needs you lists, newest first, beside its records.
+message NeedsYouItem {
+  option (google.api.resource) = {
+    type: "pointman.ai/NeedsYouItem"
+    pattern: "workspaces/{workspace}/needsYou/{post}"
+    plural: "needsYou"
+  };
+  Kind kind = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The post that needs you (a stuck run's: the post that woke it).
+  Post post = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_DECISION = 1;  // a decision put to you
+    KIND_QUESTION = 2;  // an agent's question for you
+    KIND_REQUEST = 3;   // an agent asking you to do something
+    KIND_STUCK = 4;     // a run your post woke has done nothing for 30 minutes
+    KIND_OFFLINE = 5;   // a run your post woke lost its machine's node
+  }
+}
+
+// An unread post that @mentions you in a channel, and where it is: what the channel's mention badge counts, so it
+// can open the first and then the next (MB-611).
+message UnreadMention {
+  option (google.api.resource) = {
+    type: "pointman.ai/UnreadMention"
+    pattern: "workspaces/{workspace}/channels/{channel}/mentions/{post}"
+  };
+  PostId post = 1 [(google.api.field_behavior) = IDENTIFIER];
+  ThreadId thread = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The post whose side thread it's in; unset: the thread's own stream.
+  optional PostId side_of = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// How far you've read a thread (as Google Chat's ThreadReadState): set it to mark the thread read.
+message ThreadReadState {
+  option (google.api.resource) = {
+    type: "pointman.ai/ThreadReadState"
+    pattern: "workspaces/{workspace}/threads/{thread}/readState"
+  };
+  ThreadId thread = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // The last post you've read.
+  optional PostId through = 2;
+}
+
+// How far you've read a channel: every thread in it started up to `through`, each to its newest post.
+message ChannelReadState {
+  option (google.api.resource) = {
+    type: "pointman.ai/ChannelReadState"
+    pattern: "workspaces/{workspace}/channels/{channel}/readState"
+  };
+  ChannelId channel = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // The newest thread you've read.
+  optional ThreadId through = 2;
+}
+
+// How far you've seen your inbox: what's older isn't unread.
+message InboxReadState {
+  option (google.api.resource) = { type: "pointman.ai/InboxReadState" pattern: "workspaces/{workspace}/inbox/readState" };
+  // The newest post you've seen.
+  optional PostId through = 1;
+  // Unread items in your inbox, in every workspace.
+  int32 unread = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// A side thread you follow (docs/dev/replies.md): you started it, replied in it, were @mentioned in it, or chose
+// to. Its replies come to your inbox.
+message Follow {
+  option (google.api.resource) = { type: "pointman.ai/Follow" pattern: "workspaces/{workspace}/follows/{post}" };
+  // The post whose side thread it is.
+  PostId post = 1 [(google.api.field_behavior) = IDENTIFIER];
+  ThreadId thread = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Its newest reply.
+  optional PostId latest = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Replies from others since where you've read it to.
+  int32 unread = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // You marked it done, and nothing new has come since.
+  bool done = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Why you follow it: kept from when you began.
+  Reason reason = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp followed_at = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_STARTED = 1;    // you started it
+    REASON_REPLIED = 2;    // you replied in it
+    REASON_MENTIONED = 3;  // you were @mentioned in it
+    REASON_MANUAL = 4;     // you chose to
+  }
+}
+
+// A record waiting on you (docs/dev/needs-you.md): a program, a node or an agent says it's blocked, done or failed,
+// with one button that does something about it.
+message NeedRecord {
+  option (google.api.resource) = { type: "pointman.ai/NeedRecord" pattern: "workspaces/{workspace}/needRecords/{record}" };
+  NeedRecordId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // Needs you shows blocked and error ones, and a done one until you've seen it.
+  State state = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // A blocked one's: what it's blocked on.
+  optional Kind kind = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The program that reported it (claude-code, terraform).
+  optional string app = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // One line.
+  optional string title = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // One line.
+  optional string msg = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // 0 to 100, when it's known.
+  optional int32 progress = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Its one button.
+  optional Action action = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Goes up each time it changes: give it when you acknowledge or dismiss it.
+  int64 version = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // It notifies you (alerts.py): blocked on you or failed, not done.
+  bool alert = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp updated_at = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The agent it's about, from its id.
+  optional MemberId agent = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The node it's from: its machine.
+  optional MachineId node = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The thread its button opens.
+  optional ThreadId thread = 14 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The post its button opens.
+  optional PostId post = 15 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_IDLE = 1;
+    STATE_WORKING = 2;
+    STATE_DONE = 3;
+    STATE_BLOCKED = 4;
+    STATE_ERROR = 5;
+  }
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_PERMISSION = 1;
+    KIND_QUESTION = 2;
+    KIND_AUTH = 3;
+    KIND_SETUP = 4;
+    KIND_DECISION = 5;
+  }
+
+  // One button: it opens a link, or runs a node's command as the person who taps it.
+  message Action {
+    // At most 40 characters, on one line.
+    string label = 1;
+    oneof does {
+      // A https:// or pointman:// link.
+      string open = 2;
+      // A node's command, run as you.
+      Command command = 3;
+    }
+  }
+  message Command {
+    // The command (resolve.marker_done).
+    string command = 1;
+    // The machine it runs on.
+    MachineId machine = 2;
+    // Its params: the command's own, free-form (at most 4,096 bytes of JSON), so a Struct.
+    google.protobuf.Struct params = 3;
+  }
+}
+
+// A visit (engage.py; thread 9495): a person opened a thread or a task, from somewhere, and stayed a while. What it
+// counts ranks search and suggestions.
+message Engagement {
+  option (google.api.resource) = {
+    type: "pointman.ai/Engagement"
+    pattern: "workspaces/{workspace}/engagements/{engagement}"
+  };
+  EngagementId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // What was opened.
+  oneof subject {
+    ThreadId thread = 2;
+    TaskRef task = 3;
+  }
+  Source source = 4;
+  // The search, when source is search.
+  optional string query = 5 [(buf.validate.field).string.max_len = 500];
+
+  // How they got there.
+  enum Source {
+    SOURCE_UNSPECIFIED = 0;
+    SOURCE_MENTION = 1;  // a mention: Needs you, the inbox
+    SOURCE_SEARCH = 2;   // a search result
+    SOURCE_LIST = 3;     // a list: a channel, the board, a project
+    SOURCE_PUSH = 4;     // a push notification
+    SOURCE_LINK = 5;     // a link in a post
+    SOURCE_OTHER = 6;
+  }
+}

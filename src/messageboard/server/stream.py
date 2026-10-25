@@ -11,6 +11,7 @@ MB_STREAM=1.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -24,13 +25,19 @@ import httpx
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from .. import __version__
+from ..typed import jsonout
+from ..typed import stream as wire
 from . import audit, board, db, ext_scope, node_binding, numbers, otel, panes, terminals
 from .v1 import events as v1_events
+from .v1.common import decode
 
 log = logging.getLogger("messageboard.stream")
 
-PROTOCOL = 1
-ACCEPTS = {PROTOCOL}               # this protocol and, from protocol 2, the one before (PRD step 0)
+PROTOCOL = 2                       # stream.proto's frames in protobuf's standard JSON (TYPES-12); 1 was `{"t": …}`
+ACCEPTS = {PROTOCOL}               # the switch is one release for every program: 1 isn't taken (TYPES-12)
+# a hello in protocol 1's `{"t": …}` (a build from before the switch) is told once, in the shape it reads
+OUTDATED_NODE = "this core speaks stream protocol 2, the typed frames: update this node (pointman upgrade)"
+OUTDATED_APP = "Pointman needs an update to talk to this server."
 PING_SECONDS = 20                  # what a node should ping at, and core's own (uvicorn's: keepalive below)
 HELLO_SECONDS = 10                 # a node that doesn't say hello by then is closed
 MAX_FRAME = 1 << 20                # a frame over 1 MiB is refused: big files go to the bucket, never here
@@ -64,9 +71,8 @@ class Node:
     kinds: list[str]
     token_name: str
     extensions: list[dict] = field(default_factory=list)   # [{id, version, state}] (docs/dev/extensions.md)
-    # the coding clients installed there, [{id, version, how}] (node/src/clients.rs): None from a node from before it
-    # said, whose spawns and wakes then go to it to decide
-    clients: list[dict] | None = None
+    # the coding clients installed there, [{id, version, how}] (node/src/clients.rs): a protocol-2 node always says
+    clients: list[dict] = field(default_factory=list)
     since: float = field(default_factory=db.now)
     last_seen: float = field(default_factory=db.now)
     send: Callable[[dict], Awaitable[None]] | None = field(default=None, repr=False)   # a frame to it (terminals)
@@ -130,13 +136,13 @@ class Streams:
 
     def clients_on(self, machine: str | None) -> set[str] | None:
         """The coding clients the stream nodes on this machine have installed (node/src/clients.rs), or None when
-        none of them says (a node from before it did, or none on the stream): its node decides then."""
-        said = [n.clients for n in list(self.nodes.values()) if machine and n.machine == machine and n.clients is not None]
+        none is on the stream."""
+        said = [n.clients for n in list(self.nodes.values()) if machine and n.machine == machine]
         return {c["id"] for cs in said for c in cs} if said else None
 
     def clients_of(self, machine: str | None) -> list[dict] | None:
-        """clients_on, each as its node says it ({id, version, how}): None when none of them says."""
-        said = [n.clients for n in list(self.nodes.values()) if machine and n.machine == machine and n.clients is not None]
+        """clients_on, each as its node says it ({id, version, how}): None when none is on the stream."""
+        said = [n.clients for n in list(self.nodes.values()) if machine and n.machine == machine]
         return [c for cs in said for c in cs] if said else None
 
     def kinds_on(self, machine: str | None) -> set[str]:
@@ -172,10 +178,10 @@ def _extensions(value) -> list[dict]:
             for e in (value or []) if isinstance(e, dict) and e.get("id")][:MAX_EXTENSIONS]
 
 
-def _clients(value) -> list[dict] | None:
-    """A node's clients as it said them, or None when it didn't (a node from before clients were extensions)."""
+def _clients(value) -> list[dict]:
+    """A node's clients as it said them: a protocol-2 hello and update always do, if only as none."""
     if not isinstance(value, list):
-        return None
+        return []
     return [{"id": str(c["id"])[:32], "version": str(c.get("version") or "")[:32], "how": str(c.get("how") or "")[:16]}
             for c in value if isinstance(c, dict) and c.get("id")][:16]
 
@@ -212,16 +218,36 @@ def refusal(e: numbers.Unbounded, *, to_node: bool) -> dict | None:
     its caller isn't left waiting; a node is sent an `error` saying why (it logs it and goes on); an app
     hears nothing (its terminals end on an `error`)."""
     msg = e.value if isinstance(e.value, dict) else {}
-    if msg.get("t") == "call":
-        return {"t": "reply", "id": msg.get("id"), "status": 400, "body": {"detail": e.why}}
+    kind = next(iter(msg), "a") if len(msg) == 1 else "a"         # a Frame's one key is its kind
+    if kind == "call" and isinstance(msg["call"], dict):
+        cid = str(msg["call"].get("id") or "0")
+        return {"t": "reply", "id": int(cid) if cid.isdigit() else 0, "status": 400, "body": {"detail": e.why}}
     if to_node:
-        return {"t": "error", "error": f"{str(msg.get('t') or 'a')[:32]} frame dropped: {e.why}"}
+        return {"t": "error", "error": f"{str(kind)[:32]} frame dropped: {e.why}"}
     return None
 
 
-def _event(e) -> dict:
-    data = e.model_dump(exclude={"cursor", "type"}, by_alias=True)   # as REST writes it: `from`, a decision's `for`
-    return {"t": "event", "cursor": e.cursor, "type": e.type, "data": data}
+def _answer(raw: bytes) -> str | None:
+    """A route's answer as a reply's body: its JSON text as the route wrote it, byte for byte; an answer that isn't
+    JSON as a JSON string of its text; none for an empty one."""
+    if not raw:
+        return None
+    try:
+        json.loads(raw)
+    except ValueError:
+        return json.dumps(raw.decode("utf-8", "replace"))
+    return raw.decode("utf-8", "replace")
+
+
+def read(text: str):
+    """One frame taken from a node or an app, as stream.proto's Frame and as the dict the relays check (terminals.frame,
+    panes.frame): (None, None) for one this core doesn't know (a kind or op from a later build: skipped, never
+    refused) or that isn't a Frame. Raises numbers.Unbounded for a number out of bounds, as before."""
+    numbers.loads(text)
+    f = wire.loads(text)
+    if f is None or f.WhichOneof("kind") is None:
+        return None, None
+    return f, wire.frame_dict(f)
 
 
 TERMINAL_KINDS_SQL = terminals.CORE_KINDS_SQL
@@ -348,36 +374,53 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         send_lock = asyncio.Lock()
         gone = SimpleNamespace(closed=False)
 
-        async def send(obj: dict) -> None:
-            """A frame to the node or app; once it's gone, nothing (a call finishing after a disconnect)."""
+        async def send(obj) -> None:
+            """A frame to the node or app, as stream.proto's Frame in the standard JSON: a Frame, or a relay's frame
+            dict made through the classes (typed/stream.py). Once it's gone, nothing (a call finishing after a
+            disconnect)."""
             if gone.closed:
+                return
+            f = obj if isinstance(obj, wire.Frame) else wire.frame_pb(obj)
+            if f is None:
+                log.error("stream: a %s frame that isn't one of stream.proto's, not sent", obj.get("t"))
                 return
             async with send_lock:
                 try:
-                    await ws.send_text(json.dumps(obj, separators=(",", ":")))
+                    await ws.send_text(wire.dumps(f))
                 except Exception:  # noqa: BLE001 - the other end went away mid-send
                     gone.closed = True
 
         try:
             first = await asyncio.wait_for(ws.receive(), HELLO_SECONDS)
-            hello = numbers.loads(first.get("text") or "")
+            raw = numbers.loads(first.get("text") or "")
         except (asyncio.TimeoutError, ValueError, WebSocketDisconnect):
             await ws.close(code=4400)
             return
-        if first.get("type") == "websocket.disconnect" or not isinstance(hello, dict):
+        if first.get("type") == "websocket.disconnect" or not isinstance(raw, dict):
             return
-        if hello.get("t") != "hello" or hello.get("protocol") not in ACCEPTS:
+        if "t" in raw:
+            # protocol 1's hello, from a build before the switch: the one frame core still writes in today's JSON,
+            # so it says why it's closed rather than seeing nothing it can read
+            with contextlib.suppress(Exception):
+                await ws.send_text(json.dumps({"t": "error", "error": OUTDATED_APP if is_app(p) else OUTDATED_NODE}))
+            await ws.close(code=4400)
+            return
+        f = wire.loads(first["text"])
+        said = f.WhichOneof("kind") if f is not None else None
+        if said not in ("node_hello", "app_hello") or getattr(f, said).protocol not in ACCEPTS:
             await send({"t": "error", "error": f"core speaks protocol {sorted(ACCEPTS)}; say hello with one of them"})
             await ws.close(code=4400)
             return
+        hello = wire.frame_dict(f)
         calls: set[asyncio.Task] = set()
 
-        async def run_call(msg: dict, name: str, vouch: bool) -> None:
-            """vouch: a node's, so /mcp calls carry X-MB-Node; an app's never do."""
-            cid = msg.get("id")
+        async def run_call(call, name: str, vouch: bool) -> None:
+            """One CallFrame, run in the process. vouch: a node's, so /mcp calls carry X-MB-Node; an app's never do. Its
+            body goes on as the JSON text it came as, and the answer's comes back as the route wrote it."""
+            cid = call.id
             t0 = time.perf_counter()
-            path = str(msg.get("path") or "")
-            method = str(msg.get("method") or "GET").upper()
+            path = call.path
+            method = (call.method or "GET").upper()
             if not path.startswith("/") or path.startswith("/v1/stream") or "://" in path:
                 await send({"t": "reply", "id": cid, "status": 400, "body": {"detail": "a path of core's API"}})
                 return
@@ -385,7 +428,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 # a file's bytes would be held whole in core's memory: those go over HTTPS
                 await send({"t": "reply", "id": cid, "status": 413, "body": {"detail": "fetch files over HTTPS"}})
                 return
-            headers = {k.lower(): str(v) for k, v in (msg.get("headers") or {}).items() if k.lower() in CALL_HEADERS}
+            headers = {k.lower(): str(v) for k, v in call.headers.items() if k.lower() in CALL_HEADERS}
             headers.setdefault("authorization", f"Bearer {token}")
             if vouch and (path == "/mcp" or path.startswith("/mcp/")):
                 headers["x-mb-node"] = token     # the node vouches for the session, as `mb mcp` does over HTTPS
@@ -395,25 +438,33 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             headers["x-mb-conn"] = f"stream:{conn_id}:{who}"
             headers.update(origin)
             content = None
-            if "body" in msg and msg["body"] is not None:
-                content = json.dumps(msg["body"]).encode()
+            if call.HasField("body"):
+                try:                                   # the body is text inside the frame: its numbers checked too
+                    numbers.loads(call.body)
+                except numbers.Unbounded as e:
+                    where = f"body.{e.why}" if ": " in e.why and not e.why.startswith("[") else f"body{e.why}" \
+                        if e.why.startswith("[") else f"body: {e.why}"
+                    await send({"t": "reply", "id": cid, "status": 400, "body": {"detail": where}})
+                    return
+                except ValueError:
+                    pass                               # not JSON: the route says so, as over HTTPS
+                content = call.body.encode()           # its JSON text, byte for byte
                 headers.setdefault("content-type", "application/json")
+            query = jsonout.as_json(call.query) if call.HasField("query") else None
             try:
-                resp = await inner.request(method, path, params=msg.get("query") or None, headers=headers,
-                                           content=content)
+                resp = await inner.request(method, path, params=query or None, headers=headers, content=content)
                 raw = resp.content
                 if len(raw) > MAX_REPLY:
-                    status, body = 413, {"detail": f"the answer is {len(raw):,} bytes; fetch it over HTTPS"}
+                    status, body = 413, json.dumps({"detail": f"the answer is {len(raw):,} bytes; fetch it over HTTPS"})
                 else:
-                    status = resp.status_code
-                    try:
-                        body = resp.json() if raw else None
-                    except ValueError:
-                        body = raw.decode("utf-8", "replace")
+                    status, body = resp.status_code, _answer(raw)
             except Exception as e:  # noqa: BLE001 - one call failing mustn't take the stream down
                 log.exception("stream: %s %s %s failed", name, method, path)
-                status, body = 500, {"detail": f"core failed this call: {type(e).__name__}"}
-            await send({"t": "reply", "id": cid, "status": status, "body": body})
+                status, body = 500, json.dumps({"detail": f"core failed this call: {type(e).__name__}"})
+            reply = wire.S.ReplyFrame(id=cid, status=status)
+            if body is not None:
+                reply.body = body
+            await send(wire.Frame(reply=reply))
             took = time.perf_counter() - t0
             otel.stream_call("node" if vouch else "app", method, status, took)
             log.info("stream: %s %s %s %d %.0f ms", name, method, path, status, took * 1000)
@@ -580,13 +631,15 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     await ws.close(code=1009)
                     return
                 try:
-                    msg = numbers.loads(text)             # NaN, Infinity, past ±2^53: no frame carries one
+                    f, msg = read(text)                   # NaN, Infinity, past ±2^53: no frame carries one
                 except numbers.Unbounded as e:
                     log.info("stream: %s sent a frame with %s", node.name, e.why)
                     await send(refusal(e, to_node=True))
                     continue
                 except (ValueError, RecursionError):     # not JSON, or nested past Python's limit: dropped
                     continue
+                if f is None:
+                    continue                             # a kind or op this core doesn't know: skipped
                 if isinstance(msg, dict) and msg.get("t") in ("term", "term_ctl"):
                     await streams.terminals.from_node(node, msg)    # relayed, never opened (terminals.py)
                     continue
@@ -608,12 +661,12 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     poke.set()
                     log.info("stream: %s now takes %s", node.name, node.kinds or "nothing")
                     continue
-                if isinstance(msg, dict) and msg.get("t") == "call":
+                if f.WhichOneof("kind") == "call":
                     if len(calls) >= MAX_IN_FLIGHT:
-                        await send({"t": "reply", "id": msg.get("id"), "status": 429,
+                        await send({"t": "reply", "id": f.call.id, "status": 429,
                                     "body": {"detail": f"at most {MAX_IN_FLIGHT} calls at once on one stream"}})
                         continue
-                    task = asyncio.create_task(run_call(msg, node.name, True))
+                    task = asyncio.create_task(run_call(f.call, node.name, True))
                     calls.add(task)
                     task.add_done_callback(calls.discard)
                     streams.inflight.add(task)
@@ -647,6 +700,26 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
 
         spaces: list[int] = []               # its person's workspaces, as of the last batch
 
+        def event_frames(outs) -> list:
+            """The events as typed frames, as this person may see them (typed/events.py through stream.proto's
+            EventFrame, with the summaries of what each names). One of a kind the .proto has no payload for is left
+            out, as ListEvents leaves it out; its cursor is still passed."""
+            conn = db.connect(db_path)
+            try:
+                frames = []
+                for e in outs:
+                    try:
+                        w = SimpleNamespace(id=decode("workspace", e.workspace)) if e.workspace else None
+                        f = wire.event_frame(SimpleNamespace(c=conn, p=p, ctx=ws.app.state.ctx, w=w), e)
+                    except Exception:  # noqa: BLE001 - one event that won't convert mustn't stop the rest
+                        log.exception("stream: event %s (%s) couldn't be made a frame", e.cursor, e.type)
+                        continue
+                    if f is not None:
+                        frames.append(f)
+                return frames
+            finally:
+                conn.close()
+
         def batch(after: int | None) -> tuple[list, int, bool]:
             conn = db.connect(db_path)
             try:
@@ -679,8 +752,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 events, last, gap = await asyncio.to_thread(batch, cursor)
                 if gap:
                     await send({"t": "gap", "cursor": f"evt_{last}"})
-                for e in events:
-                    await send(_event(e))
+                for f in await asyncio.to_thread(event_frames, events):
+                    await send(f)
                 cursor = last
                 if len(events) == EVENT_BATCH:
                     continue                 # more to come at once
@@ -705,13 +778,15 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     await ws.close(code=1009)
                     return
                 try:
-                    msg = numbers.loads(text)             # as a node's
+                    f, msg = read(text)                   # as a node's
                 except numbers.Unbounded as e:
                     log.info("stream: app %s sent a frame with %s", app_conn.name, e.why)
                     if (said := refusal(e, to_node=False)) is not None:
                         await send(said)
                     continue
                 except (ValueError, RecursionError):     # not JSON, or nested past Python's limit: dropped
+                    continue
+                if f is None:
                     continue
                 if isinstance(msg, dict) and msg.get("t") in ("term", "term_ctl"):
                     await streams.terminals.from_app(app_conn, msg)  # relayed, never opened (terminals.py)
@@ -728,12 +803,12 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     except Exception:  # noqa: BLE001
                         log.exception("stream: panes_held from app %s failed", app_conn.name)
                     continue
-                if isinstance(msg, dict) and msg.get("t") == "call":
+                if f.WhichOneof("kind") == "call":
                     if len(calls) >= APP_IN_FLIGHT:
-                        await send({"t": "reply", "id": msg.get("id"), "status": 429,
+                        await send({"t": "reply", "id": f.call.id, "status": 429,
                                     "body": {"detail": f"at most {APP_IN_FLIGHT} calls at once on an app's stream"}})
                         continue
-                    task = asyncio.create_task(run_call(msg, app_conn.name, False))
+                    task = asyncio.create_task(run_call(f.call, app_conn.name, False))
                     calls.add(task)
                     task.add_done_callback(calls.discard)
                     streams.inflight.add(task)

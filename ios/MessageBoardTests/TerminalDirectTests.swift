@@ -40,9 +40,7 @@ final class TerminalDirectTests: XCTestCase {
     }
 
     func testWhereTheNodeSaysItIs() throws {
-        let opened: [String: Any] = ["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24,
-                                     "direct": ["port": 7744, "addrs": ["192.168.1.20", "fd7a::1", "evil.example", "fe80::1%en0"]]]
-        let info = try XCTUnwrap(DirectInfo(opened: opened))
+        let info = try XCTUnwrap(DirectInfo(.init(addrs: ["192.168.1.20", "fd7a::1", "evil.example", "fe80::1%en0"], port: 7744)))
         XCTAssertEqual(info.port, 7744)
         XCTAssertEqual(info.lan.map(\.absoluteString), ["ws://192.168.1.20:7744/term", "ws://[fd7a::1]:7744/term"],
                        "addresses only: no names, no zones")
@@ -54,20 +52,18 @@ final class TerminalDirectTests: XCTestCase {
         XCTAssertNil(info.loopback(mine: ["192.168.1.20"]), "no node listens on a phone")
         #endif
         XCTAssertTrue(LocalAddresses.mine().contains("127.0.0.1"), "this device's own addresses")
-        let under = try XCTUnwrap(DirectInfo(opened: ["op": "opened", "opened": ["direct": ["port": 1, "addrs": []]]]))
-        XCTAssertEqual(under.port, 1, "under its op, as other fields may be")
-        XCTAssertNil(DirectInfo(opened: ["op": "opened", "cols": 80]), "none: frames stay with core")
-        XCTAssertNil(DirectInfo(opened: ["op": "opened", "direct": ["port": 70000, "addrs": ["10.0.0.2"]]]))
-        let many = try XCTUnwrap(DirectInfo(opened: ["op": "opened", "direct": ["port": 7744, "addrs": (1...12).map { "10.0.0.\($0)" }]]))
+        XCTAssertNil(DirectInfo(nil), "none: frames stay with core")
+        XCTAssertNil(DirectInfo(.init(addrs: ["10.0.0.2"], port: 70000)))
+        let many = try XCTUnwrap(DirectInfo(.init(addrs: (1...12).map { "10.0.0.\($0)" }, port: 7744)))
         XCTAssertEqual(many.addrs.count, 8)
         // iroh alone, with the listener off or its port taken (thread 6653 [7003]): no 127.0.0.1, no home address
-        let irohOnly = try XCTUnwrap(DirectInfo(opened: ["op": "opened", "direct": ["iroh": "1c37f66e", "relay": "https://relay.example/"]]))
+        let irohOnly = try XCTUnwrap(DirectInfo(.init(iroh: "1c37f66e", relay: "https://relay.example/")))
         XCTAssertNil(irohOnly.port)
         XCTAssertEqual(irohOnly.iroh, "1c37f66e")
         XCTAssertNil(irohOnly.loopback(mine: []))
         XCTAssertTrue(irohOnly.lan.isEmpty)
-        XCTAssertNil(DirectInfo(opened: ["op": "opened", "direct": ["relay": "https://relay.example/"]]), "neither a port nor iroh")
-        XCTAssertNil(DirectInfo(opened: ["op": "opened", "direct": ["port": 0, "iroh": "1c37f66e"]]), "a port that isn't one")
+        XCTAssertNil(DirectInfo(.init(relay: "https://relay.example/")), "neither a port nor iroh")
+        XCTAssertNil(DirectInfo(.init(iroh: "1c37f66e", port: 0)), "a port that isn't one")
         XCTAssertEqual(TermPath.thisMac.label, "this Mac")
         XCTAssertEqual(TermPath.home.label, "home")
         XCTAssertEqual(TermPath.core.label, "via core")
@@ -99,17 +95,17 @@ final class TerminalDirectTests: XCTestCase {
     func testWhatsUnacked() {
         var unacked = Unacked()
         let start = Date()
-        for seq in 0..<3 { unacked.add(UInt64(seq), ["t": "term", "seq": seq, "data": "abcd"], at: start + Double(seq)) }
+        for seq in 0..<3 { unacked.add(UInt64(seq), TermFrame.term("term_7", seq: UInt64(seq), data: "abcd"), at: start + Double(seq)) }
         XCTAssertEqual(unacked.bytes, 12)
         unacked.acked(through: 1)
         XCTAssertEqual(unacked.frames.map(\.seq), [2])
         XCTAssertEqual(unacked.oldest, start + 2)
         XCTAssertEqual(unacked.takeAll().count, 1)
         XCTAssertNil(unacked.oldest)
-        for seq in 0...Unacked.mostFrames { unacked.add(UInt64(seq), ["data": ""]) }
+        for seq in 0...Unacked.mostFrames { unacked.add(UInt64(seq), TermFrame.term("term_7", seq: UInt64(seq), data: "")) }
         XCTAssertTrue(unacked.full, "past 1,024 frames the path counts as dead")
         var big = Unacked()
-        big.add(0, ["data": String(repeating: "x", count: Unacked.mostBytes + 1)])
+        big.add(0, TermFrame.term("term_7", seq: 0, data: String(repeating: "x", count: Unacked.mostBytes + 1)))
         XCTAssertTrue(big.full, "past 1 MiB too")
     }
 
@@ -151,7 +147,7 @@ final class TerminalDirectTests: XCTestCase {
         session.resized(cols: 100, rows: 30)
         XCTAssertNotNil(link.sent.last { $0["op"] as? String == "resize" }, "controls on the path too")
         session.close()
-        XCTAssertNotNil(wire.sent.last { $0["op"] as? String == "close" }, "core hears the close, to record it")
+        XCTAssertNotNil(wire.sent.last { $0.termCtl?.close != nil }, "core hears the close, to record it")
     }
 
     /// A node that can't prove it holds the key isn't trusted with a frame: they stay with core.
@@ -165,7 +161,7 @@ final class TerminalDirectTests: XCTestCase {
         XCTAssertTrue(net.dialed.allSatisfy { $0.sent.allSatisfy { $0["t"] as? String == "term_attach" } })
         XCTAssertEqual(session.path, .core)
         session.send(Data("x".utf8))
-        XCTAssertNotNil(wire.sent.last { $0["t"] as? String == "term" }, "through core")
+        XCTAssertNotNil(wire.sent.last { $0.term != nil }, "through core")
         session.close()
     }
 
@@ -184,21 +180,23 @@ final class TerminalDirectTests: XCTestCase {
         func frame(_ seq: UInt64, _ text: String) throws -> [String: Any] {
             ["t": "term", "id": "term_7", "seq": seq, "data": try node.seal(Data(text.utf8), seq: seq, direction: TermCipher.fromNode)]
         }
-        wire.push(try frame(0, "a"))                     // through core before the switch
+        func throughCore(_ seq: UInt64, _ text: String) throws -> Frame {
+            TermFrame.term("term_7", seq: seq, data: try node.seal(Data(text.utf8), seq: seq, direction: TermCipher.fromNode))
+        }
+        wire.push(try throughCore(0, "a"))               // through core before the switch
         try await waitFor { shown == Data("a".utf8) }
         link.push(try frame(2, "c"))                     // the path's first, before core's 1 arrives
         link.push(try frame(3, "d"))
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(shown, Data("a".utf8), "held for the gap")
-        wire.push(try frame(1, "b"))
+        wire.push(try throughCore(1, "b"))
         try await waitFor { shown == Data("abcd".utf8) }
-        wire.push(try frame(3, "d"))                     // a copy: dropped
+        wire.push(try throughCore(3, "d"))               // a copy: dropped
         link.push(try frame(4, "e"))
         try await waitFor { shown == Data("abcde".utf8) }
         XCTAssertEqual(shown, Data("abcde".utf8))
         try await waitFor { link.sent.last { $0["t"] as? String == "term_ack" }?["seq"] as? UInt64 == 4 }
         XCTAssertEqual(link.sent.last { $0["t"] as? String == "term_ack" }?["seq"] as? UInt64, 4, "the highest taken in order")
-        XCTAssertNil(wire.sent.first { $0["t"] as? String == "term_ack" }, "never through core")
         session.close()
     }
 
@@ -212,7 +210,7 @@ final class TerminalDirectTests: XCTestCase {
         session.output = { shown.append($0) }
         let node = TermCipher(key: Self.key)
         for (seq, text) in [(0, "a"), (2, "c"), (2, "c")] as [(UInt64, String)] {
-            wire.push(["t": "term", "id": "term_7", "seq": seq, "data": try node.seal(Data(text.utf8), seq: seq, direction: 1)])
+            wire.push(TermFrame.term("term_7", seq: seq, data: try node.seal(Data(text.utf8), seq: seq, direction: 1)))
         }
         try await Task.sleep(for: .milliseconds(30))
         XCTAssertEqual(shown, Data("a".utf8))
@@ -223,7 +221,7 @@ final class TerminalDirectTests: XCTestCase {
         // said, and the shell redraws: one row smaller and back, since its own size again signals nothing
         XCTAssertEqual(session.lost, 1)
         XCTAssertTrue(TerminalLiveBanner.line(session, now: Date()).contains("some output was lost"))
-        let resizes = wire.sent.filter { $0["op"] as? String == "resize" }.map { [$0["cols"] as? Int, $0["rows"] as? Int] }
+        let resizes = wire.sent.compactMap(\.termCtl?.resize).map { [$0.cols, $0.rows] }
         XCTAssertEqual(resizes, [[80, 23], [80, 24]])
         session.close()
     }
@@ -247,21 +245,21 @@ final class TerminalDirectTests: XCTestCase {
         try await waitFor { session.path == .core }
         XCTAssertEqual(session.path, .core)
         session.send(Data("c".utf8))
-        let core = wire.sent.filter { $0["t"] as? String == "term" }
-        XCTAssertEqual(core.compactMap { TermFrame.seq($0) }, [1, 2], "the unacked again, then the new")
+        let core = wire.sent.filter { $0.term != nil }
+        XCTAssertEqual(core.compactMap { StreamFrames.number($0.term?.seq) }, [1, 2], "the unacked again, then the new")
 
         try await waitFor({ net.attached.count == 2 }, seconds: 3)   // again after 1 s
         let second = try XCTUnwrap(net.attached.last)
         XCTAssertFalse(second === first)
         XCTAssertNotEqual(session.path, .core)
         session.send(Data("d".utf8))
-        XCTAssertEqual(second.sent.last { $0["t"] as? String == "term" }.flatMap { TermFrame.seq($0) }, 3)
+        XCTAssertEqual(second.sent.last { $0["t"] as? String == "term" }.flatMap { DirectLine.seq($0) }, 3)
 
         // no ack for longer than the stall: dropped, and "d" goes again through core
         try await waitFor({ session.path == .core }, seconds: 3)
         XCTAssertEqual(session.path, .core)
         XCTAssertTrue(second.closed)
-        XCTAssertEqual(wire.sent.filter { $0["t"] as? String == "term" }.compactMap { TermFrame.seq($0) }, [1, 2, 3])
+        XCTAssertEqual(wire.sent.filter { $0.term != nil }.compactMap { StreamFrames.number($0.term?.seq) }, [1, 2, 3])
         session.close()
     }
 
@@ -277,7 +275,7 @@ final class TerminalDirectTests: XCTestCase {
         let half = Unacked.mostFrames / 2
         for _ in 0..<(half + 2) { session.send(Data("x".utf8)) }
         session.resized(cols: 90, rows: 30)
-        func onPath() -> [UInt64] { link.sent.filter { $0["t"] as? String == "term" }.compactMap { TermFrame.seq($0) } }
+        func onPath() -> [UInt64] { link.sent.filter { $0["t"] as? String == "term" }.compactMap { DirectLine.seq($0) } }
         XCTAssertEqual(onPath().count, half, "the rest wait")
         XCTAssertNil(link.sent.last { $0["op"] as? String == "resize" }, "a control waits its turn behind them")
         link.push(["t": "term_ack", "id": "term_7", "seq": 0])
@@ -285,10 +283,10 @@ final class TerminalDirectTests: XCTestCase {
         XCTAssertEqual(onPath().last, UInt64(half), "one acked, one more goes")
         link.drop()
         try await waitFor { session.path == .core }
-        let core = wire.sent.filter { $0["t"] as? String == "term" || $0["op"] as? String == "resize" }
-        XCTAssertEqual(core.compactMap { TermFrame.seq($0) }, Array(1...UInt64(half + 1)), "unacked, then what waited")
-        XCTAssertEqual(core.last?["op"] as? String, "resize", "in the order they were sent")
-        XCTAssertEqual(wire.sent.filter { $0["t"] as? String == "term_ack" }.count, 0)
+        let core = wire.sent.filter { $0.term != nil || $0.termCtl?.resize != nil }
+        XCTAssertEqual(core.filter { $0.term != nil }.compactMap { StreamFrames.number($0.term?.seq) }, Array(1...UInt64(half + 1)),
+                       "unacked, then what waited")
+        XCTAssertNotNil(core.last?.termCtl?.resize, "in the order they were sent")
         session.close()
     }
 
@@ -300,10 +298,10 @@ final class TerminalDirectTests: XCTestCase {
         net.set("127.0.0.1", .attaches())
         let (session, wire) = try await open(net, addrs: ["192.168.1.20"])
         try await waitFor { session.path != .core }
-        wire.push(["t": "term_ctl", "id": "term_7", "op": "direct", "on": true])
+        wire.push(TermFrame.control("term_7", .init(direct: .init(on: true))))
         try await Task.sleep(for: .milliseconds(30))
         XCTAssertNotEqual(session.path, .core)
-        wire.push(["t": "term_ctl", "id": "term_7", "op": "direct", "on": false])
+        wire.push(TermFrame.control("term_7", .init(direct: .init(on: false))))
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertNotEqual(session.path, .core)
         XCTAssertFalse(try XCTUnwrap(net.attached.first).closed)
@@ -320,8 +318,7 @@ final class TerminalDirectTests: XCTestCase {
         session.resized(cols: 80, rows: 24)
         await session.start(socket: { dials += 1; return dials == 1 ? first : second }, open: { _ in "term_7" },
                             sealedKey: try session.sealedKey(to: TerminalTests.pub))
-        first.push(["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24,
-                    "direct": ["port": 7744, "addrs": ["192.168.1.20"]]])
+        first.push(TermFrame.control("term_7", .init(opened: .init(cols: 80, direct: .init(addrs: ["192.168.1.20"], port: 7744), rows: 24))))
         try await waitFor { session.path != .core }
         let link = try XCTUnwrap(net.attached.first)
         session.send(Data("a".utf8))
@@ -331,9 +328,9 @@ final class TerminalDirectTests: XCTestCase {
         link.drop()
         try await waitFor { session.path == .core }
         session.send(Data("c".utf8))
-        XCTAssertTrue(first.sent.filter { $0["t"] as? String == "term" }.isEmpty, "not into a stream that's gone")
-        try await waitFor({ second.sent.filter { $0["t"] as? String == "term" }.count == 3 }, seconds: 3)
-        XCTAssertEqual(second.sent.filter { $0["t"] as? String == "term" }.compactMap { TermFrame.seq($0) }, [0, 1, 2])
+        XCTAssertTrue(first.sent.filter { $0.term != nil }.isEmpty, "not into a stream that's gone")
+        try await waitFor({ second.sent.filter { $0.term != nil }.count == 3 }, seconds: 3)
+        XCTAssertEqual(second.sent.filter { $0.term != nil }.compactMap { StreamFrames.number($0.term?.seq) }, [0, 1, 2])
         XCTAssertEqual(session.reconnected, 1)
         session.close()
     }
@@ -379,7 +376,7 @@ final class TerminalDirectTests: XCTestCase {
         XCTAssertTrue(link.closed)
         XCTAssertTrue(session.isOpen, "the terminal stays, through core")
         XCTAssertEqual(shown, Data())
-        wire.push(["t": "term", "id": "term_7", "seq": 0, "data": try TermCipher(key: Self.key).seal(Data("real".utf8), seq: 0, direction: 1)])
+        wire.push(TermFrame.term("term_7", seq: 0, data: try TermCipher(key: Self.key).seal(Data("real".utf8), seq: 0, direction: 1)))
         try await waitFor { shown == Data("real".utf8) }
         XCTAssertEqual(shown, Data("real".utf8))
         session.close()
@@ -398,8 +395,7 @@ final class TerminalDirectTests: XCTestCase {
             if dials > 1 { try await Task.sleep(for: .seconds(30)) }      // core stays away for this test
             return first
         }, open: { _ in "term_7" }, sealedKey: try session.sealedKey(to: TerminalTests.pub))
-        first.push(["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24,
-                    "direct": ["port": 7744, "addrs": ["192.168.1.20"]]])
+        first.push(TermFrame.control("term_7", .init(opened: .init(cols: 80, direct: .init(addrs: ["192.168.1.20"], port: 7744), rows: 24))))
         try await waitFor { session.isLive }
         first.close()
         try await Task.sleep(for: .milliseconds(50))
@@ -409,7 +405,7 @@ final class TerminalDirectTests: XCTestCase {
         try await waitFor({ session.path != .core }, seconds: 3)
         let link = try XCTUnwrap(net.attached.first)
         session.send(Data("c".utf8))
-        XCTAssertEqual(link.sent.filter { $0["t"] as? String == "term" }.compactMap { TermFrame.seq($0) }, [0, 1, 2])
+        XCTAssertEqual(link.sent.filter { $0["t"] as? String == "term" }.compactMap { DirectLine.seq($0) }, [0, 1, 2])
         link.drop()                                                         // none acked: all three go again
         try await waitFor { session.path == .core }
         session.close()
@@ -497,6 +493,25 @@ final class TerminalDirectTests: XCTestCase {
         }
     }
 
+    /// A core that can't take this app's hello says why in the stream's old shape, then closes with 4400: the app
+    /// shows its words and doesn't try again on its own.
+    func testAHelloCoreTurnsDownSaysWhy() async throws {
+        let words = "Pointman needs an update to talk to this server."
+        let core = try LoopbackCore(pongs: true, refusal: words)
+        defer { core.stop() }
+        let port: UInt16
+        do { port = try await core.ready() } catch let error as NWError where error == .posix(.EPERM) {
+            throw XCTSkip("This test host can't listen on 127.0.0.1.")
+        }
+        do {
+            _ = try await StreamSocket.connect(API(baseURL: URL(string: "http://127.0.0.1:\(port)")!, token: "t"), app: "iPhone")
+            XCTFail("welcomed")
+        } catch let refused as StreamRefused {
+            XCTAssertEqual(refused.message, words)
+            XCTAssertEqual(StreamSocket.words(refused), words, "as core said it")
+        }
+    }
+
     // MARK: - iroh (phase 2)
 
     /// iroh goes beside the home addresses, with longer to attach: away from home, the addresses don't answer
@@ -509,8 +524,8 @@ final class TerminalDirectTests: XCTestCase {
                                       iroh: { try await net.iroh($0, $1, delay: .milliseconds(200)) })
         session.resized(cols: 80, rows: 24)
         await session.start(socket: { wire }, open: { _ in "term_7" }, sealedKey: try session.sealedKey(to: TerminalTests.pub))
-        wire.push(["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24,
-                   "direct": ["port": 7744, "addrs": ["192.168.1.20"], "iroh": "node-abc", "relay": "https://relay.example/"]])
+        wire.push(TermFrame.control("term_7", .init(opened: .init(cols: 80, direct: .init(addrs: ["192.168.1.20"], iroh: "node-abc", port: 7744,
+                                                                                         relay: "https://relay.example/"), rows: 24))))
         try await waitFor { session.path == .relayed }
         XCTAssertEqual(session.path, .relayed)
         XCTAssertTrue(TerminalLiveBanner.line(session, now: Date()).contains("via relay"))
@@ -537,8 +552,8 @@ final class TerminalDirectTests: XCTestCase {
                                       iroh: { try await net.iroh($0, $1) })
         session.resized(cols: 80, rows: 24)
         await session.start(socket: { wire }, open: { _ in "term_7" }, sealedKey: try session.sealedKey(to: TerminalTests.pub))
-        wire.push(["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24,
-                   "direct": ["iroh": "node-abc", "relay": "https://relay.example/"]])
+        wire.push(TermFrame.control("term_7", .init(opened: .init(cols: 80, direct: .init(iroh: "node-abc", relay: "https://relay.example/"),
+                                                                  rows: 24))))
         try await waitFor { session.path == .relayed }
         XCTAssertEqual(session.path, .relayed)
         XCTAssertEqual(net.dialed.map(\.host), ["iroh:node-abc"], "no listener to knock on")
@@ -556,12 +571,11 @@ final class TerminalDirectTests: XCTestCase {
                                       iroh: { try await net.iroh($0, $1) })
         session.resized(cols: 80, rows: 24)
         await session.start(socket: { wire }, open: { _ in "term_7" }, sealedKey: try session.sealedKey(to: TerminalTests.pub))
-        wire.push(["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24,
-                   "direct": ["port": 7744, "addrs": ["192.168.1.20"]]])
+        wire.push(TermFrame.control("term_7", .init(opened: .init(cols: 80, direct: .init(addrs: ["192.168.1.20"], port: 7744), rows: 24))))
         try await waitFor({ net.dialed.count == 2 }, seconds: 3)            // refused, and again after 1 s
         XCTAssertEqual(session.path, .core)
-        wire.push(["t": "term_ctl", "id": "term_7", "op": "direct",
-                   "direct": ["port": 7744, "addrs": ["192.168.1.20"], "iroh": "node-abc", "relay": "https://relay.example/"]])
+        wire.push(TermFrame.control("term_7", .init(direct: .init(direct: .init(addrs: ["192.168.1.20"], iroh: "node-abc", port: 7744,
+                                                                                 relay: "https://relay.example/")))))
         try await waitFor({ session.path == .relayed }, seconds: 1.5)
         XCTAssertEqual(session.path, .relayed)
         XCTAssertEqual(session.direct?.iroh, "node-abc", "in place of what opened said")
@@ -579,15 +593,14 @@ final class TerminalDirectTests: XCTestCase {
                                       iroh: { try await net.iroh($0, $1) })
         session.resized(cols: 80, rows: 24)
         await session.start(socket: { wire }, open: { _ in "term_7" }, sealedKey: try session.sealedKey(to: TerminalTests.pub))
-        wire.push(["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24])
-        wire.push(["t": "term_ctl", "id": "term_7", "op": "direct", "on": false])
-        wire.push(["t": "term_ctl", "id": "term_7", "op": "direct", "direct": ["addrs": ["192.168.1.20"]]])
+        wire.push(TermFrame.control("term_7", .init(opened: .init(cols: 80, rows: 24))))
+        wire.push(TermFrame.control("term_7", .init(direct: .init(on: false))))
+        wire.push(TermFrame.control("term_7", .init(direct: .init(direct: .init(addrs: ["192.168.1.20"])))))
         try await waitFor { session.isLive }
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertNil(session.direct)
         XCTAssertTrue(net.dialed.isEmpty)
-        wire.push(["t": "term_ctl", "id": "term_7", "op": "direct", "on": false,
-                   "direct": ["iroh": "node-abc", "relay": "https://relay.example/"]])
+        wire.push(TermFrame.control("term_7", .init(direct: .init(direct: .init(iroh: "node-abc", relay: "https://relay.example/"), on: false))))
         try await waitFor { session.path == .relayed }
         XCTAssertEqual(session.path, .relayed)
         XCTAssertEqual(net.dialed.map(\.host), ["iroh:node-abc"])
@@ -605,12 +618,10 @@ final class TerminalDirectTests: XCTestCase {
                                       iroh: { try await net.iroh($0, $1, delay: .milliseconds(300)) })
         session.resized(cols: 80, rows: 24)
         await session.start(socket: { wire }, open: { _ in "term_7" }, sealedKey: try session.sealedKey(to: TerminalTests.pub))
-        wire.push(["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24,
-                   "direct": ["port": 7744, "addrs": ["192.168.1.20"]]])
+        wire.push(TermFrame.control("term_7", .init(opened: .init(cols: 80, direct: .init(addrs: ["192.168.1.20"], port: 7744), rows: 24))))
         try await waitFor { session.path == .home }
         let home = try XCTUnwrap(net.attached.first)
-        wire.push(["t": "term_ctl", "id": "term_7", "op": "direct", "on": true,
-                   "direct": ["port": 7744, "addrs": ["192.168.1.20"], "iroh": "node-abc"]])
+        wire.push(TermFrame.control("term_7", .init(direct: .init(direct: .init(addrs: ["192.168.1.20"], iroh: "node-abc", port: 7744), on: true))))
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(session.path, .home)
         XCTAssertFalse(home.closed)
@@ -632,8 +643,8 @@ final class TerminalDirectTests: XCTestCase {
                                       iroh: { try await net.iroh($0, $1, delay: .milliseconds(300)) })
         session.resized(cols: 80, rows: 24)
         await session.start(socket: { wire }, open: { _ in "term_7" }, sealedKey: try session.sealedKey(to: TerminalTests.pub))
-        wire.push(["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24,
-                   "direct": ["port": 7744, "addrs": ["192.168.1.20"], "iroh": "node-abc"]])
+        wire.push(TermFrame.control("term_7", .init(opened: .init(cols: 80, direct: .init(addrs: ["192.168.1.20"], iroh: "node-abc", port: 7744),
+                                                                  rows: 24))))
         try await waitFor { session.path == .home }
         XCTAssertEqual(session.path, .home)
         try await Task.sleep(for: .milliseconds(500))
@@ -648,7 +659,7 @@ final class TerminalDirectTests: XCTestCase {
         let start = Date()
         let won = await TermAttach.first([TermAttach.Place(path: .relayed, timeout: .milliseconds(300)) {
             try await Task.sleep(for: .seconds(30))
-            return FakeStream()
+            return FakePath(host: "iroh:node-abc", node: .refuses, key: TermAttach.key(Self.key), terminal: "term_7")
         }], id: "term_7", key: TermAttach.key(Self.key))
         XCTAssertNil(won)
         XCTAssertLessThan(Date().timeIntervalSince(start), 2)
@@ -707,7 +718,7 @@ final class TerminalDirectTests: XCTestCase {
             try await say(["t": "term_attached", "id": "term_7",
                            "proof": TermAttach.proof("node", challenge: theirs, id: "term_7", key: key).base64EncodedString()])
             let frame = try JSONSerialization.jsonObject(with: try await line()) as? [String: Any] ?? [:]
-            try await say(["t": "term_ack", "id": "term_7", "seq": TermFrame.seq(frame) ?? 99])
+            try await say(["t": "term_ack", "id": "term_7", "seq": DirectLine.seq(frame) ?? 99])
             return "ok"
         }
         let addresses = node.boundSockets().map { $0.replacingOccurrences(of: "0.0.0.0", with: "127.0.0.1")
@@ -721,7 +732,7 @@ final class TerminalDirectTests: XCTestCase {
         link.send(["t": "term", "id": "term_7", "seq": 0, "data": "AAAA"])
         let ack = try await link.receive()
         XCTAssertEqual(ack["t"] as? String, "term_ack")
-        XCTAssertEqual(TermFrame.seq(ack), 0)
+        XCTAssertEqual(DirectLine.seq(ack), 0)
         let said = try await serving.value
         XCTAssertEqual(said, "ok")
         link.close()
@@ -858,7 +869,7 @@ final class TerminalDirectTests: XCTestCase {
         } catch {
             XCTAssertEqual(LoadFailure(error).message, "this token isn't a device's: pair the app first")
         }
-        XCTAssertEqual(asked.withLock { $0 }, ["POST /v1/workspaces/ws_1/relays Bearer mb_device"])
+        XCTAssertEqual(asked.withLock { $0 }, ["POST \(Typed.path("/relays:register")) Bearer mb_device"])
         XCTAssertEqual(fake.events, [], "nothing bound, nothing dialed")
         XCTAssertEqual(fake.home.problem, "no relay: this token isn't a device's: pair the app first")
     }
@@ -866,7 +877,7 @@ final class TerminalDirectTests: XCTestCase {
     /// Core's answer read as the list: URLs and QUIC ports, none for null.
     func testCoresAnswerIsTheList() async throws {
         let v1 = BoardV1(base: URL(string: "https://relays.invalid")!, token: "mb_device", transport: StubTransport { _, _, _ in
-            (200, Data(#"{"relays": [{"url": "https://sin1.relay.pointman.network/", "quic_port": 7842}, {"url": "https://x.invalid/", "quic_port": null}]}"#.utf8))
+            (200, Data(#"{"relays": [{"url": "https://sin1.relay.pointman.network/", "quicPort": 7842}, {"url": "https://x.invalid/"}]}"#.utf8))
         })
         let relays = try await v1.relays(endpoint: String(repeating: "ab", count: 32), in: "ws_1")
         XCTAssertEqual(relays, [IrohRelay(url: "https://sin1.relay.pointman.network/", quicPort: 7842), IrohRelay(url: "https://x.invalid/")])
@@ -895,12 +906,12 @@ final class TerminalDirectTests: XCTestCase {
         var shown = Data()
         session.output = { shown.append($0) }
         let node = TermCipher(key: Self.key)
-        wire.push(["t": "term", "id": "term_7", "seq": 0, "data": try node.seal(Data("a".utf8), seq: 0, direction: 1)])
+        wire.push(TermFrame.term("term_7", seq: 0, data: try node.seal(Data("a".utf8), seq: 0, direction: 1)))
         try await waitFor { shown == Data("a".utf8) }
         let started = session.openedAt
         session.send(Data("1".utf8))                                       // seq 0 under epoch 0
 
-        wire.push(["t": "term_ctl", "id": "term_7", "op": "away"])
+        wire.push(TermFrame.control("term_7", .init(away: .init())))
         try await waitFor { session.phase == .away }
         XCTAssertEqual(session.phase, .away)
         XCTAssertTrue(session.isOpen)
@@ -910,20 +921,20 @@ final class TerminalDirectTests: XCTestCase {
         session.resized(cols: 90, rows: 30)
         XCTAssertEqual(wire.sent.count, before, "nothing sent while it's away")
 
-        wire.push(["t": "term_ctl", "id": "term_7", "op": "resumed", "epoch": 1])
+        wire.push(TermFrame.control("term_7", .init(resumed: .init(epoch: 1))))
         try await waitFor { session.isLive }
         XCTAssertEqual(session.epoch, 1)
         XCTAssertEqual(session.openedAt, started, "the same terminal, the same clock")
         let after = Array(wire.sent.dropFirst(before))
-        XCTAssertEqual(after.first?["op"] as? String, "resize", "the size it has now, which may have changed")
-        XCTAssertEqual(after.first?["cols"] as? Int, 90)
-        let typed = try XCTUnwrap(after.first { $0["t"] as? String == "term" })
-        XCTAssertEqual(TermFrame.seq(typed), 0, "counts from 0 again")
-        XCTAssertEqual(try node.epoch(1).open(typed["data"] as! String, seq: 0, direction: TermCipher.fromApp), Data("x".utf8),
+        XCTAssertNotNil(after.first?.termCtl?.resize, "the size it has now, which may have changed")
+        XCTAssertEqual(after.first?.termCtl?.resize?.cols, 90)
+        let typed = try XCTUnwrap(after.first { $0.term != nil })
+        XCTAssertEqual(StreamFrames.number(typed.term?.seq), 0, "counts from 0 again")
+        XCTAssertEqual(try node.epoch(1).open(typed.term!.data!, seq: 0, direction: TermCipher.fromApp), Data("x".utf8),
                        "sealed under the epoch's key")
 
-        wire.push(["t": "term", "id": "term_7", "seq": 1, "data": try node.seal(Data("old".utf8), seq: 1, direction: 1)])
-        wire.push(["t": "term", "id": "term_7", "seq": 0, "data": try node.epoch(1).seal(Data("b".utf8), seq: 0, direction: 1)])
+        wire.push(TermFrame.term("term_7", seq: 1, data: try node.seal(Data("old".utf8), seq: 1, direction: 1)))
+        wire.push(TermFrame.term("term_7", seq: 0, data: try node.epoch(1).seal(Data("b".utf8), seq: 0, direction: 1)))
         try await waitFor { shown == Data("ab".utf8) }
         XCTAssertEqual(shown, Data("ab".utf8), "the last epoch's frame dropped, the new one's taken")
         XCTAssertTrue(session.isOpen)
@@ -940,12 +951,12 @@ final class TerminalDirectTests: XCTestCase {
         session.resized(cols: 80, rows: 24)
         await session.start(socket: { wire }, open: { _ in "term_7" }, sealedKey: try session.sealedKey(to: TerminalTests.pub))
         XCTAssertEqual(session.phase, .opening)
-        wire.push(["t": "term_ctl", "id": "term_7", "op": "away"])
+        wire.push(TermFrame.control("term_7", .init(away: .init())))
         try await waitFor { session.phase == .away }
-        wire.push(["t": "term_ctl", "id": "term_7", "op": "resumed", "epoch": 2])
+        wire.push(TermFrame.control("term_7", .init(resumed: .init(epoch: 2))))
         try await waitFor { session.phase == .opening }
         XCTAssertEqual(session.phase, .opening)
-        wire.push(["t": "term", "id": "term_7", "seq": 0, "data": try TermCipher(key: Self.key).epoch(2).seal(Data("$ ".utf8), seq: 0, direction: 1)])
+        wire.push(TermFrame.term("term_7", seq: 0, data: try TermCipher(key: Self.key).epoch(2).seal(Data("$ ".utf8), seq: 0, direction: 1)))
         try await waitFor { session.isLive }
         XCTAssertTrue(session.isLive)
         session.close()
@@ -960,18 +971,18 @@ final class TerminalDirectTests: XCTestCase {
         try await waitFor { session.path != .core }
         let first = try XCTUnwrap(net.attached.first)
         session.send(Data("a".utf8))                                       // unacked on the path
-        wire.push(["t": "term_ctl", "id": "term_7", "op": "away"])
+        wire.push(TermFrame.control("term_7", .init(away: .init())))
         try await waitFor { session.path == .core }
         XCTAssertTrue(first.closed)
-        XCTAssertTrue(wire.sent.filter { $0["t"] as? String == "term" }.isEmpty, "the last epoch's frames aren't sent again")
+        XCTAssertTrue(wire.sent.filter { $0.term != nil }.isEmpty, "the last epoch's frames aren't sent again")
         net.key = TermAttach.key(TermCipher(key: Self.key).epoch(1).key)
-        wire.push(["t": "term_ctl", "id": "term_7", "op": "resumed", "epoch": 1])
+        wire.push(TermFrame.control("term_7", .init(resumed: .init(epoch: 1))))
         try await waitFor { net.attached.count == 2 }
         let second = try XCTUnwrap(net.attached.last)
         try await waitFor { session.path != .core }
         session.send(Data("y".utf8))
         let typed = try XCTUnwrap(second.sent.last { $0["t"] as? String == "term" })
-        XCTAssertEqual(TermFrame.seq(typed), 0)
+        XCTAssertEqual(DirectLine.seq(typed), 0)
         XCTAssertEqual(try TermCipher(key: Self.key).epoch(1).open(typed["data"] as! String, seq: 0, direction: TermCipher.fromApp), Data("y".utf8))
         session.close()
     }
@@ -983,9 +994,8 @@ final class TerminalDirectTests: XCTestCase {
         let session = TerminalSession(.shell(on: "mac-m4", in: nil), cipher: TermCipher(key: Self.key), dial: net.dial)
         session.resized(cols: 80, rows: 24)
         await session.start(socket: { wire }, open: { _ in "term_7" }, sealedKey: try session.sealedKey(to: TerminalTests.pub))
-        var opened: [String: Any] = ["t": "term_ctl", "id": "term_7", "op": "opened", "cols": 80, "rows": 24]
-        if !addrs.isEmpty || net.has("127.0.0.1") { opened["direct"] = ["port": 7744, "addrs": addrs] }
-        wire.push(opened)
+        let direct: Components.Schemas.DirectPath? = !addrs.isEmpty || net.has("127.0.0.1") ? .init(addrs: addrs, port: 7744) : nil
+        wire.push(TermFrame.control("term_7", .init(opened: .init(cols: 80, direct: direct, rows: 24))))
         try await waitFor { session.isLive }
         return (session, wire)
     }
@@ -1272,7 +1282,7 @@ final class LoopbackNode: @unchecked Sendable {
                 self.send(["t": "term_attached", "id": self.terminal, "proof": mine.base64EncodedString()], on: connection)
                 self.read(connection, challenge: challenge, attached: true)
             } else {
-                if frame["t"] as? String == "term", let seq = TermFrame.seq(frame) {
+                if frame["t"] as? String == "term", let seq = DirectLine.seq(frame) {
                     self.send(["t": "term_ack", "id": self.terminal, "seq": seq], on: connection)
                 }
                 self.read(connection, challenge: challenge, attached: true)
@@ -1293,8 +1303,12 @@ final class LoopbackNode: @unchecked Sendable {
 final class LoopbackCore: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "loopback-core")
+    /// what a core that can't take this app's hello says, in the stream's shape from before the switch, then it closes
+    /// with 4400; nil welcomes it
+    private let refusal: String?
 
-    init(pongs: Bool) throws {
+    init(pongs: Bool, refusal: String? = nil) throws {
+        self.refusal = refusal
         let parameters = NWParameters.tcp
         let websocket = NWProtocolWebSocket.Options()
         websocket.autoReplyPing = pongs
@@ -1329,9 +1343,16 @@ final class LoopbackCore: @unchecked Sendable {
             guard let self, error == nil else { return }
             let meta = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
             if meta?.opcode == .close { return }
-            if meta?.opcode == .text, let data, let frame = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-               frame["t"] as? String == "hello" {
-                self.send(["t": "welcome", "protocol": 1, "keeps_shells": true], on: connection)
+            if meta?.opcode == .text, let data, let hello = StreamFrames.frame(data)?.appHello, hello._protocol == 2 {
+                if let refusal = self.refusal {
+                    self.send(["t": "error", "error": refusal], on: connection)
+                    let close = NWProtocolWebSocket.Metadata(opcode: .close)
+                    close.closeCode = .privateCode(4400)
+                    connection.send(content: nil, contentContext: .init(identifier: "close", metadata: [close]), isComplete: true,
+                                    completion: .idempotent)
+                    return
+                }
+                self.send(["appWelcome": ["protocol": 2, "app": hello.app ?? "", "keepsShells": true]], on: connection)
             }
             self.read(connection)
         }

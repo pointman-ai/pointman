@@ -6,15 +6,14 @@ community extensions plug into the apps, all of it in the extension; the shape a
   reported, node health) and has commands with a `slash` verb: `/rota usage`. The verb comes first, then
   the command's params in their schema's order, then `machine` when it's on more than one.
 - **From a thread:** `/rota usage` makes a job of that command on the machine, and a post there from the
-  machine, its meta's `extension` saying which, the command, who asked and how it's going. The extension
-  answers `{text, blocks}`: core puts both on the post, `text` for agents and older apps, `blocks` for the
-  apps to draw (`blocks_version`). An answer with a chart is a chart post too (its first chart), so apps
-  that don't draw blocks yet show it.
-- **Blocks** (BLOCKS_VERSION 1): `text` (markdown), `chart` (a chart/v1 spec, checked as post_chart's) and
-  `actions` (buttons, each a command of the same extension with its params). A tap runs it as the person
-  on the same machine, and its answer replaces the post's blocks (`tap`). A block that doesn't check is
-  left out, and the post says why, so an extension's author sees it. An answer with a chart is a chart
-  post too (its first), so apps that don't draw blocks yet show it.
+  machine, its meta's `extension` saying which, the command, who asked and how it's going (the post's
+  ExtensionAnswer block, drawn from it). The extension answers `{text, blocks}`: `text` is the post's words
+  (agents, search and notifications read them), and `blocks` its block rows, after the words when the blocks
+  don't say them (typed/blockrows.py, TYPES-12). An answer with a chart is a chart post.
+- **Blocks** (BLOCKS_VERSION 1): `text` (markdown), `chart` (a chart/v1 spec, checked by charts.validate_spec) and
+  `actions` (buttons, each a command of the same extension with its params, kept whole as a Custom block). A
+  tap runs it as the person on the same machine, and its answer replaces the post's blocks (`tap`). A block
+  that doesn't check is left out, and the post says why, so an extension's author sees it.
 - **Forms:** a command with `form` (rota's `/rota add`) opens that [[credentials]] form in the apps, which
   seal what's typed there into the vault; its verb in the menu says which (`form`). Posted anyway (an
   agent, an older app), it runs as any other, and the extension says how to add one.
@@ -33,16 +32,17 @@ import shlex
 
 from jsonschema import Draft202012Validator
 
-from . import board, charts, db, extension_releases, github_watch
+from . import board, charts, db, extension_releases
 
 BLOCKS_VERSION = 1
 MAX_BLOCKS = 20
 MAX_BUTTONS = 6
 MAX_TEXT = 8000                  # characters of an answer's text, and of a text block
 COMMAND = re.compile(r"/([a-z][a-z0-9_]{1,31})(?:\s+(.*))?", re.S)
-# commands core has under an extension's name, beside the extension's own verbs: GitHub's App is core's
-# (/github watch), its machine half the github extension's (/github add) (extension_releases.NODE_HALVES)
-CORE_VERBS = {"github": github_watch.ACTIONS}
+# commands core has under an extension's name, beside the extension's own verbs: GitHub's App is core's (the
+# API's `/github get`, run: commands.TYPED), its machine half the github extension's (/github add)
+# (extension_releases.NODE_HALVES)
+CORE_VERBS = {"github": ("get",)}
 
 
 def manifests(registry, conn, workspace_id: int) -> dict:
@@ -61,6 +61,19 @@ def machines_with(conn, workspace_id: int, ext_id: str) -> list[str]:
                         (workspace_id,)).fetchall()
     return [r["machine"] for r in rows
             if any(isinstance(x, dict) and x.get("id") == f"extension/{ext_id}" for x in db.loads(r["parts"], []) or [])]
+
+
+def machines_running(conn, ext_id: str) -> list[str]:
+    """Machines whose node reported this extension running in the last two minutes (its heartbeat): where
+    create_job and a split render send it."""
+    out = []
+    for r in conn.execute("SELECT info FROM agents WHERE last_seen > ?", (db.now() - 120,)):
+        info = db.loads(r["info"], {}) or {}
+        running = any(isinstance(e, dict) and e.get("id") == ext_id and e.get("state") == "running"
+                      for e in info.get("extensions") or [])
+        if running or (ext_id == "resolve" and (info.get("resolve") or {}).get("connected")):
+            out.append(info.get("hostname") or "?")
+    return out
 
 
 def first_online(conn, machines: list[str]) -> str:
@@ -114,7 +127,7 @@ def listing(registry, conn, workspace_id: int) -> list[dict]:
 
 def merged(core: list[dict], theirs: list[dict]) -> list[dict]:
     """Core's "/" entries with the extensions': one with a core command's name (`/github`) is folded into
-    core's as more verbs, so the menu has one `/github` (watch, unwatch, watching, add)."""
+    core's as more verbs, so the menu has one `/github` (get, add)."""
     out = list(core)
     for e in theirs:
         i = next((n for n, c in enumerate(out) if c["name"] == e["name"] and e["name"] in CORE_VERBS), None)
@@ -208,7 +221,7 @@ def run(conn, registry, p, text: str, *, thread_id: int | None, channel_id: int,
     ext_id, words = parsed
     m = manifests(registry, conn, workspace_id).get(ext_id)
     verbs = [c.slash for c in m.commands if c.slash] if m is not None else []
-    core = CORE_VERBS.get(ext_id, ())            # a command core has too: /github watch beside the extension's add
+    core = CORE_VERBS.get(ext_id, ())            # a command core has too: /github get beside the extension's add
     if not verbs:
         if core:
             raise board.BoardError(f"/{ext_id} takes one of: {', '.join(core)}")
@@ -229,8 +242,7 @@ def run(conn, registry, p, text: str, *, thread_id: int | None, channel_id: int,
     device = _device_of(conn, p)
     meta = {"extension": {"id": ext_id, "name": m.extension.name, "command": cmd.kind, "machine": machine,
                           "asked_by": p.handle, "status": "running", "text": text.strip()[:300],
-                          **({"asked_on": device} if device else {})},
-            "blocks_version": BLOCKS_VERSION}
+                          **({"asked_on": device} if device else {})}}
     author = machine_member(conn, machine) or p.member_id
     title = None if thread_id else f"{m.extension.name}: {cmd.title}"
     mid = board.post(conn, channel_id, author, f"{m.extension.name} is working on `/{ext_id} {cmd.slash}` "
@@ -293,8 +305,10 @@ def on_done(conn, registry, request, status: str, result, message: str | None) -
     ext = meta.get("extension") or {}
     if ext.get("job") != request["id"]:
         return None                  # a later tap owns the post now
+    from ..typed import blockrows   # (it imports conversations, which imports this module)
+
     m = manifests(registry, conn, request["workspace_id"]).get(ext.get("id"))
-    body, opening = row["body"], None
+    body, opening, shown = row["body"], None, None
     if status == "done" and m is not None:
         answer = result if isinstance(result, dict) else {"text": str(result or "")}
         blocks, problems = check_blocks(answer.get("blocks") or [], m)
@@ -310,7 +324,7 @@ def on_done(conn, registry, request, status: str, result, message: str | None) -
         text = str(answer.get("text") or "").strip()[:MAX_TEXT]
         body = text or "\n\n".join(b["markdown"] for b in blocks if b["type"] == "text") or \
             f"{ext.get('name')} answered `{ext.get('command')}`."
-        meta["blocks"], ext["status"] = blocks, "done"
+        shown, ext["status"] = blocks, "done"
         ext.pop("error", None)
         if problems:
             ext["problems"] = problems[:10]
@@ -319,18 +333,15 @@ def on_done(conn, registry, request, status: str, result, message: str | None) -
     else:
         why = (message or ("not an extension here any more" if m is None else status))[:500]
         ext["status"], ext["error"] = "failed", why
-        if not meta.get("blocks"):   # a first answer that failed; a failed tap keeps what was there
-            body = f"{ext.get('name')} couldn't do `/{ext.get('id')} …`: {why}"
+        if not ext.get("tapped"):   # a first answer that failed; a failed tap keeps what was there
+            body, shown = f"{ext.get('name')} couldn't do `/{ext.get('id')} …`: {why}", []
     meta["extension"] = ext
-    # its first chart is the post's own too: apps that don't draw blocks yet draw a chart post (James,
-    # thread 649 [3985]: /rota usage as a chart today), and agents read it as one
-    chart = next((b["spec"] for b in meta.get("blocks") or [] if b["type"] == "chart"), None)
-    if chart is not None:
-        meta["chart"] = chart
-    else:
-        meta.pop("chart", None)
+    # an answer with a chart is a chart post (James, thread 649 [3985]: /rota usage as a chart today)
+    kind = row["kind"] if shown is None else "chart" if any(b["type"] == "chart" for b in shown) else "message"
     conn.execute("UPDATE messages SET meta = ?, body = ?, kind = ?, updated_at = ? WHERE id = ?",
-                 (db.dumps(meta), body, "chart" if chart is not None else "message", db.now(), row["id"]))
+                 (db.dumps(meta), body, kind, db.now(), row["id"]))
+    if shown is not None:   # its rows: its words where its blocks don't say them, its blocks, how it's going
+        blockrows.rewrite(conn, row["id"], blockrows.displayed(conn, shown))
     return opening
 
 
@@ -391,10 +402,12 @@ def open_answer_pane(conn, o: dict) -> str | None:
 def tap(conn, registry, p, post_id: int, n: int, workspace_id: int) -> int:
     """Button n of a post's actions (counting every actions block's buttons in order): its command runs
     as the person who tapped it, on the post's machine, and its answer replaces the post's blocks."""
+    from ..typed import blockrows   # (it imports conversations, which imports this module)
+
     row = conn.execute("SELECT * FROM messages WHERE id = ?", (post_id,)).fetchone()
     meta = (db.loads(row["meta"], {}) or {}) if row is not None and not row["deleted"] else {}
     ext = meta.get("extension") or {}
-    buttons = [x for b in meta.get("blocks") or [] if b.get("type") == "actions" for x in b.get("buttons") or []]
+    buttons = blockrows.buttons(conn, post_id) if ext else []
     if not ext or not 0 <= n < len(buttons):
         raise board.BoardError("no such button on that post")
     if ext.get("status") == "running":

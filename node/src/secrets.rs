@@ -21,13 +21,70 @@ use serde_json::{json, value::to_raw_value, Map, Value};
 use tracing::{info, warn};
 
 use crate::config;
+use crate::jobparams;
 use crate::jobs::Outcome;
 use crate::proto::Command;
 use crate::stream::Stream;
+use crate::types::pointman::v1::{
+    MachineId, PostId, SecretReadParams, SecretReadResult, SecretResealParams, SecretResealResult, SecretSaveParams,
+    SecretSaveResult,
+};
 
 /// True for the kinds the vault does.
 pub fn is_secret_kind(kind: &str) -> bool {
     jobs::KINDS.contains(&kind)
+}
+
+/// The number core gives an id (sec_412 is 412); none for one that has none.
+fn number(id: &str) -> Option<i64> {
+    id.rsplit_once('_').and_then(|(_, n)| n.parse().ok())
+}
+
+/// A vault job's params, read through its kind's message, as pointman-vault takes them.
+fn vault_params(kind: &str, params: &Value) -> Result<jobs::Params, String> {
+    let machines = |m: Vec<MachineId>| -> Vec<String> { m.into_iter().map(|m| m.value).collect() };
+    Ok(match kind {
+        "secret_read" => {
+            let p: SecretReadParams = jobparams::params(params)?;
+            jobs::Params {
+                secret_id: number(&p.secret_id.value),
+                path: p.path,
+                cwd: p.cwd,
+                keys: p.keys,
+                machines: machines(p.machines),
+                overwrite: false,
+            }
+        }
+        "secret_save" => {
+            let p: SecretSaveParams = jobparams::params(params)?;
+            jobs::Params {
+                secret_id: number(&p.secret_id.value),
+                path: p.path,
+                cwd: p.cwd,
+                overwrite: p.overwrite.unwrap_or(false),
+                ..Default::default()
+            }
+        }
+        "secret_reseal" => {
+            let p: SecretResealParams = jobparams::params(params)?;
+            jobs::Params { secret_id: number(&p.secret_id.value), machines: machines(p.machines), ..Default::default() }
+        }
+        other => return Err(format!("{other} isn't a vault job")),
+    })
+}
+
+/// What a vault job gives back, as its kind's message.
+fn vault_result(kind: &str, done: &Done) -> Value {
+    match kind {
+        "secret_read" => jobparams::value(&SecretReadResult {
+            message_id: done.message_id.map(|n| PostId { value: format!("post_{n}"), ..Default::default() }).into(),
+            ..Default::default()
+        }),
+        "secret_save" => {
+            jobparams::value(&SecretSaveResult { path: done.path.clone().unwrap_or_default(), ..Default::default() })
+        }
+        _ => jobparams::value(&SecretResealResult::default()),
+    }
 }
 
 /// `$POINTMAN_AGENT_STATE/secret.key` (or `MB_`), else where the Python node keeps it (config.py's STATE_DIR):
@@ -123,9 +180,13 @@ impl Vault {
     /// job runs on a blocking thread; its calls to core still go over the stream, whose connection
     /// the runtime's own thread keeps driving.
     pub async fn run(self: &Arc<Self>, stream: &Arc<Stream>, cmd: &Command) -> Outcome {
+        let params = match vault_params(&cmd.kind, &cmd.params) {
+            Ok(p) => p,
+            Err(e) => return Outcome { status: "failed", message: e, result: None },
+        };
         let vault = self.clone();
         let core = StreamCore(stream.clone());
-        let (kind, params) = (cmd.kind.clone(), cmd.params.clone());
+        let kind = cmd.kind.clone();
         let handle = tokio::runtime::Handle::current();
         let job = tokio::task::spawn_blocking(move || -> Result<Done, String> {
             let key = vault.key()?;
@@ -134,7 +195,9 @@ impl Vault {
                 .map_err(|e| e.to_string())
         });
         match job.await {
-            Ok(Ok(done)) => Outcome { status: "done", message: done.message, result: Some(done.result) },
+            Ok(Ok(done)) => {
+                Outcome { status: "done", result: Some(vault_result(&cmd.kind, &done)), message: done.message }
+            }
             Ok(Err(e)) => Outcome { status: "failed", message: e, result: None },
             // a panic's text could hold part of a secret: say only that it failed
             Err(_) => Outcome {
@@ -187,6 +250,55 @@ mod tests {
         assert!(is_secret_kind("secret_save") && is_secret_kind("secret_read") && is_secret_kind("secret_reseal"));
         assert!(!is_secret_kind("node_ping"));
         assert!(default_key_file().ends_with("message-board/agent/secret.key"));
+    }
+
+    fn fixture(kind: &str) -> Value {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../proto/fixtures/jobs/{kind}.json"));
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    /// Each kind's job as core sends it, read through its message into what pointman-vault takes; what it gives
+    /// back, as today's JSON.
+    #[test]
+    fn the_fixtures_as_the_vault_takes_them() {
+        let read = vault_params("secret_read", &crate::jobs::fixture_params("secret_read")).unwrap();
+        let want = jobs::Params {
+            secret_id: Some(412),
+            path: ".env".into(),
+            cwd: Some("/Users/james/agents/scene".into()),
+            keys: vec!["OPENAI_API_KEY".into(), "ANTHROPIC_API_KEY".into()],
+            machines: vec!["mac-m4".into(), "studio".into()],
+            overwrite: false,
+        };
+        assert_eq!(read, want);
+        let save = vault_params("secret_save", &crate::jobs::fixture_params("secret_save")).unwrap();
+        let want = jobs::Params { secret_id: Some(413), path: "~/agents/scene/.env".into(), ..Default::default() };
+        assert_eq!(save, want);
+        let reseal = vault_params("secret_reseal", &crate::jobs::fixture_params("secret_reseal")).unwrap();
+        let want = jobs::Params { secret_id: Some(414), machines: vec!["nixos".into()], ..Default::default() };
+        assert_eq!(reseal, want);
+
+        let done = |message_id, path: Option<&str>| Done {
+            message: "Shared".into(),
+            message_id,
+            path: path.map(str::to_string),
+        };
+        assert_eq!(vault_result("secret_read", &done(Some(19846), None)), fixture("secret_read")["result"]);
+        assert_eq!(vault_result("secret_read", &done(None, None)), json!({}));
+        let saved = done(None, Some("/Users/james/agents/scene/.env"));
+        assert_eq!(vault_result("secret_save", &saved), fixture("secret_save")["result"]);
+        assert_eq!(vault_result("secret_reseal", &done(None, None)), fixture("secret_reseal")["result"]);
+    }
+
+    #[test]
+    fn a_job_without_a_secret_or_of_the_wrong_shape() {
+        // no id: the vault says so; an id that isn't a number (0, -1) reaches its check below 1
+        let wire = |kind: &str, today: Value| vault_params(kind, &crate::jobs::wire(kind, &today));
+        assert_eq!(wire("secret_save", json!({"path": "~/x"})).unwrap().secret_id, None);
+        assert_eq!(wire("secret_save", json!({"secret_id": 0, "path": "~/x"})).unwrap().secret_id, Some(0));
+        assert_eq!(wire("secret_reseal", json!({"secret_id": -1})).unwrap().secret_id, Some(-1));
+        let e = vault_params("secret_read", &json!({"secretId": {"value": "sec_5"}, "path": "a", "keys": "OPENAI_API_KEY"}));
+        assert!(e.unwrap_err().starts_with("SecretReadParams: "));
     }
 
     #[test]

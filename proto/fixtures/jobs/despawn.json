@@ -1,0 +1,11 @@
+{
+  "kind": "despawn",
+  "params": {
+    "handle": "typesjobs"
+  },
+  "typed": {
+    "despawn": {
+      "handle": "typesjobs"
+    }
+  }
+}

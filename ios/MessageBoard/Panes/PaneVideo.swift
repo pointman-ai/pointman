@@ -28,10 +28,12 @@ struct VideoInfo: Equatable {
         self.audio = audio
     }
 
-    init?(opened frame: [String: Any]) {
-        guard let v: [String: Any] = TermFrame.field(frame, "video") else { return nil }
-        func int(_ key: String) -> Int { (v[key] as? NSNumber).map { max(0, min($0.intValue, 1 << 16)) } ?? 0 }
-        self.init(codec: v["codec"] as? String ?? "mjpeg", width: int("width"), height: int("height"), fps: int("fps"), audio: AudioInfo(v))
+    /// `opened`'s `video`; nil when it has none
+    init?(_ v: Components.Schemas.PaneCtlFrameOpenedVideo?) {
+        guard let v else { return nil }
+        func int(_ n: Double?) -> Int { n.map { $0.isFinite ? Int(max(0, min($0, Double(1 << 16)))) : 0 } ?? 0 }
+        self.init(codec: v.codec ?? "mjpeg", width: int(v.width.map(Double.init)), height: int(v.height.map(Double.init)), fps: int(v.fps),
+                  audio: AudioInfo(v.audio))
     }
 }
 
@@ -242,21 +244,21 @@ final class VideoFeed {
     // MARK: from core
 
     /// `opened`: what it sends and where the node can be reached. The clock for "no direct path" starts.
-    func opened(_ frame: [String: Any]) {
+    func opened(_ opened: Components.Schemas.PaneCtlFrameOpened) {
         guard !stopped else { return }
-        if let v = VideoInfo(opened: frame) { info = v }
-        direct = DirectInfo(opened: frame)
+        if let v = VideoInfo(opened.video) { info = v }
+        direct = DirectInfo(opened.direct)
         soundFollows()
         startTicker()
         startNoPathClock()
         attachSoon()
     }
 
-    /// `pane_ctl direct` with `direct`: where the node can be reached now (iroh came up, its relay changed).
+    /// `pane_ctl.direct` with `direct`: where the node can be reached now (iroh came up, its relay changed).
     /// With no path attached, it's tried at once; an attached one stays. One with only `on` changes nothing:
     /// the app goes by its own signals, as for terminals.
-    func reachable(_ frame: [String: Any]) {
-        guard !stopped, let info = DirectInfo(opened: frame) else { return }
+    func reachable(_ said: Components.Schemas.PaneCtlFrameDirect) {
+        guard !stopped, let info = DirectInfo(said.direct) else { return }
         direct = info
         guard link == nil else { return }
         attaching?.cancel()
@@ -645,9 +647,7 @@ extension AppModel {
         let target = PaneJSON.any(r.target) as? [String: Any] ?? [:]
         let signed = try TerminalSigning.sign(try TerminalSigning.paneOpenPayload(
             ext: r.ext, open: r.open, target: target, machine: machine, ws: ws, sealedKey: sealed, openID: openID))
-        var opened = try await api.openPane(r, adding: [
-            "machine": machine, "target": target, "sealed_key": sealed, "open_id": openID,
-            "signed": ["device": signed.device, "payload": signed.payload, "signature": signed.signature]])
+        var opened = try await api.openPane(r, adding: API.PaneAdding(machine: machine, sealedKey: sealed, openId: openID, signed: signed))
         let key = VideoKey(raw: cipher.raw, machine: opened.machine ?? machine)
         if kind == .call { opened.call = key } else { opened.video = key }
         return opened

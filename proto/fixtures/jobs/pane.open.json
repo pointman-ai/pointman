@@ -1,0 +1,57 @@
+{
+  "kind": "pane.open",
+  "params": {
+    "pane": "pane_42",
+    "extension": "resolve",
+    "open": "timeline",
+    "target": {
+      "project": "Episode 12",
+      "timeline": 2
+    },
+    "context": {
+      "thread": "thr_5918",
+      "path": "cut.drp",
+      "line": 1
+    },
+    "viewer": {
+      "person": "james"
+    }
+  },
+  "typed": {
+    "paneOpen": {
+      "pane": {
+        "value": "pane_42"
+      },
+      "extension": {
+        "value": "resolve"
+      },
+      "open": "timeline",
+      "target": {
+        "project": "Episode 12",
+        "timeline": 2.0
+      },
+      "context": {
+        "thread": "thr_5918",
+        "path": "cut.drp",
+        "line": 1
+      },
+      "viewer": {
+        "person": "james"
+      }
+    }
+  },
+  "result": {
+    "seconds": 900,
+    "inputs": 12,
+    "sent": 840,
+    "dropped": 0
+  },
+  "typedResult": {
+    "paneOpen": {
+      "seconds": "900s",
+      "inputs": "12",
+      "sent": "840",
+      "dropped": "0"
+    }
+  }
+}

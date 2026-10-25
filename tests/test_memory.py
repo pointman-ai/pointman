@@ -7,6 +7,14 @@ import pytest
 from messageboard.server import board, db, memory, search
 from messageboard.server.settings import SettingError
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
+from tests.test_typed_mcp import line
+
+
+def a_post(c, who, words: str) -> str:
+    """A new thread in #general, "Memory": its first post."""
+    text, err = call(c, who, "create_thread", channel="#general", title="Memory", blocks=[words])
+    assert not err, text
+    return line(text, "id").replace("thr_", "post_")
 
 
 class FakeService:
@@ -304,60 +312,73 @@ def test_settings(monkeypatch):
 
 def test_mcp_tools(env):
     c, scene, editor = env["client"], env["scene"], env["editor"]
-    text, err = call(c, scene, "post_message", channel="#general", title="Memory",
-                     text="We keep Qdrant on core for now")
-    post = int(text.split("[")[1].split("]")[0])
-    text, err = call(c, scene, "remember", text="Qdrant stays on core for now", kind="decision", refs=[post])
-    assert not err and text.startswith("Remembered: memory ")
-    mid = int(text.split("memory ")[1].rstrip("."))
+    post = a_post(c, scene, "We keep Qdrant on core for now")
+    text, err = call(c, scene, "create_memory", text="Qdrant stays on core for now", kind="decision", posts=[post])
+    assert not err and line(text, "kind") == "decision" and f"  - post: {post}\n" in text, text
+    mid = line(text, "id")
+    assert mid.startswith("memo_")
     # the memory cites the post: the post comes back, saying so
-    text, err = call(c, scene, "recall", query="qdrant core")
-    assert not err and f"[{post}] @scene in #general › “Memory”" in text and f"· cited by memory {mid}" in text
-    text, _ = call(c, editor, "recall", query="qdrant", scope="mine")
-    assert text == "Nothing matches 'qdrant'."
-    text, err = call(c, scene, "remember", text="x", kind="rumour")
-    assert err and "kind is one of" in text
-    text, err = call(c, editor, "forget", memory_id=mid)
-    assert err and f"no memory {mid} of yours" in text
-    text, err = call(c, scene, "forget", memory_id=mid)
-    assert not err and text == f"Forgot memory {mid}."
-    assert f"memory {mid}" not in call(c, scene, "recall", query="qdrant core")[0]
+    text, err = call(c, scene, "recall_memories", query="qdrant core")
+    assert not err, text
+    hit = text.split("\n\n")[0]
+    assert line(hit, "id") == post and line(hit, "author").startswith("@scene (") and \
+        line(hit, "channel").startswith("#general (") and line(hit, "thread").startswith("“Memory” (")
+    assert f"  memories:\n    - id: {mid}\n" in hit, hit
+    text, _ = call(c, editor, "recall_memories", query="qdrant", scope="mine")
+    assert text == "None."
+    text, err = call(c, scene, "create_memory", text="x", kind="rumour")
+    assert err and "'fact', 'decision', 'preference', 'todo' or 'note'" in text, text
+    text, err = call(c, editor, "delete_memory", memory=mid)
+    assert err and "no such memory" in text
+    text, err = call(c, scene, "delete_memory", memory=mid)
+    assert not err and text == "Done."
+    assert mid not in call(c, scene, "recall_memories", query="qdrant core")[0]
 
 
 def test_v1_routes(env):
     c, scene, editor = env["client"], env["scene"], env["editor"]
     ws = "/v1/workspaces/ws_1"
-    text, _ = call(c, scene, "post_message", channel="#general", title="Memory", text="Qdrant on core")
-    post = f"post_{int(text.split('[')[1].split(']')[0])}"
-    r = c.post(f"{ws}/memories", headers=scene, json={"text": "Qdrant stays on core", "kind": "decision",
-                                                      "refs": [post]})
+    post = a_post(c, scene, "Qdrant on core")
+    r = c.post(f"{ws}/memories", headers=scene, json={"text": "Qdrant stays on core", "kind": "KIND_DECISION",
+                                                      "posts": [{"value": post}]})
     assert r.status_code == 201, r.text
-    m = r.json()
-    assert m["id"].startswith("memo_") and m["kind"] == "decision" and m["refs"][0]["post"] == post
-    assert m["refs"][0]["thread_title"] == "Memory"
-    assert c.post(f"{ws}/memories", headers=scene, json={"text": "x", "kind": "rumour"}).status_code == 422
+    m = r.json()["memory"]
+    mid = m["id"]["value"]
+    assert mid.startswith("memo_") and m["kind"] == "KIND_DECISION" and m["sources"][0]["post"] == {"value": post}
+    assert [t["title"] for t in r.json()["linked"]["threads"] if t["id"] == m["sources"][0]["thread"]] == ["Memory"]
+    assert c.post(f"{ws}/memories", headers=scene, json={"text": "x", "kind": "rumour"}).status_code == 400
     # yours alone
-    assert c.get(f"{ws}/memories", headers=editor).json() == {"items": [], "next": None}
-    assert c.patch(f"{ws}/memories/{m['id']}", headers=editor, json={"kind": "fact"}).status_code == 404
-    assert c.delete(f"{ws}/memories/{m['id']}", headers=editor).status_code == 404
+    none = c.get(f"{ws}/memories", headers=editor).json()
+    assert none.get("memories", []) == [] and "next" not in none.get("page", {})
+    assert c.patch(f"{ws}/memories/{mid}", headers=editor, json={"kind": "KIND_FACT"}).status_code == 404
+    assert c.delete(f"{ws}/memories/{mid}", headers=editor).status_code == 404
     # paged, newest first
-    second = c.post(f"{ws}/memories", headers=scene, json={"text": "the bench sets the weights"}).json()
+    second = c.post(f"{ws}/memories", headers=scene, json={"text": "the bench sets the weights"}).json()["memory"]
     page = c.get(f"{ws}/memories?limit=1", headers=scene).json()
-    assert [x["id"] for x in page["items"]] == [second["id"]] and page["next"] == second["id"]
-    assert [x["id"] for x in c.get(f"{ws}/memories?after={page['next']}", headers=scene).json()["items"]] == [m["id"]]
-    assert [x["id"] for x in c.get(f"{ws}/memories?kind=decision", headers=scene).json()["items"]] == [m["id"]]
-    changed = c.patch(f"{ws}/memories/{m['id']}", headers=scene, json={"text": "Qdrant stays on core, for now"})
-    assert changed.json()["text"] == "Qdrant stays on core, for now" and changed.json()["kind"] == "decision"
+    assert [x["id"] for x in page["memories"]] == [second["id"]] and page["page"]["next"] == second["id"]["value"]
+    after = c.get(f"{ws}/memories?after={page['page']['next']}", headers=scene).json()["memories"]
+    assert [x["id"]["value"] for x in after] == [mid]
+    assert [x["id"]["value"] for x in c.get(f"{ws}/memories?kind=KIND_DECISION", headers=scene).json()["memories"]] \
+        == [mid]
+    changed = c.patch(f"{ws}/memories/{mid}", headers=scene, json={"text": "Qdrant stays on core, for now"})
+    assert changed.json()["memory"]["text"] == "Qdrant stays on core, for now"
+    assert changed.json()["memory"]["kind"] == "KIND_DECISION"
     # recall: the memory cites the post, so the post comes back, lifted by it
-    hits = c.get(f"{ws}/recall", headers=scene, params={"q": "qdrant core"}).json()["hits"]
-    assert [h["type"] for h in hits] == ["post"]
-    p = hits[0]
-    assert p["post"] == post and p["thread_title"] == "Memory" and p["author"] == "scene"
-    assert p["memories"] == [{"id": m["id"], "kind": "decision", "text": "Qdrant stays on core, for now"}]
-    assert p["lanes"]["memory_words"] == 0
+    got = c.post(f"{ws}/memories:recall", headers=scene, json={"query": "qdrant core"}).json()
+    hits = got["hits"]
+    assert [[k for k in ("post", "memory") if k in h] for h in hits] == [["post"]]
+    p = hits[0]["post"]
+    assert p["id"] == {"value": post}
+    assert [t["title"] for t in got["linked"]["threads"] if t["id"] == p["thread"]] == ["Memory"]
+    assert [a["handle"] for a in got["linked"]["members"] if a["id"] == p["author"]] == ["scene"]
+    assert p["memories"] == [{"id": m["id"], "kind": "KIND_DECISION", "text": "Qdrant stays on core, for now"}]
+    assert hits[0]["lanes"]["memory_words"] == 0
     # a memory without posts comes back itself
-    hits = c.get(f"{ws}/recall", headers=scene, params={"q": "bench weights", "scope": "mine"}).json()["hits"]
-    assert [(h["type"], h["memory"]["id"]) for h in hits] == [("memory", second["id"])]
-    assert c.get(f"{ws}/recall", headers=scene, params={"q": "x", "scope": "both"}).status_code == 422
-    assert c.delete(f"{ws}/memories/{m['id']}", headers=scene).status_code == 204
-    assert [h for h in c.get(f"{ws}/recall", headers=scene, params={"q": "qdrant", "scope": "mine"}).json()["hits"]] == []
+    hits = c.post(f"{ws}/memories:recall", headers=scene,
+                  json={"query": "bench weights", "scope": "RECALL_SCOPE_MINE"}).json()["hits"]
+    assert [h["memory"]["id"] for h in hits] == [second["id"]] and all("post" not in h for h in hits)
+    assert c.post(f"{ws}/memories:recall", headers=scene, json={"query": "x", "scope": "both"}).status_code == 400
+    r = c.delete(f"{ws}/memories/{mid}", headers=scene)
+    assert r.status_code == 200 and r.json() == {}
+    assert c.post(f"{ws}/memories:recall", headers=scene,
+                  json={"query": "qdrant", "scope": "RECALL_SCOPE_MINE"}).json().get("hits", []) == []

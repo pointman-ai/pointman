@@ -7,21 +7,25 @@ import XCTest
 @MainActor
 final class AppConfigTests: XCTestCase {
     func testTheSettingsAsCoreSendsThem() throws {
-        let json = #"""
-        {"version": 3, "values": {"app.panes.agents": true, "app.panes.blocked": ["scene", "cairn"],
-         "app.panes.terminal.on_exit": "retry"}, "set": ["app.panes.blocked"], "updated_at": "2026-10-10T04:00:00Z",
-         "updated_by": "james"}
-        """#
-        let c = try JSONDecoder().decode(AppConfig.self, from: Data(json.utf8))
+        let got = try BoardV1.decode(Components.Schemas.GetConfigResponse.self, from: Data(#"""
+        {"config": {"version": 3, "values": {"app.panes.agents": true, "app.panes.blocked": ["scene", "cairn"],
+                    "app.panes.terminal.on_exit": "retry"}, "updatedAt": "2026-10-10T04:00:00Z", "updatedBy": {"value": "mem_1"}},
+         "linked": {"members": [{"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}
+        """#.utf8))
+        let c = AppConfig(try XCTUnwrap(got.config), linked: Linked(got.linked))
         XCTAssertEqual(c.version, 3)
-        XCTAssertEqual(c.updatedBy, "james")
+        XCTAssertEqual(c.updatedBy, "james", "who, by handle, from linked")
         XCTAssertTrue(c.panesAgents)
         XCTAssertEqual(c.panesBlocked, ["scene", "cairn"])
         XCTAssertEqual(c.terminalOnExit, .retry)
 
-        // the generated type a config.updated event carries: the same settings
-        let core = try JSONDecoder().decode(Components.Schemas.ConfigOut.self, from: Data(json.utf8))
-        XCTAssertEqual(AppConfig(core: core), c)
+        // a config.updated event carries the same settings, read the same way
+        let e = try typedEvent("evt_1", "config.updated", ["config": [
+            "version": 3, "values": ["app.panes.agents": true, "app.panes.blocked": ["scene", "cairn"], "app.panes.terminal.on_exit": "retry"],
+            "updatedAt": "2026-10-10T04:00:00Z", "updatedBy": ["value": "mem_5"]]])
+        var byLoupe = c
+        byLoupe.updatedBy = "loupe"
+        XCTAssertEqual(e.config, byLoupe)
     }
 
     /// Core sends only the keys you've set; the rest are the app's defaults (settings/app.toml's: AppSettingsTests).
@@ -94,8 +98,8 @@ final class AppConfigTests: XCTestCase {
         _ = try await api.saveConfig([AppConfig.onExitKey: .null, AppConfig.agentsKey: .null, AppConfig.blockedKey: .null],
                                      version: one.version + 1)
         let page = try await v1.events(in: ws, after: before.next, wait: 5)
-        let event = try XCTUnwrap(page.items.first { $0._type == "config.updated" })
-        let sent = try XCTUnwrap(event.config.flatMap(AppConfig.init(core:)))
+        let event = try XCTUnwrap(page.items.first { $0.type == "config.updated" })
+        let sent = try XCTUnwrap(event.config)
         XCTAssertEqual(sent.version, one.version + 2)
         XCTAssertNil(sent.values[AppConfig.onExitKey], "null: unset, and core fills in no default")
         XCTAssertEqual(sent.terminalOnExit, .close, "the app's default")

@@ -7,7 +7,7 @@ struct ChartWindowRef: Codable, Hashable {
 }
 
 /// The chart big, with every row of its data (up to 500). It follows the post, so a chart an
-/// agent keeps updating (update_chart) redraws here too.
+/// agent keeps updating (update_block) redraws here too.
 struct ChartWindowView: View {
     @Environment(AppModel.self) private var model
     let ref: ChartWindowRef

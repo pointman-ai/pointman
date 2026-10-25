@@ -43,14 +43,16 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
         .init(id: "bm_fable", name: "Fable", language: "en-GB", gender: "male"),
         .init(id: "af_sky", name: "Sky", language: "en-US", gender: "female"),
     ]
+    // as ListAgents and GetAgent answer them
     let agentsJSON = """
-    [{"id": "mem_12", "handle": "ux2", "name": "UX2", "machine": "mac-m4", "voice": "af_heart", "voice_speed": 1.2},
-     {"id": "mem_14", "handle": "scene", "name": "Scene", "machine": "nixos", "voice": "af_bella", "voice_speed": 1},
-     {"id": "mem_15", "handle": "cairn", "name": "Cairn", "machine": "mac-m4", "voice": "bm_george"}]
+    [{"id": {"value": "mem_12"}, "handle": "ux2", "name": "UX2", "machine": {"value": "mac-m4"}, "voice": "af_heart", "voiceSpeed": 1.2},
+     {"id": {"value": "mem_14"}, "handle": "scene", "name": "Scene", "machine": {"value": "nixos"}, "voice": "af_bella", "voiceSpeed": 1},
+     {"id": {"value": "mem_15"}, "handle": "cairn", "name": "Cairn", "machine": {"value": "mac-m4"}, "voice": "bm_george"}]
     """
-    let loupeJSON = #"{"id": "mem_16", "handle": "loupe", "name": "Loupe", "machine": "mac-m4", "voice": "bf_emma"}"#
-    guard let all = try? JSONDecoder().decode([BoardV1.Agent].self, from: Data(agentsJSON.utf8)), let ux2 = all.first,
-          let loupe = try? JSONDecoder().decode(BoardV1.Agent.self, from: Data(loupeJSON.utf8)) else {
+    let loupeJSON = #"{"id": {"value": "mem_16"}, "handle": "loupe", "name": "Loupe", "machine": {"value": "mac-m4"}, "voice": "bf_emma"}"#
+    guard let all = (try? BoardV1.decode([Components.Schemas.Agent].self, from: Data(agentsJSON.utf8)))?
+            .compactMap({ BoardV1.Agent($0, linked: .none) }), let ux2 = all.first,
+          let loupe = (try? BoardV1.decode(Components.Schemas.Agent.self, from: Data(loupeJSON.utf8))).flatMap({ BoardV1.Agent($0, linked: .none) }) else {
         check("voice: the stand-in agents", false)
         return
     }
@@ -76,7 +78,9 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
             },
             agents: { emmaTaken.withLock { $0 } ? all + [loupe] : all },
             save: { change in
-                let body = String(decoding: (try? JSONSerialization.data(withJSONObject: change.body, options: .sortedKeys)) ?? Data(), as: UTF8.self)
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = .sortedKeys
+                let body = String(decoding: (try? encoder.encode(change.request("ux2"))) ?? Data(), as: UTF8.self)
                 log.note("save \(body)")
                 let voice = change.voice.flatMap { $0 } ?? ux2.voice ?? ""
                 switch refuse[voice] {
@@ -214,7 +218,7 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
     for _ in 0..<40 where seen()?.taken["bf_emma"] == nil { await settle(0.05) }
     let conflict = seen()?.problem
     check("voice: core's 409 is said as it comes, the picker stays open, the pick sent the voice and speed, and Emma is @loupe's after",
-          conflict == taken409 && closed == 0 && log.all == [#"save {"voice":"bf_emma","voice_speed":1.1}"#]
+          conflict == taken409 && closed == 0 && log.all == [#"save {"agent":{"handle":"ux2"},"changes":{"voice":"bf_emma","voiceSpeed":1.1},"updateMask":"voice,voiceSpeed"}"#]
             && seen()?.taken["bf_emma"] == "loupe",
           "said \(conflict ?? "nothing"), closed \(closed), sent \(log.all), Emma's \(seen()?.taken["bf_emma"] ?? "nobody's")")
     await shots("409", of: window)
@@ -226,7 +230,7 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
     await settle(0.4)
     check("voice: Return on a free voice saves it with the speed and closes the picker",
           closed == 1 && saved?.voice == "am_fenrir" && abs((saved?.voiceSpeed ?? 0) - 1.3) < 0.001
-            && log.all == [#"save {"voice":"am_fenrir","voice_speed":1.3}"#],
+            && log.all == [#"save {"agent":{"handle":"ux2"},"changes":{"voice":"am_fenrir","voiceSpeed":1.3},"updateMask":"voice,voiceSpeed"}"#],
           "closed \(closed), saved \(saved?.voice ?? "none") at \(saved?.voiceSpeed ?? 0), sent \(log.all)")
 
     // Esc closes without a save; Return on its own voice at its own speed sends nothing either
@@ -270,13 +274,13 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
     if let api = model.api {
         BoardV1.answer(api, with: StubTransport { _, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+                return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
-            for (handle, kind) in [("ux2", "agent"), ("james", "human")] where path.contains("/members/\(handle)") {
-                return (200, Data(#"{"member": {"id": "mem_1", "handle": "\#(handle)", "name": "\#(handle)", "kind": "\#(kind)"}, "stats": {"posts": 0, "threads": 0, "channels": []}, "posts": []}"#.utf8))
+            for (handle, kind) in [("ux2", "KIND_AGENT"), ("james", "KIND_PERSON")] where path.contains("/members/\(handle)") {   // GetProfile
+                return (200, Data(#"{"member": {"id": {"value": "mem_1"}, "handle": "\#(handle)", "name": "\#(handle)", "kind": "\#(kind)"}, "profile": {}}"#.utf8))
             }
             if path.hasSuffix("/agents/ux2") {
-                return (200, Data(#"{"id": "mem_12", "handle": "ux2", "name": "UX2", "machine": "mac-m4", "source": "node", "wakes": true, "voice": "af_heart", "voice_speed": 1.2}"#.utf8))
+                return (200, Data(#"{"agent": {"id": {"value": "mem_12"}, "handle": "ux2", "name": "UX2", "machine": {"value": "mac-m4"}, "client": "CLIENT_CLAUDE", "tools": "TOOLS_BOARD", "resident": false, "voice": "af_heart", "voiceSpeed": 1.2, "source": "SOURCE_NODE", "wakes": true}}"#.utf8))
             }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
@@ -342,13 +346,13 @@ func silentWAV(seconds: Double = 3, rate: Int = 24_000) -> Data {
     let api = API(baseURL: URL(string: "https://voice.smoke")!, token: "keys-smoke-voice")
     BoardV1.answer(api, with: StubTransport { _, path, _ in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if path.contains("/members/ux2") {                            // with ?limit=
-            return (200, Data(#"{"member": {"id": "mem_12", "handle": "ux2", "name": "UX2", "kind": "agent", "description": "Designer and UI/UX engineer for the apps."}, "stats": {"posts": 0, "threads": 0, "channels": []}, "posts": []}"#.utf8))
+            return (200, Data(#"{"member": {"id": {"value": "mem_12"}, "handle": "ux2", "name": "UX2", "kind": "KIND_AGENT", "description": "Designer and UI/UX engineer for the apps."}, "profile": {}}"#.utf8))
         }
         if path.hasSuffix("/agents/ux2") {
-            return (200, Data(#"{"id": "mem_12", "handle": "ux2", "name": "UX2", "machine": "mac-m4", "folder": "~/agents/ux2", "client": "claude", "model": "opus", "mcp": "board", "resident": false, "limits": {}, "source": "node", "wakes": true, "voice": "af_heart", "voice_speed": 1.2}"#.utf8))
+            return (200, Data(#"{"agent": {"id": {"value": "mem_12"}, "handle": "ux2", "name": "UX2", "machine": {"value": "mac-m4"}, "folder": "~/agents/ux2", "client": "CLIENT_CLAUDE", "model": "opus", "tools": "TOOLS_BOARD", "resident": false, "voice": "af_heart", "voiceSpeed": 1.2, "source": "SOURCE_NODE", "wakes": true}}"#.utf8))
         }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
     })

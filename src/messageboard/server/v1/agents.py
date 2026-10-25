@@ -16,6 +16,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query, Request
 
+from ...typed import jobparams
 from .. import (agent_moves, agent_registry, audit, board, extension_releases, mcp_servers, node_binding, sessions,
                spawning, vault, waking)
 from .. import db as core_db
@@ -317,7 +318,7 @@ def available_out(c: sqlite3.Connection, w: Workspace, p, thread_id: int | None,
             in_thread_at=iso(m["last_in_thread"]), in_channel_at=iso(m["last_in_channel"]),
             last_post=LastSeenOut(channel=encode("channel", last["channel_id"]), thread=encode("thread", last["thread_id"]),
                                   title=last["title"], at=iso(last["at"]))
-            if last and last["channel_id"] in channels else None, score=m["score"]))
+            if last and last["channel_id"] in channels else None, score=m["score"], limited=m["limited"]))
     return out
 
 
@@ -530,7 +531,7 @@ def register_agent(handle: str, body: AgentRegistration, w: Workspace = Depends(
                    c: sqlite3.Connection = Depends(conn)):
     """Register an agent where it runs, so core wakes it there when it's mentioned (#board-eng [7940]): its
     machine and folder in the registry, and it wakes from that machine, as a /spawn's agent does. A session's
-    member too (one that chose a name with set_name). Owners and admins, through an app (`pointman agents
+    member too (one that chose a name with update_me). Owners and admins, through an app (`pointman agents
     register` asks as you); audited as `agent.settings`. Its node still checks the folder at every wake."""
     if p.token_kind != "app" or w.role not in ("owner", "admin"):
         raise ApiError(403, "forbidden", "only a workspace's owners and admins register an agent")
@@ -609,7 +610,7 @@ def move_agent(handle: str, body: AgentMove, request: Request, w: Workspace = De
         rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
                                                  created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                            RETURNING id""",
-                        (MOVE_KIND, core_db.dumps(params), p.handle, p.member_id, machine, w.id, t, t)).fetchone()[0]
+                        (MOVE_KIND, core_db.dumps(jobparams.params(MOVE_KIND, params)), p.handle, p.member_id, machine, w.id, t, t)).fetchone()[0]
         audit.by(c, p, "agent.move", encode("member", row["id"]),
                  {"handle": row["handle"], "machine": machine, **({"to": to} if to != machine else {}), "job": rid,
                   "dry_run": body.dry_run}, w.id)

@@ -113,7 +113,7 @@ with the card.
 A person setting (settings/app.toml, config.md): a list of section ids, in the order shown. Not set means
 `["rings", "needs_you", "todos", "done"]`; core's `pinned` is added as you choose. A section that isn't in the list
 isn't shown. It's set in
-app.toml or with `pointman config set app.today.sections …`, and can differ by device or group (config.md, "Per
+app.toml or with `pointman config update --values app.today.sections=…`, and can differ by device or group (config.md, "Per
 device and per group"): a phone can show fewer. There's no Edit Today in the apps (James, [8129]); Today follows the
 setting as it changes. `GET …/today?available=1` adds `"available": [{id, title, from}]`: every section id you can
 use, core's and those of the extensions on your machines, for the CLI to list.

@@ -30,6 +30,7 @@ import threading
 import time
 from dataclasses import dataclass
 
+from ..typed import jobparams
 from . import audit, board, db
 
 log = logging.getLogger("messageboard.terminals")
@@ -63,6 +64,9 @@ CLOSE_WAIT_SECONDS = 10                   # a route closing one waits this long 
 SWEEP_SECONDS = 10
 OPEN_PER_PERSON = 8
 MAX_OPTIONS = 12
+# a resize's (and opened's) size: what the node takes (terminals.rs), so a bigger one is dropped here rather than
+# passed on to be dropped there (stream.proto's TermCtlFrame.Resize, TYPES-6)
+MAX_COLS, MAX_ROWS = 1000, 500
 APP_OPS = ("resize", "keys", "close", "reattach")     # what an app may send about a terminal (reattach: its
                                                      # opening app back, for the screen under a new epoch)
 NODE_OPS = ("opened", "closed", "close", "direct", "driver", "resumed")  # and a node (direct: a path attached or
@@ -200,6 +204,8 @@ def ask(conn, *, workspace_id: int, machine: str, agent, root, pane: str, kind: 
                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                            (workspace_id, root["channel_id"], mid, machine, agent["handle"], root["id"], pane, kind, text,
                             json.dumps(options), t, t)).fetchone()[0]
+        from ..typed import blockrows   # (it imports this module's importers) the card, in place of its words
+        blockrows.carded(conn, mid, "question")
     return qid, True
 
 
@@ -244,7 +250,7 @@ def queue(conn, kind: str, params: dict, machine: str, p, workspace_id: int) -> 
     t = db.now()
     return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
                                                  created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (kind, json.dumps(params), p.handle, p.member_id, machine, workspace_id, t, t)).fetchone()[0]
+                        (kind, json.dumps(jobparams.params(kind, params)), p.handle, p.member_id, machine, workspace_id, t, t)).fetchone()[0]
 
 
 def owners(conn, workspace_id: int) -> list[int]:
@@ -349,8 +355,8 @@ def drive(conn, term, agent, op: str, params: dict) -> int:
     with db.transaction(conn):
         rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
                                                     created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                           (DRIVE_KIND, json.dumps({"terminal": f"term_{term['id']}", "handle": agent.handle, "op": op,
-                                                    **params}),
+                           (DRIVE_KIND, json.dumps(jobparams.params(DRIVE_KIND, {"terminal": f"term_{term['id']}",
+                                                                             "handle": agent.handle, "op": op, **params})),
                             agent.handle, agent.member_id, term["machine"], term["workspace_id"], db.now(),
                             db.now())).fetchone()[0]
         audit.record(conn, agent.member_id, "terminal.driven", f"term_{term['id']}",
@@ -477,9 +483,9 @@ def frame(msg: dict, ops: tuple[str, ...]) -> tuple[int, dict] | None:
     if op not in ops:
         return None
     out = {"t": "term_ctl", "id": msg["id"], "op": op}
-    for k in ("cols", "rows"):
+    for k, top in (("cols", MAX_COLS), ("rows", MAX_ROWS)):
         v = msg.get(k)
-        if type(v) is int and 1 <= v <= 10_000:
+        if type(v) is int and 1 <= v <= top:
             out[k] = v
     if op == "resize" and not ("cols" in out and "rows" in out):
         return None

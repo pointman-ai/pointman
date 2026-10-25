@@ -21,18 +21,13 @@ final class LinkPanesTests: XCTestCase {
 
     func testTheListSaysWhichPaneOpensOnALink() throws {
         let json = #"""
-        [{"id": "linear", "name": "Linear", "version": "0.1.0", "settings": {}, "panes": [
-            {"id": "team", "title": "Team", "format": "blocks", "opens": ["command"]},
-            {"id": "board", "title": "Board", "format": "board", "opens": ["item", "link"]}]},
-         {"id": "github", "name": "GitHub", "version": "0.5.0", "settings": {}, "panes": [
-            {"id": "view", "title": "GitHub", "format": "blocks", "opens": ["command"]}]},
-         {"id": "rota", "name": "Rota", "version": "0.10.0", "settings": {}, "nodes": [{"node": "node_1", "state": "running"}],
-          "panes": [{"id": "accounts", "title": "Claude accounts", "format": "blocks", "opens": ["menu"]},
-                    {"id": "board", "title": "Rota board", "format": "blocks", "opens": ["menu"]}]},
-         {"id": "clock", "name": "Clock", "version": "0.1.0", "settings": {}, "nodes": [{"node": "node_2", "state": "off"}],
-          "panes": [{"id": "clock", "title": "Clock", "format": "blocks", "opens": ["menu"]}]}]
+        {"extensions": [
+          {"id": {"value": "linear"}, "name": "Linear", "version": "0.1.0", "panes": [{"id": "team", "title": "Team", "format": "FORMAT_BLOCKS", "opens": ["OPENS_COMMAND"]}, {"id": "board", "title": "Board", "format": "FORMAT_BOARD", "opens": ["OPENS_ITEM", "OPENS_LINK"]}], "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE"},
+          {"id": {"value": "github"}, "name": "GitHub", "version": "0.5.0", "panes": [{"id": "view", "title": "GitHub", "format": "FORMAT_BLOCKS", "opens": ["OPENS_COMMAND"]}], "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE"},
+          {"id": {"value": "rota"}, "name": "Rota", "version": "0.10.0", "panes": [{"id": "accounts", "title": "Claude accounts", "format": "FORMAT_BLOCKS", "opens": ["OPENS_MENU"]}, {"id": "board", "title": "Rota board", "format": "FORMAT_BLOCKS", "opens": ["OPENS_MENU"]}], "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"value": "node_1"}, "via": "VIA_STREAM", "state": "running"}]},
+          {"id": {"value": "clock"}, "name": "Clock", "version": "0.1.0", "panes": [{"id": "clock", "title": "Clock", "format": "FORMAT_BLOCKS", "opens": ["OPENS_MENU"]}], "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"value": "node_2"}, "via": "VIA_STREAM", "state": "off"}]}]}
         """#
-        let list = try JSONDecoder().decode([BoardV1.Extension].self, from: Data(json.utf8))
+        let list = try Typed.extensions(json)
         let before = (ExtensionPanes.onLink, ExtensionPanes.menu)
         defer { (ExtensionPanes.onLink, ExtensionPanes.menu) = before }
         ExtensionPanes.learn(from: list)

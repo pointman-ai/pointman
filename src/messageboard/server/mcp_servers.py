@@ -15,7 +15,7 @@ they're Claude Code's, with nothing core could describe).
   sealed for a node at last, sends the same job.
 - **OAuth** servers sign in as `mcp` extensions do (oauth.py): the node runs one as an `[mcp]` extension named as
   the server, so `oauth_start`, `oauth_code` and the person's `oauth.<name>.<handle>` tokens work unchanged.
-- **Grants** (PUT …/extensions/{name}/agents/{handle}, Allow, request_access) put the agent on a server's
+- **Grants** (PUT …/extensions/{name}/agents/{handle}, Allow, ask_mcp_server) put the agent on a server's
   `agents`; a PUT of the server itself never changes them. The per-agent grants from before move into a server
   when it's made under their name (`take_grants`): that's the migration, once.
 """
@@ -25,6 +25,7 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
+from ..typed import jobparams
 from . import board, db, ext_scope, sessions, vault
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")      # oauth.<name>.<handle> stays a vault item's name
@@ -268,7 +269,7 @@ def _store(s: dict) -> tuple:
 
 
 def take_grants(conn, workspace_id: int, name: str) -> list[str]:
-    """The agents granted `name` the way it was before servers were the workspace's (Allow, request_access,
+    """The agents granted `name` the way it was before servers were the workspace's (Allow, ask_mcp_server,
     `agents grant`: the name on their registry entry's mcp_servers), taken off their entries: they're the new
     server's from now on. Once, when a server of that name is made."""
     out = []
@@ -352,7 +353,7 @@ def remove(conn, workspace_id: int, name: str) -> dict:
 
 
 def add_agent(conn, workspace_id: int, by: int, name: str, handle: str) -> bool:
-    """A grant (PUT …/extensions/{name}/agents/{handle}, Allow, request_access): the agent on the server's
+    """A grant (PUT …/extensions/{name}/agents/{handle}, Allow, ask_mcp_server): the agent on the server's
     `agents`. False if it had it."""
     s = get(conn, workspace_id, name)
     if handle in s["agents"]:
@@ -391,7 +392,7 @@ def tell(conn, workspace_id: int, by_machine: dict[str, list[str]]) -> list[int]
     t = db.now()
     return [conn.execute("""INSERT INTO requests (kind, params, created_by, machine, workspace_id, created_at,
                                                   updated_at) VALUES (?, ?, 'core', ?, ?, ?, ?) RETURNING id""",
-                         (JOB, db.dumps({"agents": sorted(handles)}), machine, workspace_id, t, t)).fetchone()[0]
+                         (JOB, db.dumps(jobparams.params(JOB, {"agents": sorted(handles)})), machine, workspace_id, t, t)).fetchone()[0]
             for machine, handles in sorted(by_machine.items()) if handles]
 
 
@@ -431,7 +432,7 @@ def reseal(conn, workspace_id: int, name: str, machines: list[str]) -> int | Non
     source = vault.reseal_source(conn, cur["id"]) if need else None
     if source is None or _resealing(conn, cur["id"], need):
         return None
-    t, params = db.now(), db.dumps({"secret_id": cur["id"], "machines": need})
+    t, params = db.now(), db.dumps(jobparams.params("secret_reseal", {"secret_id": cur["id"], "machines": need}))
     return conn.execute("""INSERT INTO requests (kind, params, created_by, machine, workspace_id, created_at,
                                                  updated_at) VALUES ('secret_reseal', ?, 'core', ?, ?, ?, ?)
                            RETURNING id""", (params, source, workspace_id, t, t)).fetchone()[0]

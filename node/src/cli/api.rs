@@ -10,12 +10,17 @@ use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
+
+use crate::socketwire;
+use crate::types::pointman::node::v1::{
+    SocketPersonAskRequest, SocketPersonCallAnswer, SocketPersonCallRequest, SocketRoute,
+};
 use ureq::http::{Method, Request};
 use ureq::tls::{Certificate, RootCerts, TlsConfig, TlsProvider};
 
-/// Every (method, path) the CLI calls, with `{x}` for a part that varies.
+/// Every (method, path) the CLI calls, with `{x}` for a part that varies, but for the methods' routes from the .proto
+/// files, which their doors give (typed.rs).
 pub const PATHS: &[(&str, &str)] = &[
-    ("GET", "/v1/me"),
     ("GET", "/v1/node/channels"),
     ("GET", "/v1/node/status"),
     ("GET", "/v1/node/devices"),
@@ -24,24 +29,6 @@ pub const PATHS: &[(&str, &str)] = &[
     ("POST", "/v1/node/dms"),
     ("POST", "/v1/node/channels/{channel_id}/messages"),
     ("POST", "/v1/node/agent/vault/redeem"),
-    ("GET", "/v1/workspaces/{ws}/health"),
-    ("GET", "/v1/workspaces/{ws}/nodes"),
-    ("GET", "/v1/workspaces/{ws}/extensions"),
-    ("GET", "/v1/workspaces/{ws}/machines"),
-    ("POST", "/v1/workspaces/{ws}/machines/{machine}/approve"),
-    ("POST", "/v1/workspaces/{ws}/machines/{machine}/reject"),
-    ("POST", "/v1/workspaces/{ws}/health/check"),
-    ("POST", "/v1/workspaces/{ws}/health/fix"),
-    // P4
-    ("GET", "/v1/workspaces/{ws}/secrets"),
-    ("POST", "/v1/workspaces/{ws}/secrets"),
-    ("PUT", "/v1/workspaces/{ws}/secrets/{secret}/seals"),
-    ("POST", "/v1/workspaces/{ws}/secrets/{name}/revoke"),
-    ("PUT", "/v1/workspaces/{ws}/secrets/{name}/access/{handle}"),
-    ("DELETE", "/v1/workspaces/{ws}/secrets/{name}/access/{handle}"),
-    // P2 (MB-331): spawn and despawn as you; an agent's behaviours, for one opened here
-    ("POST", "/v1/workspaces/{ws}/commands/run"),
-    ("GET", "/v1/workspaces/{ws}/agents/{handle}"),
     // `pointman spawn` opening an agent here: the workspace's MCP servers for it, as the node gets them (thread 10562),
     // and the profile it's spawned from (AP1, MB-399; thread 7431 [13122])
     ("GET", "/v1/node/agent/mcp-servers"),
@@ -59,69 +46,22 @@ pub const PATHS: &[(&str, &str)] = &[
     ("POST", "/v1/node/uploads/{id}/complete"),
     ("PUT", "/v1/node/blobs/{sha}"),
     ("POST", "/v1/node/publish"),
-    ("GET", "/v1/workspaces/{ws}/items"),
-    // MB-625: `tasks move`, the twin of /tasks move
-    ("GET", "/v1/workspaces/{ws}/items/{item}"),
-    ("PATCH", "/v1/workspaces/{ws}/items/{item}"),
-    ("GET", "/v1/workspaces/{ws}/projects/{key}/toml"),
-    ("PUT", "/v1/workspaces/{ws}/projects/{key}/toml"),
-    ("GET", "/v1/workspaces/{ws}/projects.toml"),
-    ("PUT", "/v1/workspaces/{ws}/projects.toml"),
-    // MB-537: `projects archive|restore`, the twins of /projects archive|restore
-    ("POST", "/v1/workspaces/{ws}/projects/{key}/archive"),
-    ("POST", "/v1/workspaces/{ws}/projects/{key}/restore"),
-    // FLOW-5: `pointman workflows`
-    ("GET", "/v1/workspaces/{ws}/workflows"),
-    ("GET", "/v1/workspaces/{ws}/workflows/{name}/toml"),
-    ("PUT", "/v1/workspaces/{ws}/workflows/{name}/toml"),
-    ("POST", "/v1/workspaces/{ws}/workflows/{name}/test"),
-    ("GET", "/v1/workspaces/{ws}/workflows/{name}/runs"),
-    // MB-379: `core ext remove`, as you
-    ("DELETE", "/v1/workspaces/{ws}/extensions/{ext}"),
     ("GET", "/v1/node/channel/next"),
     ("DELETE", "/v1/node/channel/{session_id}"),
-    // P1: extensions (extensions.rs): core's catalogue and packages with the node's token, the node's own
-    // builds, and what only an owner asks
-    ("GET", "/v1/extensions"),
-    ("GET", "/v1/extensions/{ext}/versions"),
+    // P1: extensions (extensions.rs): a package's bytes with the node's token (its catalogue is ListPackages), and
+    // the node's own builds
     ("GET", "/v1/extensions/{ext}/package"),
     ("GET", "/v1/node/binary/{platform}"),
-    ("POST", "/v1/workspaces/{ws}/extensions"),
-    ("POST", "/v1/workspaces/{ws}/extensions/{ext}/install"),
-    ("POST", "/v1/workspaces/{ws}/extensions/{ext}/uninstall"),
-    ("POST", "/v1/workspaces/{ws}/extensions/{ext}/sign-in"),
-    ("POST", "/v1/workspaces/{ws}/commands/run"),
     // MB-382: what the node calls over its stream to keep ~/.config/pointman/themes/ in step (themes.rs),
     // here so core's test checks it serves them
     ("GET", "/v1/node/themes"),
     ("PUT", "/v1/node/themes/{id}"),
     ("DELETE", "/v1/node/themes/{id}"),
-    // MB-335: permission rules for ~/.claude/settings.json, asked for here and approved in the apps
-    ("POST", "/v1/workspaces/{ws}/permissions"),
-    ("GET", "/v1/workspaces/{ws}/permissions/{permission}"),
-    ("GET", "/v1/workspaces/{ws}/machines/{machine}/permissions"),
-    // #board-eng [7940]: `agents register` as you, and the node's `agents.register` job over its stream
-    ("GET", "/v1/workspaces/{ws}/agents/unregistered"),
-    ("PUT", "/v1/workspaces/{ws}/agents/{handle}/registration"),
+    // #board-eng [7940]: the node's `agents.register` job over its stream
     ("PUT", "/v1/node/agents/{handle}/registration"),
-    // MB-418: `agents move` asks which conversation the agent is, and where
-    ("GET", "/v1/workspaces/{ws}/agents/{handle}/session"),
-    // #board-eng [9487]: `agents move` from any machine: core asks that machine's node, and the CLI follows the job
-    ("POST", "/v1/workspaces/{ws}/agents/{handle}/move"),
-    ("GET", "/v1/workspaces/{ws}/jobs/{job}"),
-    // thread 10562 [11221]: jobs followed through a card, a look at the open ones each round
-    ("GET", "/v1/workspaces/{ws}/jobs"),
-    // `member list`, with the node's token, since the admin routes never go on a card ([11241])
-    ("GET", "/v1/workspaces/{ws}/members"),
-    // MB-366: your app settings (`pointman config`)
-    ("GET", "/v1/me/config"),
-    ("PUT", "/v1/me/config"),
+    // MB-366: your app settings (`pointman config`) with this machine's own token
     ("GET", "/v1/node/config"),
     ("PUT", "/v1/node/config"),
-    // thread 10562 [10785]: MCP servers are extensions of kind `mcp` (an agent gets one with `pointman agent`)
-    ("PUT", "/v1/workspaces/{ws}/extensions/{ext}"),
-    // thread 7431 [13755]: an extension's own slash commands, from core's table (`pointman rota usage`)
-    ("GET", "/v1/workspaces/{ws}/commands"),
     // thread 10562 [11221]: what the node calls over its stream for a command that acts as you (approvals.rs), here
     // so core's test checks it serves them
     ("POST", "/v1/node/approvals"),
@@ -179,9 +119,23 @@ impl Core {
             )
         })?;
         conn.set_read_timeout(Some(DECIDE_WAIT))?;
-        let routes: Vec<Value> = card.routes.iter().map(|(m, p)| json!({"method": m, "path": p})).collect();
-        let ask = json!({"id": 0, "op": "person.ask", "command": command, "summary": card.summary,
-                         "routes": routes, "limit": card.limit});
+        let routes = card
+            .routes
+            .iter()
+            .map(|(m, p)| SocketRoute { method: m.to_string(), path: p.to_string(), ..Default::default() })
+            .collect();
+        let ask = socketwire::request(
+            Some("person.ask"),
+            Some(&json!(0)),
+            &SocketPersonAskRequest {
+                command: command.to_string(),
+                summary: card.summary.to_string(),
+                routes,
+                limit: Some(card.limit as i32),
+                ..Default::default()
+            },
+        )
+        .to_value();
         let mut person = Person { conn: BufReader::new(conn), card, n: 0 };
         eprintln!("This acts as you: approve it on your device (waiting up to 10 minutes)");
         let got = person.line(&ask).context("this acts as you: asking this machine's node")?;
@@ -343,10 +297,6 @@ impl std::fmt::Display for CardOver {
 
 impl std::error::Error for CardOver {}
 
-pub fn card_over(e: &anyhow::Error) -> bool {
-    e.chain().any(|c| c.is::<CardOver>())
-}
-
 /// One connection to this machine's node, the one whose card the person approved.
 struct Person {
     conn: BufReader<UnixStream>,
@@ -370,10 +320,17 @@ impl Person {
             bail!("{method} {path} isn't on this command's card, so it wasn't asked (a bug in pointman)");
         }
         self.n += 1;
-        let mut line = json!({"id": self.n, "op": "person.call", "method": method, "path": path});
-        if let Some(b) = body {
-            line["body"] = b.clone();
-        }
+        let line = socketwire::request(
+            Some("person.call"),
+            Some(&json!(self.n)),
+            &SocketPersonCallRequest {
+                method: method.to_string(),
+                path: path.to_string(),
+                body: body.map(|b| b.to_string()),
+                ..Default::default()
+            },
+        )
+        .to_value();
         let got = self.line(&line).with_context(|| format!("{method} {path} through this machine's node"))?;
         if let Some(e) = got["error"].as_str() {
             if e.starts_with("expired") || e.starts_with("limit_reached") {
@@ -381,8 +338,11 @@ impl Person {
             }
             bail!("{method} {path}: {e}");
         }
-        let status = got["status"].as_u64().and_then(|s| u16::try_from(s).ok()).context("the node said no status")?;
-        Ok((status, if got["body"].is_null() { String::new() } else { got["body"].to_string() }))
+        let said: SocketPersonCallAnswer =
+            socketwire::read(&got.to_string()).map_err(|e| anyhow::anyhow!("the node's answer: {e}"))?;
+        let status = said.status.and_then(|s| u16::try_from(s).ok()).context("the node said no status")?;
+        let body = said.body.filter(|b| b != "null");
+        Ok((status, body.unwrap_or_default()))
     }
 }
 
@@ -416,14 +376,14 @@ pub fn part(s: &str) -> String {
     query(&[("x", s)])[3..].to_string()
 }
 
-/// True when `PATHS` has this call: the same method, and each part of the path (without its query)
-/// the same or a `{…}`.
+/// True when `PATHS` has this call, or it's a method's route from the .proto files (typed.rs): the same method, and
+/// each part of the path (without its query) the same or a `{…}`.
 fn listed(method: &str, path: &str) -> bool {
-    PATHS.iter().any(|(m, p)| *m == method && matches(p, path))
+    PATHS.iter().any(|(m, p)| *m == method && matches(p, path)) || super::typed::routed(method, path)
 }
 
 /// True when `path` (its query aside) is `pattern`, each `{x}` or `*` in it one segment that isn't empty.
-fn matches(pattern: &str, path: &str) -> bool {
+pub fn matches(pattern: &str, path: &str) -> bool {
     let path = path.split('?').next().unwrap_or("");
     let (want, got): (Vec<&str>, Vec<&str>) = (pattern.split('/').collect(), path.split('/').collect());
     want.len() == got.len()
@@ -467,8 +427,9 @@ pub fn workspace(core: &Core) -> Result<String> {
     if let Some(ws) = &core.ws {
         return Ok(ws.clone());
     }
-    let me = core.get("/v1/me")?;
-    match me["workspaces"].get(0).and_then(|w| w["id"].as_str()) {
+    // MeService.GetMe, its route as the paths below have it (typed.rs's `call` needs the workspace this finds)
+    let me = core.get(&format!("{}/v1/me", super::typed::BASE))?;
+    match me["me"]["workspaces"].get(0).and_then(|w| w["id"]["value"].as_str()) {
         Some(id) => Ok(id.to_string()),
         None => bail!("this token's person isn't in a workspace"),
     }

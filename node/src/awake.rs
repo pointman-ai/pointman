@@ -64,8 +64,8 @@ pub fn write(file: &Path, keep_awake: Option<bool>) -> Result<(), String> {
         None => format!("# {KEY} = false"),
     };
     let text = format!(
-        "# This machine's node settings: `pointman config list node` shows them, `pointman config set node.<key>`\n\
-         # changes one. The node looks at this file every 2 s.\n\
+        "# This machine's node settings: `pointman config set node.<key>` changes one, `unset` puts it back. The\n\
+         # node looks at this file every 2 s.\n\
          \n\
          # Keep this Mac from sleeping while it's idle, as `caffeinate -i` does, for as long as the node runs, so\n\
          # its jobs don't wait for it to wake. The display still sleeps; closing the lid still does. Only a Mac.\n\

@@ -1,4 +1,5 @@
 import Foundation
+import OpenAPIRuntime
 
 // Panes (docs/dev/panes.md; epic MB-338, the apps' part MB-342): a pane shows something that lives on
 // a node, in one of five formats the node picks. The apps draw each format the same way for every
@@ -6,9 +7,9 @@ import Foundation
 //
 // What's in this folder:
 // - Pane.swift: the shared words (formats, inputs) the session and the renderers both use.
-// - PaneSession.swift: one open pane on the stream: set, patch, input, refused, title, closed.
-// - PaneBlocks.swift, PanePatch.swift, PaneBlocksView.swift: blocks v2 (19 types), patches by id
-//   (`/b/<id>/…`, `/i/<id>/…`), and their drawing on the Mac, iPhone and iPad.
+// - PaneSession.swift: one open pane on the stream: set, edit, input, refused, title, closed.
+// - PaneBlocks.swift, PaneEdits.swift, PaneBlocksView.swift: blocks v2 (19 types), edits by block name and
+//   item id (stream.proto's PaneEdit), and their drawing on the Mac, iPhone and iPad.
 // Shared with the Mac.
 
 /// What a node chose to show (pane_ctl `opened`'s `format`).
@@ -20,8 +21,8 @@ enum PaneFormat: String, Codable, Hashable {
     case call
 }
 
-/// Something done in a pane's content, sent to its node as `{"t": "pane", "op": "input", "event": …}`.
-/// Each names the block that sent it. The node answers with a patch, or `refused` with a reason.
+/// Something done in a pane's content, sent to its node as a `pane.input` (its event's kind, and the rest as its fields).
+/// Each names the block that sent it. The node answers with an edit, or `refused` with a reason.
 enum PaneInput: Hashable {
     /// a button (`actions`) or a row (`table`, `list`); `value` is the row's or button's id when the
     /// block has several
@@ -49,7 +50,7 @@ enum PaneInput: Hashable {
     case reorder(block: String, item: String, before: String? = nil, after: String? = nil)
     case delete(block: String, item: String)
     case swipe(block: String, item: String, action: String)
-    /// a `waterfall` span's card opened: the extension patches in its `input` and `output` (docs/dev/panes.md)
+    /// a `waterfall` span's card opened: the extension puts in its `input` and `output` (docs/dev/panes.md)
     case openSpan(block: String, span: String)
     /// a `traces` list scrolled to its end: the traces that ended before `before` (ISO 8601), sent to every machine's
     /// pane (EXT-70, patchbay 17979 [19179])
@@ -104,7 +105,23 @@ enum PaneInput: Hashable {
     }
 }
 
-/// JSON both ways: frames come and go as JSONSerialization's objects, content is kept as JSONValue.
+extension PaneInput {
+    /// As stream.proto's PaneInput.
+    var typed: Components.Schemas.PaneInput? { .init(event: event) }
+}
+
+extension Components.Schemas.PaneInput {
+    /// An input's event as it goes: its `kind`, and the rest of it as the fields. nil for one with no kind.
+    init?(event: JSONValue) {
+        guard case .object(var fields) = event, case .string(let kind)? = fields.removeValue(forKey: "kind") else { return nil }
+        guard !fields.isEmpty else { self.init(kind: kind); return }
+        guard let data = try? BoardV1.protoEncoder.encode(fields),
+              let typed = try? BoardV1.decode(OpenAPIObjectContainer.self, from: data) else { return nil }
+        self.init(fields: typed, kind: kind)
+    }
+}
+
+/// JSON both ways: JSONSerialization's objects (a pane's target, a page's messages) and JSONValue.
 enum PaneJSON {
     static func value(_ any: Any?) -> JSONValue? {
         guard let any, JSONSerialization.isValidJSONObject([any]),

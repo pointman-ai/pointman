@@ -20,40 +20,42 @@ import SwiftUI
     @Sendable func at(_ id: Int) -> String {
         ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: 1_792_400_000 + Double(id % 1000) * 60))
     }
-    @Sendable func postOut(_ id: Int) -> String {
+    // the typed calls' answers (TYPES-11)
+    @Sendable func postOut(_ id: Int) -> [String: Any] {
         let thread = id >= 7200 && id < 7300 ? 7200 : 7100, side = id >= 7300 ? 7110 : nil
-        let by = id % 2 == 0 ? #"{"id": "mem_9", "handle": "james", "name": "James Briggs", "kind": "human"}"#
-            : #"{"id": "mem_5", "handle": "configurate", "name": "Configurate", "kind": "agent"}"#
-        let text = side == nil ? "Post \(id) of the thread." : "Reply \(id) in the side thread."
-        var extra = side.map { #", "side_of": "post_\#($0)", "reply_to": "post_\#($0)""# } ?? ""
-        if id == 7110 { extra = #", "side": {"count": 2, "last_at": "\#(at(7301))", "last_id": "post_7301", "people": ["configurate"], "unread": 0}"# }
-        return #"{"id": "post_\#(id)", "thread": "thr_\#(thread)", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "\#(at(id))"\#(extra)}"#
+        return TypedJSON.post(id, thread: thread, by: id % 2 == 0 ? 9 : 5,
+                              side == nil ? "Post \(id) of the thread." : "Reply \(id) in the side thread.", at: at(id), sideOf: side)
     }
-    @Sendable func head(_ thread: Int) -> String {
+    let linked: [String: Any] = ["members": [TypedJSON.james, TypedJSON.configurate],
+                                 "threads": [TypedJSON.threadSummary(7100, title: "Opens"), TypedJSON.threadSummary(7200, title: "Unread")]]
+    @Sendable func head(_ thread: Int) -> Data {
         let last = thread == 7200 ? newest7200.withLock { $0 } : 7119
         let read = readThrough.withLock { $0 }
         let unread = thread == 7200 ? (read + 1...max(read + 1, last)).filter { $0 % 2 == 1 && $0 <= last }.count : 0
-        let title = thread == 7200 ? "Unread" : "Opens"
-        return #"{"id": "thr_\#(thread)", "channel": "ch_3", "title": "\#(title)", "created_at": "\#(at(thread))", "replies": \#(last - thread), "unread": \#(unread), "last_post_at": "\#(at(last))", "posts": [\#((thread...last).map(postOut).joined(separator: ", "))]}"#
+        let t: [String: Any] = ["id": TypedJSON.id("thr", thread), "channel": TypedJSON.id("ch", 3), "title": thread == 7200 ? "Unread" : "Opens",
+                                "createdAt": at(thread), "replies": last - thread, "unread": unread, "lastPostAt": at(last)]
+        var activity: [[String: Any]] = []
+        if thread == 7100 { activity = [TypedJSON.side(of: 7110, count: 2, lastAt: at(7301), last: 7301, people: [5])] }
+        return TypedJSON.data(["thread": t, "posts": (thread...last).map(postOut), "activity": activity, "linked": linked])
     }
     BoardV1.answer(api, with: ReplySmokeStub(sent: sent, bodies: bodies) { method, path in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
-        if method == "GET", path.contains("/threads/thr_7100/posts"), path.contains("side_of=post_7110") {
-            return (200, Data(#"{"items": [\#(postOut(7110)), \#(postOut(7300)), \#(postOut(7301))]}"#.utf8))
+        if method == "GET", path.contains("/posts?"), path.contains("thread=thr_7100"), path.contains("side_of=post_7110") {
+            return (200, TypedJSON.data(["posts": [postOut(7110), postOut(7300), postOut(7301)], "linked": linked]))
         }
-        if method == "GET", path.contains("/threads/thr_7100/posts") || path.contains("/threads/thr_7200/posts") {
-            return (200, Data(#"{"items": []}"#.utf8))                      // after the newest: nothing new
+        if method == "GET", path.contains("/posts?"), path.contains("thread=thr_7100") || path.contains("thread=thr_7200") {
+            return (200, Data("{}".utf8))                                    // after the newest: nothing new
         }
-        if method == "POST", path.contains("thr_7200"), path.hasSuffix("/read") {
+        if method == "PATCH", path.contains("thr_7200"), path.hasSuffix("/readState") {
             readThrough.withLock { $0 = newest7200.withLock { $0 } }
-            return (204, Data())
+            return (200, Data("{}".utf8))
         }
-        if method == "GET", path.contains("/threads/thr_7100") { return (200, Data(head(7100).utf8)) }
-        if method == "GET", path.contains("/threads/thr_7200") { return (200, Data(head(7200).utf8)) }
-        if method == "GET", path.contains("/follows") { return (200, Data("[]".utf8)) }
-        if method == "POST", path.hasSuffix("/read") { return (204, Data()) }
+        if method == "GET", path.contains("/threads/thr_7100") { return (200, head(7100)) }
+        if method == "GET", path.contains("/threads/thr_7200") { return (200, head(7200)) }
+        if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }
+        if method == "PATCH", path.hasSuffix("/readState") { return (200, Data("{}".utf8)) }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
     })
     _ = try? await model.workspaceID(BoardV1(api))

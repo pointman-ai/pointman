@@ -7,8 +7,8 @@ import SwiftUI
 // This install's device key (MB-271, signing step S1: docs/dev/terminals-signing.md; the review's B3):
 // a P-256 key made in the Secure Enclave, so the private half never leaves the chip. It signs with no
 // prompt while the device is unlocked: the device's own lock is the check, checked once when the device
-// joins (N3, "No prompt per request"; James, 1018 [7320]). Its public half goes to core (`POST
-// /v1/me/devices`); a machine pins one device itself (`pointman init`), and a device that's in lets the
+// joins (N3, "No prompt per request"; James, 1018 [7320]). Its public half goes to core
+// (CreateDevice); a machine pins one device itself (`pointman init`), and a device that's in lets the
 // others in with a signed join (Support/TrustedDevices.swift), never through core alone. Shared with the Mac.
 
 /// What signs: the Secure Enclave's key, or (debug builds on a simulator, which has no enclave) a
@@ -223,12 +223,9 @@ enum SignedPayload {
     static func nonce() -> String { (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined() }
 }
 
-/// This device as core knows it (`POST /v1/me/devices`): registered once per key, then kept.
+/// This device as core knows it (CreateDevice): registered once per key, then kept.
 enum DeviceRegistration {
     static let registeredKey = "deviceKeyRegistered"     // the fingerprint core has
-
-    struct Device: Decodable { let id: String; let name: String?; let fingerprint: String }
-    struct NoContent: Decodable {}
 
     /// What it's called in the person's device list: the device's own name where the system gives it.
     static var name: String {
@@ -263,8 +260,7 @@ enum DeviceRegistration {
         let mark = "\(DeviceKey.fingerprint(of: key.publicKeyX963)) \(signIn(api.token)) \(kind)"
         guard before != mark else { return }
         do {
-            let made: Device = try await send("POST", "v1/me/devices",
-                                              ["name": name, "key": key.publicKeyX963.base64EncodedString(), "kind": kind], api: api)
+            let made = try await BoardV1(api).addDevice(name: name, key: key.publicKeyX963.base64EncodedString(), kind: kind)
             UserDefaults.standard.set("\(made.fingerprint) \(signIn(api.token)) \(kind)", forKey: registeredKey)
             if let old = before?.split(separator: " ").first.map(String.init), old != made.fingerprint {
                 await remove(old, api: api)
@@ -282,35 +278,14 @@ enum DeviceRegistration {
     /// This device's last key, gone from the Keychain: off the person's device list in core too.
     /// Nodes that pinned it keep it until it's unpinned there, though it can't sign any more.
     static func remove(_ fingerprint: String, api: API) async {
-        guard let mine: [Device] = try? await send("GET", "v1/me/devices", nil, api: api),
-              let old = mine.first(where: { $0.fingerprint == fingerprint }) else { return }
-        let _: NoContent? = try? await send("DELETE", "v1/me/devices/\(old.id)", nil, api: api)
+        guard let mine = try? await BoardV1(api).devices(), let old = mine.first(where: { $0.fingerprint == fingerprint }) else { return }
+        try? await BoardV1(api).removeDevice(old.id)
     }
 
     /// the mark ensure() keeps starts with the fingerprint core has
     static var registered: Bool {
         guard let mark = UserDefaults.standard.string(forKey: registeredKey), let now = try? DeviceKey.fingerprint() else { return false }
         return mark.split(separator: " ").first.map(String.init) == now
-    }
-
-    private struct Envelope: Decodable { struct E: Decodable { let message: String }; let error: E }
-
-    /// One call to core with the app's token (as the vault's calls are), core's message as the error.
-    static func send<T: Decodable>(_ method: String, _ path: String, _ body: [String: Any]?, api: API) async throws -> T {
-        var req = URLRequest(url: api.baseURL.appending(path: path))
-        req.httpMethod = method
-        req.setValue("Bearer \(api.token)", forHTTPHeaderField: "Authorization")
-        if let body {
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        }
-        let (data, response) = try await API.session.data(for: req)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(status) else {
-            throw VaultWrite.Problem((try? JSONDecoder().decode(Envelope.self, from: data))?.error.message ?? "Core answered \(status).")
-        }
-        if data.isEmpty, let none = NoContent() as? T { return none }      // 204
-        return try JSONDecoder().decode(T.self, from: data)
     }
 }
 

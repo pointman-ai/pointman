@@ -23,33 +23,31 @@ import SwiftUI
                                      "attachment_count": 0, "reactions": [], "mentions": [],
                                      "side": ["count": 20, "last_at": now - 60, "last_id": 1920, "people": ["loupe", "james"], "unread": 0]])
     model.threadCache[109] = ThreadDetail(thread: thread, posts: [root])
+    // the typed calls' answers (TYPES-11)
     @Sendable func out(_ id: Int) -> [String: Any] {
-        let mine = id % 2 == 0
-        let by: [String: Any] = mine ? ["id": "mem_9", "handle": "james", "name": "James Briggs", "kind": "human"]
-            : ["id": "mem_6", "handle": "loupe", "name": "Loupe", "kind": "agent"]
-        var p: [String: Any] = ["id": "post_\(id)", "thread": "thr_109", "channel": "ch_3", "author": by,
-                                "text": id == 1900 ? rootText : "Reply \(id - 1900) in the side thread, one line of it.",
-                                "created_at": ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: now - 3_600 + Double(id - 1900) * 60))]
-        if id != 1900 { p["side_of"] = "post_1900"; p["reply_to"] = "post_1900" }
-        return p
+        TypedJSON.post(id, thread: 109, by: id % 2 == 0 ? 9 : 6,
+                       id == 1900 ? rootText : "Reply \(id - 1900) in the side thread, one line of it.",
+                       at: ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: now - 3_600 + Double(id - 1900) * 60)),
+                       sideOf: id == 1900 ? nil : 1900)
     }
-    @Sendable func json(_ value: Any) -> Data { (try? JSONSerialization.data(withJSONObject: value)) ?? Data() }
+    let linked: [String: Any] = ["members": [TypedJSON.james, TypedJSON.loupe], "threads": [TypedJSON.threadSummary(109, title: "UI/UX")]]
     BoardV1.answer(api, with: SideLongStub(delay: .zero, sent: Locked([])) { method, path, _ in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
-        if method == "GET", path.contains("/threads/thr_109/posts"), path.contains("side_of=post_1900") {
-            return (200, json(["items": (1900...1920).map(out)]))
+        if method == "GET", path.contains("/posts?"), path.contains("thread=thr_109"), path.contains("side_of=post_1900") {
+            return (200, TypedJSON.data(["posts": (1900...1920).map(out), "linked": linked]))
         }
-        if method == "GET", path.contains("/threads/thr_109/posts") { return (200, Data(#"{"items": []}"#.utf8)) }
+        if method == "GET", path.contains("/posts?"), path.contains("thread=thr_109") { return (200, Data("{}".utf8)) }
         if method == "GET", path.contains("/threads/thr_109") {
-            var head = out(1900)
-            head["side"] = ["count": 20, "last_at": "2026-10-21T08:57:00Z", "last_id": "post_1920", "people": ["loupe", "james"], "unread": 0]
-            return (200, json(["id": "thr_109", "channel": "ch_3", "title": "UI/UX", "created_at": "2026-10-21T06:00:00Z", "replies": 0,
-                               "posts": [head]]))
+            return (200, TypedJSON.data([
+                "thread": ["id": TypedJSON.id("thr", 109), "channel": TypedJSON.id("ch", 3), "title": "UI/UX", "createdAt": "2026-10-21T06:00:00Z"],
+                "posts": [out(1900)],
+                "activity": [TypedJSON.side(of: 1900, count: 20, lastAt: "2026-10-21T08:57:00Z", last: 1920, people: [6, 9])],
+                "linked": linked]))
         }
-        if method == "GET", path.contains("/follows") { return (200, Data("[]".utf8)) }
-        if method == "POST", path.hasSuffix("/read") { return (204, Data()) }
+        if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }
+        if method == "PATCH", path.hasSuffix("/readState") { return (200, Data("{}".utf8)) }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
     })
     _ = try? await model.workspaceID(BoardV1(api))

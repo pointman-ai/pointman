@@ -6,7 +6,7 @@ Read for TYPES ([types.md](types.md)) from origin/main [6c79e285](https://github
 
 | # | What | Number |
 |---|---|---|
-| 1 | Stream frame types (`t`) generated from a schema | **0 of 17** (plus 27 sub-ops). Each one is hand-written on 2 to 4 sides. |
+| 1 | Stream frame types (`t`) generated from a schema | **0 of 17** (plus 27 sub-ops). Each one is hand-written on 2 to 4 sides. From TYPES-6: all 17 and their 27 ops in stream.proto, on core and the node beside today's dicts. |
 | 2 | How far the apps' generated client lags core | **21 operations, 27 schemas, 10 fields**. Another 38 v1 paths are called by hand in Swift. |
 | 3 | Drift fixes since 1 Oct | **10** (below). 3 shared JSON fixtures were added as stopgap contracts. |
 
@@ -90,29 +90,39 @@ Core never sees these frames. It only relays where a path is (`direct: {port, ad
 
 ## 5. Node socket and CLI
 
-| Kind | Ops | Typed? |
-|---|---|---|
-| Call line | `{id, headers, body}` → `call` to `/mcp` | `LocalRequest`/`LocalReply` (serde) |
-| Update line | `{id, update: {kinds, extensions}}` | `OfferChange` (serde) |
-| Node | node.health, node.extensions, node.fix, node.gc | `Value` |
-| Sessions | session.list, .start, .stop, .status, .prompt, session.report | one flattened `sessions::Request`; `hooks::Report` |
-| Agents | agent.move.check, agent.move, .status, .cancel, agent.restart, .status, .cancel | `Value` |
-| Extensions | ext.call, ext.wait | `Value` |
-| Approvals | person.ask, person.call | `Value` |
+Typed in proto/pointman/node/v1/node_socket.proto (TYPES-10, package `pointman.node.v1`, not the API's): the 21 ops and
+the 2 lines are messages, which the node and the CLI (one crate) both use as generated Rust types.
 
-The CLI is in the node's crate, so the two could share types at compile time. Today the CLI writes `json!` and the node reads `Value`: that's how [34e071f4](https://github.com/pointman-ai/pointman/commit/34e071f40beab3f9d167e0b336b2cc6cd947a3fb) happened.
+| Kind | Ops | Typed by |
+|---|---|---|
+| Call line | `{id, headers, body}` → `call` to `/mcp` | `SocketCallRequest`, `SocketCallAnswer` |
+| Update line | `{id, update: {kinds, extensions}}` | `SocketUpdateRequest` (`update` is the stream's offer: `Struct` until stream.proto's is merged), `SocketCallAnswer` |
+| Node | node.health, node.extensions, node.fix, node.gc | `SocketNodeHealthAnswer`, `SocketNodeExtensionsAnswer`, `SocketNodeFix*`, `SocketNodeGc*` |
+| Sessions | session.list, .start, .stop, .status, .prompt, session.report | `SocketSession*`, `SocketHandleRequest`, `SocketHookReport` |
+| Agents | agent.move.check, agent.move, .status, .cancel, agent.restart, .status, .cancel | `SocketAgentMove*`, `SocketAgentRestart*` |
+| Extensions | ext.call, ext.wait | `SocketExtCall*`, `SocketExtWait*` |
+| Approvals | person.ask, person.call | `SocketPersonAsk*`, `SocketPersonCall*` |
+
+Until the switch the socket's JSON is what it was (snake_case, every field of an answer written, 64-bit numbers as
+numbers): node/src/socketwire.rs writes and reads the messages that way, and its tests hold every op's line to the
+`json!` it replaced. At the switch the socket takes standard JSON and socketwire.rs goes.
 
 ## Field drift live today
 
-| Where | Side A | Side B |
-|---|---|---|
-| `term_ctl resize` | core takes cols and rows 1–10,000 | node takes 1–1,000 cols, 1–500 rows |
-| `term_ctl` fields in `pointman attach` | node and core put fields beside `op` | attach also reads `f[op][k]` and `f.args[k]`, which nothing sends |
-| `command.created_at` | core sends it | node's `Incoming` drops it |
-| `settings.changed` | SDK handles it; host.rs documents it | node never sends it |
-| `hello`, `welcome` | one `t` each | two shapes each (node and app), told apart by token kind |
-| stream.md's frame table | 12 `t`s | 17 on the wire (missing pane, pane_ctl, panes_held, config, themes) |
-| Swift client | committed spec | live core: +21 ops, +27 schemas, +10 fields |
+As of TYPES-6 (step 3, `typesstream/step3`): what's fixed, and what's left, with where it's taken up.
+
+| Where | Side A | Side B | Now |
+|---|---|---|---|
+| `term_ctl resize` | core took cols and rows 1–10,000 | node takes 1–1,000 cols, 1–500 rows | **Fixed:** core takes the node's bounds (terminals.MAX_COLS, MAX_ROWS), and stream.proto's Resize and Opened say them |
+| `term_ctl` fields in `pointman attach` | node and core put fields beside `op` | attach (and Terminals.swift) also read `f[op][k]`, and attach `f.args[k]`, which nothing sends | Left: from the switch a typed frame has them under its op (`termCtl.resize.cols`), so the side reading goes |
+| `command.created_at` | core sends it | node's `Incoming` dropped it | **Fixed:** Incoming and Command keep it (proto.rs); CommandFrame has it as a Timestamp |
+| `settings.changed` | SDK handles it; host.rs documents it | node never sends it | TYPES-9 drops it (patchbay) |
+| `hello`, `welcome` | one `t` each | two shapes each (node and app) | **Fixed in the types:** NodeHelloFrame and AppHelloFrame, NodeWelcomeFrame and AppWelcomeFrame. Today's wire tells them apart by an app's `kind: "app"` (hello) and `app` (welcome) |
+| stream.md's frame table | 12 `t`s | 17 on the wire | **Fixed:** stream.md lists all 17 and points at stream.proto |
+| Opening a terminal | core took 1–1,000 rows (`POST …/terminals`, CreateTerminal) | node takes 1–500 | **Fixed:** both take the node's 1–1,000 columns and 1–500 rows (v1's NewTerminal, terminals_service.proto) |
+| `update` | stream.md: any field may be left out | the node always sends all three | The typed UpdateFrame is the whole offer, as the node sends it |
+| An app's `call` | the node always sends `query`, `headers` and `body` (null) | the apps leave them out | Alike to core, which reads a missing one as empty; a typed CallFrame has them empty |
+| Swift client | committed spec | live core: +21 ops, +27 schemas, +10 fields | TYPES-11 (loupe) |
 
 ## Drift fixes since 1 Oct (10)
 

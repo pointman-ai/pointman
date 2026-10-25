@@ -9,18 +9,18 @@ import XCTest
 /// that beats the open's answer, and a pane gone too long is opened again in the same slot.
 @MainActor
 final class PaneHubTests: XCTestCase {
-    final class FakeSocket: TermSocket {
-        var sent: [[String: Any]] = []
+    final class FakeSocket: CoreSocket {
+        var sent: [Frame] = []
         var closed = false
-        private var waiting: CheckedContinuation<[String: Any], Error>?
-        private var queued: [[String: Any]] = []
+        private var waiting: CheckedContinuation<Frame, Error>?
+        private var queued: [Frame] = []
 
-        func send(_ frame: [String: Any]) { sent.append(frame) }
+        func send(_ frame: Frame) { sent.append(frame) }
         func close() { closed = true; waiting?.resume(throwing: CancellationError()); waiting = nil }
-        func push(_ frame: [String: Any]) {
+        func push(_ frame: Frame) {
             if let w = waiting { waiting = nil; w.resume(returning: frame) } else { queued.append(frame) }
         }
-        func receive() async throws -> [String: Any] {
+        func receive() async throws -> Frame {
             if !queued.isEmpty { return queued.removeFirst() }
             return try await withCheckedThrowingContinuation { waiting = $0 }
         }
@@ -30,6 +30,9 @@ final class PaneHubTests: XCTestCase {
     var opens = 0
     /// panes closed on core over HTTP (`DELETE …/panes/{id}`)
     var deleted: [String] = []
+    /// core turns the stream down at hello with these words (StreamRefused)
+    var refusing: String?
+    var connects = 0
 
     override func setUp() { PaneHub.parkFor = .milliseconds(30) }
     override func tearDown() {
@@ -40,8 +43,10 @@ final class PaneHubTests: XCTestCase {
         sockets = []
     }
 
-    func hub(early: [String: Any]? = nil, slow: Duration = .milliseconds(20)) -> PaneHub {
+    func hub(early: Frame? = nil, slow: Duration = .milliseconds(20)) -> PaneHub {
         PaneHub(connect: { [unowned self] in
+            connects += 1
+            if let refusing { throw StreamRefused(message: refusing) }
             let s = FakeSocket()
             sockets.append(s)
             return s
@@ -64,13 +69,13 @@ final class PaneHubTests: XCTestCase {
         let a = try await hub.open(Self.request)
         let b = try await hub.open(Self.other)
         XCTAssertEqual(sockets.count, 1)
-        sockets[0].push(["t": "pane_ctl", "id": "pane_2", "op": "opened", "format": "blocks", "title": "Two"])
+        sockets[0].push(PaneFrames.opened("pane_2", "blocks", ["title": "Two"]))
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(hub.session(b)?.title, "Two")
         XCTAssertNil(hub.session(a)?.title)
         hub.close(a)
         try await Task.sleep(for: .milliseconds(80))
-        XCTAssertEqual(sockets[0].sent.last?["op"] as? String, "close")
+        XCTAssertEqual(sockets[0].sent.last?.paneCtl?.close?.reason, "closed")
         XCTAssertEqual(deleted, ["pane_1"], "and over HTTP, so it reaches core even if the stream is down")
         XCTAssertFalse(sockets[0].closed)
         PaneHub.lingerFor = .milliseconds(50)
@@ -86,13 +91,13 @@ final class PaneHubTests: XCTestCase {
     func testAGonePaneOpensAgainInItsSlot() async throws {
         let hub = hub()
         let slot = try await hub.open(Self.request)
-        sockets[0].push(["t": "pane_ctl", "id": "pane_1", "op": "opened", "format": "blocks"])
-        sockets[0].push(["t": "pane_ctl", "id": "pane_1", "op": "closed", "reason": "gone"])
+        sockets[0].push(PaneFrames.opened("pane_1", "blocks"))
+        sockets[0].push(PaneFrames.ctl("pane_1", "closed", ["reason": "gone"]))
         try await Task.sleep(for: .milliseconds(600))
         XCTAssertEqual(opens, 2)
         XCTAssertEqual(hub.session(slot)?.id, "pane_2", "the same slot, opened again")
 
-        sockets[0].push(["t": "pane_ctl", "id": "pane_2", "op": "closed", "reason": "stopped"])
+        sockets[0].push(PaneFrames.ctl("pane_2", "closed", ["reason": "stopped"]))
         try await Task.sleep(for: .milliseconds(600))
         XCTAssertEqual(opens, 2, "the extension's own close stays shut")
     }
@@ -111,15 +116,15 @@ final class PaneHubTests: XCTestCase {
         hub.context(PaneContext(thread: "thr_4159"))
         _ = try await hub.open(Self.request)
         XCTAssertEqual(asked.first?.context.thread, "thr_4159")
-        sockets[0].push(["t": "pane_ctl", "id": "pane_1", "op": "opened", "format": "blocks"])
+        sockets[0].push(PaneFrames.opened("pane_1", "blocks"))
         try await Task.sleep(for: .milliseconds(50))
         hub.context(PaneContext(thread: "thr_5179"))
-        let sent = sockets[0].sent.last { $0["op"] as? String == "context" }
-        XCTAssertEqual((sent?["context"] as? [String: Any])?["thread"] as? String, "thr_5179")
+        let sent = sockets[0].sent.last { $0.paneCtl?.context != nil }
+        XCTAssertEqual(sent?.paneCtl?.context?.context?.thread?.value, "thr_5179")
     }
 
     func testAFrameBeforeTheOpensAnswerWaitsForIt() async throws {
-        let hub = hub(early: ["t": "pane_ctl", "id": "pane_1", "op": "opened", "format": "blocks", "title": "Early"])
+        let hub = hub(early: PaneFrames.opened("pane_1", "blocks", ["title": "Early"]))
         let slot = try await hub.open(Self.request)
         XCTAssertEqual(hub.session(slot)?.title, "Early")
         XCTAssertEqual(hub.session(slot)?.phase, .live)
@@ -139,7 +144,7 @@ final class PaneHubTests: XCTestCase {
         hub.close(a)
         try await Task.sleep(for: .milliseconds(20))
         XCTAssertEqual(deleted, [], "the other slot still shows it")
-        XCTAssertFalse(sockets[0].sent.contains { $0["op"] as? String == "close" })
+        XCTAssertFalse(sockets[0].sent.contains { $0.paneCtl?.close != nil })
         hub.close(b)
         try await Task.sleep(for: .milliseconds(80))
         XCTAssertEqual(deleted, ["pane_1"])
@@ -214,9 +219,9 @@ final class PaneHubTests: XCTestCase {
     func testAReopenedPaneLeavesNothingOpen() async throws {
         let hub = hub()
         let slot = try await hub.open(Self.request)
-        sockets[0].push(["t": "pane_ctl", "id": "pane_1", "op": "opened", "format": "blocks"])
-        sockets[0].push(["t": "pane", "id": "pane_1", "seq": 0, "op": "set", "blocks": [["type": "text", "id": "t", "text": "hi"]]])
-        sockets[0].push(["t": "pane_ctl", "id": "pane_1", "op": "closed", "reason": "node_gone"])
+        sockets[0].push(PaneFrames.opened("pane_1", "blocks"))
+        sockets[0].push(PaneFrames.set("pane_1", seq: 0, blocks: [PaneFrames.text("t", "hi")]))
+        sockets[0].push(PaneFrames.ctl("pane_1", "closed", ["reason": "node_gone"]))
         try await Task.sleep(for: .milliseconds(50))
         if case .away = hub.session(slot)?.phase {} else { XCTFail("away while its node is gone") }
         await hub.reopenAll()
@@ -231,9 +236,9 @@ final class PaneHubTests: XCTestCase {
         let hub = hub()
         let a = try await hub.open(Self.request)
         _ = try await hub.open(Self.other)
-        let held = sockets[0].sent.filter { $0["t"] as? String == "panes_held" }
+        let held = sockets[0].sent.compactMap(\.panesHeld)
         XCTAssertEqual(held.count, 1, "once per stream")
-        XCTAssertEqual(held.first?["ids"] as? [String], ["pane_1"], "told after the first open answered, not before")
+        XCTAssertEqual(held.first?.ids?.map(\.value), ["pane_1"], "told after the first open answered, not before")
         hub.close(a)
     }
 
@@ -250,15 +255,58 @@ final class PaneHubTests: XCTestCase {
         XCTAssertEqual(hub.session(slot)?.request, Self.request)
     }
 
-    func testTheOpensBody() {
-        var r = Self.request
-        r.machine = "nixos"
-        r.context.thread = "thr_4159"
-        let body = r.body
-        XCTAssertEqual(body["extension"] as? String, "github")
-        XCTAssertEqual(body["machine"] as? String, "nixos")
-        XCTAssertEqual((body["context"] as? [String: Any])?["thread"] as? String, "thr_4159")
-        XCTAssertEqual((body["target"] as? [String: Any])?["url"] as? String, "https://github.com/x/y/pull/1")
+    /// What the person is looking at, as CreatePane and the stream's `context` carry it: ids as messages, the agent
+    /// by handle, nothing for what isn't in front.
+    func testTheContextAsCoreTakesIt() throws {
+        let c = PaneContext(thread: "thr_4159", item: "MB-321", agent: "scene", post: "post_7", file: "file_3")
+        let json = try JSONSerialization.jsonObject(with: BoardV1.protoEncoder.encode(c.typed)) as? NSDictionary
+        XCTAssertEqual(json, ["thread": ["value": "thr_4159"], "item": "MB-321", "agent": ["handle": "scene"], "post": ["value": "post_7"],
+                              "file": ["value": "file_3"]] as NSDictionary)
+        XCTAssertEqual(try BoardV1.protoEncoder.encode(PaneContext(item: "MB-321").typed), Data(#"{"item":"MB-321"}"#.utf8))
+    }
+
+    // MARK: a refused stream (TYPES-12): core can't talk to this app, which needs an update
+
+    /// Turned down at the first open: the pane opened on core is closed again, the open fails with core's words, and
+    /// nothing asks again: no stream, no open.
+    func testARefusedStreamStopsTrying() async throws {
+        refusing = "Pointman needs an update to talk to this server."
+        let hub = hub()
+        do {
+            try await hub.open(Self.request)
+            XCTFail("opened on a stream core turned down")
+        } catch let no as StreamRefused {
+            XCTAssertEqual(no.message, "Pointman needs an update to talk to this server.")
+        }
+        XCTAssertEqual(hub.refused, "Pointman needs an update to talk to this server.")
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(deleted, ["pane_1"], "not left open on core")
+        let asked = (opens, connects)
+        await XCTAssertThrowsErrorAsync(try await hub.open(Self.other))
+        await hub.cameBack()
+        try await Task.sleep(for: .milliseconds(1200))
+        XCTAssertEqual(opens, asked.0, "no open asked of core")
+        XCTAssertEqual(connects, asked.1, "no stream tried again (no 15 s loop)")
+    }
+
+    /// Turned down on the way back after a drop (core updated meanwhile): every pane closes with the words, and the
+    /// reconnects stop.
+    func testRefusedOnTheWayBackClosesEveryPane() async throws {
+        let hub = hub()
+        let a = try await hub.open(Self.request)
+        let b = try await hub.open(Self.other)
+        sockets[0].push(PaneFrames.opened("pane_1", "blocks"))
+        try await Task.sleep(for: .milliseconds(30))
+        refusing = "Pointman needs an update to talk to this server."
+        sockets[0].close()                                               // the stream drops; the first try is 1 s on
+        try await Task.sleep(for: .milliseconds(1300))
+        XCTAssertEqual(hub.session(a)?.phase, .closed("Pointman needs an update to talk to this server."))
+        XCTAssertEqual(hub.session(b)?.phase, .closed("Pointman needs an update to talk to this server."))
+        XCTAssertEqual(hub.session(a)?.reopens, false)
+        let tried = connects
+        try await Task.sleep(for: .milliseconds(2500))
+        XCTAssertEqual(connects, tried, "no more tries")
+        XCTAssertEqual(opens, 2)
     }
 
     /// P5: the first pane's request, and an extension no node runs is left alone for a while.
@@ -271,4 +319,9 @@ final class PaneHubTests: XCTestCase {
         XCTAssertTrue(hub.isUnavailable("github"))
         XCTAssertFalse(hub.isUnavailable("rota"))
     }
+}
+
+/// XCTAssertThrowsError for an async expression.
+@MainActor func XCTAssertThrowsErrorAsync<T>(_ expression: @autoclosure () async throws -> T, file: StaticString = #filePath, line: UInt = #line) async {
+    do { _ = try await expression(); XCTFail("didn't throw", file: file, line: line) } catch {}
 }

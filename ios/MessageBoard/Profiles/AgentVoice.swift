@@ -74,13 +74,13 @@ struct VoiceChange: Equatable {
 
     var isEmpty: Bool { voice == nil && speed == nil }
 
-    /// The PATCH's body: a cleared field as JSON null, a speed as the decimal shown (JSONSerialization writes 1.1 as
-    /// 1.1000000000000001).
-    var body: [String: Any] {
-        var b: [String: Any] = [:]
-        if let voice { b["voice"] = voice.map { $0 as Any } ?? NSNull() }
-        if let speed { b["voice_speed"] = speed.map { AgentVoices.decimal($0) as Any } ?? NSNull() }
-        return b
+    /// UpdateAgent's request: each field changed in the mask, a cleared one with no value (core puts it back to none,
+    /// or the speed to 1); a speed as the decimal shown.
+    func request(_ handle: String) -> Components.Schemas.UpdateAgentRequest {
+        var a = Components.Schemas.Agent(), mask: [String] = []
+        if let voice { a.voice = voice; mask.append("voice") }
+        if let speed { a.voiceSpeed = speed.map { AgentVoices.decimal($0).doubleValue }; mask.append("voiceSpeed") }
+        return .init(agent: .init(handle: handle), changes: a, updateMask: mask.joined(separator: ","))
     }
 }
 

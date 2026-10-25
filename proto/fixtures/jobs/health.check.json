@@ -1,0 +1,92 @@
+{
+  "kind": "health.check",
+  "params": {},
+  "typed": {
+    "healthCheck": {}
+  },
+  "result": {
+    "parts": [
+      {
+        "id": "node",
+        "kind": "node",
+        "name": "pointman-node",
+        "parent": null,
+        "version": "0.48.0",
+        "latest": "0.49.0",
+        "state": "ok",
+        "needs": [
+          "update"
+        ],
+        "why": null,
+        "for": null,
+        "platform": "macos-arm64"
+      },
+      {
+        "id": "extension/elevenlabs",
+        "kind": "extension",
+        "name": "ElevenLabs",
+        "parent": "node",
+        "version": "0.3.0",
+        "latest": "0.3.0",
+        "state": "failing",
+        "needs": [
+          "auth"
+        ],
+        "why": "signed out",
+        "for": "james",
+        "want": ">=0.3,<1"
+      },
+      {
+        "id": "client/codex",
+        "kind": "client",
+        "name": null,
+        "parent": "node",
+        "version": null,
+        "latest": null,
+        "state": "unknown",
+        "needs": [],
+        "why": null,
+        "for": null
+      }
+    ]
+  },
+  "typedResult": {
+    "healthCheck": {
+      "parts": [
+        {
+          "id": "node",
+          "kind": "node",
+          "name": "pointman-node",
+          "version": "0.48.0",
+          "latest": "0.49.0",
+          "state": "STATE_OK",
+          "needs": [
+            "ACTION_UPDATE"
+          ],
+          "platform": "macos-arm64"
+        },
+        {
+          "id": "extension/elevenlabs",
+          "kind": "extension",
+          "name": "ElevenLabs",
+          "parent": "node",
+          "version": "0.3.0",
+          "latest": "0.3.0",
+          "state": "STATE_FAILING",
+          "needs": [
+            "ACTION_AUTH"
+          ],
+          "why": "signed out",
+          "for": "james",
+          "want": ">=0.3,<1"
+        },
+        {
+          "id": "client/codex",
+          "kind": "client",
+          "parent": "node",
+          "state": "STATE_UNKNOWN"
+        }
+      ]
+    }
+  }
+}

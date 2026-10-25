@@ -31,9 +31,11 @@ use super::appswap::{self, AppSwap};
 use super::common::{self, short, Env, Fixed, Part, ACTIONS};
 use super::{accounts, clients, mcp, NODE_PART, SESSIONS_PART};
 use crate::extensions::Extensions;
+use crate::jobparams;
 use crate::jobs::Outcome;
 use crate::proto::Command;
 use crate::stream::Stream;
+use crate::types::pointman::v1::{health, HealthCheckParams, HealthFixParams};
 
 pub const KINDS: [&str; 2] = ["health.check", "health.fix"];
 /// A full check (it starts every stdio MCP server once).
@@ -47,6 +49,23 @@ const WAIT_IDLE: Duration = Duration::from_secs(3600);
 
 pub fn is_health_kind(kind: &str) -> bool {
     KINDS.contains(&kind)
+}
+
+/// What a fix gives back (a form, a link, a version), as HealthFixResult (read as a job's result is).
+fn fix_result(result: Option<Value>) -> Result<Option<Value>, String> {
+    let Some(result) = result else { return Ok(None) };
+    Ok(jobparams::result_pb("health.fix", &result)?.map(|r| jobparams::result_value(&r)))
+}
+
+/// A fix's action as the fixes name it (ACTION_AUTH is auth); "" for none.
+fn action_word(action: Option<health::Action>) -> &'static str {
+    match action {
+        Some(health::Action::ACTION_UPDATE) => "update",
+        Some(health::Action::ACTION_AUTH) => "auth",
+        Some(health::Action::ACTION_RESTART) => "restart",
+        Some(health::Action::ACTION_CHECK) => "check",
+        _ => "",
+    }
 }
 
 pub struct Options {
@@ -299,7 +318,12 @@ impl Health {
         }
         let mut out = vec![self.node_part().value()];
         let own = super::parts(&self.o.sessions).await;
-        out.extend(own["parts"].as_array().into_iter().flatten().filter(|p| p["id"] == SESSIONS_PART).cloned());
+        out.extend(
+            own.parts
+                .iter()
+                .filter(|p| p.id == SESSIONS_PART)
+                .map(|p| crate::socketwire::answer(p, &super::PART_NULLS).to_value()),
+        );
         out.extend(self.o.fseventsd.as_ref().and_then(|w| w.part()).map(|p| p.value()));
         out.extend(self.o.folders.as_ref().and_then(|w| w.part()).map(|p| p.value()));
         out.extend(self.o.awake.as_ref().and_then(|k| k.part()).map(|p| p.value()));
@@ -487,25 +511,37 @@ impl Health {
 
     /// `health.check` (check and report now) or `health.fix` ({part, action, force, person}).
     pub async fn perform(&self, cmd: &Command) -> Outcome {
+        let failed = |e: String| Outcome { status: "failed", message: e.chars().take(300).collect(), result: None };
         if cmd.kind == "health.check" {
+            if let Err(e) = jobparams::params::<HealthCheckParams>(&cmd.params) {
+                return failed(e);
+            }
             let parts = self.report_as(true).await;
             let due = parts.iter().filter(|p| p["needs"].as_array().is_some_and(|n| !n.is_empty())).count();
+            // as HealthCheckResult (read as a job's result is: what isn't its type left out)
+            let result = match jobparams::result_pb(&cmd.kind, &json!({"parts": parts})) {
+                Ok(r) => r.map(|r| jobparams::result_value(&r)),
+                Err(e) => return failed(format!("the parts checked: {e}")),
+            };
             return Outcome {
                 status: "done",
                 message: format!("{due} of {} parts on {} need something", parts.len(), self.o.machine),
-                result: Some(json!({"parts": parts})),
+                result,
             };
         }
-        let p = &cmd.params;
-        let (part, action) = (p["part"].as_str().unwrap_or_default(), p["action"].as_str().unwrap_or_default());
-        let person = p["person"].as_str().or(cmd.created_by.as_deref()).map(str::to_string);
-        let out = self.fix(part, action, p["force"].as_bool().unwrap_or(false), person.as_deref(), Some(cmd.id)).await;
-        if part != "node" {
+        let p = match jobparams::params::<HealthFixParams>(&cmd.params) {
+            Ok(p) => p,
+            Err(e) => return failed(e),
+        };
+        let person = p.person.as_deref().or(cmd.created_by.as_deref()).map(str::to_string);
+        let force = p.force.unwrap_or(false);
+        let out = self.fix(&p.part, action_word(p.action.as_known()), force, person.as_deref(), Some(cmd.id)).await;
+        if p.part != "node" {
             self.kick(); // report what it's like now
         }
-        match out {
+        match out.and_then(|(message, result)| Ok((message, fix_result(result)?))) {
             Ok((message, result)) => Outcome { status: "done", message, result },
-            Err(e) => Outcome { status: "failed", message: e.chars().take(300).collect(), result: None },
+            Err(e) => failed(e),
         }
     }
 
@@ -520,7 +556,7 @@ impl Health {
         }
         if pid == NODE_PART || pid == SESSIONS_PART {
             return super::fix(&json!({"part": pid, "action": action}).to_string(), m)
-                .map(|v| (short(&v["message"], 300).unwrap_or_else(|| format!("{action} done for {pid}")), None));
+                .map(|v| (short(&Value::from(v.message), 300).unwrap_or_else(|| format!("{action} done for {pid}")), None));
         }
         if let Some(name) = pid.strip_prefix("client/") {
             let (env, name, action) = (self.env(), name.to_string(), action.to_string());
@@ -712,14 +748,28 @@ impl Health {
                 };
                 return Ok((short(&got["message"], 300).unwrap_or_default(), Some(result)));
             }
-            let ask = json!({"part": own, "action": action, "force": force, "person": person});
+            use crate::extensions::wire::{self, health::Action, HealthFixRequest};
+            let ask = HealthFixRequest {
+                part: own.to_string(),
+                action: match action {
+                    "update" => Action::ACTION_UPDATE,
+                    "auth" => Action::ACTION_AUTH,
+                    "restart" => Action::ACTION_RESTART,
+                    "check" => Action::ACTION_CHECK,
+                    _ => Action::ACTION_UNSPECIFIED,
+                }
+                .into(),
+                force,
+                person: person.filter(|p| !p.is_empty()).map(wire::member).into(),
+                ..Default::default()
+            };
             let got = host
-                .call("health.fix", ask, Duration::from_secs(900), Duration::from_secs(1))
+                .call(&ask, Duration::from_secs(900), Duration::from_secs(1))
                 .await
                 .map_err(|e| e.to_string())?;
-            let url = got["url"].as_str().filter(|u| u.starts_with("https://"));
+            let url = got.url.as_deref().filter(|u| u.starts_with("https://"));
             return Ok((
-                short(&got["message"], 300).unwrap_or_else(|| format!("{action} done for {own}")),
+                short(&json!(got.message), 300).unwrap_or_else(|| format!("{action} done for {own}")),
                 url.map(|u| json!({"url": u})),
             ));
         }
@@ -1109,6 +1159,7 @@ mod tests {
             kind: "health.check".into(),
             params: json!({}),
             machine: Some("studio".into()),
+            created_at: None,
             created_by: Some("loupe".into()),
         };
         let out = h.perform(&cmd).await;
@@ -1141,7 +1192,8 @@ mod tests {
         assert_eq!(fake.pids(), [501]);
         // and a newer build out besides: its update quits the old one too
         fake.web.lock().unwrap().insert(appswap::FEED.into(), appswap::Fake::list("300"));
-        let cmd = Command { id: 8, kind: "health.check".into(), params: json!({}), machine: None, created_by: None };
+        let cmd = Command { id: 8, kind: "health.check".into(), params: json!({}), machine: None, created_at: None,
+                            created_by: None };
         let parts = h.perform(&cmd).await.result.unwrap()["parts"].as_array().unwrap().clone();
         assert_eq!(
             (parts[0]["needs"].clone(), parts[0]["latest"].clone()),
@@ -1202,6 +1254,62 @@ mod tests {
         let e = h.fix("node/sessions", "restart", false, None, None).await.unwrap_err();
         assert!(e.contains("nothing to restart for node/sessions"), "{e}");
         assert!(h.fix("tmux", "restart", false, None, None).await.unwrap_err().contains("studio has no part"));
+    }
+
+    fn job_fixture(kind: &str) -> Value {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../proto/fixtures/jobs/{kind}.json"));
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    /// Each kind's job as core sends it, through its message: a check answers its parts as HealthCheckResult, a fix
+    /// reads its part, action and person.
+    #[tokio::test]
+    async fn the_fixtures_jobs() {
+        let d = scratch("fixtures");
+        let h = health(&d);
+        // as the stream carries them: the standard JSON as given, or a job in today's through core's mapping
+        let raw =
+            |kind: &str, params: Value| Command { id: 7, kind: kind.into(), params, machine: None, created_at: None, created_by: None };
+        let job = |kind: &str, today: Value| raw(kind, crate::jobs::wire(kind, &today));
+        let out = h.perform(&raw("health.check", crate::jobs::fixture_params("health.check"))).await;
+        assert_eq!(out.status, "done", "{}", out.message);
+        let result = out.result.unwrap();
+        let ids: Vec<&str> = result["parts"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["node", "node/sessions"]);
+        assert_eq!((&result["parts"][1]["state"], &result["parts"][1]["parent"]), (&json!("ok"), &json!("node")));
+        // the fixture's parts, read and written as the result: what's left out is their nulls
+        let parts = jobparams::result_pb("health.check", &job_fixture("health.check")["result"]).unwrap().unwrap();
+        let back = jobparams::result_value(&parts);
+        assert_eq!(back["parts"][1]["needs"], json!(["auth"]));
+        assert_eq!((&back["parts"][1]["for"], &back["parts"][1]["want"]), (&json!("james"), &json!(">=0.3,<1")));
+        assert_eq!(
+            back["parts"][2],
+            json!({"id": "client/codex", "kind": "client", "parent": "node", "state": "unknown"})
+        );
+
+        let out = h.perform(&raw("health.fix", crate::jobs::fixture_params("health.fix"))).await;
+        assert!(out.status == "failed" && out.message.contains("doesn't run extensions"), "{}", out.message);
+        let out = h.perform(&job("health.fix", json!({"part": "printer/x", "action": "restart", "force": true}))).await;
+        assert!(out.message.contains("studio has no part \"printer/x\""), "{}", out.message);
+        // an action that isn't one, or one that isn't a fix
+        let out = h.perform(&raw("health.fix", json!({"part": "node", "action": "REBOOT"}))).await;
+        assert!(out.message.starts_with("HealthFixParams: "), "{}", out.message);
+        let out = h.perform(&job("health.fix", json!({"part": "node", "action": "check"}))).await;
+        assert!(out.message.starts_with("no action \"check\""), "{}", out.message);
+        let out = h.perform(&raw("health.fix", json!({"part": 7}))).await;
+        assert_eq!(out.status, "failed");
+        assert!(out.message.starts_with("HealthFixParams: "), "{}", out.message);
+        // what fixes give back, as HealthFixResult
+        for r in [
+            json!({"form": "elevenlabs/key"}),
+            json!({"url": "https://claude.ai/settings/connectors"}),
+            json!({"signed_in": true}),
+            json!({"on_machine": "studio"}),
+            json!({"version": "2.1.289"}),
+        ] {
+            assert_eq!(fix_result(Some(r.clone())).unwrap(), Some(r));
+        }
+        assert_eq!(fix_result(None).unwrap(), None);
     }
 
     #[tokio::test]

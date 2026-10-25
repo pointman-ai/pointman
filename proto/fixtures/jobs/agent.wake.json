@@ -1,0 +1,123 @@
+{
+  "kind": "agent.wake",
+  "params": {
+    "run_id": 3301,
+    "handle": "scene",
+    "thread": 18120,
+    "folder": "~/agents/scene",
+    "client": "claude",
+    "model": null,
+    "mcp": "board",
+    "session": {
+      "id": "6f1c2a1e-8b0d-5c3e-9a4f-2d7e8b9c0a1b",
+      "how": "resume"
+    },
+    "behaviors": [
+      "jamesedit"
+    ],
+    "mcp_servers": [
+      "claude.ai Linear"
+    ],
+    "mcp_records": [
+      {
+        "name": "docs",
+        "transport": "http",
+        "url": "https://docs.example.com/mcp",
+        "command": null,
+        "args": [],
+        "headers": {
+          "Authorization": "secret:docs_token"
+        },
+        "env": {},
+        "auth": "header",
+        "secrets": {
+          "docs_token": {
+            "secret_id": 77,
+            "sealed": "c2VhbGVkLWZvci1zdHVkaW8="
+          },
+          "spare": null
+        }
+      }
+    ],
+    "permissions": [
+      "Bash(git status:*)"
+    ],
+    "profile": null,
+    "notes": "Edits James's videos.",
+    "missing": [
+      {
+        "id": "resolve",
+        "why": null,
+        "how": "install"
+      }
+    ],
+    "prompt": "New posts for @scene in #video:\n[19846] @james: cut the intro",
+    "resident": true
+  },
+  "typed": {
+    "agentWake": {
+      "runId": {
+        "value": "run_3301"
+      },
+      "handle": "scene",
+      "thread": {
+        "value": "thr_18120"
+      },
+      "folder": "~/agents/scene",
+      "client": "claude",
+      "mcp": "TOOLS_BOARD",
+      "session": {
+        "id": "6f1c2a1e-8b0d-5c3e-9a4f-2d7e8b9c0a1b",
+        "how": "HOW_RESUME"
+      },
+      "behaviors": [
+        "jamesedit"
+      ],
+      "mcpServers": [
+        "claude.ai Linear"
+      ],
+      "mcpRecords": [
+        {
+          "name": "docs",
+          "transport": "TRANSPORT_HTTP",
+          "url": "https://docs.example.com/mcp",
+          "headers": {
+            "Authorization": "secret:docs_token"
+          },
+          "auth": "AUTH_HEADER",
+          "secrets": {
+            "spare": {},
+            "docs_token": {
+              "secretId": {
+                "value": "sec_77"
+              },
+              "sealed": "c2VhbGVkLWZvci1zdHVkaW8="
+            }
+          }
+        }
+      ],
+      "permissions": [
+        "Bash(git status:*)"
+      ],
+      "notes": "Edits James's videos.",
+      "missing": [
+        {
+          "id": "resolve",
+          "how": "install"
+        }
+      ],
+      "prompt": "New posts for @scene in #video:\n[19846] @james: cut the intro",
+      "resident": true
+    }
+  },
+  "result": {
+    "pane": "%12",
+    "state": "working"
+  },
+  "typedResult": {
+    "agentWake": {
+      "state": "working",
+      "pane": "%12"
+    }
+  }
+}

@@ -140,6 +140,29 @@ struct McpServerDraft: Equatable {
         return b
     }
 
+    /// The server as core keeps it (CreateMcpServer's and UpdateMcpServer's): the other transport's fields empty, the
+    /// secrets' references as headers (http) or env (stdio), and where it is: every node, or its machines (none of them:
+    /// on no machine).
+    var server: Components.Schemas.McpServer {
+        let refs = Dictionary((usesSecrets ? secrets : []).map {
+            ($0.key.trimmingCharacters(in: .whitespaces), "secret:\($0.secret)")
+        }, uniquingKeysWith: { first, _ in first })
+        var s = Components.Schemas.McpServer(scope: (allNodes ? McpScope.all : .some(nodes)).scope)
+        switch transport {
+        case .http:
+            s.transport = BoardV1.enumValue("http", "TRANSPORT_")
+            s.url = url.trimmingCharacters(in: .whitespaces)
+            s.oauth = auth == .oauth
+            s.headers = .init(additionalProperties: refs)
+        case .stdio:
+            s.transport = BoardV1.enumValue("stdio", "TRANSPORT_")
+            s.command = command.trimmingCharacters(in: .whitespaces)
+            s.args = Self.split(args)
+            s.env = .init(additionalProperties: refs)
+        }
+        return s
+    }
+
     /// Whether there's anything to save over `old`: the server, or who it's for.
     func differs(from old: McpServer) -> Bool {
         body != McpServerDraft(old).body || grants(from: old) != ([], [])

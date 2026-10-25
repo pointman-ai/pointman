@@ -42,12 +42,16 @@ final class SecretsTests: XCTestCase {
         XCTAssertThrowsError(try VaultSeal.seal(payload, to: "not a key", secret: 1))
     }
 
-    /// An agent's request on its post (MB-68): read from core's plain object, and "Add it" answers
-    /// that post, for that name, in its thread.
+    /// An agent's request on its post (MB-68): read from its Ask block, and "Add it" answers that post, for that name,
+    /// in its thread.
     func testARequestAndItsDraft() throws {
-        let json = #"{"name": "GRAFANA_API_KEY", "why": "to read the dashboards", "by": "scene", "status": "stored", "stored_by": "james"}"#
-        let payload = try JSONDecoder().decode(Components.Schemas.PostOut.SecretRequestPayload.self, from: Data(json.utf8))
-        let request = try XCTUnwrap(V1Models.secretRequest(payload))
+        let ask = try BoardV1.decode(Components.Schemas.Ask.self, from: Data(#"""
+        {"asker": {"value": "mem_4"}, "state": "STATE_ANSWERED", "secret": {"name": "GRAFANA_API_KEY", "why": "to read the dashboards"},
+         "answer": {"by": {"value": "mem_1"}}}
+        """#.utf8))
+        let linked = Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(Typed.linked(members: [
+            Typed.member(1, "james", name: "James", kind: "person"), Typed.member(4, "scene")]))))
+        let request = V1Models.secretRequest(try XCTUnwrap(ask.secret), ask, linked: linked)
         XCTAssertEqual(request, SecretRequest(name: "GRAFANA_API_KEY", why: "to read the dashboards", by: "scene", status: "stored", storedBy: "james"))
         XCTAssertFalse(request.isOpen)
         let draft = SecretRequestCard.draft(for: request, post: 2902, thread: 2318)
@@ -123,26 +127,62 @@ final class SecretPointerTests: XCTestCase {
         XCTAssertEqual(PostLinks.shorten("nothing secret"), "nothing secret")
     }
 
-    /// `/secrets get NAME` (James, thread 649 [15747]): posted as typed, never run privately or taken by the form;
-    /// core posts it as `/secrets get NAME pointman://secret/NAME`, which reads "/secrets get" and the chip.
-    func testGetPostsTheChip() {
-        XCTAssertEqual(SecretPointers.got("OPENAI_KEY"), "/secrets get OPENAI_KEY pointman://secret/OPENAI_KEY")
-        XCTAssertEqual(SecretPointers.blocks(SecretPointers.got("OPENAI_KEY")),
-                       [.line([.text("/secrets get "), .secret("OPENAI_KEY")])], "named once")
-        XCTAssertEqual(SecretPointers.blocks("/secrets get A pointman://secret/B"),
-                       [.line([.text("/secrets get A "), .secret("B")])])
-        XCTAssertEqual(PostLinks.shorten(SecretPointers.got("OPENAI_KEY")), "/secrets get 🔒 OPENAI_KEY", "previews")
+    /// `/secrets share NAME` (James, thread 649 [15747]; `/secrets get` until TYPES-8's typed get took that name, pm-cli
+    /// 5918 [20050]): posted as typed, never run privately or taken by the form; core posts it as `/secrets share NAME
+    /// pointman://secret/NAME`, which reads "/secrets share" and the chip.
+    func testSharePostsTheChip() {
+        XCTAssertEqual(SecretPointers.shared("OPENAI_KEY"), "/secrets share OPENAI_KEY pointman://secret/OPENAI_KEY")
+        XCTAssertEqual(SecretPointers.blocks(SecretPointers.shared("OPENAI_KEY")),
+                       [.line([.text("/secrets share "), .secret("OPENAI_KEY")])], "named once")
+        XCTAssertEqual(SecretPointers.blocks("/secrets share A pointman://secret/B"),
+                       [.line([.text("/secrets share A "), .secret("B")])])
+        XCTAssertEqual(PostLinks.shorten(SecretPointers.shared("OPENAI_KEY")), "/secrets share 🔒 OPENAI_KEY", "previews")
         let core = [BoardCommand(name: "secrets", usage: "/secrets", summary: "", args: [], isPrivate: true)]
-        for text in ["/secrets get OPENAI_KEY", "  /secrets get rota.work\n", SecretPointers.got("OPENAI_KEY")] {
-            XCTAssertTrue(SecretPointers.isGet(text), text)
+        for text in ["/secrets share OPENAI_KEY", "  /secrets share rota.work\n", SecretPointers.shared("OPENAI_KEY")] {
+            XCTAssertTrue(SecretPointers.isShare(text), text)
             XCTAssertNil(PrivateCommands.name(text, commands: core), "posted, as /pin is: \(text)")
             XCTAssertNil(SecretCommand.parse(text), "only add opens the form: \(text)")
             XCTAssertNil(SecretCommand.ready(text + " "))
         }
-        for text in ["/secrets get A pointman://secret/B", "/secrets get", "/secrets list"] {
-            XCTAssertFalse(SecretPointers.isGet(text), text)
+        for text in ["/secrets share A pointman://secret/B", "/secrets share", "/secrets list"] {
+            XCTAssertFalse(SecretPointers.isShare(text), text)
             XCTAssertEqual(PrivateCommands.name(text, commands: core), "secrets", "run, and core says why: \(text)")
         }
+    }
+
+    /// `/secrets get NAME` is the typed get now (the item and its log), run for you rather than posted; a chip posted
+    /// before the switch as `/secrets get NAME pointman://secret/NAME` still draws as one.
+    func testGetIsTheTypedGetAndOldChipsStillDraw() {
+        let core = [BoardCommand(name: "secrets", usage: "/secrets", summary: "", args: [], isPrivate: true)]
+        for text in ["/secrets get OPENAI_KEY", "  /secrets get rota.work\n"] {
+            XCTAssertFalse(SecretPointers.isShare(text), text)
+            XCTAssertEqual(PrivateCommands.name(text, commands: core), "secrets", "the typed get, run for you: \(text)")
+        }
+        XCTAssertEqual(SecretPointers.got("OPENAI_KEY"), "/secrets get OPENAI_KEY pointman://secret/OPENAI_KEY")
+        XCTAssertEqual(SecretPointers.blocks(SecretPointers.got("OPENAI_KEY")),
+                       [.line([.text("/secrets get "), .secret("OPENAI_KEY")])], "an old chip, named once")
+        XCTAssertEqual(PostLinks.shorten(SecretPointers.got("OPENAI_KEY")), "/secrets get 🔒 OPENAI_KEY")
+    }
+
+    /// The "/" menu's /secrets is TYPES-8's: its usage word for word (docs/dev/commands.json), its verbs, the vault's names
+    /// for those that take one, and who for update's access flags.
+    func testTheSecretsMenuIsTheTypedOne() {
+        let item = VaultItem(name: "DEER_API_KEY", note: nil, kind: "env", keys: nil, createdBy: "james", createdAt: 0, revokedAt: nil,
+                             revokedBy: nil, version: 1, expiresAt: nil, expired: false, access: ["james"], machines: [], versions: [], log: [])
+        let loupe = Member(id: 2, handle: "loupe", name: "Loupe", kind: "agent", description: nil, lastSeen: 9, wake: nil)
+        let cmd = CommandSuggestions.secrets(vault: [item], members: [loupe])
+        XCTAssertEqual(cmd.usage, "/secrets list [flags] · /secrets get <secret> [flags] · /secrets update <secret> [flags] · "
+                       + "/secrets revoke <secret> [flags] · /secrets reveal <secret> --signed <Signed> · "
+                       + "/secrets ask <secret> --why <text> --thread <thread id> · /secrets add <name> "
+                       + "pointman://secret/<name> · /secrets share <name>", "core's own (commands.BY_NAME)")
+        XCTAssertEqual(cmd.args.first?.choices, ["list", "get", "update", "revoke", "reveal", "ask", "add", "share"])
+        XCTAssertEqual(CommandInput.choices(for: cmd.args[1], partial: "", earlier: ["action": "share"]), ["DEER_API_KEY"])
+        XCTAssertEqual(CommandInput.choices(for: cmd.args[1], partial: "", earlier: ["action": "add"]), [], "add takes a new name")
+        let add = cmd.args.first { $0.flag == "--access-add" }, remove = cmd.args.first { $0.flag == "--access-remove" }
+        XCTAssertEqual(add.map { CommandInput.choices(for: $0, partial: "", earlier: ["action": "update", "name": "DEER_API_KEY"]) },
+                       ["@loupe"], "who doesn't have it yet")
+        XCTAssertEqual(remove.map { CommandInput.choices(for: $0, partial: "", earlier: ["action": "update", "name": "DEER_API_KEY"]) },
+                       ["@james"], "who has it")
     }
 
     /// A line with a chip wraps by words: each word with its marks, a gap where the spaces were.
@@ -160,11 +200,12 @@ final class SecretPointerTests: XCTestCase {
         let machine = Curve25519.KeyAgreement.PrivateKey()
         SecretCore.answer = { req, body in
             switch (req.httpMethod, req.url?.path) {
-            case ("POST", "/v1/workspaces/ws_1/secrets"):
-                return (201, ["id": "secret_5", "item": "OPENAI_KEY", "version": 2,
-                              "seal_to": [["machine": "mac-m4", "key": machine.publicKey.rawRepresentation.base64EncodedString()]]] as [String: Any])
-            case ("PUT", "/v1/workspaces/ws_1/secrets/secret_5/seals"):
-                return (200, ["name": "OPENAI_KEY"])
+            case ("POST", Typed.path("/secrets/OPENAI_KEY/versions")):
+                return (201, ["secretVersion": ["id": ["value": "sec_5"], "secret": "OPENAI_KEY", "version": 2, "status": "STATUS_READING"],
+                              "sealTo": [["machine": ["value": "mac-m4"], "key": machine.publicKey.rawRepresentation.base64EncodedString()]]]
+                             as [String: Any])
+            case ("POST", Typed.path("/secrets/OPENAI_KEY/versions/sec_5:seal")):
+                return (200, ["secret": ["name": "OPENAI_KEY"], "linked": [String: Any]()] as [String: Any])
             default:
                 return (404, ["error": ["code": "not_found", "message": "Not Found"]])
             }
@@ -177,16 +218,19 @@ final class SecretPointerTests: XCTestCase {
         XCTAssertEqual(SecretPointers.command(made.item ?? d.name), "/secrets add OPENAI_KEY pointman://secret/OPENAI_KEY")
 
         let asked = SecretCore.asked
-        XCTAssertEqual(asked.map(\.line), ["POST /v1/workspaces/ws_1/secrets", "PUT /v1/workspaces/ws_1/secrets/secret_5/seals"])
+        XCTAssertEqual(asked.map(\.line), ["POST \(Typed.path("/secrets/OPENAI_KEY/versions"))",
+                                            "POST \(Typed.path("/secrets/OPENAI_KEY/versions/sec_5:seal"))"])
         for a in asked {
             XCTAssertFalse(String(decoding: a.body, as: UTF8.self).contains(value), "the value never leaves in the clear: \(a.line)")
             XCTAssertFalse(String(decoding: a.body, as: UTF8.self).contains(Data(value.utf8).base64EncodedString()))
         }
         let made1 = try XCTUnwrap(try JSONSerialization.jsonObject(with: asked[0].body) as? [String: Any])
         XCTAssertNil(made1["thread"], "the box posts the pointer itself: no announcement from core")
-        let seals = try XCTUnwrap((try JSONSerialization.jsonObject(with: asked[1].body) as? [String: Any])?["seals"] as? [[String: String]])
-        XCTAssertEqual(seals.map { $0["machine"] }, ["mac-m4"])
-        let sealed = try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(seals.first?["sealed"])))
+        let sealing = try XCTUnwrap(try JSONSerialization.jsonObject(with: asked[1].body) as? [String: Any])
+        XCTAssertEqual((sealing["secretVersion"] as? [String: String])?["value"], "sec_5")
+        let seals = try XCTUnwrap(sealing["seals"] as? [[String: Any]])
+        XCTAssertEqual(seals.map { ($0["machine"] as? [String: String])?["value"] }, ["mac-m4"])
+        let sealed = try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(seals.first?["sealed"] as? String)))
         let shared = try machine.sharedSecretFromKeyAgreement(with: try Curve25519.KeyAgreement.PublicKey(rawRepresentation: sealed.prefix(32)))
         let key = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(sealed.prefix(32)) + machine.publicKey.rawRepresentation,
                                                  sharedInfo: VaultSeal.info, outputByteCount: 32)
@@ -202,7 +246,7 @@ final class SecretPointerTests: XCTestCase {
         var signedPayload: String?
         let value = value
         SecretCore.answer = { req, body in
-            guard req.httpMethod == "POST", req.url?.path == "/v1/workspaces/ws_1/secrets/OPENAI_KEY/reveal",
+            guard req.httpMethod == "POST", req.url?.path == Typed.path("/secrets/OPENAI_KEY:reveal"),
                   let sent = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
                   let signed = sent["signed"] as? [String: String], let p = signed["payload"],
                   let asked = try? JSONSerialization.jsonObject(with: Data(p.utf8)) as? [String: Any],
@@ -210,7 +254,7 @@ final class SecretPointerTests: XCTestCase {
                   let sealed = try? VaultSeal.seal(try VaultSeal.payload(name: name, value: value), to: to, info: SecretReveal.info,
                                                    authenticating: SecretReveal.associated(name: name, nonce: nonce))
             else { return (400, ["error": ["code": "invalid_request", "message": "stand-in: not a reveal"]]) }
-            return (200, ["sealed": sealed, "machine": "mac-m4"])
+            return (200, ["sealed": sealed, "machine": ["value": "mac-m4"]] as [String: Any])
         }
         let shown = try await SecretReveal.reveal("OPENAI_KEY", api: api, ws: ws, sign: { payload in
             signedPayload = payload
@@ -387,7 +431,7 @@ final class SecretCore: URLProtocol, @unchecked Sendable {
 final class SecretRenderTests: XCTestCase {
     static let posts: [(Int, String, String, String, SecretChip.Phase?)] = [
         (1, "james", "/secrets add OPENAI_API_KEY pointman://secret/OPENAI_API_KEY", "OPENAI_API_KEY", nil),
-        (7, "james", "/secrets get ELEVENLABS_API_KEY pointman://secret/ELEVENLABS_API_KEY", "ELEVENLABS_API_KEY", nil),
+        (7, "james", "/secrets share ELEVENLABS_API_KEY pointman://secret/ELEVENLABS_API_KEY", "ELEVENLABS_API_KEY", nil),
         (2, "loupe", "Stored the Grafana token as pointman://secret/GRAFANA_TOKEN, so `use_secret(\"GRAFANA_TOKEN\")` hands it to one command.",
          "GRAFANA_TOKEN", .asking(Date())),
         (3, "james", "/secrets add STRIPE_KEY pointman://secret/STRIPE_KEY", "STRIPE_KEY",
@@ -455,13 +499,16 @@ final class SignInWaitingTests: XCTestCase {
 
     /// Core's answers as they come: waiting with its code; a paste-back one has neither.
     func testCoreSaysItsWaiting() throws {
-        let waiting = try JSONDecoder().decode(ExtensionSignIn.State.self, from: Data(#"{"id": "sgn_9", "state": "waiting", "url": "https://github.com/login/device", "prompt": "Enter WDJB-MJHT at https://github.com/login/device", "code": "WDJB-MJHT", "waits": true, "item": null}"#.utf8))
+        func state(_ json: String) throws -> ExtensionSignIn.State {
+            try XCTUnwrap(ExtensionSignIn.State(try BoardV1.decode(Components.Schemas.GetSignInResponse.self, from: Data(json.utf8)).signIn))
+        }
+        let waiting = try state(#"{"signIn": {"id": {"value": "sgn_9"}, "state": "STATE_WAITING", "url": "https://github.com/login/device", "prompt": "Enter WDJB-MJHT at https://github.com/login/device", "code": "WDJB-MJHT", "waits": true}}"#)
         XCTAssertEqual(waiting.state, "waiting")
         XCTAssertEqual(waiting.code, "WDJB-MJHT")
         XCTAssertEqual(waiting.waits, true)
         XCTAssertEqual(waiting.url, "https://github.com/login/device")
         XCTAssertFalse(waiting.finished, "it's followed until it's done")
-        let pasteBack = try JSONDecoder().decode(ExtensionSignIn.State.self, from: Data(#"{"id": "sgn_3", "state": "code", "url": "https://claude.ai/oauth/authorize", "prompt": "Paste the code the page shows"}"#.utf8))
+        let pasteBack = try state(#"{"signIn": {"id": {"value": "sgn_3"}, "state": "STATE_CODE", "url": "https://claude.ai/oauth/authorize", "prompt": "Paste the code the page shows"}}"#)
         XCTAssertEqual(pasteBack.state, "code")
         XCTAssertNil(pasteBack.code)
         XCTAssertNil(pasteBack.waits)
@@ -507,7 +554,7 @@ final class SignInWaitingTests: XCTestCase {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
         let model = AppModel()
-        model.extensions = [try JSONDecoder().decode(BoardV1.Extension.self, from: Data(#"{"id": "github", "name": "GitHub", "version": "0.7.0", "settings": {}}"#.utf8))]
+        model.extensions = try AgentProfilesTests.extensions(#"{"extensions": [{"id": {"value": "github"}, "name": "GitHub", "version": "0.7.0"}]}"#)
         for style in [UIUserInterfaceStyle.light, .dark] {
             var draft = SecretDraft(form: Self.github)
             draft.label = "work"

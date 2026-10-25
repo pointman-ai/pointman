@@ -227,16 +227,6 @@ final class PaneBlocksTests: XCTestCase {
 enum PostFixture {
     static let at = "2026-10-21T02:40:00Z"
 
-    static func author(_ handle: String, _ name: String, kind: String = "agent") -> String {
-        #"{"id": "mem_\#(handle.count)", "handle": "\#(handle)", "name": "\#(name)", "kind": "\#(kind)"}"#
-    }
-
-    /// A post in thread 649, its blocks (a JSON list) at `version`.
-    static func post(_ id: Int, by: String, _ text: String, minute: Int, blocks: String? = nil, version: Int? = PostComponents.version) -> String {
-        let extra = blocks.map { #", "blocks": \#($0)"# + (version.map { #", "blocks_version": \#($0)"# } ?? "") } ?? ""
-        return #"{"id": "post_\#(id)", "thread": "thr_649", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "2026-10-21T02:\#(String(format: "%02d", minute)):00Z"\#(extra)}"#
-    }
-
     static let thread = #"{"id": "thr_649", "channel": "ch_3", "title": "UI/UX", "created_at": "2026-10-21T02:00:00Z", "replies": 2, "last_post_at": "\#(at)"}"#
 
     /// a chart/v1 spec as core keeps a checked one: p50 post latency by hour
@@ -294,13 +284,64 @@ enum PostFixture {
       {"type": "sparkle", "id": "future", "glitter": 11}
     ]
     """
+
+    // MARK: typed (TYPES-11)
+
+    /// `report`'s blocks as a typed post carries them: core's typed/blocks.py `block_pb` of each (a chart, a stat and a
+    /// table as Chart, the heading as Text).
+    static let typedReport = """
+    [
+      {"name": "title", "text": {"markdown": "Release 18 is live", "heading": {"level": 2, "subtitle": "core and both nodes, 02:40 UTC"}}},
+      {"name": "stats", "layout": {"stack": {"children": [{"name": "tests", "chart": {"type": "TYPE_STAT", "title": "Tests passed", "data": {"columns": ["value", "delta"], "rows": [["1,284", "+36"]]}, "encoding": {"y": {"field": "value", "type": "FIELD_TYPE_NOMINAL"}}, "tone": "TONE_GOOD"}}, {"name": "deploy", "chart": {"type": "TYPE_STAT", "title": "Deploy took", "data": {"columns": ["value", "delta"], "rows": [["4m 12s", "38s faster"]]}, "encoding": {"y": {"field": "value", "type": "FIELD_TYPE_NOMINAL"}}, "tone": "TONE_GOOD"}}, {"name": "errors", "chart": {"type": "TYPE_STAT", "title": "Errors, 1 h", "data": {"columns": ["value", "delta"], "rows": [[3.0, "+2"]]}, "encoding": {"y": {"field": "value", "type": "FIELD_TYPE_QUANTITATIVE"}}, "tone": "TONE_WARN"}}], "horizontal": true}}},
+      {"name": "parts", "chart": {"type": "TYPE_TABLE", "data": {"columns": ["Part", "Version", "State"], "rows": [["core", "e722cf1a", "live"], ["mac-m4 node", "0.11.4", "live"], ["nixos node", "0.11.4", "live"], ["apps", "202610210056", "TestFlight"]], "rowIds": ["core", "mac", "nixos", "apps"]}}},
+      {"name": "latency", "chart": {"type": "TYPE_LINE", "title": "Post latency, p50", "data": {"columns": ["hour", "ms"], "rows": [["20:00", 212.0], ["21:00", 198.0], ["22:00", 240.0], ["23:00", 186.0], ["00:00", 171.0], ["01:00", 164.0], ["02:00", 158.0]]}, "encoding": {"x": {"field": "hour", "type": "FIELD_TYPE_ORDINAL"}, "y": {"field": "ms", "type": "FIELD_TYPE_QUANTITATIVE", "label": "ms"}}, "palette": "PALETTE_CATEGORICAL", "options": {}}}
+    ]
+    """
+
+    /// `every`'s blocks, typed by core's `block_pb`: those its families can't hold whole (the ring's string `of`, the
+    /// list's number badge, the diff, the image by link, the unknown sparkle) stay Custom, kept whole.
+    static let typedEvery = """
+    [
+      {"name": "h", "text": {"markdown": "Every component", "heading": {"level": 1, "subtitle": "blocks version 2 in a post"}}},
+      {"name": "row", "layout": {"stack": {"children": [{"name": "s1", "chart": {"type": "TYPE_STAT", "title": "Open", "data": {"columns": ["value"], "rows": [[12.0]]}, "encoding": {"y": {"field": "value", "type": "FIELD_TYPE_QUANTITATIVE"}}, "tone": "TONE_INFO"}}, {"name": "s2", "chart": {"type": "TYPE_STAT", "title": "Done", "data": {"columns": ["value", "delta"], "rows": [[40.0, "+5"]]}, "encoding": {"y": {"field": "value", "type": "FIELD_TYPE_QUANTITATIVE"}}, "tone": "TONE_GOOD"}}, {"name": "s3", "chart": {"type": "TYPE_STAT", "title": "Blocked", "data": {"columns": ["value"], "rows": [[2.0]]}, "encoding": {"y": {"field": "value", "type": "FIELD_TYPE_QUANTITATIVE"}}, "tone": "TONE_BAD"}}], "horizontal": true, "gap": 8.0}}},
+      {"name": "t", "text": {"markdown": "Words as a post's: **bold**, `code` and [a link](https://pointman.ai)."}},
+      {"name": "m", "chart": {"type": "TYPE_STAT", "title": "5 hours", "data": {"columns": ["value", "note"], "rows": [[3.2, "resets 05:30"]]}, "encoding": {"y": {"field": "value", "type": "FIELD_TYPE_QUANTITATIVE"}, "label": {"field": "note", "type": "FIELD_TYPE_NOMINAL"}}, "options": {"max": 5.0}, "tone": "TONE_WARN"}},
+      {"name": "r", "custom": {"type": "ring", "value": {"@type": "type.googleapis.com/google.protobuf.Struct", "value": {"tone": "good", "fill": 0.7, "link": "pointman://item/MB-1", "detail": "3 to go", "title": "Tasks", "of": "10", "value": 7.0}}}},
+      {"name": "wide", "chart": {"type": "TYPE_TABLE", "data": {"columns": ["Agent", "Machine", "Branch", "Commit", "Tests", "Load", "Note"], "rows": [["chatblocks", "mac-m4", "loupe/chatblocks", "1a2b3c4d", "2,410", "38", "core, MCP and prompting"], ["blockpost", "mac-m4", "loupe/blockpost", "5e6f7a8b", "61", "41", "the apps' half, drawn here"]], "rowIds": ["a", "b"]}, "tap": true}},
+      {"name": "l", "custom": {"type": "list", "value": {"@type": "type.googleapis.com/google.protobuf.Struct", "value": {"more": true, "items": [{"icon": "arrow.up.circle", "subtitle": "5e6f7a8b", "link": "https://github.com/pointman-ai/pointman/commit/5e6f7a8b", "title": "Pushed loupe/blockpost", "swipe": [{"title": "Done", "id": "done"}], "id": "i1", "tone": "good"}, {"title": "Renders", "id": "i2", "badge": 4.0}, {"title": "Mac, day", "id": "i3"}, {"title": "Mac, night", "id": "i4"}, {"title": "iPhone, day", "id": "i5"}, {"title": "iPhone, night", "id": "i6"}, {"title": "Decoding", "id": "i7"}, {"title": "Phone fit", "id": "i8"}, {"title": "Previews", "id": "i9"}, {"title": "Keys", "id": "i10"}, {"title": "Spec regen", "id": "i11"}, {"title": "Report", "id": "i12"}], "tap": true}}}},
+      {"name": "c", "chart": {"type": "TYPE_LINE", "title": "Post latency, p50", "data": {"columns": ["hour", "ms"], "rows": [["20:00", 212.0], ["21:00", 198.0], ["22:00", 240.0], ["23:00", 186.0], ["00:00", 171.0], ["01:00", 164.0], ["02:00", 158.0]]}, "encoding": {"x": {"field": "hour", "type": "FIELD_TYPE_ORDINAL"}, "y": {"field": "ms", "type": "FIELD_TYPE_QUANTITATIVE", "label": "ms"}}, "palette": "PALETTE_CATEGORICAL", "options": {}}},
+      {"name": "code", "code": {"source": {"text": "let blocks = message.components\\nPostComponentsView(components: blocks)", "language": "swift"}}},
+      {"name": "d", "custom": {"type": "diff", "value": {"@type": "type.googleapis.com/google.protobuf.Struct", "value": {"files": [{"deletions": 0.0, "status": "modified", "path": "ios/MessageBoard/Models/Board.swift", "patch": "@@ -391,2 +391,3 @@\\n     var blocks: [PostBlock]? = nil\\n+    var components: PostComponents? = nil\\n     var question: SessionQuestion? = nil", "additions": 1.0}]}}}},
+      {"name": "img", "custom": {"type": "image", "value": {"@type": "type.googleapis.com/google.protobuf.Struct", "value": {"alt": "A picture that isn't there", "file": "https://pointman.ai/missing.png"}}}},
+      {"name": "tl", "list": {"style": "STYLE_TIMELINE", "items": [{"id": "e1", "markdown": "Looks good.", "who": {"value": "mem_5"}, "at": "2026-10-21T02:30:00Z", "badge": "comment"}, {"id": "e2", "who": {"value": "mem_2"}, "at": "2026-10-21T02:35:00Z", "badge": "passed"}]}},
+      {"name": "e", "empty": {"title": "No reviews yet", "note": "Ask someone to look"}},
+      {"name": "future", "custom": {"type": "sparkle", "value": {"@type": "type.googleapis.com/google.protobuf.Struct", "value": {"glitter": 11.0}}}}
+    ]
+    """
+
+    /// A typed post in thread 649 by `handle`: its words first, then `blocks` (a JSON list of typed Blocks).
+    static func typedPost(_ id: Int, by handle: String, _ text: String, minute: Int, blocks: String? = nil) throws -> [String: Any] {
+        let more = try blocks.map { try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [[String: Any]] ?? [] } ?? []
+        return Typed.post(id, thread: 649, author: handle.count, text: text, blocks: more,
+                          at: "2026-10-21T02:\(String(format: "%02d", minute)):00Z")
+    }
+
+    /// What a typed answer about thread 649 links: its author, and the thread in #3.
+    static func typedLinked(_ handle: String, _ name: String) -> [String: Any] {
+        Typed.linked(members: [Typed.member(handle.count, handle, name: name), Typed.member(5, "loupe"), Typed.member(2, "ci")],
+                     threads: [Typed.threadSummary(649)])
+    }
+
 }
 
 /// A post's components (James, thread 649 [16405]): every display block read from a stand-in core and drawn under the
 /// post's text, which stays its summary; taps only follow links; other versions are left alone; kept in the cache.
 final class PostComponentsTests: XCTestCase {
-    private func decoded(_ post: String) throws -> Message {
-        try XCTUnwrap(V1Models.message(try JSONDecoder().decode(BoardV1.Post.self, from: Data(post.utf8))))
+    /// A typed post as typed /v1 sends it, with what it links.
+    private func typed(_ post: [String: Any], by handle: String, _ name: String) throws -> Message {
+        try XCTUnwrap(V1Models.message(try BoardV1.decode(V1Models.TypedPost.self, from: Typed.json(post)), activity: nil,
+                                       linked: Linked(try BoardV1.decode(Components.Schemas.Linked.self,
+                                                                         from: Typed.json(PostFixture.typedLinked(handle, name))))))
     }
 
     /// Every block in the tree, depth first, through stacks.
@@ -313,12 +354,14 @@ final class PostComponentsTests: XCTestCase {
 
     func testEveryDisplayBlockFromAStandInCore() async throws {
         let api = API(baseURL: URL(string: "https://components-\(UUID().uuidString).example")!, token: "mb_test")
-        let me = #"{"id": "mem_1", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#
-        let post = PostFixture.post(901, by: PostFixture.author("blockpost", "Blockpost"), "Every component, under its summary.", minute: 40,
-                                    blocks: PostFixture.every)
+        let me = #"{"me": {"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
+        let post = try PostFixture.typedPost(901, by: "blockpost", "Every component, under its summary.", minute: 40,
+                                             blocks: PostFixture.typedEvery)
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
-            if method == "GET", path.hasSuffix("/posts/post_901") { return (200, Data(#"{"post": \#(post), "thread": \#(PostFixture.thread)}"#.utf8)) }
+            if method == "GET", path == Typed.path("/posts/post_901") {
+                return (200, Typed.json(["post": post, "linked": PostFixture.typedLinked("blockpost", "Blockpost")]))
+            }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
         let m = try await api.message(901)
@@ -354,12 +397,12 @@ final class PostComponentsTests: XCTestCase {
 
     /// A list's own `limit` wins; a short list has none; the blocks only panes use are named, not drawn.
     func testListsFoldAndPanesOwnBlocksAreNamed() throws {
-        let m = try decoded(PostFixture.post(902, by: PostFixture.author("blockpost", "Blockpost"), "Two.", minute: 41, blocks: """
-            [{"type": "list", "id": "short", "items": [{"id": "a", "title": "A"}]},
-             {"type": "list", "id": "mine", "limit": 3, "items": [{"id": "a", "title": "A"}]},
-             {"type": "actions", "id": "go", "buttons": [{"id": "ok", "title": "OK"}]},
-             {"type": "form", "id": "f", "fields": [{"id": "n", "kind": "text"}]}]
-            """))
+        let m = try typed(try PostFixture.typedPost(902, by: "blockpost", "Two.", minute: 41, blocks: """
+            [{"name": "short", "list": {"style": "STYLE_ROWS", "items": [{"id": "a", "title": "A"}]}},
+             {"name": "mine", "list": {"style": "STYLE_ROWS", "items": [{"id": "a", "title": "A"}], "limit": 3}},
+             {"name": "go", "input": {"actions": {"buttons": [{"id": "ok", "title": "OK"}]}}},
+             {"name": "f", "input": {"form": {"fields": [{"id": "n", "kind": "KIND_TEXT"}]}}}]
+            """), by: "blockpost", "Blockpost")
         let blocks = try XCTUnwrap(m.components?.blocks)
         guard case .list(_, _, _, let short, _) = blocks[0].kind, case .list(_, _, _, let mine, _) = blocks[1].kind else { return XCTFail("lists") }
         XCTAssertNil(short)
@@ -368,31 +411,29 @@ final class PostComponentsTests: XCTestCase {
         XCTAssertEqual(blocks[3].kind, .empty(title: "Can't show this in a post", note: "“form” blocks work in panes."))
     }
 
-    /// Version 1 is an extension's answer, drawn in place of its text as before; a version this app doesn't know, or
-    /// none, draws the text alone.
-    func testOnlyVersionTwoIsComponents() throws {
-        let by = PostFixture.author("rota", "Rota")
-        let v1 = try decoded(PostFixture.post(903, by: by, "Usage", minute: 42, blocks: #"[{"type": "text", "markdown": "**3** of 5"}]"#, version: 1))
-        XCTAssertEqual(v1.blocks, [.text("**3** of 5")])
-        XCTAssertNil(v1.components)
-        XCTAssertNil(try decoded(PostFixture.post(904, by: by, "Later", minute: 43, blocks: PostFixture.report, version: 3)).components)
-        XCTAssertNil(try decoded(PostFixture.post(905, by: by, "No version", minute: 44, blocks: PostFixture.report, version: nil)).components)
-        XCTAssertNil(try decoded(PostFixture.post(906, by: by, "None", minute: 45, blocks: "[]")).components)
-        XCTAssertNil(try decoded(PostFixture.post(907, by: by, "Plain", minute: 46)).components)
+    /// A typed post with nothing past its words has none.
+    func testATypedPostWithOnlyWordsHasNone() throws {
+        let m = try typed(try PostFixture.typedPost(910, by: "rota", "Plain", minute: 46), by: "rota", "Rota")
+        XCTAssertNil(m.components)
+        XCTAssertNil(m.blocks)
+        XCTAssertEqual(m.body, "Plain")
     }
 
     /// A post arriving in an event is drawn whole, its components with it.
     func testALivePostCarriesThem() throws {
-        let event = try JSONDecoder().decode(BoardV1.Event.self, from: Data(#"{"cursor": "7", "type": "post.created", "at": "\#(PostFixture.at)", "workspace": "ws_1", "post": \#(PostFixture.post(908, by: PostFixture.author("shipwright", "Shipwright"), PostFixture.reportText, minute: 47, blocks: PostFixture.report))}"#.utf8))
-        let live = try XCTUnwrap(LivePosts.message(event, members: []))
+        let post = try PostFixture.typedPost(908, by: "shipwright", PostFixture.reportText, minute: 47, blocks: PostFixture.typedReport)
+        let event = try Typed.boardEvent(Typed.event("7", "post.created", ["post": post], channel: 3, thread: 649),
+                                         linked: PostFixture.typedLinked("shipwright", "Shipwright"))
+        let live = try XCTUnwrap(LivePosts.message(event))
         XCTAssertEqual(live.message.components?.blocks.map(\.type), ["heading", "stack", "table", "chart"])
         XCTAssertEqual(live.message.body, PostFixture.reportText)
     }
 
     /// Kept with the post in the thread cache, and read back the same.
     func testKeptInTheThreadCache() throws {
-        let m = try decoded(PostFixture.post(909, by: PostFixture.author("shipwright", "Shipwright"), PostFixture.reportText, minute: 48,
-                                             blocks: PostFixture.report))
+        let m = try typed(try PostFixture.typedPost(909, by: "shipwright", PostFixture.reportText, minute: 48, blocks: PostFixture.typedReport),
+                          by: "shipwright", "Shipwright")
+        XCTAssertEqual(m.components?.blocks.map(\.type), ["heading", "stack", "table", "chart"])
         let back = try JSONDecoder().decode(Message.self, from: JSONEncoder().encode(m))
         XCTAssertEqual(back.components, m.components)
         XCTAssertEqual(back.components?.blocks, m.components?.blocks)

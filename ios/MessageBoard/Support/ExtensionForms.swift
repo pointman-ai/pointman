@@ -171,15 +171,26 @@ enum ExtensionSignIn {
 
     /// On the form's one machine: a sign-in names its nodes, and an account's comes down to one (thread 10562 [10822]).
     static func start(_ f: ExtensionForm, label: String, api: API, ws: String) async throws -> State {
-        try await VaultWrite.send("POST", "v1/workspaces/\(ws)/extensions/\(f.ext)/sign-in",
-                                  ["nodes": [f.machine], "form": f.form.id, "label": label], api: api, missing: missing)
+        try await VaultWrite.said(missing: missing) {
+            try await BoardV1(api).signIn(f.ext, nodes: [f.machine], form: f.form.id, label: label, in: ws)
+        }
     }
 
     static func state(_ id: String, api: API, ws: String) async throws -> State {
-        try await VaultWrite.send("GET", "v1/workspaces/\(ws)/sign-ins/\(id)", nil, api: api, missing: missing)
+        try await VaultWrite.said(missing: missing) { try await BoardV1(api).signInState(id, in: ws) }
     }
 
     static func code(_ code: String, for id: String, api: API, ws: String) async throws -> State {
-        try await VaultWrite.send("POST", "v1/workspaces/\(ws)/sign-ins/\(id)/code", ["code": code], api: api, missing: missing)
+        try await VaultWrite.said(missing: missing) { try await BoardV1(api).answerSignIn(id, code: code, in: ws) }
+    }
+}
+
+extension ExtensionSignIn.State {
+    /// core's SignIn (an extension's own, an MCP server's, has no id). Its state as the word (`code`, `waiting`,
+    /// `done`…), its item the secret's name.
+    init?(_ s: Components.Schemas.SignIn?) {
+        guard let s else { return nil }
+        self.init(id: s.id?.value ?? "", state: BoardV1.word(s.state, "STATE_") ?? "starting", url: s.url, prompt: s.prompt, item: s.secret,
+                  version: s.version.map(Int.init), error: s.error, code: s.code, waits: s.waits)
     }
 }

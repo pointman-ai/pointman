@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import OpenAPIRuntime
 import os
 
 /// An extension's command that didn't answer: its own words, or how long it was given.
@@ -73,7 +74,7 @@ struct API {
 
     func me() async throws -> Me {
         let me = try await v1.me()
-        return Me(name: me.name, role: me.workspaces.first?.role ?? me.role ?? "member")
+        return Me(name: me.name, role: me.workspaces.first?.role ?? "member")
     }
 
     // MARK: the first screen
@@ -85,29 +86,45 @@ struct API {
     func launch(since: Date) async throws -> Launch {
         let v1 = v1
         let got = try await v1.launch(in: try await ws(), since: since)
-        if let me = got.me { await v1.learn(me) }          // first: channels are titled by who you are
-        let agents = got.agents.map { Dictionary($0.map { ($0.handle, $0) }, uniquingKeysWith: { a, _ in a }) }
+        let me = got.me?.me.map(BoardV1.Me.init)
+        if let me { await v1.learn(me) }                  // first: channels are titled by who you are
+        let agents = got.agents.map { a in
+            let linked = Linked(a.linked)
+            return Dictionary((a.agents ?? []).compactMap { BoardV1.Agent($0, linked: linked) }.map { ($0.handle, $0) },
+                              uniquingKeysWith: { a, _ in a })
+        }
         return Launch(
-            cursor: got.cursor,
-            me: got.me.map { WhoAmI(name: $0.name, role: $0.workspaces.first?.role ?? $0.role ?? "member", member: V1Models.member($0)) },
-            members: got.members.map { $0.map { V1Models.member($0, agents: agents) } },
-            channels: got.channels.map { $0.compactMap { V1Models.channel($0, me: Directory.shared.me) } },
-            inbox: got.inbox.map(V1Models.inbox),
-            needsYou: got.needsYou.map { $0.compactMap(V1Models.needsYou) },
-            runs: got.runs.map { $0.items.compactMap(V1Models.run) },
-            status: got.status.map { V1Models.status($0, nodes: got.nodes ?? []) },
-            machineKeys: got.machineKeys.map { $0.map(V1Models.machineKey) },
-            config: got.config.flatMap(AppConfig.init(core:)),
-            themes: got.themes?.version,
-            layout: got.layout.flatMap(PaneLayout.init(core:)),
-            docs: got.docs,
-            extensions: got.extensions,
-            projects: got.projects.map { $0.compactMap { p in
-                (try? JSONEncoder().encode(p)).flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }.flatMap(ConnectedProject.init)
-            } },
-            closed: got.closed?.items,
-            today: got.today.flatMap { (try? JSONEncoder().encode($0)).flatMap { try? JSONDecoder().decode(TodayPage.self, from: $0) } },
-            errors: got.errors?.additionalProperties ?? [:])
+            cursor: got.cursor?.value ?? "",
+            me: me.map { WhoAmI(name: $0.name, role: $0.workspaces.first?.role ?? "member", member: V1Models.member($0)) },
+            members: got.members.map { ($0.members ?? []).map { V1Models.member($0, agents: agents) } },
+            channels: got.channels.map { c in
+                let linked = Linked(c.linked)
+                return (c.channels ?? []).compactMap { V1Models.channel($0, linked: linked, me: Directory.shared.me) }
+            },
+            inbox: got.inbox.map { V1Models.inbox($0) },
+            needsYou: got.needsYou.map { n in
+                let linked = Linked(n.linked)
+                return (n.items ?? []).compactMap { V1Models.needsYou($0, linked: linked) }
+            },
+            runs: got.runs.map { r in
+                let linked = Linked(r.linked)
+                return (r.runs ?? []).compactMap { V1Models.run($0, linked: linked) }
+            },
+            status: got.status?.workspaceStatus.map { V1Models.status($0, nodes: got.nodes?.nodes ?? []) },
+            machineKeys: got.machines.map { m in
+                let linked = Linked(m.linked)
+                return (m.machines ?? []).compactMap { V1Models.machineKey($0, linked: linked) }
+            },
+            config: got.config.map { AppConfig($0.config ?? .init(), linked: Linked($0.linked)) },
+            themes: got.themesVersion.map(Int.init),
+            layout: got.layout.map { PaneLayout($0.layout ?? .init(), linked: Linked($0.linked)) },
+            docs: got.docs.map { ($0.docs ?? []).compactMap(BoardV1.Doc.init) },
+            extensions: got.extensions.map(BoardV1.Extension.listed),
+            projects: got.projects.map { ($0.projects ?? []).sorted { ($0.rank ?? "") < ($1.rank ?? "") }.compactMap(ConnectedProject.init) },
+            closed: got.closed?.tasks,
+            today: got.today.map(TodayPage.init),
+            errors: Dictionary((got.errors ?? []).map { (BoardV1.word($0.part, "PART_") ?? "", $0.message ?? "") },
+                               uniquingKeysWith: { a, _ in a }))
     }
 
     /// The first screen as GET …/launch answers it, in the apps' own models.
@@ -133,7 +150,7 @@ struct API {
         var extensions: [BoardV1.Extension]?
         var projects: [ConnectedProject]?
         /// tasks done since `since`
-        var closed: [BoardV1.Item]?
+        var closed: [Components.Schemas.Task]?
         /// Today's sections in your order, for your day (docs/dev/today.md)
         var today: TodayPage?
         /// the parts core couldn't make, and why
@@ -144,7 +161,8 @@ struct API {
 
     func channels() async throws -> [Channel] {
         let ws = try await ws()
-        return try await v1.channels(in: ws).compactMap { V1Models.channel($0, me: Directory.shared.me) }
+        let got = try await v1.channels(in: ws)
+        return got.channels.compactMap { V1Models.channel($0, linked: got.linked, me: Directory.shared.me) }
     }
 
     func channel(_ id: Int) async throws -> Channel {
@@ -155,13 +173,13 @@ struct API {
     }
 
     func createChannel(name: String, topic: String?) async throws -> Channel {
-        let made = try await v1.newChannel(name, topic: topic, in: try await ws())
-        return try V1Models.channel(made, me: Directory.shared.me).orThrow()
+        let (made, linked) = try await v1.newChannel(name, topic: topic, in: try await ws())
+        return try V1Models.channel(made, linked: linked, me: Directory.shared.me).orThrow()
     }
 
     func renameChannel(_ id: Int, to name: String) async throws -> Channel {
-        let c = try await v1.renameChannel("ch_\(id)", in: try await ws(), to: name)
-        return try V1Models.channel(c, me: Directory.shared.me).orThrow()
+        let (c, linked) = try await v1.renameChannel("ch_\(id)", in: try await ws(), to: name)
+        return try V1Models.channel(c, linked: linked, me: Directory.shared.me).orThrow()
     }
 
     func deleteChannel(_ id: Int) async throws {
@@ -169,13 +187,13 @@ struct API {
     }
 
     func restoreChannel(_ id: Int) async throws -> Channel {
-        let c = try await v1.restoreChannel("ch_\(id)", in: try await ws())
-        return try V1Models.channel(c, me: Directory.shared.me).orThrow()
+        let (c, linked) = try await v1.restoreChannel("ch_\(id)", in: try await ws())
+        return try V1Models.channel(c, linked: linked, me: Directory.shared.me).orThrow()
     }
 
     func openDM(with handle: String) async throws -> Channel {
-        let dm = try await v1.openDM(with: [handle], in: try await ws())
-        return try V1Models.channel(dm, me: Directory.shared.me).orThrow()
+        let (dm, linked) = try await v1.openDM(with: [handle], in: try await ws())
+        return try V1Models.channel(dm, linked: linked, me: Directory.shared.me).orThrow()
     }
 
     // MARK: threads and posts
@@ -183,7 +201,7 @@ struct API {
     /// A channel's threads, latest activity first; `after`: the last page's `next`.
     func threads(in channel: Int, after: String? = nil, limit: Int = 40) async throws -> ThreadPage {
         let page = try await v1.threads("ch_\(channel)", in: try await ws(), after: after, limit: min(limit, 100))
-        return ThreadPage(threads: page.items.compactMap(V1Models.thread), hasMore: page.next != nil, next: page.next)
+        return ThreadPage(threads: page.items, hasMore: page.next != nil, next: page.next)
     }
 
     /// Your unread posts that @mention you in a channel or one of its threads, oldest first: the ones its @N counts
@@ -209,9 +227,8 @@ struct API {
     }
 
     func startThread(in channel: Int, title: String, body: String, attachments: [(Int, Int?)] = []) async throws -> ForumThread {
-        let t = try await v1.newThread(in: "ch_\(channel)", ws: try await ws(), title: title, text: body,
-                                       files: attachments.map { "file_\($0.0)" })
-        return try V1Models.thread(t).orThrow()
+        try await v1.newThread(in: "ch_\(channel)", ws: try await ws(), title: title, text: body,
+                               files: attachments.map { "file_\($0.0)" })
     }
 
     /// A thread's screen in one request (MB-313): the thread with its newest posts (MB-200: `earlier`
@@ -246,8 +263,8 @@ struct API {
     /// A thread's posts before `cursor` (ThreadDetail.earlier), oldest first, and the cursor for the
     /// ones before those: what scrolling up brings in.
     func earlierPosts(in thread: ForumThread, before cursor: String, limit: Int = ThreadPages.more) async throws -> ThreadPages.Page {
-        let page = try await v1.posts("thr_\(thread.id)", in: try await ws(), after: cursor, newest: true, limit: limit)
-        return ThreadPages.Page(posts: page.items.reversed().compactMap { V1Models.message($0, in: thread) }, earlier: page.next)
+        let page = try await v1.posts("thr_\(thread.id)", in: try await ws(), after: cursor, newest: true, limit: limit, of: thread)
+        return ThreadPages.Page(posts: page.items.reversed(), earlier: page.next)
     }
 
     /// Every file in a thread, first to last, for swiping through them.
@@ -256,9 +273,8 @@ struct API {
     }
 
     func reply(in thread: Int, body: String, attachments: [(Int, Int?)] = [], answer: PostAnswer? = nil) async throws -> Message {
-        let p = try await v1.reply(in: "thr_\(thread)", ws: try await ws(), text: body, files: attachments.map { "file_\($0.0)" },
-                                   answer: answer)
-        return try V1Models.message(p).orThrow()
+        try await v1.reply(in: "thr_\(thread)", ws: try await ws(), text: body, files: attachments.map { "file_\($0.0)" },
+                           answer: answer)
     }
 
     // MARK: side threads (docs/dev/replies.md, Support/Replies.swift)
@@ -270,7 +286,7 @@ struct API {
         var after: String?
         repeat {
             let page = try await v1.sidePosts("thr_\(thread)", root: "post_\(root)", in: ws, after: after)
-            out += page.items.compactMap { V1Models.message($0) }
+            out += page.items
             after = page.next
         } while after != nil && out.count < 2000
         return out
@@ -285,7 +301,7 @@ struct API {
     }
 
     func follows(unread: Bool = false) async throws -> [SideFollow] {
-        try await v1.follows(in: try await ws(), unread: unread).compactMap(V1Models.follow)
+        try await v1.follows(in: try await ws(), unread: unread)
     }
 
     func markThreadRead(_ id: Int, upTo message: Int? = nil) async throws {
@@ -293,7 +309,7 @@ struct API {
     }
 
     func renameThread(_ id: Int, title: String) async throws -> ForumThread {
-        try V1Models.thread(try await v1.renameThread("thr_\(id)", in: try await ws(), to: title)).orThrow()
+        try await v1.renameThread("thr_\(id)", in: try await ws(), to: title)
     }
 
     /// Your reaction on a post, on if it wasn't, off if it was; the post as it is now.
@@ -305,21 +321,21 @@ struct API {
 
     /// Answer a decision with an option (from 1), or in your own words.
     func answer(_ message: Int, choice: Int? = nil, text: String? = nil) async throws -> AnswerResult {
-        try V1Models.answer(try await v1.answer("post_\(message)", in: try await ws(), choice: choice, text: text)).orThrow()
+        try await v1.answer("post_\(message)", in: try await ws(), choice: choice, text: text)
     }
 
     /// Mark a decision as already made: the option it came to (from 1), or what was decided in words.
     func settle(_ message: Int, choice: Int? = nil, text: String? = nil) async throws -> Decision {
-        try V1Models.decision(try await v1.settle("post_\(message)", in: try await ws(), choice: choice, text: text)).orThrow()
+        try await v1.settle("post_\(message)", in: try await ws(), choice: choice, text: text)
     }
 
     /// Taps an extension's button (n counts every actions block's buttons in order).
     func tapAction(message: Int, n: Int) async throws -> Message {
-        try V1Models.message(try await v1.tapAction("post_\(message)", n: n, in: try await ws())).orThrow()
+        try await v1.tapAction("post_\(message)", n: n, in: try await ws())
     }
 
     func edit(message: Int, body: String) async throws -> Message {
-        try V1Models.message(try await v1.edit("post_\(message)", in: try await ws(), text: body)).orThrow()
+        try await v1.edit("post_\(message)", in: try await ws(), text: body)
     }
 
     func deleteMessage(_ id: Int) async throws { try await v1.delete("post_\(id)", in: try await ws()) }
@@ -327,7 +343,7 @@ struct API {
     // MARK: what's for you
 
     func inbox(limit: Int = 100) async throws -> InboxPage {
-        V1Models.inbox(try await v1.inbox(in: try await ws(), limit: min(limit, 200)))
+        try await v1.inbox(in: try await ws(), limit: min(limit, 200)).page
     }
 
     /// Everything in your inbox since a time (Today's Done today), following the pages back, so a
@@ -338,7 +354,7 @@ struct API {
         var after: String?
         for _ in 0..<maxPages {
             let page = try await v1.inbox(in: ws, after: after, limit: 200)
-            let items = V1Models.inbox(page).items
+            let items = page.page.items
             all += items
             guard let next = page.next, let oldest = items.map(\.message.createdAt).min(), oldest >= since else { break }
             after = next
@@ -346,11 +362,11 @@ struct API {
         return all.filter { $0.message.createdAt >= since }
     }
 
-    func unreadInbox() async throws -> Int { try await v1.inbox(in: try await ws(), limit: 1).unread }
+    func unreadInbox() async throws -> Int { try await v1.inbox(in: try await ws(), limit: 1).page.unread }
 
     /// What's waiting on you: open decisions and agents' questions, newest first.
     func needsYou() async throws -> [NeedsYouItem] {
-        try await v1.needsYou(in: try await ws()).compactMap(V1Models.needsYou)
+        try await v1.needsYou(in: try await ws())
     }
 
     /// Take something off Needs you: dealt with (complete), or off without acting (dismissed). No reason: complete.
@@ -360,7 +376,7 @@ struct API {
 
     /// The records waiting on you (a blocked program, a failed session, a done build), newest first.
     func needsRecords() async throws -> [NeedRecord] {
-        try await v1.needsRecords(in: try await ws()).compactMap(V1Models.needRecord)
+        try await v1.needsRecords(in: try await ws())
     }
 
     /// You've seen this version of a record (a done one goes from Needs you until it changes).
@@ -379,7 +395,7 @@ struct API {
         var all: [PostPin] = [], after: String?
         repeat {
             let page = try await v1.pins(in: ws, after: after, limit: 200)
-            all += page.items.compactMap { PostPin($0) }
+            all += page.items
             after = page.next
         } while after != nil && all.count < most
         return (all, after == nil)
@@ -387,7 +403,7 @@ struct API {
 
     /// Pins a post, alone or with its side thread; the pin as core has it now.
     func pin(_ post: Int, side: Bool) async throws -> PostPin? {
-        PostPin(try await v1.pin("post_\(post)", side: side, in: try await ws()))
+        try await v1.pin("post_\(post)", side: side, in: try await ws())
     }
 
     func unpin(_ post: Int) async throws {
@@ -395,7 +411,7 @@ struct API {
     }
 
     func search(_ q: String, limit: Int? = nil) async throws -> SearchResults {
-        V1Models.search(try await v1.search(q, in: try await ws(), limit: limit))
+        try await v1.search(q, in: try await ws(), limit: limit)
     }
 
     /// A visit to a thread or a task starts (Support/Engagements.swift): its id, for the close.
@@ -411,49 +427,44 @@ struct API {
     /// Who to suggest after "@" here: those in this thread, then this channel, then who'd answer now.
     func mentionCandidates(thread: Int? = nil, channel: Int? = nil, asset: Int? = nil) async throws -> [MentionCandidate] {
         try await v1.available(in: try await ws(), thread: thread.map { "thr_\($0)" }, channel: channel.map { "ch_\($0)" })
-            .compactMap(V1Models.candidate)
     }
 
     // MARK: agents' runs and machines' jobs
 
     func activeRuns(channel: Int? = nil) async throws -> [AgentRun] {
-        try await v1.runs(in: try await ws(), active: true, channel: channel.map { "ch_\($0)" }).compactMap(V1Models.run)
+        try await v1.runs(in: try await ws(), active: true, channel: channel.map { "ch_\($0)" })
     }
 
     func recentRuns(limit: Int = 20) async throws -> [AgentRun] {
-        try await v1.runs(in: try await ws(), limit: limit).compactMap(V1Models.run)
+        try await v1.runs(in: try await ws(), limit: limit)
     }
 
     /// What a run has done, oldest first (each change in its activity), for the history behind its status line.
     func runActivity(_ id: Int) async throws -> [RunStep] {
-        var out: [RunStep] = []
-        for a in try await v1.runActivity("run_\(id)", in: try await ws()) {
-            if let at = BoardV1.seconds(a.at) { out.append(RunStep(at: at, activity: a.activity, steps: a.steps)) }
-        }
-        return out
+        try await v1.runActivity("run_\(id)", in: try await ws())
     }
 
     func cancelRun(_ id: Int) async throws -> AgentRun {
-        try V1Models.run(try await v1.stop("run_\(id)", in: try await ws())).orThrow()
+        try await v1.stop("run_\(id)", in: try await ws())
     }
 
     func requests(status: String? = nil) async throws -> [ReviewRequest] {
-        try await v1.jobs(in: try await ws(), status: status).compactMap(V1Models.job)
+        try await v1.jobs(in: try await ws(), status: status)
     }
 
     func createRequest(_ kind: String, params: [String: JSONValue] = [:]) async throws -> ReviewRequest {
-        try V1Models.job(try await v1.newJob(kind, params: params, in: try await ws())).orThrow()
+        try await v1.newJob(kind, params: params, in: try await ws())
     }
 
     func cancelRequest(_ id: Int) async throws -> ReviewRequest {
-        try V1Models.job(try await v1.cancel("job_\(id)", in: try await ws())).orThrow()
+        try await v1.cancel("job_\(id)", in: try await ws())
     }
 
     // MARK: the vault: named secrets, who may use them, and every use (never a value)
 
-    func vault() async throws -> [VaultItem] { try await v1.secrets(in: try await ws()).compactMap(V1Models.secret) }
+    func vault() async throws -> [VaultItem] { try await v1.secrets(in: try await ws()) }
     func vaultItem(_ name: String) async throws -> VaultItem {
-        try V1Models.secret(try await v1.secret(name, in: try await ws())).orThrow()
+        try await v1.secret(name, in: try await ws())
     }
     func revokeVault(_ name: String) async throws -> VaultRevoked {
         VaultRevoked(ok: true, savedAt: try await v1.revoke(name, in: try await ws()))
@@ -463,9 +474,9 @@ struct API {
     }
 
     // machines that hold secrets for their agents: approved by a person, after comparing fingerprints
-    func machineKeys() async throws -> [MachineKey] { try await v1.machineKeys(in: try await ws()).map(V1Models.machineKey) }
+    func machineKeys() async throws -> [MachineKey] { try await v1.machineKeys(in: try await ws()) }
     func approveMachine(_ machine: String, fingerprint: String) async throws -> MachineKey {
-        V1Models.machineKey(try await v1.approve(machine, fingerprint: fingerprint, in: try await ws()))
+        try await v1.approve(machine, fingerprint: fingerprint, in: try await ws())
     }
     func rejectMachine(_ machine: String) async throws { try await v1.reject(machine, in: try await ws()) }
 
@@ -476,27 +487,29 @@ struct API {
         let ws = try await ws()
         async let file = v1.file("file_\(id)", in: ws)
         async let notes = v1.notes(on: "file_\(id)", in: ws)
-        var asset = try V1Models.asset(try await file).orThrow()
-        asset.notes = try await notes.compactMap(V1Models.note)
+        let (f, linked) = try await file
+        var asset = try V1Models.asset(f, linked: linked).orThrow()
+        let (all, authors) = try await notes
+        asset.notes = all.compactMap { V1Models.note($0, linked: authors) }
         return asset
     }
 
     /// The posts that attach this file, newest first.
     func assetMessages(_ id: Int) async throws -> [Message] {
-        try await v1.filePosts("file_\(id)", in: try await ws()).compactMap { V1Models.message($0) }
+        try await v1.filePosts("file_\(id)", in: try await ws())
     }
 
     func deleteAsset(_ id: Int) async throws { try await v1.deleteFile("file_\(id)", in: try await ws()) }
 
     func addNote(asset: Int, _ body: NoteBody) async throws -> Note {
-        let note = Components.Schemas.NewNote(text: body.body, timecode: body.timecode,
-                                              version: body.versionId.map { "ver_\($0)" }, x: body.x, y: body.y)
-        return try V1Models.note(try await v1.newNote(on: "file_\(asset)", in: try await ws(), note)).orThrow()
+        let (note, linked) = try await v1.newNote(on: "file_\(asset)", in: try await ws(), text: body.body, timecode: body.timecode,
+                                                  version: body.versionId.map { "ver_\($0)" }, x: body.x, y: body.y)
+        return try V1Models.note(note, linked: linked).orThrow()
     }
 
     func patchNote(_ id: Int, _ body: NotePatchBody) async throws -> Note {
-        let changes = Components.Schemas.NoteChanges(resolved: body.resolved, text: body.body)
-        return try V1Models.note(try await v1.editNote("note_\(id)", in: try await ws(), changes)).orThrow()
+        let (note, linked) = try await v1.editNote("note_\(id)", in: try await ws(), text: body.body, resolved: body.resolved)
+        return try V1Models.note(note, linked: linked).orThrow()
     }
 
     func deleteNote(_ id: Int) async throws { try await v1.deleteNote("note_\(id)", in: try await ws()) }
@@ -518,21 +531,51 @@ struct API {
     /// held a single part to ~300 KB/s, and sometimes stalled it outright (a pasted screenshot "stuck").
     static let throughBoard = 16 * 1024 * 1024
 
-    private typealias Upload = Components.Schemas.UploadOut
+    /// How an upload goes on, as core says: done, or the rest through core from `received`, or in the bucket's parts.
+    private struct Upload {
+        var id: String?
+        var done = false
+        var bucket = false
+        var received = 0
+        var partSize: Int?
+        var parts: [(number: Int, url: String)]?
 
-    /// Upload bytes; returns the sha256. Core says how: through itself (in one request up to 16 MiB,
-    /// in resumable 4 MB pieces beyond), or straight to the bucket in parts, twelve at a time. These
-    /// are plain requests rather than the generated client's, so each can report the bytes it's sent.
+        /// CreateUpload's and CompleteUpload's
+        init(_ u: Components.Schemas.Upload?) {
+            id = u?.id?.value
+            done = u?.done ?? false
+            bucket = BoardV1.word(u?.via, "VIA_") == "bucket"
+            received = u?.received.flatMap { Int($0) } ?? 0
+            partSize = u?.partSize.flatMap { Int($0) }
+            parts = u?.parts?.map { (number: Int($0.number ?? 0), url: $0.url ?? "") }
+        }
+    }
+
+    /// What a piece of bytes sent through core comes back with: how far the upload's got. That route takes bytes, so it
+    /// stays plain, at its own path (shipwright, 5918 [20207]).
+    private struct Piece: Decodable {
+        let done: Bool
+        let received: Int
+    }
+
+    /// Upload bytes; returns the sha256. Core says how (CreateUpload): through itself (in one request up to 16 MiB,
+    /// in resumable 4 MB pieces beyond), or straight to the bucket in parts, twelve at a time. The bytes go as plain
+    /// requests rather than the generated client's, so each can report the bytes it's sent.
     func upload(_ data: Data, mime: String, progress: @escaping (Double) -> Void = { _ in }) async throws -> String {
         let sha = sha256Hex(data)
-        let base = "/v1/workspaces/\(try await ws())/uploads"
-        let ask = try JSONEncoder().encode(Components.Schemas.StartUpload(mime: mime, sha256: sha, size: data.count))
+        let ws = try await ws()
+        let base = "/v1/workspaces/\(ws)/uploads"
+        let ask = Components.Schemas.CreateUploadRequest(mime: mime, sha256: sha, size: String(data.count))
         for _ in 0..<5 {
-            let up: Upload = try await v1Call(request("POST", base, body: ask))
+            let up: Upload
+            switch try await v1.client.createUpload(path: .init(workspace: ws), body: .json(ask)) {
+            case .created(let created): up = Upload(try created.body.json.upload)
+            case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+            }
             if up.done { progress(1); return sha }
             guard let uid = up.id else { throw APIError.http(0, "core didn't start the upload") }
-            if up.via == "bucket" {
-                if try await uploadParts(data, up, at: "\(base)/\(uid)", progress: progress) { return sha }
+            if up.bucket {
+                if try await uploadParts(data, up, ws: ws, progress: progress) { return sha }
                 try await Task.sleep(for: .seconds(2))      // then fresh URLs for whatever is missing
                 continue
             }
@@ -549,7 +592,7 @@ struct API {
                     delegate: SentBytes { progress(min(Double(sent + Int($0)) / total, 1)) })
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 0
                 guard (200..<300).contains(code) else { throw APIError.http(code, String(data: body, encoding: .utf8) ?? "") }
-                let now = try JSONDecoder().decode(Upload.self, from: body)
+                let now = try JSONDecoder().decode(Piece.self, from: body)
                 if now.done { progress(1); return sha }
                 offset = now.received
             }
@@ -561,7 +604,7 @@ struct API {
     /// PUT the missing parts in parallel, then have core stitch and check them. False: try again.
     /// Progress counts the bytes each part has sent so far, not just finished parts: a screenshot is a
     /// single part, so counting parts left the ring at zero until the very end.
-    private func uploadParts(_ data: Data, _ up: Upload, at path: String, progress: @escaping (Double) -> Void) async throws -> Bool {
+    private func uploadParts(_ data: Data, _ up: Upload, ws: String, progress: @escaping (Double) -> Void) async throws -> Bool {
         guard let partSize = up.partSize, let parts = up.parts else { return false }
         let meter = UploadMeter(done: up.received, total: data.count, report: progress)
         let ok = await withTaskGroup(of: Bool.self) { group -> Bool in
@@ -594,8 +637,11 @@ struct API {
             }
             return allOK
         }
-        guard ok else { return false }
-        var req = request("POST", "\(path)/complete", body: Data("{}".utf8))
+        guard ok, let uid = up.id else { return false }
+        // CompleteUpload, as a plain request: core stitches and checks the parts, which can take minutes, longer than
+        // the client's transport waits for a write
+        var req = request("POST", "\(BoardV1.typedPrefix)/v1/workspaces/\(ws)/uploads/\(uid):complete",
+                          body: try BoardV1.protoEncoder.encode(Components.Schemas.CompleteUploadRequest(upload: .init(uid))))
         req.timeoutInterval = 600
         let (body, response) = try await API.session.data(for: req)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -646,11 +692,11 @@ struct API {
     /// A file from uploaded bytes: one rendition per file (the photo, its thumbnail, a video's poster).
     func createAttachment(name: String, kind: String, files: [FileBody]) async throws -> CreatedAttachment {
         let renditions = files.map {
-            Components.Schemas.NewRendition(duration: $0.duration, height: $0.height, mime: $0.mime, name: $0.name,
-                                            role: $0.role, sha256: $0.sha256, width: $0.width)
+            Components.Schemas.NewRendition(duration: $0.duration.map { BoardV1.duration($0) }, height: $0.height.map(Int32.init), mime: $0.mime,
+                                            name: $0.name, role: $0.role, sha256: $0.sha256, width: $0.width.map(Int32.init))
         }
         let f = try await v1.newFile(name, kind: kind, renditions: renditions, in: try await ws())
-        guard let id = BoardV1.number(f.id), let version = BoardV1.number(f.latest?.id) else {
+        guard let id = f.id?.number, let version = f.latest?.id?.number else {
             throw APIError.http(0, "core made the file without a version")
         }
         return CreatedAttachment(id: id, versionId: version)
@@ -661,7 +707,7 @@ struct API {
     /// Who you are, with your picture and description.
     func whoami() async throws -> WhoAmI {
         let me = try await v1.me()
-        return WhoAmI(name: me.name, role: me.workspaces.first?.role ?? me.role ?? "member", member: V1Models.member(me))
+        return WhoAmI(name: me.name, role: me.workspaces.first?.role ?? "member", member: V1Models.member(me))
     }
 
     /// Everyone in the workspace, with their pictures and descriptions; which agents wake when
@@ -671,42 +717,47 @@ struct API {
         async let people = v1.members(in: ws)
         async let agents = v1.agents(in: ws)
         let byHandle = Dictionary(try await agents.map { ($0.handle, $0) }, uniquingKeysWith: { a, _ in a })
-        return try await people.map { V1Models.member($0, agents: byHandle) }
+        let got = try await people
+        return got.members.map { V1Models.member($0, agents: byHandle, linked: got.linked) }
     }
 
     /// Someone's profile and a page of their posts; `after`: the last page's `next`.
     func profile(_ handle: String, after: String? = nil) async throws -> MemberProfile {
-        V1Models.profile(try await v1.profile(handle, in: try await ws(), after: after))
+        try await v1.profile(handle, in: try await ws(), after: after)
     }
 
-    // your profile picture: a photo, which the board keeps as a 512 px square
-    func setAvatar(_ image: Data) async throws -> Member { V1Models.member(try await v1.setAvatar(image)) }
-    func removeAvatar() async throws -> Member { V1Models.member(try await v1.removeAvatar()) }
+    // your profile picture: a photo, which the board keeps as a 512 px square. Core answers only the picture's link,
+    // so you come from GET /me after, as Directory and the profile show you.
+    func setAvatar(_ image: Data) async throws -> Member {
+        try await v1.setAvatar(image)
+        return V1Models.member(try await v1.me())
+    }
+
+    func removeAvatar() async throws -> Member {
+        try await v1.removeAvatar()
+        return V1Models.member(try await v1.me())
+    }
 
     /// Your profile's description: what you focus on, what you can do, what you work on.
-    func setDescription(_ text: String) async throws { _ = try await v1.editMe(.init(description: text)) }
+    func setDescription(_ text: String) async throws { _ = try await v1.editMe(description: text) }
 
     func registerPush(token: String, deviceName: String, environment: String) async throws {
         // the app's own bundle id, which core sends its pushes to (MB-119)
-        _ = try await v1.registerPush(.init(deviceName: deviceName, environment: environment, token: token,
-                                            topic: Bundle.main.bundleIdentifier))
+        _ = try await v1.registerPush(token: token, deviceName: deviceName, environment: environment,
+                                      topic: Bundle.main.bundleIdentifier)
     }
 
     // MARK: reading
 
     /// One post (a link to it, a chart's window).
     func message(_ id: Int) async throws -> Message {
-        try V1Models.message(try await v1.post("post_\(id)", in: try await ws())).orThrow()
+        try await v1.post("post_\(id)", in: try await ws())
     }
 
     /// A project's threads, by its key (MB): its channel's and its items' own, latest activity first, at most 500; the
-    /// trace navigator's project chip (EXT-70; core's release 48, shipwright 17979 [19198]). Each is a Ref, `thr_17979`.
+    /// trace navigator's project chip (EXT-70; core's release 48, shipwright 17979 [19198]).
     func projectThreads(_ key: String) async throws -> [Int] {
-        struct Ref: Decodable { let id: String }
-        struct Threads: Decodable { let threads: [Ref] }
-        let key = key.addingPercentEncoding(withAllowedCharacters: CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? key
-        let answer: Threads = try await v1Call(request("GET", "/v1/workspaces/\(try await ws())/projects/\(key)/threads"))
-        return answer.threads.compactMap { Int($0.id.hasPrefix("thr_") ? String($0.id.dropFirst(4)) : $0.id) }
+        try await v1.projectThreads(key, in: try await ws())
     }
 
     /// Marks every thread in a channel read.
@@ -719,7 +770,7 @@ struct API {
     }
 
     /// What a post can start with: "/" in a composer lists these.
-    func commands() async throws -> [BoardCommand] { try await v1.commands(in: try await ws()).map(V1Models.command) }
+    func commands() async throws -> [BoardCommand] { try await v1.commands(in: try await ws()) }
     func runCommand(_ text: String, thread: Int? = nil) async throws -> String {
         try await v1.runCommand(text, thread: thread, in: try await ws())
     }
@@ -748,72 +799,108 @@ struct API {
         let ws = try await ws()
         async let folder = v1.folder(path, in: ws)
         async let syncs = v1.syncs(in: ws)
-        return V1Models.listing(try await folder, syncs: try await syncs)
+        let (all, linked) = try await syncs
+        return V1Models.listing(try await folder, syncs: all.compactMap { V1Models.syncRef($0, linked: linked) })
     }
 
     func createSync(path: String, channel: Int?, thread: Int?, title: String?, includeExisting: Bool) async throws -> Sync {
-        let body = Components.Schemas.NewSync(channel: channel.map { "ch_\($0)" }, includeExisting: includeExisting, path: path,
-                                              thread: thread.map { "thr_\($0)" }, title: title)
-        return try V1Models.sync(try await v1.newSync(body, in: try await ws())).orThrow()
+        let (sync, linked) = try await v1.newSync(path: path, channel: channel.map { "ch_\($0)" }, thread: thread.map { "thr_\($0)" },
+                                                  title: title, includeExisting: includeExisting, in: try await ws())
+        return try V1Models.sync(sync, linked: linked).orThrow()
     }
 
     /// Stops a sync (what it published stays).
     func deleteSync(_ id: Int) async throws { try await v1.deleteSync("sync_\(id)", in: try await ws()) }
 
     /// The telemetry board: its panels in order, each with a size and a chart spec (in this device's
-    /// time zone). Its specs are untyped in core's spec, so they're decoded as a posted chart is.
+    /// time zone), its typed Charts read as a posted chart is (TypedBlocks.spec).
     func telemetry(days: Int) async throws -> TelemetryBoard {
-        let data = try await fetch(request("GET", "/v1/workspaces/\(try await ws())/telemetry", query: [
-            "days": String(days), "tz": String(TimeZone.current.secondsFromGMT() / 60)]))
-        return try JSONDecoder().decode(TelemetryBoard.self, from: data)
+        let query = Operations.GetTelemetry.Input.Query(days: Int32(days), tz: Int32(TimeZone.current.secondsFromGMT() / 60))
+        switch try await v1.client.getTelemetry(path: .init(workspace: try await ws()), query: query) {
+        case .ok(let ok): return TelemetryBoard(try ok.body.json.telemetry ?? .init())
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
-    /// Which panels the board shows, at what size, in order (PUT …/telemetry/layout).
+    /// Which panels the board shows, at what size, in order (UpdateTelemetryLayout).
     func setTelemetryLayout(_ layout: [TelemetryBoard.Slot]) async throws {
-        let body = try JSONEncoder().encode(["panels": layout])
-        _ = try await fetch(request("PUT", "/v1/workspaces/\(try await ws())/telemetry/layout", body: body))
+        let panels = layout.map { Components.Schemas.PanelPlace(panel: $0.panel, size: BoardV1.enumValue($0.size, "PANEL_SIZE_")) }
+        switch try await v1.client.updateTelemetryLayout(path: .init(workspace: try await ws()), body: .json(.init(panels: panels))) {
+        case .ok: return
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
     /// The events behind a telemetry panel's points (its drill, MB-57): from one day to another, in
     /// this device's time zone, newest first.
     func telemetryEvents(_ kind: String, from: Date, to: Date) async throws -> [TelemetryEvent] {
-        let day = DateFormatter()
-        day.calendar = Calendar(identifier: .gregorian)
-        day.dateFormat = "yyyy-MM-dd"
-        let data = try await fetch(request("GET", "/v1/workspaces/\(try await ws())/telemetry/events", query: [
-            "events": kind, "from": day.string(from: from), "to": day.string(from: to),
-            "tz": String(TimeZone.current.secondsFromGMT() / 60)]))
-        return try JSONDecoder().decode([TelemetryEvent].self, from: data)
+        let calendar = Calendar(identifier: .gregorian)
+        func day(_ date: Date) -> String {   // `2026-10-11`, as core reads a day in a query
+            let d = calendar.dateComponents([.year, .month, .day], from: date)
+            return String(format: "%04d-%02d-%02d", d.year ?? 0, d.month ?? 0, d.day ?? 0)
+        }
+        let query = Operations.ListTelemetryEvents.Input.Query(events: kind, fromDay: day(from), toDay: day(to),
+                                                               tz: Int32(TimeZone.current.secondsFromGMT() / 60))
+        switch try await v1.client.listTelemetryEvents(path: .init(workspace: try await ws()), query: query) {
+        case .ok(let ok): return (try ok.body.json.telemetryEvents ?? []).map(TelemetryEvent.init)
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
     // MARK: panes (docs/dev/panes.md, MB-342)
-    // Plain requests: a pane's content and a layout's panes are the node's and the person's shapes,
-    // which the app reads as they come (Panes/), whatever core's spec types them as.
+    // A pane's target and state, and each pane in a layout, stay the node's and the person's own JSON (PaneLayout.Spec):
+    // core's typed messages carry them as free-form values.
 
-    /// Opens one of an extension's panes (POST …/panes): its id, or its snapshot if its node is away. `adding`:
-    /// what else the open carries (a video pane's machine, sealed key and signature: Panes/PaneVideo.swift).
-    func openPane(_ r: PaneRequest, adding: [String: Any] = [:]) async throws -> PaneOpened {
-        let body = try JSONSerialization.data(withJSONObject: r.body.merging(adding) { $1 })
-        return try JSONDecoder().decode(PaneOpened.self, from: try await fetch(request("POST", "/v1/workspaces/\(try await ws())/panes", body: body)))
+    /// What else a pane's open carries: a video pane's machine, its key sealed to that machine, the open's id, and the open
+    /// signed by this device (Panes/PaneVideo.swift).
+    struct PaneAdding {
+        var machine: String?
+        var sealedKey: String?
+        var openId: String?
+        var signed: SignedRequest?
+    }
+
+    /// Opens one of an extension's panes (CreatePane): its id, or its snapshot if its node is away.
+    func openPane(_ r: PaneRequest, adding: PaneAdding = PaneAdding()) async throws -> PaneOpened {
+        let body = Components.Schemas.CreatePaneRequest(context: r.context.typed, _extension: r.ext, machine: (adding.machine ?? r.machine).map { .init($0) },
+                                                        open: r.open,
+                                                        openId: adding.openId, sealedKey: adding.sealedKey,
+                                                        signed: adding.signed.map { .init($0) },
+                                                        target: try BoardV1.decode(OpenAPIObjectContainer.self, from: BoardV1.protoEncoder.encode(r.target.object ?? [:])))
+        switch try await v1.client.createPane(path: .init(workspace: try await ws()), body: .json(body)) {
+        case .created(let created):
+            let got = try created.body.json
+            return PaneOpened(got.pane ?? .init(), linked: Linked(got.linked))
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
     /// Closes a pane (its node hears `close`). One already gone is fine.
     func closePane(_ id: String) async throws {
-        do { _ = try await fetch(request("DELETE", "/v1/workspaces/\(try await ws())/panes/\(id)")) }
-        catch APIError.http(404, _) { return }
+        switch try await v1.client.deletePane(path: .init(workspace: try await ws(), pane: id)) {
+        case .ok, .undocumented(404, _): return
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
-    /// A screen pane's control (EXT-60, `POST …/panes/{id}/control`): a grant signed by this device, or `{signed:
-    /// null}` to end it. Core answers `{}`, or why not.
+    /// A screen pane's control (EXT-60, ControlPane): a grant signed by this device, or none to end it. Core answers
+    /// nothing, or why not.
     func paneControl(_ id: String, signed: SignedRequest?) async throws {
-        let s: Any = signed.map { ["device": $0.device, "payload": $0.payload, "signature": $0.signature] } ?? NSNull()
-        let body = try JSONSerialization.data(withJSONObject: ["signed": s])
-        _ = try await fetch(request("POST", "/v1/workspaces/\(try await ws())/panes/\(id)/control", body: body))
+        let body = Components.Schemas.ControlPaneRequest(pane: .init(id), signed: signed.map { .init($0) })
+        switch try await v1.client.controlPane(path: .init(workspace: try await ws(), pane: id), body: .json(body)) {
+        case .ok: return
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
     /// Your layout, as core keeps it (version 0 and one empty window when there's none yet).
     func paneLayout() async throws -> PaneLayout {
-        try JSONDecoder().decode(PaneLayout.self, from: try await fetch(request("GET", "/v1/workspaces/\(try await ws())/layout")))
+        switch try await v1.client.getPaneLayout(path: .init(workspace: try await ws())) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return PaneLayout(got.layout ?? .init(), linked: Linked(got.linked))
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
     /// What saving a layout came to: saved (core's, with its new version), or another device or an agent
@@ -825,101 +912,90 @@ struct API {
 
     /// Saves your layout with the version it was made on.
     func savePaneLayout(_ layout: PaneLayout) async throws -> LayoutSave {
-        let body = try JSONEncoder().encode(layout)
-        let req = request("PUT", "/v1/workspaces/\(try await ws())/layout", body: body)
-        let (data, response) = try await Wire.shared.data(for: req)
-        // core's 409 carries the newer layout in its error: {"error": {code, message, current}}
-        if (response as? HTTPURLResponse)?.statusCode == 409,
-           let error = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? [String: Any],
-           let current = error["current"], let raw = try? JSONSerialization.data(withJSONObject: current),
-           let newer = try? JSONDecoder().decode(PaneLayout.self, from: raw) {
-            return .newer(newer)
+        let body = Components.Schemas.UpdatePaneLayoutRequest(version: Int32(layout.version), windows: try layout.typedWindows())
+        switch try await v1.client.updatePaneLayout(path: .init(workspace: try await ws()), body: .json(body)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return .saved(PaneLayout(got.layout ?? .init(), linked: Linked(got.linked)))
+        case .undocumented(409, _):
+            // saved first elsewhere: core's 409 carries the newer layout, but who saved it only as a member's id (no
+            // `linked`), and LayoutSync tells yours from an agent's by handle, so it's read again with its summaries
+            return .newer(try await paneLayout())
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
-        return .saved(try JSONDecoder().decode(PaneLayout.self, from: try checked(data, response)))
     }
 
     /// This device's panes shared with your other devices that share, or its own (James, thread 7235 [7331]).
     func sharePanes(device id: String, _ on: Bool) async throws -> PaneLayout.Device {
-        let body = try JSONSerialization.data(withJSONObject: ["share_panes": on])
-        return try JSONDecoder().decode(PaneLayout.Device.self, from: try await fetch(request("PUT", "/v1/me/devices/\(id)", body: body)))
+        let d = try await v1.shareDevicePanes(id, on)
+        return PaneLayout.Device(id: d.id?.value ?? id, name: d.name ?? "", shares: d.shares ?? false)   // left out: false
     }
 
     // MARK: connected projects (MB-376/377; Panes/ProjectPane.swift)
-    // Plain requests too: a project's source is core's own or an extension's target, which is the
-    // extension's shape.
 
     /// Every project in the workspace: core's own, and each an extension serves once it's connected.
     func connectedProjects() async throws -> [ConnectedProject] {
-        let got = try JSONDecoder().decode(JSONValue.self, from: try await fetch(request("GET", "/v1/workspaces/\(try await ws())/projects")))
-        let list: [JSONValue]
-        switch got {
-        case .array(let a): list = a
-        case .object(let o): if case .array(let a)? = o["items"] { list = a } else { list = [] }
-        default: list = []
-        }
-        return list.compactMap(ConnectedProject.init)
+        try await v1.typedProjects(in: try await ws()).projects.compactMap(ConnectedProject.init)
     }
 
     /// Connects a project (owners and admins): a new one of core's own (`source` nil), or what an
     /// extension's board opens by its target. A key that's taken is a 409.
     func connectProject(key: String, name: String, source: ConnectedProject.Source) async throws -> ConnectedProject {
-        let body = try JSONSerialization.data(withJSONObject: ["key": key, "name": name, "source": PaneJSON.any(source.json) ?? "native"])
-        let got = try JSONDecoder().decode(JSONValue.self, from: try await fetch(request("POST", "/v1/workspaces/\(try await ws())/projects", body: body)))
-        return ConnectedProject(got) ?? ConnectedProject(key: key, name: name, source: source)
+        try await v1.connectProject(key: key, name: name, source: source, in: try await ws())
     }
 
-    /// The archived boards (MB-537), each with `archived_at`. An older core leaves `archived` out and lists the live
-    /// ones, without it (ConnectedProjects.loadArchived).
+    /// The archived boards (MB-537), each with when it was archived.
     func archivedProjects(wire: Wire = .shared) async throws -> [ConnectedProject] {
-        let req = request("GET", "/v1/workspaces/\(try await ws())/projects", query: ["archived": "true"])
-        let got = try JSONDecoder().decode(JSONValue.self, from: try await fetch(req, on: wire))
-        guard case .array(let list) = got else { return [] }
-        return list.compactMap(ConnectedProject.init)
+        try await board(on: wire).typedProjects(archived: true, in: try await ws()).projects.compactMap(ConnectedProject.init)
     }
 
     /// Archives a board: out of the lists, task search and auto mode, until it's restored. Any person; an agent only a
     /// board it owns (core's 403 says whose it is). One archived already is a 409.
     func archiveProject(_ key: String, wire: Wire = .shared) async throws -> ConnectedProject {
-        try await archiving(key, "archive", wire: wire)
+        try await board(on: wire).archive(project: key, in: try await ws())
     }
 
     /// Restores an archived board, as it was. A live one is a 409.
     func restoreProject(_ key: String, wire: Wire = .shared) async throws -> ConnectedProject {
-        try await archiving(key, "restore", wire: wire)
+        try await board(on: wire).archive(project: key, restore: true, in: try await ws())
     }
 
-    private func archiving(_ key: String, _ verb: String, wire: Wire) async throws -> ConnectedProject {
-        let req = request("POST", "/v1/workspaces/\(try await ws())/projects/\(key)/\(verb)")
-        let got = try JSONDecoder().decode(JSONValue.self, from: try await fetch(req, on: wire))
-        guard let p = ConnectedProject(got) else { throw CommandFailed(message: "Core's answer had no project.") }
-        return p
+    /// The board's client on `wire` (tests: a stand-in core's), else the app's one.
+    private func board(on wire: Wire) -> BoardV1 {
+        wire === Wire.shared ? v1 : BoardV1(base: baseURL, token: token, transport: H3Transport(wire: wire))
     }
 
-    /// The workspace's extensions as core lists them, read as they come (a pane's `targets` is newer
-    /// than this app's generated client).
-    func extensionsListed() async throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: try await fetch(request("GET", "/v1/workspaces/\(try await ws())/extensions")))
+    /// The workspace's extensions as core lists them (a pane's `targets` with them).
+    func extensionsListed() async throws -> [BoardV1.Extension] {
+        try await v1.extensions(in: try await ws())
     }
 
     /// Runs one of an extension's commands as a job on a machine, and waits (up to `wait`) for what it
     /// answers: the job's `result`. A failure throws the job's own sentence.
     func runCommand(_ kind: String, machine: String?, params: [String: Any] = [:], wait: Duration = .seconds(30)) async throws -> JSONValue {
-        let ws = try await ws()
-        var b: [String: Any] = ["kind": kind, "params": params]
-        if let machine { b["machine"] = machine }
-        var job = try JSONDecoder().decode(JSONValue.self, from: try await fetch(
-            request("POST", "/v1/workspaces/\(ws)/jobs", body: try JSONSerialization.data(withJSONObject: b))))
-        guard let id = job.object?["id"]?.string else { throw CommandFailed(message: "Core didn't take \(kind).") }
+        let ws = try await ws(), v1 = v1
+        // the params as the extension takes them, keys and all
+        let fields = try JSONDecoder().decode([String: JSONValue].self, from: JSONSerialization.data(withJSONObject: params))
+        let ask = Components.Schemas.Job(kind: kind, machine: machine.map { .init($0) }, params: try BoardV1.jobParams(kind, fields))
+        var job: Components.Schemas.Job?
+        switch try await v1.client.createJob(path: .init(workspace: ws), body: .json(.init(job: ask, requestId: UUID().uuidString))) {
+        case .created(let made): job = try made.body.json.job
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
+        guard let id = job?.id?.value else { throw CommandFailed(message: "Core didn't take \(kind).") }
         let until = ContinuousClock.now + wait
         while true {
-            let status = job.object?["status"]?.string ?? ""
-            if status == "done" { return job.object?["result"] ?? .null }
-            if ["failed", "cancelled"].contains(status) {
-                throw CommandFailed(message: job.object?["message"]?.string ?? "\(kind) \(status).")
+            let state = BoardV1.word(job?.state, "STATE_") ?? ""
+            if state == "done" { return V1Models.jobFields(job?.result).map(JSONValue.object) ?? .null }
+            if ["failed", "cancelled"].contains(state) {
+                throw CommandFailed(message: job?.message ?? "\(kind) \(state).")
             }
             guard ContinuousClock.now < until else { throw CommandFailed(message: "\(kind) didn't answer in time.") }
             try await Task.sleep(for: .milliseconds(500))
-            job = try JSONDecoder().decode(JSONValue.self, from: try await fetch(request("GET", "/v1/workspaces/\(ws)/jobs/\(id)")))
+            switch try await v1.client.getJob(path: .init(workspace: ws, job: id)) {
+            case .ok(let ok): job = try ok.body.json.job
+            case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+            }
         }
     }
 
@@ -928,17 +1004,23 @@ struct API {
     /// The workspace's agents (not their sessions), with their settings.
     func agents() async throws -> [BoardV1.Agent] { try await v1.agents(in: try await ws()) }
 
-    /// Changes an agent's voice or its speed (owners and admins): only what `change` has goes, a cleared one as null,
-    /// which the generated client can't send. A 409 says which agent has that voice already.
+    /// Changes an agent's voice or its speed (owners and admins): only what `change` has goes, a cleared one named in
+    /// the update's mask with no value. A 409 says which agent has that voice already.
     func setVoice(_ handle: String, _ change: VoiceChange, wire: Wire = .shared) async throws -> BoardV1.Agent {
-        let body = try JSONSerialization.data(withJSONObject: change.body)
-        let req = request("PATCH", "/v1/workspaces/\(try await ws())/agents/\(handle)", body: body)
-        return try JSONDecoder().decode(BoardV1.Agent.self, from: try await fetch(req, on: wire))
+        let ws = try await ws()
+        let v1 = wire === Wire.shared ? v1 : BoardV1(base: baseURL, token: token, transport: H3Transport(wire: wire))
+        switch try await v1.client.updateAgent(path: .init(workspace: ws, agent: handle), body: .json(change.request(handle))) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return try BoardV1.Agent(got.agent, linked: Linked(got.linked)).orThrow()
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
     /// A published sound's bytes (a voice sample): its newest version's main file.
     func audio(asset id: Int, wire: Wire = .shared) async throws -> Data {
-        let file = try V1Models.asset(try await v1.file("file_\(id)", in: try await ws())).orThrow()
+        let (got, linked) = try await v1.file("file_\(id)", in: try await ws())
+        let file = try V1Models.asset(got, linked: linked).orThrow()
         guard let f = file.latest?.file("main") ?? file.latest?.files.first else {
             throw CommandFailed(message: "The sample's file has nothing in it.")
         }
@@ -949,16 +1031,31 @@ struct API {
     /// Your settings as this device ends up with them, each with the file it comes from; a key not there is
     /// at its default (Support/AppConfig.swift).
     func config() async throws -> AppConfig {
-        try JSONDecoder().decode(AppConfig.self, from: try await fetch(request("GET", "/v1/me/config")))
+        switch try await v1.client.getConfig() {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return AppConfig(got.config ?? .init(), linked: Linked(got.linked))
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
-    /// Your themes (Support/Themes.swift), or nil while core has no themes routes (a 404).
+    /// Your themes (Support/Themes.swift), every page, or nil while core has no themes routes (a 404).
     func myThemes() async throws -> YourThemes? {
-        do {
-            return try JSONDecoder().decode(YourThemes.self, from: try await fetch(request("GET", "/v1/me/themes")))
-        } catch APIError.http(404, _) {
-            return nil
-        }
+        var yours = YourThemes(), after: String?
+        repeat {
+            switch try await v1.client.listThemes(query: .init(after: after, limit: 100)) {
+            case .ok(let ok):
+                let page = try ok.body.json
+                yours.version = Int(page.version ?? 0)
+                yours.themes += (page.themes ?? []).map {
+                    YourThemes.Entry(id: $0.id?.value ?? "", toml: $0.toml ?? "", updatedAt: $0.updatedAt.map { BoardV1.fractional.string(from: $0) })
+                }
+                after = page.page?.next
+            case .undocumented(404, _): return nil
+            case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+            }
+        } while after != nil
+        return yours
     }
 
     /// What saving settings came to: saved (core's, with its new version), or another device of yours
@@ -972,22 +1069,22 @@ struct API {
     /// `on`: nil for every device (app.toml), else a group or a device (app.<on>.toml). Either answer is this
     /// device's view.
     func saveConfig(_ values: [String: JSONValue], version: Int, on: String? = nil) async throws -> ConfigSave {
-        struct Change: Encodable { let version: Int; let values: [String: JSONValue]; let on: String? }
-        let body = try JSONEncoder().encode(Change(version: version, values: values, on: on))
-        let (data, response) = try await Wire.shared.data(for: request("PUT", "/v1/me/config", body: body))
-        // core's 409 carries the newer settings in its error: {"error": {code, message, current}}
-        if (response as? HTTPURLResponse)?.statusCode == 409,
-           let error = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? [String: Any],
-           let current = error["current"], let raw = try? JSONSerialization.data(withJSONObject: current),
-           let newer = try? JSONDecoder().decode(AppConfig.self, from: raw) {
-            return .newer(newer)
+        let body = Components.Schemas.UpdateConfigRequest(on: on, values: try BoardV1.decode(Components.Schemas.UpdateConfigRequest.ValuesPayload.self, from: BoardV1.protoEncoder.encode(values)), version: Int32(version))
+        switch try await v1.client.updateConfig(body: .json(body)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return .saved(AppConfig(got.config ?? .init(), linked: Linked(got.linked)))
+        case .undocumented(409, _):
+            // another device saved first: core's 409 carries the newer settings, but who saved them only as a member's
+            // id (no `linked`), so they're read again whole
+            return .newer(try await config())
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
-        return .saved(try JSONDecoder().decode(AppConfig.self, from: try checked(data, response)))
     }
 
     /// Starts signing in to an extension (Settings › Extensions' Sign In), once for every node it's on;
     /// `url` is the page to open once core has it.
-    func startSignIn(_ ext: String) async throws -> Components.Schemas.ExtensionSignInOut {
+    func startSignIn(_ ext: String) async throws -> ExtensionSignIn.State {
         try await BoardV1.following(self).signIn(ext, in: try await ws())
     }
 
@@ -996,35 +1093,48 @@ struct API {
     /// Today in your order, for this device's day: every section, or just `sections` (a `today.updated`'s);
     /// `available` adds what you could add (Edit Today).
     func today(sections: [String]? = nil, available: Bool = false) async throws -> TodayPage {
-        let ws = try await ws()
-        return try await v1Call(request("GET", "/v1/workspaces/\(ws)/today", query: [
-            "tz": TimeZone.current.identifier, "sections": sections?.joined(separator: ","), "available": available ? "1" : nil]))
+        switch try await v1.client.getToday(path: .init(workspace: try await ws()), query: .init(
+            tz: TimeZone.current.identifier, sections: sections, available: available ? true : nil)) {
+        case .ok(let ok): return TodayPage(try ok.body.json)
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
     /// Something done on one of core's sections (a tick, a swipe): the section as core has it now, or its
-    /// reason for saying no (a 422's `refused`).
+    /// reason for saying no (a 422: `refused`, or what it couldn't take).
     func todayInput(section: String, block: String, input: JSONValue) async throws -> TodayAnswer {
-        let body = try JSONEncoder().encode(JSONValue.object(["section": .string(section), "block": .string(block), "input": input]))
-        let ws = try await ws()
-        let (data, response) = try await Wire.shared.data(for: request("POST", "/v1/workspaces/\(ws)/today/input",
-                                                                       query: ["tz": TimeZone.current.identifier], body: body))
-        if (response as? HTTPURLResponse)?.statusCode == 422,
-           let error = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? [String: Any],
-           let reason = (error["refused"] as? [String: Any])?["reason"] as? String ?? error["message"] as? String {
-            return .refused(reason)
+        guard let did = TodayPage.input(input) else { return .refused("This app sent something Today doesn't take.") }
+        let tz = TimeZone.current.identifier
+        do {
+            switch try await v1.client.inputTodaySection(path: .init(workspace: try await ws(), todaySection: section), body: .json(.init(
+                block: block, input: did, todaySection: section, tz: tz))) {
+            case .ok(let ok):
+                let r = try ok.body.json
+                guard let got = r.todaySection.flatMap({ TodaySection($0, linked: Linked(r.linked)) }) else {
+                    throw BoardV1.Failure.answer("section")
+                }
+                return .took(got)
+            case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+            }
+        } catch let failure as BoardV1.Failure where failure.status == 422 {
+            return .refused(failure.message)
         }
-        return .took(try JSONDecoder().decode(TodaySection.self, from: try checked(data, response)))
     }
 
     /// Your todos on a day (`2026-10-11`; nil: today): done that day, and open at its end.
     func todos(day: String? = nil) async throws -> TodoDay {
-        try await v1Call(request("GET", "/v1/me/todos", query: ["day": day, "tz": TimeZone.current.identifier]))
+        switch try await v1.client.listTodos(query: .init(tz: TimeZone.current.identifier, day: day)) {
+        case .ok(let ok): return TodoDay(try ok.body.json)
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
     /// The days you had todos, newest first, before `before` (a day), with how many were done and left open.
     func todoDays(before: String? = nil, limit: Int = 30) async throws -> [TodoDayCount] {
-        try await v1Call(request("GET", "/v1/me/todos/days", query: [
-            "tz": TimeZone.current.identifier, "before": before, "limit": String(limit)]))
+        switch try await v1.client.listTodoDays(query: .init(tz: TimeZone.current.identifier, after: before, limit: Int32(limit))) {
+        case .ok(let ok): return (try ok.body.json.todoDays ?? []).compactMap { TodoDayCount($0) }
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
     }
 
     // MARK: requests

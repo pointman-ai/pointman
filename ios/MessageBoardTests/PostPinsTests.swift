@@ -9,33 +9,50 @@ import XCTest
 /// from your other devices, a deleted post's pin, and the links.
 @MainActor
 final class PostPinsTests: XCTestCase {
-    nonisolated private static func ref(_ kind: String, _ id: String, _ label: String, _ url: String = "", state: String = "open") -> String {
-        #"{"kind": "\#(kind)", "id": "\#(id)", "label": "\#(label)", "url": "\#(url)", "state": "\#(state)"}"#
-    }
-
-    /// One of core's pins (PostPinOut).
+    /// One of core's pins (PostPin): post `post` by @loupe in UI/UX (thr_649, #board-eng); `gone`, deleted since.
     nonisolated static func pin(_ post: Int, side: Bool = false, at: String = "2026-10-24T06:40:00Z", text: String = "Ship it on Friday",
-                    gone: Bool = false) -> String {
-        let p = gone ? ref("post", "post_\(post)", "[\(post)]", state: "missing")
-            : ref("post", "post_\(post)", "[\(post)] in UI/UX", "pointman://thread/649?post=\(post)")
-        return #"{"post": \#(p), "thread": \#(ref("thread", "thr_649", "UI/UX", "pointman://thread/649")), "channel": \#(ref("channel", "ch_3", "#board-eng", "pointman://channel/3")), "side": \#(side), "pinned_at": "\#(at)", "author": \#(ref("agent", "mem_4", "@loupe", "pointman://member/loupe")), "excerpt": "\#(gone ? "" : text)"}"#
+                                gone: Bool = false) -> [String: Any] {
+        var p: [String: Any] = ["post": Typed.id("post", post), "thread": Typed.id("thr", 649), "channel": Typed.id("ch", 3),
+                                "pinnedAt": at, "author": Typed.id("mem", 4)]
+        if side { p["side"] = true }                       // protobuf's JSON leaves a false and an empty text out
+        if gone { p["missing"] = true } else { p["excerpt"] = text }
+        return p
     }
 
-    private func decoded<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
-        try JSONDecoder().decode(T.self, from: Data(json.utf8))
+    /// What a pin's answer links: its author, thread and channel.
+    nonisolated static var linked: [String: Any] {
+        Typed.linked(members: [Typed.james, Typed.member(4, "loupe", name: "Loupe")],
+                     threads: [Typed.threadSummary(649, channel: 3, title: "UI/UX")], channels: [Typed.channelSummary(3, name: "board-eng")])
     }
 
+    /// ListPostPins' answer: these pins, the newest first, all of them.
+    nonisolated static func page(_ pins: [[String: Any]]) -> [String: Any] { ["postPins": pins, "linked": linked] }
+
+    /// Pins as the app keeps them, from ListPostPins' answer.
+    static func pins(_ pins: [[String: Any]]) throws -> [PostPin] {
+        let page = try BoardV1.decode(Components.Schemas.ListPostPinsResponse.self, from: Typed.json(page(pins)))
+        let l = Linked(page.linked)
+        return (page.postPins ?? []).compactMap { PostPin($0, linked: l) }
+    }
+
+    /// A post by @loupe in thr_649, as a typed answer draws it: with its side thread's line (`side`), and whether you
+    /// pinned it (`pinned`, PINNED_POST or PINNED_SIDE, in its activity).
     private func message(_ id: Int, side: Bool = false, pinned: String? = nil) throws -> Message {
-        var extra = side ? #", "side": {"count": 2, "last_at": "2026-10-24T06:41:00Z", "last_id": "post_\#(id + 1)", "people": ["james"], "unread": 0}"# : ""
-        if let pinned { extra += #", "pinned": "\#(pinned)""# }
-        let json = #"{"id": "post_\#(id)", "thread": "thr_649", "channel": "ch_3", "author": {"id": "mem_4", "handle": "loupe", "name": "Loupe", "kind": "agent"}, "text": "Ship   it\non Friday", "created_at": "2026-10-24T06:30:00Z"\#(extra)}"#
-        return try XCTUnwrap(V1Models.message(try decoded(BoardV1.Post.self, json)))
+        var activity: [String: Any] = ["post": Typed.id("post", id)]
+        if side {
+            activity["side"] = ["count": 2, "lastAt": "2026-10-24T06:41:00Z", "last": Typed.id("post", id + 1), "people": [Typed.id("mem", 1)]]
+        }
+        if let pinned { activity["pinned"] = pinned }
+        let post = try BoardV1.decode(V1Models.TypedPost.self,
+                                      from: Typed.json(Typed.post(id, thread: 649, author: 4, text: "Ship   it\non Friday", at: "2026-10-24T06:30:00Z")))
+        let around = try BoardV1.decode(V1Models.Activity.self, from: Typed.json(activity))
+        let l = try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(Self.linked))
+        return try XCTUnwrap(V1Models.message(post, activity: around, linked: Linked(l)))
     }
 
-    private func event(_ json: [String: Any]) throws -> BoardV1.Event {
-        var all: [String: Any] = ["at": "2026-10-24T06:45:00Z", "cursor": "ev_1", "workspace": "ws_1"]
-        all.merge(json) { _, new in new }
-        return try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: all))
+    /// An event of `kind` in thr_649, as AppModel gets it from ListEvents.
+    private func event(_ cursor: String, _ kind: String, _ payload: [String: Any]) throws -> BoardEvent {
+        try Typed.boardEvent(Typed.event(cursor, kind, payload, channel: 3, thread: 649), linked: Self.linked)
     }
 
     /// A model on a stand-in core, its Undo `wait` short.
@@ -53,19 +70,19 @@ final class PostPinsTests: XCTestCase {
         XCTAssertTrue(done(), "waited for \(what)")
     }
 
-    private func body(_ sent: PinCore.Sent?) throws -> [String: AnyHashable]? {
+    /// What a call sent, its keys sorted: `{"post":{"value":"post_12"},"side":true}`.
+    private func body(_ sent: PinCore.Sent?) throws -> String? {
         guard let data = sent?.body, !data.isEmpty else { return nil }
-        return try JSONSerialization.jsonObject(with: data) as? [String: AnyHashable]
+        return String(decoding: try JSONSerialization.data(withJSONObject: try JSONSerialization.jsonObject(with: data),
+                                                           options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
     }
 
     // MARK: core's words
 
-    /// A pin as core lists it: its post, thread and channel by their Refs, its author's handle, its text and where it is;
-    /// a deleted post's is a missing Ref with no text, still listed.
+    /// A pin as core lists it: its post, thread and channel by their ids, named from what the answer links, its
+    /// author's handle, its text and where it is; a deleted post's is `missing`, with no text, still listed.
     func testCoresPinsRead() throws {
-        let page = try decoded(Components.Schemas.PagePostPinOut.self,
-                               #"{"items": [\#(Self.pin(12)), \#(Self.pin(30, side: true)), \#(Self.pin(7, gone: true))], "next": null}"#)
-        let pins = page.items.compactMap { PostPin($0) }
+        let pins = try Self.pins([Self.pin(12), Self.pin(30, side: true), Self.pin(7, gone: true)])
         XCTAssertEqual(pins.map(\.post), [12, 30, 7])
         let one = pins[0]
         XCTAssertEqual(one.thread, 649)
@@ -79,20 +96,19 @@ final class PostPinsTests: XCTestCase {
         XCTAssertFalse(one.missing)
         XCTAssertEqual(pins[1].kind, .side)
         XCTAssertEqual(pins[1].place, "UI/UX · #board-eng · with its side thread")
-        XCTAssertTrue(pins[2].missing, "a deleted post's pin stays, as a missing Ref")
+        XCTAssertTrue(pins[2].missing, "a deleted post's pin stays, missing")
         XCTAssertEqual(pins[2].excerpt, "")
         XCTAssertTrue(pins[2].spoken.hasPrefix("Deleted post, by "), pins[2].spoken)
     }
 
-    /// PostOut.pinned is yours: post, side, or nil (not pinned, or a core before pins).
+    /// A post's activity says whether you pinned it: PINNED_POST, PINNED_SIDE, or nothing (not pinned).
     func testAPostSaysWhetherYouPinnedIt() throws {
-        XCTAssertEqual(try message(1, pinned: "post").pinned, .post)
-        XCTAssertEqual(try message(2, pinned: "side").pinned, .side)
+        XCTAssertEqual(try message(1, pinned: "PINNED_POST").pinned, .post)
+        XCTAssertEqual(try message(2, pinned: "PINNED_SIDE").pinned, .side)
         XCTAssertNil(try message(3).pinned)
-        var live = try message(4)
-        V1Models.answers(try decoded(BoardV1.Post.self, #"{"id": "post_4", "thread": "thr_649", "channel": "ch_3", "author": {"id": "mem_4", "handle": "loupe", "name": "Loupe", "kind": "agent"}, "text": "x", "created_at": "2026-10-24T06:30:00Z", "pinned": "post"}"#),
-                         into: &live)
-        XCTAssertEqual(live.pinned, .post, "a post drawn from an event says so too (LivePosts)")
+        let edited = try event("ev_1", "post.edited", ["post": Typed.post(4, thread: 649, author: 4, text: "x"),
+                                                       "activity": ["post": Typed.id("post", 4), "pinned": "PINNED_POST"]])
+        XCTAssertEqual(edited.post?.pinned, .post, "a post drawn from an event says so too (LivePosts)")
     }
 
     // MARK: pin and unpin
@@ -111,9 +127,8 @@ final class PostPinsTests: XCTestCase {
         XCTAssertEqual(model.pins.undo?.said, "Pinned")
         try await until("the pin") { core.acts.count == 1 && model.pins.list?.first?.pinnedAt == BoardV1.seconds("2026-10-24T06:40:00Z") }
         let sent = try XCTUnwrap(core.acts.first)
-        XCTAssertEqual(sent.method, "PUT")
-        XCTAssertEqual(sent.path, "/v1/workspaces/ws_1/pins/post_12")
-        XCTAssertEqual(try body(sent), ["side": false])
+        XCTAssertEqual(sent.line, "POST \(Typed.path("/posts/post_12:pin"))")
+        XCTAssertEqual(try body(sent), #"{"post":{"value":"post_12"},"side":false}"#)
         XCTAssertEqual(model.pins.list?.first?.place, "UI/UX · #board-eng", "core's row")
         try await until("Undo's end") { model.pins.undo == nil }
         XCTAssertNil(model.notice)
@@ -128,8 +143,8 @@ final class PostPinsTests: XCTestCase {
         XCTAssertEqual(model.pins.kind(of: root), .side)
         XCTAssertEqual(model.pins.undo?.said, "Pinned with its side thread")
         try await until("the pin") { core.acts.count == 1 }
-        XCTAssertEqual(try body(core.acts.first), ["side": true])
-        let place = await model.pinPlace(try XCTUnwrap(PostPin(try decoded(Components.Schemas.PostPinOut.self, Self.pin(30, side: true)))))
+        XCTAssertEqual(try body(core.acts.first), #"{"post":{"value":"post_30"},"side":true}"#)
+        let place = await model.pinPlace(try XCTUnwrap(try Self.pins([Self.pin(30, side: true)]).first))
         XCTAssertEqual(place, PostJump(thread: 649, post: 30, root: 30))
     }
 
@@ -146,7 +161,7 @@ final class PostPinsTests: XCTestCase {
         XCTAssertEqual(model.pins.list, [])
         XCTAssertNil(model.pins.undo, "nothing more to undo")
         try await until("both calls") { core.acts.count == 2 }
-        XCTAssertEqual(core.acts.map(\.method), ["PUT", "DELETE"], "in the order they were made")
+        XCTAssertEqual(core.acts.map(\.verb), ["pin", "unpin"], "in the order they were made")
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertNil(model.pins.kind(of: m), "the pin's answer, coming after, doesn't put it back")
         XCTAssertEqual(model.pins.list, [])
@@ -162,15 +177,15 @@ final class PostPinsTests: XCTestCase {
         model.unpin(side)
         XCTAssertEqual(model.pins.list?.map(\.post), [12])
         XCTAssertEqual(model.pins.undo?.said, "Unpinned")
-        XCTAssertNil(model.pins.kind(of: try message(30, side: true, pinned: "side")), "its post isn't tinted, whatever it was drawn with")
+        XCTAssertNil(model.pins.kind(of: try message(30, side: true, pinned: "PINNED_SIDE")), "its post isn't tinted, whatever it was drawn with")
         try await until("the unpin") { core.acts.count == 1 }
-        XCTAssertEqual(core.acts.first?.method, "DELETE")
-        XCTAssertEqual(core.acts.first?.path, "/v1/workspaces/ws_1/pins/post_30")
+        XCTAssertEqual(core.acts.first?.line, "POST \(Typed.path("/posts/post_30:unpin"))")
+        XCTAssertEqual(try body(core.acts.first), #"{"post":{"value":"post_30"}}"#)
         model.undoPin(try XCTUnwrap(model.pins.undo))
         XCTAssertEqual(model.pins.list?.map(\.post), [30, 12], "back in its place")
         try await until("the pin again") { core.acts.count == 2 }
-        XCTAssertEqual(core.acts.last?.method, "PUT")
-        XCTAssertEqual(try body(core.acts.last), ["side": true], "with its side thread, as it was")
+        XCTAssertEqual(core.acts.last?.verb, "pin")
+        XCTAssertEqual(try body(core.acts.last), #"{"post":{"value":"post_30"},"side":true}"#, "with its side thread, as it was")
     }
 
     /// Core doesn't take it: back as it was, saying why in core's words.
@@ -217,21 +232,20 @@ final class PostPinsTests: XCTestCase {
 
     // MARK: your other devices
 
-    /// pin.added and pin.removed from another device: the tint and the list follow; a pin.added whose pin is null
+    /// pin.added and pin.removed from another device: the tint and the list follow; a pin.added without its pin
     /// (unpinned since) changes nothing, its pin.removed coming after.
     func testEventsFromYourOtherDevices() async throws {
         let core = PinCore()
         let model = makeModel(core)
         await model.loadPins()
         let m = try message(12)
-        let pin = try JSONSerialization.jsonObject(with: Data(Self.pin(12).utf8))
-        model.apply([try event(["type": "pin.added", "post_id": "post_12", "thread": "thr_649", "pin": pin])])
+        model.apply([try event("ev_1", "pin.added", ["post": Typed.id("post", 12), "pin": Self.pin(12)])])
         XCTAssertEqual(model.pins.kind(of: m), .post)
         XCTAssertEqual(model.pins.list?.map(\.post), [12])
-        model.apply([try event(["type": "pin.added", "post_id": "post_13", "thread": "thr_649", "cursor": "ev_2"])])
+        model.apply([try event("ev_2", "pin.added", ["post": Typed.id("post", 13)])])
         XCTAssertEqual(model.pins.list?.map(\.post), [12], "a pin.added with no pin")
-        model.apply([try event(["type": "pin.removed", "post_id": "post_12", "thread": "thr_649", "cursor": "ev_3"])])
-        XCTAssertNil(model.pins.kind(of: try message(12, pinned: "post")), "unpinned, though its post was drawn pinned")
+        model.apply([try event("ev_3", "pin.removed", ["post": Typed.id("post", 12)])])
+        XCTAssertNil(model.pins.kind(of: try message(12, pinned: "PINNED_POST")), "unpinned, though its post was drawn pinned")
         XCTAssertEqual(model.pins.list, [])
         XCTAssertTrue(core.acts.isEmpty, "nothing sent for another device's")
     }
@@ -240,12 +254,12 @@ final class PostPinsTests: XCTestCase {
     func testTheWholeListSaysWhatsPinned() async throws {
         let core = PinCore(pins: [Self.pin(12, side: true)])
         let model = makeModel(core)
-        XCTAssertEqual(model.pins.kind(of: try message(20, pinned: "post")), .post, "before the list: its post's word")
+        XCTAssertEqual(model.pins.kind(of: try message(20, pinned: "PINNED_POST")), .post, "before the list: its post's word")
         await model.loadPins()
-        XCTAssertNil(model.pins.kind(of: try message(20, pinned: "post")))
+        XCTAssertNil(model.pins.kind(of: try message(20, pinned: "PINNED_POST")))
         XCTAssertEqual(model.pins.kind(of: try message(12)), .side)
         model.pins.gap()
-        XCTAssertEqual(model.pins.kind(of: try message(20, pinned: "post")), .post, "after a gap, the posts' word until it's asked again")
+        XCTAssertEqual(model.pins.kind(of: try message(20, pinned: "PINNED_POST")), .post, "after a gap, the posts' word until it's asked again")
     }
 
     // MARK: a deleted post, the links
@@ -295,9 +309,9 @@ final class PostPinsTests: XCTestCase {
         XCTAssertTrue(PinKeys.press("post.pin_side", top, sideRoot: true, model: model), "the root on top of its own side thread")
         XCTAssertEqual(model.pins.kind(of: top), .side)
         try await until("the calls") { core.acts.count == 4 }
-        XCTAssertEqual(core.acts.filter { $0.path.hasSuffix("/post_12") }.map(\.method), ["PUT", "DELETE"], "one post's in order")
-        XCTAssertEqual(Set(core.acts.filter { $0.method == "PUT" }.map(\.path)),
-                       ["/v1/workspaces/ws_1/pins/post_12", "/v1/workspaces/ws_1/pins/post_30", "/v1/workspaces/ws_1/pins/post_31"])
+        XCTAssertEqual(core.acts.filter { $0.path.contains("/post_12:") }.map(\.verb), ["pin", "unpin"], "one post's in order")
+        XCTAssertEqual(Set(core.acts.filter { $0.verb == "pin" }.map(\.path)),
+                       Set([12, 30, 31].map { Typed.path("/posts/post_\($0):pin") }))
     }
 
     // MARK: renders (TEST_RUNNER_PINS_RENDER_DIR=<dir>): the real tabs in a window, by day and by night
@@ -333,13 +347,11 @@ final class PostPinsTests: XCTestCase {
             try post(19404, loupe, "Pinned goes before Board in the sidebar, and it's a tab on the iPhone.", ago: 1800),
             try post(19422, james, "Ship it on Friday.", ago: 60),
         ])
-        let items = [Self.pin(19422, at: "2026-10-24T06:58:00Z", text: "Ship it on Friday."),
-                     Self.pin(19387, side: true, at: "2026-10-24T06:50:00Z",
-                              text: "can we add pinned messages / subthreads? When a message gets pinned it keeps a different colour"),
-                     Self.pin(19393, at: "2026-10-24T06:40:00Z", text: "Pins are yours alone, like bookmarks: a post, or a side thread's root."),
-                     Self.pin(18966, gone: true)]
-        let page = try decoded(Components.Schemas.PagePostPinOut.self, #"{"items": [\#(items.joined(separator: ", "))], "next": null}"#)
-        let pins = page.items.compactMap { PostPin($0) }
+        let pins = try Self.pins([Self.pin(19422, at: "2026-10-24T06:58:00Z", text: "Ship it on Friday."),
+                                  Self.pin(19387, side: true, at: "2026-10-24T06:50:00Z",
+                                           text: "can we add pinned messages / subthreads? When a message gets pinned it keeps a different colour"),
+                                  Self.pin(19393, at: "2026-10-24T06:40:00Z", text: "Pins are yours alone, like bookmarks: a post, or a side thread's root."),
+                                  Self.pin(18966, gone: true)])
         model.pins.took(pins, whole: false)
         return model
     }
@@ -395,20 +407,28 @@ final class PostPinsTests: XCTestCase {
     }
 }
 
-/// A stand-in core for pins: GET …/pins lists `pins`; PUT answers the pin (or `actStatus`'s refusal); DELETE 204 (or
-/// core's own 404). `routes` false: a core before pins, answering each as a route it hasn't got.
+/// A stand-in core for pins, on the typed calls: ListPostPins lists `pins`; PinPost answers the pin (or `actStatus`'s
+/// refusal); UnpinPost answers nothing (or core's own 404). `routes` false: a core before pins, answering each as a route
+/// it hasn't got.
 private final class PinCore: ClientTransport, @unchecked Sendable {
-    struct Sent { let method: String; let path: String; let body: Data }
+    struct Sent {
+        let method: String
+        let path: String
+        let body: Data
+        var line: String { "\(method) \(path)" }
+        /// a custom verb's: `pin`, `unpin`
+        var verb: String { path.split(separator: ":").last.map(String.init) ?? "" }
+    }
     private let lock = NSLock()
     private var log: [Sent] = []
-    private let pins: [String]
+    private let pins: [[String: Any]]
     private let actStatus: Int
     private let routes: Bool
     private let actWait: Double
-    /// the PUTs and DELETEs, oldest first
+    /// the pins and unpins, oldest first
     var acts: [Sent] { lock.withLock { log.filter { $0.method != "GET" } } }
 
-    init(pins: [String] = [], actStatus: Int = 200, routes: Bool = true, actWait: Double = 0) {
+    init(pins: [[String: Any]] = [], actStatus: Int = 200, routes: Bool = true, actWait: Double = 0) {
         self.pins = pins
         self.actStatus = actStatus
         self.routes = routes
@@ -421,20 +441,25 @@ private final class PinCore: ClientTransport, @unchecked Sendable {
         let path = full.split(separator: "?").first.map(String.init) ?? full
         let method = request.method.rawValue
         lock.withLock { log.append(Sent(method: method, path: path, body: data)) }
-        let act = method == "PUT" || method == "DELETE"
-        if act, actWait > 0, method == "PUT" { try await Task.sleep(for: .seconds(actWait)) }
-        let post = path.split(separator: "/").last.flatMap { BoardV1.number(String($0)) } ?? 0
-        let side = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["side"] as? Bool ?? false
-        let (status, answer): (Int, String) = switch (method, path) {
-        case (_, "/v1/me"): (200, #"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
-        case _ where !routes: (404, #"{"error": {"code": "not_found", "message": "Not Found"}}"#)
-        case ("GET", let p) where p.hasSuffix("/pins"): (200, #"{"items": [\#(pins.joined(separator: ", "))], "next": null}"#)
-        case ("PUT", _) where actStatus == 200: (200, PostPinsTests.pin(post, side: side))
-        case ("PUT", _): (actStatus, #"{"error": {"code": "forbidden", "message": "that post isn't yours to see"}}"#)
-        case ("DELETE", _) where actStatus == 404: (404, #"{"error": {"code": "not_found", "message": "no such pin of yours"}}"#)
-        case ("DELETE", _): (204, "")
-        default: (404, #"{"error": {"code": "not_found", "message": "no such route"}}"#)
+        let verb = method == "POST" ? path.split(separator: ":").last.map(String.init) : nil
+        if verb == "pin", actWait > 0 { try await Task.sleep(for: .seconds(actWait)) }
+        let sent = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let post = ((sent?["post"] as? [String: Any])?["value"] as? String).flatMap { BoardV1.number($0) } ?? 0
+        let side = sent?["side"] as? Bool ?? false
+        func reply() -> (Int, Any) {
+            switch (method, verb) {
+            case _ where path == Typed.mePath: return (200, Typed.me())
+            case _ where !routes: return (404, ["error": ["code": "not_found", "message": "Not Found"]])
+            case ("GET", _) where path == Typed.path("/pins"): return (200, PostPinsTests.page(pins))
+            case ("POST", "pin"?) where actStatus == 200:
+                return (200, ["pin": PostPinsTests.pin(post, side: side), "linked": PostPinsTests.linked])
+            case ("POST", "pin"?): return (actStatus, ["error": ["code": "forbidden", "message": "that post isn't yours to see"]])
+            case ("POST", "unpin"?) where actStatus == 404: return (404, ["error": ["code": "not_found", "message": "no such pin of yours"]])
+            case ("POST", "unpin"?): return (200, [String: Any]())
+            default: return (404, ["error": ["code": "not_found", "message": "no such route"]])
+            }
         }
-        return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(Data(answer.utf8)))
+        let (status, answer) = reply()
+        return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(Typed.json(answer)))
     }
 }

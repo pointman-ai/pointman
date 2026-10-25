@@ -2,7 +2,7 @@ import Foundation
 
 // Your settings (MB-364, MB-367; docs/dev/config.md): dotted `app.*` keys kept in core, and in
 // ~/.config/pointman/app.toml, with app.<group>.toml and app.<device>.toml over it for some devices ("Per
-// device and per group"). Read with GET /v1/me/config as this device ends up with them, changed with PUT
+// device and per group"). Read with GetConfig as this device ends up with them, changed with UpdateConfig
 // and the version read (409: another device saved first, and here's theirs) on the layer each value comes
 // from, and followed by `config.updated`. Shared with the Mac.
 
@@ -31,10 +31,12 @@ struct AppConfig: Codable, Equatable {
         case updatedBy = "updated_by"
     }
 
-    /// The settings on a `config.updated` event, as the generated client has them.
-    init?(core: Components.Schemas.ConfigOut) {
-        guard let data = try? JSONEncoder().encode(core), let c = try? JSONDecoder().decode(AppConfig.self, from: data) else { return nil }
-        self = c
+    /// The settings as GetConfig and UpdateConfig answer them: who changed them last by handle, from `linked`.
+    init(_ c: Components.Schemas.Config, linked: Linked) {
+        self.init(version: Int(c.version ?? 0), values: (c.values?.additionalProperties ?? [:]).compactMapValues { BoardV1.plain($0) },
+                  device: c.device, from: c.sources?.additionalProperties ?? [:],
+                  groups: (c.groups ?? []).map { Group(name: $0.name ?? "", devices: $0.devices ?? []) })
+        updatedBy = linked.member(c.updatedBy)?.handle
     }
 
     init(version: Int = 0, values: [String: JSONValue] = [:], device: String? = nil, from: [String: String] = [:],

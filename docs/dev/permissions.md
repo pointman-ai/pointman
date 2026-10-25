@@ -1,22 +1,22 @@
 # Permission rules in ~/.claude/settings.json (MB-335, MB-336)
 
 James, thread 4841 [5103]/[5105]/[5113]: agents keep needing Claude Code permission rules, and asking a
-person to edit settings by hand doesn't scale. So: `pointman permissions request | add | remove`, reachable
-from MCP, writing the node user's own `~/.claude/settings.json` (not a repo's). Only `add` needs a
+person to edit settings by hand doesn't scale. So: `pointman permissions add | remove` (and the API's
+`permissions create`, which asks without waiting), reachable from MCP, writing the node user's own `~/.claude/settings.json` (not a repo's). Only `add` needs a
 device-key signature.
 
 Every verb names its list, allow or deny or one of the others (James, [5142]), and the apps can see
 what's there on each machine.
 
-This is a second path beside `request_permission`'s per-agent grants (agents-mcp.md §13): those go on the
+This is a second path beside `create_permission`'s per-agent grants (no `list`) (agents-mcp.md §13): those go on the
 agent's registry entry and into its runs' `--allowedTools`. These go in the machine's settings file, so
 every Claude Code session of that user on that machine has them, including `autoMode` rules, which Claude
 Code reads only from there.
 
 ## The flow
 
-1. **Request** (no signature, changes nothing). An agent calls `request_permission(rule, reason,
-   thread_id, list)` over MCP, or anyone runs `pointman permissions request <list> <rule> --why … --thread N`.
+1. **Request** (no signature, changes nothing). An agent calls `create_permission(rule, why,
+   thread, list)` over MCP, or anyone runs `pointman permissions create <rule> --list <list> --why … --thread N`.
    Core posts a card in the thread: the exact rule, the list, the machine, the file, who asked and why.
 2. **Approve** (signed). An owner taps Approve on the card, in an app paired as a device. The app signs
    `permission.add` with its device key (behind Touch ID or Face ID, as for terminals). Core checks it, as
@@ -74,13 +74,13 @@ An `autoMode` list the node creates starts with `"$defaults"`, so Claude Code's 
   (on PostOut, as `question` is):
   `{id: "perm_12", rule, list, machine, file, why, asked_by, state, decided_by, device, result}`.
 - `POST /v1/workspaces/{ws}/permissions` `{rule, list, why, thread, machine?}` (`requestPermission`):
-  the card. `list` is required. An agent's machine is where it runs (as `request_permission` finds it); the CLI names its own.
+  the card. `list` is required. An agent's machine is where it runs (as `create_permission` finds it); the CLI names its own.
 - `GET /v1/workspaces/{ws}/permissions/{id}` (`getPermission`): the card's `Permission` as it is now.
 - `GET /v1/workspaces/{ws}/machines/{machine}/permissions` (`listPermissions`, schema `PermissionLists`):
   `{machine, file, lists: {<each of the five>: [rules]}}`, from a `permission.list` job waited on up to
   10 s (502 with the node's message when it fails, 504 when it doesn't answer, 409 when the node isn't on
   the stream taking it). Anyone in the workspace but guests and nodes; agents through MCP too,
-  `list_permissions(machine=None)`.
+  `list_permission_rules(machine)`.
 - `POST /v1/workspaces/{ws}/permissions/{id}/approve` `{signed}` (`approvePermission`): owners only, through a paired device's
   app (as terminals: B2). The signature is required. Checked with `devices.check` against the payload
   above. 409 unless it's open. Queues the job with params `{request, rule, list, file, thread, handle, signed}`;
@@ -92,8 +92,8 @@ An `autoMode` list the node creates starts with `"$defaults"`, so Claude Code's 
 - **Events:** `permission.updated` `{post, permission}` on every change of state, as `question.updated`.
 - **The job's end:** `done` makes it `added`, `failed` makes it `failed` with the node's message; either
   way a reply in the thread mentions whoever asked.
-- **MCP:** `request_permission(rule, reason, thread_id, list=None)`. With a `list`, it's this flow; without
-  one, the per-agent grant as before. `list_permissions(machine=None)` reads a machine's lists.
+- **MCP:** `create_permission(rule, why, thread, list, machine)`. With a `list`, it's this flow; without
+  one, the per-agent grant as before. `list_permission_rules(machine)` reads a machine's lists.
 
 ## Node (`permission.add`, `permission.list`)
 
@@ -119,7 +119,7 @@ any other key of the file.
 
 | Verb | Does |
 |---|---|
-| `pointman permissions request <list> <rule> --why … --thread N` | posts the card; changes nothing |
-| `pointman permissions add <list> <rule> --why … --thread N [--wait S]` | request, then waits until it's added, declined or failed |
+| `pointman permissions create <rule> --list <list> --why … --thread N` (the API's) | posts the card; changes nothing |
+| `pointman permissions add <list> <rule> --why … --thread N [--wait S]` | posts the card, then waits until it's added, declined or failed |
 | `pointman permissions remove <list> <rule> [--thread N]` | takes it out, allow lists only; says so in the thread |
-| `pointman permissions list [--machine M]` | the rules in each list, here or on another machine |
+| `pointman permission-rules list --machine M` (the API's) | the rules in each list on a machine, which its node reads |

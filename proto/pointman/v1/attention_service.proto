@@ -1,0 +1,375 @@
+// What's for you and how far you've read: the calls (TYPES-5). Every route, MCP tool and CLI command comes from a
+// method's name and its resource's address in attention.proto (doors.py):
+//
+//   ListInbox               GET    /v1/workspaces/{workspace}/inbox
+//   TakeInbox               POST   /v1/workspaces/{workspace}/inbox:take
+//   UpdateInboxReadState    PATCH  /v1/workspaces/{workspace}/inbox/readState
+//   ListUnreadMentions      GET    /v1/workspaces/{workspace}/channels/{channel}/mentions
+//   UpdateThreadReadState   PATCH  /v1/workspaces/{workspace}/threads/{thread}/readState
+//   UpdateChannelReadState  PATCH  /v1/workspaces/{workspace}/channels/{channel}/readState
+//   ListNeedsYou            GET    /v1/workspaces/{workspace}/needsYou
+//   ClearNeedsYou           POST   /v1/workspaces/{workspace}/needsYou:clear
+//   ListNeedRecords         GET    /v1/workspaces/{workspace}/needRecords
+//   AcknowledgeNeedRecord   POST   /v1/workspaces/{workspace}/needRecords:acknowledge
+//   DismissNeedRecord       POST   /v1/workspaces/{workspace}/needRecords:dismiss
+//   RaiseNeedRecord         POST   /v1/workspaces/{workspace}/needRecords:raise
+//   ClearNeedRecord         POST   /v1/workspaces/{workspace}/needRecords:clear
+//   ListFollows             GET    /v1/workspaces/{workspace}/follows
+//   CreateFollow            POST   /v1/workspaces/{workspace}/follows
+//   DeleteFollow            DELETE /v1/workspaces/{workspace}/follows/{post}
+//   CompleteFollow          POST   /v1/workspaces/{workspace}/follows:complete
+//   CreateEngagement        POST   /v1/workspaces/{workspace}/engagements
+//   CloseEngagement         POST   /v1/workspaces/{workspace}/engagements/{engagement}:close
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/attention.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/conversations.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
+import "pointman/v1/people.proto";
+import "pointman/v1/projects.proto";
+
+// Your inbox, and what @mentions you. Reads take a node's token too, as its machine's own member, as /v1's do
+// (MB-549): its own, never a person's.
+service InboxService {
+  // What's for you, newest first: @mentions, DMs, replies to your posts, posts in side threads you follow, and posts
+  // that need you, each saying why; and how many are unread. Not every post in threads you're in.
+  rpc ListInbox(ListInboxRequest) returns (ListInboxResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // What's new for you since your last take, oldest first, and taken: each take gives only what's new. @mentions,
+  // DMs, replies to your posts, posts in side threads you follow, what needs you, and a person's posts in the threads
+  // you're in. With `wait` and nothing new, it waits for something first: use it when you can't go on without an
+  // answer.
+  rpc TakeInbox(TakeInboxRequest) returns (TakeInboxResponse) {
+    option (pointman.v1.always_load) = true;
+  }
+  // Your unread posts that @mention you in a channel, oldest first: what its mention badge counts.
+  rpc ListUnreadMentions(ListUnreadMentionsRequest) returns (ListUnreadMentionsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+}
+
+// How far you've read.
+service ReadStateService {
+  // You've seen your inbox up to this post: what's older isn't unread any more.
+  rpc UpdateInboxReadState(UpdateInboxReadStateRequest) returns (UpdateInboxReadStateResponse);
+  // Mark a thread read, up to a post or all of it.
+  rpc UpdateThreadReadState(UpdateThreadReadStateRequest) returns (UpdateThreadReadStateResponse);
+  // Mark a channel read: every thread in it (or every one started up to a thread), each to its newest post.
+  rpc UpdateChannelReadState(UpdateChannelReadStateRequest) returns (UpdateChannelReadStateResponse);
+}
+
+// What's waiting on you: posts, and records programs and agents report.
+service NeedsYouService {
+  // What's waiting on you, newest first: decisions for you, agents' questions and requests you haven't answered,
+  // and runs your posts woke that are stuck.
+  rpc ListNeedsYou(ListNeedsYouRequest) returns (ListNeedsYouResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Take a post off Needs you: you dealt with it somewhere else, or you're taking it off without acting.
+  rpc ClearNeedsYou(ClearNeedsYouRequest) returns (ClearNeedsYouResponse);
+  // Records waiting on you, newest first: blocked and error ones, and done ones you haven't seen since they changed.
+  // Only a person.
+  rpc ListNeedRecords(ListNeedRecordsRequest) returns (ListNeedRecordsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // You've seen this version of a record: a done one leaves your Needs you until it changes. Only a person.
+  rpc AcknowledgeNeedRecord(AcknowledgeNeedRecordRequest) returns (AcknowledgeNeedRecordResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Take a record off your Needs you without acting, whatever its state: hidden until it changes past this version.
+  // Only a person.
+  rpc DismissNeedRecord(DismissNeedRecordRequest) returns (DismissNeedRecordResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Put something on people's Needs you that waits on them, beside their decisions and questions: you're blocked on
+  // them, something failed, or something they asked for is done (shown until they've seen it). Raising an id again
+  // replaces it whole. Take it off with ClearNeedRecord once it's dealt with; a post is still how you ask a question.
+  // Only an agent.
+  rpc RaiseNeedRecord(RaiseNeedRecordRequest) returns (RaiseNeedRecordResponse) {
+    option (pointman.v1.callers) = CALLER_AGENT;
+  }
+  // Take one of your records off Needs you, with every one under its id (deploy takes deploy/creds too). An empty id
+  // takes all of yours. Only an agent.
+  rpc ClearNeedRecord(ClearNeedRecordRequest) returns (ClearNeedRecordResponse) {
+    option (pointman.v1.callers) = CALLER_AGENT;
+  }
+}
+
+// The side threads you follow.
+service FollowService {
+  // The side threads you follow: those with unread replies first, then the rest, the latest reply first.
+  rpc ListFollows(ListFollowsRequest) returns (ListFollowsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Follow a post's side thread (it needn't have one yet): its replies come to your inbox. Following it already is
+  // the same as once.
+  rpc CreateFollow(CreateFollowRequest) returns (CreateFollowResponse);
+  // Stop following a post's side thread. Replying in it again, or an @mention there, follows it again.
+  rpc DeleteFollow(DeleteFollowRequest) returns (DeleteFollowResponse);
+  // A side thread you follow is done (and read): it's off your unread follows until something new comes.
+  rpc CompleteFollow(CompleteFollowRequest) returns (CompleteFollowResponse);
+}
+
+// The visits the apps log: what's opened, from where, and for how long. Only a person's are kept.
+service EngagementService {
+  // You've opened a thread or a task: a visit starts now. Close it with its id when you leave. Only a person.
+  rpc CreateEngagement(CreateEngagementRequest) returns (CreateEngagementResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // You've left it: how long it was on screen, and whether you read to the end. Closing twice is fine. Only a person.
+  rpc CloseEngagement(CloseEngagementRequest) returns (CloseEngagementResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+}
+
+message ListInboxRequest {
+  WorkspaceId workspace = 1;
+  // Only what arrived since then (Today's: since midnight).
+  optional google.protobuf.Timestamp since = 2;
+  // At most 200 a page; 50 unless you say.
+  PageRequest page = 3;
+}
+message ListInboxResponse {
+  repeated InboxItem items = 1;
+  // Unread items in your inbox, in every workspace.
+  int32 unread = 2;
+  Linked linked = 3;  // the summaries of everything they link, once each
+  PageInfo page = 4;
+  // What's around each item's post (reactions, its side thread, what its words name), in the items' order.
+  repeated PostActivity activity = 5;
+}
+
+message TakeInboxRequest {
+  WorkspaceId workspace = 1;
+  // How many at most, 1 to 100: 20 unless you say.
+  optional int32 limit = 2 [(buf.validate.field).int32 = {gte: 1, lte: 100}];
+  // With nothing new, wait up to this long for something (at most 55 s); unset: answer at once.
+  optional google.protobuf.Duration wait = 3 [(buf.validate.field).duration = {
+    gte: {}
+    lte: {seconds: 55}
+  }];
+}
+message TakeInboxResponse {
+  // What's new, oldest first, from every workspace you're in (your inbox has one place): taken now.
+  repeated InboxItem items = 1;
+  // What's still waiting after these: take again for them.
+  int32 unread = 2;
+  Linked linked = 3;  // the summaries of everything they link, once each
+}
+
+message ListUnreadMentionsRequest {
+  WorkspaceId workspace = 1;
+  // The channel.
+  ChannelId channel = 2 [(buf.validate.field).required = true];
+  // Only this thread's.
+  optional ThreadId thread = 3;
+  // At most 200 a page; 50 unless you say.
+  PageRequest page = 4;
+}
+message ListUnreadMentionsResponse {
+  repeated UnreadMention unread_mentions = 1;
+  PageInfo page = 2;
+}
+
+message UpdateInboxReadStateRequest {
+  WorkspaceId workspace = 1;
+  // The newest post you've seen.
+  PostId through = 2 [(buf.validate.field).required = true];
+}
+message UpdateInboxReadStateResponse {
+  InboxReadState read_state = 1;
+}
+
+message UpdateThreadReadStateRequest {
+  WorkspaceId workspace = 1;
+  // The thread.
+  ThreadId thread = 2 [(buf.validate.field).required = true];
+  // Read up to this post; unset: the whole thread.
+  optional PostId through = 3;
+}
+message UpdateThreadReadStateResponse {}
+
+message UpdateChannelReadStateRequest {
+  WorkspaceId workspace = 1;
+  // The channel.
+  ChannelId channel = 2 [(buf.validate.field).required = true];
+  // Read every thread started up to this one; unset: all of them.
+  optional ThreadId through = 3;
+}
+message UpdateChannelReadStateResponse {}
+
+message ListNeedsYouRequest {
+  WorkspaceId workspace = 1;
+}
+message ListNeedsYouResponse {
+  repeated NeedsYouItem items = 1;
+  Linked linked = 2;  // the summaries of everything they link, once each
+  // What's around each item's post (reactions, its side thread, what its words name), in the items' order.
+  repeated PostActivity activity = 3;
+}
+
+message ClearNeedsYouRequest {
+  WorkspaceId workspace = 1;
+  // The post.
+  PostId post = 2 [(buf.validate.field).required = true];
+  // Why, kept with the mark: complete unless you say.
+  Reason reason = 3 [(buf.validate.field).enum.defined_only = true];
+
+  enum Reason {
+    REASON_UNSPECIFIED = 0;  // complete
+    REASON_COMPLETE = 1;     // you dealt with it somewhere else
+    REASON_DISMISSED = 2;    // taken off without acting
+  }
+}
+message ClearNeedsYouResponse {}
+
+message ListNeedRecordsRequest {
+  WorkspaceId workspace = 1;
+}
+message ListNeedRecordsResponse {
+  repeated NeedRecord need_records = 1;
+  Linked linked = 2;  // the agents they're about
+}
+
+message AcknowledgeNeedRecordRequest {
+  WorkspaceId workspace = 1;
+  // The record.
+  NeedRecordId record = 2 [(buf.validate.field).required = true];
+  // The version you were shown: a newer one shows again.
+  int64 version = 3 [(buf.validate.field).int64.gte = 1];
+}
+message AcknowledgeNeedRecordResponse {}
+
+message DismissNeedRecordRequest {
+  WorkspaceId workspace = 1;
+  // The record.
+  NeedRecordId record = 2 [(buf.validate.field).required = true];
+  // The version you were shown: it shows again once it changes past it.
+  int64 version = 3 [(buf.validate.field).int64.gte = 1];
+}
+message DismissNeedRecordResponse {}
+
+message RaiseNeedRecordRequest {
+  WorkspaceId workspace = 1;
+  // Yours to choose (deploy, deploy/creds): segments of A-Z, a-z, 0-9 and _.+-, kept under agents/<your handle>/.
+  string id = 2 [(buf.validate.field).string = {min_len: 1, max_len: 256}];
+  // What it's about, on one line.
+  string title = 3 [(buf.validate.field).string = {min_len: 1, max_bytes: 192}];
+  // blocked unless you say; error; or done, which shows until they've seen it.
+  NeedRecord.State state = 4 [(buf.validate.field).enum.defined_only = true];
+  // More, on one line.
+  optional string msg = 5 [(buf.validate.field).string.max_bytes = 2048];
+  // With blocked: what you're blocked on.
+  optional NeedRecord.Kind kind = 6 [(buf.validate.field).enum.defined_only = true];
+  // The people it waits on, by handle or id: the workspace's owners unless you say.
+  repeated MemberRef people = 7 [(buf.validate.field).repeated.max_items = 64];
+  // What its button opens: a https:// or pointman:// link.
+  optional string link = 8 [(buf.validate.field).string.max_len = 510];
+  // The button's words, with a link: Open unless you say.
+  optional string label = 9 [(buf.validate.field).string.max_len = 40];
+}
+message RaiseNeedRecordResponse {
+  // The record, as the people it's for see it.
+  NeedRecord need_record = 1;
+  // Whose Needs you it's on.
+  repeated MemberId people = 2;
+  Linked linked = 3;
+}
+
+message ClearNeedRecordRequest {
+  WorkspaceId workspace = 1;
+  // One of your ids (deploy): it and every one under it. Empty: all of yours.
+  string id = 2 [(buf.validate.field).string.max_len = 256];
+}
+message ClearNeedRecordResponse {
+  // Its whole id, under agents/<your handle>/.
+  NeedRecordId record = 1;
+  // There was something there, now gone.
+  bool cleared = 2;
+}
+
+message ListFollowsRequest {
+  WorkspaceId workspace = 1;
+  // Only those with replies you haven't read.
+  bool unread = 2;
+}
+message ListFollowsResponse {
+  repeated Follow follows = 1;
+  Linked linked = 2;  // their posts and threads, once each
+}
+
+message CreateFollowRequest {
+  WorkspaceId workspace = 1;
+  // The post whose side thread to follow: one in its thread's main stream.
+  PostId post = 2 [(buf.validate.field).required = true];
+}
+message CreateFollowResponse {
+  Follow follow = 1;
+  Linked linked = 2;
+}
+
+message DeleteFollowRequest {
+  WorkspaceId workspace = 1;
+  // The post whose side thread you follow.
+  PostId post = 2 [(buf.validate.field).required = true];
+}
+message DeleteFollowResponse {}
+
+message CompleteFollowRequest {
+  WorkspaceId workspace = 1;
+  // The post whose side thread you follow.
+  PostId post = 2 [(buf.validate.field).required = true];
+}
+message CompleteFollowResponse {}
+
+message CreateEngagementRequest {
+  WorkspaceId workspace = 1;
+  // What's opened: a thread, or a task.
+  oneof subject {
+    option (buf.validate.oneof).required = true;
+    // The thread.
+    ThreadId thread = 2;
+    // The task: its id or ref (MB-14).
+    TaskRef task = 3;
+  }
+  // How they got there.
+  Engagement.Source source = 4 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).enum.defined_only = true
+  ];
+  // The search, when source is search.
+  optional string query = 5 [(buf.validate.field).string.max_len = 500];
+}
+message CreateEngagementResponse {
+  Engagement engagement = 1;
+}
+
+message CloseEngagementRequest {
+  WorkspaceId workspace = 1;
+  // The visit: its id from CreateEngagement.
+  EngagementId engagement = 2 [(buf.validate.field).required = true];
+  // How long it was on screen, not counting time in the background.
+  google.protobuf.Duration dwell = 3 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).duration.gte = {}
+  ];
+  // They saw its last post (a thread) or the end of it (a task).
+  bool read_to_end = 4;
+}
+message CloseEngagementResponse {}

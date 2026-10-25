@@ -20,10 +20,12 @@ use serde_json::{json, Value};
 use tracing::{info, warn};
 use zeroize::Zeroizing;
 
+use crate::jobparams;
 use crate::jobs::Outcome;
 use crate::proto::Command;
 use crate::secrets::Vault;
 use crate::signed::{self, Here, Nonces};
+use crate::types::pointman::v1::{SecretRevealParams, SecretRevealResult};
 use crate::wakes::Allow;
 
 /// The job kind.
@@ -54,16 +56,25 @@ impl Reveals {
     }
 
     pub async fn perform(&self, cmd: &Command) -> Outcome {
+        let p = match jobparams::params::<SecretRevealParams>(&cmd.params) {
+            Ok(p) => p,
+            Err(why) => {
+                warn!("{KIND} refused: {why}");
+                return Outcome { status: "failed", message: why, result: None };
+            }
+        };
+        // the signature as the device wrote it: {device, payload, signature}
+        let signed = p.signed.as_option().map(jobparams::value);
         let allow = Allow::load(&self.opts.allow_file);
         // the devices a signature may come from: pinned here, and the signer if it joined
-        let devices = match (cmd.params.get("signed").filter(|v| !v.is_null()), &allow) {
+        let devices = match (&signed, &allow) {
             (Some(signed), Ok(allow)) => self.opts.joined.devices(signed, allow).await,
             (_, Ok(allow)) => allow.devices.clone(),
             _ => vec![],
         };
         let workspace = allow.ok().and_then(|a| a.workspace);
-        match self.reveal(cmd, &devices, workspace.as_deref()) {
-            Ok((message, result)) => Outcome { status: "done", message, result: Some(result) },
+        match self.reveal(cmd, &p, signed.as_ref(), &devices, workspace.as_deref()) {
+            Ok((message, result)) => Outcome { status: "done", message, result: Some(jobparams::value(&result)) },
             Err(why) => {
                 warn!("{KIND} refused: {why}");
                 Outcome { status: "failed", message: why, result: None }
@@ -74,46 +85,38 @@ impl Reveals {
     fn reveal(
         &self,
         cmd: &Command,
+        p: &SecretRevealParams,
+        signed: Option<&Value>,
         devices: &[signed::Device],
         workspace: Option<&str>,
-    ) -> Result<(String, Value), String> {
+    ) -> Result<(String, SecretRevealResult), String> {
         let m = &self.opts.machine;
         if let Some(other) = cmd.machine.as_deref().filter(|x| x != m) {
             return Err(format!("this is for machine {other}; this node is on {m}"));
         }
-        let field = |k: &str| cmd.params.get(k).cloned().unwrap_or(Value::Null);
-        let name = field("name").as_str().filter(|n| !n.is_empty()).ok_or("the job names no secret")?.to_string();
-        let signed = cmd
-            .params
-            .get("signed")
-            .filter(|v| !v.is_null())
-            .ok_or_else(|| format!("showing a secret has to be signed by a device {m} trusts"))?;
+        let name = Some(p.name.as_str()).filter(|n| !n.is_empty()).ok_or("the job names no secret")?;
+        let signed = signed.ok_or_else(|| format!("showing a secret has to be signed by a device {m} trusts"))?;
         let here = Here { machine: m, workspace, devices };
         let v = signed::verify_any_machine(signed, KIND, &here, &self.opts.nonces)?;
         v.matches(&[("name", json!(name))])?;
         let to = v.payload.get("to").and_then(Value::as_str).ok_or("what was signed has no key to seal it to (to)")?;
         let nonce = v.payload.get("nonce").and_then(Value::as_str).unwrap_or_default();
-        let id = secret_id(&field("secret")).ok_or("the job names no version of the secret (secret)")?;
-        let sealed = field("sealed");
-        let sealed =
-            sealed.as_str().filter(|s| !s.is_empty()).ok_or("the job has no seal of the secret for this machine")?;
+        let id = secret_id(&p.secret.value).ok_or("the job names no version of the secret (secret)")?;
+        let sealed = p.sealed.as_deref().filter(|s| !s.is_empty());
+        let sealed = sealed.ok_or("the job has no seal of the secret for this machine")?;
         let key = self.opts.vault.key()?;
         let payload = Zeroizing::new(pointman_vault::unseal(sealed, &key, id).map_err(|e| e.to_string())?);
-        let out = pointman_vault::seal_reveal(&payload, to, &name, nonce).map_err(|e| e.to_string())?;
+        let out = pointman_vault::seal_reveal(&payload, to, name, nonce).map_err(|e| e.to_string())?;
         let by = &v.device;
         info!("{name} shown on {} ({}), sealed to its one-time key", by.name, by.fingerprint);
-        Ok((format!("{name} sealed for {} on {m}", by.name), json!({"sealed": out, "device": by.fingerprint})))
+        let result = SecretRevealResult { sealed: out, device: by.fingerprint.clone(), ..Default::default() };
+        Ok((format!("{name} sealed for {} on {m}", by.name), result))
     }
 }
 
-/// A version's id as core sends it (`sec_412`, or 412).
-fn secret_id(v: &Value) -> Option<i64> {
-    match v {
-        Value::Number(n) => n.as_i64(),
-        Value::String(s) => s.rsplit('_').next()?.parse().ok(),
-        _ => None,
-    }
-    .filter(|n| *n > 0)
+/// A version's id as core sends it (`sec_412`, or 412: the typed message has it as `sec_412`).
+fn secret_id(id: &str) -> Option<i64> {
+    id.rsplit('_').next()?.parse().ok().filter(|n| *n > 0)
 }
 
 #[cfg(test)]
@@ -170,8 +173,12 @@ mod tests {
         Command {
             id,
             kind: KIND.into(),
-            params: json!({"name": name, "secret": "sec_412", "version": 3, "sealed": sealed, "signed": signed}),
+            params: crate::jobs::wire(
+                KIND,
+                &json!({"name": name, "secret": "sec_412", "version": 3, "sealed": sealed, "signed": signed}),
+            ),
             machine: Some("studio".into()),
+            created_at: None,
             created_by: None,
         }
     }
@@ -259,10 +266,53 @@ mod tests {
 
     #[test]
     fn secret_ids_as_core_sends_them() {
-        assert_eq!(secret_id(&json!("sec_412")), Some(412));
-        assert_eq!(secret_id(&json!(412)), Some(412));
-        assert_eq!(secret_id(&json!("sec_0")), None);
-        assert_eq!(secret_id(&json!("sec_x")), None);
-        assert_eq!(secret_id(&Value::Null), None);
+        // through the job's message, as perform reads them
+        let secret_id = |v: &str| {
+            secret_id(&jobparams::params::<SecretRevealParams>(&json!({"secret": {"value": v}})).unwrap().secret.value)
+        };
+        assert_eq!(secret_id("sec_412"), Some(412));
+        assert_eq!(secret_id("sec_0"), None);
+        assert_eq!(secret_id("sec_x"), None);
+        assert_eq!(secret_id(""), None);
+    }
+
+    /// The fixture's job (core's, as the apps sign it) reaches the signature check: its fields read through
+    /// SecretRevealParams, its signature passed on as the device wrote it.
+    #[tokio::test]
+    async fn the_fixtures_job_is_read_to_its_signature() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../proto/fixtures/jobs/secret.reveal.json");
+        let job: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let p: SecretRevealParams = jobparams::params(&crate::jobs::fixture_params(KIND)).unwrap();
+        assert_eq!((p.name.as_str(), secret_id(&p.secret.value), p.version), ("openai_key", Some(415), Some(3)));
+        assert_eq!(jobparams::value(p.signed.as_option().unwrap()), job["params"]["signed"]);
+        let (_, d) = device(24);
+        let f = fixture("fixture", &[d]);
+        let cmd = Command {
+            id: 1,
+            kind: KIND.into(),
+            params: crate::jobs::fixture_params(KIND),
+            machine: None,
+            created_at: None,
+            created_by: None,
+        };
+        let out = f.reveals.perform(&cmd).await;
+        assert_eq!(out.status, "failed");
+        assert!(
+            out.message.contains("1A2B-3C4D-5E6F-7A8B") && out.message.contains("hasn't joined"),
+            "{}",
+            out.message
+        );
+        // the result as today's JSON
+        let r = SecretRevealResult {
+            sealed: "cmV2ZWFsZWQtZm9yLXRoZS1hcHA=".into(),
+            device: "1A2B-3C4D-5E6F-7A8B".into(),
+            ..Default::default()
+        };
+        assert_eq!(jobparams::value(&r), job["result"]);
+        // params of the wrong type fail the job, saying which
+        let bad = Command { params: json!({"name": 7}), ..cmd };
+        let out = f.reveals.perform(&bad).await;
+        assert_eq!(out.status, "failed");
+        assert!(out.message.starts_with("SecretRevealParams: "), "{}", out.message);
     }
 }

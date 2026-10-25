@@ -26,21 +26,17 @@ final class MachinesTests: XCTestCase {
         XCTAssertTrue(problems[1].detail.hasPrefix("It hasn't checked in yet."), problems[1].detail)
     }
 
-    /// Each machine's sessions and what they use, from its nodes' `usage` as core sends it (resources.md §1;
+    /// Each machine's sessions and what they use, from its nodes' `usage` as core's typed list sends it (resources.md §1;
     /// thread 6216 [8553]): every online node's on the machine (an offline one's are stale), the most memory
     /// first, `top` read from its pairs.
     func testAMachinesAgentsAndWhatTheyUse() throws {
         let json = """
-        [{"id": "n1", "name": "mac-m4", "machine": "mac-m4", "online": true, "via": "stream", "usage": [
-           {"who": "loupe", "agent": true, "ram_mb": 2150.4, "procs": 14,
-            "top": [["node", 820.0], ["xcodebuild", 310.2], ["claude", 290.0]], "scratch_mb": 4300.0, "scratch_partial": true},
-           {"who": "fix the tests", "agent": false, "ram_mb": 120.0, "procs": 1, "top": [["claude", 120.0]]}]},
-         {"id": "n2", "name": "mac-m4-py", "machine": "mac-m4", "online": true, "via": "http", "usage": [
-           {"who": "shipwright", "agent": true, "ram_mb": 900.0}]},
-         {"id": "n3", "name": "mac-m4-old", "machine": "mac-m4", "online": false, "via": "stream", "usage": [
-           {"who": "gone", "agent": true, "ram_mb": 5000.0}]}]
+        {"nodes": [
+          {"id": {"value": "n1"}, "name": "mac-m4", "machine": {"value": "mac-m4"}, "online": true, "via": "VIA_STREAM", "usage": [{"who": "loupe", "agent": true, "ramMb": 2150.4, "procs": 14, "top": [{"name": "node", "mb": 820.0}, {"name": "xcodebuild", "mb": 310.2}, {"name": "claude", "mb": 290.0}], "scratchMb": 4300.0, "scratchPartial": true}, {"who": "fix the tests", "ramMb": 120.0, "procs": 1, "top": [{"name": "claude", "mb": 120.0}]}]},
+          {"id": {"value": "n2"}, "name": "mac-m4-py", "machine": {"value": "mac-m4"}, "online": true, "via": "VIA_HTTP", "usage": [{"who": "shipwright", "agent": true, "ramMb": 900.0}]},
+          {"id": {"value": "n3"}, "name": "mac-m4-old", "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "usage": [{"who": "gone", "agent": true, "ramMb": 5000.0}]}]}
         """
-        let listed = try JSONDecoder().decode([BoardV1.Node].self, from: Data(json.utf8)).map(Nodes.node)
+        let listed = try (BoardV1.decode(Components.Schemas.ListNodesResponse.self, from: Data(json.utf8)).nodes ?? []).compactMap(Nodes.node)
         let usage = try XCTUnwrap(Nodes.machines(status: nil, nodes: listed).first).usage
         XCTAssertEqual(usage.map(\.name), ["@loupe", "@shipwright", "fix the tests"])
         XCTAssertEqual(usage[0].top, [.init(name: "node", mb: 820), .init(name: "xcodebuild", mb: 310.2), .init(name: "claude", mb: 290)])

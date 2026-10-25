@@ -12,19 +12,20 @@ import UIKit
 /// from an agent show again; Hide only puts them away here.
 @MainActor
 final class PaneInstructionsTests: XCTestCase {
-    /// what core's panel step writes (src/messageboard/server/workflow_runs.py): a thread, a project, a page and an
-    /// extension's pane, each with `instructions` and `opened_by: "board"`, and a terminal with an agent's
+    /// what core's panel step writes (src/messageboard/server/workflow_runs.py), as GetPaneLayout answers it: a thread,
+    /// a project, a page and an extension's pane, each with `instructions` and `opened_by: "board"`, and a terminal with
+    /// an agent's
     static let json = #"""
-    {"version": 7, "updated_by": "board", "windows": [{"tab": 0, "tabs": [{"root": {"split": "h", "children": [
+    {"layout": {"version": 7, "windows": [{"tabs": [{"root": {"split": {"axis": "AXIS_H", "children": [
       {"pane": {"kind": "thread", "thread": "thr_18010", "opened_by": "board",
                 "instructions": "Check what's waiting to ship.\nShip what's green; ask me about anything red."}},
-      {"split": "v", "children": [
+      {"split": {"axis": "AXIS_V", "children": [
         {"pane": {"kind": "project", "project": "FLOW", "opened_by": "board", "instructions": "Move FLOW-4 on when it's in."}},
         {"pane": {"kind": "page", "url": "https://example.com/release", "opened_by": "board", "instructions": "**not bold** <https://example.com>"}},
         {"pane": {"extension": "linear", "open": "board", "target": {}, "opened_by": "board", "instructions": "The sprint."}},
         {"pane": {"kind": "terminal", "terminal": {"kind": "shell", "machine": "mac-m4", "folder": "~/Documents"},
                   "opened_by": "loupe", "instructions": "Run the release script."}},
-        {"pane": {"kind": "thread", "thread": "thr_649"}}]}]}}]}]}
+        {"pane": {"kind": "thread", "thread": "thr_649"}}]}}]}}}]}]}}
     """#
 
     private var defaults: UserDefaults!
@@ -42,7 +43,7 @@ final class PaneInstructionsTests: XCTestCase {
     }
 
     private func layout(_ text: String = PaneInstructionsTests.json) throws -> PaneLayout {
-        try JSONDecoder().decode(PaneLayout.self, from: Data(text.utf8))
+        try PaneLayoutTests.read(text)
     }
 
     private func tiles(_ l: PaneLayout) -> TouchTiles {
@@ -51,10 +52,11 @@ final class PaneInstructionsTests: XCTestCase {
         return t
     }
 
+    /// what UpdatePaneLayout sends for the tiles
     private func saved(_ t: TouchTiles) throws -> [String: Any] {
         var l = PaneLayout()
         l.front.root = PanelLayoutBridge.node(t.tree)
-        return try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(l)) as? [String: Any])
+        return try PaneLayoutTests.saved(l).body
     }
 
     /// every pane's dict in a saved layout, in reading order
@@ -62,7 +64,7 @@ final class PaneInstructionsTests: XCTestCase {
         func walk(_ node: Any?) -> [[String: Any]] {
             guard let n = node as? [String: Any] else { return [] }
             if let p = n["pane"] as? [String: Any] { return [p] }
-            return (n["children"] as? [Any] ?? []).flatMap(walk)
+            return ((n["split"] as? [String: Any])?["children"] as? [Any] ?? []).flatMap(walk)
         }
         let windows = saved["windows"] as? [[String: Any]]
         let tabs = windows?.first?["tabs"] as? [[String: Any]]
@@ -232,18 +234,20 @@ final class PaneInstructionsRenderTests: XCTestCase {
     private func model() throws -> AppModel {
         let api = API(baseURL: URL(string: "https://instructions-render-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
-        let loupe = #"{"id": "mem_6", "handle": "loupe", "name": "Loupe", "kind": "agent"}"#
-        let thread = #"{"id": "thr_649", "channel": "ch_3", "title": "Releases", "created_at": "2026-10-22T08:00:00Z", "replies": 1, "#
-            + #""last_post_at": "2026-10-22T08:58:00Z", "unread": 0, "posts": [{"id": "post_901", "thread": "thr_649", "channel": "ch_3", "#
-            + #""author": \#(loupe), "text": "Build 412 is waiting for the App Store review.", "created_at": "2026-10-22T08:58:00Z"}]}"#
-        let me = #"{"id": "mem_5", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#
+        let thread: [String: Any] = [   // GetThread with its posts, as typed /v1 answers it
+            "thread": Typed.thread(649, title: "Releases", replies: 1, extra: ["lastPostAt": "2026-10-22T08:58:00Z"]),
+            "posts": [Typed.post(901, thread: 649, author: 6, text: "Build 412 is waiting for the App Store review.",
+                                 at: "2026-10-22T08:58:00Z")],
+            "linked": Typed.linked(members: [Typed.james, Typed.member(6, "loupe")], threads: [Typed.threadSummary(649, title: "Releases")])]
+        let me = #"{"me": {"id": {"value": "mem_5"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
-            if method == "GET", path.contains("/threads/thr_649/posts") { return (200, Data(#"{"items": []}"#.utf8)) }
-            if method == "GET", path.contains("/threads/thr_649") { return (200, Data(thread.utf8)) }
-            if method == "GET", path.contains("/inbox") { return (200, Data(#"{"unread": 0, "items": []}"#.utf8)) }
-            if method == "GET", path.contains("/follows") || path.contains("/needs-you") { return (200, Data("[]".utf8)) }
-            if method == "POST" { return (204, Data()) }
+            if method == "GET", path.contains("/posts?") { return (200, Data("{}".utf8)) }
+            if method == "GET", path.contains("/threads/thr_649") { return (200, Typed.json(thread)) }
+            if method == "GET", path.contains("/inbox") || path.contains("/follows") || path.contains("/needsYou") {
+                return (200, Data("{}".utf8))
+            }
+            if method == "POST" || method == "PATCH" { return (200, Data("{}".utf8)) }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         })
         let people = [("james", "James", "person"), ("loupe", "Loupe", "agent"), ("board", "Board", "agent")]
@@ -252,8 +256,7 @@ final class PaneInstructionsRenderTests: XCTestCase {
         }
         model.me = model.members.first
         Directory.shared.learn(members: model.members)
-        let head = try JSONDecoder().decode(BoardV1.Thread.self, from: Data(thread.utf8))
-        model.threadCache[649] = V1Models.detail(head, posts: head.posts ?? [], pins: [])
+        model.threadCache[649] = V1Models.detail(try BoardV1.decode(Components.Schemas.GetThreadResponse.self, from: Typed.json(thread)))
         model.channels = [try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
             "id": 3, "name": "message-board", "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0,
             "title": "message-board"]))]

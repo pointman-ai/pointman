@@ -10,8 +10,9 @@ import AppKit
 @MainActor @Observable
 final class SettingsNav {
     static let shared = SettingsNav()
-    /// the Mac's page, kept between launches (ios/settings.toml)
-    static let pageKey = "settingsPage"
+    /// the Mac's page, kept between launches (ios/settings.toml). The tests run inside the app, with its settings:
+    /// they keep theirs under a key of their own, and never open on the page you left
+    static let pageKey = NSClassFromString("XCTestCase") == nil ? "settingsPage" : "settingsPage.tests"
 
     var page: SettingsPage {
         didSet {

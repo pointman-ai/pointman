@@ -4,12 +4,15 @@ syntax = "proto3";
 
 package pointman.v1;
 
+import "buf/validate/validate.proto";
 import "google/api/resource.proto";
 import "google/protobuf/any.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/traces.proto";
+import "pointman/v1/waterfall.proto";
 
 // A post or a panel is a list of these. A post's block has core's id, kept through edits, and an address under its
 // post (the Blocks service: create, update, delete, :move). A panel's blocks are named by its extension and change
@@ -17,6 +20,8 @@ import "pointman/v1/options.proto";
 message Block {
   option (google.api.resource) = { type: "pointman.ai/Block" pattern: "workspaces/{workspace}/posts/{post}/blocks/{block}" };
   BlockId id = 1;
+  // The name a Today section or a panel gives its block (todos, ring.nodes), which inputs say; a post's has `id`.
+  optional string name = 2;
   oneof family {
     Text text = 10;
     Chart chart = 11;
@@ -30,6 +35,7 @@ message Block {
     View view = 19;    // panels only
     Custom custom = 21;
     Empty empty = 20;
+    ExtensionAnswer extension_answer = 22;
   }
 }
 
@@ -46,6 +52,12 @@ enum Tone {
 
 message Text {
   string markdown = 1 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
+  // Drawn as a title (today's `heading`): its words are the markdown.
+  optional Heading heading = 2;
+  message Heading {
+    int32 level = 1 [(buf.validate.field).int32 = {gte: 0, lte: 3}];  // 1 to 3; unset, the app's
+    optional string subtitle = 2;
+  }
 }
 
 // ---- Chart: every data-centric visual, on one model of rows (chart/v1, charts.py). Today's separate `stat`,
@@ -62,7 +74,11 @@ message Chart {
   Options options = 7;
   repeated string focus = 8;              // the marks the answer is about
   map<string, Valence> valence = 9;       // mark name to good or bad news
-  repeated google.protobuf.Struct annotations = 10;  // typed with the rest of charts.py in step 2
+  repeated Annotation annotations = 10;
+  Tone tone = 11;            // a stat's colour: a ring's
+  optional string link = 12; // what a tap opens: messageboard://inbox, https://…
+  bool tap = 13;             // a table's: a tapped row sends `tap` (panels only)
+  optional Tooltip tooltip = 14;  // what hovering says, and what a stat shows beneath its number
 
   enum Type {
     TYPE_UNSPECIFIED = 0;
@@ -78,13 +94,72 @@ message Chart {
   message Data {
     repeated string columns = 1;
     repeated google.protobuf.ListValue rows = 2;  // cells: text, numbers, times
+    repeated string row_ids = 3;                  // a table's: each row's id, in order
   }
   message Channel {
     string field = 1;  // a column of data
     FieldType type = 2;
     optional string label = 3;
-    optional string format = 4;
+    optional NumberFormat format = 4;
     optional string timezone = 5;
+    optional TimeUnit time_unit = 6;  // what a row is (a whole month), not how many ticks
+  }
+  // How a number is written.
+  message NumberFormat {
+    Style style = 1;
+    optional string currency = 2;  // ISO 4217, like GBP
+    Notation notation = 3;
+    optional int32 minimum_fraction_digits = 4 [(buf.validate.field).int32 = {gte: 0, lte: 20}];
+    optional int32 maximum_fraction_digits = 5 [(buf.validate.field).int32 = {gte: 0, lte: 20}];
+    optional string unit = 6;      // like kWh
+    enum Style {
+      STYLE_UNSPECIFIED = 0;  // decimal
+      STYLE_DECIMAL = 1;
+      STYLE_CURRENCY = 2;
+      STYLE_PERCENT = 3;
+    }
+    enum Notation {
+      NOTATION_UNSPECIFIED = 0;  // standard
+      NOTATION_STANDARD = 1;
+      NOTATION_COMPACT = 2;
+      NOTATION_SCIENTIFIC = 3;
+    }
+  }
+  enum TimeUnit {
+    TIME_UNIT_UNSPECIFIED = 0;
+    TIME_UNIT_YEAR = 1;
+    TIME_UNIT_QUARTER = 2;
+    TIME_UNIT_MONTH = 3;
+    TIME_UNIT_WEEK = 4;
+    TIME_UNIT_DAY = 5;
+    TIME_UNIT_HOUR = 6;
+    TIME_UNIT_MINUTE = 7;
+    TIME_UNIT_SECOND = 8;
+  }
+  // What hovering says (a stat shows `fields` beneath its number; a table, as extra columns).
+  message Tooltip {
+    optional bool enabled = 1;  // unset: on
+    Mode mode = 2;              // unset: shared for a multi-series line or area, point otherwise
+    repeated Field fields = 3;
+    optional string title = 4;
+    enum Mode {
+      MODE_UNSPECIFIED = 0;
+      MODE_POINT = 1;
+      MODE_SHARED = 2;
+    }
+    message Field {
+      string field = 1;
+      optional string label = 2;
+      optional NumberFormat format = 3;
+    }
+  }
+  // A point or a line to call out: the Q4 bar of the UK series, a threshold.
+  message Annotation {
+    optional string label = 1;
+    google.protobuf.Value x = 2;
+    google.protobuf.Value y = 3;
+    optional string series = 4;
+    Valence valence = 5;
   }
   enum FieldType {
     FIELD_TYPE_UNSPECIFIED = 0;
@@ -100,6 +175,7 @@ message Chart {
     optional Channel size = 4;
     optional Channel label = 5;
     optional Channel x2 = 6;
+    optional Channel z = 7;  // reserved for 3D
   }
   enum Palette {
     PALETTE_UNSPECIFIED = 0;
@@ -121,6 +197,8 @@ message Chart {
     bool descending = 6;
     optional double max = 7;  // stat: drawn as a bar against it (today's meter)
     bool ring = 8;            // stat with max: drawn as a ring (today's ring)
+    // a ring's fill where it isn't value/max (Today's Needs you: a third for each, full at three), with max left out
+    optional double fill = 9 [(buf.validate.field).double = {gte: 0, lte: 1}];
   }
 }
 
@@ -130,6 +208,8 @@ message List {
   Style style = 1;
   repeated Item items = 2;
   optional int32 limit = 3;  // show that many, then "Show all N"
+  bool tap = 4;              // a row with no link sends `tap` (panels only)
+  bool more = 5;             // reaching the end sends `scroll_end` (panels only)
   enum Style {
     STYLE_UNSPECIFIED = 0;
     STYLE_ROWS = 1;
@@ -148,6 +228,10 @@ message List {
     optional string badge = 8;
     optional string icon = 9;
     Tone tone = 10;
+    optional string context = 11;  // where it is, after the badge on a card: #board-eng, DM
+    optional string note = 12;     // a quieter last line: a decision's options
+    // at most 2: a swipe or the item's menu sends `swipe {item, action}` with the button's id (done, unpin)
+    repeated Input.Actions.Button swipe = 13 [(buf.validate.field).repeated.max_items = 2];
   }
 }
 
@@ -160,6 +244,10 @@ message Files {
     FileId file = 1;
     optional FileVersionId version = 2;  // pinned; the latest when unset
     optional string alt = 3;
+    // An image's size, in points: 1 to 4096 a side, as the apps draw it (a width of 5e18 trapped their image cache:
+    // iobugs, thread 7376).
+    optional double width = 4 [(buf.validate.field).double = {gte: 1, lte: 4096}];
+    optional double height = 5 [(buf.validate.field).double = {gte: 1, lte: 4096}];
   }
 }
 
@@ -184,8 +272,8 @@ message Code {
       string path = 1;
       optional string previous_path = 2;
       string status = 3;
-      int32 additions = 4;
-      int32 deletions = 5;
+      optional int32 additions = 4;  // (optional: a 0 comes back as 0, typesmovein [20069])
+      optional int32 deletions = 5;
       string patch = 6;
     }
   }
@@ -201,9 +289,11 @@ message Layout {
   message Stack {
     repeated Block children = 1;
     bool horizontal = 2;
+    optional double gap = 3;
   }
   message Tabs {
     repeated Tab tabs = 1;
+    optional string selected = 2;  // the tab in front, by id
     message Tab {
       string id = 1;
       string title = 2 [(pointman.v1.text) = TEXT_KIND_TITLE];
@@ -241,6 +331,15 @@ message Ask {
     optional string text = 3;
     google.protobuf.Timestamp at = 4;
     optional PostId post = 5;
+    How how = 6;  // a decision's: how it was decided
+    enum How {
+      HOW_UNSPECIFIED = 0;
+      HOW_ANSWER = 1;       // a tap, or their own words
+      HOW_ASKER = 2;        // the agent that asked settled it
+      HOW_REPLY = 3;        // a reply named an option
+      HOW_ASKED_AGAIN = 4;  // a newer question replaced it
+      HOW_MARKED = 5;       // someone it's for marked it decided
+    }
   }
   // Options for people to pick from (today's decision).
   message Choice {
@@ -254,6 +353,9 @@ message Ask {
     MachineId machine = 3;
     string why = 4;
     optional string result = 5;  // what the node said: added, or why it couldn't
+    PermissionId id = 6;         // the request ApprovePermission and DeclinePermission name
+    string file = 7;             // whose settings file: ~/.claude/settings.json
+    optional string device = 8;  // the device that signed its approval (its fingerprint)
   }
   // A secret an agent needs; it never passes through the post.
   message Secret {
@@ -264,9 +366,18 @@ message Ask {
   message Question {
     string text = 1;
     repeated Option options = 2;
+    QuestionId id = 3;               // the question AnswerQuestion names
+    Kind kind = 4;
+    optional MachineId machine = 5;  // where the session is: a signed answer names it
+    optional string pane = 6;        // the session's pane, like w1:p2: a signed answer names it
     message Option {
       string key = 1;
       string label = 2;
+    }
+    enum Kind {
+      KIND_UNSPECIFIED = 0;
+      KIND_PERMISSION = 1;  // a tool asking to run
+      KIND_QUESTION = 2;
     }
   }
 }
@@ -281,12 +392,14 @@ message Spawn {
   State state = 5;
   optional string task = 6 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
   optional string note = 7;
+  optional string label = 8;  // what its client reads as: Codex CLI, Claude Code
   enum State {
     STATE_UNSPECIFIED = 0;
     STATE_SPAWNING = 1;
     STATE_READY = 2;
     STATE_FAILED = 3;
     STATE_DESPAWNED = 4;
+    STATE_SETUP = 5;  // waiting for its setup to be approved first (its note says by whom)
   }
 }
 
@@ -304,6 +417,7 @@ message Input {
     repeated Item items = 1;
     bool add = 2;
     bool reorder = 3;
+    optional string placeholder = 4;  // with add: the words in its field (Add a todo)
     message Item {
       string id = 1;
       string text = 2;
@@ -347,14 +461,14 @@ message Input {
   }
 }
 
-// ---- View (panels only): a pane's own view. Each is typed in its own file in step 6.
+// ---- View (panels only): a pane's own view, each typed in its own file (TYPES-9). A review is still free-form.
 
 message View {
   option (pointman.v1.place) = BLOCK_PLACE_PANEL_ONLY;
   oneof kind {
     google.protobuf.Struct review = 1;     // review.md, EXT-15
-    google.protobuf.Struct waterfall = 2;  // EXT-54
-    google.protobuf.Struct traces = 3;     // EXT-70
+    WaterfallView waterfall = 2;           // EXT-54, waterfall.proto
+    TracesView traces = 3;                 // EXT-70, traces.proto
   }
 }
 
@@ -366,6 +480,48 @@ message Custom {
   string type = 1;                // the extension's message, e.g. "resolve.timeline"
   google.protobuf.Any value = 2;
   repeated Block fallback = 3;    // standard blocks
+}
+
+// ---- ExtensionAnswer: an extension command's run (MB-276), as Spawn is an agent's: who asked, where it runs and
+// how it's going. What it answered follows in the post's other blocks. Only core makes one.
+
+message ExtensionAnswer {
+  ExtensionId extension = 1;
+  // The extension's name, as people know it.
+  string name = 2;
+  // The command, by its kind (resolve.render).
+  string command = 3;
+  // The machine it runs on.
+  MachineId machine = 4;
+  // Who asked for it.
+  optional MemberId asked_by = 5;
+  State state = 6;
+  // Failed: why.
+  optional string error = 7;
+  // Done, with what its answer couldn't hold, or a pane it couldn't open.
+  repeated string problems = 8;
+  // The job that runs it, on its machine's node.
+  optional JobId job = 9;
+  // The button tapped to run it again, by its title, and who tapped it.
+  optional string tapped = 10;
+  optional MemberId tapped_by = 11;
+  // The device a pane its answer opens goes to: the asking app's.
+  optional DeviceId asked_on = 12;
+  // The pane its answer opened.
+  optional Pane pane = 13;
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_RUNNING = 1;
+    STATE_DONE = 2;
+    STATE_FAILED = 3;
+  }
+  message Pane {
+    // What it opened, as the extension names its pane.
+    string open = 1;
+    // Where: its address on that device.
+    string at = 2;
+  }
 }
 
 // ---- Empty: nothing yet, or what went wrong.

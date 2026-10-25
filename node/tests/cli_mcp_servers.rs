@@ -122,43 +122,60 @@ fn text(b: &[u8]) -> String {
 }
 
 fn me() -> (u16, Value) {
-    (200, json!({"handle": "james", "workspaces": [{"id": "ws_1"}]}))
+    (200, json!({"me": {"handle": "james", "workspaces": [{"id": {"value": "ws_1"}}]}}))
+}
+
+/// The workspace's extensions as ListExtensions answers, in protobuf's standard JSON: the agents they name linked.
+fn listed(extensions: Vec<Value>) -> (u16, Value) {
+    let members = json!([{"id": {"value": "mem_3"}, "kind": "KIND_AGENT", "handle": "scene"},
+                         {"id": {"value": "mem_9"}, "kind": "KIND_AGENT", "handle": "loupe"}]);
+    (200, json!({"extensions": extensions, "linked": {"members": members}}))
+}
+
+/// An MCP server as the workspace has it: an extension of kind mcp, the server in it.
+fn mcp(server: Value) -> Value {
+    let name = server["name"]["value"].clone();
+    json!({"id": {"value": name}, "name": name, "kind": "KIND_MCP", "state": "STATE_READY", "mcpServer": server})
 }
 
 fn linear() -> Value {
-    json!({"id": "linear", "name": "linear", "kind": "mcp", "url": "https://mcp.linear.app/mcp", "oauth": true,
-           "headers": {}, "scope": "all", "agents": ["scene"], "nodes": [{"machine": "studio", "state": "running"}],
-           "signed_in": ["studio"]})
+    json!({"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp",
+           "oauth": true, "scope": {"all": true}, "agents": [{"value": "mem_3"}], "signedIn": [{"value": "studio"}]})
 }
 
 fn grafana() -> Value {
-    json!({"id": "grafana", "name": "grafana", "kind": "mcp", "command": "uvx", "args": ["mcp-grafana"],
-           "oauth": false, "env": {"GRAFANA_API_KEY": "secret:GRAFANA_KEY"}, "scope": ["studio"], "agents": [],
-           "nodes": [], "signed_in": []})
+    json!({"name": {"value": "grafana"}, "transport": "TRANSPORT_STDIO", "command": "uvx", "args": ["mcp-grafana"],
+           "env": {"GRAFANA_API_KEY": "secret:GRAFANA_KEY"}, "scope": {"machines": [{"value": "studio"}]}})
 }
 
 fn docs() -> Value {
-    json!({"id": "docs", "name": "docs", "kind": "mcp", "url": "https://docs.example/mcp", "oauth": false,
-           "headers": {"Authorization": "secret:DOCS"}, "scope": "all", "agents": ["scene", "loupe"], "nodes": [],
-           "signed_in": []})
+    json!({"name": {"value": "docs"}, "transport": "TRANSPORT_HTTP", "url": "https://docs.example/mcp",
+           "headers": {"Authorization": "secret:DOCS"}, "scope": {"all": true},
+           "agents": [{"value": "mem_3"}, {"value": "mem_9"}]})
 }
 
 fn rota() -> Value {
-    json!({"id": "rota", "name": "Rota", "kind": "extension", "runs_in": "node", "state": "ready",
-           "nodes": [{"machine": "studio", "state": "running", "version": "0.13.0"}]})
+    json!({"id": {"value": "rota"}, "name": "Rota", "kind": "KIND_EXTENSION", "runsIn": "RUNS_IN_NODE",
+           "state": "STATE_READY",
+           "nodes": [{"node": {"value": "node_1"}, "machine": {"value": "studio"}, "state": "running",
+                      "version": "0.13.0"}]})
+}
+
+fn ws() -> Value {
+    json!({"value": "ws_1"})
 }
 
 #[test]
 fn add_a_url_and_a_program() {
     let core = Core::start(vec![
         me(),
-        (200, json!([rota()])),
-        (200, linear()),
+        listed(vec![rota()]),
+        (201, json!({"mcpServer": linear()})),
         me(),
-        (200, json!([rota()])),
-        (200, grafana()),
+        listed(vec![rota()]),
+        (201, json!({"mcpServer": grafana()})),
         me(),
-        (200, json!([rota()])),
+        listed(vec![rota()]),
     ]);
     let (home, node) = with_node(&core);
     let out = pointman(&home, &["add", "linear", "--url", "https://mcp.linear.app/mcp", "--oauth"], &[]);
@@ -207,25 +224,33 @@ fn add_a_url_and_a_program() {
         [
             "GET /v1/me",
             "GET /v1/workspaces/ws_1/extensions",
-            "PUT /v1/workspaces/ws_1/extensions/linear",
+            "POST /v1/workspaces/ws_1/mcp-servers",
             "GET /v1/me",
             "GET /v1/workspaces/ws_1/extensions",
-            "PUT /v1/workspaces/ws_1/extensions/grafana",
+            "POST /v1/workspaces/ws_1/mcp-servers",
             "GET /v1/me",
             "GET /v1/workspaces/ws_1/extensions",
         ]
     );
     // every call this machine's node's, the changes too: nothing to approve (James, thread 649 [12177])
-    assert!(got.iter().all(|g| g.auth == format!("Bearer {TOKEN}")), "{:?}", got.iter().map(|g| &g.auth).collect::<Vec<_>>());
+    assert!(
+        got.iter().all(|g| g.auth == format!("Bearer {TOKEN}")),
+        "{:?}",
+        got.iter().map(|g| &g.auth).collect::<Vec<_>>()
+    );
     assert!(node.cards().is_empty(), "{:?}", node.cards());
     assert_eq!(
         got[2].body,
-        json!({"kind": "mcp", "oauth": true, "url": "https://mcp.linear.app/mcp", "headers": {}, "nodes": "all"})
+        json!({"workspace": ws(), "name": "linear",
+               "mcpServer": {"transport": "TRANSPORT_HTTP", "oauth": true, "url": "https://mcp.linear.app/mcp",
+                             "headers": {}}})
     );
     assert_eq!(
         got[5].body,
-        json!({"kind": "mcp", "oauth": false, "command": "uvx", "args": ["mcp-grafana", "--debug"],
-               "env": {"GRAFANA_API_KEY": "secret:GRAFANA_KEY"}, "nodes": ["studio"]})
+        json!({"workspace": ws(), "name": "grafana",
+               "mcpServer": {"transport": "TRANSPORT_STDIO", "oauth": false, "command": "uvx",
+                             "args": ["mcp-grafana", "--debug"], "env": {"GRAFANA_API_KEY": "secret:GRAFANA_KEY"},
+                             "scope": {"machines": [{"value": "studio"}]}}})
     );
     std::fs::remove_dir_all(home).unwrap();
 }
@@ -259,11 +284,11 @@ fn listed_among_the_extensions_changed_granted_and_removed() {
     let core = Core::start(vec![
         // list, with the node's token
         me(),
-        (200, json!([rota(), linear(), grafana()])),
+        listed(vec![rota(), mcp(linear()), mcp(grafana())]),
         // add again: a change
         me(),
-        (200, json!([rota(), docs()])),
-        (200, docs()),
+        listed(vec![rota(), mcp(docs())]),
+        (200, json!({"mcpServer": docs()})),
         // an agent given it, as /agent does it
         me(),
         (200, json!({"reply": "**scene** has the linear MCP server now: its session restarts with it when idle."})),
@@ -275,10 +300,10 @@ fn listed_among_the_extensions_changed_granted_and_removed() {
         (200, json!({"reply": "**scene** no longer has claude.ai Gmail: its session restarts without it."})),
         // remove: from every node, so --nodes is refused before you're asked
         me(),
-        (200, json!([docs()])),
+        listed(vec![mcp(docs())]),
         me(),
-        (200, json!([docs()])),
-        (204, Value::Null),
+        listed(vec![mcp(docs())]),
+        (200, json!({})),
     ]);
     let home = scratch("list", &core);
     let out = pointman(&home, &["list"], &[]);
@@ -322,18 +347,18 @@ fn listed_among_the_extensions_changed_granted_and_removed() {
             "GET /v1/workspaces/ws_1/extensions",
             "GET /v1/me",
             "GET /v1/workspaces/ws_1/extensions",
-            "PUT /v1/workspaces/ws_1/extensions/docs",
+            "PATCH /v1/workspaces/ws_1/mcp-servers/docs",
             "GET /v1/me",
-            "POST /v1/workspaces/ws_1/commands/run",
+            "POST /v1/workspaces/ws_1/commands/agent:run",
             "GET /v1/me",
-            "POST /v1/workspaces/ws_1/commands/run",
+            "POST /v1/workspaces/ws_1/commands/agent:run",
             "GET /v1/me",
-            "POST /v1/workspaces/ws_1/commands/run",
-            "GET /v1/me",
-            "GET /v1/workspaces/ws_1/extensions",
+            "POST /v1/workspaces/ws_1/commands/agent:run",
             "GET /v1/me",
             "GET /v1/workspaces/ws_1/extensions",
-            "DELETE /v1/workspaces/ws_1/extensions/docs",
+            "GET /v1/me",
+            "GET /v1/workspaces/ws_1/extensions",
+            "DELETE /v1/workspaces/ws_1/mcp-servers/docs",
         ]
     );
     let got = core.got();
@@ -344,14 +369,21 @@ fn listed_among_the_extensions_changed_granted_and_removed() {
     );
     assert_eq!(
         got[4].body,
-        json!({"kind": "mcp", "oauth": false, "url": "https://docs.example/mcp",
-               "headers": {"Authorization": "secret:DOCS", "X-Team": "secret:TEAM"}, "nodes": "all"}),
-        "the record whole, its grants left to core"
+        json!({"workspace": ws(), "mcpServer": {"value": "docs"},
+               "changes": {"transport": "TRANSPORT_HTTP", "oauth": false, "url": "https://docs.example/mcp",
+                           "headers": {"Authorization": "secret:DOCS", "X-Team": "secret:TEAM"},
+                           "scope": {"all": true}},
+               "updateMask": "transport,url,command,args,oauth,headers,env,scope"}),
+        "the record whole, where it is as it was, its grants left to core"
     );
     assert_eq!(got[15].auth, format!("Bearer {TOKEN}"), "removed as this machine's node");
     assert_eq!(got[6].auth, format!("Bearer {PERSON}"), "a grant is yours");
-    assert_eq!(got[6].body, json!({"text": "/agent scene add linear"}));
-    assert_eq!(got[10].body, json!({"text": "/agent scene remove claude.ai Gmail"}), "a connector's name as typed");
+    assert_eq!(got[6].body, json!({"workspace": ws(), "command": "agent", "args": "scene add linear"}));
+    assert_eq!(
+        got[10].body,
+        json!({"workspace": ws(), "command": "agent", "args": "scene remove claude.ai Gmail"}),
+        "a connector's name as typed"
+    );
     std::fs::remove_dir_all(home).unwrap();
 }
 
@@ -359,11 +391,11 @@ fn listed_among_the_extensions_changed_granted_and_removed() {
 fn sign_in_once_for_every_node() {
     let core = Core::start(vec![
         me(),
-        (201, json!({"state": "open", "url": "https://mcp.linear.app/authorize?x=1"})),
+        (201, json!({"signIn": {"state": "STATE_OPEN", "url": "https://mcp.linear.app/authorize?x=1"}})),
         me(),
-        (201, json!({"state": "starting"})),
+        (201, json!({"signIn": {"state": "STATE_STARTING"}})),
         me(),
-        (201, json!({"state": "failed", "error": "no node runs on nixos"})),
+        (201, json!({"signIn": {"state": "STATE_FAILED", "error": "no node runs on nixos"}})),
         me(),
         (409, json!({"error": {"code": "conflict", "message": "linear doesn't sign in with OAuth"}})),
     ]);
@@ -383,11 +415,15 @@ fn sign_in_once_for_every_node() {
     assert!(text(&out.stderr).contains("linear's sign-in failed: no node runs on nixos"), "{}", text(&out.stderr));
     let out = pointman(&home, &["sign-in", "linear"], &[]);
     assert!(!out.status.success());
-    assert!(text(&out.stderr).contains("409 linear doesn't sign in with OAuth"), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("server: linear doesn't sign in with OAuth"), "{}", text(&out.stderr));
     let got = core.got();
-    assert_eq!(got[1].path, "/v1/workspaces/ws_1/extensions/linear/sign-in");
-    assert_eq!(got[1].body, json!({"nodes": "all"}));
-    assert_eq!(got[3].body, json!({"nodes": ["studio", "nixos"]}));
+    assert_eq!(got[1].path, "/v1/workspaces/ws_1/signIns");
+    assert_eq!(got[1].body, json!({"workspace": ws(), "extension": {"value": "linear"}}), "every node");
+    assert_eq!(
+        got[3].body,
+        json!({"workspace": ws(), "extension": {"value": "linear"},
+               "nodes": [{"value": "studio"}, {"value": "nixos"}]})
+    );
     std::fs::remove_dir_all(home).unwrap();
 }
 
@@ -409,7 +445,7 @@ fn claude_json(home: &Path) {
 
 #[test]
 fn import_dry_run_changes_nothing() {
-    let core = Core::start(vec![me(), (200, json!([rota()])), (200, json!([]))]);
+    let core = Core::start(vec![me(), listed(vec![rota()]), (200, json!({}))]);
     let home = scratch("import-dry", &core);
     claude_json(&home);
     let before = std::fs::read(home.join(".claude.json")).unwrap();
@@ -426,7 +462,10 @@ fn import_dry_run_changes_nothing() {
          old: skipped, it's sse, and core's servers are http or stdio\n\
          Nothing was changed (--dry-run).\n"
     );
-    assert_eq!(core.calls(), ["GET /v1/me", "GET /v1/workspaces/ws_1/extensions", "GET /v1/workspaces/ws_1/secrets"]);
+    assert_eq!(
+        core.calls(),
+        ["GET /v1/me", "GET /v1/workspaces/ws_1/extensions", "GET /v1/workspaces/ws_1/secrets?limit=200"]
+    );
     assert!(!text(&out.stdout).contains(VALUE) && !text(&out.stderr).contains(VALUE));
     assert_eq!(std::fs::read(home.join(".claude.json")).unwrap(), before);
     std::fs::remove_dir_all(home).unwrap();
@@ -439,15 +478,15 @@ fn import_seals_each_value_here_and_core_never_has_it() {
     let key = pointman_vault::MachineKey::load(&keys.join("studio.key")).unwrap();
     let core = Core::start(vec![
         me(),
-        (200, json!([{"id": "fs", "kind": "mcp", "command": "npx", "args": [], "oauth": false, "scope": "all"}])),
-        (200, json!([{"name": "OTHER", "version": 1}])),
+        listed(vec![mcp(json!({"name": {"value": "fs"}, "transport": "TRANSPORT_STDIO", "command": "npx"}))]),
+        (200, json!({"secrets": [{"name": "OTHER"}]})),
         (
             201,
-            json!({"id": "sec_MCP_LINEAR_AUTHORIZATION_41", "item": "MCP_LINEAR_AUTHORIZATION", "version": 1,
-                     "seal_to": [{"machine": "studio", "key": key.public_key()}]}),
+            json!({"secretVersion": {"id": {"value": "sec_41"}, "secret": "MCP_LINEAR_AUTHORIZATION", "version": 1},
+                   "sealTo": [{"machine": {"value": "studio"}, "key": key.public_key()}]}),
         ),
-        (200, json!({})),
-        (200, json!({"id": "linear", "kind": "mcp", "agents": []})),
+        (200, json!({"secret": {"name": "MCP_LINEAR_AUTHORIZATION"}})),
+        (201, json!({"mcpServer": {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP"}})),
     ]);
     let home = scratch("import", &core);
     claude_json(&home);
@@ -470,16 +509,16 @@ fn import_seals_each_value_here_and_core_never_has_it() {
         [
             "GET /v1/me",
             "GET /v1/workspaces/ws_1/extensions",
-            "GET /v1/workspaces/ws_1/secrets",
-            "POST /v1/workspaces/ws_1/secrets",
-            "PUT /v1/workspaces/ws_1/secrets/sec_MCP_LINEAR_AUTHORIZATION_41/seals",
-            "PUT /v1/workspaces/ws_1/extensions/linear",
+            "GET /v1/workspaces/ws_1/secrets?limit=200",
+            "POST /v1/workspaces/ws_1/secrets/MCP_LINEAR_AUTHORIZATION/versions",
+            "POST /v1/workspaces/ws_1/secrets/MCP_LINEAR_AUTHORIZATION/versions/sec_41:seal",
+            "POST /v1/workspaces/ws_1/mcp-servers",
         ]
     );
     let got = core.got();
     assert_eq!(
         got[3].body,
-        json!({"name": "MCP_LINEAR_AUTHORIZATION", "access": [],
+        json!({"workspace": ws(), "secret": "MCP_LINEAR_AUTHORIZATION", "access": [],
                "note": "the Authorization header of the MCP server linear (pm import-mcp)"})
     );
     // the sealed copy opens with the machine's key, bound to its version, to the whole header's value
@@ -491,8 +530,9 @@ fn import_seals_each_value_here_and_core_never_has_it() {
     );
     assert_eq!(
         got[5].body,
-        json!({"kind": "mcp", "url": "https://mcp.linear.app/mcp", "oauth": false,
-               "headers": {"Authorization": "secret:MCP_LINEAR_AUTHORIZATION"}, "nodes": "all"})
+        json!({"workspace": ws(), "name": "linear",
+               "mcpServer": {"transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp", "oauth": false,
+                             "headers": {"Authorization": "secret:MCP_LINEAR_AUTHORIZATION"}}})
     );
     for g in &got {
         assert!(!g.raw.contains(VALUE), "{} {} carried the value", g.method, g.path);
@@ -506,10 +546,10 @@ fn import_seals_each_value_here_and_core_never_has_it() {
 fn import_says_what_core_refused_and_goes_on() {
     let core = Core::start(vec![
         me(),
-        (200, json!([])),
-        (200, json!([])),
+        listed(vec![]),
+        (200, json!({})),
         (409, json!({"error": {"code": "conflict", "message": "fs is an extension's name in this workspace"}})),
-        (200, json!({"id": "web", "kind": "mcp", "agents": []})),
+        (201, json!({"mcpServer": {"name": {"value": "web"}, "transport": "TRANSPORT_HTTP"}})),
     ]);
     let home = scratch("import-refused", &core);
     std::fs::write(
@@ -521,14 +561,12 @@ fn import_says_what_core_refused_and_goes_on() {
     let out = pointman(&home, &["import-mcp"], &[]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
     assert!(
-        text(&out.stdout).contains(
-            "fs: not added: PUT /v1/workspaces/ws_1/extensions/fs: 409 fs is an extension's name in this workspace"
-        ),
+        text(&out.stdout).contains("fs: not added: server: fs is an extension's name in this workspace"),
         "{}",
         text(&out.stdout)
     );
-    assert_eq!(core.got()[3].body.get("agents"), None, "grants are their own");
-    assert_eq!(core.got()[3].body["nodes"], "all");
+    assert_eq!(core.got()[3].body["mcpServer"].get("agents"), None, "grants are their own");
+    assert_eq!(core.got()[3].body["mcpServer"].get("scope"), None, "unset when made: every node");
     assert!(
         text(&out.stdout).contains(
             "web: added, https://web.example/mcp, no sign-in, on all nodes, for no agents yet\n  \
@@ -573,8 +611,8 @@ fn the_old_commands_are_gone() {
     std::fs::remove_dir_all(home).unwrap();
 }
 
-/// `pointman mcp` is the sessions' plumbing, which Claude Code starts: the help has one MCP word for people, `add
-/// --url` (irohnix, thread 10562 [10850]).
+/// `pointman mcp` is the sessions' plumbing, which Claude Code starts: the help never offers it to people, who add a
+/// server with `add --url` (irohnix, thread 10562 [10850]); `mcp-servers` is the API's own calls (TYPES-8).
 #[test]
 fn the_help_says_mcp_once() {
     let core = Core::start(vec![]);
@@ -582,7 +620,7 @@ fn the_help_says_mcp_once() {
     let help = text(&pointman(&home, &["--help"], &[]).stdout);
     let commands: Vec<&str> = help.lines().filter_map(|l| l.split_whitespace().next()).collect();
     assert!(commands.contains(&"add") && commands.contains(&"sign-in"), "{help}");
-    assert!(!commands.contains(&"mcp") && !commands.contains(&"mcp-servers"), "{help}");
+    assert!(!commands.contains(&"mcp"), "{help}");
     assert!(pointman(&home, &["mcp", "--help"], &[]).status.success(), "still there for Claude Code");
     std::fs::remove_dir_all(home).unwrap();
 }

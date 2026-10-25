@@ -1,96 +1,37 @@
-//! `pointman nodes` and `pointman list --all`'s lines (MB-191): what core knows about the workspace's nodes
-//! and extensions, printed as `mb` printed them.
+//! `pointman list`'s lines (MB-191): what core knows about the workspace's extensions, printed as `mb` printed them;
+//! and times as this machine shows them.
 
-use anyhow::Result;
 use serde_json::Value;
 
-use super::api::{self, Core};
+use super::mcp_servers::{text, word};
 
-pub fn nodes(core: &Core) -> Result<()> {
-    let ws = api::workspace(core)?;
-    let got = core.get(&format!("/v1/workspaces/{ws}/nodes"))?;
-    let lines = node_lines(got.as_array().map(Vec::as_slice).unwrap_or(&[]), &local_hhmm);
-    println!("{}", if lines.is_empty() { "no nodes".to_string() } else { lines.join("\n") });
-    Ok(())
-}
-
-/// Each node, how it reaches core, what it takes, and its resident sessions (`mb nodes`). `when` turns
-/// an ISO time into the HH:MM shown.
-fn node_lines(nodes: &[Value], when: &dyn Fn(Option<&str>) -> String) -> Vec<String> {
-    let mut out = vec![];
-    for n in nodes {
-        let stream = n["via"] == "stream";
-        let kinds: Vec<&str> = list(&n["kinds"]).iter().filter_map(Value::as_str).collect();
-        let takes = if !kinds.is_empty() {
-            kinds.join(", ")
-        } else if stream {
-            "nothing".into()
-        } else {
-            "everything else".into()
-        };
-        let state = if stream {
-            "online since ?".to_string() // core doesn't say since when (as mb's RemoteAdmin)
-        } else if n["online"] == true {
-            "online".to_string()
-        } else {
-            format!("last seen {}", when(n["last_seen_at"].as_str()))
-        };
-        out.push(format!(
-            "{:<24} {:<6} {:<8} {:<20} on {}",
-            s(&n["name"]),
-            if stream { "stream" } else { "https" },
-            or_q(&n["version"]),
-            state,
-            or_q(&n["machine"])
-        ));
-        out.push(format!("{:<24} takes {takes}", ""));
-        let exts = list(&n["extensions"]);
-        if !exts.is_empty() {
-            let runs: Vec<String> = exts
-                .iter()
-                .map(|e| format!("{} {} ({})", or_none(&e["id"]), or_q(&e["version"]), or_q(&e["state"])))
-                .collect();
-            out.push(format!("{:<24} runs {}", "", runs.join(", ")));
-        }
-        // an agent's one session (James, thread 1018 [5655])
-        for x in list(&n["sessions"]) {
-            out.push(format!(
-                "{:<24} @{}: {} since {}",
-                "",
-                s(&x["handle"]),
-                s(&x["state"]),
-                when(x["state_since"].as_str())
-            ));
-        }
-    }
-    out
-}
-
-/// Each of the workspace's extensions (MB-237), where it runs (core or node) and its state, the
-/// machines running it and the agents a behaviour is on for (`pointman integrations`): ready ones
+/// Each of the workspace's extensions (MB-237; ListExtensions' `extensions`), where it runs (core or node) and its
+/// state, the machines running it and the agents a behaviour is on for (`agents`: its `agents`' handles): ready ones
 /// first, then by name.
-pub(super) fn integration_lines(items: &[Value]) -> Vec<String> {
+pub(super) fn integration_lines(items: &[Value], agents: &dyn Fn(&Value) -> Vec<String>) -> Vec<String> {
     let mut sorted: Vec<&Value> = items.iter().collect();
-    sorted.sort_by_key(|i| (i["state"] != "ready", s(&i["name"]).to_lowercase()));
+    sorted.sort_by_key(|i| (i["state"] != "STATE_READY", s(&i["name"]).to_lowercase()));
     let mut out = vec![];
     for i in sorted {
-        out.push(format!("{:<20} {:<10} {}", s(&i["name"]), or_q(&i["runs_in"]), s(&i["state"])));
+        let runs_in = Some(word(&i["runsIn"], "RUNS_IN_")).filter(|r| !r.is_empty()).unwrap_or_else(|| "?".into());
+        out.push(format!("{:<20} {runs_in:<10} {}", s(&i["name"]), word(&i["state"], "STATE_")));
         for n in list(&i["nodes"]) {
-            let where_ = n["machine"].as_str().or(n["node"].as_str()).unwrap_or("?");
+            let where_ = [text(&n["machine"]), text(&n["node"])].into_iter().find(|w| !w.is_empty()).unwrap_or("?");
             let mut line = format!("{:<20} on {where_}: {}", "", or_q(&n["state"]));
             if let Some(v) = n["version"].as_str().filter(|v| !v.is_empty()) {
                 line += &format!(" ({v})");
             }
-            if let Some(v) = n["via"].as_str().filter(|v| !v.is_empty()) {
-                line += &format!(", via {v}");
+            let via = word(&n["via"], "VIA_");
+            if !via.is_empty() {
+                line += &format!(", via {via}");
             }
             out.push(line);
         }
-        let could: Vec<&str> = list(&i["could_add"]).iter().filter_map(Value::as_str).collect();
+        let could: Vec<&str> = list(&i["couldAdd"]).iter().map(text).collect();
         if !could.is_empty() {
             out.push(format!("{:<20} could add on {}", "", could.join(", ")));
         }
-        let agents: Vec<String> = list(&i["agents"]).iter().filter_map(Value::as_str).map(|a| format!("@{a}")).collect();
+        let agents: Vec<String> = agents(&i["agents"]).iter().map(|a| format!("@{a}")).collect();
         if !agents.is_empty() {
             out.push(format!("{:<20} on for {}", "", agents.join(", ")));
         }
@@ -109,11 +50,6 @@ fn s(v: &Value) -> &str {
 /// A value, or "?" when it's missing or empty (Python's `x or '?'`).
 fn or_q(v: &Value) -> String {
     v.as_str().filter(|x| !x.is_empty()).unwrap_or("?").to_string()
-}
-
-/// A value as Python's f-string prints it: None when missing.
-fn or_none(v: &Value) -> String {
-    v.as_str().map(str::to_string).unwrap_or_else(|| "None".into())
 }
 
 /// `2026-10-05T15:40:12.5Z` (or `+08:00`) as seconds since 1970; None when it isn't one.
@@ -177,49 +113,30 @@ mod tests {
         assert_eq!(epoch("2026-10-05T15:40:12+0800"), None);
     }
 
-    fn hhmm(iso: Option<&str>) -> String {
-        iso.and_then(epoch).map(|t| format!("{:02}:{:02}", (t / 3600) % 24, (t / 60) % 60)).unwrap_or("?".into())
-    }
-
-    #[test]
-    fn nodes_read_as_mb_prints_them() {
-        let nodes = json!([
-            {"name": "studio-rs", "via": "stream", "version": "0.1.0", "online": true, "machine": "studio",
-             "kinds": ["node_ping", "agent.wake"], "extensions": [{"id": "rota", "version": "0.5.1", "state": "on"}],
-             "sessions": [{"handle": "scene", "state": "idle", "state_since": "2026-10-05T15:40:12Z"}]},
-            {"name": "nixos", "via": "http", "version": null, "online": false, "machine": "nixos",
-             "last_seen_at": "2026-10-05T09:05:00Z", "kinds": []}
-        ]);
-        let got = node_lines(nodes.as_array().unwrap(), &hhmm);
-        let want = [
-            format!("{:<24} {:<6} {:<8} {:<20} on studio", "studio-rs", "stream", "0.1.0", "online since ?"),
-            format!("{:<24} takes node_ping, agent.wake", ""),
-            format!("{:<24} runs rota 0.5.1 (on)", ""),
-            format!("{:<24} @scene: idle since 15:40", ""),
-            format!("{:<24} {:<6} {:<8} {:<20} on nixos", "nixos", "https", "?", "last seen 09:05"),
-            format!("{:<24} takes everything else", ""),
-        ];
-        assert_eq!(got, want);
-    }
-
     #[test]
     fn integrations_read_as_mb_prints_them() {
         let items = json!([
-            {"name": "Spacesheep", "runs_in": "node", "state": "needs_sign_in"},
-            {"name": "blender", "runs_in": "node", "state": "ready",
-             "nodes": [{"machine": "studio", "state": "on", "version": "0.3.0", "via": "python"}, {"node": "x"}],
-             "could_add": ["nixos"]},
-            {"name": "Resolve", "runs_in": "node", "state": "ready", "nodes": []},
-            {"name": "karpathy", "runs_in": "node", "state": "ready", "agents": ["cairn", "loupe"]},
-            {"name": "GitHub", "runs_in": "core", "state": "ready"}
+            {"name": "Spacesheep", "runsIn": "RUNS_IN_NODE", "state": "STATE_NEEDS_SIGN_IN"},
+            {"name": "blender", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY",
+             "nodes": [{"node": {"value": "node_1"}, "machine": {"value": "studio"}, "state": "on", "version": "0.3.0",
+                        "via": "VIA_HEARTBEAT"}, {"node": {"value": "node_2"}}],
+             "couldAdd": [{"value": "nixos"}]},
+            {"name": "Resolve", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY"},
+            {"name": "karpathy", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY",
+             "agents": [{"value": "mem_4"}, {"value": "mem_5"}]},
+            {"name": "GitHub", "runsIn": "RUNS_IN_CORE", "state": "STATE_READY"}
         ]);
-        let got = integration_lines(items.as_array().unwrap());
+        let handles = |ids: &Value| -> Vec<String> {
+            let ids = ids.as_array().map(Vec::as_slice).unwrap_or(&[]);
+            ids.iter().map(|i| if i["value"] == "mem_4" { "cairn" } else { "loupe" }.to_string()).collect()
+        };
+        let got = integration_lines(items.as_array().unwrap(), &handles);
         assert_eq!(
             got,
             [
                 format!("{:<20} {:<10} ready", "blender", "node"),
-                format!("{:<20} on studio: on (0.3.0), via python", ""),
-                format!("{:<20} on x: ?", ""),
+                format!("{:<20} on studio: on (0.3.0), via heartbeat", ""),
+                format!("{:<20} on node_2: ?", ""),
                 format!("{:<20} could add on nixos", ""),
                 format!("{:<20} {:<10} ready", "GitHub", "core"),
                 format!("{:<20} {:<10} ready", "karpathy", "node"),

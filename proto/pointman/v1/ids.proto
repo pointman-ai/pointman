@@ -88,14 +88,173 @@ message MoveId {
   string value = 1 [(buf.validate.field).string.pattern = "^move_[1-9][0-9]*$"];
 }
 
+// A machine, by its name (mac-m4, nixos, Studio_2): core keys machines by name, so there's no number and no prefix
+// (typesagents, 5918 [19749]). Any name core has, older ones too; the call that names a new machine checks its form
+// (typespeople, [19754]).
 message MachineId {
-  option (pointman.v1.id_prefix) = "machine";
-  string value = 1 [(buf.validate.field).string.pattern = "^machine_[1-9][0-9]*$"];
+  string value = 1 [(buf.validate.field).string = {min_len: 1, max_len: 128}];
 }
 
 message RunId {
   option (pointman.v1.id_prefix) = "run";
   string value = 1 [(buf.validate.field).string.pattern = "^run_[1-9][0-9]*$"];
+}
+
+// Every other id core hands out today, with today's prefixes, defined once here so no area defines one twice
+// (TYPES-5; typesconv, 5918 [19741]). An area that needs one uses it; one with no route yet still has its type.
+
+// An app signed in on a device.
+message AppId {
+  option (pointman.v1.id_prefix) = "app";
+  string value = 1 [(buf.validate.field).string.pattern = "^app_[1-9][0-9]*$"];
+}
+
+// A machine's node.
+message NodeId {
+  option (pointman.v1.id_prefix) = "node";
+  string value = 1 [(buf.validate.field).string.pattern = "^node_[1-9][0-9]*$"];
+}
+
+// An event in the log.
+message EventId {
+  option (pointman.v1.id_prefix) = "evt";
+  string value = 1 [(buf.validate.field).string.pattern = "^evt_[1-9][0-9]*$"];
+}
+
+// A note on a file.
+message NoteId {
+  option (pointman.v1.id_prefix) = "note";
+  string value = 1 [(buf.validate.field).string.pattern = "^note_[1-9][0-9]*$"];
+}
+
+// A job a node runs.
+message JobId {
+  option (pointman.v1.id_prefix) = "job";
+  string value = 1 [(buf.validate.field).string.pattern = "^job_[1-9][0-9]*$"];
+}
+
+// A folder kept in sync.
+message SyncId {
+  option (pointman.v1.id_prefix) = "sync";
+  string value = 1 [(buf.validate.field).string.pattern = "^sync_[1-9][0-9]*$"];
+}
+
+// A memory an agent keeps.
+message MemoryId {
+  option (pointman.v1.id_prefix) = "memo";
+  string value = 1 [(buf.validate.field).string.pattern = "^memo_[1-9][0-9]*$"];
+}
+
+// A secret in the vault (never its value).
+message SecretId {
+  option (pointman.v1.id_prefix) = "sec";
+  string value = 1 [(buf.validate.field).string.pattern = "^sec_[1-9][0-9]*$"];
+}
+
+// A sign-in waiting for its account.
+message SignInId {
+  option (pointman.v1.id_prefix) = "sgn";
+  string value = 1 [(buf.validate.field).string.pattern = "^sgn_[1-9][0-9]*$"];
+}
+
+// An app's timing report.
+message TimingId {
+  option (pointman.v1.id_prefix) = "tim";
+  string value = 1 [(buf.validate.field).string.pattern = "^tim_[1-9][0-9]*$"];
+}
+
+// A question asked of a person.
+message QuestionId {
+  option (pointman.v1.id_prefix) = "q";
+  string value = 1 [(buf.validate.field).string.pattern = "^q_[1-9][0-9]*$"];
+}
+
+// A terminal's shell.
+message TerminalId {
+  option (pointman.v1.id_prefix) = "term";
+  string value = 1 [(buf.validate.field).string.pattern = "^term_[1-9][0-9]*$"];
+}
+
+// A permission rule.
+message PermissionId {
+  option (pointman.v1.id_prefix) = "perm";
+  string value = 1 [(buf.validate.field).string.pattern = "^perm_[1-9][0-9]*$"];
+}
+
+// A panel on a device.
+message PaneId {
+  option (pointman.v1.id_prefix) = "pane";
+  string value = 1 [(buf.validate.field).string.pattern = "^pane_[1-9][0-9]*$"];
+}
+
+// One of your todos.
+message TodoId {
+  option (pointman.v1.id_prefix) = "todo";
+  string value = 1 [(buf.validate.field).string.pattern = "^todo_[1-9][0-9]*$"];
+}
+
+// An engagement.
+message EngagementId {
+  option (pointman.v1.id_prefix) = "eng";
+  string value = 1 [(buf.validate.field).string.pattern = "^eng_[1-9][0-9]*$"];
+}
+
+// An approval card.
+message ApprovalId {
+  option (pointman.v1.id_prefix) = "apr";
+  string value = 1 [(buf.validate.field).string.pattern = "^apr_[1-9][0-9]*$"];
+}
+
+// A pinned post.
+message PinId {
+  option (pointman.v1.id_prefix) = "pin";
+  string value = 1 [(buf.validate.field).string.pattern = "^pin_[1-9][0-9]*$"];
+}
+
+// A repo a channel follows on GitHub.
+message GithubFollowId {
+  option (pointman.v1.id_prefix) = "ghf";
+  string value = 1 [(buf.validate.field).string.pattern = "^ghf_[1-9][0-9]*$"];
+}
+
+// The GitHub App's installation on an account.
+message GithubInstallationId {
+  option (pointman.v1.id_prefix) = "ghi";
+  string value = 1 [(buf.validate.field).string.pattern = "^ghi_[1-9][0-9]*$"];
+}
+
+// An extension, by its slug (rota, github, voice), as its manifest and the catalogue name it. A grant's server name
+// ("claude.ai Gmail") is free text, a string, not this.
+message ExtensionId {
+  string value = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
+}
+
+// A workflow (workflows.id). A name (canary) still finds one, through WorkflowRef (typesflow, 5918 [19752]).
+message WorkflowId {
+  option (pointman.v1.id_prefix) = "flow";
+  string value = 1 [(buf.validate.field).string.pattern = "^flow_[1-9][0-9]*$"];
+}
+
+// A workflow's run, not an agent's (RunId).
+message WorkflowRunId {
+  option (pointman.v1.id_prefix) = "flowrun";
+  string value = 1 [(buf.validate.field).string.pattern = "^flowrun_[1-9][0-9]*$"];
+}
+
+// What a workflow's trigger saw; its list pages by it.
+message WorkflowEventId {
+  option (pointman.v1.id_prefix) = "flowevt";
+  string value = 1 [(buf.validate.field).string.pattern = "^flowevt_[1-9][0-9]*$"];
+}
+
+// A Needs you record's id: a path its source owns, not core's number (needs.py `valid_id`): `<machine>/…` from a node,
+// `core/…`, `agents/<handle>/…`. Segments of [A-Za-z0-9_.+-], at most 12 of them and 256 characters; core still
+// refuses a `.` or `..` segment, which the pattern can't (typesattn, 5918 [19782]).
+message NeedRecordId {
+  string value = 1 [(buf.validate.field).string = {
+    max_len: 256
+    pattern: "^[A-Za-z0-9_.+-]{1,32}(/[A-Za-z0-9_.+-]{1,32}){0,11}$"
+  }];
 }
 
 // A link to any object: in text, "waiting on", search results. Replaces today's Ref kind and id strings.
@@ -117,4 +276,26 @@ message ObjectId {
     RunId run = 14;
     string url = 30;  // a link outside Pointman
   }
+}
+
+// Files (typesfiles, TYPES-5): ids that aren't a prefix and a number.
+
+// An upload's id is random, not a number: 32 hex digits.
+message UploadId {
+  option (pointman.v1.id_prefix) = "upl";
+  string value = 1 [(buf.validate.field).string.pattern = "^upl_[0-9a-f]{32}$"];
+}
+
+// A theme's id is its own name, the [theme] id in its file (dusk), not a number: a-z, 0-9 and -, 2 to 32,
+// starting with a letter.
+message ThemeId {
+  string value = 1 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9-]{1,31}$"];
+}
+
+// Conversations (typesconv, TYPES-5).
+
+// A thread's watch of a PR's CI (/github-watches create): github_watches' number.
+message GithubWatchId {
+  option (pointman.v1.id_prefix) = "ghw";
+  string value = 1 [(buf.validate.field).string.pattern = "^ghw_[1-9][0-9]*$"];
 }

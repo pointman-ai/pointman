@@ -1,12 +1,14 @@
-//! The stream: one WebSocket to core, kept open (docs/dev/stream.md).
+//! The stream: one WebSocket to core, kept open (docs/dev/stream.md, protocol 2).
 //!
+//! Every frame on it, both ways, is stream.proto's Frame in protobuf's standard JSON (frames.rs).
 //! [`Stream`] holds the open connection, if there is one, and the calls waiting for their replies.
 //! Any task can [`Stream::call`] core; calls go out as `call` frames with their own ids and run side
 //! by side, and each reply finds its call by id, in whatever order core finishes them. [`Stream::run`]
 //! keeps the connection up: `hello`, `welcome`, pings, a deadline for silence, and reconnecting with
 //! a growing, jittered delay. Terminals' frames (`term`, `term_ctl`) and panes' (`pane`, `pane_ctl`)
 //! aren't calls: they go to whoever took them ([`Stream::take_terminal_frames`],
-//! [`Stream::take_pane_frames`]) and out with [`Stream::send_frame`].
+//! [`Stream::take_pane_frames`]) and out with [`Stream::send_frame`], as today's `{"t": …}` objects, which
+//! frames.rs turns into Frames and back here.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -26,7 +28,9 @@ use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::{self, Message};
 use tracing::{debug, info, warn};
 
-use crate::proto::{Call, Command, Hello, Incoming, Offer, OfferChange, Order, Update, PROTOCOL};
+use crate::frames;
+use crate::proto::{Call, Hello, Offer, OfferChange, Order, Update, PROTOCOL};
+use crate::types::pointman::v1::{self as pb, frame::Kind as K};
 
 /// How long a call waits for the stream to come (back) up before giving up.
 pub const WAIT_FOR_STREAM: Duration = Duration::from_secs(30);
@@ -51,6 +55,8 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// The biggest frame core takes (stream.py's MAX_FRAME). A bigger one would make core close the
 /// whole stream, failing every call on it, so the node refuses it here instead.
 pub const MAX_FRAME: usize = 1 << 20;
+/// What a core from before the switch says it is: its first frame has a `t` (protocol 1).
+pub const OLD_CORE: &str = "core speaks the old stream protocol; update core";
 
 /// Core's answer to one call.
 #[derive(Debug)]
@@ -256,9 +262,10 @@ impl Stream {
         self.state.lock().unwrap().themes = Some(sink);
     }
 
-    /// One frame that isn't a call (a terminal's or a pane's), sent as is when the stream is up. False when it
-    /// wasn't sent: no stream, or over [`MAX_FRAME`].
+    /// One frame that isn't a call (a terminal's or a pane's), given as today's object: it goes as its Frame when the
+    /// stream is up. False when it wasn't sent: no stream, not one of stream.proto's frames, or over [`MAX_FRAME`].
     pub fn send_frame(&self, frame: String) -> bool {
+        let Some(frame) = wire(&frame) else { return false };
         if frame.len() > MAX_FRAME {
             warn!("a {}-byte frame, over the stream's {MAX_FRAME}; not sent", frame.len());
             return false;
@@ -297,7 +304,7 @@ impl Stream {
             st.offer.clients = c;
         }
         st.offered += 1;
-        let frame = serde_json::to_string(&Update::new(&st.offer)).expect("an update always encodes");
+        let frame = encode(pb::UpdateFrame::from(&Update::new(&st.offer)));
         let n = frame.len();
         let sent = st.tx.as_ref().is_some_and(|tx| tx.send(frame).is_ok());
         if sent {
@@ -318,8 +325,7 @@ impl Stream {
     ) -> Result<Reply, CallError> {
         let started = Instant::now();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
-        let mut frame = serde_json::to_string(&Call { t: "call", id, method, path, query, headers, body })
-            .expect("a call always encodes");
+        let mut frame = encode(pb::CallFrame::from(&Call { id, method, path, query, headers, body }));
         if frame.len() > MAX_FRAME {
             warn!("{method} {path}: {} bytes, over the stream's {MAX_FRAME}; not sent", frame.len());
             return Err(CallError::TooBig);
@@ -410,7 +416,7 @@ impl Stream {
         let mut st = self.state.lock().unwrap();
         self.queued.store(0, Ordering::Relaxed);
         if st.offered != said {
-            let frame = serde_json::to_string(&Update::new(&st.offer)).expect("an update always encodes");
+            let frame = encode(pb::UpdateFrame::from(&Update::new(&st.offer)));
             self.queued.fetch_add(frame.len(), Ordering::Relaxed);
             let _ = tx.send(frame);
         }
@@ -442,6 +448,13 @@ impl Stream {
         let said = self.state.lock().unwrap().offered;
         self.attach(tx, said);
         rx
+    }
+
+    /// For other modules' tests: a frame the node sent, as today's object (`{"t": "call", …}`), as their checks read it.
+    #[cfg(test)]
+    pub(crate) fn today_for_test(frame: &str) -> Value {
+        let f = frames::read(frame).unwrap_or_else(|e| panic!("{frame} isn't a Frame: {e}"));
+        frames::today(&f).unwrap_or_else(|| panic!("{frame} isn't one today's frames have"))
     }
 
     /// For other modules' tests: core's answer to call `id`.
@@ -510,7 +523,7 @@ impl Stream {
         let (mut sink, mut source) = ws.split();
         let (hello, said) = {
             let st = self.state.lock().unwrap();
-            (serde_json::to_string(&Hello::new(&link.name, &link.machine, &st.offer))?, st.offered)
+            (encode(pb::NodeHelloFrame::from(&Hello::new(&link.name, &link.machine, &st.offer))), st.offered)
         };
         timeout(CONNECT_TIMEOUT, sink.send(Message::text(hello))).await.context("sending hello")??;
 
@@ -518,14 +531,11 @@ impl Stream {
         let welcome = timeout(CONNECT_TIMEOUT, async {
             loop {
                 match source.next().await {
-                    Some(Ok(Message::Text(t))) => {
-                        let f: Incoming = serde_json::from_str(t.as_str()).context("a frame that isn't JSON")?;
-                        match f.t.as_str() {
-                            "welcome" => return Ok(f),
-                            "error" => bail!("core refused hello: {}", f.error.unwrap_or_default()),
-                            other => debug!("before welcome, ignoring a {other} frame"),
-                        }
-                    }
+                    Some(Ok(Message::Text(t))) => match first_frame(t.as_str())? {
+                        Some(K::NodeWelcome(w)) => return Ok(w),
+                        Some(K::Error(e)) => bail!("core refused hello: {}", e.message),
+                        _ => debug!("before welcome, ignoring a frame"),
+                    },
                     Some(Ok(Message::Close(c))) => bail!("core closed the stream before welcome ({})", close_text(&c)),
                     Some(Ok(_)) => {}
                     Some(Err(e)) => bail!("before welcome: {e}"),
@@ -536,13 +546,13 @@ impl Stream {
         .await
         .map_err(|_| anyhow!("no welcome from core in {CONNECT_TIMEOUT:?}"))??;
 
-        let ping = ping_interval(welcome.ping);
+        let ping = ping_interval(welcome.ping.as_option().map(frames::secs));
         let ms = |s: Option<f64>| s.filter(|s| s.is_finite() && *s > 0.0).map_or(0, |s| (s.min(600.0) * 1000.0) as u64);
-        self.pane_resume.store(ms(welcome.pane_resume), Ordering::Relaxed);
-        self.term_resume.store(ms(welcome.term_resume), Ordering::Relaxed);
+        self.pane_resume.store(ms(welcome.pane_resume.as_option().map(frames::secs)), Ordering::Relaxed);
+        self.term_resume.store(ms(welcome.term_resume.as_option().map(frames::secs)), Ordering::Relaxed);
         let dead = ping * DEAD_AFTER_PINGS;
-        if welcome.protocol.is_some_and(|p| p != PROTOCOL) {
-            warn!("core answered with protocol {:?}; this node speaks {PROTOCOL}", welcome.protocol);
+        if welcome.protocol != PROTOCOL {
+            warn!("core answered with protocol {}; this node speaks {PROTOCOL}", welcome.protocol);
         }
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
         self.attach(tx, said);
@@ -550,10 +560,10 @@ impl Stream {
         info!(
             "connected to core {} as {} (machine {}, core {}, protocol {}, ping {:?}) in {:.0} ms",
             link.url,
-            welcome.node.as_deref().unwrap_or(&link.name),
+            Some(welcome.node.as_str()).filter(|n| !n.is_empty()).unwrap_or(&link.name),
             link.machine,
-            welcome.core.as_deref().unwrap_or("?"),
-            welcome.protocol.unwrap_or(PROTOCOL),
+            Some(welcome.core.as_str()).filter(|c| !c.is_empty()).unwrap_or("?"),
+            welcome.protocol,
             ping,
             started.elapsed().as_secs_f64() * 1000.0
         );
@@ -624,88 +634,109 @@ impl Stream {
     }
 
     fn on_frame(&self, text: &str, orders: &mpsc::UnboundedSender<Order>) {
-        // a terminal's frames have a string id, so they're told apart before `Incoming` reads them
-        #[derive(serde::Deserialize)]
-        struct Kind<'a> {
-            #[serde(borrow)]
-            t: std::borrow::Cow<'a, str>,
-        }
-        if let Ok(Kind { t }) = serde_json::from_str::<Kind>(text) {
-            let terminal = t == "term" || t == "term_ctl";
-            if terminal || t == "pane" || t == "pane_ctl" {
-                let (sink, runs) = {
-                    let st = self.state.lock().unwrap();
-                    if terminal {
-                        (st.terminals.clone(), "terminals")
-                    } else {
-                        (st.panes.clone(), "panes")
-                    }
-                };
-                match (sink, serde_json::from_str::<Value>(text)) {
-                    (Some(sink), Ok(v)) => {
-                        let _ = sink.send(v);
-                    }
-                    (None, _) => debug!("a {t} frame, but this node runs no {runs}"),
-                    (_, Err(e)) => warn!("a {t} frame that isn't JSON ({e})"),
-                }
-                return;
-            }
-            if t == "config" || t == "themes" {
-                let sink = {
-                    let st = self.state.lock().unwrap();
-                    if t == "config" {
-                        st.config.clone()
-                    } else {
-                        st.themes.clone()
-                    }
-                };
-                match (sink, serde_json::from_str::<Value>(text)) {
-                    (Some(sink), Ok(v)) => {
-                        let _ = sink.send(v);
-                    }
-                    (None, _) => debug!("a {t} frame, but this node doesn't keep them"),
-                    (_, Err(e)) => warn!("a {t} frame that isn't JSON ({e})"),
-                }
-                return;
-            }
-        }
-        let f: Incoming = match serde_json::from_str(text) {
+        let f = match frames::read(text) {
             Ok(f) => f,
             Err(e) => {
                 warn!("a frame from core that isn't one ({e})");
                 return;
             }
         };
-        match f.t.as_str() {
-            "reply" => {
-                let (Some(id), Some(status)) = (f.id, f.status) else {
-                    warn!("a reply without an id or status");
-                    return;
+        let Some(kind) = f.kind.as_ref() else {
+            debug!("a frame of a kind this node doesn't know");
+            return;
+        };
+        match kind {
+            K::Term(_) | K::TermCtl(_) | K::Pane(_) | K::PaneCtl(_) | K::Config(_) | K::Themes(_) => {
+                let (sink, what) = {
+                    let st = self.state.lock().unwrap();
+                    match kind {
+                        K::Term(_) | K::TermCtl(_) => (st.terminals.clone(), "terminal's"),
+                        K::Pane(_) | K::PaneCtl(_) => (st.panes.clone(), "pane's"),
+                        K::Config(_) => (st.config.clone(), "config"),
+                        _ => (st.themes.clone(), "themes"),
+                    }
                 };
-                let known = u64::try_from(id).is_ok_and(|id| self.deliver(id, Reply { status, body: f.body }));
-                if !known {
-                    debug!("a reply to call {id}, which nobody is waiting for");
+                // the terminals, panes, settings and themes read today's objects
+                match (sink, frames::today(&f)) {
+                    (Some(sink), Some(v)) => {
+                        let _ = sink.send(v);
+                    }
+                    (None, _) => debug!("a {what} frame, but nobody here takes them"),
+                    (_, None) => debug!("a {what} frame this node doesn't read"),
                 }
             }
-            "command" => {
-                let (Some(id), Some(kind)) = (f.id, f.kind) else {
-                    warn!("a command without an id or kind");
+            K::Reply(r) => {
+                let Ok(status) = u16::try_from(r.status) else {
+                    warn!("a reply to call {} with status {}", r.id, r.status);
                     return;
                 };
-                let params = f.params.unwrap_or_default();
-                let _ = orders.send(Order::Run(Command { id, kind, params, machine: f.machine, created_by: f.created_by }));
+                // the answer's JSON text, byte for byte as core's route gave it
+                let body = match r.body.as_ref().map(|b| RawValue::from_string(b.clone())) {
+                    None => None,
+                    Some(Ok(raw)) => Some(raw),
+                    Some(Err(e)) => {
+                        warn!("a reply to call {} whose body isn't JSON ({e})", r.id);
+                        None
+                    }
+                };
+                if !self.deliver(r.id, Reply { status, body }) {
+                    debug!("a reply to call {}, which nobody is waiting for", r.id);
+                }
             }
-            "cancel" => match f.id {
+            K::Command(c) => match frames::command_of(c) {
+                Some(cmd) => {
+                    let _ = orders.send(Order::Run(cmd));
+                }
+                None => warn!("a command whose id ({}) isn't a job's", c.id.value),
+            },
+            K::Cancel(c) => match frames::cancel_of(c) {
                 Some(id) => {
                     let _ = orders.send(Order::Cancel(id));
                 }
-                None => warn!("a cancel without an id"),
+                None => warn!("a cancel whose id ({}) isn't a job's", c.id.value),
             },
-            "error" => warn!("core: {}", f.error.unwrap_or_default()),
-            "welcome" => debug!("a second welcome"),
-            other => debug!("ignoring a {other} frame"),
+            K::Error(e) => warn!("core: {}", e.message),
+            K::NodeWelcome(_) => debug!("a second welcome"),
+            _ => debug!("ignoring a frame that isn't the node's"),
         }
     }
+}
+
+/// A Frame as the wire has it.
+fn encode(kind: impl Into<pb::frame::Kind>) -> String {
+    serde_json::to_string(&frames::frame(kind)).expect("a frame always encodes")
+}
+
+/// One of today's frames (a terminal's or a pane's) as it goes on the wire: its Frame. None, said in the log, when it
+/// isn't one.
+fn wire(today: &str) -> Option<String> {
+    let v: Value = match serde_json::from_str(today) {
+        Ok(v) => v,
+        Err(e) => {
+            warn!("a frame to send that isn't JSON ({e}): not sent");
+            return None;
+        }
+    };
+    match frames::typed(&v) {
+        Some(f) => Some(serde_json::to_string(&f).expect("a frame always encodes")),
+        None => {
+            warn!("a {} frame that isn't one of stream.proto's: not sent", v["t"]);
+            None
+        }
+    }
+}
+
+/// Core's first frame: a Frame's kind (its welcome, or why not). One with a `t` is protocol 1's, from a core from
+/// before the switch, which has no other way to say it.
+fn first_frame(text: &str) -> Result<Option<K>> {
+    let v: Value = serde_json::from_str(text).context("a frame that isn't JSON")?;
+    if v.get("t").is_some() {
+        match v.get("error").and_then(Value::as_str) {
+            Some(e) => bail!("{OLD_CORE} (it said: {e})"),
+            None => bail!("{OLD_CORE}"),
+        }
+    }
+    Ok(frames::read(text).context("a frame that isn't one of stream.proto's")?.kind)
 }
 
 /// Kinds as given, trimmed, without blanks or repeats.
@@ -896,7 +927,7 @@ mod tests {
         // read the three frames, then answer them last-first, echoing each body
         let mut frames = Vec::new();
         for _ in 0..3 {
-            let f: Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+            let f = Stream::today_for_test(&rx.recv().await.unwrap());
             assert_eq!(f["t"], "call");
             frames.push(f);
         }
@@ -926,16 +957,11 @@ mod tests {
         // a connection whose hello said the old offer hears the new one first thing
         let (tx, mut rx) = mpsc::unbounded_channel();
         s.attach(tx, 0);
-        let f: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
-        assert_eq!(
-            f,
-            serde_json::json!({"t": "update", "kinds": ["node_ping", "rescan"], "extensions": [], "clients": []})
-        );
+        assert_eq!(rx.try_recv().unwrap(), r#"{"update":{"offer":{"kinds":["node_ping","rescan"]}}}"#);
         // connected: at once
         let (_, sent) = s.change_offer(OfferChange { kinds: Some(vec![]), ..Default::default() });
         assert!(sent);
-        let f: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
-        assert_eq!(f["kinds"], serde_json::json!([]));
+        assert_eq!(rx.try_recv().unwrap(), r#"{"update":{"offer":{}}}"#);
     }
 
     #[tokio::test]
@@ -984,7 +1010,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(50)).await;
         let (tx, mut rx) = mpsc::unbounded_channel();
         s.attach(tx, 0);
-        let f: Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+        let f = Stream::today_for_test(&rx.recv().await.unwrap());
         s.deliver(f["id"].as_u64().unwrap(), Reply { status: 204, body: None });
         assert_eq!(c.await.unwrap().unwrap().status, 204);
     }
@@ -993,36 +1019,86 @@ mod tests {
     fn frames_route_replies_and_commands() {
         let s = Stream::with_wait(Duration::from_secs(1), Offer::default());
         let (ctx, mut crx) = mpsc::unbounded_channel();
-        s.on_frame(r#"{"t":"command","id":412,"kind":"node_ping","params":{},"machine":"studio"}"#, &ctx);
+        s.on_frame(
+            r#"{"command": {"id": {"value": "job_412"}, "kind": "node_ping", "params": {"nodePing": {"delayMs": "1.500s"}},
+                "machine": {"value": "studio"}, "createdAt": "2026-10-24T05:02:00.250Z", "createdBy": {"handle": "scene"}}}"#,
+            &ctx,
+        );
         let Ok(Order::Run(c)) = crx.try_recv() else { panic!("a command") };
-        assert_eq!((c.id, c.kind.as_str()), (412, "node_ping"));
-        s.on_frame(r#"{"t":"cancel","id":412}"#, &ctx);
+        assert_eq!((c.id, c.kind.as_str(), c.machine.as_deref()), (412, "node_ping", Some("studio")));
+        assert_eq!((c.created_at, c.created_by.as_deref()), (Some(1_792_818_120.25), Some("scene")));
+        assert_eq!(c.params, serde_json::json!({"delayMs": "1.500s"}), "its kind's member");
+        // an extension's own kind: its object, whole numbers as integers
+        s.on_frame(
+            r#"{"command": {"id": {"value": "job_5"}, "kind": "rota.status", "params": {"extension": {"week": 43}}}}"#,
+            &ctx,
+        );
+        let Ok(Order::Run(c)) = crx.try_recv() else { panic!("a command") };
+        assert_eq!(c.params, serde_json::json!({"week": 43}));
+        s.on_frame(r#"{"cancel": {"id": {"value": "job_412"}}}"#, &ctx);
         assert!(matches!(crx.try_recv(), Ok(Order::Cancel(412))));
-        s.on_frame(r#"{"t":"command","kind":"node_ping"}"#, &ctx); // no id: dropped
+        s.on_frame(r#"{"command": {"id": {"value": "job_x"}, "kind": "node_ping"}}"#, &ctx); // not a job's id: dropped
+        s.on_frame(r#"{"t": "command", "id": 413, "kind": "node_ping", "params": {}}"#, &ctx); // protocol 1's: not a Frame's kind
+        s.on_frame(r#"{"hologram": {"id": "h_1"}}"#, &ctx); // a kind from a later core: skipped
         s.on_frame("not json", &ctx);
         assert!(crx.try_recv().is_err());
+        // a reply's body: its JSON text, byte for byte
+        let (tx, _rx) = mpsc::unbounded_channel();
+        s.attach(tx, 0);
+        let (otx, orx) = oneshot::channel();
+        s.state.lock().unwrap().pending.insert(7, otx);
+        s.on_frame(r#"{"reply": {"id": "7", "status": 200, "body": "{\"ok\": true,  \"n\": 3}"}}"#, &ctx);
+        let reply = orx.blocking_recv().unwrap();
+        assert_eq!((reply.status, reply.body.unwrap().get()), (200, r#"{"ok": true,  "n": 3}"#));
     }
 
     #[test]
-    fn terminal_frames_go_to_the_terminals_and_out_as_they_are() {
+    fn core_from_before_the_switch_is_told_apart() {
+        let e = first_frame(r#"{"t": "error", "error": "core speaks protocol [1]; say hello with one of them"}"#)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(e, "core speaks the old stream protocol; update core (it said: core speaks protocol [1]; say hello with one of them)");
+        let e = first_frame(r#"{"t": "welcome", "protocol": 1, "core": "0.1.0", "node": "studio", "ping": 20}"#);
+        assert_eq!(e.unwrap_err().to_string(), OLD_CORE);
+        let w = first_frame(r#"{"nodeWelcome": {"protocol": 2, "core": "0.1.0", "node": "studio", "ping": "20s"}}"#);
+        let Some(K::NodeWelcome(w)) = w.unwrap() else { panic!("a welcome") };
+        assert_eq!((w.protocol, ping_interval(w.ping.as_option().map(frames::secs))), (2, Duration::from_secs(20)));
+        let Some(K::Error(e)) = first_frame(r#"{"error": {"message": "no such machine"}}"#).unwrap() else {
+            panic!("an error")
+        };
+        assert_eq!(e.message, "no such machine");
+    }
+
+    #[test]
+    fn terminal_frames_go_to_the_terminals_as_todays_and_out_as_frames() {
         let s = Stream::with_wait(Duration::from_secs(1), Offer::default());
         let (ctx, mut crx) = mpsc::unbounded_channel();
+        let term = r#"{"term": {"id": {"value": "term_1"}, "seq": "3", "data": "AA=="}}"#;
         // nobody takes them yet: dropped, never read as a command
-        s.on_frame(r#"{"t":"term","id":"term_1","seq":0,"data":"AA=="}"#, &ctx);
+        s.on_frame(term, &ctx);
         let (ttx, mut trx) = mpsc::unbounded_channel();
         s.take_terminal_frames(ttx);
-        s.on_frame(r#"{"t":"term","id":"term_1","seq":0,"data":"AA=="}"#, &ctx);
-        s.on_frame(r#"{"t":"term_ctl","id":"term_1","op":"keys","on":true}"#, &ctx);
-        assert_eq!(trx.try_recv().unwrap()["seq"], 0);
-        assert_eq!(trx.try_recv().unwrap()["op"], "keys");
+        s.on_frame(term, &ctx);
+        s.on_frame(r#"{"termCtl": {"id": {"value": "term_1"}, "keys": {"on": true}}}"#, &ctx);
+        assert_eq!(trx.try_recv().unwrap(), serde_json::json!({"t": "term", "id": "term_1", "seq": 3, "data": "AA=="}));
+        assert_eq!(
+            trx.try_recv().unwrap(),
+            serde_json::json!({"t": "term_ctl", "id": "term_1", "op": "keys", "on": true})
+        );
         assert!(trx.try_recv().is_err() && crx.try_recv().is_err());
-        // out: only while the stream is up, and counted until written
-        assert!(!s.send_frame("{}".into()));
+        // out: only while the stream is up, as its Frame, and counted until written
+        let today = r#"{"t":"term","id":"term_1","seq":3,"data":"AA=="}"#;
+        assert!(!s.send_frame(today.into()));
         let (tx, mut rx) = mpsc::unbounded_channel();
         s.attach(tx, 0);
-        assert!(s.send_frame(r#"{"t":"term"}"#.into()));
-        assert_eq!(s.backlog(), 12);
-        assert_eq!(rx.try_recv().unwrap(), r#"{"t":"term"}"#);
-        assert!(!s.send_frame("x".repeat(MAX_FRAME + 1)));
+        assert!(s.send_frame(today.into()));
+        let sent = rx.try_recv().unwrap();
+        assert_eq!(sent, r#"{"term":{"id":{"value":"term_1"},"seq":"3","data":"AA=="}}"#);
+        assert_eq!(s.backlog(), sent.len());
+        // one that isn't a frame (no data), or is too big, isn't sent
+        assert!(!s.send_frame(r#"{"t":"term","id":"term_1","seq":4}"#.into()));
+        let big = format!(r#"{{"t":"term","id":"term_1","seq":5,"data":"{}"}}"#, "AAAA".repeat(MAX_FRAME / 4));
+        assert!(!s.send_frame(big));
+        assert!(rx.try_recv().is_err());
     }
 }

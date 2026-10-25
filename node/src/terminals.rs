@@ -88,6 +88,7 @@ use zeroize::Zeroize;
 use crate::config;
 use crate::direct;
 use crate::irohpaths;
+use crate::jobparams;
 use crate::jobs::Outcome;
 use crate::proto::Command;
 use crate::secrets::Vault;
@@ -95,6 +96,10 @@ use crate::sessions::{self, Sessions, State};
 use crate::signed::{self, Here, Nonces};
 use crate::stream::Stream;
 use crate::termkeep::{self, FromKeeper};
+use crate::types::pointman::v1::{
+    terminal, terminal_drive_params, TerminalDriveParams, TerminalDriveResult, TerminalId,
+    TerminalOpenParams, TerminalOpenResult,
+};
 use crate::wakes::{self, Allow};
 
 /// The command kinds this module answers: opening a terminal, and an agent driving one.
@@ -348,28 +353,34 @@ pub fn valid_terminal_id(id: &str) -> bool {
     })
 }
 
+/// A `terminal.open`'s params as today's JSON has them: read through its message, then checked field by field.
+#[cfg(test)]
 pub fn parse_open(p: &Value) -> Result<Open, String> {
-    let terminal = p.get("terminal").and_then(Value::as_str).unwrap_or_default().to_string();
+    open_of(&jobparams::v1(p)?)
+}
+
+/// A `terminal.open`'s message, checked field by field.
+pub fn open_of(p: &TerminalOpenParams) -> Result<Open, String> {
+    let terminal = p.terminal.as_option().map(|t| t.value.clone()).unwrap_or_default();
     if !valid_terminal_id(&terminal) {
         return Err("terminal: an id like term_…".into());
     }
-    let kind = match p.get("kind").and_then(Value::as_str) {
-        Some("session") => Kind::Session,
-        Some("shell") => Kind::Shell,
-        other => return Err(format!("kind {other:?}: session or shell")),
+    let kind = match p.kind.as_known() {
+        Some(terminal::Kind::KIND_SESSION) => Kind::Session,
+        Some(terminal::Kind::KIND_SHELL) => Kind::Shell,
+        _ => return Err("kind: session or shell".into()),
     };
-    let dim = |k: &str, default: u16, max: u16| -> Result<u16, String> {
-        match p.get(k) {
-            None | Some(Value::Null) => Ok(default),
-            Some(v) => v
-                .as_u64()
-                .filter(|n| (1..=u64::from(max)).contains(n))
-                .map(|n| n as u16)
+    let dim = |n: Option<u32>, k: &str, default: u16, max: u16| -> Result<u16, String> {
+        match n {
+            None => Ok(default),
+            Some(n) => u16::try_from(n)
+                .ok()
+                .filter(|n| (1..=max).contains(n))
                 .ok_or_else(|| format!("{k}: a number from 1 to {max}")),
         }
     };
-    let (cols, rows) = (dim("cols", 80, 1000)?, dim("rows", 24, 500)?);
-    let sealed_key = p.get("sealed_key").and_then(Value::as_str).unwrap_or_default().to_string();
+    let (cols, rows) = (dim(p.cols, "cols", 80, 1000)?, dim(p.rows, "rows", 24, 500)?);
+    let sealed_key = p.sealed_key.clone();
     if sealed_key.is_empty() || sealed_key.len() > 4096 {
         return Err("sealed_key: the terminal's key, sealed to this machine".into());
     }
@@ -377,44 +388,44 @@ pub fn parse_open(p: &Value) -> Result<Open, String> {
     match kind {
         Kind::Session => {
             // the agent's one session (James, thread 1018 [5655])
-            let h = p.get("handle").and_then(Value::as_str).unwrap_or_default();
+            let h = p.handle.as_deref().unwrap_or_default();
             if !sessions::valid_handle(h) {
                 return Err(format!("{h:?} isn't a handle this node runs"));
             }
             handle = Some(h.to_string());
         }
         Kind::Shell => {
-            folder = p.get("folder").and_then(Value::as_str).filter(|f| !f.trim().is_empty()).map(str::to_string);
+            folder = p.folder.clone().filter(|f| !f.trim().is_empty());
         }
     }
-    let keys = kind == Kind::Shell && p.get("keys").and_then(Value::as_bool).unwrap_or(false);
-    let open_id = match p.get("open_id") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(o))
+    let keys = kind == Kind::Shell && p.keys.unwrap_or(false);
+    let open_id = match &p.open_id {
+        None => None,
+        Some(o)
             if (16..=64).contains(&o.len()) && o.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') =>
         {
             Some(o.clone())
         }
         Some(_) => return Err("open_id: 16 to 64 letters, digits, - and _".into()),
     };
-    let driver = match p.get("driver") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(h)) if kind == Kind::Shell && sessions::valid_handle(h) => {
-            let until = match p.get("driver_until") {
-                None | Some(Value::Null) => None,
-                Some(v) => Some(v.as_u64().ok_or("driver_until: unix seconds")?),
+    let driver = match &p.driver {
+        None => None,
+        Some(h) if kind == Kind::Shell && sessions::valid_handle(h) => {
+            let until = match p.driver_until.as_option() {
+                None => None,
+                Some(t) => Some(u64::try_from(t.seconds).map_err(|_| "driver_until: unix seconds")?),
             };
-            let mode = match p.get("driver_mode") {
-                None | Some(Value::Null) => Mode::Type,
-                Some(m) => m.as_str().and_then(Mode::parse).ok_or("driver_mode: read or type")?,
+            let mode = match p.driver_mode.and_then(|m| m.as_known()) {
+                Some(terminal::DriverMode::DRIVER_MODE_READ) => Mode::Read,
+                _ => Mode::Type,
             };
             Some((h.clone(), until, mode))
         }
         Some(_) => return Err("driver: an agent's handle, for a shell".into()),
     };
-    let command = match p.get("command") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(c))
+    let command = match &p.command {
+        None => None,
+        Some(c)
             if kind == Kind::Shell
                 && !c.trim().is_empty()
                 && c.chars().count() <= COMMAND_MAX
@@ -2259,12 +2270,14 @@ impl Terminals {
     /// screen, waits for a pattern on it, or types into it, only when the person has let that agent in
     /// (`send` only when they let it type) and its time hasn't run out. Using it moves the end on to an hour
     /// ahead, told to the app at most once a minute.
-    async fn drive(&self, cmd: &Command) -> Result<Value, String> {
+    async fn drive(&self, cmd: &Command) -> Result<TerminalDriveResult, String> {
         if let Some(m) = cmd.machine.as_deref().filter(|m| *m != self.opts.machine) {
             return Err(format!("this terminal is on machine {m}; this node is on {}", self.opts.machine));
         }
-        let p = &cmd.params;
-        let id = p["terminal"].as_str().filter(|i| valid_terminal_id(i)).ok_or("terminal: an id like term_…")?;
+        let p: TerminalDriveParams =
+            jobparams::params(&cmd.params).map_err(|e| format!("terminal.drive's params: {e}"))?;
+        let id = p.terminal.as_option().map(|t| t.value.as_str());
+        let id = id.filter(|i| valid_terminal_id(i)).ok_or("terminal: an id like term_…")?;
         let term = self.open.lock().unwrap().get(id).cloned().ok_or_else(|| format!("{id} isn't open here"))?;
         if term.kind != Kind::Shell {
             return Err("only a shell can be driven".into());
@@ -2272,8 +2285,13 @@ impl Terminals {
         if term.is_away() {
             return Err(format!("{id} is waiting for its node to be back on the stream"));
         }
-        let handle = p["handle"].as_str().unwrap_or_default();
-        let op = p["op"].as_str().unwrap_or_default();
+        let handle = p.handle.as_str();
+        let op = match p.op.as_known() {
+            Some(terminal_drive_params::Op::OP_SEND) => "send",
+            Some(terminal_drive_params::Op::OP_READ) => "read",
+            Some(terminal_drive_params::Op::OP_WAIT) => "wait",
+            _ => "",
+        };
         let now = unix_now();
         {
             let mut driver = term.driver.lock().unwrap();
@@ -2296,12 +2314,12 @@ impl Terminals {
                 }
             }
         }
-        let lines = p["lines"].as_u64().map_or(40, |n| n.clamp(1, SCROLLBACK as u64) as usize);
+        let lines = p.lines.map_or(40, |n| u64::from(n).clamp(1, SCROLLBACK as u64) as usize);
         match op {
             "send" => {
-                let mut bytes = p["text"].as_str().unwrap_or_default().as_bytes().to_vec();
-                for k in p["keys"].as_array().map(Vec::as_slice).unwrap_or_default() {
-                    bytes.extend(key_bytes(k.as_str().ok_or("keys: their names, as strings")?)?);
+                let mut bytes = p.text.as_deref().unwrap_or_default().as_bytes().to_vec();
+                for k in &p.keys {
+                    bytes.extend(key_bytes(k)?);
                 }
                 if bytes.is_empty() {
                     return Err("send: text or keys".into());
@@ -2329,29 +2347,31 @@ impl Terminals {
                     }
                     let _ = tokio::time::timeout_at(until, drawn).await;
                 }
-                Ok(json!({"text": term.screen_now(lines), "sent": n}))
+                Ok(TerminalDriveResult { text: term.screen_now(lines), sent: Some(n as u64), ..Default::default() })
             }
-            "read" => Ok(json!({"text": term.screen_now(lines)})),
+            "read" => Ok(TerminalDriveResult { text: term.screen_now(lines), ..Default::default() }),
             "wait" => {
                 let pattern =
-                    p["pattern"].as_str().filter(|x| !x.is_empty() && x.len() <= 1000).ok_or("wait: a pattern")?;
+                    p.pattern.as_deref().filter(|x| !x.is_empty() && x.len() <= 1000).ok_or("wait: a pattern")?;
                 // `^` and `$` at each line's ends: a screen is lines
                 let re = regex::RegexBuilder::new(pattern)
                     .multi_line(true)
                     .size_limit(1 << 20)
                     .build()
                     .map_err(|e| format!("wait: the pattern: {e}"))?;
-                let secs = p["timeout"].as_f64().unwrap_or(30.0).clamp(0.0, WAIT_AT_MOST.as_secs_f64());
+                let timeout = p.timeout.as_option().map(|t| t.seconds as f64 + f64::from(t.nanos) / 1e9);
+                let secs = timeout.unwrap_or(30.0).clamp(0.0, WAIT_AT_MOST.as_secs_f64());
                 let deadline = Instant::now() + Duration::from_secs_f64(secs);
                 loop {
                     // registered before looking, so output that comes between is never missed
                     let drawn = term.drawn.notified();
                     let screen = term.screen_now(lines);
                     if re.is_match(&screen) {
-                        return Ok(json!({"matched": true, "text": screen}));
+                        return Ok(TerminalDriveResult { text: screen, matched: Some(true), ..Default::default() });
                     }
                     if term.is_closed() || tokio::time::timeout_at(deadline, drawn).await.is_err() {
-                        return Ok(json!({"matched": false, "text": term.screen_now(lines)}));
+                        let text = term.screen_now(lines);
+                        return Ok(TerminalDriveResult { text, matched: Some(false), ..Default::default() });
                     }
                 }
             }
@@ -2365,20 +2385,32 @@ impl Terminals {
     pub async fn perform(self: &Arc<Self>, cmd: &Command) -> Outcome {
         if cmd.kind == "terminal.drive" {
             return match self.drive(cmd).await {
-                Ok(result) => Outcome { status: "done", message: "done".into(), result: Some(result) },
+                Ok(result) => {
+                    Outcome { status: "done", message: "done".into(), result: Some(jobparams::value(&result)) }
+                }
                 Err(why) => {
                     warn!("terminal.drive refused or failed: {why}");
                     Outcome { status: "failed", message: why, result: None }
                 }
             };
         }
-        let (term, mut result) = match self.open_one(cmd).await {
+        let p = jobparams::params::<TerminalOpenParams>(&cmd.params);
+        let opened = match &p {
+            Ok(p) => self.open_one(cmd, p).await,
+            Err(e) => Err(format!("terminal.open's params: {e}")),
+        };
+        let (term, mut result) = match opened {
             Ok(open) => open,
             Err(why) => {
                 warn!("terminal.open refused or failed: {why}");
-                if let Some(id) = cmd.params.get("terminal").and_then(Value::as_str).filter(|i| valid_terminal_id(i)) {
-                    if !self.open.lock().unwrap().contains_key(id) {
-                        self.ctl(id, "closed", json!({"reason": why}));
+                // the terminal it names, as the params have it, even those that don't read whole
+                let named = match p {
+                    Ok(p) => p.terminal.into_option(),
+                    Err(_) => jobparams::params::<TerminalId>(&cmd.params["terminal"]).ok(),
+                };
+                if let Some(id) = named.map(|t| t.value).filter(|i| valid_terminal_id(i)) {
+                    if !self.open.lock().unwrap().contains_key(&id) {
+                        self.ctl(&id, "closed", json!({"reason": why}));
                     }
                 }
                 return Outcome { status: "failed", message: why, result: None };
@@ -2398,31 +2430,38 @@ impl Terminals {
         drop(guard);
         let reason = term.reason.lock().unwrap().clone().unwrap_or_else(|| "closed".into());
         let seconds = term.opened.elapsed().as_secs();
-        result["seconds"] = json!(seconds);
-        result["bytes_in"] = json!(term.bytes_in.load(Ordering::Relaxed));
-        result["bytes_out"] = json!(term.bytes_out.load(Ordering::Relaxed));
+        result.seconds =
+            buffa_types::google::protobuf::Duration { seconds: seconds as i64, ..Default::default() }.into();
+        result.bytes_in = Some(term.bytes_in.load(Ordering::Relaxed));
+        result.bytes_out = Some(term.bytes_out.load(Ordering::Relaxed));
         Outcome {
             status: "done",
             message: format!("{} on {} closed after {seconds} s: {reason}", term.kind.as_str(), term.target),
-            result: Some(result),
+            result: Some(jobparams::value(&result)),
         }
     }
 
-    async fn open_one(self: &Arc<Self>, cmd: &Command) -> Result<(Arc<Term>, Value), String> {
+    async fn open_one(
+        self: &Arc<Self>,
+        cmd: &Command,
+        p: &TerminalOpenParams,
+    ) -> Result<(Arc<Term>, TerminalOpenResult), String> {
         if let Some(m) = cmd.machine.as_deref().filter(|m| *m != self.opts.machine) {
             return Err(format!("this terminal is for machine {m}; this node is on {}", self.opts.machine));
         }
-        let mut open = parse_open(&cmd.params)?;
+        let mut open = open_of(p)?;
         let kind = open.kind.as_str();
         let allow = Allow::load(&self.opts.allow_file)?;
+        // what's matched against what was signed: the typed params, as today's JSON
+        let asked = jobparams::value(p);
         // signed by a device pinned here (MB-269), or one that joined (terminals-signing.md, "One check per
         // device"), and for exactly this open
-        if let Some(signed) = cmd.params.get("signed").filter(|v| !v.is_null()) {
-            let devices = self.opts.joined.devices(signed, &allow).await;
+        if let Some(signed) = p.signed.as_option().map(jobparams::value) {
+            let devices = self.opts.joined.devices(&signed, &allow).await;
             let here = Here { machine: &self.opts.machine, workspace: allow.workspace.as_deref(), devices: &devices };
-            let v = signed::verify(signed, "terminal.open", &here, &self.opts.nonces)?;
+            let v = signed::verify(&signed, "terminal.open", &here, &self.opts.nonces)?;
             let raw = B64.decode(open.sealed_key.trim()).map_err(|_| "the terminal's key isn't base64".to_string())?;
-            let field = |k: &str| cmd.params.get(k).cloned().unwrap_or(Value::Null);
+            let field = |k: &str| asked.get(k).cloned().unwrap_or(Value::Null);
             v.matches(&[
                 ("kind", json!(kind)),
                 ("handle", field("handle")),
@@ -2434,7 +2473,7 @@ impl Terminals {
             // time, typing where the person said read) by leaving a signed field out
             if open.driver.is_some() {
                 for k in ["driver", "driver_until", "driver_mode"] {
-                    match cmd.params.get(k).filter(|x| !x.is_null()) {
+                    match asked.get(k).filter(|x| !x.is_null()) {
                         Some(x) => v.matches(&[(k, x.clone())])?,
                         None if v.payload.get(k).is_some_and(|x| !x.is_null()) => {
                             return Err(format!("what {} signed doesn't match the request ({k})", v.device.fingerprint))
@@ -2445,7 +2484,7 @@ impl Terminals {
             }
             // and the line a shell runs, exactly as signed: core can neither add one, change one nor leave one out
             // (EXT-16)
-            if cmd.params.get("command").filter(|x| !x.is_null()) != v.payload.get("command").filter(|x| !x.is_null()) {
+            if asked.get("command").filter(|x| !x.is_null()) != v.payload.get("command").filter(|x| !x.is_null()) {
                 return Err(format!("what {} signed doesn't match the request (command)", v.device.fingerprint));
             }
             open.signer = Some(v.device.fingerprint.clone());
@@ -2625,17 +2664,24 @@ impl Terminals {
     /// `extension`, `open`, `target`, `open_id` and the sealed key's SHA-256, as terminals-signing.md §4 says for a
     /// terminal's), sealed to this machine as a terminal's key of that kind, and never used before here, by a
     /// terminal or a pane. Without the signature a core could seal a key of its own and watch, or listen.
-    pub(crate) async fn pane_key(&self, params: &Value, kind: &str) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
-        let sealed = params["sealed_key"].as_str().filter(|k| !k.trim().is_empty());
+    pub(crate) async fn pane_key(
+        &self,
+        p: &crate::types::pointman::v1::PaneOpenParams,
+        kind: &str,
+    ) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
+        let sealed = p.sealed_key.as_deref().filter(|k| !k.trim().is_empty());
         let sealed = sealed.ok_or_else(|| format!("a {kind} pane opens only with a key of its own (sealed_key)"))?;
-        let Some(signed) = params.get("signed").filter(|v| !v.is_null()) else {
+        // the signature as the device wrote it ({device, payload, signature})
+        let Some(signed) = p.signed.as_option().map(crate::jobparams::value) else {
             return Err(format!("a {kind} pane opens only when one of your devices signs it"));
         };
         let allow = Allow::load(&self.opts.allow_file)?;
-        let devices = self.opts.joined.devices(signed, &allow).await;
+        let devices = self.opts.joined.devices(&signed, &allow).await;
         let here = Here { machine: &self.opts.machine, workspace: allow.workspace.as_deref(), devices: &devices };
-        let v = signed::verify(signed, "pane.open", &here, &self.opts.nonces)?;
+        let v = signed::verify(&signed, "pane.open", &here, &self.opts.nonces)?;
         let raw = B64.decode(sealed.trim()).map_err(|_| "the pane's key isn't base64".to_string())?;
+        // what was signed is the open's params, as today's JSON has them
+        let params = crate::jobparams::value(p);
         let field = |k: &str| params.get(k).cloned().unwrap_or(Value::Null);
         // the target as the app sent it: `{}` when there's none
         let target = Some(field("target")).filter(|t| !t.is_null()).unwrap_or_else(|| json!({}));
@@ -2652,7 +2698,7 @@ impl Terminals {
         if !self.used.lock().unwrap().first_use(&key)? {
             return Err(format!("this pane's key has been used before: each {kind} pane needs a fresh one"));
         }
-        info!("{kind} pane {}: signed by {}", params["pane"].as_str().unwrap_or_default(), v.device.fingerprint);
+        info!("{kind} pane {}: signed by {}", p.pane.value, v.device.fingerprint);
         Ok(key)
     }
 
@@ -2761,7 +2807,11 @@ impl Terminals {
 
     /// A shell: its keeper started (it holds the PTY and the shell, and the key, termkeep.rs), then told
     /// what it holds.
-    async fn open_shell(self: &Arc<Self>, open: Open, key: &[u8; 32]) -> Result<(Arc<Term>, Value), String> {
+    async fn open_shell(
+        self: &Arc<Self>,
+        open: Open,
+        key: &[u8; 32],
+    ) -> Result<(Arc<Term>, TerminalOpenResult), String> {
         let folder = shell_folder(open.folder.as_deref())?;
         let shell = self.opts.shell.clone().unwrap_or_else(login_shell);
         let target = folder.display().to_string();
@@ -2796,10 +2846,15 @@ impl Terminals {
             self.set_driver(&term, Some(Driver { handle: handle.clone(), until, mode: *mode }), "the signed open");
         }
         tokio::spawn(self.clone().run_shell(term.clone(), from, to, input));
-        Ok((
-            term,
-            json!({"terminal": open.terminal, "kind": "shell", "folder": target, "cols": open.cols, "rows": open.rows}),
-        ))
+        let opened = TerminalOpenResult {
+            terminal: TerminalId { value: open.terminal, ..Default::default() }.into(),
+            kind: terminal::Kind::KIND_SHELL.into(),
+            folder: Some(target),
+            cols: Some(open.cols.into()),
+            rows: Some(open.rows.into()),
+            ..Default::default()
+        };
+        Ok((term, opened))
     }
 
     /// What a keeper says, as it comes (the keeper holds back no more than 1 MiB the node hasn't acked).
@@ -2935,7 +2990,11 @@ impl Terminals {
         }
     }
 
-    async fn open_session(self: &Arc<Self>, open: Open, key: &[u8; 32]) -> Result<(Arc<Term>, Value), String> {
+    async fn open_session(
+        self: &Arc<Self>,
+        open: Open,
+        key: &[u8; 32],
+    ) -> Result<(Arc<Term>, TerminalOpenResult), String> {
         let handle = open.handle.clone().unwrap_or_default();
         let pane = self
             .sessions
@@ -2967,11 +3026,16 @@ impl Terminals {
         info!("terminal {} opened: {target}'s session (pane {pane}), {cols}×{rows}, keys off", open.terminal);
         self.opened(&term, cols, rows).await;
         tokio::spawn(self.clone().run_session(term.clone(), pane.clone(), from, to, input));
-        Ok((
-            term,
-            json!({"terminal": open.terminal, "kind": "session", "handle": handle, "pane": pane, "cols": cols,
-                   "rows": rows}),
-        ))
+        let opened = TerminalOpenResult {
+            terminal: TerminalId { value: open.terminal, ..Default::default() }.into(),
+            kind: terminal::Kind::KIND_SESSION.into(),
+            handle: Some(handle),
+            pane: Some(pane),
+            cols: Some(cols.into()),
+            rows: Some(rows.into()),
+            ..Default::default()
+        };
+        Ok((term, opened))
     }
 
     async fn run_session(
@@ -3193,6 +3257,34 @@ mod tests {
         let o = parse_open(&json!({"terminal": "term_1", "kind": "session", "sealed_key": "k", "handle": "scene",
                                    "thread": "x"}));
         assert_eq!(o.unwrap().handle.as_deref(), Some("scene"));
+    }
+
+    /// The fixtures' open and drive, through their messages: a signed shell with an agent let in and its one line,
+    /// matched against what was signed as core sent it; and a wait for a prompt.
+    #[test]
+    fn the_fixtures_open_and_drive() {
+        let job = crate::jobs::fixture("terminal.open");
+        let o = parse_open(&job["params"]).unwrap();
+        assert_eq!(
+            (o.terminal.as_str(), o.kind, o.folder.as_deref(), o.cols, o.rows, o.keys),
+            ("term_88", Kind::Shell, Some("~/Documents"), 120, 40, true)
+        );
+        assert_eq!((o.open_id.as_deref(), o.command.as_deref()), (Some("a1B2c3D4e5F6g7H8"), Some("htop")));
+        assert_eq!(o.driver, Some(("scene".into(), Some(1_792_753_860), Mode::Type)));
+        let p: TerminalOpenParams = jobparams::params(&crate::jobs::fixture_params("terminal.open")).unwrap();
+        let asked = jobparams::value(&p);
+        for k in ["kind", "handle", "folder", "open_id", "driver", "driver_until", "driver_mode", "command"] {
+            assert_eq!(asked.get(k).unwrap_or(&Value::Null), &job["params"][k], "{k}");
+        }
+        let drive: TerminalDriveParams = jobparams::params(&crate::jobs::fixture_params("terminal.drive")).unwrap();
+        assert_eq!(drive.op, terminal_drive_params::Op::OP_WAIT);
+        assert_eq!(
+            (drive.pattern.as_deref(), drive.timeout.seconds, drive.handle.as_str()),
+            (Some("\\$ $"), 20, "scene")
+        );
+        assert!(jobparams::params::<TerminalDriveParams>(&json!({"terminal": {"value": "term_88"}, "op": "OP_SCROLL"}))
+            .unwrap_err()
+            .starts_with("TerminalDriveParams: "));
     }
 
     #[test]

@@ -435,7 +435,7 @@ enum AgentSettings {
     }
 
     /// "No limits", or "Stops after 90 min · 10 runs an hour · $5 a run"; 0 is no limit.
-    static func limits(_ l: Components.Schemas.AgentLimits?) -> String {
+    static func limits(_ l: BoardV1.AgentLimits?) -> String {
         var bits: [String] = []
         if let m = l?.maxMinutes, m > 0 { bits.append("Stops after \(Int(m)) min") }
         if let r = l?.maxRunsPerHour, r > 0 { bits.append("\(Int(r)) runs an hour") }

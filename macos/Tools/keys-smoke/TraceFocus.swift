@@ -12,7 +12,8 @@ import SwiftUI
 @MainActor func traceFocusChecks(model: AppModel, nav: Navigator, window: NSWindow) async {
     let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .appending(path: "../../../ios/MessageBoardTests/Panes/trace-17856.json").standardizedFileURL
-    guard let data = try? Data(contentsOf: file), case .object(let fixture)? = try? JSONDecoder().decode(JSONValue.self, from: data) else {
+    guard let data = try? Data(contentsOf: file), let typed = try? BoardV1.decode(Components.Schemas.Block.self, from: data),
+          case .object(let fixture)? = TypedBlocks.dict(typed) else {
         check("trace focus: the fixture", false, file.path)
         return
     }
@@ -63,7 +64,7 @@ import SwiftUI
         let below = nav.panels.focused
         await until(4) { model.shownPane(nav.panels.tree.leaves.first { $0.id == below }) != nil }
         await settle(0.6)
-        model.paneHub?.take(["t": "pane_ctl", "id": "pane_\(open)", "op": "opened", "format": "blocks", "title": "Trace"])
+        model.paneHub?.take(Frame(paneCtl: .init(id: .init("pane_\(open)"), opened: .init(format: "PANE_FORMAT_BLOCKS", title: "Trace"))))
         await settle(0.8)
         PostKeys.last = nil
         let before = open == "live" ? TraceProbe.list?.selected : TraceProbe.seen["tr"]?.selected
@@ -101,7 +102,7 @@ import SwiftUI
     nav.panels.split(.h, content: PanelContent(kind: .pane, pane: .ext("trace", open: "trace", target: .object([:]))))
     let beside = nav.panels.focused
     await until(4) { model.shownPane(nav.panels.tree.leaves.first { $0.id == beside }) != nil }
-    model.paneHub?.take(["t": "pane_ctl", "id": "pane_trace", "op": "opened", "format": "blocks", "title": "Trace"])
+    model.paneHub?.take(Frame(paneCtl: .init(id: .init("pane_trace"), opened: .init(format: "PANE_FORMAT_BLOCKS", title: "Trace"))))
     await settle(1.0)
     func fits() -> (Bool, String) {
         let room = PanelKeys.frames[beside]?.width ?? 0, drawn = TraceProbe.width["tr"] ?? 0

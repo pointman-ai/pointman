@@ -1,0 +1,243 @@
+import datetime
+
+from buf.validate import validate_pb2 as _validate_pb2
+from google.api import field_behavior_pb2 as _field_behavior_pb2
+from google.api import resource_pb2 as _resource_pb2
+from google.protobuf import struct_pb2 as _struct_pb2
+from google.protobuf import timestamp_pb2 as _timestamp_pb2
+from pointman.v1 import conversations_pb2 as _conversations_pb2
+from pointman.v1 import ids_pb2 as _ids_pb2
+from pointman.v1 import projects_pb2 as _projects_pb2
+from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
+from google.protobuf import descriptor as _descriptor
+from google.protobuf import message as _message
+from collections.abc import Mapping as _Mapping
+from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
+
+DESCRIPTOR: _descriptor.FileDescriptor
+
+class InboxItem(_message.Message):
+    __slots__ = ("post", "why", "unread", "alert")
+    class Why(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        WHY_UNSPECIFIED: _ClassVar[InboxItem.Why]
+        WHY_JOB: _ClassVar[InboxItem.Why]
+        WHY_NEEDS: _ClassVar[InboxItem.Why]
+        WHY_MENTION: _ClassVar[InboxItem.Why]
+        WHY_DM: _ClassVar[InboxItem.Why]
+        WHY_REPLY: _ClassVar[InboxItem.Why]
+        WHY_SIDE: _ClassVar[InboxItem.Why]
+        WHY_THREAD: _ClassVar[InboxItem.Why]
+    WHY_UNSPECIFIED: InboxItem.Why
+    WHY_JOB: InboxItem.Why
+    WHY_NEEDS: InboxItem.Why
+    WHY_MENTION: InboxItem.Why
+    WHY_DM: InboxItem.Why
+    WHY_REPLY: InboxItem.Why
+    WHY_SIDE: InboxItem.Why
+    WHY_THREAD: InboxItem.Why
+    POST_FIELD_NUMBER: _ClassVar[int]
+    WHY_FIELD_NUMBER: _ClassVar[int]
+    UNREAD_FIELD_NUMBER: _ClassVar[int]
+    ALERT_FIELD_NUMBER: _ClassVar[int]
+    post: _conversations_pb2.Post
+    why: InboxItem.Why
+    unread: bool
+    alert: bool
+    def __init__(self, post: _Optional[_Union[_conversations_pb2.Post, _Mapping]] = ..., why: _Optional[_Union[InboxItem.Why, str]] = ..., unread: _Optional[bool] = ..., alert: _Optional[bool] = ...) -> None: ...
+
+class NeedsYouItem(_message.Message):
+    __slots__ = ("kind", "post")
+    class Kind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        KIND_UNSPECIFIED: _ClassVar[NeedsYouItem.Kind]
+        KIND_DECISION: _ClassVar[NeedsYouItem.Kind]
+        KIND_QUESTION: _ClassVar[NeedsYouItem.Kind]
+        KIND_REQUEST: _ClassVar[NeedsYouItem.Kind]
+        KIND_STUCK: _ClassVar[NeedsYouItem.Kind]
+        KIND_OFFLINE: _ClassVar[NeedsYouItem.Kind]
+    KIND_UNSPECIFIED: NeedsYouItem.Kind
+    KIND_DECISION: NeedsYouItem.Kind
+    KIND_QUESTION: NeedsYouItem.Kind
+    KIND_REQUEST: NeedsYouItem.Kind
+    KIND_STUCK: NeedsYouItem.Kind
+    KIND_OFFLINE: NeedsYouItem.Kind
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    POST_FIELD_NUMBER: _ClassVar[int]
+    kind: NeedsYouItem.Kind
+    post: _conversations_pb2.Post
+    def __init__(self, kind: _Optional[_Union[NeedsYouItem.Kind, str]] = ..., post: _Optional[_Union[_conversations_pb2.Post, _Mapping]] = ...) -> None: ...
+
+class UnreadMention(_message.Message):
+    __slots__ = ("post", "thread", "side_of")
+    POST_FIELD_NUMBER: _ClassVar[int]
+    THREAD_FIELD_NUMBER: _ClassVar[int]
+    SIDE_OF_FIELD_NUMBER: _ClassVar[int]
+    post: _ids_pb2.PostId
+    thread: _ids_pb2.ThreadId
+    side_of: _ids_pb2.PostId
+    def __init__(self, post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., side_of: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ...) -> None: ...
+
+class ThreadReadState(_message.Message):
+    __slots__ = ("thread", "through")
+    THREAD_FIELD_NUMBER: _ClassVar[int]
+    THROUGH_FIELD_NUMBER: _ClassVar[int]
+    thread: _ids_pb2.ThreadId
+    through: _ids_pb2.PostId
+    def __init__(self, thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., through: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ...) -> None: ...
+
+class ChannelReadState(_message.Message):
+    __slots__ = ("channel", "through")
+    CHANNEL_FIELD_NUMBER: _ClassVar[int]
+    THROUGH_FIELD_NUMBER: _ClassVar[int]
+    channel: _ids_pb2.ChannelId
+    through: _ids_pb2.ThreadId
+    def __init__(self, channel: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., through: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ...) -> None: ...
+
+class InboxReadState(_message.Message):
+    __slots__ = ("through", "unread")
+    THROUGH_FIELD_NUMBER: _ClassVar[int]
+    UNREAD_FIELD_NUMBER: _ClassVar[int]
+    through: _ids_pb2.PostId
+    unread: int
+    def __init__(self, through: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., unread: _Optional[int] = ...) -> None: ...
+
+class Follow(_message.Message):
+    __slots__ = ("post", "thread", "latest", "unread", "done", "reason", "followed_at")
+    class Reason(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        REASON_UNSPECIFIED: _ClassVar[Follow.Reason]
+        REASON_STARTED: _ClassVar[Follow.Reason]
+        REASON_REPLIED: _ClassVar[Follow.Reason]
+        REASON_MENTIONED: _ClassVar[Follow.Reason]
+        REASON_MANUAL: _ClassVar[Follow.Reason]
+    REASON_UNSPECIFIED: Follow.Reason
+    REASON_STARTED: Follow.Reason
+    REASON_REPLIED: Follow.Reason
+    REASON_MENTIONED: Follow.Reason
+    REASON_MANUAL: Follow.Reason
+    POST_FIELD_NUMBER: _ClassVar[int]
+    THREAD_FIELD_NUMBER: _ClassVar[int]
+    LATEST_FIELD_NUMBER: _ClassVar[int]
+    UNREAD_FIELD_NUMBER: _ClassVar[int]
+    DONE_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    FOLLOWED_AT_FIELD_NUMBER: _ClassVar[int]
+    post: _ids_pb2.PostId
+    thread: _ids_pb2.ThreadId
+    latest: _ids_pb2.PostId
+    unread: int
+    done: bool
+    reason: Follow.Reason
+    followed_at: _timestamp_pb2.Timestamp
+    def __init__(self, post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., latest: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., unread: _Optional[int] = ..., done: _Optional[bool] = ..., reason: _Optional[_Union[Follow.Reason, str]] = ..., followed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class NeedRecord(_message.Message):
+    __slots__ = ("id", "state", "kind", "app", "title", "msg", "progress", "action", "version", "alert", "updated_at", "agent", "node", "thread", "post")
+    class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        STATE_UNSPECIFIED: _ClassVar[NeedRecord.State]
+        STATE_IDLE: _ClassVar[NeedRecord.State]
+        STATE_WORKING: _ClassVar[NeedRecord.State]
+        STATE_DONE: _ClassVar[NeedRecord.State]
+        STATE_BLOCKED: _ClassVar[NeedRecord.State]
+        STATE_ERROR: _ClassVar[NeedRecord.State]
+    STATE_UNSPECIFIED: NeedRecord.State
+    STATE_IDLE: NeedRecord.State
+    STATE_WORKING: NeedRecord.State
+    STATE_DONE: NeedRecord.State
+    STATE_BLOCKED: NeedRecord.State
+    STATE_ERROR: NeedRecord.State
+    class Kind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        KIND_UNSPECIFIED: _ClassVar[NeedRecord.Kind]
+        KIND_PERMISSION: _ClassVar[NeedRecord.Kind]
+        KIND_QUESTION: _ClassVar[NeedRecord.Kind]
+        KIND_AUTH: _ClassVar[NeedRecord.Kind]
+        KIND_SETUP: _ClassVar[NeedRecord.Kind]
+        KIND_DECISION: _ClassVar[NeedRecord.Kind]
+    KIND_UNSPECIFIED: NeedRecord.Kind
+    KIND_PERMISSION: NeedRecord.Kind
+    KIND_QUESTION: NeedRecord.Kind
+    KIND_AUTH: NeedRecord.Kind
+    KIND_SETUP: NeedRecord.Kind
+    KIND_DECISION: NeedRecord.Kind
+    class Action(_message.Message):
+        __slots__ = ("label", "open", "command")
+        LABEL_FIELD_NUMBER: _ClassVar[int]
+        OPEN_FIELD_NUMBER: _ClassVar[int]
+        COMMAND_FIELD_NUMBER: _ClassVar[int]
+        label: str
+        open: str
+        command: NeedRecord.Command
+        def __init__(self, label: _Optional[str] = ..., open: _Optional[str] = ..., command: _Optional[_Union[NeedRecord.Command, _Mapping]] = ...) -> None: ...
+    class Command(_message.Message):
+        __slots__ = ("command", "machine", "params")
+        COMMAND_FIELD_NUMBER: _ClassVar[int]
+        MACHINE_FIELD_NUMBER: _ClassVar[int]
+        PARAMS_FIELD_NUMBER: _ClassVar[int]
+        command: str
+        machine: _ids_pb2.MachineId
+        params: _struct_pb2.Struct
+        def __init__(self, command: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., params: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
+    ID_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    APP_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    MSG_FIELD_NUMBER: _ClassVar[int]
+    PROGRESS_FIELD_NUMBER: _ClassVar[int]
+    ACTION_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    ALERT_FIELD_NUMBER: _ClassVar[int]
+    UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
+    AGENT_FIELD_NUMBER: _ClassVar[int]
+    NODE_FIELD_NUMBER: _ClassVar[int]
+    THREAD_FIELD_NUMBER: _ClassVar[int]
+    POST_FIELD_NUMBER: _ClassVar[int]
+    id: _ids_pb2.NeedRecordId
+    state: NeedRecord.State
+    kind: NeedRecord.Kind
+    app: str
+    title: str
+    msg: str
+    progress: int
+    action: NeedRecord.Action
+    version: int
+    alert: bool
+    updated_at: _timestamp_pb2.Timestamp
+    agent: _ids_pb2.MemberId
+    node: _ids_pb2.MachineId
+    thread: _ids_pb2.ThreadId
+    post: _ids_pb2.PostId
+    def __init__(self, id: _Optional[_Union[_ids_pb2.NeedRecordId, _Mapping]] = ..., state: _Optional[_Union[NeedRecord.State, str]] = ..., kind: _Optional[_Union[NeedRecord.Kind, str]] = ..., app: _Optional[str] = ..., title: _Optional[str] = ..., msg: _Optional[str] = ..., progress: _Optional[int] = ..., action: _Optional[_Union[NeedRecord.Action, _Mapping]] = ..., version: _Optional[int] = ..., alert: _Optional[bool] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., agent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., node: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ...) -> None: ...
+
+class Engagement(_message.Message):
+    __slots__ = ("id", "thread", "task", "source", "query")
+    class Source(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        SOURCE_UNSPECIFIED: _ClassVar[Engagement.Source]
+        SOURCE_MENTION: _ClassVar[Engagement.Source]
+        SOURCE_SEARCH: _ClassVar[Engagement.Source]
+        SOURCE_LIST: _ClassVar[Engagement.Source]
+        SOURCE_PUSH: _ClassVar[Engagement.Source]
+        SOURCE_LINK: _ClassVar[Engagement.Source]
+        SOURCE_OTHER: _ClassVar[Engagement.Source]
+    SOURCE_UNSPECIFIED: Engagement.Source
+    SOURCE_MENTION: Engagement.Source
+    SOURCE_SEARCH: Engagement.Source
+    SOURCE_LIST: Engagement.Source
+    SOURCE_PUSH: Engagement.Source
+    SOURCE_LINK: Engagement.Source
+    SOURCE_OTHER: Engagement.Source
+    ID_FIELD_NUMBER: _ClassVar[int]
+    THREAD_FIELD_NUMBER: _ClassVar[int]
+    TASK_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    QUERY_FIELD_NUMBER: _ClassVar[int]
+    id: _ids_pb2.EngagementId
+    thread: _ids_pb2.ThreadId
+    task: _projects_pb2.TaskRef
+    source: Engagement.Source
+    query: str
+    def __init__(self, id: _Optional[_Union[_ids_pb2.EngagementId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., task: _Optional[_Union[_projects_pb2.TaskRef, _Mapping]] = ..., source: _Optional[_Union[Engagement.Source, str]] = ..., query: _Optional[str] = ...) -> None: ...

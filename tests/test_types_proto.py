@@ -1,0 +1,116 @@
+"""The typed definitions (TYPES-4, docs/dev/types.md): proto/ is one set of .proto files, `buf lint` passes on them,
+the Python types generated from them (proto/tools/gen.sh) are current, and a post goes through protobuf's standard JSON
+and protovalidate's checks as the design has it."""
+
+import filecmp
+import shutil
+import subprocess
+from pathlib import Path
+
+import protovalidate
+import pytest
+from google.protobuf import json_format
+
+from pointman.v1 import blocks_pb2, ids_pb2, posts_service_pb2
+
+ROOT = Path(__file__).resolve().parents[1]
+BUF = ["npx", "-y", "@bufbuild/buf@1.75.0"]
+
+
+def test_buf_lint_passes():
+    if shutil.which("npx") is None:
+        pytest.skip("buf runs through npx, and this machine has no Node")
+    r = subprocess.run([*BUF, "lint"], cwd=ROOT / "proto", capture_output=True, text=True, timeout=600)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_the_generated_types_are_current(tmp_path):
+    subprocess.run(["sh", str(ROOT / "proto/tools/gen.sh"), str(tmp_path)], cwd=ROOT, check=True, timeout=600)
+    for pkg in ("pointman", "buf"):
+        cmp = filecmp.dircmp(tmp_path / pkg, ROOT / "src" / pkg)
+        stale = []
+
+        def walk(d, at):
+            stale.extend(f"{at}{n}" for n in d.diff_files + d.left_only + d.right_only if n != "__pycache__")
+            for name, sub in d.subdirs.items():
+                if name != "__pycache__":
+                    walk(sub, f"{at}{name}/")
+        walk(cmp, f"src/{pkg}/")
+        assert not stale, f"run proto/tools/gen.sh: {stale}"
+    # the Python SDK's standard-library types (TYPES-9)
+    sdk = "messageboard/extensions/sdk/pointman_extension_types.py"
+    assert (tmp_path / sdk).read_text() == (ROOT / "src" / sdk).read_text(), f"run proto/tools/gen.sh: src/{sdk}"
+
+
+def post_request(**over):
+    req = posts_service_pb2.CreatePostRequest(
+        workspace=ids_pb2.WorkspaceId(value="ws_1"), thread=ids_pb2.ThreadId(value="thr_868"),
+        blocks=[blocks_pb2.Block(text=blocks_pb2.Text(markdown="Release 50 is live."))])
+    for k, v in over.items():
+        if k == "blocks":
+            del req.blocks[:]
+            req.blocks.extend(v)
+        else:
+            getattr(req, k).CopyFrom(v)
+    return req
+
+
+def test_a_post_is_standard_json_both_ways():
+    req = post_request(reply_to=ids_pb2.PostId(value="post_19443"))
+    wire = json_format.MessageToDict(req)
+    assert wire == {"workspace": {"value": "ws_1"}, "thread": {"value": "thr_868"},
+                    "blocks": [{"text": {"markdown": "Release 50 is live."}}], "replyTo": {"value": "post_19443"}}
+    assert json_format.ParseDict(wire, posts_service_pb2.CreatePostRequest()) == req
+    with pytest.raises(json_format.ParseError):   # unknown fields are refused on the way in, until a message says
+        json_format.ParseDict({**wire, "text": "the old field"}, posts_service_pb2.CreatePostRequest())
+
+
+def test_protovalidate_checks_a_post_on_the_way_in():
+    protovalidate.validate(post_request())
+    for bad, why in ((post_request(blocks=[]), "blocks"),
+                     (post_request(thread=ids_pb2.ThreadId(value="868")), "thread"),
+                     (post_request(reply_to=ids_pb2.PostId(value="task_12")), "reply_to")):
+        with pytest.raises(protovalidate.ValidationError) as e:
+            protovalidate.validate(bad)
+        assert why in str(e.value), (why, e.value)
+
+
+def test_the_doors_plurals():
+    """Memory/Memories as Post/Posts (typesfiles, 5918 [19703]); node/src/cli/doors.rs has the same rules."""
+    from messageboard.typed.doors import plural, singular
+
+    for one, many in (("Post", "Posts"), ("Memory", "Memories"), ("Day", "Days"), ("Process", "Processes"),
+                      ("Search", "Searches"), ("Box", "Boxes")):
+        assert plural(one) == many and (singular(many) == one or many.endswith("es"))
+
+
+def test_only_the_web_apis_package_has_doors():
+    """A service in another surface's package (pointman.extension.v1's protocol, pointman.node.v1's socket) is no web
+    call, MCP tool or command: the doors serve pointman.v1 only (patchbay, 5918 [19932]); doors.rs too."""
+    from google.protobuf import descriptor_pb2
+
+    from messageboard.typed.doors import descriptors, doors
+
+    fds = descriptors()
+    other = fds.file.add(name="pointman/extension/v1/protocol.proto", package="pointman.extension.v1",
+                         dependency=["pointman/v1/posts_service.proto"])
+    other.service.add(name="HostService").method.add(name="CreatePost", input_type=".pointman.v1.CreatePostRequest",
+                                                          output_type=".pointman.v1.CreatePostResponse")
+    assert isinstance(other, descriptor_pb2.FileDescriptorProto)
+    served = {s["service"] for s in doors(fds)["services"]}
+    assert "PostService" in served and "HostService" not in served
+
+
+def test_core_writes_whole_numbers_as_integers():
+    """Python's protobuf JSON writes a Struct's 5 as 5.0; core's answers write it as 5, the same number to every
+    reader (jsonout.py; the node's writer too: typessocket, 5918 [19954])."""
+    from google.protobuf import struct_pb2
+
+    from messageboard.typed.jsonout import as_json
+
+    s = struct_pb2.Struct()
+    json_format.ParseDict({"count": 5, "share": 2.5, "rows": [[1, 2.0]], "big": 2.0 ** 60}, s)
+    out = as_json(s)
+    assert out["count"] == 5 and isinstance(out["count"], int) and out["share"] == 2.5
+    assert out["rows"] == [[1, 2]] and all(isinstance(n, int) for n in out["rows"][0])
+    assert isinstance(out["big"], float)   # past 2^53 a double is all it can be

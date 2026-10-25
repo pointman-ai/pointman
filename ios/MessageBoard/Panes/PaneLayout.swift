@@ -1,4 +1,5 @@
 import Foundation
+import OpenAPIRuntime
 
 // A person's layout, kept in core (docs/dev/panes.md, "Layouts"; windows and tabs from James and
 // shipwright, thread 5179 [5226]/[5227]): windows, each with tabs, each tab a tree of panes. It names
@@ -52,10 +53,18 @@ struct PaneLayout: Codable, Hashable {
         try c.encode(windows, forKey: .windows)
     }
 
-    /// The layout on a `layout.updated` event, as the generated client has it.
-    init?(core: Components.Schemas.LayoutOut) {
-        guard let data = try? JSONEncoder().encode(core), let l = try? JSONDecoder().decode(PaneLayout.self, from: data) else { return nil }
-        self = l
+    /// GetPaneLayout's and UpdatePaneLayout's: who saved it last by handle, from `linked`.
+    init(_ l: Components.Schemas.PaneLayout, linked: Linked) {
+        self.init(version: Int(l.version ?? 0), windows: (l.windows ?? []).map(Window.init), updatedBy: linked.member(l.updatedBy)?.handle)
+        if windows.isEmpty { windows = [Window()] }
+        device = l.device.map { Device(id: $0.id?.value ?? "", name: $0.name ?? "", shares: $0.shares ?? false) }
+    }
+
+    /// The windows as UpdatePaneLayout takes them.
+    func typedWindows() throws -> [Components.Schemas.PaneLayoutWindow] {
+        try windows.map { w in
+            Components.Schemas.PaneLayoutWindow(tab: Int32(w.tab), tabs: try w.tabs.map { .init(root: try $0.root.typed(), title: $0.title) })
+        }
     }
 
     /// the front window's tab in front: what the Mac's tiles and the iPad's panes show
@@ -75,6 +84,13 @@ struct PaneLayout: Codable, Hashable {
         init(tabs: [Tab] = [Tab()], tab: Int = 0) {
             self.tabs = tabs
             self.tab = tab
+        }
+
+        /// A typed window: its tabs' trees as the app keeps them, the tab in front by its place.
+        init(_ w: Components.Schemas.PaneLayoutWindow) {
+            tabs = w.tabs.map { Tab(title: $0.title, root: Node($0.root)) }
+            if tabs.isEmpty { tabs = [Tab()] }
+            tab = Int(w.tab ?? 0)
         }
 
         /// A window with no tabs has one, as a layout with no windows has one: core takes `"tabs": []`,
@@ -121,6 +137,29 @@ struct PaneLayout: Codable, Hashable {
                 try c.encode(children, forKey: .children)
             case .pane(let spec):
                 try c.encode(spec, forKey: .pane)
+            }
+        }
+
+        /// A typed node: a split (its axis as `h` or `v`; another reads as `h`), or a pane's free-form JSON as it is.
+        init(_ n: Components.Schemas.PaneLayoutNode) {
+            if let s = n.split {
+                self = .split(axis: BoardV1.word(s.axis, "AXIS_").flatMap(Axis.init(rawValue:)) ?? .h, ratio: s.ratio,
+                              children: s.children.map(Node.init))
+            } else {
+                var raw: [String: JSONValue] = [:]
+                if let o = n.pane.flatMap({ BoardV1.plain($0) })?.object { raw = o }
+                self = .pane(Spec(raw))
+            }
+        }
+
+        /// As UpdatePaneLayout takes it.
+        func typed() throws -> Components.Schemas.PaneLayoutNode {
+            switch self {
+            case .split(let axis, let ratio, let children):
+                return .init(split: .init(axis: BoardV1.enumValue(axis.rawValue, "AXIS_"), children: try children.map { try $0.typed() },
+                                          ratio: ratio))
+            case .pane(let spec):
+                return .init(pane: try BoardV1.decode(OpenAPIObjectContainer.self, from: BoardV1.protoEncoder.encode(spec.raw)))
             }
         }
 

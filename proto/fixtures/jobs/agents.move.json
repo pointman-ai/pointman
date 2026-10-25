@@ -1,0 +1,141 @@
+{
+  "kind": "agents.move",
+  "params": {
+    "handle": "scene",
+    "session_id": "6f1c2a1e-8b0d-5c3e-9a4f-2d7e8b9c0a1b",
+    "dry_run": false,
+    "model": null,
+    "mcp": "board",
+    "mcp_servers": [],
+    "mcp_records": [
+      {
+        "name": "docs",
+        "transport": "http",
+        "url": "https://docs.example.com/mcp",
+        "command": null,
+        "args": [],
+        "headers": {
+          "Authorization": "secret:docs_token"
+        },
+        "env": {},
+        "auth": "header",
+        "secrets": {
+          "docs_token": {
+            "secret_id": 77,
+            "sealed": "c2VhbGVkLWZvci1zdHVkaW8="
+          },
+          "spare": null
+        }
+      }
+    ],
+    "permissions": [
+      "Bash(git status:*)"
+    ],
+    "signed": {
+      "device": "1A2B-3C4D-5E6F-7A8B",
+      "payload": "{\"nonce\":\"0123456789abcdef0123456789abcdef\",\"op\":\"agent.move\",\"ts\":1792750260,\"ws\":\"ws_1\"}",
+      "signature": "MEUCIQDx0w2c7n5yq3Jb0d7s0h0d5w9w6y2X1n0vY5c2m7Hk1wIgB9e3"
+    },
+    "folder": "/home/james/agents/scene",
+    "from": "mac-m4",
+    "conversation": {
+      "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "size": 48213,
+      "iroh": "5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8",
+      "relay": null,
+      "addrs": [
+        "192.168.1.20:4433"
+      ]
+    },
+    "from_folder": "/Users/james/agents/scene",
+    "from_home": "/Users/james"
+  },
+  "typed": {
+    "agentsMove": {
+      "handle": "scene",
+      "sessionId": "6f1c2a1e-8b0d-5c3e-9a4f-2d7e8b9c0a1b",
+      "folder": "/home/james/agents/scene",
+      "dryRun": false,
+      "mcp": "TOOLS_BOARD",
+      "mcpRecords": [
+        {
+          "name": "docs",
+          "transport": "TRANSPORT_HTTP",
+          "url": "https://docs.example.com/mcp",
+          "headers": {
+            "Authorization": "secret:docs_token"
+          },
+          "auth": "AUTH_HEADER",
+          "secrets": {
+            "docs_token": {
+              "secretId": {
+                "value": "sec_77"
+              },
+              "sealed": "c2VhbGVkLWZvci1zdHVkaW8="
+            },
+            "spare": {}
+          }
+        }
+      ],
+      "permissions": [
+        "Bash(git status:*)"
+      ],
+      "signed": {
+        "device": "1A2B-3C4D-5E6F-7A8B",
+        "payload": "{\"nonce\":\"0123456789abcdef0123456789abcdef\",\"op\":\"agent.move\",\"ts\":1792750260,\"ws\":\"ws_1\"}",
+        "signature": "MEUCIQDx0w2c7n5yq3Jb0d7s0h0d5w9w6y2X1n0vY5c2m7Hk1wIgB9e3"
+      },
+      "from": {
+        "value": "mac-m4"
+      },
+      "conversation": {
+        "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "size": "48213",
+        "iroh": "5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8",
+        "addrs": [
+          "192.168.1.20:4433"
+        ]
+      },
+      "fromFolder": "/Users/james/agents/scene",
+      "fromHome": "/Users/james"
+    }
+  },
+  "result": {
+    "sealed": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    "size": 48213,
+    "offer": {
+      "iroh": "5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8",
+      "relay": "https://relay.example.com",
+      "addrs": [
+        "192.168.1.20:4433"
+      ]
+    },
+    "folder": "/Users/james/agents/scene",
+    "home": "/Users/james",
+    "session_id": "6f1c2a1e-8b0d-5c3e-9a4f-2d7e8b9c0a1b",
+    "machine": "mac-m4",
+    "next": "job_9003"
+  },
+  "typedResult": {
+    "agentsMove": {
+      "machine": {
+        "value": "mac-m4"
+      },
+      "folder": "/Users/james/agents/scene",
+      "home": "/Users/james",
+      "sessionId": "6f1c2a1e-8b0d-5c3e-9a4f-2d7e8b9c0a1b",
+      "sealed": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "size": "48213",
+      "offer": {
+        "iroh": "5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8",
+        "relay": "https://relay.example.com",
+        "addrs": [
+          "192.168.1.20:4433"
+        ]
+      },
+      "next": {
+        "value": "job_9003"
+      }
+    }
+  }
+}

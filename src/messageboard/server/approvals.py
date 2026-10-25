@@ -53,6 +53,7 @@ MAX_ROUTES, MAX_LIMIT = 16, 100
 MAX_COMMAND, MAX_SUMMARY = 1000, 200
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 SEGMENT = re.compile(r"^[A-Za-z0-9._~@:+-]+$")      # never `%`: a decoded `%74okens` is `tokens` (irohnix, [11247])
+VERB = re.compile(r"^[a-z][A-Za-z]*$")             # a typed call's custom verb (`:run`, `:revoke`)
 STATES = ("pending", "approved", "denied", "expired", "done")
 KINDS = ("command", "setup", "upgrade", "read")     # a node's command acting as a person; core's setup card for a
                                                     # spawn, and its upgrade card for a profile's release that asks
@@ -64,7 +65,7 @@ CORE_KINDS = ("setup", "upgrade")           # core's own cards: what they show (
 # auth's, admin's, the stream's and approvals' own
 NEVER = [p.split("/")[1:] for p in (
     "/v1/node", "/v1/auth", "/v1/admin", "/v1/stream", "/v1/me/pairings", "/v1/me/devices", "/v1/me/tokens",
-    "/v1/me/nodes", "/v1/workspaces/*/tokens", "/v1/workspaces/*/approvals")]
+    "/v1/me/nodes", "/v1/me/machines", "/v1/workspaces/*/tokens", "/v1/workspaces/*/approvals")]
 TOKEN_PREFIX = "approval:"
 
 # each approved approval's token of its person's, in memory only: {approval id: token}
@@ -80,15 +81,40 @@ class Refused(Exception):
 # ---------------------------------------------------------------- routes on a card
 
 
+def _segment(x: str) -> str:
+    """A pattern's segment: `{name}` is `*`, any one segment; a typed call's `{name}:verb` is `*:verb`, any value
+    then `:verb` (`spawn:run`, pm-cli, 20439 [20457])."""
+    name, colon, verb = x.partition("}:")
+    if colon and name.startswith("{") and len(name) > 1 and VERB.match(verb):
+        return f"*:{verb}"
+    return "*" if x.startswith("{") and x.endswith("}") and len(x) > 2 else x
+
+
 def _segments(path: str) -> list[str]:
-    """A path's or a pattern's segments, without its query; a pattern's `{name}` is `*`, one segment."""
-    return ["*" if x.startswith("{") and x.endswith("}") and len(x) > 2 else x
-            for x in path.split("?", 1)[0].split("/")[1:]]
+    """A path's or a pattern's segments, without its query."""
+    return [_segment(x) for x in path.split("?", 1)[0].split("/")[1:]]
+
+
+def _fits(want: str, x: str) -> bool:
+    """A pattern's segment matches one of a path's."""
+    if want == "*":
+        return x != ""
+    if want.startswith("*:"):
+        return len(x) > len(want) - 1 and x.endswith(want[1:])
+    return want == x
 
 
 def _overlaps(pattern: list[str], never: list[str]) -> bool:
-    """A path the pattern matches could start with `never`."""
-    return len(pattern) >= len(never) and all(a == b or "*" in (a, b) for a, b in zip(pattern, never))
+    """A path the pattern matches could start with `never`: a wildcard could be anything, and a verb on a segment
+    (`pairings:redeem`) is that segment's (`pairings`)."""
+    return len(pattern) >= len(never) and all(
+        a.startswith("*") or b == "*" or a == b or a.partition(":")[0] == b for a, b in zip(pattern, never))
+
+
+def never(pattern: str) -> bool:
+    """A route a card may never carry (NEVER), for a path or a pattern (`/v1/me/devices/{device}`): so no command
+    that calls one runs under a card either (typed/slash.py), and the slash table marks it the apps' (commands.py)."""
+    return any(_overlaps(_segments(pattern), n) for n in NEVER)
 
 
 def check_routes(routes) -> list[dict]:
@@ -102,10 +128,11 @@ def check_routes(routes) -> list[dict]:
         if method not in METHODS:
             raise Refused(f"routes: method one of {', '.join(METHODS)}")
         if not isinstance(path, str) or len(path) > 300 or not path.startswith("/v1/"):
-            raise Refused("routes: path a /v1/ route (`*` or `{name}` for one segment)")
+            raise Refused("routes: path a /v1/ route (`*` or `{name}` for one segment, `{name}:verb` for a call's)")
         parts = _segments(path)
         if len(parts) < 3 or parts[1] not in ("workspaces", "me") or \
-                not all(x == "*" or SEGMENT.match(x) for x in parts) or "*" in parts[:2]:
+                not all(x == "*" or x.startswith("*:") or SEGMENT.match(x) for x in parts) or \
+                any(x.startswith("*") for x in parts[:2]):
             raise Refused(f"routes: {path} isn't a route of a workspace's or yours (`/v1/workspaces/ws_1/…`, "
                           "`/v1/me/…`)")
         if any(_overlaps(parts, n) for n in NEVER):
@@ -127,8 +154,7 @@ def on_card(routes: list[dict], method: str, path: str) -> bool:
         return False
     for r in routes:
         want = _segments(r["path"])
-        if r["method"] == method and len(want) == len(parts) and \
-                all(w == "*" and x != "" or w == x for w, x in zip(want, parts)):
+        if r["method"] == method and len(want) == len(parts) and all(_fits(w, x) for w, x in zip(want, parts)):
             return True
     return False
 

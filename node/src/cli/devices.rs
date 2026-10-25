@@ -1,5 +1,5 @@
 //! `pointman devices list | add | remove` (James, thread 4551 [5364]): your phones and Macs, and machines,
-//! each one in or waiting. They're one network (terminals-signing.md, "One check per device"; James, 1018
+//! each one in or waiting, and whether this machine trusts them. They're one network (terminals-signing.md, "One check per device"; James, 1018
 //! [8579]): a device that's in works on every machine, and each machine trusts the network through the one
 //! device `pointman init` pins, your network's first device. Core can't add one. A machine that's in lets a
 //! device in itself (`sudo pointman devices add`, [8608], [8628]).
@@ -25,36 +25,42 @@ use crate::{config, signed, wakes};
                         --require-signed.")]
 pub struct DevicesArgs {
     #[command(subcommand)]
-    pub cmd: Option<DevicesCmd>,
-    /// The allowlist [default: ~/.config/pointman/node-allow.toml]
-    #[arg(long, global = true, hide = true)]
-    pub allow_file: Option<PathBuf>,
+    pub cmd: DevicesCmd,
 }
 
 #[derive(Subcommand)]
 pub enum DevicesCmd {
-    /// Your devices and machines, in or waiting, and whether this machine trusts them (the default)
-    List,
+    /// Your devices and machines, in or waiting, and whether this machine trusts them
+    List {
+        /// The allowlist [default: ~/.config/pointman/node-allow.toml]
+        #[arg(long, hide = true)]
+        allow_file: Option<PathBuf>,
+    },
     /// Let a waiting device in, signed with this machine's key (sudo; this machine must be in)
     Add {
         /// Its fingerprint (Settings › This device on it) or its name
         device: String,
     },
     /// Unpin a device pinned here (an old key, or a lost first device)
-    Remove { fingerprint: String },
+    Remove {
+        fingerprint: String,
+        /// The allowlist [default: ~/.config/pointman/node-allow.toml]
+        #[arg(long, hide = true)]
+        allow_file: Option<PathBuf>,
+    },
 }
 
 pub fn run(a: DevicesArgs) -> Result<()> {
-    let file = a.allow_file.map(|p| config::expand(&p)).unwrap_or_else(wakes::default_allow_file);
-    match a.cmd.unwrap_or(DevicesCmd::List) {
-        DevicesCmd::List => {
+    let allowed = |f: Option<PathBuf>| f.map(|p| config::expand(&p)).unwrap_or_else(wakes::default_allow_file);
+    match a.cmd {
+        DevicesCmd::List { allow_file } => {
             let listed = super::board().and_then(|b| b.core(None)).and_then(|c| c.get("/v1/node/devices"));
-            for line in list(&file, listed.as_ref().map_err(|e| format!("{e:#}")))? {
+            for line in list(&allowed(allow_file), listed.as_ref().map_err(|e| format!("{e:#}")))? {
                 println!("{line}");
             }
         }
         DevicesCmd::Add { device } => println!("{}", add(&device, &super::machine::sign_key_path())?),
-        DevicesCmd::Remove { fingerprint } => println!("{}", remove(&file, &fingerprint)?),
+        DevicesCmd::Remove { fingerprint, allow_file } => println!("{}", remove(&allowed(allow_file), &fingerprint)?),
     }
     Ok(())
 }
@@ -222,7 +228,7 @@ pub fn join(
     };
     let d = match found.as_slice() {
         [d] => *d,
-        [] => bail!("no device {which} among your devices: pointman devices lists them"),
+        [] => bail!("no device {which} among your devices: pointman devices list lists them"),
         more => bail!("{} devices are called {which}: name one by its fingerprint (pointman devices)", more.len()),
     };
     let name = d["name"].as_str().unwrap_or("a device").to_string();
@@ -497,7 +503,7 @@ mod tests {
         assert_eq!(refused("studio"), "that's this machine: one of your devices lets it in (Settings › Devices)");
         assert_eq!(refused("iphone"), "iPhone is in already");
         assert_eq!(refused("Twin"), "2 devices are called Twin: name one by its fingerprint (pointman devices)");
-        assert_eq!(refused("nobody"), "no device nobody among your devices: pointman devices lists them");
+        assert_eq!(refused("nobody"), "no device nobody among your devices: pointman devices list lists them");
 
         // a second root pinned everywhere isn't let in either; a root on one machine only is (D8B2, 8284 [8667])
         let (mac2, d8) = (device(6, "Mac 2"), device(7, "D8"));

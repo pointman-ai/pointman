@@ -16,7 +16,7 @@ enum PinKind: String, Codable, Hashable, Sendable {
     case side
 }
 
-/// One of your pins, as core lists it (PostPinOut): what its row shows, and where it opens.
+/// One of your pins, as core lists it (PostPin, with what its answer links): what its row shows, and where it opens.
 struct PostPin: Identifiable, Hashable, Sendable {
     let post: Int
     let thread: Int
@@ -66,15 +66,18 @@ struct PostPin: Identifiable, Hashable, Sendable {
         self.missing = missing
     }
 
-    /// Core's pin; nil without a post and a thread it can be opened by. A deleted post's is a missing Ref.
-    init?(_ p: Components.Schemas.PostPinOut) {
-        guard let post = BoardV1.number(p.post.id), let thread = BoardV1.number(p.thread.id) else { return nil }
-        let gone = p.author.state == "missing" || !p.author.label.hasPrefix("@")
-        self.init(post: post, thread: thread, channel: BoardV1.number(p.channel.id), side: p.side,
+    /// Core's pin, its author, thread and channel named from `linked`; nil without a post and a thread it can be opened
+    /// by. Someone who's gone isn't in `linked`; a deleted post's pin is `missing`, its excerpt empty.
+    init?(_ p: Components.Schemas.PostPin, linked: Linked) {
+        guard let post = p.post?.number, let thread = p.thread?.number else { return nil }
+        let author = linked.member(p.author)?.handle
+        let channel = linked.channel(p.channel)
+        self.init(post: post, thread: thread, channel: p.channel?.number, side: p.side ?? false,
                   pinnedAt: BoardV1.seconds(p.pinnedAt) ?? 0,
-                  author: gone ? nil : String(p.author.label.dropFirst()), authorLabel: p.author.label,
-                  excerpt: p.excerpt, threadTitle: p.thread.label, channelName: p.channel.label,
-                  missing: p.post.state == "missing" || p.post.state == "no_access")
+                  author: author, authorLabel: author.map { "@\($0)" } ?? "someone who's gone", excerpt: p.excerpt ?? "",
+                  threadTitle: linked.thread(p.thread)?.title ?? "",
+                  channelName: channel.map { BoardV1.word($0.kind, "KIND_") == "dm" ? "a DM" : "#\($0.name ?? "")" } ?? "",
+                  missing: p.missing ?? false)
     }
 
     /// The row a pin made here shows until core's comes back: from the post, its thread and channel as the app has them.
@@ -283,13 +286,13 @@ extension AppModel {
     }
 
     /// pin.added and pin.removed: a pin of yours made or taken off on another device (or this one's, again).
-    func applyPin(_ e: BoardV1.Event) {
-        switch e._type {
+    func applyPin(_ e: BoardEvent) {
+        switch e.type {
         case "pin.added":
-            guard let p = e.pin.flatMap({ PostPin($0) }) else { return }         // unpinned since: its pin.removed follows
+            guard let p = e.pin else { return }                                   // unpinned since: its pin.removed follows
             pins.set(p.post, p.kind, row: p)
         case "pin.removed":
-            guard let post = BoardV1.number(e.postId) else { return }
+            guard let post = e.postId else { return }
             pins.set(post, nil, row: nil)
         default:
             break

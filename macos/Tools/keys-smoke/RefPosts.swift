@@ -14,38 +14,53 @@ import SwiftUI
 @MainActor func refPostsChecks(model: AppModel, nav: Navigator, window: SmokeWindow) async {
     guard let api = model.api else { check("refposts: an API", false); return }
     let sent = Locked<[String]>([]), bodies = Locked<[String]>([])
-    let james = #"{"id": "mem_9", "handle": "james", "name": "James Briggs", "kind": "human"}"#
-    let loupe = #"{"id": "mem_6", "handle": "loupe", "name": "Loupe", "kind": "agent"}"#
-    let task = #"{"id": "item_12", "ref": "PFE-12", "title": "Ship the relay", "state": "In progress", "category": "active"}"#
-    let named = #"{"id": "item_13", "ref": "PFE-13", "title": "Relay numbers", "state": "Done", "category": "done"}"#
-    func post(_ id: Int, _ text: String, by: String, extra: String = "") -> String {
+    // thread 160 as the typed GetThread answers it (TYPES-11): its posts, what's around them (whom their words name) and Linked
+    func post(_ id: Int, _ text: String, by: Int, extra: [String: Any] = [:]) -> [String: Any] {
         let at = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: 1_792_500_000 + Double(id % 100) * 60))
-        return #"{"id": "post_\#(id)", "thread": "thr_160", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "\#(at)"\#(extra)}"#
+        var p: [String: Any] = ["id": ["value": "post_\(id)"], "thread": ["value": "thr_160"], "author": ["value": "mem_\(by)"],
+                                "createdAt": at, "blocks": [["text": ["markdown": text]]]]
+        p.merge(extra) { _, new in new }
+        return p
+    }
+    func names(_ id: Int) -> [String: Any] {   // "@james" at the start of its words
+        ["post": ["value": "post_\(id)"], "refs": [["start": 0, "end": 6, "written": "@james", "object": ["member": ["value": "mem_9"]]]]]
     }
     let asked = "@james the relay is up in Singapore: can you look before I switch the board to it?"
-    let posts = [post(1600, "The relay's plan, for the board's traffic in Asia.", by: james),
-                 post(1601, asked, by: loupe, extra: #", "mentions": ["james"]"#),
-                 post(1602, "Looking now.", by: james, extra: #", "reply_to": "post_1601", "reply_quote": {"id": "post_1601", "text": "\#(asked)", "author": \#(loupe)}"#),
-                 post(1603, "@james its numbers are in: 38 ms from Singapore, 41 from Tokyo.", by: loupe,
-                      extra: #", "mentions": ["james"], "item": \#(task), "items": [\#(task), \#(named)]"#),     // and names PFE-13 (MB-618)
-                 post(1604, "Thanks, switching it over.", by: james)]
-    let head = #"{"id": "thr_160", "channel": "ch_3", "title": "Relay", "created_at": "2026-10-23T01:00:00Z", "replies": 4, "posts": [\#(posts.joined(separator: ", "))]}"#
+    let head: [String: Any] = [
+        "thread": ["id": ["value": "thr_160"], "channel": ["value": "ch_3"], "title": "Relay", "createdAt": "2026-10-23T01:00:00Z", "replies": 4],
+        "posts": [post(1600, "The relay's plan, for the board's traffic in Asia.", by: 9),
+                  post(1601, asked, by: 6),
+                  post(1602, "Looking now.", by: 9, extra: ["replyTo": ["value": "post_1601"]]),
+                  post(1603, "@james its numbers are in: 38 ms from Singapore, 41 from Tokyo.", by: 6,
+                       extra: ["about": [["task": ["value": "task_12"]], ["task": ["value": "task_13"]]]]),    // and names PFE-13 (MB-618)
+                  post(1604, "Thanks, switching it over.", by: 9)],
+        "activity": [names(1601), names(1603)],
+        "linked": ["members": [["id": ["value": "mem_9"], "handle": "james", "name": "James Briggs", "kind": "KIND_PERSON"],
+                               ["id": ["value": "mem_6"], "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"]],
+                   "threads": [["id": ["value": "thr_160"], "channel": ["value": "ch_3"], "title": "Relay"]],
+                   "posts": [["id": ["value": "post_1601"], "thread": ["value": "thr_160"], "author": ["value": "mem_6"], "preview": asked]],
+                   "tasks": [["id": ["value": "task_12"], "ref": "PFE-12", "title": "Ship the relay",
+                              "state": ["name": "In progress", "category": "CATEGORY_ACTIVE"]],
+                             ["id": ["value": "task_13"], "ref": "PFE-13", "title": "Relay numbers",
+                              "state": ["name": "Done", "category": "CATEGORY_DONE"]]]]]
+    let json = { (o: [String: Any]) in (try? JSONSerialization.data(withJSONObject: o)) ?? Data() }
     BoardV1.answer(api, with: TaskSmokeStub(sent: sent, bodies: bodies) { method, path in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "GET", path.contains("/channels/ch_3/mentions") {           // core's list of them (MB-611)
-            return (200, Data(#"{"items": [{"post": "post_1601", "thread": "thr_160", "side_of": null}, {"post": "post_1603", "thread": "thr_160", "side_of": null}], "next": null}"#.utf8))
+            return (200, json(["unreadMentions": [["post": ["value": "post_1601"], "thread": ["value": "thr_160"]],
+                                                  ["post": ["value": "post_1603"], "thread": ["value": "thr_160"]]]]))
         }
-        if method == "GET", path.contains("/threads/thr_160"), !path.contains("/threads/thr_160/") { return (200, Data(head.utf8)) }
-        if method == "GET", path.contains("/follows") { return (200, Data("[]".utf8)) }
-        if method == "POST", path.hasSuffix("/read") { return (204, Data()) }
+        if method == "GET", path.contains("/threads/thr_160"), !path.contains("/threads/thr_160/") { return (200, json(head)) }
+        if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }
+        if method == "PATCH", path.hasSuffix("/readState") { return (200, Data("{}".utf8)) }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
     })
     _ = try? await model.workspaceID(BoardV1(api))
     nav.placeOf = { [weak model] in await model?.place(of: $0, thread: $1) }      // as the app sets it (MessageBoardMacApp)
-    if let h = try? JSONDecoder().decode(BoardV1.Thread.self, from: Data(head.utf8)) {
-        model.threadCache[160] = V1Models.detail(h, posts: h.posts ?? [], pins: [])
+    if let h = try? BoardV1.decode(Components.Schemas.GetThreadResponse.self, from: json(head)) {
+        model.threadCache[160] = V1Models.detail(h)
     }
     model.adoptConfig(AppConfig(version: 970, values: [AppConfig.vimKey: .bool(false)]))
     let channelsBefore = model.channels

@@ -1,0 +1,29 @@
+{
+  "kind": "health.fix",
+  "params": {
+    "part": "extension/elevenlabs",
+    "action": "auth",
+    "kind": "extension",
+    "parent": "node",
+    "person": "james",
+    "force": false
+  },
+  "typed": {
+    "healthFix": {
+      "part": "extension/elevenlabs",
+      "action": "ACTION_AUTH",
+      "kind": "extension",
+      "parent": "node",
+      "person": "james",
+      "force": false
+    }
+  },
+  "result": {
+    "form": "elevenlabs/key"
+  },
+  "typedResult": {
+    "healthFix": {
+      "form": "elevenlabs/key"
+    }
+  }
+}

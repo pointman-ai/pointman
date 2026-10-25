@@ -2,8 +2,8 @@ import SwiftUI
 
 /// The telemetry board: what the agents used (tokens, working time, woken runs), who wrote to whom,
 /// and each machine's CPU, memory, GPU and temperature. The board keeps the layout (which panels,
-/// how big, in what order: GET /v1/workspaces/{ws}/telemetry, changed with PUT …/telemetry/layout or the
-/// telemetry_layout MCP tool) and turns each panel into a chart spec, so this is the same chart
+/// how big, in what order: GetTelemetry, changed with UpdateTelemetryLayout or the
+/// update_telemetry_layout MCP tool) and turns each panel into a chart spec, so this is the same chart
 /// cards a posted chart draws. Shared with the Mac.
 struct TelemetryView: View {
     @Environment(AppModel.self) private var model
@@ -188,12 +188,12 @@ struct TelemetryView: View {
 
 /// The board: its panels with what to draw, every panel there is (extensions' among them,
 /// `rota/accounts@mac-m4`, MB-276), and its saved layout when core sends it.
-struct TelemetryBoard: Decodable {
+struct TelemetryBoard {
     var panels: [TelemetryPanel]
     var available: [Option]
     var layout: [Slot]?
 
-    struct Option: Decodable, Hashable, Identifiable {
+    struct Option: Hashable, Identifiable {
         let panel: String
         let title: String
         let description: String?
@@ -206,13 +206,25 @@ struct TelemetryBoard: Decodable {
         let size: String
     }
 
-    enum CodingKeys: String, CodingKey { case panels, available, layout }
+    init(panels: [TelemetryPanel], available: [Option] = [], layout: [Slot]? = nil) {
+        self.panels = panels
+        self.available = available
+        self.layout = layout
+    }
 
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        panels = try c.decode([TelemetryPanel].self, forKey: .panels)
-        available = (try? c.decode([Option].self, forKey: .available)) ?? []
-        layout = try? c.decode([Slot].self, forKey: .layout)
+    /// GetTelemetry's: sizes as words (`small`, `medium`, `full`), each panel's typed Chart as its chart/v1 spec
+    /// (TypedBlocks.spec); a panel whose spec the apps can't read is left out.
+    init(_ t: Components.Schemas.Telemetry) {
+        func size(_ s: String?) -> String? { BoardV1.word(s, "PANEL_SIZE_") }
+        panels = (t.panels ?? []).compactMap { p in
+            guard let chart = p.chart, let spec = V1Models.decoded(TypedBlocks.spec(chart), as: ChartSpec.self) else { return nil }
+            return TelemetryPanel(panel: p.panel ?? "", size: size(p.size) ?? "medium", spec: spec,
+                                  drill: p.drill.map { TelemetryPanel.Drill(events: $0) })
+        }
+        available = (t.available ?? []).map {
+            Option(panel: $0.panel ?? "", title: $0.title ?? "", description: $0.description, size: size($0.size))
+        }
+        layout = t.layout.map { $0.map { Slot(panel: $0.panel ?? "", size: size($0.size) ?? "medium") } }
     }
 
     /// The layout to change: core's, or (before it sends one) the panels shown.
@@ -223,14 +235,15 @@ struct TelemetryBoard: Decodable {
 }
 
 /// One panel of the board: which it is, how big, and what to draw.
-struct TelemetryPanel: Decodable {
+struct TelemetryPanel {
     let panel: String
     let size: String           // small, medium, full
     let spec: ChartSpec
     /// the events behind its points, when a tap can show them (core's `drill`)
     let drill: Drill?
 
-    struct Drill: Decodable { let events: String; let by: String }
+    /// which events (`agents`): a point's day picks them
+    struct Drill { let events: String }
 }
 
 /// A panel's point that was tapped: whose events, and which day.
@@ -241,17 +254,26 @@ struct DrillPick: Identifiable {
 }
 
 /// One event behind a panel's point: an agent that joined, was spawned, despawned or renamed.
-struct TelemetryEvent: Decodable, Identifiable, Hashable {
+struct TelemetryEvent: Identifiable, Hashable {
     let at: String
     let what: String
     let agent: String
-    let by: String?
-    let how: String?
-    let machine: String?
-    let folder: String?
-    let thread: String?
-    let old: String?
+    var by: String? = nil
+    var how: String? = nil
+    var machine: String? = nil
+    var folder: String? = nil
+    var thread: String? = nil
+    var old: String? = nil
     var id: String { "\(at)-\(what)-\(agent)" }
+}
+
+extension TelemetryEvent {
+    /// ListTelemetryEvents' event: its time as /v1 wrote it, what happened as a word (`joined`, `renamed`…).
+    init(_ e: Components.Schemas.TelemetryEvent) {
+        self.init(at: e.at.map { BoardV1.fractional.string(from: $0) } ?? "", what: BoardV1.word(e.what, "WHAT_") ?? "",
+                  agent: e.agent ?? "", by: e.by, how: e.how, machine: e.machine?.value, folder: e.folder, thread: e.thread?.value,
+                  old: e.old)
+    }
 }
 
 /// One agent arriving, leaving or renamed: in a telemetry point's sheet and under Machines.

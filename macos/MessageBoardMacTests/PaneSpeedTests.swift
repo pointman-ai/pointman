@@ -2,8 +2,8 @@ import XCTest
 import SwiftUI
 @testable import Message_Board
 
-/// Panes (MB-342; James, thread 5179 [5216]: "it must be very fast"): what a node's patch costs to reach
-/// the screen, drawn for real in an off-screen window. A patch changes one stat in a pane holding 300
+/// Panes (MB-342; James, thread 5179 [5216]: "it must be very fast"): what a node's edit costs to reach
+/// the screen, drawn for real in an off-screen window. An edit replaces one stat in a pane holding 300
 /// rows; only what it names changes, so it's drawn within a frame on an idle Mac. With MB_PANE_DEMO
 /// set, a node's session (opening, ticks, a row added, a refusal, the node away) is drawn frame by frame
 /// into the log (logPNG: the test host can't write outside its container), for a video.
@@ -13,17 +13,27 @@ final class PaneSpeedTests: XCTestCase {
         (0..<n).map { ["id": "r\($0)", "title": "Row \($0)", "subtitle": "a list item a node keeps", "badge": "\($0)"] }
     }
 
+    /// the stat and the meter as blocks.proto has them: a Chart's stat, its value in the one row
+    private static func stat(_ value: Double) -> [String: Any] {
+        ["name": "count", "chart": ["type": "TYPE_STAT", "title": "Taps", "data": ["columns": ["value"], "rows": [[value]]],
+                                    "encoding": ["y": ["field": "value", "type": "FIELD_TYPE_QUANTITATIVE"]], "tone": "TONE_INFO"]]
+    }
+
+    private static func meter(_ value: Double, tone: String = "TONE_GOOD") -> [String: Any] {
+        ["name": "hours", "chart": ["type": "TYPE_STAT", "title": "5 hours", "data": ["columns": ["value"], "rows": [[value]]],
+                                    "encoding": ["y": ["field": "value", "type": "FIELD_TYPE_QUANTITATIVE"]], "options": ["max": 100],
+                                    "tone": tone]]
+    }
+
     private func pane(rows n: Int) -> PaneSession {
         let pane = PaneSession(PaneOpened(id: "pane_1", extension: "demo", machine: "mac-m4", state: "open", format: .blocks),
                                link: nil)
-        pane.receive(["t": "pane_ctl", "id": "pane_1", "op": "opened", "format": "blocks", "title": "Demo"])
-        pane.receive(["t": "pane", "id": "pane_1", "seq": 0, "op": "set", "blocks": [
-            ["type": "heading", "id": "h", "text": "Demo", "level": 1, "subtitle": "a node's pane"],
-            ["type": "stack", "id": "stats", "axis": "h", "children": [
-                ["type": "stat", "id": "count", "label": "Taps", "value": 0, "tone": "info"],
-                ["type": "meter", "id": "hours", "label": "5 hours", "value": 40, "max": 100, "tone": "good"]]],
-            ["type": "actions", "id": "act", "buttons": [["id": "tap", "title": "Tap"], ["id": "swap", "title": "Swap", "tone": "warn"]]],
-            ["type": "list", "id": "rows", "items": rows(n)]]])
+        pane.receive(PaneFrames.opened("pane_1", "blocks", ["title": "Demo"]))
+        pane.receive(PaneFrames.set("pane_1", seq: 0, blocks: [
+            ["name": "h", "text": ["markdown": "Demo", "heading": ["level": 1, "subtitle": "a node's pane"]]],
+            ["name": "stats", "layout": ["stack": ["horizontal": true, "children": [Self.stat(0), Self.meter(40)]]]],
+            ["name": "act", "input": ["actions": ["buttons": [["id": "tap", "title": "Tap"], ["id": "swap", "title": "Swap", "tone": "TONE_WARN"]]]]],
+            ["name": "rows", "list": ["style": "STYLE_ROWS", "items": rows(n)]]]))
         return pane
     }
 
@@ -45,7 +55,7 @@ final class PaneSpeedTests: XCTestCase {
         view.displayIfNeeded()
     }
 
-    func testAPatchIsDrawnWithinAFrame() {
+    func testAnEditIsDrawnWithinAFrame() {
         let pane = pane(rows: 300)
         let (window, view) = host(pane)
         defer { window.orderOut(nil) }
@@ -53,16 +63,16 @@ final class PaneSpeedTests: XCTestCase {
         var times: [Double] = []
         for i in 1...30 {
             let t0 = CACurrentMediaTime()
-            pane.receive(["t": "pane", "id": "pane_1", "seq": i, "op": "patch",
-                          "patch": [["op": "replace", "path": "/b/count/value", "value": i]]])
+            pane.receive(PaneFrames.edit("pane_1", seq: UInt64(i), [["replace": ["block": Self.stat(Double(i))]]]))
             settle(view)
             times.append((CACurrentMediaTime() - t0) * 1000)
         }
         let sorted = times.sorted()
         let median = sorted[sorted.count / 2], p90 = sorted[sorted.count * 9 / 10]
-        print("PANE patch to screen, 300 rows: median \(String(format: "%.1f", median)) ms, p90 \(String(format: "%.1f", p90)) ms")
+        print("PANE edit to screen, 300 rows: median \(String(format: "%.1f", median)) ms, p90 \(String(format: "%.1f", p90)) ms")
         // 2.6 ms on an idle Mac, 12.6 ms with other builds running: two frames is the line a slow change crosses
-        XCTAssertLessThan(median, 33.4, "a patch is drawn within two frames at 60 Hz, even on a busy Mac")
+        XCTAssertFalse(pane.stale, "every edit applied")
+        XCTAssertLessThan(median, 33.4, "an edit is drawn within two frames at 60 Hz, even on a busy Mac")
     }
 
     /// A node's session, drawn frame by frame (MB_PANE_DEMO=1): JPEGs in the log as pane-NNNNN, for a video
@@ -85,25 +95,25 @@ final class PaneSpeedTests: XCTestCase {
                 frame += 1
             } while Date() < end
         }
-        var seq = 1
-        func send(_ patch: [[String: Any]]) {
-            pane.receive(["t": "pane", "id": "pane_1", "seq": seq, "op": "patch", "patch": patch])
+        var seq: UInt64 = 1
+        func send(_ edits: [[String: Any]]) {
+            pane.receive(PaneFrames.edit("pane_1", seq: seq, edits))
             seq += 1
         }
         shoot(1)
-        for i in 1...6 {                                              // taps counting up, the meter filling
-            send([["op": "replace", "path": "/b/count/value", "value": i], ["op": "replace", "path": "/b/hours/value", "value": 40 + i * 9]])
-            if i == 5 { send([["op": "replace", "path": "/b/hours/tone", "value": "warn"]]) }
+        for i in 1...6 {                                              // taps counting up, the meter filling, warm from 5
+            send([["replace": ["block": Self.stat(Double(i))]],
+                  ["replace": ["block": Self.meter(Double(40 + i * 9), tone: i >= 5 ? "TONE_WARN" : "TONE_GOOD")]]])
             shoot(0.4)
         }
-        send([["op": "add", "path": "/b/rows/items/0", "value": ["id": "new", "title": "A row the node added", "badge": "new", "tone": "info"]]])
+        send([["putItems": ["block": "rows", "items": [["list": ["id": "new", "title": "A row the node added", "badge": "new", "tone": "TONE_INFO"]]]]]])
         shoot(1)
-        send([["op": "remove", "path": "/b/rows/items/3"]])
+        send([["removeItems": ["block": "rows", "ids": ["r3"]]]])
         shoot(1)
-        pane.receive(["t": "pane", "id": "pane_1", "seq": seq, "op": "refused", "input": 1, "reason": "rota decides when to swap"])
+        pane.receive(PaneFrames.pane("pane_1", seq: seq, "refused", ["input": "1", "reason": "rota decides when to swap"]))
         seq += 1
         shoot(1.2)
-        pane.receive(["t": "pane_ctl", "id": "pane_1", "op": "closed", "reason": "node_gone", "as_of": "2026-10-09T08:05:00Z"])
+        pane.receive(PaneFrames.ctl("pane_1", "closed", ["reason": "node_gone", "asOf": "2026-10-09T08:05:00Z"]))
         shoot(1.5)
         print("PANE demo: \(frame) frames")
     }

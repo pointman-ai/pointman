@@ -3,7 +3,7 @@ import SwiftUI
 // A `board` pane (panes.md, "Boards"; MB-342): a tracker's board, translated by its extension into
 // core's item fields, drawn by the same kanban as core's projects (KanbanView, ProjectBoard.swift).
 // Its gestures go to the node as inputs (move, rank, open); a moved card goes to its new place at
-// once and settles where the node's patch puts it, or springs back with the tool's reason.
+// once and settles where the node's edit puts it, or springs back with the tool's reason.
 // Shared with the Mac.
 
 /// A board pane's content: `{project, states, items, groups}`, its items as core's cards.
@@ -47,7 +47,7 @@ struct PaneBoard: Hashable {
         let name: String
     }
 
-    /// A comment on a card (an `open`'s patch).
+    /// A comment on a card (an `open`'s answer).
     struct Comment: Hashable {
         let author: String?
         let body: String
@@ -133,13 +133,13 @@ struct PaneBoard: Hashable {
             let state = i["state"]?.string
             guard let category = i["category"]?.string ?? states.first(where: { $0.name == state })?.category else { return nil }
             seen.insert(id)
-            return BoardV1.Item(category: category, createdAt: "", id: id, kind: i["kind"]?.string ?? "task",
-                                level: i["level"]?.string ?? "task", links: i["url"]?.string.map { BoardV1.Item.LinksPayload.strings([$0]) },
-                                owner: .string(i["owner"]?.string), parent: .string(i["parent"]?.string), priority: i["priority"]?.string,
-                                project: .string(p["key"]?.string), rank: i["rank"]?.string ?? "", ready: true, ref: i["ref"]?.string,
-                                revision: 0, sprint: .string(i["sprint"]?.string),
-                                state: state ?? ProjectColumn(rawValue: category)?.title ?? category,
-                                target: i["target"]?.string, title: i["title"]?.string ?? "", updatedAt: "")
+            return BoardV1.Item(id: id, level: i["level"]?.string ?? "task", kind: i["kind"]?.string ?? "task",
+                                title: i["title"]?.string ?? "", state: state ?? ProjectColumn(rawValue: category)?.title ?? category,
+                                category: category, ref: i["ref"]?.string, rank: i["rank"]?.string ?? "", ready: true,
+                                priority: i["priority"]?.string, target: i["target"]?.string,
+                                ownerRef: i["owner"]?.string.map(ItemRef.init), parentRef: i["parent"]?.string.map(ItemRef.init),
+                                projectRef: p["key"]?.string.map(ItemRef.init), sprintRef: i["sprint"]?.string.map(ItemRef.init),
+                                linkRefs: i["url"]?.string.map { [ItemRef($0)] } ?? [])
         }
     }
 
@@ -280,7 +280,7 @@ final class PaneBoardSource: BoardSource {
         show(id, Early(state: state.name, category: state.category, before: nil, was: node, move: moves + 1))
     }
 
-    /// the card shown in full (its detail comes as a patch on it); nil: none
+    /// the card shown in full (its detail comes as an edit putting it again); nil: none
     var opened: String?
 
     func open(_ id: String) {
@@ -352,8 +352,8 @@ final class PaneBoardSource: BoardSource {
     /// cards on their way, as placeholders in their column
     private func addingCards(in column: ProjectColumn) -> [BoardV1.Item] {
         adding.filter { $0.category == column.rawValue }.map { a in
-            BoardV1.Item(category: a.category, createdAt: "", id: "adding:\(a.at)", kind: "task", level: "task", rank: "",
-                         ready: true, revision: 0, state: "Adding…", title: a.title, updatedAt: "")
+            BoardV1.Item(id: "adding:\(a.at)", level: "task", kind: "task", title: a.title, state: "Adding…", category: a.category,
+                         ready: true)
         }
     }
 
@@ -587,7 +587,7 @@ private struct PaneKanban: View {
                 .id(refused.revision)
             }
         }
-        // the node's changes (a patch, a set, a refusal's snap-back) move cards rather than redraw them
+        // the node's changes (an edit, a set, a refusal's snap-back) move cards rather than redraw them
         .animation(PaneBoardSource.motion, value: pane.revision)
         .animation(.easeInOut(duration: 0.25), value: away)
         .animation(.snappy(duration: 0.25), value: refused?.revision)

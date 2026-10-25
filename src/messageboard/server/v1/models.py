@@ -272,7 +272,7 @@ class Permission(BaseModel):
 
 
 class PostItemOut(BaseModel):
-    """The project item a post is about (post_message's task_id; MB-526): its chip opens the item."""
+    """The project item a post is about (create_post's task; MB-526): its chip opens the item."""
     id: str = Field(examples=["item_412"])
     ref: str | None = Field(None, examples=["PFE-12"])
     title: str
@@ -297,31 +297,22 @@ class PostOut(BaseModel):
     text: str
     created_at: str
     edited_at: str | None = None
-    kind: str = Field("message", description="message | chart | … (the apps draw a chart from `chart`)")
+    kind: str = Field("message", description="message | chart | spawn | question | …: what made it")
     files: list[AttachedFileOut] = Field([], description="the files attached, in order")
     reactions: list[ReactionOut] = Field([], description="in the order they were first added")
     mentions: list[str] = Field([], description="who it @mentions (handles)")
     refs: list[TextRefOut] = Field([], description="what its text names, each a span and its object (MB-613); "
                                                    "empty for an older post until the backfill reaches it")
     decision: DecisionOut | None = None
-    secret_request: dict | None = Field(None, description="an agent asking for a secret (request_secret): {name, "
+    secret_request: dict | None = Field(None, description="an agent asking for a secret (ask_secret): {name, "
                                                           "why, by, status: open | stored, stored_by}; the apps "
                                                           "draw it as a card with Add it")
-    chart: dict | None = Field(None, description="a chart post's spec (charts.md)")
     machine: str | None = Field(None, description="the computer an agent posted from")
     extension: dict | None = Field(None, description="an extension's answer (MB-276): {id, name, command, machine, "
                                                      "asked_by, status: running | done | failed, error?, problems?, "
                                                      "tapped_by?, tapped?, asked_on? (the asking app's device), "
                                                      "pane? {open, at}: the pane its answer opened, at that address "
                                                      "on that device (EXT-16)}")
-    blocks: list[dict] | None = Field(None, description="version 1, an extension's answer, drawn in place of `text` "
-                                                        "(MB-276): text {markdown}, chart {spec: chart/v1}, actions "
-                                                        "{buttons: [{title, command, params, confirm?}]}; a button is "
-                                                        "POST …/posts/{id}/actions/{n}. Version 2, a post's own (NewPost."
-                                                        "blocks): display blocks v2 (docs/dev/panes.md), drawn under "
-                                                        "`text`, with no buttons or other input")
-    blocks_version: int | None = Field(None, description="the blocks' version, 1 or 2: an app that doesn't know it draws "
-                                                         "`text` alone")
     question: QuestionOut | None = Field(None, description="a question an agent's session is waiting on (kind "
                                                            "question): the apps draw it as a card with its options")
     permission: Permission | None = Field(None, description="a permission rule asked for in a machine's settings "
@@ -338,7 +329,7 @@ class PostOut(BaseModel):
                                                                   "another fetch")
     side: "SideOut | None" = Field(None, description="a side thread's root (one reply or more): its line under the "
                                                      "post")
-    item: PostItemOut | None = Field(None, description="the project item it's about (its task_id, or the item whose "
+    item: PostItemOut | None = Field(None, description="the project item it's about (the task it was posted with, or the item whose "
                                                        "own thread it's in): a chip that opens it")
     items: list[PostItemOut] = Field([], description="every project item it's about, once each: `item` first, then "
                                                      "each its text names, in the order written (MB-618). Each "
@@ -1113,6 +1104,8 @@ class AvailableOut(BaseModel):
     last_post: LastSeenOut | None = Field(None, description="where they last posted in a channel")
     score: float = Field(0.0, description="how good a suggestion they are here (the list is best first): "
                                           "posted in the thread or channel, mentioned and answered, recent, available")
+    limited: dict | None = Field(None, description="out of usage now (unheard.limits): its account's limit, with "
+                                                   "resets_at when the node said it")
 
 
 class AgentLimits(BaseModel):
@@ -1345,7 +1338,7 @@ class UnregisteredAgentOut(BaseModel):
     """An agent that posts under its name but that nothing wakes: no machine and folder in the registry."""
     id: str = Field(examples=["mem_42"])
     handle: str
-    session: bool = Field(description="a Claude Code session's member that chose a name (set_name), not an agent "
+    session: bool = Field(description="a Claude Code session's member that chose a name (update_me), not an agent "
                                       "with a token of its own")
     open: bool = Field(description="its session is open now (it reads the board itself until it closes)")
     machine: str | None = Field(None, description="where it seems to run: its session's machine, as reported")
@@ -1453,7 +1446,7 @@ class NewSecret(BaseModel):
     access: list[str] = Field([], description="handles that may use it besides you")
     expires_hours: float | None = Field(None, gt=0, le=vault.HOURS_MAX, description="only for something short-lived")
     note: str = Field("", max_length=300)
-    request: str | None = Field(None, description="the post of an agent's request_secret, which this answers")
+    request: str | None = Field(None, description="the post of an agent's ask_secret, which this answers")
     thread: str | None = Field(None, examples=["thr_649"],
                                description="the thread it was added in: once it's sealed, core says there that "
                                            "it's in the vault (its name, version and who may use it, never the "
@@ -2655,7 +2648,7 @@ class NewTerminal(BaseModel):
                                             "of a prompt (EXT-16). At most 1024 characters, no control "
                                             "characters; only in a signed open, and signed")
     cols: int = Field(ge=1, le=1000)
-    rows: int = Field(ge=1, le=1000)
+    rows: int = Field(ge=1, le=500)       # as the node opens it (terminals.rs) and takes a resize
     sealed_key: str = Field(max_length=200, description="a fresh random 32-byte key, sealed to the machine's key "
                                                         "(docs/dev/terminals.md)")
     open_id: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{16,64}$",

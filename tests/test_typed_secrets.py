@@ -1,0 +1,243 @@
+"""The vault's calls from secrets_service.proto (TYPES-5, docs/dev/types.md): through /next, over today's /v1 routes.
+A person stores a version from an app and seals it there; who may use an item changes by adding and taking away;
+an item is revealed only to the app that asks. Never a value: names, holders, machines and sealed copies only. An
+agent asks for a secret, gives up access and revokes what it stored (ask_secret, revoke_secret: TYPES-7)."""
+
+import json
+
+from messageboard.server import db
+from tests.test_board import channel_id, env  # noqa: F401  (a fixture)
+from tests.test_secret_reveal import NAME, hello, in_background, signed, vault  # noqa: F401  (vault: a fixture)
+from tests.test_sign_ins import claim, finish, setup
+from tests.test_terminals import core, next_of, stream  # noqa: F401  (core: a fixture)
+from tests.test_typed_permissions import ask_of, newest
+from tests.test_v1 import app_token, text_of
+
+NEXT = "/v1/workspaces/ws_1"
+
+
+def machines(env):
+    conn = db.connect(env["data"] / "board.db")
+    for machine in ("studio", "nixos"):
+        conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
+                     "VALUES (?, ?, 'mac', 0, ?)", (machine, f"age1{machine}", f"age1{machine}"))
+    return conn
+
+
+def test_a_secret_stored_sealed_shared_and_revoked_through_the_typed_routes(env):  # noqa: F811
+    c, james, scene = env["client"], env["james"], env["scene"]
+    app = app_token(env["data"], "james", "iphone")
+    conn = machines(env)
+    r = c.post(f"{NEXT}/secrets/GRAFANA_API_KEY/versions", headers=app, json={"access": [{"handle": "scene"}]})
+    assert r.status_code == 201, r.text
+    made = r.json()
+    version = made["secretVersion"]
+    assert version["id"]["value"].startswith("sec_") and version["secret"] == "GRAFANA_API_KEY"
+    assert version["version"] == 1 and version["status"] == "STATUS_READING"
+    assert made["sealTo"] == [{"machine": {"value": "nixos"}, "key": "age1nixos"},
+                              {"machine": {"value": "studio"}, "key": "age1studio"}]
+    assert c.post(f"{NEXT}/secrets/X/versions", headers=scene, json={}).status_code == 403    # a person's, in an app
+
+    seals = {"seals": [{"machine": {"value": "studio"}, "sealed": "SEALED-studio"},
+                       {"machine": {"value": "nixos"}, "sealed": "SEALED-nixos"}]}
+    url = f"{NEXT}/secrets/GRAFANA_API_KEY/versions/{version['id']['value']}:seal"
+    assert c.post(url, headers=scene, json=seals).status_code == 403
+    assert c.post(f"{NEXT}/secrets/OTHER/versions/{version['id']['value']}:seal", headers=app,
+                  json=seals).status_code == 404                                   # the version is another item's
+    r = c.post(url, headers=app, json=seals)
+    assert r.status_code == 200, r.text
+    secret = r.json()["secret"]
+    handles = {m["id"]["value"]: m["handle"] for m in r.json()["linked"]["members"]}
+    assert secret["name"] == "GRAFANA_API_KEY" and secret["kind"] == "KIND_VALUE" and secret["version"] == 1
+    assert [handles[m["value"]] for m in secret["access"]] == ["james", "scene"]
+    assert secret["machines"] == [{"value": "nixos"}, {"value": "studio"}] and secret["versions"][0]["status"] == "STATUS_READY"
+    assert secret["log"][0]["action"] == "ACTION_STORED"
+    assert c.post(url, headers=app, json=seals).status_code == 409                 # once
+    assert "SEALED" not in json.dumps(secret)                                      # never a sealed copy back
+
+    # read: people see every item; an agent, those it may use
+    listed = c.get(f"{NEXT}/secrets", headers=james)
+    assert listed.status_code == 200, listed.text
+    assert [s["name"] for s in listed.json()["secrets"]] == ["GRAFANA_API_KEY"]
+    got = c.get(f"{NEXT}/secrets/GRAFANA_API_KEY", headers=scene, params={"logLimit": 1})
+    assert got.status_code == 200 and len(got.json()["secret"]["log"]) == 1, got.text
+    # who may use it: taken away and added back, by id or handle
+    scene_id = next(k for k, h in handles.items() if h == "scene")
+    r = c.patch(f"{NEXT}/secrets/GRAFANA_API_KEY", headers=app, json={"accessRemove": [{"id": {"value": scene_id}}]})
+    assert r.status_code == 200, r.text
+    assert [m["value"] for m in r.json()["secret"]["access"]] != [] and scene_id not in str(r.json()["secret"]["access"])
+    assert c.get(f"{NEXT}/secrets/GRAFANA_API_KEY", headers=scene).status_code == 404   # an agent off its list
+    assert c.get(f"{NEXT}/secrets", headers=scene).json().get("secrets", []) == []
+    r = c.patch(f"{NEXT}/secrets/GRAFANA_API_KEY", headers=app, json={"accessAdd": [{"handle": "@scene"}]})
+    assert scene_id in str(r.json()["secret"]["access"])
+    assert c.patch(f"{NEXT}/secrets/GRAFANA_API_KEY", headers=scene,
+                   json={"accessAdd": [{"handle": "editor"}]}).status_code == 403
+    assert c.patch(f"{NEXT}/secrets/GRAFANA_API_KEY", headers=app,
+                   json={"accessAdd": [{"handle": "nobody"}]}).status_code == 404
+
+    # revoked: nothing can use it
+    assert c.post(f"{NEXT}/secrets/GRAFANA_API_KEY:revoke", headers=scene).status_code == 403
+    r = c.post(f"{NEXT}/secrets/GRAFANA_API_KEY:revoke", headers=app)
+    assert r.status_code == 200 and r.json() == {}, r.text                       # saved nowhere as a file
+    assert c.get(f"{NEXT}/secrets/GRAFANA_API_KEY", headers=james).status_code == 404
+    assert not conn.execute("SELECT 1 FROM secret_seals").fetchone()
+
+
+def test_the_vault_listed_a_page_at_a_time(env):  # noqa: F811
+    c, james = env["client"], env["james"]
+    app = app_token(env["data"], "james", "iphone")
+    machines(env)
+    for name in ("A_KEY", "B_KEY", "C_KEY"):
+        made = c.post(f"{NEXT}/secrets/{name}/versions", headers=app, json={}).json()["secretVersion"]
+        c.post(f"{NEXT}/secrets/{name}/versions/{made['id']['value']}:seal", headers=app,
+               json={"seals": [{"machine": {"value": "studio"}, "sealed": "S"}]})
+    every = [s["name"] for s in c.get(f"{NEXT}/secrets", headers=james).json()["secrets"]]
+    first = c.get(f"{NEXT}/secrets", headers=james, params={"limit": 2}).json()
+    assert [s["name"] for s in first["secrets"]] == every[:2] and first["page"]["next"] == every[1]
+    rest = c.get(f"{NEXT}/secrets", headers=james, params={"after": first["page"]["next"]}).json()
+    assert [s["name"] for s in rest["secrets"]] == every[2:] and "page" not in rest
+    assert c.get(f"{NEXT}/secrets", headers=james, params={"after": "NOPE"}).status_code == 422
+
+
+def test_what_the_typed_vault_routes_refuse(env):  # noqa: F811
+    c = env["client"]
+    app = app_token(env["data"], "james", "iphone")
+    machines(env)
+    for path, body, field in ((f"{NEXT}/secrets/-bad/versions", {}, "secret"),
+                              (f"{NEXT}/secrets/K/versions", {"note": "x" * 301}, "note"),
+                              (f"{NEXT}/secrets/K/versions", {"expiresIn": "0s"}, "expires_in"),
+                              (f"{NEXT}/secrets/K/versions", {"expiresIn": f"{366 * 86400}s"}, "expires_in"),
+                              (f"{NEXT}/secrets/K/versions/sec_1:seal", {"seals": []}, "seals"),
+                              (f"{NEXT}/secrets/K/versions/sec_1:seal", {"seals": [{"machine": {"value": "studio"}}]}, "seals")):
+        r = c.post(path, headers=app, json=body)
+        assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"].startswith(field), (body, r.text)
+    assert c.post(f"{NEXT}/secrets/K/versions", headers=app, json={"name": "K"}).status_code == 400   # the path names it
+    r = c.post(f"{NEXT}/secrets/K/versions", headers=app, json={"expiresIn": "3600s", "thread": {"value": "thr_99999"}})
+    assert r.status_code == 404                                                     # /v1's own check
+
+
+def test_an_item_revealed_to_the_app_through_the_typed_route(vault):  # noqa: F811
+    c, james, v = vault["c"], vault["james"], vault
+    url = f"{NEXT}/secrets/{NAME}:reveal"
+    assert c.post(url, headers=v["scene"], json={"signed": signed(v)}).status_code == 403   # a person's
+    assert c.post(url, headers=james, json={}).status_code == 422                           # always signed
+    with stream(c, v["tokens"]["laptop"], hello("laptop")) as laptop:
+        body = signed(v)
+        t, out = in_background(lambda: c.post(url, headers=james, json={"signed": body}))
+        cmd = next_of(laptop, "command")
+        assert cmd["kind"] == "secret.reveal" and cmd["params"]["signed"] == body             # unchanged
+        laptop.send_json({"t": "call", "id": cmd["id"], "method": "PATCH", "path": f"/v1/node/requests/{cmd['id']}",
+                          "body": {"status": "done", "result": {"sealed": "sealed-to-the-app"}}})
+        t.join(15)
+        r = out["r"]
+        assert r.status_code == 200 and r.json() == {"sealed": "sealed-to-the-app", "machine": {"value": "laptop"}}, r.text
+
+
+def test_a_sign_in_read_and_answered_through_the_typed_routes(env):  # noqa: F811
+    c, mac = env["client"], env["mac"]
+    _, app = setup(env)
+    r = c.post(f"{NEXT}/signIns", json={"extension": {"value": "rota"}, "nodes": [{"value": "studio"}], "form": "claude"},
+               headers=app)
+    assert r.status_code == 201, r.text
+    s = r.json()["signIn"]["id"]["value"]
+    start = claim(c, mac, "credential.sign_in")
+    finish(c, mac, start, {"url": "https://claude.ai/oauth?x=1", "prompt": "Paste the code", "item": "rota.work"})
+    r = c.get(f"{NEXT}/signIns/{s}", headers=app)
+    assert r.status_code == 200, r.text
+    got = r.json()["signIn"]
+    assert got["id"] == {"value": s} and got["state"] == "STATE_CODE" and got["secret"] == "rota.work"
+    assert got["url"] == "https://claude.ai/oauth?x=1" and got["job"]["value"].startswith("job_")
+    url = f"{NEXT}/signIns/{s}:answer"
+    assert c.post(url, headers=env["scene"], json={"code": "abc-123"}).status_code == 403    # a person's
+    assert c.post(url, headers=app, json={"code": ""}).status_code == 422
+    r = c.post(url, headers=app, json={"code": "abc-123"})
+    assert r.status_code == 200 and r.json()["signIn"]["state"] == "STATE_STORING", r.text
+    assert c.post(url, headers=app, json={"code": "again"}).status_code == 409
+    assert c.get(f"{NEXT}/signIns/sgn_99999", headers=app).status_code == 404
+    # its node takes the code, once, so none outlives this test (core keeps them in memory: typespeople, [19825])
+    claim(c, mac, "credential.code")
+    assert c.get(f"/v1/node/sign-ins/{s}/code", params={"machine": "studio"}, headers=mac).json() == {
+        "code": "abc-123"}
+
+
+def stored(env, name, access=()):
+    """`name` stored by James from the app and sealed to studio, for him and `access`."""
+    c, app = env["client"], app_token(env["data"], "james", "iphone")
+    made = c.post(f"{NEXT}/secrets/{name}/versions", headers=app,
+                  json={"access": [{"handle": h} for h in access]}).json()["secretVersion"]
+    r = c.post(f"{NEXT}/secrets/{name}/versions/{made['id']['value']}:seal", headers=app,
+               json={"seals": [{"machine": {"value": "studio"}, "sealed": "S"}]})
+    assert r.status_code == 200, r.text
+    return app
+
+
+def access(env, name) -> list[str]:
+    r = env["client"].get(f"{NEXT}/secrets/{name}", headers=env["james"])
+    handles = {m["id"]["value"]: m["handle"] for m in r.json()["linked"]["members"]}
+    return [handles[m["value"]] for m in r.json()["secret"]["access"]]
+
+
+def test_an_agent_gives_up_access_and_revokes_what_it_stored(env):  # noqa: F811
+    c, scene, editor = env["client"], env["scene"], env["editor"]   # (both agents here)
+    machines(env)
+    app = stored(env, "GRAFANA_API_KEY", access=["scene", "editor"])
+    url = f"{NEXT}/secrets/GRAFANA_API_KEY:revoke"
+    # the whole item: only whoever stored it first
+    r = c.post(url, headers=scene)
+    assert r.status_code == 403 and "only @james (who stored it)" in r.json()["error"]["message"], r.text
+    # one member's: anyone with access takes another's away, never the storer's; anyone gives up their own
+    assert c.post(url, headers=scene, json={"member": {"handle": "james"}}).json()["error"]["message"] == \
+        "@james stored GRAFANA_API_KEY: revoke it instead"
+    assert c.post(url, headers=scene, json={"member": {"handle": "nobody"}}).status_code == 404
+    r = c.post(url, headers=scene, json={"member": {"handle": "@editor"}})
+    assert r.status_code == 200 and r.json() == {}, r.text
+    assert access(env, "GRAFANA_API_KEY") == ["james", "scene"]
+    assert c.post(url, headers=editor, json={"member": {"handle": "scene"}}).status_code == 404   # it can't see it now
+    scene_id = c.get("/v1/me", headers=scene).json()["me"]["id"]
+    assert c.post(url, headers=scene, json={"member": {"id": scene_id}}).status_code == 200
+    assert access(env, "GRAFANA_API_KEY") == ["james"]
+
+    # an agent revokes all of what it stored: nothing can use it, and it says where it was saved
+    stored(env, "SCENE_KEY")
+    sql = db.connect(env["data"] / "board.db")
+    sql.execute("UPDATE vault_items SET created_by = (SELECT id FROM members WHERE handle = 'scene') "
+                "WHERE name = 'SCENE_KEY'")
+    sql.execute("INSERT INTO vault_log (item, action, member_id, machine, detail, at) VALUES ('SCENE_KEY', 'saved', "
+                "NULL, 'studio', '~/a/.env', 0)")
+    r = c.post(f"{NEXT}/secrets/SCENE_KEY:revoke", headers=scene)
+    assert r.status_code == 200 and r.json() == {"saved": ["~/a/.env on studio"]}, r.text
+    assert c.get(f"{NEXT}/secrets/SCENE_KEY", headers=env["james"]).status_code == 404
+    # a person in an app still revokes as before: whoever stored it, or an owner or admin
+    assert c.post(url, headers=app).status_code == 200
+    assert c.get(f"{NEXT}/secrets/GRAFANA_API_KEY", headers=env["james"]).status_code == 404
+
+
+def test_an_agent_asks_for_a_secret_through_the_typed_route(env):  # noqa: F811
+    c, james, scene = env["client"], env["james"], env["scene"]
+    machines(env)
+    root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
+                  json={"title": "Dashboards", "body": "@scene build the Grafana board"}, headers=james).json()["id"]
+    ask = {"why": "to read the dashboards", "thread": {"value": f"thr_{root}"}}
+    r = c.post(f"{NEXT}/secrets/GRAFANA_API_KEY:ask", headers=scene, json=ask)
+    assert r.status_code == 200, r.text
+    post = r.json()["post"]["value"]
+    assert r.json() == {"post": {"value": post}}                         # (not in the vault yet)
+    card = newest(c, james, f"thr_{root}")
+    assert card["id"] == {"value": post} and card["author"] == c.get("/v1/me", headers=scene).json()["me"]["id"]
+    assert ask_of(card)["secret"]["name"] == "GRAFANA_API_KEY" and ask_of(card)["state"] == "STATE_OPEN"
+    # one in the vault already asks whoever stored it to let it use it; one it has is refused
+    app = stored(env, "DEER_API_KEY")
+    r = c.post(f"{NEXT}/secrets/DEER_API_KEY:ask", headers=scene, json=ask)
+    assert r.status_code == 200 and r.json()["stored"] is True, r.text
+    assert text_of(newest(c, james, f"thr_{root}")).startswith("@james may I use **DEER_API_KEY**?")
+    c.patch(f"{NEXT}/secrets/DEER_API_KEY", headers=app, json={"accessAdd": [{"handle": "scene"}]})
+    r = c.post(f"{NEXT}/secrets/DEER_API_KEY:ask", headers=scene, json=ask)
+    assert r.status_code == 400 and "you have DEER_API_KEY already" in r.json()["error"]["message"]
+    # an agent's, not a person's
+    for who in (app, james):
+        r = c.post(f"{NEXT}/secrets/GRAFANA_API_KEY:ask", headers=who, json=ask)
+        assert r.status_code == 403 and "for agents" in r.json()["error"]["message"], r.text
+    for body, field in (({**ask, "why": ""}, "why"), ({**ask, "why": "x" * 301}, "why"), ({"why": "x"}, "thread")):
+        r = c.post(f"{NEXT}/secrets/GRAFANA_API_KEY:ask", headers=scene, json=body)
+        assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == field, (body, r.text)
+    assert c.post(f"{NEXT}/secrets/-bad:ask", headers=scene, json=ask).status_code == 422

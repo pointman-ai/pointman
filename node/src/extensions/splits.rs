@@ -23,8 +23,10 @@ use sha2::{Digest, Sha256};
 use super::host::Finished;
 use super::outputs::{self, py_stem, Placed, Work};
 use super::Files;
+use crate::jobparams;
 use crate::media::{self, Profile};
 use crate::proto::Command;
+use crate::types::pointman::v1::RenderJoinParams;
 
 /// Core's job that joins a split render's parts (splits.py's JOIN).
 pub const JOIN: &str = "render.join";
@@ -206,14 +208,20 @@ pub async fn part_result(
 
 /// A split render's parts, from every machine that rendered them, as one video (extensions.py's
 /// `_join`): published as the render's file under Blender and posted where it was asked for. `say`
-/// puts a line on the job as it goes. The caption and core's answer to the publish.
-pub async fn join<F, Fut>(files: &dyn Files, cmd: &Command, node: &str, say: F) -> Result<(String, Value)>
+/// puts a line on the job as it goes. The caption and core's answer to the publish, as RenderJoinResult.
+pub async fn join<F, Fut>(
+    files: &dyn Files,
+    cmd: &Command,
+    p: &RenderJoinParams,
+    node: &str,
+    say: F,
+) -> Result<(String, Value)>
 where
     F: Fn(String) -> Fut,
     Fut: Future<Output = ()>,
 {
-    let parts = cmd.params["parts"].as_array().map(Vec::as_slice).unwrap_or_default();
-    if parts.is_empty() || parts.iter().any(|x| x["url"].as_str().is_none_or(str::is_empty)) {
+    let parts = p.parts.as_slice();
+    if parts.is_empty() || parts.iter().any(|x| x.url.as_deref().is_none_or(str::is_empty)) {
         bail!("a part has no preview to join");
     }
     say(format!("fetching {} parts", parts.len())).await;
@@ -221,11 +229,11 @@ where
     let mut got = Vec::new();
     for (i, x) in parts.iter().enumerate() {
         let dest = work.0.join(format!("part-{:03}.mp4", i + 1));
-        files.download(x["url"].as_str().unwrap_or_default(), &dest, None).await?;
+        files.download(x.url.as_deref().unwrap_or_default(), &dest, None).await?;
         got.push(dest);
     }
     say(format!("joining {} parts", parts.len())).await;
-    let name = cmd.params["name"].as_str().filter(|s| !s.is_empty()).unwrap_or("render");
+    let name = p.name.as_deref().filter(|s| !s.is_empty()).unwrap_or("render");
     let stem = py_stem(name);
     let (w, s) = (work.0.clone(), stem.clone());
     let mut build = tokio::task::spawn_blocking(move || {
@@ -238,8 +246,8 @@ where
     let mut frames: Vec<i64> = Vec::new();
     let mut on: Vec<(String, usize)> = Vec::new();
     for x in parts {
-        let these = frames_of(&text(&x["frames"]));
-        let machine = x["machine"].as_str().filter(|m| !m.is_empty()).unwrap_or("?");
+        let these = frames_of(x.frames.as_deref().unwrap_or_default());
+        let machine = x.machine.as_deref().filter(|m| !m.is_empty()).unwrap_or("?");
         match on.iter_mut().find(|(m, _)| m == machine) {
             Some((_, n)) => *n += these.len(),
             None => on.push((machine.to_string(), these.len())),
@@ -261,7 +269,7 @@ where
     let machines: Map<String, Value> = on.iter().map(|(m, n)| (m.clone(), json!(n))).collect();
     let frames_on: Vec<Value> = parts
         .iter()
-        .map(|x| json!({"machine": x.get("machine"), "frames": x.get("frames"), "folder": x.get("folder")}))
+        .map(|x| json!({"machine": x.machine, "frames": x.frames, "folder": x.folder.as_option()}))
         .collect();
     let said = json!({
         "sequence": true, "frames": frames.len(), "first_frame": first, "last_frame": last,
@@ -278,7 +286,12 @@ where
     };
     let body = outputs::body(placed, &caption, cmd.created_by.as_deref(), cmd.id, node);
     let published = files.publish(body, std::slice::from_ref(&work.0)).await?;
-    Ok((caption, published))
+    // core's answer, as RenderJoinResult (read as a job's result is: what isn't its type left out)
+    let result = match jobparams::result_pb(JOIN, &published) {
+        Ok(Some(r)) => jobparams::result_value(&r),
+        _ => published,
+    };
+    Ok((caption, result))
 }
 
 /// "1-20,25" is 1 to 20 and 25, in order, once each (core's splits.frames_of checked it already).
@@ -348,6 +361,25 @@ fn py_string(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// core's join as the fixture has it, read through RenderJoinParams; and core's answer to its publish as
+    /// RenderJoinResult.
+    #[test]
+    fn the_fixtures_join() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../proto/fixtures/jobs/render.join.json");
+        let job: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let p: RenderJoinParams = jobparams::params(&crate::jobs::fixture_params("render.join")).unwrap();
+        assert_eq!((p.render.value.as_str(), p.name.as_deref(), p.parts.len()), ("job_8800", Some("scene.blend"), 2));
+        let frames: Vec<i64> =
+            p.parts.iter().flat_map(|x| frames_of(x.frames.as_deref().unwrap_or_default())).collect();
+        assert_eq!(frames.len(), 40);
+        let on = |x: &crate::types::pointman::v1::render_join_params::Part| json!({"machine": x.machine, "frames": x.frames, "folder": x.folder.as_option()});
+        assert_eq!(on(&p.parts[0]), json!({"machine": "studio", "frames": "1-20", "folder": "/tmp/render-1"}));
+        assert_eq!(on(&p.parts[1]), json!({"machine": "nixos", "frames": "21-40", "folder": null}));
+        assert!(p.parts.iter().all(|x| x.url.as_deref().is_some_and(|u| u.starts_with("/media/"))));
+        let r = jobparams::result_pb(JOIN, &job["result"]).unwrap().unwrap();
+        assert_eq!(jobparams::result_value(&r), job["result"]);
+    }
 
     #[test]
     fn board_links() {
