@@ -168,6 +168,47 @@ message Task {
 - **Validation in the definition:** lengths, ranges and required fields as buf's protovalidate rules
   (`buf.validate.field`), checked on the way in.
 
+## References: `{id, name}` (TYPES-20)
+
+James, 21109 [21208], [21210]: be explicit about whether a reference is a name or an id. Every reference to an object
+is one message per kind, with the same two fields:
+
+```proto
+// A task: its id (core's; it never changes) and its name, the way people write it (a past ref finds it too).
+// In a request, exactly one of the two. In an answer, both.
+message TaskRef {
+  option (buf.validate.message).oneof = {fields: ["id", "name"], required: true};
+  string id = 1 [(buf.validate.field).string.pattern = "^task_[1-9][0-9]*$"];
+  string name = 2 [(buf.validate.field).string.pattern = "^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$"];
+}
+```
+
+| Kind | `id` | `name` |
+|---|---|---|
+| Member | `mem_7` | `scene` (a handle, no @) |
+| Workspace | `ws_1` | `james` (its slug) |
+| Project | `project_3` | `MB` |
+| Epic, task | `task_412` | `MB-12` |
+| Channel | `ch_2` | `general` (no #) |
+| Workflow | `flow_5` | `deploy-flow` |
+| Machine | `machine_4` (TYPES-19) | `mac-m4` |
+| Extension | `rota` | `rota` (its id is its name) |
+| Post, thread, file, version, run, job, pane, … | `thr_42` | none: only `id` |
+
+- **In a request: exactly one.** Both or neither is refused, saying which field. A past name (a moved task's old ref,
+  a renamed channel's old name) still finds it.
+- **In an answer: both, always** (only `id` for a kind with no name), so a reader never makes a second call to show a
+  name. `linked` keeps the rest of a summary (a title, a state, a picture).
+- **Programs keep `id`.** It never changes; `name` can, with a rename or a move.
+- **Stored: internal numbers only** (TYPES-19).
+- **A name is never shaped like an id** (`<prefix>_<digits>`), so an id is always unmistakable.
+- **Paths hold ids.** `GET /v1/workspaces/ws_1/tasks/task_412`. Each call addressed by a path also has a twin by name,
+  with the reference in the query: `GET /v1/workspaces/ws_1/tasks:get?task.name=MB-12`.
+- **The flat edges say which, by their names.** An MCP tool's input or a CLI flag is the name (`task="MB-12"`,
+  `--task MB-12`); the same with `_id` is the id (`task_id="task_412"`, `--task-id task_412`). One or the other.
+- **Generated from one table:** proto/tools/refs.toml lists each kind's prefix and name pattern, and gen.sh writes
+  every `…Ref` from it, so no two drift. `XId {value}` and today's oneof refs go.
+
 ## Where it fits
 
 ```
