@@ -133,8 +133,15 @@ impl End {
 enum Report {
     /// Everyone in, as it is when it's sent.
     State,
-    Caption { speaker: String, text: String, at: SystemTime },
-    Close { reason: End, detail: Option<String> },
+    Caption {
+        speaker: String,
+        text: String,
+        at: SystemTime,
+    },
+    Close {
+        reason: End,
+        detail: Option<String>,
+    },
 }
 
 /// One device's pane in a call.
@@ -584,8 +591,12 @@ impl Hosted {
     pub fn opened(&self, call: &str, pane: &str, person: &str, sound: Arc<CallPane>) -> Result<(), String> {
         let mut calls = self.calls.lock().unwrap();
         let c = calls.get_mut(call).ok_or_else(|| format!("{call} isn't hosted on this machine"))?;
-        let earlier: Vec<String> =
-            c.seats.iter().filter(|(p, s)| s.person == person && *p != pane && !s.replaced).map(|(p, _)| p.clone()).collect();
+        let earlier: Vec<String> = c
+            .seats
+            .iter()
+            .filter(|(p, s)| s.person == person && *p != pane && !s.replaced)
+            .map(|(p, _)| p.clone())
+            .collect();
         for p in &earlier {
             if let Some(s) = c.seats.get_mut(p) {
                 s.replaced = true;
@@ -864,12 +875,13 @@ impl Hosted {
     }
 
     async fn send_state(&self, call: &str, ws: &str) {
-        let members: Option<Vec<(String, bool, SystemTime, bool, bool)>> = self.calls.lock().unwrap().get(call).map(|c| {
-            let mut m: Vec<_> =
-                c.people.iter().map(|(h, p)| (h.clone(), false, p.joined_at, p.muted, p.hand)).collect();
-            m.extend(c.agents.iter().map(|(h, a)| (h.clone(), true, a.joined_at, false, false)));
-            m
-        });
+        let members: Option<Vec<(String, bool, SystemTime, bool, bool)>> =
+            self.calls.lock().unwrap().get(call).map(|c| {
+                let mut m: Vec<_> =
+                    c.people.iter().map(|(h, p)| (h.clone(), false, p.joined_at, p.muted, p.hand)).collect();
+                m.extend(c.agents.iter().map(|(h, a)| (h.clone(), true, a.joined_at, false, false)));
+                m
+            });
         let Some(members) = members else { return }; // ended: its close says the rest
         let mut out = vec![];
         for (handle, agent, at, muted, hand) in members {
@@ -1109,10 +1121,16 @@ mod tests {
         assert_eq!(out.status, "done", "{}", out.message);
         assert_eq!(r.hosted.ids(), ["call_7"], "the hello names it");
         // the engine readies it with its agents, and the first report (nobody in) makes it live
-        assert_eq!(r.engine.asked.lock().unwrap()[0], ("engine.start".into(), json!({"call": "call_7", "thread": "thr_4159", "agents": ["scout"]})));
+        assert_eq!(
+            r.engine.asked.lock().unwrap()[0],
+            ("engine.start".into(), json!({"call": "call_7", "thread": "thr_4159", "agents": ["scout"]}))
+        );
         until("live", || r.core.of("CallService.ReportCall").len() == 1).await;
         let live = &r.core.of("CallService.ReportCall")[0];
-        assert_eq!((live["workspace"]["value"].as_str(), live["call"]["value"].as_str()), (Some("ws_1"), Some("call_7")));
+        assert_eq!(
+            (live["workspace"]["value"].as_str(), live["call"]["value"].as_str()),
+            (Some("ws_1"), Some("call_7"))
+        );
         assert!(r.core.members().is_empty());
 
         // a pane opens for someone it doesn't host: refused
@@ -1184,21 +1202,37 @@ mod tests {
         assert!(kinds(&p1).contains(&"joined".to_string()), "James hears cairn come in");
 
         // call.invite: the engine brings the agents in
-        let out = r.hosted.perform(&job("call.invite", json!({"call": {"value": "call_7"}, "agents": ["design"]}))).await;
+        let out =
+            r.hosted.perform(&job("call.invite", json!({"call": {"value": "call_7"}, "agents": ["design"]}))).await;
         assert_eq!(out.status, "done", "{}", out.message);
-        assert_eq!(r.engine.asked.lock().unwrap().last().unwrap(), &("engine.invite".to_string(), json!({"call": "call_7", "agents": ["design"]})));
+        assert_eq!(
+            r.engine.asked.lock().unwrap().last().unwrap(),
+            &("engine.invite".to_string(), json!({"call": "call_7", "agents": ["design"]}))
+        );
 
         // call.show: every device shows it under whoever showed it
         let block = json!({"id": {"value": "block_9"}, "text": {"markdown": "the plan"}});
-        let out = r.hosted.perform(&job("call.show", json!({"call": {"value": "call_7"}, "post": {"value": "post_12"}, "blocks": [block], "by": "cairn"}))).await;
+        let out = r
+            .hosted
+            .perform(&job(
+                "call.show",
+                json!({"call": {"value": "call_7"}, "post": {"value": "post_12"}, "blocks": [block], "by": "cairn"}),
+            ))
+            .await;
         assert_eq!(out.status, "done", "{}", out.message);
         for p in [&p1, &p2] {
             let shown = p.held_for_test().into_iter().find(|e| e["kind"] == "block").expect("shown");
-            assert_eq!((shown["handle"].as_str(), shown["block"]["id"]["value"].as_str()), (Some("cairn"), Some("block_9")));
+            assert_eq!(
+                (shown["handle"].as_str(), shown["block"]["id"]["value"].as_str()),
+                (Some("cairn"), Some("block_9"))
+            );
         }
 
         // call.member: a hand goes up for everyone, and core hears; a mute too
-        let out = r.hosted.perform(&job("call.member", json!({"call": {"value": "call_7"}, "member": "james", "hand": true}))).await;
+        let out = r
+            .hosted
+            .perform(&job("call.member", json!({"call": {"value": "call_7"}, "member": "james", "hand": true})))
+            .await;
         assert_eq!(out.status, "done", "{}", out.message);
         assert_eq!(p2.held_for_test().last().unwrap(), &json!({"kind": "floor", "hands": ["james"]}));
         until("hand up", || r.core.members().iter().any(|m| m.0 == "mem_2" && m.3)).await;
@@ -1216,7 +1250,10 @@ mod tests {
         assert_eq!(kinds(&p3), ["members", "block", "floor", "speaking"]);
 
         // call.member left: their panes go
-        let out = r.hosted.perform(&job("call.member", json!({"call": {"value": "call_7"}, "member": "cairn", "left": true}))).await;
+        let out = r
+            .hosted
+            .perform(&job("call.member", json!({"call": {"value": "call_7"}, "member": "cairn", "left": true})))
+            .await;
         assert_eq!(out.status, "done", "{}", out.message);
         assert!(r.closed.lock().unwrap().contains(&("pane_2".to_string(), "left".to_string())));
         until("cairn out", || r.core.members().iter().all(|m| m.0 != "mem_4")).await;
@@ -1249,9 +1286,18 @@ mod tests {
         assert!(kinds(&p2).contains(&"joined".to_string()));
         // the engine sends each caption to every seat: core takes it once; partials and empty ones never
         for p in ["pane_1", "pane_2"] {
-            r.hosted.engine_event(p, &json!({"kind": "caption", "id": "scout-1", "handle": "scout", "text": "Hello both", "final": false}));
-            r.hosted.engine_event(p, &json!({"kind": "caption", "id": "scout-1", "handle": "scout", "text": "Hello both.", "final": true}));
-            r.hosted.engine_event(p, &json!({"kind": "caption", "id": "james-2", "handle": "james", "text": " ", "final": true}));
+            r.hosted.engine_event(
+                p,
+                &json!({"kind": "caption", "id": "scout-1", "handle": "scout", "text": "Hello both", "final": false}),
+            );
+            r.hosted.engine_event(
+                p,
+                &json!({"kind": "caption", "id": "scout-1", "handle": "scout", "text": "Hello both.", "final": true}),
+            );
+            r.hosted.engine_event(
+                p,
+                &json!({"kind": "caption", "id": "james-2", "handle": "james", "text": " ", "final": true}),
+            );
         }
         until("captioned", || !r.core.of("CallService.CaptionCall").is_empty()).await;
         tokio::time::sleep(Duration::from_millis(30)).await;

@@ -65,10 +65,15 @@ for line in sys.stdin:
 "#;
 
 fn python() -> &'static str {
-    ["/nix/store/xahxrjs30p3mw0a42bqg9ikgkikskw8m-python3-3.14.8/bin/python3", "/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
-        .into_iter()
-        .find(|p| Path::new(p).exists())
-        .expect("a python3 for the stand-in engine")
+    [
+        "/nix/store/xahxrjs30p3mw0a42bqg9ikgkikskw8m-python3-3.14.8/bin/python3",
+        "/usr/bin/python3",
+        "/opt/homebrew/bin/python3",
+        "/usr/local/bin/python3",
+    ]
+    .into_iter()
+    .find(|p| Path::new(p).exists())
+    .expect("a python3 for the stand-in engine")
 }
 
 /// A person's device: a P-256 key (as the Secure Enclave's), its fingerprint, and what it signs.
