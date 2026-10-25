@@ -244,7 +244,8 @@ message List {
 message Files {
   repeated FileRef files = 1;
   message FileRef {
-    FileRef file = 1;
+    // The file: refs.proto's FileRef, which this message's own name hides.
+    pointman.v1.FileRef file = 1;
     optional FileVersionRef version = 2;  // pinned; the latest when unset
     optional string alt = 3;
     // An image's size, in points: 1 to 4096 a side, as the apps draw it (a width of 5e18 trapped their image cache:
