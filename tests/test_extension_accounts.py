@@ -1,11 +1,14 @@
 """EXT-83: an extension posts as its own member, through the node that runs it, and a post carries what else it's
 about: tasks and pages outside Pointman (James, thread 6914 [21132]; shipwright [21137], [21151])."""
 from tests.test_board import env  # noqa: F401  (env is a fixture)
+from tests.test_needs import bind
 from tests.test_typed_conversations import NEXT, new_thread
 
 
 def running(env, ext: str = "spacesheep", machine: str = "studio") -> None:  # noqa: F811
-    """The node on `machine` says `ext` is running there (its heartbeat), as create_job reads it."""
+    """The node on `machine` says `ext` is running there (its heartbeat), as create_job reads it; its token speaks
+    for that machine, as its first report makes it."""
+    bind(env, machine)
     hb = {"hostname": machine, "extensions": [{"id": ext, "version": "0.7.0", "state": "running"}]}
     assert env["client"].post("/api/agent/heartbeat", json={"info": hb}, headers=env["mac"]).status_code == 200
 
@@ -29,3 +32,42 @@ def test_only_the_node_running_an_extension_posts_for_it(env):  # noqa: F811
     assert r.status_code == 403 and "only nodes set it" in r.text, r.text
     r = post(james, asExtension={"value": "spacesheep"})          # a person too
     assert r.status_code == 403 and "only nodes set it" in r.text, r.text
+
+
+def test_an_extensions_post_comes_from_its_robot_with_its_tasks_and_links(env):  # noqa: F811
+    from tests.test_typed_conversations import ok, project_task
+
+    c, james, mac = env["client"], env["james"], env["mac"]
+    task = project_task(c, james)
+    tid = new_thread(c, james, "Pages", "hi")["id"]["value"]
+    running(env)
+    page = "https://spacesheep.dev/space/971ae1ce?comment=49a23c7f"
+    body = {"thread": {"value": tid}, "blocks": [{"text": {"markdown": "@scene from spacesheep.dev: a comment"}}],
+            "asExtension": {"value": "spacesheep"}, "tasks": [{"ref": task["ref"]}], "links": [page]}
+    post = ok(c.post(f"{NEXT}/posts", headers=mac, json=body), 201)["post"]
+    assert post["links"] == [page] and post["tasks"] == [task["id"]]
+    robot = ok(c.get(f"{NEXT}/members/{post['author']['value']}", headers=james))["member"]
+    assert robot["handle"] == "spacesheep"
+    # the same robot each time, and the task lists the post among its own
+    again = ok(c.post(f"{NEXT}/posts", headers=mac, json={**body, "links": []}), 201)["post"]
+    assert again["author"] == post["author"] and "links" not in again
+    listed = ok(c.get(f"{NEXT}/posts", headers=james, params={"task": task["ref"]}))["posts"]
+    assert post["id"] in [p["id"] for p in listed]
+    # an extension's words never run as a command
+    r = c.post(f"{NEXT}/posts", headers=mac, json={**body, "blocks": [{"text": {"markdown": "/pin x"}}]})
+    assert r.status_code == 422 and "never a slash command" in r.text, r.text
+
+
+def test_anyone_may_give_a_post_tasks_and_links(env):  # noqa: F811
+    from tests.test_typed_conversations import ok, project_task
+
+    c, james, scene = env["client"], env["james"], env["scene"]
+    task = project_task(c, james)
+    tid = new_thread(c, james, "Pages", "hi")["id"]["value"]
+    post = ok(c.post(f"{NEXT}/posts", headers=scene, json={
+        "thread": {"value": tid}, "blocks": [{"text": {"markdown": "Done"}}], "tasks": [{"ref": task["ref"]}],
+        "links": ["https://example.com/a", "https://example.com/a"]}), 201)["post"]
+    assert post["tasks"] == [task["id"]] and post["links"] == ["https://example.com/a"]   # once each
+    r = c.post(f"{NEXT}/posts", headers=scene, json={
+        "thread": {"value": tid}, "blocks": [{"text": {"markdown": "x"}}], "links": ["http://example.com"]})
+    assert r.status_code == 422 and "links" in r.text, r.text                               # https only

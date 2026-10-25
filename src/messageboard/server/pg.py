@@ -1730,6 +1730,15 @@ CREATE TABLE IF NOT EXISTS items (
     channel_id bigint,
     UNIQUE (workspace_id, ref)
 );
+-- the tasks a post was given besides its own (EXT-83: CreatePost's and board.post's tasks), in the order given;
+-- with its own (messages.item_id) and those its words name (text_refs), what it's about (projects.about)
+CREATE TABLE IF NOT EXISTS post_tasks (
+    post_id bigint NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    item_id bigint NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    at integer NOT NULL,
+    PRIMARY KEY (post_id, item_id)
+);
+CREATE INDEX IF NOT EXISTS post_tasks_item ON post_tasks(item_id);
 CREATE INDEX IF NOT EXISTS items_project ON items(workspace_id, project_id, category);
 CREATE INDEX IF NOT EXISTS items_owner ON items(owner_id);
 CREATE INDEX IF NOT EXISTS items_sprint ON items(sprint_id);

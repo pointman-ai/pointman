@@ -649,14 +649,15 @@ def linked(conn, item_ids) -> dict[int, dict]:
 
 def about(ids: list[int]) -> tuple[str, list]:
     """The posts about these items, as (item_id, post_id) rows and their arguments: each post that carries one
-    (create_post's task, /v1's `item`, its own thread's) or names one in its text (text_refs; MB-618, James,
-    thread 1018 [19146]: agents name tasks in their words more often than they pass a task). A post that does
-    both is there once. A post only names an item of its own workspace (text_refs.find), so of its poster's."""
+    (create_post's task, /v1's `item`, its own thread's), was given one (its tasks, post_tasks: EXT-83) or names one
+    in its text (text_refs; MB-618, James, thread 1018 [19146]: agents name tasks in their words more often than
+    they pass a task). A post that does more than one is there once. A post only names an item of its own workspace (text_refs.find), so of its poster's."""
     marks = ",".join("?" * len(ids))
     return (f"""SELECT item_id, id AS post_id FROM messages WHERE item_id IN ({marks})
+                UNION SELECT item_id, post_id FROM post_tasks WHERE item_id IN ({marks})
                 UNION SELECT CAST(target AS BIGINT), owner_id FROM text_refs
                       WHERE owner = 'post' AND field = 'body' AND kind = 'item' AND target IN ({marks})""",
-            [*ids, *map(str, ids)])
+            [*ids, *ids, *map(str, ids)])
 
 
 # a task's posts, as its card lists and counts them (`about`): in channels (a DM's can carry or name it, but the

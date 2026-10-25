@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from pointman.v1 import conversations_pb2, ids_pb2, posts_service_pb2
 
-from ..server import board, decisions, ext_commands, node_binding, thread_status
+from ..server import board, decisions, ext_commands, node_binding, robots, thread_status
 from ..server import db as core_db
 from ..server.v1 import conversations as v1_conv
 from ..server.v1.common import ApiError
@@ -120,8 +120,19 @@ def extras(x: Call, req):
         needs.append(m["id"])
     waiting = [handle_of(x, ref, "waiting_on") for ref in req.waiting_on]
     expect = expect_words(req.expect) if req.HasField("expect") else None
+    # the tasks it's given besides its own, and the pages it links (EXT-83), checked before it's made
+    given = list(dict.fromkeys(v1_conv.task(x.c, x.w, item_key(t)) for t in getattr(req, "tasks", [])))
+    links = list(dict.fromkeys(getattr(req, "links", [])))
 
     def then(mid: int) -> None:
+        own = board.message(x.c, mid)["item_id"]
+        for at, item in enumerate(i for i in given if i != own):
+            x.c.execute("INSERT INTO post_tasks (post_id, item_id, at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                        (mid, item, at))
+        if links:
+            meta = core_db.loads(board.message(x.c, mid)["meta"], {}) or {}
+            meta["links"] = links
+            x.c.execute("UPDATE messages SET meta = ? WHERE id = ?", (core_db.dumps(meta), mid))
         if choice is not None:
             decisions.attach(x.c, mid, *choice)
         if needs:
@@ -155,13 +166,17 @@ def CreatePost(req: posts_service_pb2.CreatePostRequest, x: Call) -> posts_servi
     its decision, needs and promise (extras) in the same transaction."""
     ext = node_post(req, x)
     text, attachments = blockrows.check(x, req.blocks)
+    if ext and text.lstrip().startswith("/"):
+        raise ApiError(422, "invalid_request", "an extension's post is words, never a slash command")
     then = extras(x, req)
     body = checked(NewPost, text=text, files=[f"file_{a}" for a, _ in attachments],
                    reply_to=req.reply_to.value if req.HasField("reply_to") else None,
                    side_of=req.side_of.value if req.HasField("side_of") else None, side=req.side,
                    also_in_thread=req.also_in_thread, item=item_key(req.task) if req.HasField("task") else None)
+    author = robots.extension_robot(x.c, x.w.id, ext) if ext else None   # its own robot (EXT-83)
     q = v1_conv.post_reply(req.thread.value, body, x.request, req.request_id if req.HasField("request_id") else None,
-                           x.w, x.p, x.c, x.ctx, attachments=attachments, rows=list(req.blocks), then=then)
+                           x.w, x.p, x.c, x.ctx, attachments=attachments, rows=list(req.blocks), then=then,
+                           author=author)
     q = PostOut.model_validate(q) if isinstance(q, dict) else q
     [post], _ = posts_pb(x.c, [q])
     return posts_service_pb2.CreatePostResponse(post=post, linked=convert.linked(x, post))

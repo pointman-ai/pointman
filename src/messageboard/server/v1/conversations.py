@@ -215,9 +215,14 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
     questions = questions_out(c, [r["id"] for r in rows if r["kind"] == "question"])
     asked = permissions_out(c, [r["id"] for r in rows if r["kind"] == "permission"])
     found = text_refs.load(c, "post", ids)
-    # the items each is about: its own, then those its text names (MB-618), once each
-    about = {r["id"]: list(dict.fromkeys(i for i in [r["item_id"], *(int(f["target"]) for f in found.get(r["id"], [])
-                                                                       if f["kind"] == "item")] if i))
+    given: dict[int, list[int]] = {}   # the tasks it was given besides its own (EXT-83), in the order given
+    for r in c.execute(f"SELECT post_id, item_id FROM post_tasks WHERE post_id IN ({marks(ids)}) ORDER BY post_id, at",
+                       ids):
+        given.setdefault(r["post_id"], []).append(r["item_id"])
+    # the items each is about: its own, then those it was given, then those its text names (MB-618), once each
+    about = {r["id"]: list(dict.fromkeys(i for i in [r["item_id"], *given.get(r["id"], []),
+                                                     *(int(f["target"]) for f in found.get(r["id"], [])
+                                                       if f["kind"] == "item")] if i))
              for r in rows}
     items = projects.linked(c, [i for each in about.values() for i in each])
     pinned = post_pins.pinned(c, me, ids)
@@ -714,10 +719,11 @@ def reply(thr: str, body: NewPost, request: Request, idempotency_key: str | None
 
 def post_reply(thr: str, body: NewPost, request: Request, idempotency_key: str | None, w: Workspace, p,
                c: sqlite3.Connection, x, *, attachments: list[tuple[int, int | None]] | None = None, rows=None,
-               then=None):
+               then=None, author: int | None = None):
     """reply's work. A typed post gives its files as `attachments`, checked, its blocks as `rows` (board.post writes
     them), and `then(post id)`, which writes what else it has in the same transaction once an ordinary post is made
-    (not a command's)."""
+    (not a command's). `author`: another member it's from, an extension's robot posted by the node that runs it
+    (EXT-83), whose words never run as a command; the caller's access to the thread is what's checked."""
     root = thread_row(c, w, p, thr)
     attachments = attachable(c, request, w, p, body.files) if attachments is None else attachments
     reply_to = decode("post", body.reply_to) if body.reply_to else None
@@ -725,10 +731,11 @@ def post_reply(thr: str, body: NewPost, request: Request, idempotency_key: str |
     item = task(c, w, body.item)
 
     def make():
-        mid = command(c, p, body.text, root["id"], root["channel_id"], registry=_registry(request),
-                      workspace_id=w.id, ctx=request.app.state.ctx)
+        mid = None if author is not None else command(c, p, body.text, root["id"], root["channel_id"],
+                                                      registry=_registry(request), workspace_id=w.id,
+                                                      ctx=request.app.state.ctx)
         if mid is None:
-            mid = board.post(c, root["channel_id"], p.member_id, body.text, thread_id=root["id"],
+            mid = board.post(c, root["channel_id"], author or p.member_id, body.text, thread_id=root["id"],
                              attachments=attachments, reply_to=reply_to, side_of=side_of, side=body.side,
                              also_in_thread=body.also_in_thread, item_id=item, blocks=body.blocks, rows=rows)
             if then is not None:
