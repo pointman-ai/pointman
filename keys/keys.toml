@@ -1243,6 +1243,13 @@ doc = "In the editor: whether it's on once you save it (on, it runs as you)"
 on = ["mac"]
 
 [[action]]
+id = "workflows.reject"
+name = "Reject the Draft"
+keys = ["ctrl+cmd+delete"]
+doc = "In the editor: turn an agent's draft down; it stays a revision, doesn't run, and its agent is told"
+on = ["mac"]
+
+[[action]]
 id = "workflows.graph"
 name = "Graph or Steps"
 keys = ["opt+cmd+g"]

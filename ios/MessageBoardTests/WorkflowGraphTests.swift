@@ -67,7 +67,7 @@ final class WorkflowGraphTests: XCTestCase {
         XCTAssertEqual(run.value(g.wires[1], pass: nil)?.value, .string("AWS keys"))
         XCTAssertEqual(run.outcome("t"), "ran")
         XCTAssertEqual(run.outcome("p", pass: 2), "failed")
-        XCTAssertEqual(run.passes, 2)
+        XCTAssertEqual(run.passes(in: g), 2)
 
         let kind = try JSONDecoder().decode(WorkflowNodeKind.self, from: Data(#"""
         {"kind": "wake", "ports": [{"name": "in", "order": true, "required": true}, {"name": "agent", "type": "handle", "required": true, "literalOnly": true},
@@ -243,7 +243,7 @@ final class WorkflowGraphTests: XCTestCase {
         let f = try fixture("Loop")
         let run = try XCTUnwrap(f.dryRun)
         let item = try wire(f.graph, "f.item", "n.text")
-        XCTAssertEqual(run.passes, 3)
+        XCTAssertEqual(run.passes(in: f.graph), 3)
         XCTAssertEqual(run.values(item).compactMap(\.value?.string), ["MB-12 Fix the build", "MB-31 Write the docs", "MB-40 Retry the deploy"])
         XCTAssertEqual(run.value(item, pass: 2)?.value, .string("MB-31 Write the docs"))
         XCTAssertEqual(run.value(item, pass: nil)?.value, .string("MB-40 Retry the deploy"), "no time picked: its last")
@@ -262,7 +262,7 @@ final class WorkflowGraphTests: XCTestCase {
         XCTAssertEqual(run.outcome("p"), "skipped")
         XCTAssertEqual(run.value(try wire(f.graph, "sev.value", "i.a"), pass: nil)?.value, .string("high"))
         XCTAssertNil(run.outcome("ttl"), "a field nobody read has no outcome")
-        XCTAssertEqual(run.passes, 1)
+        XCTAssertEqual(run.passes(in: f.graph), 1)
     }
 
     // MARK: the keys' moves
@@ -334,9 +334,9 @@ final class WorkflowGraphTests: XCTestCase {
         XCTAssertTrue(editor.text.contains("[[node]]") && editor.text.contains(#"kind = "foreach""#))
         XCTAssertEqual(editor.runs.map(\.id), [7])
         XCTAssertEqual(editor.traced(nil)?.run.id, 7)
-        XCTAssertEqual(editor.traced(nil)?.trace.passes, 3)
+        XCTAssertEqual(editor.traced(nil)?.trace.passes(in: try XCTUnwrap(editor.graph)), 3)
         await editor.test(api)
-        XCTAssertEqual(editor.dryRun?.trace?.passes, 3)
+        XCTAssertEqual(editor.dryRun?.trace?.passes(in: try XCTUnwrap(editor.graph)), 3)
         XCTAssertTrue(core.asked.withLock { $0 }.contains { $0.hasSuffix("/workflows/stale-tasks/layout") })
     }
 
@@ -352,20 +352,102 @@ final class WorkflowGraphTests: XCTestCase {
         XCTAssertFalse(core.asked.withLock { $0 }.contains { $0.contains("/layout") }, "no graph: no layout asked for")
     }
 
-    /// Reject waits for core's RejectWorkflow (FLOW-11): until then it sends nothing; then it's a POST with the revision.
-    func testRejectWaitsForCore() async throws {
+    /// An agent's draft (FLOW-16): the editor reads core's diff with the file, and the revision that runs as a graph for
+    /// what a changed node was; Reject is RejectWorkflow, and the draft then no longer waits (`rejected_revision`).
+    func testTheEditorReadsADraftsDiffAndRejectsIt() async throws {
+        WorkflowGraphStandIn.rejected = []
+        defer { WorkflowGraphStandIn.rejected = [] }
         let (api, core) = standIn()
-        let editor = WorkflowEditor(name: "task-review")
+        let editor = WorkflowEditor(name: WorkflowGraphStandIn.draftName)
         await editor.load(api)
+        XCTAssertNil(editor.message)
         XCTAssertTrue(editor.draftWaiting)
-        XCTAssertFalse(WorkflowEditor.rejects)
+        XCTAssertEqual(editor.savedBy, "graph-builer")
+        let diff = try XCTUnwrap(editor.graphDiff, "core's diff")
+        XCTAssertEqual(diff.against, 3)
+        XCTAssertEqual(diff.nodesAdded.map(\.id), ["n"])
+        XCTAssertEqual(diff.nodesRemoved.map(\.id), ["w"])
+        XCTAssertEqual(diff.nodesChanged.map(\.id), ["p"])
+        XCTAssertEqual(editor.liveGraph?.node("w")?.kind, "wake", "the revision that runs, as a graph")
+        XCTAssertEqual(WorkflowGraphDiff.change(diff.nodesChanged[0], from: editor.liveGraph?.node("p")), "its literals changed: text")
+        XCTAssertTrue(WorkflowEditor.rejects, "core takes Reject since 3abeab4d")
         let rejected = await editor.reject(api)
-        XCTAssertFalse(rejected)
-        XCTAssertFalse(core.asked.withLock { $0 }.contains { $0.hasSuffix(":reject") })
-        WorkflowEditor.rejects = true
-        defer { WorkflowEditor.rejects = false }
-        _ = await editor.reject(api)
-        XCTAssertTrue(core.asked.withLock { $0 }.contains("POST /v1/workspaces/ws_1/workflows/task-review:reject 5"))
+        XCTAssertTrue(rejected, editor.message ?? "")
+        XCTAssertTrue(core.asked.withLock { $0 }.contains { $0.hasPrefix("POST ") && $0.hasSuffix("/workflows/alert-draft:reject") })
+        XCTAssertFalse(editor.draftWaiting, "turned down, it no longer waits")
+        XCTAssertNil(editor.graphDiff)
+        let row = BoardV1.WorkflowListed(name: "x", title: "X", on: true, trigger: "webhook", revision: 4, liveRevision: 3)
+        XCTAssertTrue(WorkflowList.draftWaiting(row))
+        var turnedDown = row
+        turnedDown.rejectedRevision = 4
+        XCTAssertFalse(WorkflowList.draftWaiting(turnedDown))
+        turnedDown.rejectedRevision = 3
+        XCTAssertTrue(WorkflowList.draftWaiting(turnedDown), "a newer draft than the one turned down waits")
+    }
+
+    /// The draft's diff in the graph's own shapes: its marks, its removed nodes and wires put back to draw, what moved in a
+    /// changed node, and the list's lines; no wire's text is built to find it or parsed.
+    func testADraftsDiff() throws {
+        let d = try XCTUnwrap(WorkflowGraphStandIn.drafts.first)
+        let live = try fixture(d.live).graph
+        XCTAssertEqual(d.diff.mark(node: "n"), .added)
+        XCTAssertEqual(d.diff.mark(node: "p"), .changed)
+        XCTAssertEqual(d.diff.mark(node: "w"), .removed)
+        XCTAssertNil(d.diff.mark(node: "i"))
+        XCTAssertEqual(d.diff.mark(WorkflowGraph.Wire(from: "i.true", to: "w.in")), .removed)
+        XCTAssertEqual(d.diff.mark(WorkflowGraph.Wire(from: "ttl.value", to: "n.title", data: true, derived: true)), .added)
+        XCTAssertNil(d.diff.mark(WorkflowGraph.Wire(from: "t.fire", to: "i.in")))
+
+        let drawn = d.diff.drawn(over: d.graph)
+        XCTAssertEqual(drawn.nodes.count, d.graph.nodes.count + 1, "the removed wake is drawn from the diff's own shape")
+        XCTAssertEqual(drawn.node("w")?.with["agent"], .string("oncall"))
+        XCTAssertTrue(drawn.wires.contains { $0.from == "i.true" && $0.to == "w.in" })
+        let layout = WorkflowGraphLayout.make(drawn, kinds: kinds)
+        for w in drawn.wires { XCTAssertNotNil(WorkflowWireRoute(w, in: layout), w.key) }
+        XCTAssertLessThan(try XCTUnwrap(layout.placed["n"]).frame.minY, try XCTUnwrap(layout.placed["p"]).frame.minY, "true's side over false's")
+
+        XCTAssertEqual(WorkflowGraphDiff.change(WorkflowGraph.Node(id: "x", kind: "wake"), from: WorkflowGraph.Node(id: "x", kind: "post")), "kind post → wake")
+        XCTAssertEqual(WorkflowGraphDiff.change(WorkflowGraph.Node(id: "x", kind: "post"), from: nil), "its kind or literals changed")
+        let lines = WorkflowGraphDiffList.lines(d.diff, was: live)
+        XCTAssertEqual(lines.map(\.text), ["node n (Needs you)", "node p (Post): its literals changed: text", "node w (Wake an agent)",
+                                            "wire i.true → n.in, run order", "wire ttl.value → n.title", "wire i.true → w.in, run order"])
+        XCTAssertEqual(lines.map(\.mark), [.added, .changed, .removed, .added, .added, .removed])
+        XCTAssertEqual(d.diff.summary, "1 node added, 1 changed, 1 removed · 2 wires added, 1 removed")
+        XCTAssertTrue(WorkflowGraphDiff().isEmpty)
+        XCTAssertEqual(WorkflowGraphDiff().summary, "No changes to the graph")
+    }
+
+    /// GetWorkflow's `diff` through the generated client: Nodes and Wires as the graph has them.
+    func testTheGeneratedClientsDiff() throws {
+        let got = try BoardV1.decode(Components.Schemas.GetWorkflowResponse.self, from: Data(#"""
+        {"workflow": {"name": "x", "revision": 4, "liveRevision": 3, "rejectedRevision": 2}, "file": {"revision": 4, "text": ""},
+         "diff": {"against": 3, "nodesAdded": [{"id": "n", "kind": "needs_you", "with": {"person": "james", "title": "Hi"}}],
+                  "nodesRemoved": [{"id": "w", "kind": "wake", "with": {"agent": "oncall"}}], "nodesChanged": [{"id": "p", "kind": "post"}],
+                  "wiresAdded": [{"from": "i.true", "to": "n.in"}], "wiresRemoved": [{"from": "i.true", "to": "w.in"}]}}
+        """#.utf8))
+        let d = WorkflowGraphDiff(try XCTUnwrap(got.diff))
+        XCTAssertEqual(d.against, 3)
+        XCTAssertEqual(d.nodesAdded, [WorkflowGraph.Node(id: "n", kind: "needs_you", with: ["person": .string("james"), "title": .string("Hi")])])
+        XCTAssertEqual(d.nodesRemoved.first?.with["agent"], .string("oncall"))
+        XCTAssertEqual(d.nodesChanged.map(\.id), ["p"])
+        XCTAssertEqual(d.wiresAdded, [WorkflowGraph.Wire(from: "i.true", to: "n.in")])
+        XCTAssertEqual(d.wiresRemoved, [WorkflowGraph.Wire(from: "i.true", to: "w.in")])
+        XCTAssertEqual(got.workflow?.rejectedRevision, 2)
+    }
+
+    /// FLOW-10's runner visits a 3-item for-each 4 times (the last leaves by `finished`): the canvas counts 3 times
+    /// through, from its `each` wires (loupe, 21258 [21768]).
+    func testALoopsTimesLeaveOutItsExit() throws {
+        let f = try fixture("Loop")
+        func w(_ from: String, _ to: String, _ i: Int, _ v: JSONValue? = nil) -> WorkflowGraphRun.WireValue {
+            .init(from: from, to: to, iteration: i, value: v)
+        }
+        let run = WorkflowGraphRun(wires: (1...4).map { w("g.items", "f.list", $0, .array([])) } + (1...3).map { w("f.each", "n.in", $0) }
+                                   + (1...3).map { w("f.item", "n.text", $0, .string("item \($0)")) } + [w("f.finished", "s.in", 1)],
+                                   nodes: (1...4).map { .init(node: "f", iteration: $0) })
+        XCTAssertEqual(run.passes(in: f.graph), 3, "Time 3 of 3, not 4 of 4")
+        XCTAssertEqual(try XCTUnwrap(f.dryRun).passes(in: f.graph), 3)
+        XCTAssertEqual(run.passes(in: try fixture("Branch").graph), 4, "no for-each: the busiest data wire")
     }
 
     // MARK: the iPhone
@@ -500,10 +582,10 @@ final class WorkflowGraphLiveTests: XCTestCase {
         let trace = try XCTUnwrap(loop.dryRun?.trace, loop.message ?? "no trace")
         let graph = try XCTUnwrap(loop.graph)
         let item = try XCTUnwrap(graph.wires.first { $0.from == "f.item" && $0.to == "n.text" })
-        XCTAssertGreaterThanOrEqual(trace.passes, 2, "a loop's times")
-        XCTAssertEqual(trace.values(item).count, trace.passes)
+        XCTAssertGreaterThanOrEqual(trace.passes(in: graph), 2, "a loop's times")
+        XCTAssertEqual(trace.values(item).count, trace.passes(in: graph))
         XCTAssertNotNil(trace.value(item, pass: 1)?.value)
-        XCTAssertEqual(trace.outcome("n", pass: trace.passes), "ran")
+        XCTAssertEqual(trace.outcome("n", pass: trace.passes(in: graph)), "ran")
         XCTAssertTrue(trace.carried(try XCTUnwrap(graph.wires.first { $0.from == "n.done" && $0.to == "f.next" })), "the way back")
         XCTAssertEqual(trace.outcome("s"), "ran")
 

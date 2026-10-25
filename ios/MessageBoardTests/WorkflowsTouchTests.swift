@@ -305,6 +305,8 @@ final class WorkflowsRenderTests: XCTestCase {
         try await shoot("graph-branch", in: dir, pages("alert-triage", start: .graph))
         try await shoot("log-foreach", in: dir, pages("stale-tasks", start: .log))
         try await shoot("draft", in: dir, pages("task-review", start: .graph))
+        WorkflowGraphStandIn.rejected = []
+        try await shoot("draft-graph", in: dir, wait: 3.0, pages(WorkflowGraphStandIn.draftName, start: .graph))
         try await shoot("file", in: dir, pages("pr-review", start: .graph))
         try await graphPanels(in: dir, beside: false)
     }
@@ -377,6 +379,8 @@ final class WorkflowsRenderTests: XCTestCase {
         try await shoot("editor-graph", in: dir, wait: 3.5, columns(sheet: ("alert-triage", .make)))
         try await shoot("test-graph", in: dir, wait: 4.0, columns(sheet: ("stale-tasks", .test)))
         try await shoot("log-graph", in: dir, wait: 3.5, columns(sheet: ("stale-tasks", .log)))
+        WorkflowGraphStandIn.rejected = []
+        try await shoot("editor-draft", in: dir, wait: 3.5, columns(sheet: (WorkflowGraphStandIn.draftName, .make)))
         try await graphPanels(in: dir, beside: true)
     }
 }

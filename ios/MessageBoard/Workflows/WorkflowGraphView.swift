@@ -119,12 +119,15 @@ struct WorkflowGraphCanvas: View {
     let layout: WorkflowGraphLayout
     var run: WorkflowGraphRun? = nil
     var problems: [WorkflowProblem] = []
+    /// an agent's draft: what it added, changed and removed (the graph has its removed nodes and wires put back)
+    var diff: WorkflowGraphDiff? = nil
     @Bindable var state: WorkflowGraphState
     /// a node tapped or clicked
     var picked: (String) -> Void = { _ in }
 
     var body: some View {
-        GraphPlacement(size: layout.size) {
+        let labels = run.map { Self.labels(graph, kinds: kinds, layout: layout, run: $0, state: state) } ?? []
+        GraphPlacement(size: Self.extent(layout, labels)) {
             Canvas { ctx, _ in draw(ctx) }
                 .accessibilityHidden(true)
             ForEach(graph.nodes) { n in
@@ -132,7 +135,8 @@ struct WorkflowGraphCanvas: View {
                     WorkflowNodeCard(node: n, placed: placed, wired: wired(n.id), outcome: run?.outcome(n.id, pass: state.pass),
                                      traced: run != nil, selected: state.selected == n.id,
                                      problem: problems.contains { !$0.warning && $0.names(node: n.id) },
-                                     warned: problems.contains { $0.warning && $0.names(node: n.id) })
+                                     warned: problems.contains { $0.warning && $0.names(node: n.id) },
+                                     mark: diff?.mark(node: n.id))
                         .layoutValue(key: GraphSpot.self, value: .frame(placed.frame))
                         .onTapGesture {
                             state.selected = n.id
@@ -141,8 +145,8 @@ struct WorkflowGraphCanvas: View {
                         }
                 }
             }
-            if let run, state.showData {
-                ForEach(labels(run), id: \.wire) { label in
+            if state.showData {
+                ForEach(labels, id: \.wire) { label in
                     Text(label.text)
                         .font(.caption2.weight(.medium))
                         .lineLimit(1)
@@ -169,24 +173,39 @@ struct WorkflowGraphCanvas: View {
         return out
     }
 
-    private struct Label {
+    struct Label {
         let wire: String
         let text: String
         let at: CGPoint
         let hue: Color
+
+        /// About where it's drawn: caption2 in a capsule, as wide as its text
+        var frame: CGRect {
+            let w = CGFloat(text.count) * 6.2 + 16, h: CGFloat = 20
+            return CGRect(x: at.x - w / 2, y: at.y - h / 2, width: w, height: h)
+        }
     }
 
     /// The data wires' values, the time picked (or their last), each on its wire's middle: the picked node's wires', or
     /// every one's with All values. A data wire a run went along always carried a value, null too (which the generated
     /// client reads as none).
-    private func labels(_ run: WorkflowGraphRun) -> [Label] {
+    static func labels(_ graph: WorkflowGraph, kinds: WorkflowKinds, layout: WorkflowGraphLayout, run: WorkflowGraphRun,
+                       state: WorkflowGraphState) -> [Label] {
         graph.wires.compactMap { w in
-            guard w.data, state.allValues || touches(w), let entry = run.value(w, pass: state.pass),
+            let touches = state.selected.map { w.fromNode == $0 || w.toNode == $0 } ?? false
+            guard w.data, state.allValues || touches, let entry = run.value(w, pass: state.pass),
                   let route = WorkflowWireRoute(w, in: layout) else { return nil }
             // short: a label wider than the gap between two columns covers their ports' names
             return Label(wire: w.key, text: Workflows.value(entry.value ?? .null, cut: 16), at: route.mid,
                          hue: PortHue.of(kinds.type(of: w, in: graph)))
         }
+    }
+
+    /// The canvas's size: the nodes', and past them every value label's, so Fit takes in the labels too.
+    static func extent(_ layout: WorkflowGraphLayout, _ labels: [Label]) -> CGSize {
+        let m = WorkflowGraphLayout.margin / 2
+        return CGSize(width: max(layout.size.width, (labels.map(\.frame.maxX).max() ?? 0) + m),
+                      height: max(layout.size.height, (labels.map(\.frame.maxY).max() ?? 0) + m))
     }
 
     private func draw(_ ctx: GraphicsContext) {
@@ -197,12 +216,23 @@ struct WorkflowGraphCanvas: View {
             guard let route = WorkflowWireRoute(w, in: layout) else { continue }
             let lit = run.map { $0.carried(w) } ?? true
             let bad = problems.contains { !$0.warning && $0.names(w) }
-            let hue: Color = bad ? Tone.needsYou : w.data ? PortHue.of(kinds.type(of: w, in: graph)) : .primary
+            let mark = diff?.mark(w)
+            // a draft's: added green, removed red and struck through; the rest as they are
+            let hue: Color = bad || mark == .removed ? Tone.needsYou : mark == .added ? Tone.done
+                : w.data ? PortHue.of(kinds.type(of: w, in: graph)) : .primary
             var style = StrokeStyle(lineWidth: w.data ? 1.5 : 2, lineCap: .round, lineJoin: .round)
             if w.data { style.dash = w.derived ? [1, 4] : [6, 4] }
-            if touches(w) || (run != nil && lit) { style.lineWidth += 1 }
-            let shade = GraphicsContext.Shading.color(hue.opacity(lit ? 1 : 0.2))
+            if mark == .removed { style.dash = [3, 4] }
+            if touches(w) || (run != nil && lit) || mark == .added { style.lineWidth += 1 }
+            let shade = GraphicsContext.Shading.color(hue.opacity(!lit ? 0.2 : mark == .removed ? 0.7 : 1))
             ctx.stroke(route.path, with: shade, style: style)
+            if mark == .removed {
+                // a stroke across its middle
+                var strike = Path()
+                strike.move(to: CGPoint(x: route.mid.x - 5, y: route.mid.y + 6))
+                strike.addLine(to: CGPoint(x: route.mid.x + 5, y: route.mid.y - 6))
+                ctx.stroke(strike, with: .color(Tone.needsYou), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            }
             if !w.data {
                 var head = Path()
                 head.move(to: route.end)
@@ -237,6 +267,8 @@ struct WorkflowNodeCard: View {
     var problem = false
     /// a warning: it saves, and core says why it may not do what it seems to
     var warned = false
+    /// an agent's draft added it, changed it or removed it
+    var mark: WorkflowGraphDiff.Mark? = nil
 
     private typealias L = WorkflowGraphLayout
 
@@ -268,9 +300,10 @@ struct WorkflowNodeCard: View {
                 RoundedRectangle(cornerRadius: Radius.card).fill(tint.opacity(Fill.card))
             }
         }
-        .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(edge, lineWidth: selected || problem || outcome == "failed" ? 2 : 1))
+        .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(edge, style: StrokeStyle(
+            lineWidth: selected || problem || outcome == "failed" || mark != nil ? 2 : 1, dash: mark == .removed ? [5, 3] : [])))
         .overlay(alignment: .topLeading) { dots }
-        .opacity(traced && (outcome == nil || outcome == "skipped") ? 0.45 : 1)
+        .opacity(traced && (outcome == nil || outcome == "skipped") ? 0.45 : mark == .removed ? 0.6 : 1)
         .contentShape(RoundedRectangle(cornerRadius: Radius.card))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(words)
@@ -284,8 +317,11 @@ struct WorkflowNodeCard: View {
         HStack(spacing: Space.xs) {
             Image(systemName: Workflows.nodeSymbol(node.kind)).foregroundStyle(tint).frame(width: 18)
             Text(Workflows.nodeName(node.kind)).font(.callout.weight(.semibold)).lineLimit(1)
+                .strikethrough(mark == .removed)
             Text(node.id).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                .strikethrough(mark == .removed)
             Spacer(minLength: 0)
+            if let mark { WorkflowDiffMark(mark: mark) }
             if let outcome, traced { badge(outcome) }
         }
         .padding(.horizontal, Space.m)
@@ -321,6 +357,7 @@ struct WorkflowNodeCard: View {
     private var edge: Color {
         if problem || outcome == "failed" { return Tone.needsYou }
         if selected { return Tone.working }
+        if let mark { return WorkflowDiffMark.hue(mark) }
         if warned || (outcome == "waiting" && traced) { return Tone.warm }
         return Color.secondary.opacity(Fill.edge)
     }
@@ -359,10 +396,93 @@ struct WorkflowNodeCard: View {
         var parts = ["\(Workflows.nodeName(node.kind)) \(node.id)"]
         if traced { parts[0] += ", " + (outcome.map(Workflows.outcome) ?? "not reached").lowercased() }
         if problem { parts.append("has a problem") } else if warned { parts.append("has a warning") }
+        if let mark { parts.append(WorkflowDiffMark.words(mark) + " in the draft") }
         for p in placed.left where !p.order {
             parts.append([p.name, p.type, node.with[p.name].map { Workflows.value($0, cut: 60) }].compactMap { $0 }.joined(separator: " "))
         }
         return parts.joined(separator: ". ")
+    }
+}
+
+/// A draft's mark on a node or a line: + added (green), ~ changed (amber), − removed (red).
+struct WorkflowDiffMark: View {
+    let mark: WorkflowGraphDiff.Mark
+
+    static func hue(_ m: WorkflowGraphDiff.Mark) -> Color {
+        switch m {
+        case .added: Tone.done
+        case .changed: Tone.warm
+        case .removed: Tone.needsYou
+        }
+    }
+
+    static func sign(_ m: WorkflowGraphDiff.Mark) -> String {
+        switch m {
+        case .added: "+"
+        case .changed: "~"
+        case .removed: "−"
+        }
+    }
+
+    static func words(_ m: WorkflowGraphDiff.Mark) -> String {
+        switch m {
+        case .added: "added"
+        case .changed: "changed"
+        case .removed: "removed"
+        }
+    }
+
+    var body: some View {
+        Text(Self.sign(mark)).font(.caption.weight(.heavy).monospaced())
+            .foregroundStyle(Tone.ink)
+            .frame(width: 16, height: 16)
+            .background(Self.hue(mark), in: Circle())
+            .accessibilityLabel(Self.words(mark))
+    }
+}
+
+/// An agent's draft as a list (spec section 10): each node added, changed (and what moved, against the revision that
+/// runs) and removed, then each wire added and removed, as core's `diff` has them.
+struct WorkflowGraphDiffList: View {
+    let diff: WorkflowGraphDiff
+    /// the revision that runs: what a changed node was
+    var was: WorkflowGraph? = nil
+
+    struct Line: Identifiable, Equatable {
+        let id: String
+        let mark: WorkflowGraphDiff.Mark
+        let text: String
+    }
+
+    /// "+ node big (If)", "~ node sev (Field): its literals changed: path", "− node w (Wake an agent)", "+ wire i.true → n.in"
+    static func lines(_ diff: WorkflowGraphDiff, was: WorkflowGraph?) -> [Line] {
+        func node(_ n: WorkflowGraph.Node) -> String { "node \(n.id) (\(Workflows.nodeName(n.kind)))" }
+        func wire(_ w: WorkflowGraph.Wire) -> String { "wire \(w.from) → \(w.to)" + (w.data ? "" : ", run order") }
+        return diff.nodesAdded.map { Line(id: "+n" + $0.id, mark: .added, text: node($0)) }
+            + diff.nodesChanged.map { n in
+                Line(id: "~n" + n.id, mark: .changed, text: node(n) + ": " + WorkflowGraphDiff.change(n, from: was?.node(n.id)))
+            }
+            + diff.nodesRemoved.map { Line(id: "-n" + $0.id, mark: .removed, text: node($0)) }
+            + diff.wiresAdded.map { Line(id: "+w" + $0.from + ">" + $0.to, mark: .added, text: wire($0)) }
+            + diff.wiresRemoved.map { Line(id: "-w" + $0.from + ">" + $0.to, mark: .removed, text: wire($0)) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            Text(diff.summary).font(.callout).foregroundStyle(.secondary)
+                .accessibilityIdentifier("workflow-diff-summary")
+            ForEach(Self.lines(diff, was: was)) { line in
+                HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+                    WorkflowDiffMark(mark: line.mark)
+                    Text(line.text).font(.callout).strikethrough(line.mark == .removed)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("workflow-diff-\(line.id)")
+            }
+        }
+        .textSelection(.enabled)
+        .accessibilityIdentifier("workflow-graph-diff")
     }
 }
 
@@ -371,6 +491,7 @@ struct WorkflowGraphBar: View {
     let graph: WorkflowGraph
     let kinds: WorkflowKinds
     var run: WorkflowGraphRun? = nil
+    var diff: WorkflowGraphDiff? = nil
     @Bindable var state: WorkflowGraphState
 
     var body: some View {
@@ -393,11 +514,20 @@ struct WorkflowGraphBar: View {
                 }
                 .accessibilityElement(children: .combine)
             }
+            if diff != nil {
+                ForEach([WorkflowGraphDiff.Mark.added, .changed, .removed], id: \.self) { m in
+                    HStack(spacing: 4) {
+                        WorkflowDiffMark(mark: m)
+                        Text(WorkflowDiffMark.words(m)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
             if run != nil {
                 chip("All values", on: state.allValues, key: "graph.all_values") { state.allValues.toggle() }
                     .accessibilityIdentifier("graph-all-values")
             }
-            if let run, run.passes > 1 { passes(run.passes) }
+            if let run, run.passes(in: graph) > 1 { passes(run.passes(in: graph)) }
             if state.zoomed {
                 Button { state.zoomed = false } label: { Label("Fit", systemImage: "arrow.down.right.and.arrow.up.left") }
                     .buttonStyle(.borderless).font(.caption)
@@ -494,6 +624,9 @@ struct WorkflowNodeDetails: View {
     var run: WorkflowGraphRun? = nil
     var problems: [WorkflowProblem] = []
     var pass: Int? = nil
+    /// in an agent's draft: what it did to this node, and the revision that runs (what a changed node was)
+    var mark: WorkflowGraphDiff.Mark? = nil
+    var was: WorkflowGraph? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s) {
@@ -505,6 +638,15 @@ struct WorkflowNodeDetails: View {
                 if let o = run?.outcome(node.id, pass: pass) { Text(Workflows.outcome(o)).font(.callout).foregroundStyle(.secondary) }
             }
             if let help = kinds[node.kind]?.help, !help.isEmpty { Text(help).font(.callout).foregroundStyle(.secondary) }
+            if let mark {
+                HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+                    WorkflowDiffMark(mark: mark)
+                    Text(mark == .changed ? "Changed in the draft: " + WorkflowGraphDiff.change(node, from: was?.node(node.id))
+                         : mark == .added ? "Added in the draft" : "Removed in the draft: the revision that runs has it")
+                        .font(.callout).foregroundStyle(WorkflowDiffMark.hue(mark))
+                }
+                .accessibilityIdentifier("graph-details-mark")
+            }
             ForEach(Array(problems.enumerated()), id: \.offset) { _, p in
                 VStack(alignment: .leading, spacing: 2) {
                     Label(p.message, systemImage: p.warning ? "exclamationmark.triangle" : "exclamationmark.circle")
@@ -595,6 +737,9 @@ struct WorkflowGraphPanel: View {
     var saved: [String: CGPoint] = [:]
     var run: WorkflowGraphRun? = nil
     var problems: [WorkflowProblem] = []
+    /// an agent's draft against the revision that runs (`was`): its marks, its removed nodes and wires put back
+    var diff: WorkflowGraphDiff? = nil
+    var was: WorkflowGraph? = nil
     @Bindable var state: WorkflowGraphState
     /// the keys go to the graph each time this changes
     var focusAsk = 0
@@ -623,17 +768,23 @@ struct WorkflowGraphPanel: View {
     private var side: Bool { beside && (width == 0 || width >= 720) }
     #endif
 
+    /// The canvas's size: the nodes', and the value labels' past them (Fit takes them in).
+    private func size(_ layout: WorkflowGraphLayout) -> CGSize {
+        WorkflowGraphCanvas.extent(layout, run.map { WorkflowGraphCanvas.labels(drawn, kinds: kinds, layout: layout, run: $0, state: state) } ?? [])
+    }
+
     /// The whole graph in the canvas (never past full size), or moved in.
     private func scale(_ layout: WorkflowGraphLayout) -> CGFloat {
         if state.zoomed { return min(1.5, max(0.3, zoom * pinch)) }
-        guard canvasWidth > 0, layout.size.width > 0 else { return 1 }
-        return max(0.3, min(1, (canvasWidth - 2) / layout.size.width, maxHeight / layout.size.height))
+        let size = size(layout)
+        guard canvasWidth > 0, size.width > 0 else { return 1 }
+        return max(0.3, min(1, (canvasWidth - 2) / size.width, maxHeight / size.height))
     }
 
     var body: some View {
-        let layout = WorkflowGraphLayout.make(graph, kinds: kinds, saved: saved)
+        let layout = WorkflowGraphLayout.make(drawn, kinds: kinds, saved: saved)
         VStack(alignment: .leading, spacing: Space.s) {
-            WorkflowGraphBar(graph: graph, kinds: kinds, run: run, state: state)
+            WorkflowGraphBar(graph: drawn, kinds: kinds, run: run, diff: diff, state: state)
             if side {
                 HStack(alignment: .top, spacing: Space.m) {
                     canvas(layout)
@@ -661,10 +812,16 @@ struct WorkflowGraphPanel: View {
         }
     }
 
+    /// the graph drawn: a draft's with what it removed put back
+    private var drawn: WorkflowGraph { diff?.drawn(over: graph) ?? graph }
+
     private var seen: WorkflowGraphProbe.Seen {
         .init(nodes: graph.nodes.count, selected: state.selected, details: state.details, showOrder: state.showOrder,
-              showData: state.showData, pass: state.pass, passes: run?.passes ?? 0, traced: run != nil, keys: focused,
-              zoomed: state.zoomed, allValues: state.allValues)
+              showData: state.showData, pass: state.pass, passes: run?.passes(in: drawn) ?? 0, traced: run != nil, keys: focused,
+              zoomed: state.zoomed, allValues: state.allValues,
+              marks: diff.map { d in drawn.nodes.reduce(into: [String: Int]()) { counts, n in
+                  if let m = d.mark(node: n.id) { counts[WorkflowDiffMark.words(m), default: 0] += 1 }
+              } } ?? [:])
     }
 
     /// The inspector's column with no node in it: what goes there, and how.
@@ -686,21 +843,21 @@ struct WorkflowGraphPanel: View {
 
     private var shownNode: WorkflowGraph.Node? {
         guard state.details, let id = state.selected else { return nil }
-        return graph.node(id)
+        return drawn.node(id)
     }
 
     private func canvas(_ layout: WorkflowGraphLayout) -> some View {
         ScrollViewReader { proxy in
             ScrollView([.horizontal, .vertical]) {
                 ZStack(alignment: .topLeading) {
-                    WorkflowGraphCanvas(graph: graph, kinds: kinds, layout: layout, run: run, problems: problems, state: state) { _ in
+                    WorkflowGraphCanvas(graph: drawn, kinds: kinds, layout: layout, run: run, problems: problems, diff: diff, state: state) { _ in
                         state.details = true
                         #if os(macOS)
                         focused = true
                         #endif
                     }
                     .scaleEffect(scale(layout), anchor: .topLeading)
-                    .frame(width: layout.size.width * scale(layout), height: layout.size.height * scale(layout), alignment: .topLeading)
+                    .frame(width: size(layout).width * scale(layout), height: size(layout).height * scale(layout), alignment: .topLeading)
                     // where each node is at this scale, for scrolling to it (a scale moves no frames)
                     ForEach(layout.order, id: \.self) { id in
                         if let f = layout.placed[id]?.frame {
@@ -712,7 +869,7 @@ struct WorkflowGraphPanel: View {
                     }
                 }
             }
-            .frame(height: min(layout.size.height * scale(layout), maxHeight))
+            .frame(height: min(size(layout).height * scale(layout), maxHeight))
             #if os(iOS)
             .simultaneousGesture(MagnifyGesture()
                 .onChanged { g in
@@ -756,8 +913,9 @@ struct WorkflowGraphPanel: View {
     }
 
     private func details(_ node: WorkflowGraph.Node) -> some View {
-        WorkflowNodeDetails(node: node, graph: graph, kinds: kinds, run: run,
-                            problems: problems.filter { $0.names(node: node.id) }, pass: state.pass)
+        WorkflowNodeDetails(node: node, graph: drawn, kinds: kinds, run: run,
+                            problems: problems.filter { $0.names(node: node.id) }, pass: state.pass,
+                            mark: diff?.mark(node: node.id), was: was)
             .padding(Space.m)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.background.opacity(0.7), in: RoundedRectangle(cornerRadius: Radius.card))
@@ -785,8 +943,8 @@ struct WorkflowGraphPanel: View {
             state.details.toggle()
         case .act("graph.order_wires"): state.showOrder.toggle()
         case .act("graph.data_wires"): state.showData.toggle()
-        case .act("graph.next_pass"): state.step(1, passes: run?.passes ?? 0)
-        case .act("graph.previous_pass"): state.step(-1, passes: run?.passes ?? 0)
+        case .act("graph.next_pass"): state.step(1, passes: run?.passes(in: drawn) ?? 0)
+        case .act("graph.previous_pass"): state.step(-1, passes: run?.passes(in: drawn) ?? 0)
         case .act("graph.all_values"): state.allValues.toggle()
         case .act("graph.fit"): state.zoomed = false
         case .act, .pass: return .ignored
@@ -812,6 +970,8 @@ struct WorkflowGraphPanel: View {
         var keys: Bool
         var zoomed: Bool
         var allValues: Bool
+        /// a draft's nodes by their mark: added, changed, removed
+        var marks: [String: Int] = [:]
     }
 
     static var on = false

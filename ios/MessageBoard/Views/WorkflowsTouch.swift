@@ -169,7 +169,7 @@ struct WorkflowPages: View {
         case .draft:
             WorkflowDraftDiff(editor: editor, saved: close, reject: {
                 Task { if await editor.reject(model.api) { close() } }
-            })
+            }, canvas: true)
         case .graph:
             WorkflowPhoneGraph(editor: editor)
         case .log:

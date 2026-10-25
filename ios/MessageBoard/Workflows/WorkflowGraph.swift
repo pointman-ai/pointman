@@ -223,8 +223,81 @@ struct WorkflowGraphRun: Equatable {
         return (all.last { $0.iteration <= pass } ?? all.first)?.outcome
     }
 
-    /// How many times the busiest wire carried a value: past 1, a loop ran, and the canvas steps through its times.
-    var passes: Int { wires.filter { $0.value != nil }.map(\.iteration).max() ?? 0 }
+    /// How many times through its loops the run went, which the canvas steps through: the most times a for-each sent a
+    /// token out of `each`. Its last visit, the one that leaves by `finished`, isn't a time through (FLOW-10's runner
+    /// visits a 3-item for-each 4 times: loupe, 21258 [21768]). With no for-each, the most times a data wire carried a
+    /// value (a node a merge reached twice).
+    func passes(in graph: WorkflowGraph) -> Int {
+        let loops = graph.nodes.filter { $0.kind == "foreach" }.map { $0.id + ".each" }
+        guard loops.isEmpty else {
+            return loops.map { each in wires.filter { $0.from == each }.map(\.iteration).max() ?? 0 }.max() ?? 0
+        }
+        return wires.filter { $0.value != nil }.map(\.iteration).max() ?? 0
+    }
+}
+
+/// An agent's draft against the revision that runs, as core works it out (GetWorkflow's `diff`, spec section 10): nodes
+/// added, removed (as they were: they aren't in the draft's graph) and changed (a node whose kind or literals moved, as
+/// the draft has it), and wires added and removed, all in the graph's own shapes. Wires have no id, so nothing here
+/// builds or parses a wire's text.
+struct WorkflowGraphDiff: Equatable {
+    enum Mark: Hashable { case added, changed, removed }
+
+    /// the revision that runs
+    var against: Int? = nil
+    var nodesAdded: [WorkflowGraph.Node] = []
+    var nodesRemoved: [WorkflowGraph.Node] = []
+    var nodesChanged: [WorkflowGraph.Node] = []
+    var wiresAdded: [WorkflowGraph.Wire] = []
+    var wiresRemoved: [WorkflowGraph.Wire] = []
+
+    var isEmpty: Bool {
+        nodesAdded.isEmpty && nodesRemoved.isEmpty && nodesChanged.isEmpty && wiresAdded.isEmpty && wiresRemoved.isEmpty
+    }
+
+    func mark(node id: String) -> Mark? {
+        if nodesAdded.contains(where: { $0.id == id }) { return .added }
+        if nodesChanged.contains(where: { $0.id == id }) { return .changed }
+        if nodesRemoved.contains(where: { $0.id == id }) { return .removed }
+        return nil
+    }
+
+    func mark(_ w: WorkflowGraph.Wire) -> Mark? {
+        if wiresAdded.contains(where: { $0.from == w.from && $0.to == w.to }) { return .added }
+        if wiresRemoved.contains(where: { $0.from == w.from && $0.to == w.to }) { return .removed }
+        return nil
+    }
+
+    /// The draft's graph with what it removed put back, so the canvas draws all three: removed nodes from the diff's own
+    /// shapes, removed wires beside the ones the draft has.
+    func drawn(over draft: WorkflowGraph) -> WorkflowGraph {
+        var out = draft
+        for n in nodesRemoved where out.node(n.id) == nil { out.nodes.append(n) }
+        for w in wiresRemoved where !out.wires.contains(where: { $0.from == w.from && $0.to == w.to }) { out.wires.append(w) }
+        return out
+    }
+
+    /// What moved in a changed node, in words, against the revision that runs: "kind if → foreach", "its literals
+    /// changed: text, channel"; without the old one, "its kind or literals changed".
+    static func change(_ new: WorkflowGraph.Node, from old: WorkflowGraph.Node?) -> String {
+        guard let old else { return "its kind or literals changed" }
+        if old.kind != new.kind { return "kind \(old.kind) → \(new.kind)" }
+        let keys = Set(old.with.keys).union(new.with.keys).filter { old.with[$0] != new.with[$0] }.sorted()
+        return keys.isEmpty ? "its kind or literals changed" : "its literals changed: " + keys.joined(separator: ", ")
+    }
+
+    /// "2 nodes added, 1 changed, 1 removed · 3 wires added, 1 removed"
+    var summary: String {
+        func n(_ count: Int, _ one: String, _ many: String) -> String { "\(count) \(count == 1 ? one : many)" }
+        var nodes: [String] = [], wires: [String] = []
+        if !nodesAdded.isEmpty { nodes.append(n(nodesAdded.count, "node", "nodes") + " added") }
+        if !nodesChanged.isEmpty { nodes.append((nodes.isEmpty ? n(nodesChanged.count, "node", "nodes") + " " : "\(nodesChanged.count) ") + "changed") }
+        if !nodesRemoved.isEmpty { nodes.append((nodes.isEmpty ? n(nodesRemoved.count, "node", "nodes") + " " : "\(nodesRemoved.count) ") + "removed") }
+        if !wiresAdded.isEmpty { wires.append(n(wiresAdded.count, "wire", "wires") + " added") }
+        if !wiresRemoved.isEmpty { wires.append((wires.isEmpty ? n(wiresRemoved.count, "wire", "wires") + " " : "\(wiresRemoved.count) ") + "removed") }
+        let parts = [nodes.joined(separator: ", "), wires.joined(separator: ", ")].filter { !$0.isEmpty }
+        return parts.isEmpty ? "No changes to the graph" : parts.joined(separator: " · ")
+    }
 }
 
 // MARK: - core's JSON
@@ -336,6 +409,20 @@ extension WorkflowGraphRun.Outcome: Decodable {
         node = try c.decodeIfPresent(String.self, forKey: .node) ?? ""
         iteration = try c.decodeIfPresent(Int.self, forKey: .iteration) ?? 1
         outcome = try c.decodeIfPresent(String.self, forKey: .outcome) ?? "ran"
+    }
+}
+
+extension WorkflowGraphDiff: Decodable {
+    private enum Keys: String, CodingKey { case against, nodesAdded, nodesRemoved, nodesChanged, wiresAdded, wiresRemoved }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        against = try c.decodeIfPresent(Int.self, forKey: .against)
+        nodesAdded = try c.decodeIfPresent([WorkflowGraph.Node].self, forKey: .nodesAdded) ?? []
+        nodesRemoved = try c.decodeIfPresent([WorkflowGraph.Node].self, forKey: .nodesRemoved) ?? []
+        nodesChanged = try c.decodeIfPresent([WorkflowGraph.Node].self, forKey: .nodesChanged) ?? []
+        wiresAdded = try c.decodeIfPresent([WorkflowGraph.Wire].self, forKey: .wiresAdded) ?? []
+        wiresRemoved = try c.decodeIfPresent([WorkflowGraph.Wire].self, forKey: .wiresRemoved) ?? []
     }
 }
 
