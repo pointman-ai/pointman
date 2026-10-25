@@ -482,10 +482,14 @@ class Call:
         self.host.log(f"barge-in on {a.handle} in call {self.id}")
         if a.turn:
             a.dropping = True
-            try:
-                self.host.interrupt(a.live)
-            except Exception as e:  # noqa: BLE001
-                self.host.log(f"interrupt {a.handle}: {e}")
+            # on a thread of its own: this runs on the mic's, which over stdio is the one that reads the answer
+            threading.Thread(target=self._interrupt, args=(a,), name=f"interrupt-{a.handle}", daemon=True).start()
+
+    def _interrupt(self, a: Agent) -> None:
+        try:
+            self.host.interrupt(a.live)
+        except Exception as e:  # noqa: BLE001
+            self.host.log(f"interrupt {a.handle}: {e}")
 
     def finish(self, lis: Listener) -> None:
         audio = np.concatenate(lis.audio) if lis.audio else np.zeros(0, dtype=np.int16)

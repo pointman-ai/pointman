@@ -61,6 +61,10 @@ class StandInNode:
     def tell(self, method, params):
         self.lines.put(json.dumps({"jsonrpc": "2.0", "method": method, "params": params}) + "\n")
 
+    def answered_ids(self):
+        """The ids of the engine's requests the node has answered (and the engine read)."""
+        return set(self.server.wire.read_answers)
+
     def sent(self, method):
         with self.lock:
             return [m for m in self.got if m.get("method") == method]
@@ -132,6 +136,20 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(wait(lambda: len(self.node.sent("agents.join")) == 2))
         self.assertEqual(self.node.sent("agents.join")[1]["params"]["agent"], {"handle": "design"})
         self.assertIn("no call", self.node.ask("engine.invite", {"call": "call_9", "agents": ["design"]})["error"]["message"])
+
+    def test_talking_over_an_agent_flushes_and_interrupts_it_over_the_wire(self):
+        self.start()
+        self.node.tell("agents.text", {"live": {"value": "run_7"}, "seq": 0, "text": "A long answer that goes on. " * 8})
+        self.assertTrue(wait(lambda: len(self.node.sent("pane.audio")) > 3))
+        t = time.monotonic()
+        for seq in range(20):
+            self.node.tell("pane.mic", {"pane": {"value": "pane_4"}, "seq": seq, "capturedMs": 0,
+                                        "opus": base64.b64encode(b"S").decode()})
+        self.assertTrue(wait(lambda: self.node.sent("pane.flush") and self.node.sent("agents.interrupt"), 2))
+        interrupt = self.node.sent("agents.interrupt")[0]
+        self.assertTrue(wait(lambda: interrupt["id"] in self.node.answered_ids(), 2))
+        self.assertLess(time.monotonic() - t, 2)
+        self.assertEqual(interrupt["params"], {"live": {"value": "run_7"}})
 
     def test_end_takes_the_agents_out_and_answers_nothing(self):
         self.start()
