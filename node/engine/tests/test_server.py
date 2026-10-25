@@ -151,6 +151,17 @@ class ServerTests(unittest.TestCase):
         self.assertLess(time.monotonic() - t, 2)
         self.assertEqual(interrupt["params"], {"live": {"value": "run_7"}})
 
+    def test_a_cold_engine_answers_start_once_its_voices_are_ready(self):
+        self.node.server._ready.clear()               # as warm() does while the models load
+        rid = next(self.node.ids)
+        self.node.lines.put(json.dumps({"jsonrpc": "2.0", "id": rid, "method": "engine.start",
+                                        "params": {"call": "call_3", "thread": "t", "agents": ["research"]}}) + "\n")
+        time.sleep(0.3)
+        self.assertNotIn(rid, self.node.answers)      # the call stays starting
+        self.node.server._ready.set()
+        self.assertTrue(wait(lambda: rid in self.node.answers))
+        self.assertEqual(self.node.answers[rid]["result"], {})
+
     def test_end_takes_the_agents_out_and_answers_nothing(self):
         self.start()
         self.assertEqual(self.node.ask("engine.end", {"call": "call_1", "reason": "ended"})["result"], {})

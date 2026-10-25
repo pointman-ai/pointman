@@ -25,6 +25,7 @@ WINDOW_S = 0.032          # one VAD decision (512 samples at 16 kHz)
 SPEECH_ON, SPEECH_OFF = 0.5, 0.35
 START_WINDOWS = 3         # ~0.1 s of speech before it counts as speaking
 FIRST_LONG, FIRST_COMMA = 60, 20   # a turn's first sentence longer than this goes at its first comma past that
+JOIN_WAIT_S = 180.0       # the longest an agent's join waits for the models to be warm
 LEAD_S = 0.3              # how far ahead of each device's playing the voices are sent: a late wake-up (macOS
                           # coalesces a background process's timers by up to 150 ms) never runs its queue dry
 MIN_TURN_S = 0.25         # shorter than this is a cough, not a turn
@@ -174,6 +175,12 @@ class Speaker:
         self._due = 0.0                   # when the devices will have played all that's been sent
         threading.Thread(target=self._synth_loop, name=f"synth-{call.id}", daemon=True).start()
         threading.Thread(target=self._play_loop, name=f"play-{call.id}", daemon=True).start()
+
+    @property
+    def playing(self) -> bool:
+        """A turn's sound has started: talking over it cuts it. Words still waiting for their voice aren't
+        dropped; if the person is still talking when the voice starts, it's cut then."""
+        return self.current is not None
 
     def say(self, agent: Agent, text: str, cid: str, *, last: bool = False) -> None:
         with self._lock:
@@ -332,7 +339,10 @@ class Call:
     # --------------------------------------------- agents
 
     def join(self, handles: list[str], pane: str, greeting: str = GREETING) -> None:
-        """Each agent in turn, as a live session on pane, greeted. Their handles are in self.coming till then."""
+        """Each agent in turn, as a live session on pane, greeted. Their handles are in self.coming till then.
+        Not before the voices are ready: a greeting said into a cold engine waits, unheard, for its voice."""
+        if not self.engine.ready.wait(JOIN_WAIT_S):
+            self.host.log(f"call {self.id}: the voices aren't ready after {JOIN_WAIT_S:.0f} s; joining anyway")
         with self.lock:
             people = ", ".join(sorted({l.person for l in self.listeners.values()})) or "a person"
         for handle in handles:
@@ -473,7 +483,7 @@ class Call:
             if lis.speaking:
                 if prob >= SPEECH_ON:
                     lis.voiced += 1
-                if not lis.barged and lis.voiced * WINDOW_S >= s.barge_in_s and self.speaker.busy:
+                if not lis.barged and lis.voiced * WINDOW_S >= s.barge_in_s and self.speaker.playing:
                     lis.barged = True
                     self.barge_in()
                 if lis.quiet * WINDOW_S >= s.commit_silence_s or lis.voiced * WINDOW_S >= MAX_TURN_S:
@@ -534,9 +544,13 @@ class Engine:
 
     def __init__(self, host: Host, settings: dict | None = None, *, tts: Callable | None = None,
                  stt: Callable | None = None, vad: Callable | None = None, decoder: Callable | None = None,
-                 encoder=None):
+                 encoder=None, ready: threading.Event | None = None):
         self.host = host
         self.settings = Settings.of(settings)
+        if ready is None:
+            ready = threading.Event()
+            ready.set()
+        self.ready = ready                                 # the models are warm: agents join once it's set
         if tts is None:
             from . import tts as kokoro
 

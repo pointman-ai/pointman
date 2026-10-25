@@ -194,6 +194,32 @@ class EngineTests(unittest.TestCase):
         time.sleep(0.3)
         self.assertEqual(self.host.audio_n["pane_1"], sent)   # the rest of the cut turn is dropped
 
+    def test_agents_join_only_once_the_voices_are_ready(self):
+        ready = threading.Event()
+        host = FakeHost()
+        eng = Engine(host, {}, tts=lambda t, v, s: np.zeros(480 * 3, dtype=np.int16), stt=lambda a: ("hi", 1.0),
+                     vad=Vad, decoder=Decoder, encoder=Encoder(), ready=ready)
+        eng.start("c", "t", ["research"])
+        eng.seat("c", "p", "james")
+        time.sleep(0.2)
+        self.assertEqual(host.joined_, [])               # no hello into a cold engine
+        ready.set()
+        self.assertTrue(wait(lambda: host.joined_ == ["research"] and host.said))
+
+    def test_talking_before_the_voice_starts_doesnt_drop_the_agents_words(self):
+        host = FakeHost()
+        slow = lambda t, v, s: (time.sleep(0.6), np.zeros(480 * 20, dtype=np.int16))[1]   # a cold or busy voice
+        eng = Engine(host, {}, tts=slow, stt=lambda a: ("hi", 1.0), vad=Vad, decoder=Decoder, encoder=Encoder())
+        eng.start("c", "t", ["research"])
+        eng.seat("c", "p", "james")
+        self.assertTrue(wait(lambda: host.said))
+        eng.agents_event("run_research", 0, "text", {"text": "Hello James."})
+        for _ in range(int(0.3 / 0.02)):                 # talk while the voice is still being made
+            eng.mic("p", b"S")
+        time.sleep(0.1)
+        self.assertEqual(host.flushes, [])
+        self.assertTrue(wait(lambda: host.audio_n.get("p", 0) > 0, timeout=3))
+
     def test_a_tool_with_nothing_said_gets_a_set_line(self):
         self.engine.agents_event("run_research", 0, "tool", {"name": "list_tasks", "state": "start"})
         self.assertTrue(wait(lambda: any(e["handle"] == "research" for e in self.host.kinds("caption"))))
