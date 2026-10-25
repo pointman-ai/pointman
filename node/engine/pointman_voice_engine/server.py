@@ -67,6 +67,7 @@ class Wire:
         self._ids = itertools.count(1)
         self._waiting: dict[str, list] = {}
         self.gone = False                              # stdin closed: nothing will answer
+        self.read_answers: list[str] = []              # answers read, for the tests
 
     def send(self, obj: dict) -> None:
         line = json.dumps(obj, separators=(",", ":"))
@@ -94,6 +95,7 @@ class Wire:
         return slot[1] or {}
 
     def answered(self, msg: dict) -> None:
+        self.read_answers.append(str(msg.get("id")))
         slot = self._waiting.get(str(msg.get("id")))
         if slot:
             slot[1] = msg.get("result")
@@ -162,6 +164,28 @@ class Server:
 
                     self._engine = Engine(self.host, settings)
             return self._engine
+
+    def warm(self) -> None:
+        """Load the models now, off the loop, so the first call's first words don't wait ~5 s for them. A request
+        that comes meanwhile waits its turn on the models' thread."""
+
+        def go():
+            t = time.perf_counter()
+            try:
+                import numpy as np
+
+                from . import stt, tts, vad
+
+                vad.Vad()
+                stt.load()
+                stt.transcribe(np.zeros(16000, dtype=np.int16))
+                tts.load()
+                tts.speak_now("Hello.", "af_heart", 1.0)
+                self.host.log(f"models ready in {time.perf_counter() - t:.1f} s")
+            except Exception as e:  # noqa: BLE001 - a call then loads what it needs, and says what's wrong
+                self.host.log(f"warming the models: {type(e).__name__}: {e}")
+
+        threading.Thread(target=go, name="warm", daemon=True).start()
 
     # --------------------------------------------- the node's requests
 
