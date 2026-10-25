@@ -285,7 +285,8 @@ final class ThreadArchiveLiveTests: XCTestCase {
         }
         let api = API(baseURL: base, token: token)
         let model = AppModel(api: api)
-        let ws = try XCTUnwrap(try await model.workspaceID(BoardV1(api)))
+        let asked = try await model.workspaceID(BoardV1(api))
+        let ws = try XCTUnwrap(asked)
         XCTAssertTrue(model.canArchiveThreads, "an owner")
         let start = try await BoardV1(api).events(in: ws, after: nil, wait: 0).next
         let t = try await api.startThread(in: 1, title: "Archive me \(UUID().uuidString.prefix(6))", body: "first")
