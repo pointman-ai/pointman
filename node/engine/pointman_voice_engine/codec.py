@@ -4,6 +4,8 @@ voices go down as 24 kHz ones, each 20 ms. PyAV carries libopus in its wheel, so
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 import numpy as np
 
 UP_RATE = 16000       # the mic, as listening wants it
@@ -38,7 +40,7 @@ class MicDecoder:
 
 class VoiceEncoder:
     """An agent's voice: 24 kHz int16 samples in, one Opus packet per 20 ms out, the last frame padded. Each
-    sentence is encoded whole and flushed, so none of it waits in the encoder for the next."""
+    sentence has an encoder of its own, flushed at its end, so none of it waits in the encoder for the next."""
 
     SAMPLES = DOWN_RATE * FRAME_MS // 1000  # 480
 
@@ -58,17 +60,18 @@ class VoiceEncoder:
         enc.open()
         return enc
 
-    def frames(self, pcm: np.ndarray) -> list[bytes]:
-        """Every 20 ms of `pcm` as a packet, the rest padded with silence."""
+    def frames(self, pcm: np.ndarray) -> Iterator[bytes]:
+        """Every 20 ms of `pcm` as a packet, the rest padded with silence: as they're taken, so a sentence's first
+        packet goes out without waiting for the whole of it to be encoded (0.3 s for 11 s of voice)."""
         n = self.SAMPLES
         pad = (-len(pcm)) % n
         if pad:
             pcm = np.concatenate([pcm, np.zeros(pad, dtype=np.int16)])
         enc = self._encoder()
-        packets: list[bytes] = []
         for i in range(0, len(pcm), n):
             f = self._av.AudioFrame.from_ndarray(pcm[i:i + n].reshape(1, -1), format="s16", layout="mono")
             f.sample_rate = DOWN_RATE
-            packets.extend(bytes(p) for p in enc.encode(f))
-        packets.extend(bytes(p) for p in enc.encode(None))
-        return packets
+            for p in enc.encode(f):
+                yield bytes(p)
+        for p in enc.encode(None):
+            yield bytes(p)

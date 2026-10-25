@@ -161,6 +161,25 @@ class ServerTests(unittest.TestCase):
         got = self.node.ask("engine.nope", {})
         self.assertEqual(got["error"]["code"], -32601)
 
+    def test_a_shutdown_request_takes_the_agents_out_at_once_and_ends_the_engine(self):
+        self.start()
+        t = time.monotonic()
+        self.assertEqual(self.node.ask("shutdown", {})["result"], {})
+        self.assertLess(time.monotonic() - t, 1.0)
+        self.assertEqual(self.node.sent("agents.leave")[0]["params"], {"live": {"value": "run_7"}})
+        self.node.thread.join(timeout=1)
+        self.assertFalse(self.node.thread.is_alive())
+
+    def test_requests_sent_together_are_answered_in_order(self):
+        rid = next(self.node.ids)
+        for i, (method, params) in enumerate([("engine.start", {"call": "call_2", "thread": "t", "agents": []}),
+                                              ("engine.seat", {"call": "call_2", "pane": "pane_5", "person": "james"}),
+                                              ("engine.invite", {"call": "call_2", "agents": ["design"]})]):
+            self.node.lines.put(json.dumps({"jsonrpc": "2.0", "id": rid + i, "method": method, "params": params}) + "\n")
+        self.assertTrue(wait(lambda: all(r in self.node.answers for r in range(rid, rid + 3))))
+        self.assertEqual([self.node.answers[r].get("result") for r in range(rid, rid + 3)], [{}, {}, {}])
+        self.assertTrue(wait(lambda: self.node.sent("agents.join")))
+
     def test_shutdown_ends_every_call(self):
         self.start()
         self.node.close()
