@@ -308,6 +308,8 @@ class PostOut(BaseModel):
                                                           "why, by, status: open | stored, stored_by}; the apps "
                                                           "draw it as a card with Add it")
     machine: str | None = Field(None, description="the computer an agent posted from")
+    links: list[str] = Field(default_factory=list, description="pages outside Pointman it links (EXT-83): https "
+                                                                 "links, drawn as chips under it")
     extension: dict | None = Field(None, description="an extension's answer (MB-276): {id, name, command, machine, "
                                                      "asked_by, status: running | done | failed, error?, problems?, "
                                                      "tapped_by?, tapped?, asked_on? (the asking app's device), "

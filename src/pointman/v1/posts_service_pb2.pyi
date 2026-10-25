@@ -19,7 +19,7 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class CreatePostRequest(_message.Message):
-    __slots__ = ("workspace", "thread", "blocks", "reply_to", "task", "side_of", "side", "also_in_thread", "request_id", "needs", "expect", "waiting_on", "links", "as_extension")
+    __slots__ = ("workspace", "thread", "blocks", "reply_to", "task", "side_of", "side", "also_in_thread", "request_id", "needs", "expect", "waiting_on", "tasks", "as_extension", "links")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     THREAD_FIELD_NUMBER: _ClassVar[int]
     BLOCKS_FIELD_NUMBER: _ClassVar[int]
@@ -32,8 +32,9 @@ class CreatePostRequest(_message.Message):
     NEEDS_FIELD_NUMBER: _ClassVar[int]
     EXPECT_FIELD_NUMBER: _ClassVar[int]
     WAITING_ON_FIELD_NUMBER: _ClassVar[int]
-    LINKS_FIELD_NUMBER: _ClassVar[int]
+    TASKS_FIELD_NUMBER: _ClassVar[int]
     AS_EXTENSION_FIELD_NUMBER: _ClassVar[int]
+    LINKS_FIELD_NUMBER: _ClassVar[int]
     workspace: _ids_pb2.WorkspaceId
     thread: _ids_pb2.ThreadId
     blocks: _containers.RepeatedCompositeFieldContainer[_blocks_pb2.Block]
@@ -46,9 +47,10 @@ class CreatePostRequest(_message.Message):
     needs: _containers.RepeatedCompositeFieldContainer[_people_pb2.MemberRef]
     expect: _duration_pb2.Duration
     waiting_on: _containers.RepeatedCompositeFieldContainer[_people_pb2.MemberRef]
-    links: _containers.RepeatedCompositeFieldContainer[_conversations_pb2.PostLink]
+    tasks: _containers.RepeatedCompositeFieldContainer[_projects_pb2.TaskRef]
     as_extension: _ids_pb2.ExtensionId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., reply_to: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., task: _Optional[_Union[_projects_pb2.TaskRef, _Mapping]] = ..., side_of: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., side: _Optional[bool] = ..., also_in_thread: _Optional[bool] = ..., request_id: _Optional[str] = ..., needs: _Optional[_Iterable[_Union[_people_pb2.MemberRef, _Mapping]]] = ..., expect: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., waiting_on: _Optional[_Iterable[_Union[_people_pb2.MemberRef, _Mapping]]] = ..., links: _Optional[_Iterable[_Union[_conversations_pb2.PostLink, _Mapping]]] = ..., as_extension: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ...) -> None: ...
+    links: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., reply_to: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., task: _Optional[_Union[_projects_pb2.TaskRef, _Mapping]] = ..., side_of: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., side: _Optional[bool] = ..., also_in_thread: _Optional[bool] = ..., request_id: _Optional[str] = ..., needs: _Optional[_Iterable[_Union[_people_pb2.MemberRef, _Mapping]]] = ..., expect: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., waiting_on: _Optional[_Iterable[_Union[_people_pb2.MemberRef, _Mapping]]] = ..., tasks: _Optional[_Iterable[_Union[_projects_pb2.TaskRef, _Mapping]]] = ..., as_extension: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., links: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class ListPostsRequest(_message.Message):
     __slots__ = ("workspace", "thread", "task", "page", "order", "side_of", "elsewhere")

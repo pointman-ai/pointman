@@ -36,9 +36,11 @@ def post_pb(q, about: dict[int, ids_pb2.ObjectId] | None = None, rows: list | No
     out.also_in_thread = bool(getattr(q, "also_in_thread", False))
     if q.machine:
         out.machine.value = q.machine
-    for i in q.items if about else []:   # its own item first, then those its words name (MB-618)
-        if convert.number(i.id) in about:
-            out.links.append(about[convert.number(i.id)])
+    for i in q.items if about else []:   # its own task first, then those it's given or its words name (MB-618)
+        o = about.get(convert.number(i.id))
+        if o is not None and o.HasField("task"):   # tasks only: an epic or project is in its words' refs
+            out.tasks.append(o.task)
+    out.links.extend(q.links or [])   # pages outside Pointman (EXT-83)
     if q.item and about and convert.number(q.item.id) in about:   # its own: carried, or its thread's
         out.item.CopyFrom(about[convert.number(q.item.id)])
     out.blocks.extend(rows or [])

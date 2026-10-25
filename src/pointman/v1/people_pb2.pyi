@@ -21,11 +21,11 @@ class Member(_message.Message):
         KIND_UNSPECIFIED: _ClassVar[Member.Kind]
         KIND_PERSON: _ClassVar[Member.Kind]
         KIND_AGENT: _ClassVar[Member.Kind]
-        KIND_EXTENSION: _ClassVar[Member.Kind]
+        KIND_ROBOT: _ClassVar[Member.Kind]
     KIND_UNSPECIFIED: Member.Kind
     KIND_PERSON: Member.Kind
     KIND_AGENT: Member.Kind
-    KIND_EXTENSION: Member.Kind
+    KIND_ROBOT: Member.Kind
     class Role(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         ROLE_UNSPECIFIED: _ClassVar[Member.Role]

@@ -997,20 +997,6 @@ class TaskRef(Message):
     ref: str | None = None
 
 
-# ---------------------------------------------------------------- pointman/v1/conversations.proto
-
-
-@dataclass(kw_only=True)
-class PostLink(Message):
-    """One thing a post links, beside the tasks its words name (EXT-83): what a person or agent posts
-    (CreatePostRequest.links) and what an extension does (board.post).
-    """
-
-    task: TaskRef | None = None
-    # A page outside Pointman: its https link.
-    url: str | None = None
-
-
 # ---------------------------------------------------------------- pointman/v1/nodes.proto
 
 
@@ -2094,9 +2080,10 @@ class BoardPostRequest(Message):
     text: str = ""
     # Drawn under the text.
     blocks: list[Block] = _field(default_factory=list)
-    # What it links: pages by their https link, and tasks, drawn as chips under it. It's posted by the extension's own
-    # member (EXT-83).
-    links: list[PostLink] = _field(default_factory=list)
+    # The tasks it's about, by id or ref (MB-12), and the pages it links, by their https link: chips under it. It's
+    # posted by the extension's own robot (EXT-83).
+    tasks: list[TaskRef] = _field(default_factory=list)
+    links: list[str] = _field(default_factory=list)
 
 
 @dataclass(kw_only=True)
@@ -2203,8 +2190,6 @@ ExtensionAnswer._SPEC = (('extension', 'extension', 'message', ExtensionId, 'opt
 Empty._SPEC = (('title', 'title', 'string', None, 'one', None), ('note', 'note', 'string', None, 'opt', None))
 TaskRef._SPEC = (('id', 'id', 'message', TaskId, 'opt', 'kind'), ('ref', 'ref', 'string', None, 'opt', 'kind'))
 TaskRef._ONEOFS = {'kind': ('id', 'ref')}
-PostLink._SPEC = (('task', 'task', 'message', TaskRef, 'opt', 'kind'), ('url', 'url', 'string', None, 'opt', 'kind'))
-PostLink._ONEOFS = {'kind': ('task', 'url')}
 Health.Part._SPEC = (('id', 'id', 'string', None, 'one', None), ('kind', 'kind', 'string', None, 'one', None), ('parent', 'parent', 'string', None, 'opt', None), ('name', 'name', 'string', None, 'opt', None), ('version', 'version', 'string', None, 'opt', None), ('latest', 'latest', 'string', None, 'opt', None), ('state', 'state', 'enum', Health.Part.State, 'one', None), ('needs', 'needs', 'enum', Health.Action, 'rep', None), ('why', 'why', 'string', None, 'opt', None), ('person', 'person', 'message', MemberRef, 'opt', None), ('want', 'want', 'string', None, 'opt', None), ('pending', 'pending', 'string', None, 'opt', None))
 PaneContext._SPEC = (('thread', 'thread', 'message', ThreadId, 'opt', None), ('item', 'item', 'string', None, 'opt', None), ('agent', 'agent', 'message', MemberRef, 'opt', None), ('post', 'post', 'message', PostId, 'opt', None), ('file', 'file', 'message', FileId, 'opt', None), ('path', 'path', 'string', None, 'opt', None), ('line', 'line', 'int32', None, 'opt', None), ('end', 'end', 'int32', None, 'opt', None))
 PaneContent._SPEC = (('blocks', 'blocks', 'message', Block, 'rep', None), ('board', 'board', 'struct', None, 'opt', None))
@@ -2320,7 +2305,7 @@ FilesGetResponse._SPEC = (('file', 'file', 'message', OwnFile, 'opt', None),)
 AgentsSessionsRequest._SPEC = ()
 AgentsSessionsResponse._SPEC = (('agents', 'agents', 'message', AgentSessionOnMachine, 'rep', None),)
 AgentSessionOnMachine._SPEC = (('handle', 'handle', 'message', MemberRef, 'opt', None), ('client', 'client', 'string', None, 'opt', None), ('session_id', 'sessionId', 'string', None, 'one', None), ('thread', 'thread', 'message', ThreadId, 'opt', None), ('folder', 'folder', 'string', None, 'opt', None))
-BoardPostRequest._SPEC = (('thread', 'thread', 'message', ThreadId, 'opt', None), ('text', 'text', 'string', None, 'one', None), ('blocks', 'blocks', 'message', Block, 'rep', None), ('links', 'links', 'message', PostLink, 'rep', None))
+BoardPostRequest._SPEC = (('thread', 'thread', 'message', ThreadId, 'opt', None), ('text', 'text', 'string', None, 'one', None), ('blocks', 'blocks', 'message', Block, 'rep', None), ('tasks', 'tasks', 'message', TaskRef, 'rep', None), ('links', 'links', 'string', None, 'rep', None))
 BoardPostResponse._SPEC = (('post', 'post', 'message', PostId, 'opt', None),)
 CoreCallRequest._SPEC = (('method', 'method', 'string', None, 'one', None), ('path', 'path', 'string', None, 'one', None), ('query', 'query', 'struct', None, 'opt', None), ('body', 'body', 'value', None, 'opt', None), ('gzip', 'gzip', 'bool', None, 'one', None))
 CoreCallResponse._SPEC = (('status', 'status', 'int32', None, 'one', None), ('body', 'body', 'value', None, 'opt', None))

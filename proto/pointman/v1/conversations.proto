@@ -3,7 +3,6 @@ syntax = "proto3";
 
 package pointman.v1;
 
-import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "google/protobuf/duration.proto";
@@ -12,7 +11,6 @@ import "pointman/v1/blocks.proto";
 import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
 import "pointman/v1/people.proto";
-import "pointman/v1/projects.proto";
 import "pointman/v1/text.proto";
 
 // A workspace you're in: its people, agents, channels and projects.
@@ -108,21 +106,17 @@ message Post {
   optional PostId side_of = 7;    // in that post's side thread
   bool also_in_thread = 8;
   repeated Block blocks = 9;
-  repeated ObjectId links = 10;   // what it links: tasks carried or named (MB-618), pages outside Pointman (EXT-83)
+  reserved 10;
+  reserved "about";
   optional MachineId machine = 11;  // the computer an agent posted from
-  // Its own task, epic or project: the one it carries, or whose own thread it's in. It's in `links` too, first.
+  // Its own task, epic or project: the one it carries, or whose own thread it's in. A task's in `tasks` too, first.
   optional ObjectId item = 12;
-}
-
-// One thing a post links, beside the tasks its words name (EXT-83): what a person or agent posts
-// (CreatePostRequest.links) and what an extension does (board.post).
-message PostLink {
-  oneof kind {
-    option (buf.validate.oneof).required = true;
-    TaskRef task = 1;
-    // A page outside Pointman: its https link.
-    string url = 2 [(buf.validate.field).string = {pattern: "^https://\\S+$", max_len: 2048}];
-  }
+  // The tasks it's about, once each: those it was given and those its words name (MB-618, EXT-83). Tasks only: an
+  // epic or project it names is in its words' references (a TextRef whose object is it), still lists this post among
+  // its own, and `item` can be one, so there's no list for them (shipwright, 6914 [21189]).
+  repeated TaskId tasks = 13;
+  // Pages outside Pointman it links (EXT-83): chips under it that open them.
+  repeated string links = 14;
 }
 
 message PostSummary {

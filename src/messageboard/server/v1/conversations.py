@@ -246,7 +246,7 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
                            mentions=mentions.get(r["id"], []), refs=text_refs_out, decision=decision_out(r),
                            secret_request=secret_requests.out(meta),
                            machine=r["machine"] or (a["machine"] if a["session_id"] else None),
-                           extension=meta.get("extension"),
+                           extension=meta.get("extension"), links=meta.get("links") or [],
                            question=questions.get(r["id"]), permission=asked.get(r["id"]),
                            spawn=spawn_out(meta) if r["kind"] == "spawn" else None,
                            reply_to=encode("post", r["reply_to"]), side_of=encode("post", r["side_of"]),

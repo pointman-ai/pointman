@@ -102,10 +102,10 @@ def test_a_posts_own_task_and_a_threads_folder(env):  # noqa: F811
         "thread": {"value": tid}, "task": {"ref": own["ref"]},
         "blocks": [{"text": {"markdown": f"Done, and {named['ref']} next"}}]}), 201)["post"]
     as_task = {"task": own["id"]}
-    assert carried["item"] == as_task and carried["links"][0] == as_task and len(carried["links"]) == 2
+    assert carried["item"] == as_task and carried["tasks"][0] == as_task["task"] and len(carried["tasks"]) == 2
     only_named = ok(c.post(f"{NEXT}/posts", headers=scene, json={
         "thread": {"value": tid}, "blocks": [{"text": {"markdown": f"See {named['ref']}"}}]}), 201)["post"]
-    assert "item" not in only_named and only_named["links"] == [{"task": named["id"]}]
+    assert "item" not in only_named and only_named["tasks"] == [named["id"]]
 
     # a folder that posts into a thread: its row's folder line
     general = channel_id(c, james, "general")

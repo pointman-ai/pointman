@@ -1,6 +1,5 @@
 import datetime
 
-from buf.validate import validate_pb2 as _validate_pb2
 from google.api import field_behavior_pb2 as _field_behavior_pb2
 from google.api import resource_pb2 as _resource_pb2
 from google.protobuf import duration_pb2 as _duration_pb2
@@ -9,7 +8,6 @@ from pointman.v1 import blocks_pb2 as _blocks_pb2
 from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
 from pointman.v1 import people_pb2 as _people_pb2
-from pointman.v1 import projects_pb2 as _projects_pb2
 from pointman.v1 import text_pb2 as _text_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
@@ -144,7 +142,7 @@ class ThreadSummary(_message.Message):
     def __init__(self, id: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., title: _Optional[str] = ..., channel: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ...) -> None: ...
 
 class Post(_message.Message):
-    __slots__ = ("id", "thread", "author", "created_at", "edited_at", "reply_to", "side_of", "also_in_thread", "blocks", "links", "machine", "item")
+    __slots__ = ("id", "thread", "author", "created_at", "edited_at", "reply_to", "side_of", "also_in_thread", "blocks", "machine", "item", "tasks", "links")
     ID_FIELD_NUMBER: _ClassVar[int]
     THREAD_FIELD_NUMBER: _ClassVar[int]
     AUTHOR_FIELD_NUMBER: _ClassVar[int]
@@ -154,9 +152,10 @@ class Post(_message.Message):
     SIDE_OF_FIELD_NUMBER: _ClassVar[int]
     ALSO_IN_THREAD_FIELD_NUMBER: _ClassVar[int]
     BLOCKS_FIELD_NUMBER: _ClassVar[int]
-    LINKS_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     ITEM_FIELD_NUMBER: _ClassVar[int]
+    TASKS_FIELD_NUMBER: _ClassVar[int]
+    LINKS_FIELD_NUMBER: _ClassVar[int]
     id: _ids_pb2.PostId
     thread: _ids_pb2.ThreadId
     author: _ids_pb2.MemberId
@@ -166,18 +165,11 @@ class Post(_message.Message):
     side_of: _ids_pb2.PostId
     also_in_thread: bool
     blocks: _containers.RepeatedCompositeFieldContainer[_blocks_pb2.Block]
-    links: _containers.RepeatedCompositeFieldContainer[_ids_pb2.ObjectId]
     machine: _ids_pb2.MachineId
     item: _ids_pb2.ObjectId
-    def __init__(self, id: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., author: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., edited_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., reply_to: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., side_of: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., also_in_thread: _Optional[bool] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., links: _Optional[_Iterable[_Union[_ids_pb2.ObjectId, _Mapping]]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., item: _Optional[_Union[_ids_pb2.ObjectId, _Mapping]] = ...) -> None: ...
-
-class PostLink(_message.Message):
-    __slots__ = ("task", "url")
-    TASK_FIELD_NUMBER: _ClassVar[int]
-    URL_FIELD_NUMBER: _ClassVar[int]
-    task: _projects_pb2.TaskRef
-    url: str
-    def __init__(self, task: _Optional[_Union[_projects_pb2.TaskRef, _Mapping]] = ..., url: _Optional[str] = ...) -> None: ...
+    tasks: _containers.RepeatedCompositeFieldContainer[_ids_pb2.TaskId]
+    links: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, id: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., author: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., edited_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., reply_to: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., side_of: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., also_in_thread: _Optional[bool] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., item: _Optional[_Union[_ids_pb2.ObjectId, _Mapping]] = ..., tasks: _Optional[_Iterable[_Union[_ids_pb2.TaskId, _Mapping]]] = ..., links: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class PostSummary(_message.Message):
     __slots__ = ("id", "thread", "author", "preview", "created_at")

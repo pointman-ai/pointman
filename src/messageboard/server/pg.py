@@ -1262,6 +1262,9 @@ ALTER TABLE uploads ADD COLUMN IF NOT EXISTS workspace_id bigint;
 -- newest first; NULL once they're stored (an upload of the same bytes clears it)
 ALTER TABLE blobs ADD COLUMN IF NOT EXISTS held_on jsonb;
 ALTER TABLE members ADD COLUMN IF NOT EXISTS unlock_all integer NOT NULL DEFAULT 0;
+-- a robot that's an extension's own account (EXT-83): its id; what the extension posts comes from it
+ALTER TABLE members ADD COLUMN IF NOT EXISTS extension text;
+CREATE UNIQUE INDEX IF NOT EXISTS members_extension ON members(extension) WHERE extension IS NOT NULL;
 ALTER TABLE vault_items ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAULT 1;
 ALTER TABLE requests ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAULT 1;
 ALTER TABLE requests ADD COLUMN IF NOT EXISTS parent_id bigint;
