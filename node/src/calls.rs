@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use serde_json::{json, Value};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, info, warn};
 
 use crate::call::Call as CallPane;
@@ -178,6 +178,38 @@ struct Hosting {
     /// a person has been in it
     ever: bool,
     reports: mpsc::UnboundedSender<Report>,
+    asks: mpsc::UnboundedSender<Ask>,
+}
+
+/// One of a call's requests to the engine. Each goes once the one before it is answered: the engine answers each on
+/// a thread of its own, so only the node can keep a seat before its unseat, and both before the end (cairn [21549]).
+struct Ask {
+    method: &'static str,
+    params: Value,
+    answer: Option<oneshot::Sender<Result<Value, String>>>,
+}
+
+impl Ask {
+    fn told(method: &'static str, params: Value) -> Ask {
+        Ask { method, params, answer: None }
+    }
+}
+
+/// One call's requests to the engine, in order, until the call's gone.
+async fn asker(engine: Arc<dyn Engine>, call: String, mut rx: mpsc::UnboundedReceiver<Ask>) {
+    while let Some(a) = rx.recv().await {
+        let got = engine.ask(a.method, a.params).await;
+        match a.answer {
+            Some(tx) => {
+                let _ = tx.send(got);
+            }
+            None => {
+                if let Err(why) = got {
+                    warn!("call {call}: the engine's {}: {why}", a.method);
+                }
+            }
+        }
+    }
 }
 
 impl Hosting {
@@ -360,6 +392,7 @@ impl Hosted {
         let agents: Vec<String> =
             p.agents.iter().map(|a| a.trim_start_matches('@').to_string()).filter(|a| !a.is_empty()).collect();
         let (tx, rx) = mpsc::unbounded_channel();
+        let (asks, asked) = mpsc::unbounded_channel();
         {
             let mut calls = self.calls.lock().unwrap();
             if calls.contains_key(&id) {
@@ -379,12 +412,18 @@ impl Hosted {
                     captioned: HashSet::new(),
                     ever: false,
                     reports: tx.clone(),
+                    asks: asks.clone(),
                 },
             );
         }
         tokio::spawn(self.clone().reporter(id.clone(), workspace, rx));
-        let asked = json!({"call": id, "thread": format!("thr_{thread}"), "agents": agents});
-        if let Err(why) = self.engine.ask("engine.start", asked).await {
+        tokio::spawn(asker(self.engine.clone(), id.clone(), asked));
+        let (answer, answered) = oneshot::channel();
+        let params = json!({"call": id, "thread": format!("thr_{thread}"), "agents": agents});
+        let _ = asks.send(Ask { method: "engine.start", params, answer: Some(answer) });
+        drop(asks);
+        let started = answered.await.unwrap_or_else(|_| Err("the call ended first".into()));
+        if let Err(why) = started {
             self.end(&id, End::Error, Some(format!("the engine couldn't start it: {why}")), None);
             return failed(format!("call.start {id}: the engine couldn't start it: {why}"));
         }
@@ -411,15 +450,19 @@ impl Hosted {
 
     async fn invite(&self, p: pb::CallInviteParams) -> Outcome {
         let id = p.call.value.clone();
-        if !self.calls.lock().unwrap().contains_key(&id) {
-            return failed(format!("call.invite: {id} isn't hosted here"));
-        }
         let agents: Vec<String> =
             p.agents.iter().map(|a| a.trim_start_matches('@').to_string()).filter(|a| !a.is_empty()).collect();
-        if agents.is_empty() {
-            return done(format!("{id}: nobody to invite"));
+        let (answer, answered) = oneshot::channel();
+        {
+            let calls = self.calls.lock().unwrap();
+            let Some(c) = calls.get(&id) else { return failed(format!("call.invite: {id} isn't hosted here")) };
+            if agents.is_empty() {
+                return done(format!("{id}: nobody to invite"));
+            }
+            let params = json!({"call": id, "agents": agents});
+            let _ = c.asks.send(Ask { method: "engine.invite", params, answer: Some(answer) });
         }
-        match self.engine.ask("engine.invite", json!({"call": id, "agents": agents})).await {
+        match answered.await.unwrap_or_else(|_| Err("the call ended first".into())) {
             Ok(_) => done(format!("{id}: inviting {}", agents.join(", "))),
             Err(why) => failed(format!("call.invite {id}: {why}")),
         }
@@ -593,6 +636,10 @@ impl Hosted {
                 }
             }
         }
+        if seat_now {
+            let params = json!({"call": call, "pane": pane, "person": person});
+            let _ = c.asks.send(Ask::told("engine.seat", params));
+        }
         let others: Vec<Arc<CallPane>> =
             c.seats.iter().filter(|(p, _)| p.as_str() != pane).map(|(_, s)| s.sound.clone()).collect();
         let mut replay = vec![c.members_event()];
@@ -605,16 +652,6 @@ impl Hosted {
         }
         for e in &replay {
             tell(std::slice::from_ref(&sound), e);
-        }
-        if seat_now {
-            let me = self.clone();
-            let pane = pane.to_string();
-            tokio::spawn(async move {
-                let asked = json!({"call": call, "pane": pane, "person": person});
-                if let Err(why) = me.engine.ask("engine.seat", asked).await {
-                    warn!("call {call}: the engine didn't seat pane {pane}: {why}");
-                }
-            });
         }
     }
 
@@ -647,18 +684,12 @@ impl Hosted {
             left = Some((c.sounds(), seat.person.clone(), c.floor_event()));
             let _ = c.reports.send(Report::State);
         }
+        if seat.seated {
+            let _ = c.asks.send(Ask::told("engine.unseat", json!({"call": call, "pane": pane})));
+        }
         let empty = c.people.is_empty() && c.ever && !c.seats.values().any(|s| !s.replaced);
         drop(calls);
         debug!("call {call}: pane {pane} closed ({reason})");
-        if seat.seated {
-            let me = self.clone();
-            let (call, pane) = (call.clone(), pane.to_string());
-            tokio::spawn(async move {
-                if let Err(why) = me.engine.ask("engine.unseat", json!({"call": call, "pane": pane})).await {
-                    debug!("call {call}: the engine didn't unseat pane {pane}: {why}");
-                }
-            });
-        }
         if let Some((sounds, who, floor)) = left {
             info!("call {call}: {who} left");
             tell(&sounds, &json!({"kind": "left", "handle": who, "role": "person"}));
@@ -751,18 +782,13 @@ impl Hosted {
         if reason != End::Ended {
             let _ = c.reports.send(Report::Close { reason, detail: detail.clone() });
         }
-        drop(c); // the reporter ends after what's queued
+        // the engine ends it after what's asked of it before (its agents leave); its unseats don't follow
+        let _ = c.asks.send(Ask::told("engine.end", json!({"call": call, "reason": reason.word()})));
+        drop(c); // the reporter and the asker end after what's queued
         for p in &panes {
             self.close_pane(p, reason.word());
         }
         info!("call {call} ended here: {}{}", reason.word(), detail.map(|d| format!(" ({d})")).unwrap_or_default());
-        let me = self.clone();
-        let call = call.to_string();
-        tokio::spawn(async move {
-            if let Err(why) = me.engine.ask("engine.end", json!({"call": call, "reason": reason.word()})).await {
-                debug!("call {call}: engine.end: {why}");
-            }
-        });
     }
 
     /// The node is stopping: every call here ends SHUTDOWN, and core hears before it goes (within `wait`).
