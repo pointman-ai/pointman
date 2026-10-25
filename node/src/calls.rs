@@ -69,18 +69,35 @@ pub trait Core: Send + Sync {
 /// Closes one of the node's panes, with why (panes.rs's close, which tells the app and core).
 pub type ClosePane = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
-/// The engine on its host (host.rs, engine.rs).
-pub struct HostEngine(pub Arc<crate::extensions::host::Host>);
+/// The engine on its host (host.rs, engine.rs), started at the first call this node hosts and kept running after:
+/// a node that never hosts one never syncs its environment or loads its models.
+pub struct HostEngine {
+    host: Arc<crate::extensions::host::Host>,
+    started: std::sync::atomic::AtomicBool,
+}
+
+impl HostEngine {
+    pub fn new(host: Arc<crate::extensions::host::Host>) -> HostEngine {
+        HostEngine { host, started: std::sync::atomic::AtomicBool::new(false) }
+    }
+}
+
+/// How long a call waits for the engine to start: its first start syncs its environment from uv.lock (minutes, once
+/// a release), and each loads the models (about 6 s on mac-m4).
+const ENGINE_START: Duration = Duration::from_secs(300);
 
 impl Engine for HostEngine {
     fn ask<'a>(&'a self, method: &'a str, params: Value) -> BoxFuture<'a, Result<Value, String>> {
         Box::pin(async move {
-            // its first start syncs its environment (minutes, once): a call waits for it a while
-            if !self.0.wait_ready(ENGINE_WAIT).await {
-                let why = self.0.error().unwrap_or_else(|| "starting".into());
+            if !self.started.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                info!("the calls' engine starts, for the first call here");
+                self.host.start();
+            }
+            if !self.host.wait_ready(ENGINE_START).await {
+                let why = self.host.error().unwrap_or_else(|| "starting".into());
                 return Err(format!("the calls' engine isn't running: {why}"));
             }
-            self.0.raw(method, params, ENGINE_WAIT).await.map_err(|e| e.message)
+            self.host.raw(method, params, ENGINE_WAIT).await.map_err(|e| e.message)
         })
     }
 }

@@ -587,7 +587,7 @@ impl Extensions {
         let host = Host::new(root, engine::manifest(), &self.ext_state(), launch, methods, None);
         host.set_engine();
         let hosted = crate::calls::Hosted::new(
-            Arc::new(crate::calls::HostEngine(host.clone())),
+            Arc::new(crate::calls::HostEngine::new(host.clone())),
             Arc::new(crate::calls::StreamCore(self.stream.clone())),
         );
         // `$POINTMAN_CALL_MARKS`: a test's folder for them, never the machine's own
@@ -602,8 +602,7 @@ impl Extensions {
         let ids = Arc::downgrade(&hosted);
         self.stream.set_hosted_calls(Arc::new(move || ids.upgrade().map(|h| h.ids()).unwrap_or_default()));
         let _ = self.calls.set((hosted, host.clone()));
-        host.start();
-        info!("hosting calls: the engine starts from {}", host.root.display());
+        info!("hosting calls: the engine starts from {} at the first", host.root.display());
     }
 
     /// The node is stopping: every call it hosts ends SHUTDOWN, core told within `wait` (VOICE-16).
