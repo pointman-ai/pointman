@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 212)
+        XCTAssertEqual(keys.actions.count, 215)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -176,8 +176,11 @@ final class KeysTests: XCTestCase {
             "profile.choose_voice": ["opt+cmd+v"],
             "voice.next": ["j", "down"], "voice.previous": ["k", "up"], "voice.play": ["space"], "voice.pick": ["enter"],
             "voice.slower": ["opt+left"], "voice.faster": ["opt+right"], "voice.close": ["escape"],
-            // a call's panel (VOICE-10): M mutes, H raises a hand; Leave on its button, ⇧⌘H being the one toggle since VOICE-16
-            "call.mute": ["m"], "call.hand": ["h"], "call.leave": [],
+            // a call's panel (VOICE-10): M mutes, H raises a hand; Leave has no key of its own, ⇧⌘H leaving from anywhere
+            // (thread.start_call's toggle); ⌥⇧⌘H ends it for everyone, I invites an agent, C shows the selected post in
+            // your call (VOICE-16, loupe 21420 [21512])
+            "call.mute": ["m"], "call.hand": ["h"], "call.leave": [], "call.end": ["opt+shift+cmd+h"], "call.invite": ["i"],
+            "post.show_in_call": ["c"],
             // calls with no command (VOICE-16, #pm-voice 21420 [21512]): ⇧⌘H starts, joins or leaves, as Slack's huddle key;
             // ⌥⌘3 opens the call you're in, beside ⌥⌘1 and ⌥⌘2's focus keys
             "thread.start_call": ["shift+cmd+h"], "go.call": ["opt+cmd+3"],

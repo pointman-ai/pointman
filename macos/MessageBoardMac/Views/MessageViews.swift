@@ -288,6 +288,7 @@ struct MessageRow: View {
         }
         .onHover { hovering = $0 }
         .contextMenu {
+            if !message.deleted { ShowInCallItem { CallShow.post(message) } }   // first while you're in a call (VOICE-16)
             if !archived { Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } } }
             replyItems
             openTask
@@ -490,6 +491,7 @@ struct AttachmentMenu: ViewModifier {
                 openWindow(id: "file", value: FileWindow(asset: attachment.asset.id, version: attachment.version?.id,
                                                          thread: message.threadId ?? message.id))
             }
+            ShowInCallItem { CallShow.file(attachment.asset.id) }             // while you're in a call (VOICE-16)
             Button("Open as Panel") {                // beside the thread (Tiles): a page live, as an artifact
                 let page = attachment.asset.kind == "page"
                 NotificationCenter.default.post(name: .openPanel, object: PanelContent(

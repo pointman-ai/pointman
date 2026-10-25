@@ -266,6 +266,19 @@ final class Panels: TileTree {
         open(content, from: tree.leaves.first { $0.content?.isThread(thread) == true }?.id)
     }
 
+    // MARK: calls
+
+    /// This device's call (VOICE-16): the panel showing it takes the focus, else a new one beside its thread's panel,
+    /// or where there's room.
+    func openCall(_ call: CallState) {
+        if let there = tree.leaves.first(where: { $0.content?.pane?.raw["call"]?.string == call.id }) {
+            if zoomed != nil { zoomed = nil }
+            focus(there.id)
+            return
+        }
+        open(PanelContent(kind: .pane, pane: .call(call)), from: tree.leaves.first { $0.content?.isThread(call.thread) == true }?.id)
+    }
+
     // MARK: the extensions manager
 
     /// The extensions manager (James, thread 9921 [12540]), on `listing`'s page (`publisher/id`: a

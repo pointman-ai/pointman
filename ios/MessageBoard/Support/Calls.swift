@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 // Calls, built in (docs/dev/calls.md; VOICE-16; James, #pm-voice 21260 [21414], [21443]): core keeps each call, its
 // members and its end, and the node that hosts it carries the sound on the direct paths as before (call.md). The apps
@@ -408,5 +409,67 @@ struct CallProblem: LocalizedError, Equatable {
     private func needAPI() throws -> CallsAPI {
         guard let api else { throw CallProblem.noBoard }
         return api
+    }
+}
+
+// MARK: Show in Call
+
+/// What Show in Call shows (ShowCall's blocks): a post's words and its files, a task's card as its ref and title (core
+/// links the ref), a file.
+enum CallShow {
+    static func post(_ m: Message) -> [Components.Schemas.Block] {
+        BoardV1.blocks(text: m.body, files: m.attachments.map { "file_\($0.asset.id)" })
+    }
+
+    static func task(ref: String, title: String) -> [Components.Schemas.Block] {
+        [.init(text: .init(markdown: "**\(ref)** \(title)"))]
+    }
+
+    static func file(_ asset: Int) -> [Components.Schemas.Block] { BoardV1.blocks(text: "", files: ["file_\(asset)"]) }
+}
+
+extension AppModel {
+    /// Show in Call: shown under your face in your call, and posted in its thread.
+    func showInCall(_ blocks: [Components.Schemas.Block]) {
+        guard calls.mine != nil else {
+            notice = "You're not in a call"
+            return
+        }
+        Task {
+            do {
+                try await calls.show(blocks)
+                notice = "Shown in the call"
+            } catch {
+                calls.failure = LoadFailure.line("Couldn't show it in the call", error)
+            }
+        }
+    }
+}
+
+/// Show in Call on a menu (a post's, a task card's, a file's): only while this device is in a call.
+struct ShowInCallItem: View {
+    @Environment(AppModel.self) private var model
+    let blocks: () -> [Components.Schemas.Block]
+
+    var body: some View {
+        if model.calls.mine != nil {
+            Button { model.showInCall(blocks()) } label: { Label(Self.title, systemImage: "rectangle.inset.filled.and.person.filled") }
+                .accessibilityIdentifier("show-in-call")
+        }
+    }
+
+    #if os(macOS)
+    static let title = "Show in Call"
+    #else
+    static let title = "Show in call"
+    #endif
+}
+
+/// The Mac's key on a selected post (keys.toml's post.show_in_call, C): shown in your call. True: it was the key.
+enum ShowInCallKeys {
+    @MainActor static func press(_ id: String, _ m: Message, model: AppModel) -> Bool {
+        guard id == "post.show_in_call" else { return false }
+        if m.deleted { model.notice = "A deleted post can't be shown" } else { model.showInCall(CallShow.post(m)) }
+        return true
     }
 }

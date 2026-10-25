@@ -383,6 +383,7 @@ struct AssetDetailView: View {
 
     private var menu: some View {
         Menu {
+            ShowInCallItem { CallShow.file(assetId) }       // first while you're in a call (VOICE-16)
             if let link = version?.link {                 // a design: where it lives (Open in Claude)
                 Link(destination: link.url) { Label(link.label, systemImage: "arrow.up.right.square") }
             }

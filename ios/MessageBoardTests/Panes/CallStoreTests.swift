@@ -348,6 +348,29 @@ final class CallStoreTests: XCTestCase {
         XCTAssertEqual(calls.live(thread: 7)?.id, "call_4")
     }
 
+    #if os(iOS)
+    /// The iPad's tiles (the iPhone's stack): a call opens beside its thread's tile and takes the focus; asked again, the
+    /// same tile comes forward.
+    func testTheTilesOpenACallBesideItsThreadOnce() throws {
+        let kept = try XCTUnwrap(UserDefaults(suiteName: "call-tiles"))
+        kept.removePersistentDomain(forName: "call-tiles")
+        defer { kept.removePersistentDomain(forName: "call-tiles") }
+        let tiles = TouchTiles(defaults: kept, key: "tiles")
+        tiles.set(tiles.focused, content: .thread(7))
+        let thread = tiles.focused
+        let call = CallState(id: "call_1", thread: 7, machine: "mac-m4")
+        tiles.openCall(call)
+        XCTAssertEqual(tiles.tree.leaves.count, 2)
+        let tile = try XCTUnwrap(tiles.tree.leaves.first { $0.content?.pane?.kind == "call" })
+        XCTAssertEqual(tiles.focused, tile.id)
+        XCTAssertEqual(tile.content?.pane?.request(), .call("call_1", machine: "mac-m4"))
+        tiles.focus(thread)
+        tiles.openCall(call)
+        XCTAssertEqual(tiles.tree.leaves.count, 2, "asked again: the same tile")
+        XCTAssertEqual(tiles.focused, tile.id)
+    }
+    #endif
+
     // MARK: helpers
 
     final class Opened {

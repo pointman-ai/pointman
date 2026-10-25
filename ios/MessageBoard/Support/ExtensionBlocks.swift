@@ -44,7 +44,7 @@ enum PostBlock: Hashable {
         let title: String
         /// asked before it runs
         let confirm: String?
-        /// the extension's command it runs (`voice.join`)
+        /// the extension's command it runs (`linear.open`)
         var command: String? = nil
     }
 
@@ -198,9 +198,6 @@ struct ExtensionPostBody: View {
         guard let api = model.api else { return }
         tapping = n
         failure = nil
-        if message.extensionAnswer?.id == "voice", ["voice.join", "voice.call"].contains(button.command ?? "") {
-            CallAsk.arm()                                                // a call's Join: its answer opens the call here
-        }
         Task {
             do {
                 let running = try await api.tapAction(message: message.id, n: n)

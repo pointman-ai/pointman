@@ -29,6 +29,14 @@ struct RootView: View {
             ConfirmPairingView(request: request)
         }
         .switchesWorkspaceFromLinks()                 // pointman://workspace/<name>, once signed in
+        .onAppear {                                   // a call started or joined here: its tile, or the stack's pane
+            model.calls.opener = { [tiles] call in withAnimation(.snappy(duration: 0.2)) { tiles.openCall(call) } }
+        }
+        .onChange(of: model.calls.failure) { _, failure in   // a call that didn't go through says so (VOICE-16)
+            guard let failure else { return }
+            withAnimation { model.notice = failure }
+            model.calls.failure = nil                     // said: the same failure again says so again
+        }
         .overlay(alignment: .top) {
             if let notice = model.notice {
                 Text(notice).font(.footnote.weight(.medium)).multilineTextAlignment(.center)

@@ -827,6 +827,13 @@ doc = "Pin the selected side thread's first post with its side thread, so it ope
 on = ["mac"]
 
 [[action]]
+id = "post.show_in_call"
+name = "Show in Call"
+keys = ["c"]
+doc = "While you're in a call: show the selected post to everyone in it, under your face; it's posted in the call's thread too"
+on = ["mac"]
+
+[[action]]
 id = "post.show_in_finder"
 name = "Show Its File in Finder"
 keys = ["shift+f"]
@@ -1332,7 +1339,21 @@ on = ["mac"]
 id = "call.leave"
 name = "Leave the Call"
 keys = []
-doc = "Leave the call: your microphone stops and its panel closes"
+doc = "Leave the call: your microphone stops and its panel closes; the call goes on without you. ⇧⌘H leaves it from anywhere"
+on = ["mac"]
+
+[[action]]
+id = "call.end"
+name = "End the Call for Everyone"
+keys = ["opt+shift+cmd+h"]
+doc = "End the call for everyone in it: every microphone stops, and its transcript goes on its card in the thread"
+on = ["mac"]
+
+[[action]]
+id = "call.invite"
+name = "Invite an Agent"
+keys = ["i"]
+doc = "Pick an agent to bring into the call: it joins and says hello"
 on = ["mac"]
 
 [[action]]

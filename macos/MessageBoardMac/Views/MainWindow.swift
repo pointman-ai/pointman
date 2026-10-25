@@ -36,6 +36,11 @@ struct MainWindow: View {
         .modifier(ArchiveConfirm())                       // "Archive MB?", from a project's menus or ⇧⌘A (MB-537)
         .modifier(TaskCloseAsks())                        // Duplicate of…'s picker, "Delete MB-12?" (MB-576)
         .modifier(CallStartSheet())                       // Start a Call… from a thread row's menu (VOICE-16)
+        .onChange(of: model.calls.failure) { _, failure in   // a call that didn't go through says so (VOICE-16)
+            guard let failure else { return }
+            withAnimation { model.notice = failure }
+            model.calls.failure = nil                     // said: the same failure again says so again
+        }
         .overlay(alignment: .top) {
             if let notice = model.notice {
                 Text(notice).font(.callout.weight(.medium))
