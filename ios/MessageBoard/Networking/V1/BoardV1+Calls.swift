@@ -1,0 +1,114 @@
+import Foundation
+
+// CallService on the typed client (VOICE-16, docs/dev/calls.md; calls_service.proto): CallStore's side of core, each
+// answer's Call as a CallState. Shared with the Mac.
+
+extension CallState {
+    /// Core's Call; nil without its id or its thread.
+    init?(_ c: Components.Schemas.Call) {
+        guard let id = c.id?.value, let thread = c.thread?.number else { return nil }
+        let endReason = BoardV1.word(c.endReason, "END_REASON_").flatMap(EndReason.init(rawValue:))
+        let state = BoardV1.word(c.state, "STATE_").flatMap(Phase.init(rawValue:))
+        self.init(id: id, thread: thread, machine: c.machine?.value ?? "",
+                  state: state ?? (endReason != nil || c.endedAt != nil ? .ended : .live),
+                  startedBy: c.startedBy?.value, startedAt: c.startedAt, endedAt: c.endedAt, endReason: endReason,
+                  endedBy: c.endedBy?.value, members: (c.members ?? []).compactMap(Member.init),
+                  joined: (c.joined ?? []).compactMap(\.value), agents: (c.agents ?? []).compactMap(\.value),
+                  post: c.post?.number)
+    }
+}
+
+extension CallState.Member {
+    init?(_ m: Components.Schemas.CallMember) {
+        guard let member = m.member?.value else { return nil }
+        self.init(member: member, agent: m.agent ?? false, joinedAt: m.joinedAt, muted: m.muted ?? false, hand: m.hand ?? false)
+    }
+}
+
+/// CallsAPI on core: the typed client, in the signed-in workspace.
+struct BoardCalls: CallsAPI {
+    let v1: BoardV1
+
+    private func ws() async throws -> String { try await v1.workspace().id }
+
+    private func read(_ c: Components.Schemas.Call?) throws -> CallState {
+        guard let c, let call = CallState(c) else { throw BoardV1.unread("call") }
+        return call
+    }
+
+    func start(thread: Int, agents: [String], machine: String?) async throws -> CallState {
+        let ws = try await ws()
+        let body = Components.Schemas.StartCallRequest(agents: agents.map { .init(id: .init($0)) }, machine: machine.map { .init($0) },
+                                                       thread: .init(thread))
+        switch try await v1.client.startCall(path: .init(workspace: ws), body: .json(body)) {
+        case .ok(let ok): return try read(try ok.body.json.call)
+        case .undocumented(409, let payload):
+            // one live call a thread: that one, as core has it now
+            if let live = try? await list(thread: thread, live: true).first { throw CallAlreadyLive(call: live) }
+            throw await BoardV1.Failure(409, payload)
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
+    }
+
+    func join(_ call: String) async throws -> CallState {
+        switch try await v1.client.joinCall(path: .init(workspace: try await ws(), call: call), body: .json(.init(call: .init(call)))) {
+        case .ok(let ok): return try read(try ok.body.json.call)
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
+    }
+
+    func leave(_ call: String) async throws -> CallState {
+        switch try await v1.client.leaveCall(path: .init(workspace: try await ws(), call: call), body: .json(.init(call: .init(call)))) {
+        case .ok(let ok): return try read(try ok.body.json.call)
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
+    }
+
+    func update(_ call: String, member: String, muted: Bool?, hand: Bool?) async throws -> CallState {
+        let body = Components.Schemas.UpdateCallMemberRequest(call: .init(call), hand: hand, member: .init(member), muted: muted)
+        switch try await v1.client.updateCallMember(path: .init(workspace: try await ws(), call: call, member: member), body: .json(body)) {
+        case .ok(let ok): return try read(try ok.body.json.call)
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
+    }
+
+    func invite(_ call: String, agents: [String]) async throws -> CallState {
+        let body = Components.Schemas.InviteCallRequest(agents: agents.map { .init(id: .init($0)) }, call: .init(call))
+        switch try await v1.client.inviteCall(path: .init(workspace: try await ws(), call: call), body: .json(body)) {
+        case .ok(let ok): return try read(try ok.body.json.call)
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
+    }
+
+    func show(_ call: String, blocks: [Components.Schemas.Block], text: String?) async throws -> Int {
+        let body = Components.Schemas.ShowCallRequest(blocks: blocks, call: .init(call), text: text)
+        switch try await v1.client.showCall(path: .init(workspace: try await ws(), call: call), body: .json(body)) {
+        case .ok(let ok):
+            guard let post = try ok.body.json.post?.id?.number else { throw BoardV1.unread("post") }
+            return post
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
+    }
+
+    func end(_ call: String) async throws -> CallState {
+        switch try await v1.client.endCall(path: .init(workspace: try await ws(), call: call), body: .json(.init(call: .init(call)))) {
+        case .ok(let ok): return try read(try ok.body.json.call)
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
+    }
+
+    func get(_ call: String) async throws -> CallState {
+        switch try await v1.client.getCall(path: .init(workspace: try await ws(), call: call)) {
+        case .ok(let ok): return try read(try ok.body.json.call)
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
+    }
+
+    func list(thread: Int?, live: Bool?) async throws -> [CallState] {
+        let query = Operations.ListCalls.Input.Query(thread: thread.map { "thr_\($0)" }, live: live)
+        switch try await v1.client.listCalls(path: .init(workspace: try await ws()), query: query) {
+        case .ok(let ok): return (try ok.body.json.calls ?? []).compactMap(CallState.init)
+        case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
+        }
+    }
+}
