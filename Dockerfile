@@ -3,11 +3,23 @@
 
 # `pointman` for Linux, which core serves to nodes (GET /v1/node/binary/{platform}; MB-191): static
 # (musl), so it runs on any Linux, NixOS too. Rebuilt only when node/, crates/, themes/, keys/, settings/, the
-# extensions' SDK or the API's descriptors change.
-FROM rust:1.98-alpine AS pointman
-RUN apk add --no-cache musl-dev
+# extensions' SDK or the API's descriptors change; its dependencies only when node's Cargo.toml or Cargo.lock do.
+FROM rust:1.98-alpine AS chef
+RUN apk add --no-cache musl-dev && cargo install --locked cargo-chef@0.1.78
 WORKDIR /build
+
+# node's dependencies as a recipe (cargo-chef): the same while its manifests and lock are
+FROM chef AS planner
 COPY crates ./crates
+COPY node ./node
+RUN cd node && cargo chef prepare --recipe-path /build/recipe.json
+
+FROM chef AS pointman
+# every dependency built in a layer of its own, so a release that changes keys, settings, themes or node's code
+# finds it in the cache and builds only the pointman crate (MB-640: 33 min on Actions' 4 cores, rebuilding all 570)
+COPY crates ./crates
+COPY --from=planner /build/recipe.json /build/recipe.json
+RUN mkdir -p node && cd node && cargo chef cook --release --locked --recipe-path /build/recipe.json
 # the built-in themes and their schema, which the binary builds in (node/build.rs, node/src/themes.rs)
 COPY themes ./themes
 # the list of every app setting and the apps' keys, which the binary builds in and checks against
