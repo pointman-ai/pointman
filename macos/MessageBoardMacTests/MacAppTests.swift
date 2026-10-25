@@ -2108,8 +2108,9 @@ final class CommandInputTests: XCTestCase {
             guard case .arg(_, let i, let p, let e) = CommandInput.typing(text, commands: [cmd]) else { return [] }
             return CommandInput.choices(for: cmd.args[i], partial: p, earlier: e)
         }
-        // TYPES-8's /secrets: the typed verbs, then add and share (allow and disallow are update's access flags now)
-        XCTAssertEqual(offered("/secrets "), ["list", "get", "update", "revoke", "reveal"], "five at most, the rest as typed")
+        // TYPES-8's /secrets: the typed verbs, then add and share (allow and disallow are update's access flags now). A
+        // command's verbs are all offered, not the first five (MB-626, 06dcdf0a): five had left list out
+        XCTAssertEqual(offered("/secrets "), ["list", "get", "update", "revoke", "reveal", "ask", "add", "share"], "every verb")
         XCTAssertEqual(offered("/secrets update "), ["DEER_API_KEY"], "the vault's names, not revoked ones")
         XCTAssertEqual(offered("/secrets share "), ["DEER_API_KEY"], "its chip, for one that's stored")
         XCTAssertEqual(offered("/secrets add "), [], "add takes a new name: the hint, no choices")
