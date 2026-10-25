@@ -143,7 +143,7 @@ struct WorkflowGraphCanvas: View {
             if let run, state.showData {
                 ForEach(labels(run), id: \.wire) { label in
                     Text(label.text)
-                        .font(.caption2.monospaced())
+                        .font(.caption2)
                         .lineLimit(1)
                         .padding(.horizontal, 5).padding(.vertical, 1)
                         .background(.background, in: Capsule())
@@ -178,7 +178,8 @@ struct WorkflowGraphCanvas: View {
     private func labels(_ run: WorkflowGraphRun) -> [Label] {
         graph.wires.compactMap { w in
             guard w.data, let v = run.value(w, pass: state.pass)?.value, let route = WorkflowWireRoute(w, in: layout) else { return nil }
-            return Label(wire: w.key, text: Workflows.value(v, cut: 24), at: route.mid, hue: PortHue.of(kinds.type(of: w, in: graph)))
+            // short: a label wider than the gap between two columns covers their ports' names
+            return Label(wire: w.key, text: Workflows.value(v, cut: 18), at: route.mid, hue: PortHue.of(kinds.type(of: w, in: graph)))
         }
     }
 
