@@ -11,9 +11,11 @@ enum TypedBlocks {
     /// One block as today's dict: `{"type": "table", "id": …, …}`. nil for what today's blocks can't say.
     static func dict(_ b: Block, linked: Linked = .none) -> JSONValue? {
         var out: [String: JSONValue] = [:]
+        // its id: the name a Today section or a panel gives it, else core's own (a post's blocks have only that: MB-633)
+        let key = b.name ?? b.id?.value
         func put(_ type: String, _ fields: [String: JSONValue?]) {
             out["type"] = .string(type)
-            if let name = b.name { out["id"] = .string(name) }
+            if let key { out["id"] = .string(key) }
             for (key, value) in fields { if let value { out[key] = value } }
         }
         if let c = b.custom {
@@ -22,7 +24,7 @@ enum TypedBlocks {
                   case .object(let fields)? = o["value"] else { return nil }
             var d = fields
             d["type"] = .string(type)
-            if let name = b.name { d["id"] = .string(name) }
+            if let key { d["id"] = .string(key) }
             return .object(d)
         } else if let s = b.layout?.stack {
             put("stack", ["children": .array((s.children ?? []).compactMap { dict($0, linked: linked) }),

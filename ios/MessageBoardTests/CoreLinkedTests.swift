@@ -39,4 +39,26 @@ final class CoreLinkedTests: XCTestCase {
         XCTAssertEqual(found.messages.map(\.id), [2])
         XCTAssertEqual(found.threads?.map(\.postIds), [[2]])
     }
+
+    /// A post's blocks as core sends them: each with core's own id and no name (names are a Today section's or a panel's).
+    /// Its words, then a table and more words, all drawn: the table and the text were "no id" before (MB-633, James
+    /// 1018 [21141], on patchbay's 6914 [21134]).
+    func testAPostsBlocksAllDrawWithCoresIds() throws {
+        let got = try BoardV1.decode(Components.Schemas.GetThreadResponse.self, from: Data(#"""
+        {"thread": {"id": {"value": "thr_2"}, "channel": {"value": "ch_1"}, "title": "Code", "startedBy": {"value": "mem_1"},
+                    "createdAt": "2026-10-25T06:23:11Z", "lastPostAt": "2026-10-25T06:23:11Z"},
+         "posts": [{"id": {"value": "post_2"}, "thread": {"value": "thr_2"}, "author": {"value": "mem_1"}, "createdAt": "2026-10-25T06:23:11Z",
+                    "blocks": [{"id": {"value": "block_1"}, "text": {"markdown": "Yes, both are possible."}},
+                               {"id": {"value": "block_2"}, "chart": {"type": "TYPE_TABLE", "title": "The plan",
+                                 "data": {"columns": ["Part", "What changes"], "rows": [["Core", "extension members"]], "rowIds": ["core"]}}},
+                               {"id": {"value": "block_3"}, "text": {"markdown": "One question before I start."}}]}],
+         "linked": {"members": [{"id": {"value": "mem_1"}, "kind": "KIND_AGENT", "handle": "patchbay", "name": "Patchbay"}],
+                    "channels": [{"id": {"value": "ch_1"}, "kind": "KIND_CHANNEL", "name": "extensions"}]}}
+        """#.utf8))
+        let post = try XCTUnwrap(V1Models.detail(got)?.posts.first)
+        XCTAssertEqual(post.body, "Yes, both are possible.")
+        let blocks = try XCTUnwrap(post.components, "the table and the words after it")
+        XCTAssertEqual(blocks.problems, [], "none left out")
+        XCTAssertEqual(blocks.blocks.map(\.id), ["block_2", "block_3"])
+    }
 }
