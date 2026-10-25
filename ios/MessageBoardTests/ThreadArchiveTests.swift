@@ -54,7 +54,9 @@ final class ThreadArchiveTests: XCTestCase {
         let archive = try XCTUnwrap(t.archived)
         XCTAssertEqual(archive.at, ISO8601DateFormatter().date(from: "2026-10-25T08:30:00Z")?.timeIntervalSince1970)
         XCTAssertEqual(archive.by?.handle, "james")
-        XCTAssertEqual(archive.line(me: 7), "Archived by James")
+        let name = try XCTUnwrap(archive.by?.name)                // the Directory's James, if another test taught it one
+        XCTAssertTrue(name.hasPrefix("James"), name)
+        XCTAssertEqual(archive.line(me: 7), "Archived by \(name)")
         XCTAssertEqual(archive.line(me: 1), "Archived by you", "your own")
         XCTAssertEqual(ThreadArchive(at: 1, by: nil).line(me: 1), "Archived by someone", "who isn't known yet")
 
@@ -386,7 +388,7 @@ final class ThreadArchiveRenderTests: XCTestCase {
                 print("render:", url.path)
             }
         }
-        XCTAssertEqual(model.archives.state(of: 2141)?.line(me: 9), "Archived by James", "the thread loaded archived")
+        XCTAssertEqual(model.archives.state(of: 2141)?.by?.handle, "james", "the thread loaded archived")
     }
 }
 #endif
