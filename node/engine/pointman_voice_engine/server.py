@@ -173,16 +173,18 @@ class Server:
             return self._engine
 
     def warm(self) -> None:
-        """Load the models now, off the loop, so the first call's first words don't wait ~5 s for them. A request
-        that comes meanwhile waits its turn on the models' thread."""
+        """Fetch the models if they're missing (about 3 GB, once), then load them, off the loop, so the first
+        call's first words don't wait ~5 s for them. A request that comes meanwhile waits its turn on the models'
+        thread."""
 
         def go():
             t = time.perf_counter()
             try:
                 import numpy as np
 
-                from . import stt, tts, vad
+                from . import models, stt, tts, vad
 
+                self.host.log(models.Models().fetch_once())   # a machine without them fetches them first
                 vad.Vad()
                 stt.load()
                 stt.transcribe(np.zeros(16000, dtype=np.int16))
