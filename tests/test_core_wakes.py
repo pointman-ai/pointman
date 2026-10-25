@@ -1107,3 +1107,31 @@ def test_an_agent_being_moved_is_woken_nowhere(core):
         cmd = command(ws)
         assert cmd["kind"] == "agent.prompt" and f"[{post['id']}] mention from @james" in cmd["params"]["text"], \
             queue(core, cmd)
+
+
+def test_a_wake_goes_with_the_agents_settings_as_they_are_then(tmp_path, monkeypatch):
+    """MB-639: a look reads the agents' settings first and their new posts after. A person's answer that grants a
+    permission commits with the post that wakes the agent for it, so a look that began before it found the post and
+    sent the wake without the permission (on Actions' slower machines, test_mcp_access). The wake carries the
+    settings as they are when it's queued; where the agent runs stays the look's."""
+    from messageboard.server import board, db
+
+    monkeypatch.setenv("MB_STORAGE", "local")                 # (no MB_CORE_WAKES: only this test's look wakes)
+    agents = [dict(AGENT)]
+    monkeypatch.setattr(waking, "resident_agents", lambda conn, every=False: agents)
+    with TestClient(create_app(tmp_path)) as c:
+        james = make_token(tmp_path, "james", "admin")
+        make_token(tmp_path, "scene", "member", "agent")
+        on_node(tmp_path, "scene", "studio")
+        looked = {"scene": dict(AGENT)}                       # what the look began with
+        agents[0] = {**AGENT, "permissions": ["Bash(gh pr merge:*)"], "machine": "elsewhere"}   # since: granted
+        post = thread(c, james, general(c, james), "Merge", "@scene merge the release PR")
+        conn = db.connect(tmp_path / "board.db")
+        try:
+            [(handle, kind, rid)] = waking.tick(conn, looked, board.pending_wakes(conn, only={"scene"}), set())
+            job = conn.execute("SELECT params, machine FROM requests WHERE id = ?", (rid,)).fetchone()
+        finally:
+            conn.close()
+    params = json.loads(job["params"])
+    assert (handle, kind, params["thread"]) == ("scene", "agent.wake", post["id"])
+    assert params["permissions"] == ["Bash(gh pr merge:*)"] and job["machine"] == "studio"

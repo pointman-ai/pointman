@@ -158,7 +158,9 @@ def test_an_agent_asks_for_a_permission_a_person_allows_and_its_runs_have_it(wor
     assert agent(c, james)["permissions"] == ["Bash(gh pr merge:*)"]
     assert any(a["action"] == "agent.permission_grant" and a["detail"]["rule"] == "Bash(gh pr merge:*)"
                for a in audited(c, james))
-    assert world["node"].take("agent.wake")["params"]["permissions"] == ["Bash(gh pr merge:*)"]     # the answer's wake
+    wake = world["node"].take("agent.wake")                                                          # the answer's wake
+    # (MB-639: on Actions the wake taken here had no permissions; say which it was, and what else was queued)
+    assert wake["params"].get("permissions") == ["Bash(gh pr merge:*)"], (wake, world["node"].queued())
     text, err = call(c, scene, "create_permission", rule="Bash(gh pr merge:*)", why="again", thread=root)
     assert err and "already" in text
     # an owner can take it back (or set the list) in the agent's settings
