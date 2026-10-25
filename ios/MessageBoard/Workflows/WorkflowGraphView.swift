@@ -574,12 +574,19 @@ struct WorkflowGraphPanel: View {
     /// it takes the keys as it shows (⌥⌘G brought it back)
     var keysOnShow = false
     @FocusState private var focused: Bool
+    /// the panel's width, as laid out: under 720 pt the details go under the canvas, which keeps its room
+    @State private var width: CGFloat = 0
+    /// the canvas's scale: a pinch on the iPad and the iPhone, which starts a phone's a little smaller
+    @State private var zoom: CGFloat?
+    @State private var pinch: CGFloat = 1
     #if os(iOS)
     /// a phone's width (or an iPad's narrow window): the details go under the canvas
-    @Environment(\.horizontalSizeClass) private var width
-    private var side: Bool { beside && width != .compact }
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var side: Bool { beside && sizeClass != .compact && (width == 0 || width >= 720) }
+    private var scale: CGFloat { min(1.5, max(0.4, (zoom ?? (sizeClass == .compact ? 0.75 : 1)) * pinch)) }
     #else
-    private var side: Bool { beside }
+    private var side: Bool { beside && (width == 0 || width >= 720) }
+    private var scale: CGFloat { 1 }
     #endif
 
     var body: some View {
@@ -601,6 +608,7 @@ struct WorkflowGraphPanel: View {
             }
             #endif
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onChange(of: focused) { _, now in keys(now) }
         .onChange(of: seen, initial: true) { _, now in if WorkflowGraphProbe.on { WorkflowGraphProbe.seen = now } }
         .onDisappear {
@@ -628,8 +636,18 @@ struct WorkflowGraphPanel: View {
                     focused = true
                     #endif
                 }
+                .scaleEffect(scale, anchor: .topLeading)
+                .frame(width: layout.size.width * scale, height: layout.size.height * scale, alignment: .topLeading)
             }
-            .frame(height: min(layout.size.height, maxHeight))
+            .frame(height: min(layout.size.height * scale, maxHeight))
+            #if os(iOS)
+            .simultaneousGesture(MagnifyGesture()
+                .onChanged { pinch = $0.magnification }
+                .onEnded { _ in
+                    zoom = scale
+                    pinch = 1
+                })
+            #endif
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.background.opacity(0.6), in: RoundedRectangle(cornerRadius: Radius.card))
             .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(focused ? Tone.working : Color.secondary.opacity(Fill.edge)))
@@ -648,6 +666,7 @@ struct WorkflowGraphPanel: View {
                 if state.selected == nil { state.move(.first, in: layout) }
             }
             .onAppear {
+                if let id = state.selected { Task { @MainActor in proxy.scrollTo(id, anchor: .center) } }
                 guard keysOnShow else { return }
                 if state.selected == nil { state.move(.first, in: layout) }
                 Task { @MainActor in focused = true }                 // once it's in its window
