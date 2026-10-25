@@ -106,7 +106,9 @@ impl Engine for HostEngine {
                 let why = self.host.error().unwrap_or_else(|| "starting".into());
                 return Err(format!("the calls' engine isn't running: {why}"));
             }
-            self.host.raw(method, params, ENGINE_WAIT).await.map_err(|e| e.message)
+            // engine.start may wait for the models to warm (voicelab, 21420 [21659])
+            let wait = if method == "engine.start" { ENGINE_START } else { ENGINE_WAIT };
+            self.host.raw(method, params, wait).await.map_err(|e| e.message)
         })
     }
 }
