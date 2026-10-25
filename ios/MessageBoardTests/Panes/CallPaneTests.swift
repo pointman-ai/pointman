@@ -1136,6 +1136,11 @@ final class CallRenderTests: XCTestCase {
         }
         model.me = member(9, "james", "James", "human")
         model.members = [member(9, "james", "James", "human"), member(16, "loupe", "Loupe", "agent"), member(17, "cairn", "Cairn", "agent")]
+        // the call as core has it, joined here (VOICE-16): its view offers Invite and End for All, and says it's transcribed
+        let core = StandInCalls()
+        await core.has(CallState(id: "call_7", thread: 7, machine: "mac-m4", agents: ["mem_16", "mem_17"]))
+        model.calls.reset(api: core, me: "mem_9")
+        try await model.calls.join("call_7")
         let events: [[String: Any]] = [
             ["kind": "joined", "handle": "james", "role": "person"],
             ["kind": "joined", "handle": "loupe", "role": "agent"],
@@ -1150,9 +1155,9 @@ final class CallRenderTests: XCTestCase {
             ["kind": "speaking", "handle": "loupe", "on": true],
         ]
         func call(_ more: [[String: Any]] = [], muted: Bool = false) -> PaneSession {
-            var opened = PaneOpened(id: "pane_40", extension: "voice", open: "call", machine: "mac-m4", state: "open", title: "Call in #board-eng")
+            var opened = PaneOpened(id: "pane_40", extension: "", machine: "mac-m4", state: "open", title: "Call in #board-eng")
             opened.call = VideoKey(raw: Data(0..<32), machine: "mac-m4")
-            let pane = PaneSession(opened, link: nil)
+            let pane = PaneSession(opened, request: .call("call_7", machine: "mac-m4"), link: nil)
             pane.call?.stage(events + more, since: Date().addingTimeInterval(-372))
             if muted {
                 pane.call?.setMuted(true)
