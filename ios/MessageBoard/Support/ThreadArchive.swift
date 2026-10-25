@@ -58,7 +58,7 @@ enum ArchivedLook {
 
     private(set) var marks: [Int: Mark] = [:]
     /// what each thread said as it last loaded (a list, the thread itself): the Mac's Thread menu reads the open one's
-    @ObservationIgnored private(set) var loaded: [Int: ThreadArchive?] = [:]
+    private(set) var loaded: [Int: ThreadArchive?] = [:]
     /// Archive or Unarchive on its way to core: no second ask meanwhile
     private(set) var going: Set<Int> = []
     /// goes up with each change to a channel's archived threads: its fold loads again
@@ -220,7 +220,8 @@ struct ArchivedBar: View {
             if model.canArchiveThreads {
                 Text("·").foregroundStyle(.tertiary).accessibilityHidden(true)
                 Button("Unarchive") { model.archive(thread, channel: channel, false) }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain).clickable()
+                    .foregroundStyle(.tint).fontWeight(.semibold)
                     .disabled(model.archives.isGoing(thread))
                     .help(Keys.shared.hint("Unarchive: open it for posts again", "thread.archive"))
                     .accessibilityIdentifier("unarchive")

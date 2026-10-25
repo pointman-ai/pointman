@@ -46,8 +46,10 @@ enum ArchivedThreadsCore {
         }
         if let n = number(base), method == "POST", base.hasSuffix(":archive") || base.hasSuffix(":restore") {
             let t: Thread? = threads.withLock { all in
-                all[n]?.archivedBy = base.hasSuffix(":archive") ? (all[n]?.archivedBy ?? 9) : nil
-                return all[n]
+                guard var t = all[n] else { return nil }
+                t.archivedBy = base.hasSuffix(":archive") ? (t.archivedBy ?? 9) : nil
+                all[n] = t
+                return t
             }
             guard let t else { return (404, TypedJSON.data(["error": ["code": "not_found", "message": "no such thread"]])) }
             return (200, TypedJSON.data(["thread": typed(n, t), "linked": linked]))

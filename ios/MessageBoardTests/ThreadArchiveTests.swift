@@ -1,5 +1,6 @@
 import HTTPTypes
 import OpenAPIRuntime
+import SwiftUI
 import XCTest
 #if os(macOS)
 @testable import Message_Board
@@ -263,6 +264,58 @@ final class ThreadArchiveCore: ClientTransport, @unchecked Sendable {
         default: (404, ["error": ["code": "not_found", "message": "no such route"]])
         }
         return (HTTPResponse(status: .init(code: code), headerFields: [.contentType: "application/json"]), HTTPBody(Typed.json(answer)))
+    }
+}
+
+/// Archiving against a real core (MB-638: shipwright/mb-638's), when THREADARCH_CORE and THREADARCH_TOKEN say where
+/// (TEST_RUNNER_… for the simulator); skipped otherwise. A thread of its own in the core's first channel: Archive, the
+/// lists' halves, a post refused with core's words, the screen's bar, thread.archived and thread.restored from ListEvents,
+/// and Unarchive letting the same post through.
+@MainActor
+final class ThreadArchiveLiveTests: XCTestCase {
+    func testArchivingAgainstALocalCore() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let base = env["THREADARCH_CORE"].flatMap(URL.init(string:)), let token = env["THREADARCH_TOKEN"] else {
+            throw XCTSkip("THREADARCH_CORE and THREADARCH_TOKEN not set")
+        }
+        let api = API(baseURL: base, token: token)
+        let model = AppModel(api: api)
+        let ws = try XCTUnwrap(try await model.workspaceID(BoardV1(api)))
+        XCTAssertTrue(model.canArchiveThreads, "an owner")
+        let start = try await BoardV1(api).events(in: ws, after: nil, wait: 0).next
+        let t = try await api.startThread(in: 1, title: "Archive me \(UUID().uuidString.prefix(6))", body: "first")
+        XCTAssertNil(t.archived)
+
+        model.archive(t.id, channel: t.channelId)
+        for _ in 0..<100 where model.archives.isGoing(t.id) { try await Task.sleep(for: .milliseconds(50)) }
+        let archive = try XCTUnwrap(model.archives.state(of: t.id), model.notice ?? "no notice")
+        XCTAssertNotNil(archive.by, "core's answer links who: \(archive)")
+        XCTAssertNil(model.notice)
+        let archivedIDs = try await api.threads(in: t.channelId, archived: true).threads.map(\.id)
+        let openIDs = try await api.threads(in: t.channelId, archived: false).threads.map(\.id)
+        XCTAssertTrue(archivedIDs.contains(t.id), "the fold's half: \(archivedIDs)")
+        XCTAssertFalse(openIDs.contains(t.id), "the open half: \(openIDs)")
+        let screen = try await api.threadScreen(t.id)
+        XCTAssertEqual(screen.detail.thread.archived?.by?.id, archive.by?.id, "the thread's screen reads it archived")
+
+        let id = model.queue("one more thing", files: [], in: t.id)
+        let refused = await model.deliver(id, in: t.id)
+        XCTAssertNil(refused)
+        let post = try XCTUnwrap(model.outbox[t.id]?.first)
+        XCTAssertTrue(post.archived, "core's 409 on `thread`: \(post.failed ?? "-")")
+        XCTAssertTrue(post.failed?.contains("archived by @") == true, post.failed ?? "-")
+
+        model.archive(t.id, channel: t.channelId, false)
+        for _ in 0..<100 where model.archives.isGoing(t.id) { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(model.archives.state(of: t.id), model.notice ?? "")
+        let sent = await model.deliver(id, in: t.id)
+        XCTAssertEqual(sent?.body, "one more thing", "unarchived: the same post goes")
+
+        let page = try await BoardV1(api).events(in: ws, after: start, wait: 0)
+        let mine = page.items.filter { $0.thread == t.id && $0.type.hasPrefix("thread.") && $0.type != "thread.created" }
+        XCTAssertEqual(mine.map(\.type).filter { $0 != "thread.read" }, ["thread.archived", "thread.restored"])
+        XCTAssertEqual(mine.first { $0.type == "thread.archived" }?.channel, t.channelId)
+        XCTAssertNotNil(mine.first { $0.type == "thread.archived" }?.threadInfo, "each carries the thread")
     }
 }
 

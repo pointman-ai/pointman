@@ -257,6 +257,30 @@ refusals show in its words (an agent on a board it doesn't own). An older core a
 boards for `archived=true` (no `archived_at`): the menus leave Archive out for an hour (`ProjectArchive.missing`). The
 calls are plain requests on `ConnectedProjects.wire`, which tests point at a stand-in core.
 
+### Archived threads
+
+James, thread 649 [21265] (MB-638; core's half in docs/dev/core.md): "when a thread is archived it cannot be posted in
+unless unarchived. An archived thread can still be read however." `Support/ThreadArchive.swift`, shared with the Mac.
+
+- **A channel's list.** The open threads above (`ListThreads` with `archived=false`), the archived ones in an **Archived**
+  fold at the bottom, closed until opened and paged on their own (`archived=true`, `ArchivedFold`; it shows only when
+  there are some, and stays open per channel while the app runs). Archived rows are dimmed and marked Archived.
+  `ArchivedLook.current = .dimmed` is the other look loupe offered James ([21272]): one list (no `archived`), the
+  archived rows dimmed where they are.
+- **The thread** reads as before, marked Archived by its title. Where the reply box was: "Archived by James ·
+  Unarchive" (`ArchivedBar`; Unarchive for people, not guests). Its posts (`\.threadArchived`) have no react, reply,
+  quote, edit or delete; pin, follow and copy stay. A selected post's R, E, ⌫, Return and Q say "Archived by James:
+  unarchive it first"; so do the Mac's Rename and Edit Your Last Post. Its side threads read the same way.
+- **Archive and Unarchive** on a thread row's menu (`ArchiveItem` in `ThreadMenuItems`, where the row knows which), the
+  thread's ⋯ menu, and the Mac's Thread menu: Archive Thread or Unarchive Thread, ⌃⌘E (`thread.archive`). Both act at
+  once (`AppModel.archive`, `ThreadArchives`), then call `ArchiveThread` / `RestoreThread`; core's answer says when and
+  by whom, and a refusal puts it back with core's words.
+- **Live.** `thread.archived` and `thread.restored` carry the thread as it is now: its rows move between the list and
+  the fold at once, an open thread swaps its reply box for the bar (or back), and its channel's list loads again.
+- **A post refused** because someone archived the thread meanwhile (409 on the field `thread`): core's words as the
+  notice, the post back in the reply box (kept as the draft for when it's unarchived), the thread marked archived at
+  once, and who did it once it loads (`OutgoingPost.archived`, `refusedArchived`).
+
 ### Board and channels
 
 - `BoardView` lists channels, then DMs. `ChannelRow` shows a red `@n` for mentions, else an unread count, under "12 threads · Loft lighting" or the topic.
