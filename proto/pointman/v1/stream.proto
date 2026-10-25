@@ -112,6 +112,9 @@ message NodeHelloFrame {
   // The node's version. Core keeps 32 characters.
   string version = 4;
   NodeOffer offer = 5;
+  // The calls it hosts now (VOICE-16): core ends its machine's other live calls (END_REASON_SHUTDOWN), the ones a
+  // restart lost (cairn, #pm-voice 21420 [21465]).
+  repeated CallId calls = 6 [(buf.validate.field).repeated.max_items = 64];
 }
 
 // An app's hello (iPhone, iPad, the Mac app, a signed-in CLI). Its token is an app's: it takes no jobs.

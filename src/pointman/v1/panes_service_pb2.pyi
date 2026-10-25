@@ -14,7 +14,7 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class CreatePaneRequest(_message.Message):
-    __slots__ = ("workspace", "extension", "open", "target", "machine", "context", "sealed_key", "open_id", "signed")
+    __slots__ = ("workspace", "extension", "open", "target", "machine", "context", "sealed_key", "open_id", "signed", "call")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     EXTENSION_FIELD_NUMBER: _ClassVar[int]
     OPEN_FIELD_NUMBER: _ClassVar[int]
@@ -24,6 +24,7 @@ class CreatePaneRequest(_message.Message):
     SEALED_KEY_FIELD_NUMBER: _ClassVar[int]
     OPEN_ID_FIELD_NUMBER: _ClassVar[int]
     SIGNED_FIELD_NUMBER: _ClassVar[int]
+    CALL_FIELD_NUMBER: _ClassVar[int]
     workspace: _ids_pb2.WorkspaceId
     extension: str
     open: str
@@ -33,7 +34,8 @@ class CreatePaneRequest(_message.Message):
     sealed_key: str
     open_id: str
     signed: _signed_pb2.Signed
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., extension: _Optional[str] = ..., open: _Optional[str] = ..., target: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., context: _Optional[_Union[_panes_pb2.PaneContext, _Mapping]] = ..., sealed_key: _Optional[str] = ..., open_id: _Optional[str] = ..., signed: _Optional[_Union[_signed_pb2.Signed, _Mapping]] = ...) -> None: ...
+    call: _ids_pb2.CallId
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., extension: _Optional[str] = ..., open: _Optional[str] = ..., target: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., context: _Optional[_Union[_panes_pb2.PaneContext, _Mapping]] = ..., sealed_key: _Optional[str] = ..., open_id: _Optional[str] = ..., signed: _Optional[_Union[_signed_pb2.Signed, _Mapping]] = ..., call: _Optional[_Union[_ids_pb2.CallId, _Mapping]] = ...) -> None: ...
 
 class CreatePaneResponse(_message.Message):
     __slots__ = ("pane", "linked")
