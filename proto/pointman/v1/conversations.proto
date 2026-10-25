@@ -78,8 +78,8 @@ message Thread {
   optional PostId read_through = 15;   // the last post you've read: open at the one after
   // A folder or file on a machine that posts into it whenever it changes: its row's folder line.
   optional Sync sync = 16;
-  // Archived (MB-638): it reads as before, but nothing changes in it, no posts, edits, reactions, pins or new title,
-  // until a person restores it. Unset: open.
+  // Archived (MB-638): it reads as before, but nothing changes in it, no posts, edits, reactions, link pins or new
+  // title, until a person restores it. Unset: open.
   optional google.protobuf.Timestamp archived_at = 17 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Who archived it.
   optional MemberId archived_by = 18 [(google.api.field_behavior) = OUTPUT_ONLY];

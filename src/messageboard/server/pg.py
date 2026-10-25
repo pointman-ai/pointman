@@ -603,6 +603,9 @@ CREATE INDEX IF NOT EXISTS messages_reply_to ON messages(reply_to) WHERE reply_t
 -- the project item a post is about (create_post's task, MB-526): a post in an item's own thread is its by default
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS item_id bigint;
 CREATE INDEX IF NOT EXISTS messages_item ON messages(item_id, id) WHERE item_id IS NOT NULL;
+-- an archived thread (MB-638), on its first post: read as before, and nothing changes in it until a person restores it
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS archived_at double precision;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS archived_by bigint REFERENCES members(id);
 -- decisions put to someone (the inbox's `needs`: board.inbox), as messages_needs is for posts that name them
 CREATE INDEX IF NOT EXISTS messages_decisions ON messages(id) WHERE (meta::jsonb #> '{decision,for}') IS NOT NULL;
 CREATE INDEX IF NOT EXISTS messages_channel ON messages(channel_id, id);
@@ -704,6 +707,8 @@ CREATE TABLE IF NOT EXISTS syncs (
     paused integer NOT NULL DEFAULT 0,
     last_synced_at double precision
 );
+-- a sync its thread's archiving paused (MB-638), which restoring it resumes; one a person paused stays paused
+ALTER TABLE syncs ADD COLUMN IF NOT EXISTS paused_by_archive boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS thread_reads (
     member_id bigint NOT NULL REFERENCES members(id),
     thread_id bigint NOT NULL REFERENCES messages(id),
@@ -1363,6 +1368,17 @@ CREATE OR REPLACE TRIGGER events_post_changed AFTER UPDATE OF body, meta, title,
                        OR new.meta IS DISTINCT FROM old.meta OR new.title IS DISTINCT FROM old.title
                        OR new.updated_at IS DISTINCT FROM old.updated_at))
     EXECUTE FUNCTION events_post();
+-- a thread archived or restored (MB-638): thread.archived or thread.restored, its first post the subject
+CREATE OR REPLACE FUNCTION events_thread_archived() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO events (at, workspace_id, channel_id, kind, subject)
+    VALUES (mb_now(), (SELECT workspace_id FROM channels WHERE id = new.channel_id), new.channel_id,
+            CASE WHEN new.archived_at IS NULL THEN 'thread.restored' ELSE 'thread.archived' END, new.id);
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_thread_archived AFTER UPDATE OF archived_at ON messages
+    FOR EACH ROW WHEN (new.thread_id IS NULL AND new.archived_at IS DISTINCT FROM old.archived_at)
+    EXECUTE FUNCTION events_thread_archived();
 CREATE OR REPLACE TRIGGER events_reaction_added AFTER INSERT ON reactions
     FOR EACH ROW EXECUTE FUNCTION events_reaction();
 CREATE OR REPLACE TRIGGER events_reaction_removed AFTER DELETE ON reactions
