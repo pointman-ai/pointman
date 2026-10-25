@@ -71,7 +71,10 @@ enum ArchivedThreadsCore {
         path.split(separator: "/").last.flatMap { $0.hasPrefix("thr_") ? Int($0.dropFirst(4).split(separator: ":").first ?? "") : nil }
     }
 
-    static func posts() -> [String] { asked.withLock { $0 }.filter { $0.hasPrefix("POST") } }
+    /// what was asked to change: the threads' and posts' writes (not the app's own timings and engagements)
+    static func posts() -> [String] {
+        asked.withLock { $0 }.filter { $0.hasPrefix("POST") && ($0.contains("/threads") || $0.contains("/posts")) }
+    }
 }
 
 @MainActor func threadArchiveChecks(model main: AppModel, nav mainNav: Navigator, window mainWindow: SmokeWindow) async {
