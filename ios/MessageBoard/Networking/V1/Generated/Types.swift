@@ -1361,7 +1361,7 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/usage`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/usage/get(getUsage)`.
     func getUsage(_ input: Operations.GetUsage.Input) async throws -> Operations.GetUsage.Output
-    /// What a workflow can say, as data: each trigger and step, their fields, and what each gives the steps after it.
+    /// What a workflow can say, as data: every kind of node with its ports, their types and an example; and the step list's triggers and steps, with their fields.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workflowSchema`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflowSchema/get(getWorkflowSchema)`.
@@ -1386,6 +1386,16 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workflows/{workflow}/events`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/events/get(listWorkflowEvents)`.
     func listWorkflowEvents(_ input: Operations.ListWorkflowEvents.Input) async throws -> Operations.ListWorkflowEvents.Output
+    /// Where a workflow's nodes sit on the canvas: the same on every device. A node with no place is laid out by the apps.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workflows/{workflow}/layout`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/layout/get(getWorkflowLayout)`.
+    func getWorkflowLayout(_ input: Operations.GetWorkflowLayout.Input) async throws -> Operations.GetWorkflowLayout.Output
+    /// Move nodes on a workflow's canvas: send only the ones that moved. It makes no revision and is never a draft, so a person's move and an agent's are the same.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/workflows/{workflow}/layout`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/layout/patch(updateWorkflowLayout)`.
+    func updateWorkflowLayout(_ input: Operations.UpdateWorkflowLayout.Input) async throws -> Operations.UpdateWorkflowLayout.Output
     /// A workflow's runs, newest first, each with where it is and its log.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workflows/{workflow}/runs`.
@@ -1416,6 +1426,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:test`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:test/post(testWorkflow)`.
     func testWorkflow(_ input: Operations.TestWorkflow.Input) async throws -> Operations.TestWorkflow.Output
+    /// Check a workflow's file, or a step list, saving nothing: every problem with where it is and how to fix it, the graph it is, and it as a graph file. A file with errors won't save; one with only warnings will.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows:validate`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows:validate/post(validateWorkflow)`.
+    func validateWorkflow(_ input: Operations.ValidateWorkflow.Input) async throws -> Operations.ValidateWorkflow.Output
     /// The workspace's file as it is now.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workspaceFile`.
@@ -5306,7 +5321,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// What a workflow can say, as data: each trigger and step, their fields, and what each gives the steps after it.
+    /// What a workflow can say, as data: every kind of node with its ports, their types and an example; and the step list's triggers and steps, with their fields.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workflowSchema`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflowSchema/get(getWorkflowSchema)`.
@@ -5373,6 +5388,34 @@ extension APIProtocol {
             path: path,
             query: query,
             headers: headers
+        ))
+    }
+    /// Where a workflow's nodes sit on the canvas: the same on every device. A node with no place is laid out by the apps.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace}/workflows/{workflow}/layout`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/layout/get(getWorkflowLayout)`.
+    internal func getWorkflowLayout(
+        path: Operations.GetWorkflowLayout.Input.Path,
+        headers: Operations.GetWorkflowLayout.Input.Headers = .init()
+    ) async throws -> Operations.GetWorkflowLayout.Output {
+        try await getWorkflowLayout(Operations.GetWorkflowLayout.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Move nodes on a workflow's canvas: send only the ones that moved. It makes no revision and is never a draft, so a person's move and an agent's are the same.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/workflows/{workflow}/layout`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}/layout/patch(updateWorkflowLayout)`.
+    internal func updateWorkflowLayout(
+        path: Operations.UpdateWorkflowLayout.Input.Path,
+        headers: Operations.UpdateWorkflowLayout.Input.Headers = .init(),
+        body: Operations.UpdateWorkflowLayout.Input.Body
+    ) async throws -> Operations.UpdateWorkflowLayout.Output {
+        try await updateWorkflowLayout(Operations.UpdateWorkflowLayout.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// A workflow's runs, newest first, each with where it is and its log.
@@ -5460,6 +5503,21 @@ extension APIProtocol {
         body: Operations.TestWorkflow.Input.Body
     ) async throws -> Operations.TestWorkflow.Output {
         try await testWorkflow(Operations.TestWorkflow.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Check a workflow's file, or a step list, saving nothing: every problem with where it is and how to fix it, the graph it is, and it as a graph file. A file with errors won't save; one with only warnings will.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows:validate`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows:validate/post(validateWorkflow)`.
+    internal func validateWorkflow(
+        path: Operations.ValidateWorkflow.Input.Path,
+        headers: Operations.ValidateWorkflow.Input.Headers = .init(),
+        body: Operations.ValidateWorkflow.Input.Body
+    ) async throws -> Operations.ValidateWorkflow.Output {
+        try await validateWorkflow(Operations.ValidateWorkflow.Input(
             path: path,
             headers: headers,
             body: body

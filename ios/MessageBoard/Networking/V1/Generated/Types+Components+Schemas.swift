@@ -14844,12 +14844,41 @@ extension Components {
                 case usage
             }
         }
+        /// - Remark: Generated from `#/components/schemas/GetWorkflowLayoutResponse`.
+        internal struct GetWorkflowLayoutResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/GetWorkflowLayoutResponse/layout`.
+            internal var layout: Components.Schemas.WorkflowLayout?
+            /// who moved a node last
+            ///
+            /// - Remark: Generated from `#/components/schemas/GetWorkflowLayoutResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `GetWorkflowLayoutResponse`.
+            ///
+            /// - Parameters:
+            ///   - layout:
+            ///   - linked: who moved a node last
+            internal init(
+                layout: Components.Schemas.WorkflowLayout? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.layout = layout
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case layout
+                case linked
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/GetWorkflowResponse`.
         internal struct GetWorkflowResponse: Codable, Hashable, Sendable {
             /// Its file at that revision.
             ///
             /// - Remark: Generated from `#/components/schemas/GetWorkflowResponse/file`.
             internal var file: Components.Schemas.WorkflowFile?
+            /// Its file as a graph, its {{ }} refs' wires marked derived: as far as the file reads, even with problems.
+            ///
+            /// - Remark: Generated from `#/components/schemas/GetWorkflowResponse/graph`.
+            internal var graph: Components.Schemas.WorkflowGraph?
             /// who saved it
             ///
             /// - Remark: Generated from `#/components/schemas/GetWorkflowResponse/linked`.
@@ -14860,19 +14889,23 @@ extension Components {
             ///
             /// - Parameters:
             ///   - file: Its file at that revision.
+            ///   - graph: Its file as a graph, its {{ }} refs' wires marked derived: as far as the file reads, even with problems.
             ///   - linked: who saved it
             ///   - workflow:
             internal init(
                 file: Components.Schemas.WorkflowFile? = nil,
+                graph: Components.Schemas.WorkflowGraph? = nil,
                 linked: Components.Schemas.Linked? = nil,
                 workflow: Components.Schemas.Workflow? = nil
             ) {
                 self.file = file
+                self.graph = graph
                 self.linked = linked
                 self.workflow = workflow
             }
             internal enum CodingKeys: String, CodingKey {
                 case file
+                case graph
                 case linked
                 case workflow
             }
@@ -24020,6 +24053,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResumeClaim`.
         internal struct PaneCtlFrameResumeClaim: Codable, Hashable, Sendable {
+            /// A call's pane (VOICE-16), in place of `extension` and `open`: the node still hosts that call, so core keeps the pane, and the people in it stay in (callnode, #pm-voice 21420 [21532]).
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResumeClaim/call`.
+            internal var call: Components.Schemas.CallId?
             /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResumeClaim/extension`.
             internal var _extension: Components.Schemas.ExtensionId?
             /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResumeClaim/id`.
@@ -24043,6 +24080,7 @@ extension Components {
             /// Creates a new `PaneCtlFrameResumeClaim`.
             ///
             /// - Parameters:
+            ///   - call: A call's pane (VOICE-16), in place of `extension` and `open`: the node still hosts that call, so core keeps the pane, and the people in it stay in (callnode, #pm-voice 21420 [21532]).
             ///   - _extension:
             ///   - id:
             ///   - open: Which of the extension's panes.
@@ -24050,6 +24088,7 @@ extension Components {
             ///   - target: What it's opened on: the extension's own, free-form.
             ///   - up: The last input seq it had: core counts on from there.
             internal init(
+                call: Components.Schemas.CallId? = nil,
                 _extension: Components.Schemas.ExtensionId? = nil,
                 id: Components.Schemas.PaneId? = nil,
                 open: Swift.String? = nil,
@@ -24057,6 +24096,7 @@ extension Components {
                 target: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
                 up: Swift.String? = nil
             ) {
+                self.call = call
                 self._extension = _extension
                 self.id = id
                 self.open = open
@@ -24065,6 +24105,7 @@ extension Components {
                 self.up = up
             }
             internal enum CodingKeys: String, CodingKey {
+                case call
                 case _extension = "extension"
                 case id
                 case open
@@ -28799,7 +28840,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SaveWorkflowRequest/revision`.
             internal var revision: Swift.Int32?
-            /// The whole file, TOML, at most 64 KB.
+            /// The whole file, TOML, at most 64 KB: a graph ([[node]], [[edge]]), or a step list ([trigger], [[step]]), which is kept as the graph it expands to.
             ///
             /// - Remark: Generated from `#/components/schemas/SaveWorkflowRequest/text`.
             internal var text: Swift.String?
@@ -28814,7 +28855,7 @@ extension Components {
             /// - Parameters:
             ///   - dryRun: Check it and say what it would be, saving nothing.
             ///   - revision: The revision you read (0: only if it's new). Refused if it's changed since.
-            ///   - text: The whole file, TOML, at most 64 KB.
+            ///   - text: The whole file, TOML, at most 64 KB: a graph ([[node]], [[edge]]), or a step list ([trigger], [[step]]), which is kept as the graph it expands to.
             ///   - workflow: The workflow: its name (a new one is made), or its id.
             ///   - workspace:
             internal init(
@@ -28848,6 +28889,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SaveWorkflowResponse/saved`.
             internal var saved: Swift.Bool?
+            /// What's worth a look but didn't stop it saving. A file with errors isn't saved: they come in the error's `problems`, each a WorkflowProblem.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SaveWorkflowResponse/warnings`.
+            internal var warnings: [Components.Schemas.WorkflowProblem]?
             /// The workflow as saved, or as it would be with dry_run (a new one has no id until it's saved).
             ///
             /// - Remark: Generated from `#/components/schemas/SaveWorkflowResponse/workflow`.
@@ -28857,19 +28902,23 @@ extension Components {
             /// - Parameters:
             ///   - draft: An agent saved it: it switches nothing, and it runs only once a person saves it.
             ///   - saved: False for a dry run.
+            ///   - warnings: What's worth a look but didn't stop it saving. A file with errors isn't saved: they come in the error's `problems`, each a WorkflowProblem.
             ///   - workflow: The workflow as saved, or as it would be with dry_run (a new one has no id until it's saved).
             internal init(
                 draft: Swift.Bool? = nil,
                 saved: Swift.Bool? = nil,
+                warnings: [Components.Schemas.WorkflowProblem]? = nil,
                 workflow: Components.Schemas.Workflow? = nil
             ) {
                 self.draft = draft
                 self.saved = saved
+                self.warnings = warnings
                 self.workflow = workflow
             }
             internal enum CodingKeys: String, CodingKey {
                 case draft
                 case saved
+                case warnings
                 case workflow
             }
         }
@@ -31981,7 +32030,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/TestWorkflowRequest/event`.
             internal var event: OpenAPIRuntime.OpenAPIObjectContainer?
-            /// An unsaved file to try instead of the saved one, TOML.
+            /// An unsaved file to try instead of the saved one, TOML: a graph or a step list.
             ///
             /// - Remark: Generated from `#/components/schemas/TestWorkflowRequest/text`.
             internal var text: Swift.String?
@@ -31995,7 +32044,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - event: The event to try, as its trigger would give it: free JSON, as a sender's body is. Default: the last its trigger saw, else a sample.
-            ///   - text: An unsaved file to try instead of the saved one, TOML.
+            ///   - text: An unsaved file to try instead of the saved one, TOML: a graph or a step list.
             ///   - workflow: The workflow: its id or name. With `text`, it needn't be saved yet.
             ///   - workspace:
             internal init(
@@ -32022,25 +32071,41 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/TestWorkflowResponse/event`.
             internal var event: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// What each node would do, each time it's reached: a graph's dry run (FLOW-10).
+            ///
+            /// - Remark: Generated from `#/components/schemas/TestWorkflowResponse/nodes`.
+            internal var nodes: [Components.Schemas.WorkflowGraphNodeOutcome]?
             /// What each step would do, in order.
             ///
             /// - Remark: Generated from `#/components/schemas/TestWorkflowResponse/steps`.
             internal var steps: [Components.Schemas.TestWorkflowResponseStepPreview]?
+            /// Each value that would cross a wire, in order: a graph's dry run (FLOW-10).
+            ///
+            /// - Remark: Generated from `#/components/schemas/TestWorkflowResponse/wires`.
+            internal var wires: [Components.Schemas.WorkflowGraphWireValue]?
             /// Creates a new `TestWorkflowResponse`.
             ///
             /// - Parameters:
             ///   - event: The event it tried.
+            ///   - nodes: What each node would do, each time it's reached: a graph's dry run (FLOW-10).
             ///   - steps: What each step would do, in order.
+            ///   - wires: Each value that would cross a wire, in order: a graph's dry run (FLOW-10).
             internal init(
                 event: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
-                steps: [Components.Schemas.TestWorkflowResponseStepPreview]? = nil
+                nodes: [Components.Schemas.WorkflowGraphNodeOutcome]? = nil,
+                steps: [Components.Schemas.TestWorkflowResponseStepPreview]? = nil,
+                wires: [Components.Schemas.WorkflowGraphWireValue]? = nil
             ) {
                 self.event = event
+                self.nodes = nodes
                 self.steps = steps
+                self.wires = wires
             }
             internal enum CodingKeys: String, CodingKey {
                 case event
+                case nodes
                 case steps
+                case wires
             }
         }
         /// - Remark: Generated from `#/components/schemas/TestWorkflowResponseStepPreview`.
@@ -35923,6 +35988,66 @@ extension Components {
                 case todo
             }
         }
+        /// - Remark: Generated from `#/components/schemas/UpdateWorkflowLayoutRequest`.
+        internal struct UpdateWorkflowLayoutRequest: Codable, Hashable, Sendable {
+            /// The nodes that moved, each by its id; the others keep their places.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateWorkflowLayoutRequest/layout`.
+            internal var layout: Components.Schemas.WorkflowLayout
+            /// The workflow: its id or name.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateWorkflowLayoutRequest/workflow`.
+            internal var workflow: Components.Schemas.WorkflowRef
+            /// - Remark: Generated from `#/components/schemas/UpdateWorkflowLayoutRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `UpdateWorkflowLayoutRequest`.
+            ///
+            /// - Parameters:
+            ///   - layout: The nodes that moved, each by its id; the others keep their places.
+            ///   - workflow: The workflow: its id or name.
+            ///   - workspace:
+            internal init(
+                layout: Components.Schemas.WorkflowLayout,
+                workflow: Components.Schemas.WorkflowRef,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.layout = layout
+                self.workflow = workflow
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case layout
+                case workflow
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/UpdateWorkflowLayoutResponse`.
+        internal struct UpdateWorkflowLayoutResponse: Codable, Hashable, Sendable {
+            /// Every placed node, after the move.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateWorkflowLayoutResponse/layout`.
+            internal var layout: Components.Schemas.WorkflowLayout?
+            /// who moved a node last
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateWorkflowLayoutResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `UpdateWorkflowLayoutResponse`.
+            ///
+            /// - Parameters:
+            ///   - layout: Every placed node, after the move.
+            ///   - linked: who moved a node last
+            internal init(
+                layout: Components.Schemas.WorkflowLayout? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.layout = layout
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case layout
+                case linked
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/UpdateWorkflowSenderKeyRequest`.
         internal struct UpdateWorkflowSenderKeyRequest: Codable, Hashable, Sendable {
             /// The key, or none to take it away.
@@ -36741,6 +36866,74 @@ extension Components {
                 case unpriced
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ValidateWorkflowRequest`.
+        internal struct ValidateWorkflowRequest: Codable, Hashable, Sendable {
+            /// A step list, expanded to a graph.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ValidateWorkflowRequest/steps`.
+            internal var steps: Components.Schemas.WorkflowSteps?
+            /// A workflow's file, TOML: a graph ([[node]], [[edge]]) or a step list ([trigger], [[step]]).
+            ///
+            /// - Remark: Generated from `#/components/schemas/ValidateWorkflowRequest/text`.
+            internal var text: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ValidateWorkflowRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `ValidateWorkflowRequest`.
+            ///
+            /// - Parameters:
+            ///   - steps: A step list, expanded to a graph.
+            ///   - text: A workflow's file, TOML: a graph ([[node]], [[edge]]) or a step list ([trigger], [[step]]).
+            ///   - workspace:
+            internal init(
+                steps: Components.Schemas.WorkflowSteps? = nil,
+                text: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.steps = steps
+                self.text = text
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case steps
+                case text
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ValidateWorkflowResponse`.
+        internal struct ValidateWorkflowResponse: Codable, Hashable, Sendable {
+            /// The graph it is, as far as it reads, its {{ }} refs' wires marked derived.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ValidateWorkflowResponse/graph`.
+            internal var graph: Components.Schemas.WorkflowGraph?
+            /// Every problem, errors and warnings: none, and it saves.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ValidateWorkflowResponse/problems`.
+            internal var problems: [Components.Schemas.WorkflowProblem]?
+            /// It as a graph file: what a save keeps. Empty when it doesn't read as a workflow at all.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ValidateWorkflowResponse/text`.
+            internal var text: Swift.String?
+            /// Creates a new `ValidateWorkflowResponse`.
+            ///
+            /// - Parameters:
+            ///   - graph: The graph it is, as far as it reads, its {{ }} refs' wires marked derived.
+            ///   - problems: Every problem, errors and warnings: none, and it saves.
+            ///   - text: It as a graph file: what a save keeps. Empty when it doesn't read as a workflow at all.
+            internal init(
+                graph: Components.Schemas.WorkflowGraph? = nil,
+                problems: [Components.Schemas.WorkflowProblem]? = nil,
+                text: Swift.String? = nil
+            ) {
+                self.graph = graph
+                self.problems = problems
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case graph
+                case problems
+                case text
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/View`.
         internal struct View: Codable, Hashable, Sendable {
             /// review.md, EXT-15
@@ -37485,7 +37678,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowFile/savedBy`.
             internal var savedBy: Components.Schemas.MemberId?
-            /// The file, TOML. Its rules are the file's own (a trigger, then steps), checked whole when it's saved.
+            /// The file, TOML: a graph's [[node]]s and [[edge]]s (docs/dev/workflow-graph.md), checked whole when it's saved.
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowFile/text`.
             internal var text: Swift.String?
@@ -37494,7 +37687,7 @@ extension Components {
             /// - Parameters:
             ///   - revision: Which revision: send it back as `revision` with your edit.
             ///   - savedBy: Who saved this revision.
-            ///   - text: The file, TOML. Its rules are the file's own (a trigger, then steps), checked whole when it's saved.
+            ///   - text: The file, TOML: a graph's [[node]]s and [[edge]]s (docs/dev/workflow-graph.md), checked whole when it's saved.
             internal init(
                 revision: Swift.Int32? = nil,
                 savedBy: Components.Schemas.MemberId? = nil,
@@ -37508,6 +37701,189 @@ extension Components {
                 case revision
                 case savedBy
                 case text
+            }
+        }
+        /// A workflow as a graph (docs/dev/workflow-graph.md): nodes joined by wires, as core parsed its file, so no app parses TOML. Kinds are strings (types.md's open lists), so a later core's new ones reach an older reader as text.
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowGraph`.
+        internal struct WorkflowGraph: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraph/nodes`.
+            internal var nodes: [Components.Schemas.WorkflowGraphNode]?
+            /// Its [[edge]]s, then a derived wire for each {{ }} ref in a literal.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraph/wires`.
+            internal var wires: [Components.Schemas.WorkflowGraphWire]?
+            /// Creates a new `WorkflowGraph`.
+            ///
+            /// - Parameters:
+            ///   - nodes:
+            ///   - wires: Its [[edge]]s, then a derived wire for each {{ }} ref in a literal.
+            internal init(
+                nodes: [Components.Schemas.WorkflowGraphNode]? = nil,
+                wires: [Components.Schemas.WorkflowGraphWire]? = nil
+            ) {
+                self.nodes = nodes
+                self.wires = wires
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case nodes
+                case wires
+            }
+        }
+        /// One node: a trigger, an action, flow or data.
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowGraphNode`.
+        internal struct WorkflowGraphNode: Codable, Hashable, Sendable {
+            /// Lowercase letters, digits and _, unique in the file: what wires and {{ }} refs name.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphNode/id`.
+            internal var id: Swift.String?
+            /// One of the schema's node kinds (trigger.canary, post, if, foreach).
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphNode/kind`.
+            internal var kind: Swift.String?
+            /// Its literals, by input port: free-form here, since each kind's ports say what fits (WorkflowSchema.nodes).
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphNode/with`.
+            internal var with: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// Creates a new `WorkflowGraphNode`.
+            ///
+            /// - Parameters:
+            ///   - id: Lowercase letters, digits and _, unique in the file: what wires and {{ }} refs name.
+            ///   - kind: One of the schema's node kinds (trigger.canary, post, if, foreach).
+            ///   - with: Its literals, by input port: free-form here, since each kind's ports say what fits (WorkflowSchema.nodes).
+            internal init(
+                id: Swift.String? = nil,
+                kind: Swift.String? = nil,
+                with: OpenAPIRuntime.OpenAPIObjectContainer? = nil
+            ) {
+                self.id = id
+                self.kind = kind
+                self.with = with
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case kind
+                case with
+            }
+        }
+        /// What a node did in a run or a dry run, each time it was reached.
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowGraphNodeOutcome`.
+        internal struct WorkflowGraphNodeOutcome: Codable, Hashable, Sendable {
+            /// Which time it was reached in the run, from 1.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphNodeOutcome/iteration`.
+            internal var iteration: Swift.Int32?
+            /// The node's id.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphNodeOutcome/node`.
+            internal var node: Swift.String?
+            /// ran, skipped, failed or waiting: a string, so a later core's new outcomes reach an older reader.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphNodeOutcome/outcome`.
+            internal var outcome: Swift.String?
+            /// Creates a new `WorkflowGraphNodeOutcome`.
+            ///
+            /// - Parameters:
+            ///   - iteration: Which time it was reached in the run, from 1.
+            ///   - node: The node's id.
+            ///   - outcome: ran, skipped, failed or waiting: a string, so a later core's new outcomes reach an older reader.
+            internal init(
+                iteration: Swift.Int32? = nil,
+                node: Swift.String? = nil,
+                outcome: Swift.String? = nil
+            ) {
+                self.iteration = iteration
+                self.node = node
+                self.outcome = outcome
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case iteration
+                case node
+                case outcome
+            }
+        }
+        /// A wire from an output port to an input port, each written node.port.
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowGraphWire`.
+        internal struct WorkflowGraphWire: Codable, Hashable, Sendable {
+            /// A data wire, which carries a value; else a run-order wire, which says what runs next.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphWire/data`.
+            internal var data: Swift.Bool?
+            /// Made from a {{ ref }} in a literal, not an [[edge]] in the file: core derives it on every read, never stores it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphWire/derived`.
+            internal var derived: Swift.Bool?
+            /// ask.choice
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphWire/from`.
+            internal var from: Swift.String?
+            /// real.a
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphWire/to`.
+            internal var to: Swift.String?
+            /// Creates a new `WorkflowGraphWire`.
+            ///
+            /// - Parameters:
+            ///   - data: A data wire, which carries a value; else a run-order wire, which says what runs next.
+            ///   - derived: Made from a {{ ref }} in a literal, not an [[edge]] in the file: core derives it on every read, never stores it.
+            ///   - from: ask.choice
+            ///   - to: real.a
+            internal init(
+                data: Swift.Bool? = nil,
+                derived: Swift.Bool? = nil,
+                from: Swift.String? = nil,
+                to: Swift.String? = nil
+            ) {
+                self.data = data
+                self.derived = derived
+                self.from = from
+                self.to = to
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case data
+                case derived
+                case from
+                case to
+            }
+        }
+        /// A wire a run or a dry run went along: a data wire with the value that crossed it, or a run-order wire a token took (how the canvas tells which of two wires into one input was taken).
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowGraphWireValue`.
+        internal struct WorkflowGraphWireValue: Codable, Hashable, Sendable {
+            /// Which time it was taken in the run, from 1: in a loop, the item's number.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphWireValue/iteration`.
+            internal var iteration: Swift.Int32?
+            /// What crossed it: always set for a data wire, to null if that's what it carried; unset for a run-order wire.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphWireValue/value`.
+            internal var value: OpenAPIRuntime.OpenAPIValueContainer?
+            /// The wire: its from and to.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphWireValue/wire`.
+            internal var wire: Components.Schemas.WorkflowGraphWire?
+            /// Creates a new `WorkflowGraphWireValue`.
+            ///
+            /// - Parameters:
+            ///   - iteration: Which time it was taken in the run, from 1: in a loop, the item's number.
+            ///   - value: What crossed it: always set for a data wire, to null if that's what it carried; unset for a run-order wire.
+            ///   - wire: The wire: its from and to.
+            internal init(
+                iteration: Swift.Int32? = nil,
+                value: OpenAPIRuntime.OpenAPIValueContainer? = nil,
+                wire: Components.Schemas.WorkflowGraphWire? = nil
+            ) {
+                self.iteration = iteration
+                self.value = value
+                self.wire = wire
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case iteration
+                case value
+                case wire
             }
         }
         /// A workflow (workflows.id). A name (canary) still finds one, through WorkflowRef (typesflow, 5918 [19752]).
@@ -37525,6 +37901,225 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case value
+            }
+        }
+        /// Where a workflow's nodes sit on the canvas (docs/dev/workflow-graph.md, section 8): one record per workflow, kept apart from its file, so moving a node makes no revision and is never part of an agent's draft. The same on every device; a node with no place here is laid out by the apps.
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowLayout`.
+        internal struct WorkflowLayout: Codable, Hashable, Sendable {
+            /// Each placed node's top-left on the canvas, in points, by its id.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowLayout/nodes`.
+            internal struct NodesPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: [String: Components.Schemas.WorkflowLayoutPoint]
+                /// Creates a new `NodesPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: [String: Components.Schemas.WorkflowLayoutPoint] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// Each placed node's top-left on the canvas, in points, by its id.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowLayout/nodes`.
+            internal var nodes: Components.Schemas.WorkflowLayout.NodesPayload?
+            /// - Remark: Generated from `#/components/schemas/WorkflowLayout/updatedAt`.
+            internal var updatedAt: Foundation.Date?
+            /// Who moved a node last.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowLayout/updatedBy`.
+            internal var updatedBy: Components.Schemas.MemberId?
+            /// Creates a new `WorkflowLayout`.
+            ///
+            /// - Parameters:
+            ///   - nodes: Each placed node's top-left on the canvas, in points, by its id.
+            ///   - updatedAt:
+            ///   - updatedBy: Who moved a node last.
+            internal init(
+                nodes: Components.Schemas.WorkflowLayout.NodesPayload? = nil,
+                updatedAt: Foundation.Date? = nil,
+                updatedBy: Components.Schemas.MemberId? = nil
+            ) {
+                self.nodes = nodes
+                self.updatedAt = updatedAt
+                self.updatedBy = updatedBy
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case nodes
+                case updatedAt
+                case updatedBy
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/WorkflowLayoutNodesEntry`.
+        internal struct WorkflowLayoutNodesEntry: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/WorkflowLayoutNodesEntry/key`.
+            internal var key: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/WorkflowLayoutNodesEntry/value`.
+            internal var value: Components.Schemas.WorkflowLayoutPoint?
+            /// Creates a new `WorkflowLayoutNodesEntry`.
+            ///
+            /// - Parameters:
+            ///   - key:
+            ///   - value:
+            internal init(
+                key: Swift.String? = nil,
+                value: Components.Schemas.WorkflowLayoutPoint? = nil
+            ) {
+                self.key = key
+                self.value = value
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case key
+                case value
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/WorkflowLayoutPoint`.
+        internal struct WorkflowLayoutPoint: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/WorkflowLayoutPoint/x`.
+            internal var x: Swift.Double?
+            /// - Remark: Generated from `#/components/schemas/WorkflowLayoutPoint/y`.
+            internal var y: Swift.Double?
+            /// Creates a new `WorkflowLayoutPoint`.
+            ///
+            /// - Parameters:
+            ///   - x:
+            ///   - y:
+            internal init(
+                x: Swift.Double? = nil,
+                y: Swift.Double? = nil
+            ) {
+                self.x = x
+                self.y = y
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case x
+                case y
+            }
+        }
+        /// One port of a node kind: a data input (a field in the file's `with`), a data output, or a run-order input or output.
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowPort`.
+        internal struct WorkflowPort: Codable, Hashable, Sendable {
+            /// What it takes or gives, in a line.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowPort/help`.
+            internal var help: Swift.String?
+            /// A literal only, never a wire or a {{ }} ref: who is woken or asked (wake.agent, ask.person).
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowPort/literalOnly`.
+            internal var literalOnly: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/WorkflowPort/name`.
+            internal var name: Swift.String?
+            /// A run-order port (in, done, answered); else a data port.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowPort/order`.
+            internal var order: Swift.Bool?
+            /// An output; else an input.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowPort/out`.
+            internal var out: Swift.Bool?
+            /// An input that needs a literal, a ref or a wire (data), or a wire (run order).
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowPort/required`.
+            internal var required: Swift.Bool?
+            /// A data port's type: text, number, bool, handle, post, time, record, list or any. Empty for a run-order port.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowPort/type`.
+            internal var _type: Swift.String?
+            /// Creates a new `WorkflowPort`.
+            ///
+            /// - Parameters:
+            ///   - help: What it takes or gives, in a line.
+            ///   - literalOnly: A literal only, never a wire or a {{ }} ref: who is woken or asked (wake.agent, ask.person).
+            ///   - name:
+            ///   - order: A run-order port (in, done, answered); else a data port.
+            ///   - out: An output; else an input.
+            ///   - required: An input that needs a literal, a ref or a wire (data), or a wire (run order).
+            ///   - _type: A data port's type: text, number, bool, handle, post, time, record, list or any. Empty for a run-order port.
+            internal init(
+                help: Swift.String? = nil,
+                literalOnly: Swift.Bool? = nil,
+                name: Swift.String? = nil,
+                order: Swift.Bool? = nil,
+                out: Swift.Bool? = nil,
+                required: Swift.Bool? = nil,
+                _type: Swift.String? = nil
+            ) {
+                self.help = help
+                self.literalOnly = literalOnly
+                self.name = name
+                self.order = order
+                self.out = out
+                self.required = required
+                self._type = _type
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case help
+                case literalOnly
+                case name
+                case order
+                case out
+                case required
+                case _type = "type"
+            }
+        }
+        /// One thing wrong with a workflow's file: what, where, and how to fix it (docs/dev/workflow-graph.md, section 9).
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowProblem`.
+        internal struct WorkflowProblem: Codable, Hashable, Sendable {
+            /// Where: a node (ask), a port (ask.choice) or a wire (ask.choice -> real.a); empty for the whole file.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowProblem/at`.
+            internal var at: Swift.String?
+            /// E_DUP_ID, E_TYPE, W_JOIN_EXITS: a string, so a later core's new codes reach an older reader.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowProblem/code`.
+            internal var code: Swift.String?
+            /// How to fix it, in a line.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowProblem/fix`.
+            internal var fix: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/WorkflowProblem/message`.
+            internal var message: Swift.String?
+            /// A warning: the file still saves. Else an error, which refuses a save.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowProblem/warning`.
+            internal var warning: Swift.Bool?
+            /// Creates a new `WorkflowProblem`.
+            ///
+            /// - Parameters:
+            ///   - at: Where: a node (ask), a port (ask.choice) or a wire (ask.choice -> real.a); empty for the whole file.
+            ///   - code: E_DUP_ID, E_TYPE, W_JOIN_EXITS: a string, so a later core's new codes reach an older reader.
+            ///   - fix: How to fix it, in a line.
+            ///   - message:
+            ///   - warning: A warning: the file still saves. Else an error, which refuses a save.
+            internal init(
+                at: Swift.String? = nil,
+                code: Swift.String? = nil,
+                fix: Swift.String? = nil,
+                message: Swift.String? = nil,
+                warning: Swift.Bool? = nil
+            ) {
+                self.at = at
+                self.code = code
+                self.fix = fix
+                self.message = message
+                self.warning = warning
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case at
+                case code
+                case fix
+                case message
+                case warning
             }
         }
         /// A workflow named the way people name it: its id, or its name (canary, ci-failed).
@@ -37572,6 +38167,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowRun/log`.
             internal var log: [Components.Schemas.WorkflowRunRan]?
+            /// What each node did, each time it was reached: a graph's run (FLOW-10).
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRun/nodes`.
+            internal var nodes: [Components.Schemas.WorkflowGraphNodeOutcome]?
             /// The file's revision it runs.
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowRun/revision`.
@@ -37594,6 +38193,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowRun/waiting`.
             internal var waiting: Components.Schemas.WorkflowRunWait?
+            /// Each value that crossed a wire, in order: a graph's run (FLOW-10).
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRun/wires`.
+            internal var wires: [Components.Schemas.WorkflowGraphWireValue]?
             /// Creates a new `WorkflowRun`.
             ///
             /// - Parameters:
@@ -37601,6 +38204,7 @@ extension Components {
             ///   - event: The event it runs with: free JSON, as WorkflowEvent's.
             ///   - id:
             ///   - log: Each step as it ran, in order.
+            ///   - nodes: What each node did, each time it was reached: a graph's run (FLOW-10).
             ///   - revision: The file's revision it runs.
             ///   - skipped: Firings over the limit (5 a minute) while it was the newest run.
             ///   - startedAt:
@@ -37608,23 +38212,27 @@ extension Components {
             ///   - step: The next step's place in the file, from 0.
             ///   - updatedAt:
             ///   - waiting: What it waits on, while it's waiting.
+            ///   - wires: Each value that crossed a wire, in order: a graph's run (FLOW-10).
             internal init(
                 error: Swift.String? = nil,
                 event: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
                 id: Components.Schemas.WorkflowRunId? = nil,
                 log: [Components.Schemas.WorkflowRunRan]? = nil,
+                nodes: [Components.Schemas.WorkflowGraphNodeOutcome]? = nil,
                 revision: Swift.Int32? = nil,
                 skipped: Swift.Int32? = nil,
                 startedAt: Foundation.Date? = nil,
                 state: Components.Schemas.WorkflowRunState? = nil,
                 step: Swift.Int32? = nil,
                 updatedAt: Foundation.Date? = nil,
-                waiting: Components.Schemas.WorkflowRunWait? = nil
+                waiting: Components.Schemas.WorkflowRunWait? = nil,
+                wires: [Components.Schemas.WorkflowGraphWireValue]? = nil
             ) {
                 self.error = error
                 self.event = event
                 self.id = id
                 self.log = log
+                self.nodes = nodes
                 self.revision = revision
                 self.skipped = skipped
                 self.startedAt = startedAt
@@ -37632,12 +38240,14 @@ extension Components {
                 self.step = step
                 self.updatedAt = updatedAt
                 self.waiting = waiting
+                self.wires = wires
             }
             internal enum CodingKeys: String, CodingKey {
                 case error
                 case event
                 case id
                 case log
+                case nodes
                 case revision
                 case skipped
                 case startedAt
@@ -37645,6 +38255,7 @@ extension Components {
                 case step
                 case updatedAt
                 case waiting
+                case wires
             }
         }
         /// A workflow's run, not an agent's (RunId).
@@ -37778,6 +38389,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowSchema/boardEvents`.
             internal var boardEvents: [Swift.String]?
+            /// Every kind of node a graph file can have (docs/dev/workflow-graph.md, section 4), with its ports.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSchema/nodes`.
+            internal var nodes: [Components.Schemas.WorkflowSchemaNodeKind]?
             /// - Remark: Generated from `#/components/schemas/WorkflowSchema/steps`.
             internal var steps: [Components.Schemas.WorkflowSchemaStep]?
             /// The tests a `where` or `if` condition can make, as the file writes them: is, is_not, has, exists, above, below.
@@ -37790,22 +38405,26 @@ extension Components {
             ///
             /// - Parameters:
             ///   - boardEvents: The board's events an event trigger can name, as the file writes them (post.created).
+            ///   - nodes: Every kind of node a graph file can have (docs/dev/workflow-graph.md, section 4), with its ports.
             ///   - steps:
             ///   - tests: The tests a `where` or `if` condition can make, as the file writes them: is, is_not, has, exists, above, below.
             ///   - triggers:
             internal init(
                 boardEvents: [Swift.String]? = nil,
+                nodes: [Components.Schemas.WorkflowSchemaNodeKind]? = nil,
                 steps: [Components.Schemas.WorkflowSchemaStep]? = nil,
                 tests: [Swift.String]? = nil,
                 triggers: [Components.Schemas.WorkflowSchemaTrigger]? = nil
             ) {
                 self.boardEvents = boardEvents
+                self.nodes = nodes
                 self.steps = steps
                 self.tests = tests
                 self.triggers = triggers
             }
             internal enum CodingKeys: String, CodingKey {
                 case boardEvents
+                case nodes
                 case steps
                 case tests
                 case triggers
@@ -37842,6 +38461,59 @@ extension Components {
                 case help
                 case name
                 case required
+            }
+        }
+        /// A kind of node: a trigger (trigger.canary), an action (post), flow (if, join, foreach) or data (field).
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowSchemaNodeKind`.
+        internal struct WorkflowSchemaNodeKind: Codable, Hashable, Sendable {
+            /// One node of this kind, as a graph file writes it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSchemaNodeKind/example`.
+            internal var example: Swift.String?
+            /// What it does, in a line.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSchemaNodeKind/help`.
+            internal var help: Swift.String?
+            /// As the file writes it; a string, so a later core's new kinds reach an older reader.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSchemaNodeKind/kind`.
+            internal var kind: Swift.String?
+            /// Its inputs, then its outputs.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSchemaNodeKind/ports`.
+            internal var ports: [Components.Schemas.WorkflowPort]?
+            /// No run-order ports and no side effects: it's worked out when a node reads it (template, field, const).
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSchemaNodeKind/pure`.
+            internal var pure: Swift.Bool?
+            /// Creates a new `WorkflowSchemaNodeKind`.
+            ///
+            /// - Parameters:
+            ///   - example: One node of this kind, as a graph file writes it.
+            ///   - help: What it does, in a line.
+            ///   - kind: As the file writes it; a string, so a later core's new kinds reach an older reader.
+            ///   - ports: Its inputs, then its outputs.
+            ///   - pure: No run-order ports and no side effects: it's worked out when a node reads it (template, field, const).
+            internal init(
+                example: Swift.String? = nil,
+                help: Swift.String? = nil,
+                kind: Swift.String? = nil,
+                ports: [Components.Schemas.WorkflowPort]? = nil,
+                pure: Swift.Bool? = nil
+            ) {
+                self.example = example
+                self.help = help
+                self.kind = kind
+                self.ports = ports
+                self.pure = pure
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case example
+                case help
+                case kind
+                case ports
+                case pure
             }
         }
         /// - Remark: Generated from `#/components/schemas/WorkflowSchemaStep`.
@@ -37968,6 +38640,100 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/WorkflowStepKind`.
         internal typealias WorkflowStepKind = Swift.String
+        /// A workflow written as a list of steps (docs/dev/workflow-graph.md, section 7), as an agent may send it. Core expands it to a graph: each step runs after the one before it (its main exit: done, answered), a step's conditions become an if node before it, and its refs name nodes ({{ ask.choice }}, {{ t.memo }}).
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowSteps`.
+        internal struct WorkflowSteps: Codable, Hashable, Sendable {
+            /// What the workflow is called: its file's `name`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSteps/name`.
+            internal var name: Swift.String?
+            /// Switched on when a person saves it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSteps/on`.
+            internal var on: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/WorkflowSteps/steps`.
+            internal var steps: [Components.Schemas.WorkflowStepsStep]
+            /// What starts it: its kind (canary, webhook, schedule, event) and fields, `where` among them. Its id is t unless you say.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSteps/trigger`.
+            internal var trigger: Components.Schemas.WorkflowStepsStep
+            /// Creates a new `WorkflowSteps`.
+            ///
+            /// - Parameters:
+            ///   - name: What the workflow is called: its file's `name`.
+            ///   - on: Switched on when a person saves it.
+            ///   - steps:
+            ///   - trigger: What starts it: its kind (canary, webhook, schedule, event) and fields, `where` among them. Its id is t unless you say.
+            internal init(
+                name: Swift.String? = nil,
+                on: Swift.Bool? = nil,
+                steps: [Components.Schemas.WorkflowStepsStep],
+                trigger: Components.Schemas.WorkflowStepsStep
+            ) {
+                self.name = name
+                self.on = on
+                self.steps = steps
+                self.trigger = trigger
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case name
+                case on
+                case steps
+                case trigger
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/WorkflowStepsStep`.
+        internal struct WorkflowStepsStep: Codable, Hashable, Sendable {
+            /// An exit it runs after (real.true), instead of the step before.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowStepsStep/after`.
+            internal var after: Swift.String?
+            /// What must all hold for it to run, as a file's `if` writes it: {field, is | is_not | has | exists | above | below}.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowStepsStep/conditions`.
+            internal var conditions: [OpenAPIRuntime.OpenAPIObjectContainer]?
+            /// Its node's id; step1, step2… when left out.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowStepsStep/id`.
+            internal var id: Swift.String?
+            /// post, wake, ask…; a trigger's canary, webhook…
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowStepsStep/kind`.
+            internal var kind: Swift.String?
+            /// Its fields: literals, with {{ id.port }} refs in text.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowStepsStep/with`.
+            internal var with: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// Creates a new `WorkflowStepsStep`.
+            ///
+            /// - Parameters:
+            ///   - after: An exit it runs after (real.true), instead of the step before.
+            ///   - conditions: What must all hold for it to run, as a file's `if` writes it: {field, is | is_not | has | exists | above | below}.
+            ///   - id: Its node's id; step1, step2… when left out.
+            ///   - kind: post, wake, ask…; a trigger's canary, webhook…
+            ///   - with: Its fields: literals, with {{ id.port }} refs in text.
+            internal init(
+                after: Swift.String? = nil,
+                conditions: [OpenAPIRuntime.OpenAPIObjectContainer]? = nil,
+                id: Swift.String? = nil,
+                kind: Swift.String? = nil,
+                with: OpenAPIRuntime.OpenAPIObjectContainer? = nil
+            ) {
+                self.after = after
+                self.conditions = conditions
+                self.id = id
+                self.kind = kind
+                self.with = with
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case after
+                case conditions
+                case id
+                case kind
+                case with
+            }
+        }
         /// Known values: WORKFLOW_TRIGGER_KIND_UNSPECIFIED, WORKFLOW_TRIGGER_KIND_WEBHOOK, WORKFLOW_TRIGGER_KIND_CANARY, WORKFLOW_TRIGGER_KIND_SCHEDULE, WORKFLOW_TRIGGER_KIND_EVENT
         ///
         /// - Remark: Generated from `#/components/schemas/WorkflowTriggerKind`.
