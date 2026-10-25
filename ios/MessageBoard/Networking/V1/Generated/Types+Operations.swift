@@ -40081,6 +40081,150 @@ internal enum Operations {
             }
         }
     }
+    /// Turn down an agent's draft, the newest revision: it stays a revision but no longer waits, its Needs you card clears, and the agent that saved it is told. Only a person.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:reject`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:reject/post(rejectWorkflow)`.
+    internal enum RejectWorkflow {
+        internal static let id: Swift.String = "rejectWorkflow"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:reject/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:reject/POST/path/workspace`.
+                internal var workspace: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:reject/POST/path/workflow`.
+                internal var workflow: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                ///   - workflow:
+                internal init(
+                    workspace: Swift.String,
+                    workflow: Swift.String
+                ) {
+                    self.workspace = workspace
+                    self.workflow = workflow
+                }
+            }
+            internal var path: Operations.RejectWorkflow.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:reject/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.RejectWorkflow.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.RejectWorkflow.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.RejectWorkflow.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:reject/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:reject/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.RejectWorkflowRequest)
+            }
+            internal var body: Operations.RejectWorkflow.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.RejectWorkflow.Input.Path,
+                headers: Operations.RejectWorkflow.Input.Headers = .init(),
+                body: Operations.RejectWorkflow.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:reject/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/workflows/{workflow}:reject/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.RejectWorkflowResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.RejectWorkflowResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.RejectWorkflow.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.RejectWorkflow.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// RejectWorkflowResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:reject/post(rejectWorkflow)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.RejectWorkflow.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.RejectWorkflow.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// A new secret for a webhook or canary workflow, shown this once, and the address deliveries go to; the old one stops working. An agent may make only a workflow's first, to set its sender up before a person switches it on.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:rekey`.
