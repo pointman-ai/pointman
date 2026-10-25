@@ -205,17 +205,19 @@ message WorkflowPort {
   string help = 7;
 }
 
-// What an agent's draft changes against the revision that runs (docs/dev/workflow-graph.md, section 10): its nodes by
-// id, and its wires as node.port -> node.port, {{ }} refs' wires among them.
+// What an agent's draft changes against the revision that runs (docs/dev/workflow-graph.md, section 10), in
+// WorkflowGraph's own shapes, so the apps mark them on the canvas: its nodes, and its wires, {{ }} refs' among them.
 message WorkflowDiff {
   // The revision it's against: the one that runs.
   int32 against = 1;
-  repeated string nodes_added = 2;
-  repeated string nodes_removed = 3;
-  // The same id, with another kind or other literals.
-  repeated string nodes_changed = 4;
-  repeated string wires_added = 5;
-  repeated string wires_removed = 6;
+  // In the draft and not in the one that runs.
+  repeated WorkflowGraph.Node nodes_added = 2;
+  // In the one that runs and not in the draft.
+  repeated WorkflowGraph.Node nodes_removed = 3;
+  // The same id with another kind or other literals, as the draft has it.
+  repeated WorkflowGraph.Node nodes_changed = 4;
+  repeated WorkflowGraph.Wire wires_added = 5;
+  repeated WorkflowGraph.Wire wires_removed = 6;
 }
 
 // One thing wrong with a workflow's file: what, where, and how to fix it (docs/dev/workflow-graph.md, section 9).

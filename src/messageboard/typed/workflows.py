@@ -107,8 +107,11 @@ def diff_against_live(x: Call, row, text: str) -> workflows_pb2.WorkflowDiff | N
                        (row["id"], row["live_revision"])).fetchone()
     if live is None or live[0] == text:
         return None
-    return workflows_pb2.WorkflowDiff(against=row["live_revision"],
-                                      **graph.diff(graph.read(live[0]).graph, graph.read(text).graph))
+    d = graph.diff(graph.read(live[0]).graph, graph.read(text).graph)
+    return workflows_pb2.WorkflowDiff(
+        against=row["live_revision"], **{k: [node_pb(n) for n in d[k]] for k in ("nodes_added", "nodes_removed",
+                                                                                  "nodes_changed")},
+        **{k: [wire_pb(w) for w in d[k]] for k in ("wires_added", "wires_removed")})
 
 
 def run_pb(r, c=None) -> workflows_pb2.WorkflowRun:
@@ -170,17 +173,23 @@ def ListWorkflows(req: svc.ListWorkflowsRequest, x: Call) -> svc.ListWorkflowsRe
                                                 for r in wf.listed(x.c, x.w.id)])
 
 
+def node_pb(n: dict) -> workflows_pb2.WorkflowGraph.Node:
+    node = workflows_pb2.WorkflowGraph.Node(id=n["id"], kind=n["kind"])
+    # a TOML date or time isn't JSON: as its text
+    getattr(node, "with").update(json.loads(json.dumps(n.get("with") or {}, default=str)))
+    return node
+
+
+def wire_pb(w: dict) -> workflows_pb2.WorkflowGraph.Wire:
+    wire = workflows_pb2.WorkflowGraph.Wire(to=w["to"], data=w["data"], derived=w["derived"])
+    setattr(wire, "from", w["from"])
+    return wire
+
+
 def graph_pb(g: dict) -> workflows_pb2.WorkflowGraph:
     """A graph as workflow_graph reads it, as a WorkflowGraph: its nodes, then its wires, the derived ones marked."""
-    out = workflows_pb2.WorkflowGraph()
-    for n in g["nodes"]:
-        node = out.nodes.add(id=n["id"], kind=n["kind"])
-        # a TOML date or time isn't JSON: as its text
-        getattr(node, "with").update(json.loads(json.dumps(n.get("with") or {}, default=str)))
-    for w in graph.wires(g):
-        wire = out.wires.add(to=w["to"], data=w["data"], derived=w["derived"])
-        setattr(wire, "from", w["from"])
-    return out
+    return workflows_pb2.WorkflowGraph(nodes=[node_pb(n) for n in g["nodes"]],
+                                       wires=[wire_pb(w) for w in graph.wires(g)])
 
 
 def problem_pb(p: dict) -> workflows_pb2.WorkflowProblem:

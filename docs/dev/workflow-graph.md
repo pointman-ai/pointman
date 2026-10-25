@@ -248,7 +248,7 @@ Draft in the FLOW-9 thread (workflows.proto): `WorkflowGraph` (nodes, wires with
 
 Joins and loops are written in the graph file: `validate_workflow` takes graph files, and its codes and fix hints teach an agent the rest. The step list stays the shorthand for chains and branches. An agent never has to place a node (no layout), but may write `[[node]]` and `[[edge]]`.
 
-For agents: schema (every kind with ports, types, example), `validate_workflow`, `save_workflow` (a draft, diffed as added and removed nodes and wires), `test_workflow`, and the step list.
+For agents: schema (every kind with ports, types, example), `validate_workflow`, `save_workflow` (a draft, diffed as added and removed nodes and wires). `GetWorkflow` and `SaveWorkflow` answer the draft's `diff` as `WorkflowDiff {against, nodes_added, nodes_removed, nodes_changed, wires_added, wires_removed}`: `against` is the revision that runs; `nodes_added` and `nodes_removed` are `WorkflowGraph` Nodes (removed ones as they were, since they are not in the draft's graph); `nodes_changed` are Nodes whose kind or literals moved, as the draft has them; `wires_added` and `wires_removed` are `WorkflowGraph` Wires. Wires have no id, so no app builds or parses wire text. The apps mark all of these on the canvas, `test_workflow`, and the step list.
 
 ## 11. Open points
 

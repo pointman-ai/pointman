@@ -124,14 +124,29 @@ def test_an_agents_save_is_a_draft_with_its_diff_and_test_shows_each_wire(env):
     text = tool(env, "test_workflow", workflow="canary")
     assert "from: t.memo\n      to: say.text\n    iteration: 1\n    value: \"aws keys on mac-m4\"" in text
     assert "outcome: ran" in text
-    # the agent's change is a draft beside the revision that runs, diffed as nodes and wires
-    changed = CANARY + '\n[[step]]\nid = "note"\npost = { channel = "#eng", text = "Canary {{ event.memo }}" }\n'
-    text = tool(env, "save_workflow", workflow="canary", text=changed)
-    assert "draft: true" in text and "nodes_added: note" in text and "against: 1" in text
-    assert "step4.done -> note.in" in text and "if_step4.false -> note.in" in text
-    got = c.get(f"{URL}/canary", headers=env["james"]).json()
-    assert got["diff"] == {"against": 1, "nodesAdded": ["note"], "wiresAdded": [
-        "if_step4.false -> note.in", "step4.done -> note.in", "t.memo -> note.text"]}
+    # the agent's change is a draft beside the revision that runs, diffed in the graph's own Node and Wire shapes:
+    # check taken out, step4's title changed, a note added after it
+    live = graph.read(kept(env, "canary")).graph
+    draft = {"nodes": [n for n in live["nodes"] if n["id"] != "check"]
+             + [{"id": "note", "kind": "post", "with": {"channel": "#eng", "text": "Canary {{ t.memo }}"}}],
+             "edges": [e for e in live["edges"] if "check" not in e[0] + e[1]] + [["say.done", "ask.in"],
+                                                                                 ["step4.done", "note.in"]]}
+    step4 = next(n for n in draft["nodes"] if n["id"] == "step4")
+    step4["with"] = {**step4["with"], "title": "Rotate them now"}
+    text = tool(env, "save_workflow", workflow="canary", text=graph.dump("Canary fired", True, draft))
+    assert "draft: true" in text and "against: 1" in text
+    assert "nodes_added:\n    - id: note\n      kind: post" in text and "nodes_removed:\n    - id: check" in text
+    got = c.get(f"{URL}/canary", headers=env["james"]).json()["diff"]
+    assert got["against"] == 1
+    assert got["nodesAdded"] == [{"id": "note", "kind": "post", "with": {"channel": "#eng", "text": "Canary {{ t.memo }}"}}]
+    assert got["nodesRemoved"] == [{"id": "check", "kind": "wake", "with": {
+        "agent": "shipwright", "instructions": "A decoy fired. Check the machine its memo names, and report."}}]
+    assert got["nodesChanged"] == [{"id": "step4", "kind": "needs_you", "with": {"person": "james",
+                                                                                 "title": "Rotate them now"}}]
+    assert got["wiresAdded"] == [{"from": "say.done", "to": "ask.in"}, {"from": "step4.done", "to": "note.in"},
+                                 {"from": "t.memo", "to": "note.text", "data": True, "derived": True}]
+    assert got["wiresRemoved"] == [{"from": "say.done", "to": "check.in"}, {"from": "check.done", "to": "ask.in"},
+                                   {"from": "t.memo", "to": "step4.title", "data": True, "derived": True}]  # its old ref
     assert "diff" not in c.get(f"{URL}/canary", headers=env["james"], params={"revision": 1}).json()
     assert needs.for_member(conn, board.member_by_handle(conn, "james")["id"], 1)[0]["id"] == "workflows/canary/draft"
 

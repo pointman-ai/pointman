@@ -219,12 +219,12 @@ class WorkflowDiff(_message.Message):
     WIRES_ADDED_FIELD_NUMBER: _ClassVar[int]
     WIRES_REMOVED_FIELD_NUMBER: _ClassVar[int]
     against: int
-    nodes_added: _containers.RepeatedScalarFieldContainer[str]
-    nodes_removed: _containers.RepeatedScalarFieldContainer[str]
-    nodes_changed: _containers.RepeatedScalarFieldContainer[str]
-    wires_added: _containers.RepeatedScalarFieldContainer[str]
-    wires_removed: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, against: _Optional[int] = ..., nodes_added: _Optional[_Iterable[str]] = ..., nodes_removed: _Optional[_Iterable[str]] = ..., nodes_changed: _Optional[_Iterable[str]] = ..., wires_added: _Optional[_Iterable[str]] = ..., wires_removed: _Optional[_Iterable[str]] = ...) -> None: ...
+    nodes_added: _containers.RepeatedCompositeFieldContainer[WorkflowGraph.Node]
+    nodes_removed: _containers.RepeatedCompositeFieldContainer[WorkflowGraph.Node]
+    nodes_changed: _containers.RepeatedCompositeFieldContainer[WorkflowGraph.Node]
+    wires_added: _containers.RepeatedCompositeFieldContainer[WorkflowGraph.Wire]
+    wires_removed: _containers.RepeatedCompositeFieldContainer[WorkflowGraph.Wire]
+    def __init__(self, against: _Optional[int] = ..., nodes_added: _Optional[_Iterable[_Union[WorkflowGraph.Node, _Mapping]]] = ..., nodes_removed: _Optional[_Iterable[_Union[WorkflowGraph.Node, _Mapping]]] = ..., nodes_changed: _Optional[_Iterable[_Union[WorkflowGraph.Node, _Mapping]]] = ..., wires_added: _Optional[_Iterable[_Union[WorkflowGraph.Wire, _Mapping]]] = ..., wires_removed: _Optional[_Iterable[_Union[WorkflowGraph.Wire, _Mapping]]] = ...) -> None: ...
 
 class WorkflowProblem(_message.Message):
     __slots__ = ("code", "at", "message", "fix", "warning")

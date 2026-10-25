@@ -709,18 +709,19 @@ def wires(graph: dict, catalog: dict[str, Kind] = CATALOG) -> list[dict]:
 
 
 def diff(old: dict, new: dict, catalog: dict[str, Kind] = CATALOG) -> dict:
-    """What graph `new` changes against `old` (an agent's draft against the revision that runs): its nodes added,
-    removed and changed (the same id, another kind or other literals), and its wires added and removed, each written
-    node.port -> node.port, {{ }} refs' wires among them."""
+    """What graph `new` changes against `old` (an agent's draft against the revision that runs), in the graph's own
+    shapes: its nodes added, removed and changed (the same id, another kind or other literals; as `new` has them), and
+    its wires added and removed ({from, to, data, derived}, {{ }} refs' wires among them), in the files' order."""
     before = {n["id"]: n for n in old.get("nodes") or []}
     after = {n["id"]: n for n in new.get("nodes") or []}
-    wires_before = {f"{w['from']} -> {w['to']}" for w in wires(old, catalog)}
-    wires_after = {f"{w['from']} -> {w['to']}" for w in wires(new, catalog)}
+    wires_before, wires_after = wires(old, catalog), wires(new, catalog)
+    ends = lambda ws: {(w["from"], w["to"]) for w in ws}            # noqa: E731
     same = lambda a, b: a["kind"] == b["kind"] and (a.get("with") or {}) == (b.get("with") or {})   # noqa: E731
-    return {"nodes_added": [i for i in after if i not in before],
-            "nodes_removed": [i for i in before if i not in after],
-            "nodes_changed": [i for i in after if i in before and not same(before[i], after[i])],
-            "wires_added": sorted(wires_after - wires_before), "wires_removed": sorted(wires_before - wires_after)}
+    return {"nodes_added": [n for i, n in after.items() if i not in before],
+            "nodes_removed": [n for i, n in before.items() if i not in after],
+            "nodes_changed": [n for i, n in after.items() if i in before and not same(before[i], n)],
+            "wires_added": [w for w in wires_after if (w["from"], w["to"]) not in ends(wires_before)],
+            "wires_removed": [w for w in wires_before if (w["from"], w["to"]) not in ends(wires_after)]}
 
 
 # ------------------------------------------------------------------------------------------- reading a file
