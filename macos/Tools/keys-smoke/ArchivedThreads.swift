@@ -122,8 +122,13 @@ enum ArchivedThreadsCore {
         guard let table else { return nil }
         return await rightClick(table, row: row, window: window)
     }
+    /// the item's action, from the row's menu: right after another menu closed a right-click can open none, so again
     @MainActor func pick(_ title: String, row: Int) async {
-        let opened = await menu(row: row)
+        var opened: OpenedMenu?
+        for _ in 0..<3 where opened?.menu?.items.contains(where: { $0.title == title }) != true {
+            await settle(0.5)
+            opened = await menu(row: row)
+        }
         if let m = opened?.menu, let i = m.items.firstIndex(where: { $0.title == title }) {
             m.performActionForItem(at: i)
             print("threadarchive: picked \(title) of \(opened?.items.map { $0.title } ?? []) at \(i), action \(String(describing: m.items[i].action)), target \(String(describing: m.items[i].target.map { type(of: $0) }))")
