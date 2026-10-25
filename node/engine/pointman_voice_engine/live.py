@@ -24,6 +24,8 @@ import numpy as np
 WINDOW_S = 0.032          # one VAD decision (512 samples at 16 kHz)
 SPEECH_ON, SPEECH_OFF = 0.5, 0.35
 START_WINDOWS = 3         # ~0.1 s of speech before it counts as speaking
+LEAD_S = 0.3              # how far ahead of each device's playing the voices are sent: a late wake-up (macOS
+                          # coalesces a background process's timers by up to 150 ms) never runs its queue dry
 MIN_TURN_S = 0.25         # shorter than this is a cough, not a turn
 MAX_TURN_S = 30.0
 PARTIAL_EVERY_S = 1.0
@@ -38,6 +40,7 @@ INSTRUCTIONS = (
     "more. You can still use your tools to look things up or act; say in a few words what you're doing first. "
     "If you post something to the thread, say so briefly.")
 GREETING = "{person} has started a voice call with you. Say hello in one short sentence."
+INVITED = "You've been brought into a voice call with {person}. Say hello in one short sentence."
 
 
 class Host(Protocol):
@@ -158,6 +161,7 @@ class Speaker:
         self.current: dict | None = None  # the turn being played: {agent, cid, heard: [..], playing}
         self.busy = False
         self._stop = False
+        self._due = 0.0                   # when the devices will have played all that's been sent
         threading.Thread(target=self._synth_loop, name=f"synth-{call.id}", daemon=True).start()
         threading.Thread(target=self._play_loop, name=f"play-{call.id}", daemon=True).start()
 
@@ -176,6 +180,7 @@ class Speaker:
             self._gen += 1
             cur, self.current = self.current, None
             self.busy = False
+            self._due = 0.0
             for q in (self._synth, self._play):
                 while not q.empty():
                     try:
@@ -238,15 +243,20 @@ class Speaker:
                     self.call.timing(agent, "first_sound", took)
                 words = text.split()
                 n = max(1, len(packets))
-                nxt = time.monotonic()
                 for i, p in enumerate(packets):
+                    now = time.monotonic()
+                    self._due = max(self._due, now)
+                    if self._due - LEAD_S > now:
+                        time.sleep(self._due - LEAD_S - now)
                     if gen != self._gen or self._stop:
                         break
                     for pane in self.call.panes():
-                        self.call.host.audio(pane, int(time.time() * 1000), p)
+                        try:
+                            self.call.host.audio(pane, int(time.time() * 1000), p)
+                        except Exception as e:  # noqa: BLE001 - one device's failure never silences the call
+                            self.call.host.log(f"audio to {pane}: {e}")
                     cur["partial"] = " ".join(words[: max(1, round(len(words) * (i + 1) / n))])
-                    nxt += tick
-                    time.sleep(max(0.0, nxt - time.monotonic()))
+                    self._due += tick
                 if gen != self._gen:
                     continue
                 cur["heard"].append(text)
@@ -273,7 +283,8 @@ class Call:
         self.listeners: dict[str, Listener] = {}       # by pane
         self.transcript: list[dict] = []
         self.speaker = Speaker(self)
-        self.joining = False
+        self.seated = False                            # agents join on the first seat
+        self.coming: set[str] = set()                  # handles joining now
         self.last_agent: Agent | None = None
         self._ids = itertools.count(1)
         self.lock = threading.RLock()
@@ -309,25 +320,44 @@ class Call:
 
     # --------------------------------------------- agents
 
-    def join_all(self, pane: str) -> None:
-        people = ", ".join(sorted({l.person for l in self.listeners.values()})) or "a person"
-        for i, handle in enumerate(self.wanted):
+    def join(self, handles: list[str], pane: str, greeting: str = GREETING) -> None:
+        """Each agent in turn, as a live session on pane, greeted. Their handles are in self.coming till then."""
+        with self.lock:
+            people = ", ".join(sorted({l.person for l in self.listeners.values()})) or "a person"
+        for handle in handles:
             try:
                 got = self.host.join(handle, pane, INSTRUCTIONS.format(people=people), "low")
+                live = str(got.get("live") or "")
+                if not live:
+                    continue
+                a = Agent(handle=handle, live=live,
+                          voice=got.get("voice") or VOICES[self.wanted.index(handle) % len(VOICES)],
+                          speed=float(got.get("voice_speed") or 1.0))
+                with self.lock:
+                    self.agents[live] = a
+                self.host.joined(self.id, handle)
+                a.turn, a.said_at = True, time.monotonic()
+                self.host.say(live, greeting.format(person=people))
             except Exception as e:  # noqa: BLE001 - one agent that can't join leaves the others in the call
                 self.host.log(f"{handle} couldn't join call {self.id}: {e}")
-                continue
-            live = str(got.get("live") or "")
-            if not live:
-                continue
-            a = Agent(handle=handle, live=live, voice=got.get("voice") or VOICES[i % len(VOICES)],
-                      speed=float(got.get("voice_speed") or 1.0))
-            with self.lock:
-                self.agents[live] = a
-            self.host.joined(self.id, handle)
-            a.turn, a.said_at = True, time.monotonic()
-            self.host.say(live, GREETING.format(person=people))
-        self.joining = False
+            finally:
+                with self.lock:
+                    self.coming.discard(handle)
+
+    def invite(self, handles: list[str]) -> None:
+        """More agents: they join now on a seated pane, or with the others on the first seat. One that's in the
+        call or joining already is left be."""
+        with self.lock:
+            here = {a.handle for a in self.agents.values()} | self.coming
+            new = [h for h in dict.fromkeys(handles) if h and h not in here]
+            for h in new:
+                if h not in self.wanted:
+                    self.wanted.append(h)
+            pane = next(iter(self.listeners), None)
+            if not new or not self.seated or pane is None:
+                return
+            self.coming.update(new)
+        threading.Thread(target=self.join, args=(new, pane, INVITED), name=f"invite-{self.id}", daemon=True).start()
 
     def agent_for(self, text: str) -> Agent | None:
         with self.lock:
@@ -423,7 +453,7 @@ class Call:
                 lis.quiet += 1
                 lis.run = 0
             if not lis.speaking and lis.run >= START_WINDOWS:
-                lis.speaking, lis.voiced, lis.barged = True, 0, False
+                lis.speaking, lis.voiced, lis.barged = True, lis.run - 1, False   # the run counts as speech
                 lis.turn_no += 1
                 lis.audio = list(lis.preroll)
                 lis.last_partial = time.monotonic()
@@ -460,12 +490,13 @@ class Call:
     def finish(self, lis: Listener) -> None:
         audio = np.concatenate(lis.audio) if lis.audio else np.zeros(0, dtype=np.int16)
         voiced = lis.voiced * WINDOW_S
+        ended_at = time.monotonic() - lis.quiet * WINDOW_S   # when they stopped, not when the silence ran out
         lis.speaking, lis.audio, lis.run, lis.quiet, lis.voiced = False, [], 0, 0, 0
         self.speaking(lis.person, False)
         cid = f"{lis.person}-t{lis.turn_no}"
         if voiced < MIN_TURN_S:
             return
-        self.engine.final(self, lis, audio, cid, time.monotonic())
+        self.engine.final(self, lis, audio, cid, ended_at)
 
     def said(self, person: str, text: str, ended_at: float, stt_ms: float) -> None:
         a = self.agent_for(text)
@@ -518,15 +549,24 @@ class Engine:
     def start(self, call: str, thread: str, agents: list[str]) -> None:
         self.calls.setdefault(call, Call(self, call, thread, agents))
 
+    def _call(self, call: str) -> Call:
+        c = self.calls.get(call)
+        if c is None:
+            raise ValueError(f"There's no call {call} in the engine.")
+        return c
+
     def seat(self, call: str, pane: str, person: str) -> None:
-        c = self.calls[call]
+        c = self._call(call)
         with c.lock:
             c.listeners[pane] = Listener(pane=pane, person=person, decoder=self.decoder(), vad=self.vad())
-            first = c.wanted and not c.agents and not c.joining
-            if first:
-                c.joining = True
-        if first:
-            threading.Thread(target=c.join_all, args=(pane,), name=f"join-{call}", daemon=True).start()
+            handles = [] if c.seated else [h for h in c.wanted if h not in c.coming]
+            c.seated = True
+            c.coming.update(handles)
+        if handles:
+            threading.Thread(target=c.join, args=(handles, pane), name=f"join-{call}", daemon=True).start()
+
+    def invite(self, call: str, agents: list[str]) -> None:
+        self._call(call).invite(agents)
 
     def unseat(self, call: str, pane: str) -> None:
         c = self.calls.get(call)
@@ -560,7 +600,7 @@ class Engine:
 
     def agents_in(self, call: str) -> int:
         c = self.calls.get(call)
-        return len(c.agents) + (len(c.wanted) if c and c.joining else 0) if c else 0
+        return len(c.agents) + len(c.coming) if c else 0
 
     # --------------------------------------------- listening, off the mic's thread
 

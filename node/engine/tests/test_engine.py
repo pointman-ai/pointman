@@ -132,6 +132,24 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(any('"mark": "said"' in l for l in self.host.lines))
         del seq
 
+    def test_an_agent_invited_into_a_seated_call_joins_now_and_is_greeted(self):
+        self.engine.invite("call-1", ["research", "design"])
+        self.assertTrue(wait(lambda: self.host.joined_ == ["research", "design"]))
+        live, text = self.host.said[-1]
+        self.assertEqual(live, "run_design")
+        self.assertIn("brought into a voice call with james", text)
+        self.assertEqual(self.engine.agents_in("call-1"), 2)
+
+    def test_agents_invited_before_the_first_seat_join_on_it_and_a_second_seat_joins_nobody(self):
+        self.engine.start("call-2", "thr_2", ["research"])
+        self.engine.invite("call-2", ["design"])
+        self.assertEqual(self.host.joined_, ["research"])
+        self.engine.seat("call-2", "pane_2", "james")
+        self.assertTrue(wait(lambda: self.host.joined_ == ["research", "research", "design"]))
+        self.engine.seat("call-2", "pane_3", "james")
+        time.sleep(0.1)
+        self.assertEqual(len(self.host.joined_), 3)
+
     def test_a_cough_is_not_a_turn(self):
         self.talk(0.12)
         self.talk(0.8, b".")

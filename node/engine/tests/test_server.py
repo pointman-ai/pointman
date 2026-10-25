@@ -126,6 +126,13 @@ class ServerTests(unittest.TestCase):
         self.assertIsInstance(a["capturedMs"], int)
         self.assertEqual(base64.b64decode(a["opus"]), b"v")
 
+    def test_invite_brings_an_agent_into_the_call(self):
+        self.start()
+        self.assertEqual(self.node.ask("engine.invite", {"call": "call_1", "agents": ["@design"]})["result"], {})
+        self.assertTrue(wait(lambda: len(self.node.sent("agents.join")) == 2))
+        self.assertEqual(self.node.sent("agents.join")[1]["params"]["agent"], {"handle": "design"})
+        self.assertIn("no call", self.node.ask("engine.invite", {"call": "call_9", "agents": ["design"]})["error"]["message"])
+
     def test_end_takes_the_agents_out_and_answers_nothing(self):
         self.start()
         self.assertEqual(self.node.ask("engine.end", {"call": "call_1", "reason": "ended"})["result"], {})

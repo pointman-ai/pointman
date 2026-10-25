@@ -24,7 +24,8 @@ extension do (`pane.*` and `agents.*` keep their call.md meanings and shapes).
 |---|---|---|
 | `engine.hello` | `{}` | `{protocol: 1, version}` |
 | `engine.start` | `{call, thread, agents: [handle], settings?}` | A call: its agents join on its first seat. `settings` as the old extension's (`barge_in_s`, `commit_silence_s`, `max_wait_s`, `filler_after_s`) |
-| `engine.seat` | `{call, pane, person}` | A device's pane attached: its mic is heard, it hears the voices. The first seat's pane is the one the agents join with |
+| `engine.invite` | `{call, agents: [handle]}` | More agents: each joins now on a seated pane, or with the others on the first seat. One in the call or joining already is left be |
+| `engine.seat` | `{call, pane, person}` | A device's pane attached: its mic is heard, it hears the voices. The first seat's pane is the one the agents join with; later seats join nobody |
 | `engine.unseat` | `{call, pane}` | That device left |
 | `engine.end` | `{call, reason}` | The agents leave (`agents.leave`) and the sound stops |
 | `shutdown` | | Every call ends as `shutdown`; the engine exits. Closing stdin does the same |
@@ -43,7 +44,7 @@ extension do (`pane.*` and `agents.*` keep their call.md meanings and shapes).
 
 | Method | Params |
 |---|---|
-| `pane.audio` | `{pane, capturedMs, opus}`: one 24 kHz Opus packet, base64, one every 20 ms as it plays |
+| `pane.audio` | `{pane, capturedMs, opus}`: one 24 kHz Opus packet, base64, paced at 20 ms each and kept 0.3 s ahead of the device's playing, so a late wake-up never runs its queue dry |
 | `pane.flush` | `{pane}`: a barge-in; drop what's queued for that device |
 | `pane.event` | `{pane, event}`: only `caption` (`{kind, id, handle, text, final}`) and `speaking` (`{kind, handle, on}`). Each final caption is a transcript line for core's AddCaptions |
 
@@ -67,6 +68,14 @@ Each turn logs `timing {...}` lines on stderr: `said` (the person's turn went to
 ```sh
 PYTHONPATH=.:tests .venv/bin/python -m unittest discover -s tests
 ```
+
+On mac-m4 with the real models (25 Oct): speech to text 50 ms for a 5 s turn, the turn to the agent 0.66 s after
+the person stops (0.6 s of it the silence rule), first sound 0.14 s after the agent's first words, no gaps in the
+playing, and talking over cuts the voice after 0.24 s of speech (0.28 s from silence).
+
+On a Mac the models run on one thread (`gpu.py`): MLX keeps its streams per thread. The node's children are a
+background process tree there, whose timers macOS coalesces by up to 150 ms; listening and the agents' words are
+driven by the node's lines, not timers, and the voices' lead covers the rest.
 
 `test_engine.py` runs calls with stand-ins for the models and codecs (turns, voices in order, barge-in, set lines,
 the end); `test_server.py` runs the stdio server against a stand-in node, with every message above.

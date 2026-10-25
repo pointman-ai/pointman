@@ -8,6 +8,8 @@ import numpy as np
 
 REPO, FILE = "onnx-community/silero-vad", "onnx/model.onnx"
 WINDOW = 512          # samples per decision at 16 kHz (32 ms), as Silero takes them
+CONTEXT = 64          # each window goes in after the 64 samples before it, as Silero v5's own wrapper does;
+                      # without them its probabilities dip mid-word (0.4 where they're 0.99)
 RATE = 16000
 
 _session = None
@@ -35,6 +37,7 @@ class Vad:
         self._s = _model()
         self._state = np.zeros((2, 1, 128), dtype=np.float32)
         self._left = np.zeros(0, dtype=np.float32)
+        self._context = np.zeros(CONTEXT, dtype=np.float32)
         self._sr = np.array(RATE, dtype=np.int64)
 
     def feed(self, pcm: np.ndarray) -> list[float]:
@@ -42,8 +45,10 @@ class Vad:
         out = []
         n = len(x) // WINDOW * WINDOW
         for i in range(0, n, WINDOW):
-            prob, self._state = self._s.run(None, {"input": x[None, i:i + WINDOW], "state": self._state,
-                                                   "sr": self._sr})
+            window = x[i:i + WINDOW]
+            prob, self._state = self._s.run(None, {"input": np.concatenate([self._context, window])[None],
+                                                   "state": self._state, "sr": self._sr})
+            self._context = window[-CONTEXT:]
             out.append(float(prob.reshape(-1)[0]))
         self._left = x[n:]
         return out
