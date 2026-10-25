@@ -106,6 +106,7 @@ struct RootView: View {
         .sheet(item: Binding(get: { model.approvalAsked }, set: { model.approvalAsked = $0 })) { ApprovalSheet(asked: $0) }
         .modifier(ArchiveConfirm())                       // "Archive MB?", from Projects' long-press (MB-537)
         .modifier(TaskCloseAsks())                        // Duplicate of…'s picker, "Delete MB-12?" (MB-576)
+        .modifier(CallStartSheet())                       // Start a Call… from a thread row's menu (VOICE-16)
     }
 
     /// A web page in the app: in a page tile beside the thread on the iPad, over everything on the iPhone.

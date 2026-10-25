@@ -300,6 +300,9 @@ struct MessageRow: View {
                     PostBody(message: message, expanded: expanded)
                         .font(message.isDailies ? .subheadline : .body)
                 }
+                if let call = message.call, !message.deleted {   // a call's card, its transcript under it (VOICE-16)
+                    CallCard(message: message, call: call)
+                }
                 if let components = message.components, !message.deleted {   // stats, tables, charts… under its text
                     PostComponentsView(components: components)
                 }

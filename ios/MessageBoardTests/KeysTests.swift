@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 213)
+        XCTAssertEqual(keys.actions.count, 215)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -181,6 +181,9 @@ final class KeysTests: XCTestCase {
             // your call (VOICE-16, loupe 21420 [21512])
             "call.mute": ["m"], "call.hand": ["h"], "call.leave": [], "call.end": ["opt+shift+cmd+h"], "call.invite": ["i"],
             "post.show_in_call": ["c"],
+            // calls with no command (VOICE-16, #pm-voice 21420 [21512]): ⇧⌘H starts, joins or leaves, as Slack's huddle key;
+            // ⌥⌘3 opens the call you're in, beside ⌥⌘1 and ⌥⌘2's focus keys
+            "thread.start_call": ["shift+cmd+h"], "go.call": ["opt+cmd+3"],
             // the selected thread read (MB-623, thread 649 [19299]): ⇧⌘U, as Mail's Mark as Read
             "list.mark_read": ["shift+cmd+u"],
             // pinning the selected post (MB-624, thread 649 [19393]): ⇧P, P being taken by its author's profile; ⌥⇧P with
