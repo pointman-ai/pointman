@@ -151,7 +151,7 @@ enum ArchivedThreadsCore {
     let atOnce = rows() == 3 && model.archives.state(of: 1018)?.by?.handle == "james"
     await until { !model.archives.isGoing(1018) }
     check("a row's menu: Archive, then Copy Link; Archive takes it into the fold at once, then asks core once",
-          rowMenu?.items.map { $0.title } == ["Archive", "Copy Link"] && atOnce
+          rowMenu?.items.map { $0.title } == ["Start a Call…", "Archive", "Copy Link"] && atOnce   // a live thread's row offers a call first (VOICE-16)
           && ArchivedThreadsCore.posts() == ["POST \(TypedJSON.path("/threads/thr_1018:archive"))"],
           "menu \(rowMenu?.items.map { $0.title } ?? []), at once \(atOnce), \(said())")
 
