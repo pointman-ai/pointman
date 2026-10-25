@@ -42,6 +42,9 @@ catppuccin = "Catppuccin's flavour before theme files: moved once into `look` as
 KEYS_SMOKE_STALL = "keys-smoke's environment, not the apps': a shorter stall to sample, in seconds, to see what one is in"
 KEYS_SMOKE_ONLY = "keys-smoke's environment, not the apps': `drop` runs only the panel-drop check, `media` only the media zoom checks"
 KEYS_SMOKE_SHOTS = "keys-smoke's environment, not the apps': a folder the media checks keep their captures in, as PNGs"
+"workflows.make_shows" = "a workflow's Make as its graph or its step cards, on this device, as last picked (FLOW-12)"
+KEYS_SMOKE_GRAPH_CORE = "keys-smoke's environment, not the apps': a scratch core the graph set talks to, in place of its stand-in (FLOW-12)"
+KEYS_SMOKE_GRAPH_TOKEN = "keys-smoke's environment, not the apps': that scratch core's token"
 
 [[group]]
 id = "app-theme"
