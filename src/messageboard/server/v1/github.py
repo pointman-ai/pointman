@@ -155,7 +155,8 @@ async def github_hook(request: Request):
             if event == "release" and not again:      # an extension's release joins the catalogue (MB-37)
                 threading.Thread(target=extension_releases.on_release, name="extension-release", daemon=True,
                                  args=(request.app.state.ctx.db_path, payload,
-                                       extension_releases.taken(getattr(request.app.state.ctx, "registry", None)))
+                                       extension_releases.taken(getattr(request.app.state.ctx, "registry", None)),
+                                       getattr(request.app.state.ctx, "storage", None))
                                  ).start()
             prepared = None
             if not again:

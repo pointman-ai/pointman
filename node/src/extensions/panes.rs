@@ -208,8 +208,12 @@ struct Live {
     video: OnceLock<Arc<Video>>,
     /// A call pane's sound and paths, the same.
     call: OnceLock<Arc<Call>>,
-    /// The thread its open named (`context.thread`, `thr_<id>`): a call's agents join in it (VOICE-6).
+    /// The thread its open named (`context.thread`, `thr_<id>`): a call's agents join in it (VOICE-6). A hosted
+    /// call's pane, its call's thread.
     thread: Option<u64>,
+    /// The call it's a pane of, when it's one this node hosts (VOICE-16, calls.rs): answered by the node, not asked of
+    /// an extension.
+    hosted_call: Option<String>,
     /// Said once: the extension sent a frame over 4 MiB.
     too_big: AtomicBool,
     /// Who controls it now, until when (EXT-58).
@@ -261,6 +265,8 @@ pub struct Panes {
     no_viewer: OnceLock<Duration>,
     /// Told each call pane that closes: its agents' live sessions leave (VOICE-6).
     call_closed: OnceLock<CallClosed>,
+    /// The calls this node hosts (VOICE-16), and the engine's host their panes open on.
+    hosted: OnceLock<(Arc<crate::calls::Hosted>, Arc<Host>)>,
 }
 
 /// What's told a call pane's id as it closes.
@@ -514,7 +520,23 @@ impl Panes {
             terminals: OnceLock::new(),
             no_viewer: OnceLock::new(),
             call_closed: OnceLock::new(),
+            hosted: OnceLock::new(),
         })
+    }
+
+    /// The calls this node hosts, whose panes open on the engine's host (VOICE-16).
+    pub fn set_hosted(self: &Arc<Self>, hosted: Arc<crate::calls::Hosted>, engine: Arc<Host>) {
+        let me = Arc::downgrade(self);
+        hosted.on_close_pane(Arc::new(move |pane: &str, why: &str| {
+            if let Some(me) = me.upgrade() {
+                me.close(pane, why, true, true);
+            }
+        }));
+        let _ = self.hosted.set((hosted, engine));
+    }
+
+    fn hosted(&self) -> Option<&Arc<crate::calls::Hosted>> {
+        self.hosted.get().map(|(h, _)| h)
     }
 
     /// What's told each call pane that closes (once: the extensions' live sessions).
@@ -616,9 +638,11 @@ impl Panes {
         }
         let panes: Vec<Value> = held
             .iter()
-            .map(|l| {
-                json!({"id": l.id, "extension": l.ext, "open": l.open, "target": l.target, "person": l.person,
-                       "up": *l.last_in.lock().unwrap()})
+            .map(|l| match &l.hosted_call {
+                Some(call) => json!({"id": l.id, "call": call, "target": l.target, "person": l.person,
+                                     "up": *l.last_in.lock().unwrap()}),
+                None => json!({"id": l.id, "extension": l.ext, "open": l.open, "target": l.target, "person": l.person,
+                               "up": *l.last_in.lock().unwrap()}),
             })
             .collect();
         let sent = self.stream.send_frame(json!({"t": "pane_ctl", "op": "resume", "panes": panes}).to_string());
@@ -707,10 +731,15 @@ impl Panes {
                 ..Default::default()
             });
         }
-        if live.format == Format::Call {
-            if let Some(f) = self.call_closed.get() {
-                f(id);
+        match (&live.hosted_call, self.hosted()) {
+            // a hosted call's agents stay in it when one device's pane goes: they leave when the call ends
+            (Some(_), Some(h)) => h.closed(id, &reason),
+            _ if live.format == Format::Call => {
+                if let Some(f) = self.call_closed.get() {
+                    f(id);
+                }
             }
+            _ => {}
         }
         let video = live.video.get().map(|v| {
             v.close();
@@ -1105,7 +1134,10 @@ impl Panes {
             }
         };
         let id = p.pane.value.clone();
-        let host = host_of(&p.extension.value);
+        let host = match p.call.as_option() {
+            Some(_) => self.hosted.get().map(|(_, engine)| engine.clone()),
+            None => host_of(&p.extension.value),
+        };
         let (live, mut notes) = match self.register(host, cmd, &p) {
             Ok(r) => r,
             Err(why) => {
@@ -1260,6 +1292,9 @@ impl Panes {
                 if n == w.viewers {
                     return;
                 }
+                if let (Some(_), Some(h)) = (&live.hosted_call, self.hosted()) {
+                    h.viewers(&live.id, n);
+                }
                 let _ = live.host.notify(&wire::PaneViewersRequest {
                     pane: wire::pane_id(&live.id).into(),
                     attached: i32::try_from(n).unwrap_or(i32::MAX),
@@ -1301,6 +1336,11 @@ impl Panes {
             }
             video::Event::Control(seq, event) => {
                 live.inputs.fetch_add(1, Ordering::Relaxed);
+                // a hosted call's mute and hand are the node's (calls.rs), never its engine's
+                if let (Some(_), Some(h)) = (&live.hosted_call, self.hosted()) {
+                    h.control(&live.id, &wire::input_json(&event));
+                    return;
+                }
                 match live.host.ask(&input_request(&live.id, seq, event)) {
                     Err(e) => debug!("pane {}: a control not sent to {}: {e}", live.id, live.ext),
                     Ok(asked) => {
@@ -1373,12 +1413,26 @@ impl Panes {
         if !valid_pane_id(id) {
             return Err("pane: an id like pane_12".into());
         }
-        let (ext, open) = (p.extension.value.as_str(), p.open.as_str());
-        let host = host.ok_or_else(|| format!("{ext} doesn't run on {}", self.machine))?;
-        let decl = host.manifest.pane(open).ok_or_else(|| format!("{open:?} isn't one of {ext}'s panes"))?;
-        let format = Format::parse(&decl.format).ok_or_else(|| {
-            format!("{ext}'s {open} pane has the format {:?}: blocks, board, page, video or call", decl.format)
-        })?;
+        let hosted_call = p.call.as_option().map(|c| c.value.clone());
+        let (ext, open, format, thread) = match &hosted_call {
+            // a call's pane (VOICE-16): the node hosts the call, and the engine's host does its sound
+            Some(call) => {
+                let hosted = self.hosted().ok_or("this node hosts no calls")?;
+                let thread = hosted.check_open(call, &p.viewer.person)?;
+                let host = host.as_ref().ok_or("this node hosts no calls")?;
+                (host.id.clone(), "call".to_string(), Format::Call, Some(thread))
+            }
+            None => {
+                let (ext, open) = (p.extension.value.as_str(), p.open.as_str());
+                let h = host.as_ref().ok_or_else(|| format!("{ext} doesn't run on {}", self.machine))?;
+                let decl = h.manifest.pane(open).ok_or_else(|| format!("{open:?} isn't one of {ext}'s panes"))?;
+                let format = Format::parse(&decl.format).ok_or_else(|| {
+                    format!("{ext}'s {open} pane has the format {:?}: blocks, board, page, video or call", decl.format)
+                })?;
+                (ext.to_string(), open.to_string(), format, thread_id(p.context.thread.as_deref()))
+            }
+        };
+        let host = host.expect("checked above");
         let mut map = self.open.lock().unwrap();
         if map.contains_key(id) {
             return Err(format!("pane {id} is already open"));
@@ -1389,12 +1443,13 @@ impl Panes {
         let notes = host.watch_pane(id);
         let live = Arc::new(Live {
             id: id.to_string(),
-            ext: ext.to_string(),
-            open: open.to_string(),
+            ext,
+            open,
             // the target as the app sent it
             target: jobparams::value(p)["target"].take(),
             person: Some(&p.viewer.person).filter(|h| !h.is_empty()).map_or(Value::Null, |h| json!(h)),
-            thread: thread_id(p.context.thread.as_deref()),
+            thread,
+            hosted_call,
             held: AtomicBool::new(false),
             format,
             host,
@@ -1434,6 +1489,17 @@ impl Panes {
         let host = &live.host;
         if !host.wait_ready(START_WAIT).await {
             return Err(format!("{} isn't running: {}", live.ext, host.error().unwrap_or_else(|| "starting".into())));
+        }
+        if let (Some(call), Some(sound), Some(hosted)) = (&live.hosted_call, live.call.get(), self.hosted()) {
+            // the node answers it (calls.rs): a person's other pane in the call closes, this one takes over
+            hosted.opened(call, &live.id, &p.viewer.person, sound.clone())?;
+            let mut opened = json!({"format": "call", "title": "Call", "call": crate::calls::shape()});
+            let terminals = self.terminals.get().ok_or("this node has no direct paths for calls")?;
+            if let Some(d) = terminals.pane_opened(sound.clone()).await {
+                opened["direct"] = d;
+            }
+            self.ctl_of(live, "opened", opened);
+            return Ok(());
         }
         // the open as the app sent it, typed and written as today's JSON
         let p = jobparams::value(p);
@@ -1899,6 +1965,87 @@ mod tests {
             (f[0]["op"].as_str(), f[0]["status"].as_u64(), f[0]["seq"].as_u64()),
             (Some("file"), Some(404), Some(2))
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A hosted call's stand-in engine and core (calls.rs): every request answered, every member mem_2.
+    struct AnyEngine;
+
+    impl crate::calls::Engine for AnyEngine {
+        fn ask<'a>(&'a self, _: &'a str, _: Value) -> crate::extensions::BoxFuture<'a, Result<Value, String>> {
+            Box::pin(async { Ok(json!({})) })
+        }
+    }
+
+    struct AnyCore;
+
+    impl crate::calls::Core for AnyCore {
+        fn call<'a>(&'a self, _: &'static str, _: Value) -> crate::extensions::BoxFuture<'a, Result<(u16, Value), String>> {
+            Box::pin(async { Ok((200, json!({"member": {"id": {"value": "mem_2"}}}))) })
+        }
+    }
+
+    /// A call's pane (VOICE-16) opens on the engine's host for a call hosted here, in its call's thread; another
+    /// call's is refused; it's claimed back by its call; and its close is the hosted calls', so its agents stay in.
+    #[tokio::test]
+    async fn a_calls_pane_is_the_hosted_calls() {
+        let dir = std::env::temp_dir().join(format!("mbn-callpane-{}", std::process::id()));
+        let launch = super::super::host::Launch {
+            node: "n".into(),
+            machine: "m".into(),
+            settings: json!({}),
+            config_dir: dir.join("config/calls"),
+            roots: vec![],
+            env: vec![],
+            python: None,
+            sdk: None,
+            uv: crate::uv::Uv::none("none in tests"),
+        };
+        let engine = Host::new(dir.join("engine"), super::super::engine::manifest(), &dir.join("state"), launch, Arc::new(NoMethods), None);
+        let hosted = crate::calls::Hosted::new(Arc::new(AnyEngine), Arc::new(AnyCore));
+        let start = json!({"call": {"value": "call_7"}, "thread": {"value": "thr_4159"}, "agents": [],
+                           "startedBy": "james", "workspace": {"value": "ws_1"}});
+        let cmd = Command { id: 1, kind: "call.start".into(), params: start, machine: None, created_at: None, created_by: None };
+        assert_eq!(hosted.perform(&cmd).await.status, "done");
+        let stream = Stream::new(crate::proto::Offer::default());
+        let panes = Panes::new(stream.clone(), "m".into());
+        panes.set_hosted(hosted.clone(), engine.clone());
+        let told = Arc::new(AtomicBool::new(false));
+        let t = told.clone();
+        panes.on_call_closed(Arc::new(move |_: &str| t.store(true, Ordering::Relaxed)));
+
+        let open = |pane: &str, call: &str| {
+            let params = crate::jobs::wire(
+                OPEN_KIND,
+                &json!({"pane": pane, "call": call, "target": {"call": call}, "viewer": {"person": "james"}}),
+            );
+            Command { id: 2, kind: OPEN_KIND.into(), params, machine: None, created_at: None, created_by: None }
+        };
+        let cmd = open("pane_40", "call_7");
+        let p: PaneOpenParams = jobparams::params(&cmd.params).unwrap();
+        assert!(p.extension.value.is_empty() && p.call.as_option().is_some(), "{:?}", cmd.params);
+        let (live, _notes) = panes.register(Some(engine.clone()), &cmd, &p).unwrap();
+        assert_eq!(
+            (live.ext.as_str(), live.open.as_str(), live.format, live.thread, live.hosted_call.as_deref()),
+            ("calls", "call", Format::Call, Some(4159), Some("call_7"))
+        );
+        let cmd = open("pane_41", "call_8");
+        let p: PaneOpenParams = jobparams::params(&cmd.params).unwrap();
+        let refused = panes.register(Some(engine.clone()), &cmd, &p).err().unwrap();
+        assert!(refused.contains("isn't hosted"), "{refused}");
+
+        // the stream drops and comes back: it's claimed by its call, with no extension or open
+        let mut rx = stream.connect_for_test();
+        live.held.store(true, Ordering::Relaxed);
+        panes.resume();
+        let claim = frames(&mut rx).pop().unwrap();
+        assert_eq!(claim["op"], "resume");
+        let c = &claim["panes"][0];
+        assert_eq!((c["id"].as_str(), c["call"].as_str()), (Some("pane_40"), Some("call_7")), "{claim}");
+        assert!(c.get("extension").is_none() && c.get("open").is_none(), "{claim}");
+
+        panes.close("pane_40", "closed", true, true);
+        assert!(!told.load(Ordering::Relaxed), "a hosted call's agents leave when it ends, not with a pane");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -130,8 +130,10 @@ def from_query(fields: dict, params) -> dict:
 
 
 def violations(e: protovalidate.ValidationError) -> list[dict]:
-    return [{"field": ".".join(el.field_name for el in v.proto.field.elements), "message": v.proto.message}
-            for v in e.violations]
+    """Each broken rule's field and words; a message's own rule (a oneof of fields: CreatePane's `extension` or
+    `call`) names none."""
+    return [{"field": ".".join(el.field_name for el in v.proto.field.elements) if v.proto.field is not None else "",
+             "message": v.proto.message} for v in e.violations]
 
 
 def all_impls() -> dict[str, Callable]:

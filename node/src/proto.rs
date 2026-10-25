@@ -87,6 +87,8 @@ pub struct Hello<'a> {
     pub kinds: &'a [String],
     pub extensions: &'a [Extension],
     pub clients: &'a [crate::clients::Installed],
+    /// The calls it hosts now (VOICE-16): core ends its machine's other live calls.
+    pub calls: Vec<String>,
 }
 
 impl<'a> Hello<'a> {
@@ -99,6 +101,7 @@ impl<'a> Hello<'a> {
             kinds: &offer.kinds,
             extensions: &offer.extensions,
             clients: &offer.clients,
+            calls: vec![],
         }
     }
 }

@@ -81,7 +81,8 @@ def test_a_workflow_saved_read_and_listed(env, conn):  # noqa: F811
     assert got.status_code == 200, got.text
     got = got.json()
     assert got == c.get(f"{FLOWS}/{flow}", headers=scene).json()
-    assert got["workflow"]["revision"] == 2 and got["file"] == {"revision": 2, "text": CANARY,
+    # a step list is kept as the graph it expands to (docs/dev/workflow-graph.md, section 7)
+    assert got["workflow"]["revision"] == 2 and got["file"] == {"revision": 2, "text": wf.parse(CANARY, sent=True).text,
                                                                "savedBy": {"value": member_id(conn, "james")}}
     assert [m["handle"] for m in got["linked"]["members"]] == ["james"]
     assert got["linked"]["members"][0]["kind"] == "KIND_PERSON"
@@ -216,9 +217,10 @@ def test_what_the_typed_workflow_routes_refuse(env):  # noqa: F811
     c, james = env["client"], env["james"]
     r = save(c, james, "Bad_Name", CANARY)   # a name is lowercase letters, digits and -
     assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "workflow.name", r.text
-    r = save(c, james, "ci", 'name = "x"\n[trigger]\nkind = "email"\n')   # the file's own rules: /v1's problems
+    r = save(c, james, "ci", 'name = "x"\n[trigger]\nkind = "email"\n')   # the file's own rules: its problems
     assert r.status_code == 422
-    assert {"at": "trigger.kind", "message": "one of webhook, canary, schedule, event"} in r.json()["error"]["problems"]
+    assert {"code": "E_UNKNOWN_KIND", "at": "t", "message": "Unknown kind trigger.email.",
+            "fix": "Did you mean trigger.event?"} in r.json()["error"]["problems"]
     r = save(c, james, "ci", "x" * (wf.MAX_BYTES + 1))
     assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "text"
     assert save(c, james, "ci", "").status_code == 422

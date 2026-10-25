@@ -239,20 +239,22 @@ def queue(conn, params: dict, machine: str, p, workspace_id: int) -> int:
 
 
 def open_pane(conn, *, p, workspace_id: int, machine: str, extension: str, pane: str, target: dict, context: dict,
-              opened_by: int | None = None, sealed: dict | None = None, each: bool = False) -> tuple[int, int, float]:
+              opened_by: int | None = None, sealed: dict | None = None, each: bool = False,
+              call: str | None = None) -> tuple[int, int, float]:
     """The record and the node's command: (pane id, request id, opened at). At most OPEN_PER_PERSON open
     at once, counted under the transaction's writer lock. `sealed`: a direct-only pane's `sealed_key`,
     `open_id`, `signed`, `device` (its fingerprint, for the audit) and `format` (its catalogue's; None for a
     pane it doesn't know, recorded as video until its node says), checked by the route: the node gets the
     first three, and the job keeps its sealed key only until the pane closes (record_close). `each`: a pane
-    that opens on every node (EXT-65), whose snapshot is the machine's own (key_of)."""
+    that opens on every node (EXT-65), whose snapshot is the machine's own (key_of). `call`: a call's pane (VOICE-16),
+    which its hosting node answers itself: its pane.open names the call in place of an extension and its pane."""
     return open_panes(conn, p=p, workspace_id=workspace_id, machines=[machine], extension=extension, pane=pane,
-                      target=target, context=context, opened_by=opened_by, sealed=sealed, each=each)[0]
+                      target=target, context=context, opened_by=opened_by, sealed=sealed, each=each, call=call)[0]
 
 
 def open_panes(conn, *, p, workspace_id: int, machines: list[str], extension: str, pane: str, target: dict,
                context: dict, opened_by: int | None = None, sealed: dict | None = None,
-               each: bool = False) -> list[tuple[int, int, float]]:
+               each: bool = False, call: str | None = None) -> list[tuple[int, int, float]]:
     """open_pane on each of `machines` at once (a group, EXT-65), all of them or none: within OPEN_PER_PERSON
     together, in one transaction. Each is an ordinary pane, with its own record, job and audit; each after the first
     has the first as its `group_of`."""
@@ -271,13 +273,14 @@ def open_panes(conn, *, p, workspace_id: int, machines: list[str], extension: st
                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                                 (workspace_id, p.member_id, opened_by, machine, extension, pane, compact(target), key,
                                  t, p.token_id, fmt, out[0][0] if out else None)).fetchone()
-            params = {"pane": f"pane_{pid}", "extension": extension, "open": pane, "target": target,
-                      "context": context, "viewer": {"person": p.handle}}
+            params = {"pane": f"pane_{pid}", **({"call": call} if call else {"extension": extension, "open": pane}),
+                      "target": target, "context": context, "viewer": {"person": p.handle}}
             if sealed:
                 params |= {k: sealed[k] for k in ("sealed_key", "open_id", "signed")}
             rid = queue(conn, params, machine, p, workspace_id)
             conn.execute("UPDATE panes SET request_id = ? WHERE id = ?", (rid, pid))
             audit.by(conn, p, "pane.opened", f"pane_{pid}", {"machine": machine, "extension": extension, "pane": pane}
+                     | ({"call": call} if call else {})
                      | ({"format": fmt, "device": sealed["device"]} if sealed else {}), workspace_id)
             out.append((pid, rid, t))
     return out
@@ -965,11 +968,34 @@ class Relay:
             return None
         if claim.get("extension") != p.extension or claim.get("open") != p.pane or claim.get("person") != p.person:
             return None
+        if claim.get("call") is not None and target != {"call": claim["call"]}:   # a call's pane names its call
+            return None
         try:                                  # a group's member (EXT-65) has its machine in its key
             keys = (key_of(p.extension, p.pane, target), key_of(p.extension, p.pane, target, p.machine))
         except (TypeError, ValueError, RecursionError):
             return None
         return p if p.key in keys else None
+
+    def _calls_held(self, node, claims: list) -> set[int]:
+        """The call panes among these claims that stay (VOICE-16, shipwright [21534]): each one's call live on the
+        node's machine, with its person still joined (JoinCall, not left)."""
+        named = [c for c in claims if isinstance(c, dict) and isinstance(c.get("call"), str)
+                 and _id(c.get("id")) is not None and isinstance(c.get("person"), str)]
+        if not named or not node.machine:
+            return set()
+        conn = db.connect(self.db_path)
+        try:
+            out = set()
+            for c in named:
+                n = c["call"].removeprefix("call_")
+                if n.isdigit() and conn.execute(
+                        """SELECT 1 FROM calls k JOIN call_joins j ON j.call_id = k.id JOIN members m ON m.id = j.member_id
+                           WHERE k.id = ? AND k.state = 'live' AND k.machine = ? AND m.handle = ?""",
+                        (int(n), node.machine, c["person"])).fetchone() is not None:
+                    out.add(_id(c["id"]))
+            return out
+        finally:
+            conn.close()
 
     async def resume(self, node, claims) -> None:
         """A node back on the stream names the panes it still has open (`pane_ctl resume`, straight after its
@@ -983,8 +1009,11 @@ class Relay:
         except asyncio.TimeoutError:
             pass
         now = time.monotonic()
+        calls = await asyncio.to_thread(self._calls_held, node, claims[:MAX_CLAIMS])
         for claim in claims[:MAX_CLAIMS]:
             p = self._claimed(node, claim)
+            if p is not None and isinstance(claim, dict) and claim.get("call") is not None and p.id not in calls:
+                p = None
             if p is None:
                 if isinstance(claim, dict) and _id(claim.get("id")) is not None:
                     await node.send({"t": "pane_ctl", "id": claim["id"], "op": "close", "reason": "not held"})

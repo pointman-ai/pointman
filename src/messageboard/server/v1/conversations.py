@@ -219,13 +219,18 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
     asked = permissions_out(c, [r["id"] for r in rows if r["kind"] == "permission"])
     found = text_refs.load(c, "post", ids)
     # the tasks it was given besides its own and the pages outside Pointman it links (EXT-83), each in the order
-    # given: one statement for both, however many posts
+    # given, and the call it's about (VOICE-16): one statement for all three, however many posts
     given: dict[int, list[int]] = {}
     links: dict[int, list[str]] = {}
-    for r in c.execute(f"""SELECT post_id, item_id, NULL AS url, at FROM post_tasks WHERE post_id IN ({marks(ids)})
-                           UNION ALL SELECT post_id, NULL, url, at FROM post_links WHERE post_id IN ({marks(ids)})
-                           ORDER BY post_id, at""", [*ids, *ids]):
-        if r["url"] is None:
+    calls: dict[int, int] = {}
+    for r in c.execute(f"""SELECT post_id, item_id, NULL AS url, at, CAST(NULL AS BIGINT) AS call_id FROM post_tasks
+                           WHERE post_id IN ({marks(ids)})
+                           UNION ALL SELECT post_id, NULL, url, at, NULL FROM post_links WHERE post_id IN ({marks(ids)})
+                           UNION ALL SELECT post_id, NULL, NULL, 0, call_id FROM call_posts WHERE post_id IN ({marks(ids)})
+                           ORDER BY post_id, at""", [*ids, *ids, *ids]):
+        if r["call_id"] is not None:
+            calls[r["post_id"]] = r["call_id"]
+        elif r["url"] is None:
             given.setdefault(r["post_id"], []).append(r["item_id"])
         else:
             links.setdefault(r["post_id"], []).append(r["url"])
@@ -262,6 +267,7 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
                            secret_request=secret_requests.out(meta),
                            machine=r["machine"] or (a["machine"] if a["session_id"] else None),
                            extension=meta.get("extension"), links=links.get(r["id"], []),
+                           call=f"call_{calls[r['id']]}" if r["id"] in calls else None,
                            question=questions.get(r["id"]), permission=asked.get(r["id"]),
                            spawn=spawn_out(meta) if r["kind"] == "spawn" else None,
                            reply_to=encode("post", r["reply_to"]), side_of=encode("post", r["side_of"]),

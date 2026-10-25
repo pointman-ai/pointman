@@ -1,0 +1,82 @@
+# The voice call engine
+
+The node runs this for the calls it hosts (docs/dev/calls.md, "The node"). It listens to each device's mic, ends a
+person's turn after 0.6 s of silence, gives the agent what was said, speaks each agent's answer in its own voice
+as its words stream, and stops an agent within 0.2 s when someone talks over it. Silero (voice detection, ONNX),
+Parakeet TDT v3 (speech to text, MLX on a Mac; Whisper turbo on Linux) and Kokoro (voices, MLX on a Mac, PyTorch
+on Linux). Models come from the Hugging Face cache (`~/.cache/huggingface/hub`), fetched once, each pinned to the
+revision it was tested with (`models.py`).
+
+```sh
+uv sync                                  # the environment, from uv.lock
+.venv/bin/python -m pointman_voice_engine   # JSON-RPC 2.0 on stdin/stdout, one object a line; logs on stderr
+```
+
+## The seam
+
+The node owns who's in a call: members, joined, left, floor, the blocks shown and `ended`, and each device's
+replay. The engine owns the sound: listening, captions, `speaking`, the voices and barge-in. Ids may come bare
+(`"pane_4"`) or as protobuf JSON (`{"value": "pane_4"}`); the engine sends them as protobuf JSON, as a node and an
+extension do (`pane.*` and `agents.*` keep their call.md meanings and shapes).
+
+**The node asks** (each answered `{}` unless said; an error carries why):
+
+| Method | Params | |
+|---|---|---|
+| `engine.hello` | `{}` | `{protocol: 1, version}` |
+| `engine.start` | `{call, thread, agents: [handle], settings?}` | A call: its agents join on its first seat. `settings` as the old extension's (`barge_in_s`, `commit_silence_s`, `max_wait_s`, `filler_after_s`) |
+| `engine.invite` | `{call, agents: [handle]}` | More agents: each joins now on a seated pane, or with the others on the first seat. One in the call or joining already is left be |
+| `engine.seat` | `{call, pane, person}` | A device's pane attached: its mic is heard, it hears the voices. The first seat's pane is the one the agents join with; later seats join nobody |
+| `engine.unseat` | `{call, pane}` | That device left |
+| `engine.end` | `{call, reason}` | The agents leave (`agents.leave`) and the sound stops |
+| `shutdown` | | Every call ends as `shutdown`; the engine exits. Closing stdin does the same |
+
+**The node sends** (notifications, in order):
+
+| Method | Params |
+|---|---|
+| `pane.mic` | `{pane, seq, capturedMs, opus}`: one 16 kHz Opus packet, base64 |
+| `agents.text` | `{live, seq, text}` |
+| `agents.tool` | `{live, seq, name, state: "STATE_START" \| "STATE_END"}` |
+| `agents.turn` | `{live, seq, text, interrupted}` |
+| `agents.left` | `{live, seq, reason, error}` |
+
+**The engine sends** (notifications):
+
+| Method | Params |
+|---|---|
+| `pane.audio` | `{pane, capturedMs, opus}`: one 24 kHz Opus packet, base64, paced at 20 ms each and kept 0.3 s ahead of the device's playing, so a late wake-up never runs its queue dry |
+| `pane.flush` | `{pane}`: a barge-in; drop what's queued for that device |
+| `pane.event` | `{pane, event}`: only `caption` (`{kind, id, handle, text, final}`) and `speaking` (`{kind, handle, on}`). Each final caption is a transcript line for core's AddCaptions |
+
+**The engine asks** (requests, answered as the node answers an extension):
+
+| Method | Params | Answer |
+|---|---|---|
+| `agents.join` | `{agent: {handle}, pane, instructions, effort: "EFFORT_LOW"}` | `{live, voice, voiceSpeed}` |
+| `agents.say` | `{live, text}` | `{}` |
+| `agents.interrupt` | `{live}` | `{}` |
+| `agents.leave` | `{live}` | `{}` |
+
+## Timings
+
+Each turn logs `timing {...}` lines on stderr: `said` (the person's turn went to the agent, with `stt_ms` and
+`since_end_ms` from the end of their speech), then for the agent `first_text`, `first_sound` (with the voice's
+`took_ms`) and `turn_end`, each with `since_said_ms`.
+
+## Tests
+
+```sh
+PYTHONPATH=.:tests .venv/bin/python -m unittest discover -s tests
+```
+
+On mac-m4 with the real models (25 Oct): speech to text 50 ms for a 5 s turn, the turn to the agent 0.66 s after
+the person stops (0.6 s of it the silence rule), first sound 0.14 s after the agent's first words, no gaps in the
+playing, and talking over cuts the voice after 0.24 s of speech (0.28 s from silence).
+
+On a Mac the models run on one thread (`gpu.py`): MLX keeps its streams per thread. The node's children are a
+background process tree there, whose timers macOS coalesces by up to 150 ms; listening and the agents' words are
+driven by the node's lines, not timers, and the voices' lead covers the rest.
+
+`test_engine.py` runs calls with stand-ins for the models and codecs (turns, voices in order, barge-in, set lines,
+the end); `test_server.py` runs the stdio server against a stand-in node, with every message above.

@@ -1,9 +1,10 @@
-"""Workflows (docs/dev/workflows.md; MB-599, MB-604): a trigger, then saved steps, kept in core as one TOML file each
+"""Workflows (docs/dev/workflows.md; MB-599, MB-604): a trigger, then what it runs, kept in core as one TOML file each
 and run by core. James chose them as the trigger engine, #security thread 18010 [18205].
 
 This module is the file: what a workflow says, checked as a whole (`parse`), and what the editor reads to build one
-(`SCHEMA`). Every problem says where it is (`trigger.cron`, `step 2 (ask).options`), so the apps and the CLI show
-them all at once, as a project's file does.
+(`SCHEMA`). Since FLOW-9 a file is a graph (docs/dev/workflow-graph.md; workflow_graph.py reads and checks it): a step
+list is expanded to one, and only graph files are kept. Every problem has its code, where it is (`ask.options`) and
+how to fix it, so the apps and the CLI show them all at once, as a project's file does.
 """
 
 from __future__ import annotations
@@ -15,29 +16,28 @@ import json
 import re
 import secrets
 import time
-import tomllib
 import zoneinfo
 from dataclasses import dataclass, field
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from . import db
+from . import workflow_graph as graph
 
-MAX_BYTES = 64 * 1024                    # a workflow's file
-MAX_STEPS = 50
-MAX_TEXT = 4000                          # a post's text, an agent's instructions, an ask's question
-MAX_OPTIONS = 6
-MAX_WAIT_MINUTES = 7 * 24 * 60           # a wait, at most a week
+MAX_BYTES = graph.MAX_BYTES              # a workflow's file
+MAX_STEPS = graph.MAX_NODES              # a graph's nodes
+MAX_TEXT = graph.MAX_TEXT                # a post's text, an agent's instructions, an ask's question
+MAX_OPTIONS = graph.MAX_OPTIONS
+MAX_WAIT_MINUTES = graph.MAX_WAIT_MINUTES   # a wait, at most a week
 NAME = re.compile(r"[a-z][a-z0-9-]{0,47}")   # a workflow's name: its id in routes (canary, ci-failed)
 KEEP_EVENTS = 50                         # what each trigger saw lately, matched or not
 EVENT_DAYS = 7
 RUNS_PER_MINUTE = 5                      # more than this a minute are counted, and the next run says how many
 MAX_EVENT = 64 * 1024                    # a webhook's body
 SIGNED_WITHIN = 300                      # a Stripe signature's timestamp, at most this many seconds from now
-ID = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 FIELD = re.compile(r"(event|steps)(\.[A-Za-z0-9_]+){1,8}")
 TEMPLATE = re.compile(r"\{\{\s*([^{}]*?)\s*\}\}")
-TESTS = ("is", "is_not", "has", "exists", "above", "below")
+TESTS = graph.TESTS
 
 # what starts a run, and its own fields (a webhook's, canary's or event's payload is `event`)
 TRIGGERS: dict[str, dict] = {
@@ -52,10 +52,8 @@ TRIGGERS: dict[str, dict] = {
                  "gives": ["event.at"]},
     "event": {"fields": {"event": "one of the board's events"}, "gives": ["event (the event, as the apps get it)"]},
 }
-LATER = {"extension": "an extension's events start workflows in version 2"}
-VERIFY = ("secret-url", "hmac-sha256", "github", "stripe")
-BOARD_EVENTS = ("post.created", "thread.created", "item.created", "item.updated", "item.moved", "run.updated",
-                "job.updated", "node.updated", "needs_you.changed")
+VERIFY = graph.VERIFY
+BOARD_EVENTS = graph.BOARD_EVENTS
 
 # each kind of step: its fields (required with a *), and what it gives the steps after it
 STEPS: dict[str, dict] = {
@@ -80,7 +78,6 @@ STEPS: dict[str, dict] = {
              "gives": ["timed_out", "post"]},
     "stop": {"fields": {"as": "done | failed", "why": "a line"}, "gives": []},
 }
-LATER_STEPS = {"call": "running an extension's command is version 2"}
 SCHEMA = {"triggers": TRIGGERS, "steps": STEPS, "tests": list(TESTS), "board_events": list(BOARD_EVENTS)}
 
 
@@ -98,176 +95,56 @@ class Workflow:
     on: bool
     trigger: dict
     where: list[dict]
-    steps: list[Step]
+    steps: list[Step]                                    # what v1's runner runs: the graph's chain of steps
+    graph: dict = field(default_factory=lambda: {"nodes": [], "edges": []})
+    chain: bool = True                                   # the graph is a chain of steps (workflow_graph.chain)
+    warnings: list[dict] = field(default_factory=list)
+    text: str = ""                                       # the graph file it's kept as
+
+
+# a graph that branches, joins or loops: v1's runner runs chains of steps only
+NOT_A_CHAIN = ("it branches, joins or loops: the graph runner runs that, and this core doesn't have it yet (FLOW-10)")
+
+
+class NotAChain(Exception):
+    """A graph v1's runner can't run or dry-run (NOT_A_CHAIN)."""
+
+    def __init__(self):
+        super().__init__(NOT_A_CHAIN)
+
+
+def not_a_chain(what: str) -> Problems:
+    """Switching on (`what`) a graph v1's runner can't run: refused until the graph runner (FLOW-10)."""
+    return Problems([graph.problem("E_NOT_A_CHAIN", "on", f"Not {what}: {NOT_A_CHAIN}.",
+                                   "Keep it off (on = false) or as a draft until then.")])
 
 
 class Problems(Exception):
-    """A file that isn't a workflow: every problem, each with where it is."""
+    """A file that isn't a workflow: every problem, each with its code, where it is, and how to fix it."""
 
     def __init__(self, problems: list[dict]):
         super().__init__("; ".join(f"{p['at']}: {p['message']}" if p.get("at") else p["message"] for p in problems))
         self.problems = problems
 
 
-def parse(text: str) -> Workflow:
-    """The workflow `text` says, checked whole: Problems with all that's wrong."""
-    if len(text.encode()) > MAX_BYTES:
-        raise Problems([{"message": f"a workflow is at most {MAX_BYTES // 1024} KB"}])
-    try:
-        data = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as e:
-        raise Problems([{"message": str(e)}]) from None
-    out: list[dict] = []
-    say = lambda at, message: out.append({"at": at, "message": message})    # noqa: E731
-    for k in sorted(set(data) - {"name", "on", "trigger", "step"}):
-        say(k, "not a workflow's field: name, on, trigger and step are")
-    name = data.get("name")
-    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80:
-        say("name", "a name, up to 80 characters")
-    on = data.get("on", False)
-    if not isinstance(on, bool):
-        say("on", "true or false")
-    trigger = data.get("trigger")
-    where: list[dict] = []
-    if not isinstance(trigger, dict):
-        say("trigger", "a [trigger] table, with its kind")
-        trigger = {}
-    else:
-        where = _trigger(trigger, say)
-    raw = data.get("step", [])
-    if not isinstance(raw, list) or not all(isinstance(s, dict) for s in raw):
-        say("step", "[[step]] tables")
-        raw = []
-    if not raw:
-        say("step", "at least one [[step]]")
-    if len(raw) > MAX_STEPS:
-        say("step", f"at most {MAX_STEPS} steps")
-    steps: list[Step] = []
-    for n, s in enumerate(raw[:MAX_STEPS], 1):
-        step = _step(n, s, steps, say)
-        if step is not None:
-            steps.append(step)
-    if out:
-        raise Problems(out)
-    return Workflow(name=name.strip(), on=on, trigger={k: v for k, v in trigger.items() if k != "where"},
-                    where=where, steps=steps)
-
-
-def _trigger(t: dict, say) -> list[dict]:
-    kind = t.get("kind")
-    if kind in LATER:
-        say("trigger.kind", LATER[kind])
-        return []
-    if kind not in TRIGGERS:
-        say("trigger.kind", f"one of {', '.join(TRIGGERS)}")
-        return []
-    known = set(TRIGGERS[kind]["fields"]) | {"kind", "where"}
-    for k in sorted(set(t) - known):
-        say(f"trigger.{k}", f"not a {kind} trigger's field")
-    if kind == "webhook":
-        verify = t.get("verify", "secret-url")
-        if verify not in VERIFY:
-            say("trigger.verify", f"one of {', '.join(VERIFY)}")
-        if verify == "hmac-sha256" and not (isinstance(t.get("header"), str) and t["header"]):
-            say("trigger.header", "hmac-sha256 names the header its signature comes in")
-    if kind == "schedule":
-        if (why := cron_problem(t.get("cron"))) is not None:
-            say("trigger.cron", why)
-        zone = t.get("zone")
-        if zone is not None and not _zone_ok(zone):
-            say("trigger.zone", "an IANA time zone, like Asia/Makassar")
-    if kind == "event" and t.get("event") not in BOARD_EVENTS:
-        say("trigger.event", f"one of {', '.join(BOARD_EVENTS)}")
-    return _conditions(t.get("where", []), "trigger.where", say, steps_before=None)
-
-
-def _step(n: int, s: dict, before: list[Step], say) -> Step | None:
-    at = f"step {n}"
-    sid = s.get("id", f"step{n}")
-    if not isinstance(sid, str) or not ID.fullmatch(sid):
-        say(f"{at}.id", "a short id: lowercase letters, digits, - and _")
-        return None
-    if any(b.id == sid for b in before):
-        say(f"{at}.id", f"{sid!r} is an earlier step's id too")
-        return None
-    at = f"step {n} ({sid})"
-    kinds = [k for k in s if k in STEPS or k in LATER_STEPS]
-    unknown = sorted(set(s) - {"id", "if"} - set(kinds))
-    for k in unknown:
-        say(f"{at}.{k}", f"not a step's field: a step is one of {', '.join(STEPS)}, with an id and an if")
-    if len(kinds) != 1:
-        say(at, f"one kind of step: {', '.join(STEPS)}")
-        return None
-    kind = kinds[0]
-    if kind in LATER_STEPS:
-        say(f"{at}.{kind}", LATER_STEPS[kind])
-        return None
-    args = s[kind]
-    if not isinstance(args, dict):
-        say(f"{at}.{kind}", "a table of its fields")
-        return None
-    spec = STEPS[kind]["fields"]
-    names = {k.rstrip("*") for k in spec}
-    for k in sorted(set(args) - names):
-        say(f"{at}.{kind}.{k}", f"not a {kind} step's field: {', '.join(sorted(names))}")
-    for k in (k.rstrip("*") for k in spec if k.endswith("*")):
-        if args.get(k) in (None, "", []):
-            say(f"{at}.{kind}.{k}", "required")
-    for k, v in args.items():
-        if isinstance(v, str):
-            if len(v) > MAX_TEXT:
-                say(f"{at}.{kind}.{k}", f"at most {MAX_TEXT} characters")
-            for ref in TEMPLATE.findall(v):
-                if (why := _ref_problem(ref, before)) is not None:
-                    say(f"{at}.{kind}.{k}", why)
-    _kind_checks(kind, args, f"{at}.{kind}", before, say)
-    when = _conditions(s.get("if", []), f"{at}.if", say, steps_before=before)
-    return Step(id=sid, kind=kind, args=args, when=when)
-
-
-def _kind_checks(kind: str, args: dict, at: str, before: list[Step], say) -> None:
-    def step_ref(k: str) -> None:
-        v = args.get(k)
-        if v is not None and (not isinstance(v, str) or _ref_problem(v, before, want="post") is not None):
-            say(f"{at}.{k}", "steps.<an earlier step's id>.post")
-
-    if kind == "post":
-        channel = args.get("channel")
-        if channel is not None and (not isinstance(channel, str) or not channel.startswith("#")):
-            say(f"{at}.channel", "a channel, like #security")
-        if channel is None and args.get("reply_to") is None:
-            say(at, "where: a channel (and a thread's title), or reply_to")
-        step_ref("reply_to")
-    elif kind in ("wake", "ask"):
-        step_ref("thread")
-    if kind == "ask":
-        options = args.get("options")
-        if not isinstance(options, list) or not 2 <= len(options) <= MAX_OPTIONS \
-                or not all(isinstance(o, str) and 1 <= len(o) <= 80 for o in options):
-            say(f"{at}.options", f"2 to {MAX_OPTIONS} answers, each up to 80 characters")
-    if kind == "wait":
-        what, minutes = args.get("for"), args.get("minutes")
-        if what not in ("reply", "time"):
-            say(f"{at}.for", "reply or time")
-        if what == "time" and minutes is None:
-            say(f"{at}.minutes", "a wait for time says how long")
-        if minutes is not None and (type(minutes) is not int or not 1 <= minutes <= MAX_WAIT_MINUTES):
-            say(f"{at}.minutes", f"1 to {MAX_WAIT_MINUTES} (a week)")
-        if what == "reply":
-            if args.get("in") is None:
-                say(f"{at}.in", "steps.<id>.post: the post a reply is waited for in")
-            step_ref("in")
-    if kind == "panel":
-        targets = [k for k in ("thread", "project", "page", "extension") if args.get(k) is not None]
-        if len(targets) != 1:
-            say(at, "one of thread, project, page or extension (with its pane)")
-        page = args.get("page")
-        if page is not None and (not isinstance(page, str) or not page.startswith("https://")):
-            say(f"{at}.page", "an https:// link")
-        if args.get("extension") is not None and not isinstance(args.get("pane"), str):
-            say(f"{at}.pane", "which of the extension's panes")
-    if kind == "stop" and args.get("as", "done") not in ("done", "failed"):
-        say(f"{at}.as", "done or failed")
+def parse(text: str, *, sent: bool = False) -> Workflow:
+    """The workflow `text` says, checked whole: Problems with all of them, warnings too, when any is an error. A kept
+    file is a graph; one `sent` to be saved or tried may be a step list too, expanded to one (workflow_graph.read).
+    Its steps are the graph's chain, for v1's runner; a graph that isn't one (`chain` false) has none."""
+    r = graph.read(text)
+    if r.steps and not sent:
+        raise Problems([graph.problem("E_PARSE", "", "A kept workflow file is a graph ([[node]]s and [[edge]]s), not "
+                                                     "a step list.", "Save it again: a step list sent to be saved is "
+                                                                     "kept as the graph it expands to.")])
+    if r.errors:
+        raise Problems(r.problems)
+    trig = next(n for n in r.graph["nodes"] if n["kind"].startswith("trigger."))
+    fields = dict(trig.get("with") or {})
+    where = fields.pop("where", [])
+    c = graph.chain(r.graph)
+    return Workflow(name=r.name, on=r.on, trigger={"kind": trig["kind"].removeprefix("trigger."), **fields},
+                    where=where, steps=[Step(s["id"], s["kind"], s["args"], s["when"]) for s in c.steps] if c else [],
+                    graph=r.graph, chain=c is not None, warnings=r.warnings, text=r.text)
 
 
 def _conditions(raw, at: str, say, steps_before: list[Step] | None) -> list[dict]:
@@ -384,13 +261,17 @@ def listed(conn, workspace_id: int) -> list:
 
 def save(conn, workspace_id: int, name: str, text: str, *, member_id: int, person: bool,
          revision: int | None = None) -> dict:
-    """Inside the caller's transaction: `text` as workflow `name`'s next revision, checked whole (Problems). With
+    """Inside the caller's transaction: `text` as workflow `name`'s next revision, checked whole (Problems): a graph
+    file kept as written, a step list as the graph file it expands to, so only graphs are kept. With
     `revision`, refused (Stale) when it isn't the one kept. Only a person's save switches it on or off, and with `on =
     true` it then runs that revision as them (live_revision, enabled_by). An agent's save is a draft: it switches
     nothing, and a workflow that's on keeps running the revision a person saved, so an agent (one a webhook's text
     talked into it, say) can't change or stop it. The person it runs as is told there's a draft (docs/dev/workflows.md;
     patchbay's review, #security 18010 [18471])."""
-    w = parse(text)
+    w = parse(text, sent=True)
+    if person and w.on and not w.chain:
+        raise not_a_chain("switched on")
+    text = w.text
     row = get(conn, workspace_id, name)
     if revision is not None and (row["revision"] if row else 0) != revision:
         raise Stale(row["revision"] if row else 0)
@@ -412,7 +293,8 @@ def save(conn, workspace_id: int, name: str, text: str, *, member_id: int, perso
             needs.clear(conn, workspace_id, f"workflows/{name}/draft", "workflows")
         conn.execute("""UPDATE workflows SET enabled = ?, enabled_by = ?, live_revision = ?, failures = 0
                         WHERE id = ?""", (on, member_id if on else None, rev if on else None, wid))
-        return {"id": wid, "revision": rev, "on": on, "draft": False, "live": rev if on else None}
+        return {"id": wid, "revision": rev, "on": on, "draft": False, "live": rev if on else None,
+                "warnings": w.warnings}
     on = bool(row and row["enabled"])
     person_row = conn.execute("SELECT handle FROM members WHERE id = ?", (row["enabled_by"],)).fetchone() if on else None
     if person_row:
@@ -422,7 +304,39 @@ def save(conn, workspace_id: int, name: str, text: str, *, member_id: int, perso
             "title": f"Workflow {name}: an agent's draft to look at",
             "msg": f"Revision {rev} is a draft; revision {row['live_revision']} still runs. Save the draft to run it.",
             "for": [person_row["handle"]]}, "workflows")
-    return {"id": wid, "revision": rev, "on": on, "draft": True, "live": row["live_revision"] if on else None}
+    return {"id": wid, "revision": rev, "on": on, "draft": True, "live": row["live_revision"] if on else None,
+            "warnings": w.warnings}
+
+
+def convert_stored(conn) -> int:
+    """Once, in the release that brings graphs (docs/dev/workflow-graph.md, section 7; FLOW-9): every kept file still
+    written as a step list, the newest and each revision, rewritten in place as the graph file it expands to, its
+    full-line comments kept at the top. Only the text changes: revision numbers, who saved each, who switched it on
+    and which revision runs stay as they were. From then on core reads graph files only (a step list is an input,
+    expanded before it's kept). Each should read back as the very same steps, so v1's runner runs it as before (a run
+    in flight reads its revision again at each step); one that doesn't is still rewritten and logged, and one that
+    isn't TOML at all is left and logged. Runs at every start, and finds nothing after the first. How many it
+    rewrote."""
+    import logging
+
+    say = logging.getLogger(__name__).warning
+    done = 0
+    for table, key in (("workflows", ("id",)), ("workflow_revisions", ("workflow_id", "revision"))):
+        rows = conn.execute(f"SELECT {', '.join(key)}, text FROM {table} WHERE text NOT LIKE '%[[node]]%'").fetchall()
+        for row in rows:
+            which = [row[k] for k in key]
+            new = graph.converted(row["text"])
+            if new is None:
+                r = graph.read(row["text"])
+                if not (r.steps and r.text):
+                    say("workflow file %s %s isn't a step list core can read: left as it is", table, which)
+                    continue
+                say("workflow file %s %s doesn't read back as the same steps; kept as its graph: %s", table, which,
+                    "; ".join(f"{p['at']}: {p['message']}" for p in r.errors) or "a different chain")
+                new = r.text
+            conn.execute(f"UPDATE {table} SET text = ? WHERE {' AND '.join(f'{k} = ?' for k in key)}", (new, *which))
+            done += 1
+    return done
 
 
 def live_text(conn, row) -> str:

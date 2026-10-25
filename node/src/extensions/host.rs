@@ -208,7 +208,17 @@ pub struct Host {
     on_event: Option<mpsc::UnboundedSender<(String, String)>>,
     /// how many events it has sent: `ext.wait` looks again at each ([`Host::events_seen`])
     seen: watch::Sender<u64>,
+    /// the calls' engine (engine.rs): it says `engine.hello`, not `initialize`
+    engine: std::sync::atomic::AtomicBool,
+    /// told each call pane event it sends, once it's gone onto the pane's paths: the hosted calls' captions
+    call_events: std::sync::OnceLock<CallTap>,
 }
+
+/// What's told a call pane's event from its process (the pane's id, the event), as it's sealed onto its paths.
+pub type CallTap = Arc<dyn Fn(&str, &ext::PaneEventRequest) + Send + Sync>;
+
+/// The calls' engine's protocol (node/engine's README): what its `engine.hello` answers.
+const ENGINE_PROTOCOL: u64 = 1;
 
 /// At most this many keyed events kept per extension, the oldest let go first: a review's `review.changed` is a few
 /// bytes, and a review nobody has touched in that many changes is asked for again (`ext.wait` with nothing kept
@@ -254,7 +264,19 @@ impl Host {
             stop: watch::channel(false).0,
             on_event,
             seen: watch::channel(0).0,
+            engine: std::sync::atomic::AtomicBool::new(false),
+            call_events: std::sync::OnceLock::new(),
         })
+    }
+
+    /// It's the calls' engine (engine.rs): started with `engine.hello` in place of `initialize`, before [`Host::start`].
+    pub fn set_engine(&self) {
+        self.engine.store(true, Ordering::Relaxed);
+    }
+
+    /// Its call panes' events go to `tap` too, after their paths (the hosted calls' captions and who's speaking).
+    pub fn tap_calls(&self, tap: CallTap) {
+        let _ = self.call_events.set(tap);
     }
 
     pub fn state(&self) -> &'static str {
@@ -501,6 +523,30 @@ impl Host {
                 }
             }
         });
+        if self.engine.load(Ordering::Relaxed) {
+            let said = match self.raw("engine.hello", json!({}), Duration::from_secs(20)).await {
+                Ok(said) => said,
+                Err(e) => {
+                    let _ = child.start_kill();
+                    return Err(e);
+                }
+            };
+            if said["protocol"].as_u64() != Some(ENGINE_PROTOCOL) {
+                let _ = child.start_kill();
+                return Err(HostError::new(format!(
+                    "the calls' engine speaks protocol {}, the node {ENGINE_PROTOCOL}",
+                    said["protocol"]
+                )));
+            }
+            {
+                let mut i = self.inner.lock().unwrap();
+                i.state = "running";
+                i.error = None;
+            }
+            self.ready.send_replace(true);
+            info!("the calls' engine {} running (pid {:?})", said["version"].as_str().unwrap_or("?"), child.id());
+            return Ok(child);
+        }
         let init = ext::InitializeRequest {
             protocol: ext::Protocol::PROTOCOL_TYPED.into(),
             node: self.launch.node.clone(),
@@ -574,6 +620,25 @@ impl Host {
         let (tx, rx) = oneshot::channel();
         let id = self.ask_for(Waiter::Task(tx), R::METHOD, req)?;
         Ok(Asked { id, method: R::METHOD, rx, answer: PhantomData })
+    }
+
+    /// A request outside the extension protocol's messages, its params and answer as they are: the calls' engine's
+    /// `engine.*` (node/engine's README).
+    pub async fn raw(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, HostError> {
+        let (tx, rx) = oneshot::channel();
+        let id = self.ask_for(Waiter::Task(tx), method, &params)?;
+        struct Forget<'a>(&'a Host, u64);
+        impl Drop for Forget<'_> {
+            fn drop(&mut self) {
+                self.0.forget(self.1);
+            }
+        }
+        let _forget = Forget(self, id);
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(_)) => Err(HostError::retry(format!("{} stopped before answering {method}", self.id))),
+            Err(_) => Err(HostError::retry(format!("{} didn't answer {method} in {} s", self.id, timeout.as_secs()))),
+        }
     }
 
     /// The `pane.open` whose answer comes to the pane's watcher ([`Host::watch_pane`]) as [`PaneNote::Answer`],
@@ -762,11 +827,14 @@ impl Host {
             Note::PaneEvent(p) => {
                 let call = self.inner.lock().unwrap().calls.get(&p.pane.value).cloned();
                 match call {
-                    Some(c) => {
-                        if let Err(why) = c.send_event(&p) {
-                            c.refuse(&self.id, method, &why);
+                    Some(c) => match c.send_event(&p) {
+                        Err(why) => c.refuse(&self.id, method, &why),
+                        Ok(_) => {
+                            if let Some(tap) = self.call_events.get() {
+                                tap(&p.pane.value, &p);
+                            }
                         }
-                    }
+                    },
                     None => debug!(
                         "extension {}: {method} for pane {:?}, which isn't a call pane open here",
                         self.id, p.pane.value
