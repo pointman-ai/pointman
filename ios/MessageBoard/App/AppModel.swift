@@ -131,7 +131,9 @@ enum AppActivity {
 @MainActor
 @Observable
 final class AppModel {
-    private(set) var api: API?
+    private(set) var api: API? {
+        didSet { calls.api = callsAPI }
+    }
     var deviceName: String = UserDefaults.standard.string(forKey: "deviceName") ?? "iphone"
 
     var tab: Tab = .today
@@ -560,8 +562,12 @@ final class AppModel {
         // A window too narrow for them turns them off again (MainTabs.wantsColumns).
         if UIDevice.current.userInterfaceIdiom == .pad { useColumns(true) }
         #endif
+        calls.api = callsAPI                             // the observer above isn't called in init
         restoreFromDisk()
     }
+
+    /// core's CallService on this board, for CallStore
+    private var callsAPI: CallsAPI? { api.map { BoardCalls(v1: BoardV1($0)) } }
 
     /// A model on one board, without pairing (tests and benchmarks): the only way tests reach a board.
     convenience init(api: API) {
@@ -1615,7 +1621,7 @@ final class AppModel {
         recordDismissMissing = false
         pins.forget()
         archives.forget()
-        calls.reset(api: nil, me: me.map { "mem_\($0.id)" })
+        calls.reset(api: callsAPI, me: me.map { "mem_\($0.id)" })
         recordsAsked = false
         coreRecords = []
         restoring = true

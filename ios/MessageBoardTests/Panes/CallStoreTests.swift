@@ -191,7 +191,7 @@ final class CallStoreTests: XCTestCase {
         let core = StandInCalls()
         let (calls, _) = store(core)
         let acts: [() async throws -> Void] = [
-            { try await calls.invite(["mem_16"]) }, { _ = try await calls.show([.string("x")]) }, { try await calls.endForEveryone() },
+            { try await calls.invite(["mem_16"]) }, { _ = try await calls.show([.init(text: .init(markdown: "x"))]) }, { try await calls.endForEveryone() },
         ]
         for act in acts {
             do {
@@ -211,7 +211,7 @@ final class CallStoreTests: XCTestCase {
         try await calls.start(thread: 7, agents: [])
         try await calls.invite(["mem_16", "mem_17"])
         XCTAssertEqual(calls.mine?.agents, ["mem_16", "mem_17"])
-        let post = try await calls.show([.object(["type": .string("table")])], text: "the voices")
+        let post = try await calls.show([.init(text: .init(markdown: "Kokoro 0.1 s"))], text: "the voices")
         XCTAssertEqual(post, 501)
         try await calls.endForEveryone()
         let log = await core.log
@@ -323,6 +323,31 @@ final class CallStoreTests: XCTestCase {
         XCTAssertFalse(call.live)
     }
 
+    func testCoresCallAndItsEventRead() throws {
+        let typed = Components.Schemas.Call(agents: [.init("mem_16")], endReason: "END_REASON_UNSPECIFIED", id: .init("call_4"),
+                                            joined: [.init("mem_1"), .init("mem_16")], machine: .init("mac-m4"),
+                                            members: [.init(agent: true, member: .init("mem_16"), muted: true)], post: .init(812),
+                                            startedBy: .init("mem_1"), state: "STATE_LIVE", thread: .init(7))
+        let call = try XCTUnwrap(CallState(typed))
+        XCTAssertEqual(call, CallState(id: "call_4", thread: 7, machine: "mac-m4", state: .live, startedBy: "mem_1",
+                                       members: [.init(member: "mem_16", agent: true, muted: true)], joined: ["mem_1", "mem_16"],
+                                       agents: ["mem_16"], post: 812))
+        var ended = typed
+        ended.state = nil
+        ended.endReason = "END_REASON_SHUTDOWN"
+        XCTAssertEqual(CallState(ended)?.state, .ended, "an end reason without a state is an end")
+        XCTAssertEqual(CallState(ended)?.endReason, .shutdown)
+        XCTAssertNil(CallState(.init(id: .init("call_5"))), "no thread, no call")
+
+        let event = try XCTUnwrap(BoardEvent(.init(callUpdated: .init(call: typed), id: .init("evt_9")), linked: .none))
+        XCTAssertEqual(event.type, "call.updated")
+        XCTAssertEqual(event.thread, 7)
+        XCTAssertEqual(event.call, call)
+        let calls = CallStore()
+        calls.apply(event.type, event.call)
+        XCTAssertEqual(calls.live(thread: 7)?.id, "call_4")
+    }
+
     // MARK: helpers
 
     final class Opened {
@@ -406,10 +431,10 @@ actor StandInCalls: CallsAPI {
         return try got(call)
     }
 
-    func update(_ call: String, muted: Bool?, hand: Bool?) async throws -> CallState {
+    func update(_ call: String, member: String, muted: Bool?, hand: Bool?) async throws -> CallState {
         try said("update", "\(call)\(muted.map { " muted \($0)" } ?? "")\(hand.map { " hand \($0)" } ?? "")")
         var c = try got(call)
-        if let i = c.members.firstIndex(where: { $0.member == CallStoreTests.me }) {
+        if let i = c.members.firstIndex(where: { $0.member == member }) {
             if let muted { c.members[i].muted = muted }
             if let hand { c.members[i].hand = hand }
         }
@@ -425,7 +450,7 @@ actor StandInCalls: CallsAPI {
         return c
     }
 
-    func show(_ call: String, blocks: [JSONValue], text: String?) async throws -> Int {
+    func show(_ call: String, blocks: [Components.Schemas.Block], text: String?) async throws -> Int {
         try said("show", "\(call) \(blocks.count) \(text ?? "")")
         _ = try got(call)
         return 501

@@ -103,7 +103,8 @@ extension BoardEvent {
             ("approval.updated", e.approvalUpdated != nil), ("layout.updated", e.layoutUpdated != nil),
             ("pane.controlled", e.paneControlled != nil), ("config.updated", e.configUpdated != nil),
             ("themes.updated", e.themesUpdated != nil), ("device.updated", e.deviceUpdated != nil),
-            ("thread.archived", e.threadArchived != nil), ("thread.restored", e.threadRestored != nil)]
+            ("thread.archived", e.threadArchived != nil), ("thread.restored", e.threadRestored != nil),
+            ("call.started", e.callStarted != nil), ("call.updated", e.callUpdated != nil), ("call.ended", e.callEnded != nil)]
         return set.first { $0.1 }?.0
     }
 
@@ -112,8 +113,11 @@ extension BoardEvent {
     init?(_ e: TypedEvent, linked: Linked) {
         guard let cursor = e.id?.value, let type = Self.kind(of: e) else { return nil }
         let held = (e.threadArchived?.thread ?? e.threadRestored?.thread).flatMap { V1Models.thread($0, linked: linked) }   // MB-638
-        self.init(type: type, cursor: cursor, channel: e.channel?.number ?? held?.channelId, thread: e.thread?.number ?? held?.id)
+        let call = (e.callStarted?.call ?? e.callUpdated?.call ?? e.callEnded?.call).flatMap(CallState.init)   // VOICE-16
+        self.init(type: type, cursor: cursor, channel: e.channel?.number ?? held?.channelId,
+                  thread: e.thread?.number ?? held?.id ?? call?.thread)
         threadInfo = held
+        self.call = call
         func read(_ p: Components.Schemas.Post?, _ a: Components.Schemas.PostActivity?) -> Message? {
             p.flatMap { V1Models.message($0, activity: a, linked: linked) }
         }

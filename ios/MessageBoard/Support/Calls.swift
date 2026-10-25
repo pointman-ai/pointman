@@ -6,8 +6,7 @@ import Foundation
 // what this app knows: the live call in each thread, the one this device is in, and each call's members as the Call
 // and the `call.*` events say. Shared with the Mac.
 //
-// The model is written against calls.md's shapes behind one small protocol (CallsAPI), so the views can be built on
-// it before the generated client: BoardV1+Calls.swift is the typed client's side of it.
+// Core's side is one small protocol (CallsAPI): BoardV1+Calls.swift is the typed client's, the tests a stand-in.
 
 /// A call as the apps keep it (calls.proto's Call), in plain values.
 struct CallState: Equatable, Identifiable, Sendable {
@@ -103,12 +102,12 @@ protocol CallsAPI: Sendable {
     func start(thread: Int, agents: [String], machine: String?) async throws -> CallState
     func join(_ call: String) async throws -> CallState
     func leave(_ call: String) async throws -> CallState
-    /// UpdateCallMember: your own mute and hand; nil leaves one as it is
-    func update(_ call: String, muted: Bool?, hand: Bool?) async throws -> CallState
+    /// UpdateCallMember: your own (`member`) mute and hand; nil leaves one as it is
+    func update(_ call: String, member: String, muted: Bool?, hand: Bool?) async throws -> CallState
     func invite(_ call: String, agents: [String]) async throws -> CallState
-    /// ShowInCall: what's shown (blocks as the app keeps them, the v1 shape) and its words in the thread, answered
-    /// with the post it made there
-    func show(_ call: String, blocks: [JSONValue], text: String?) async throws -> Int
+    /// ShowCall: what's shown (a post's, a task's or a file's blocks, anything a post holds) and its words in the
+    /// thread, answered with the post it made there
+    func show(_ call: String, blocks: [Components.Schemas.Block], text: String?) async throws -> Int
     /// EndCall: for everyone
     func end(_ call: String) async throws -> CallState
     func get(_ call: String) async throws -> CallState
@@ -285,7 +284,7 @@ struct CallProblem: LocalizedError, Equatable {
     }
 
     private func updateMe(muted: Bool?, hand: Bool?) async {
-        guard var call = mine else { return }
+        guard var call = mine, let me else { return }
         let before = call
         if let i = call.members.firstIndex(where: { $0.member == me }) {   // not attached yet: core's answer says
             if let muted { call.members[i].muted = muted }
@@ -293,22 +292,22 @@ struct CallProblem: LocalizedError, Equatable {
             put(call)
         }
         guard let api else { return }
-        do { take(try await api.update(call.id, muted: muted, hand: hand)) } catch {
+        do { take(try await api.update(call.id, member: me, muted: muted, hand: hand)) } catch {
             if self.mine?.id == before.id { put(before) }               // core said no: back as it was
             failure = LoadFailure.line("Couldn't change that in the call", error)
         }
     }
 
-    /// InviteToCall: agents into this device's call.
+    /// InviteCall: agents into this device's call.
     func invite(_ agents: [String]) async throws {
         guard let mine else { throw CallProblem.notInCall }
         take(try await needAPI().invite(mine.id, agents: agents))
     }
 
-    /// ShowInCall: blocks shown in this device's call, under your face, and posted in its thread with their words
+    /// ShowCall: blocks shown in this device's call, under your face, and posted in its thread with their words
     /// (core writes a line naming you when there are none); answered with that post.
     @discardableResult
-    func show(_ blocks: [JSONValue], text: String? = nil) async throws -> Int {
+    func show(_ blocks: [Components.Schemas.Block], text: String? = nil) async throws -> Int {
         guard let mine else { throw CallProblem.notInCall }
         return try await needAPI().show(mine.id, blocks: blocks, text: text)
     }
