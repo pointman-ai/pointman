@@ -18,6 +18,7 @@ import "pointman/v1/refs.proto";
 message Package {
   option (google.api.resource) = { type: "pointman.ai/Package" pattern: "packages/{package}" };
   string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$",
     (google.api.field_behavior) = IDENTIFIER
   ];
@@ -121,6 +122,7 @@ message PackageVersion {
 message Extension {
   option (google.api.resource) = { type: "pointman.ai/Extension" pattern: "workspaces/{workspace}/extensions/{extension}" };
   string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$",
     (google.api.field_behavior) = IDENTIFIER
   ];
@@ -339,7 +341,10 @@ message ExtensionJob {
 
 // One of an extension's dependencies, once per state, with the machines where that holds.
 message Dependency {
-  string id = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"
+  ];
   // What it is: node, mcp, client, behaviour, profile, service.
   string kind = 2;
   bool required = 3;

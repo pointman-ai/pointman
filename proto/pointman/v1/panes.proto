@@ -90,7 +90,10 @@ message PaneContext {
 
 // One of your devices, as its panes go: its own layout, or the one its person's devices that share use.
 message PaneDevice {
-  string id = 1 [(buf.validate.field).string.pattern = "^dev_[1-9][0-9]*$"];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^dev_[1-9][0-9]*$"
+  ];
   string name = 2;
   // Uses the layout shared by your devices that share; off by default.
   bool shares = 3;

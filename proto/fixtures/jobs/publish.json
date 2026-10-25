@@ -15,8 +15,8 @@
   "typed": {
     "publish": {
       "path": "renders/cut-v2.mp4",
-      "channelId": {
-        "value": "ch_61"
+      "channel": {
+        "id": "ch_61"
       },
       "text": "",
       "title": "Cut v2",
@@ -37,16 +37,16 @@
   },
   "typedResult": {
     "publish": {
-      "assetId": {
-        "value": "file_5120"
+      "file": {
+        "id": "file_5120"
       },
-      "versionId": {
-        "value": "ver_7311"
+      "version": {
+        "id": "ver_7311"
       },
       "number": "2",
       "deduped": false,
-      "messageId": {
-        "value": "post_19870"
+      "post": {
+        "id": "post_19870"
       },
       "message": "Posted cut-v2.mp4"
     }

@@ -12,8 +12,8 @@
    },
    "typed": {
     "term": {
-     "id": {
-      "value": "term_7"
+     "terminal": {
+      "id": "term_7"
      },
      "data": "q83vASNFZ4mrze8BI0VniQ=="
     }
@@ -30,8 +30,8 @@
    },
    "typed": {
     "term": {
-     "id": {
-      "value": "term_7"
+     "terminal": {
+      "id": "term_7"
      },
      "seq": "41",
      "data": "q83vASNFZ4mrze8BI0VniQ=="

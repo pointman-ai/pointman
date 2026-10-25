@@ -54,7 +54,7 @@
      "protocol": 2,
      "node": "studio",
      "machine": {
-      "value": "studio"
+      "name": "studio"
      },
      "version": "0.1.0",
      "offer": {
@@ -64,16 +64,12 @@
       ],
       "extensions": [
        {
-        "id": {
-         "value": "resolve"
-        },
+        "id": "resolve",
         "version": "1.0.0",
         "state": "running"
        },
        {
-        "id": {
-         "value": "rota"
-        },
+        "id": "rota",
         "version": "0.9.1",
         "state": "running",
         "today": [
@@ -120,7 +116,7 @@
      "app": "iPhone",
      "version": "2.0",
      "after": {
-      "value": "evt_90210"
+      "id": "evt_90210"
      }
     }
    }

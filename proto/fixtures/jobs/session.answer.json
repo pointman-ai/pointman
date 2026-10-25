@@ -13,7 +13,7 @@
   "typed": {
     "sessionAnswer": {
       "question": {
-        "value": "q_301"
+        "id": "q_301"
       },
       "handle": "scene",
       "key": "2",
@@ -32,7 +32,7 @@
   "typedResult": {
     "sessionAnswer": {
       "question": {
-        "value": "q_301"
+        "id": "q_301"
       },
       "key": "2",
       "label": "Yes, ship it"

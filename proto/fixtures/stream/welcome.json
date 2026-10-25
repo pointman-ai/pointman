@@ -42,7 +42,7 @@
      "core": "0.1.0",
      "app": "iPhone",
      "cursor": {
-      "value": "evt_90233"
+      "id": "evt_90233"
      },
      "ping": "20s",
      "keepsShells": true

@@ -139,6 +139,7 @@ message Follow {
 message NeedRecord {
   option (google.api.resource) = { type: "pointman.ai/NeedRecord" pattern: "workspaces/{workspace}/needRecords/{record}" };
   string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string = {max_len: 256, pattern: "^[A-Za-z0-9_.+-]{1,32}(/[A-Za-z0-9_.+-]{1,32}){0,11}$"},
     (google.api.field_behavior) = IDENTIFIER
   ];
@@ -215,7 +216,11 @@ message Engagement {
     type: "pointman.ai/Engagement"
     pattern: "workspaces/{workspace}/engagements/{engagement}"
   };
-  string id = 1 [(buf.validate.field).string.pattern = "^eng_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^eng_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   // What was opened.
   oneof subject {
     ThreadRef thread = 2;

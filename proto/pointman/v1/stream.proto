@@ -72,7 +72,10 @@ message NodeOffer {
   repeated Client clients = 3;
 
   message Extension {
-    string id = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
+    string id = 1 [
+      (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+      (buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"
+    ];
     // Core keeps 32 characters.
     string version = 2;
     // running, starting, failed or off: an open list. Core keeps 16 characters.
@@ -179,7 +182,10 @@ message ReplyFrame {
 // reconnect while it runs: the same id is the same job.
 message CommandFrame {
   // The job itself: the frame is the job, so this is its own id.
-  string id = 1 [(buf.validate.field).string.pattern = "^job_[1-9][0-9]*$"];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^job_[1-9][0-9]*$"
+  ];
   // A built-in kind (node_ping), or an extension's command (rota.status).
   string kind = 2 [(buf.validate.field).string = {min_len: 1, max_len: 80}];
   // What it's given: its kind's message (jobs.proto's JobParams), or an extension's command's own.

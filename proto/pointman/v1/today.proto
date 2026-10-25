@@ -17,7 +17,11 @@ import "pointman/v1/refs.proto";
 // One of your todos: open until it's ticked. Yours alone, the same on every device of yours.
 message Todo {
   option (google.api.resource) = { type: "pointman.ai/Todo" pattern: "me/todos/{todo}" };
-  string id = 1 [(buf.validate.field).string.pattern = "^todo_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^todo_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   // What to do, in one line: 1 to 500 characters.
   string text = 2 [
     (google.api.field_behavior) = REQUIRED,

@@ -29,7 +29,11 @@ import "pointman/v1/terminals.proto";
 // Something that happened: pass its id back as `after` to follow on from it.
 message Event {
   option (google.api.resource) = { type: "pointman.ai/Event" pattern: "workspaces/{workspace}/events/{event}" };
-  string id = 1 [(buf.validate.field).string.pattern = "^evt_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^evt_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   google.protobuf.Timestamp time = 2;
   WorkspaceRef workspace = 3;
   // The channel it happened in, when it's one's: only its viewers (a DM's members) get it.

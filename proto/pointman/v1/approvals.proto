@@ -17,7 +17,11 @@ import "pointman/v1/refs.proto";
 // a device recomputes `request_sha256` from it before it signs.
 message Approval {
   option (google.api.resource) = { type: "pointman.ai/Approval" pattern: "workspaces/{workspace}/approvals/{approval}" };
-  string id = 1 [(buf.validate.field).string.pattern = "^apr_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^apr_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   Kind kind = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Whose devices decide: yours.
   MemberRef person = 3 [(google.api.field_behavior) = OUTPUT_ONLY];

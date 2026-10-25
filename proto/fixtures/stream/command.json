@@ -17,9 +17,7 @@
    },
    "typed": {
     "command": {
-     "id": {
-      "value": "job_412"
-     },
+     "id": "job_412",
      "kind": "node_ping",
      "params": {
       "nodePing": {
@@ -27,11 +25,11 @@
       }
      },
      "machine": {
-      "value": "studio"
+      "name": "studio"
      },
      "createdAt": "2026-10-03T15:06:40.250Z",
      "createdBy": {
-      "handle": "james"
+      "name": "james"
      }
     }
    }
@@ -50,9 +48,7 @@
    },
    "typed": {
     "command": {
-     "id": {
-      "value": "job_413"
-     },
+     "id": "job_413",
      "kind": "rota.status",
      "params": {
       "extension": {}

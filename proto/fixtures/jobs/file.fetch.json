@@ -43,7 +43,7 @@
       "name": "cut-v2.mp4",
       "into": "renders",
       "from": {
-        "value": "mac-m4"
+        "name": "mac-m4"
       },
       "offer": {
         "iroh": "5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8",
@@ -56,19 +56,19 @@
       "delivery": {
         "to": "@scene",
         "toMachine": {
-          "value": "studio"
+          "name": "studio"
         },
         "into": "renders",
         "post": {
-          "threadId": {
-            "value": "thr_5918"
+          "thread": {
+            "id": "thr_5918"
           }
         },
         "caption": "The second cut",
         "by": "james",
         "path": "~/Documents/youtube/cut-v2.mp4",
-        "id": {
-          "value": "job_9001"
+        "firstJob": {
+          "id": "job_9001"
         },
         "file": {
           "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
@@ -114,14 +114,14 @@
       "drops": 0,
       "way": "lan",
       "delivered": {
-        "assetId": {
-          "value": "file_5120"
+        "file": {
+          "id": "file_5120"
         },
-        "versionId": {
-          "value": "ver_7311"
+        "version": {
+          "id": "ver_7311"
         },
-        "messageId": {
-          "value": "post_19870"
+        "post": {
+          "id": "post_19870"
         },
         "path": "renders/cut-v2.mp4",
         "via": "VIA_DIRECT"

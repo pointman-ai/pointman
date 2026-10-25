@@ -17,6 +17,7 @@ message Theme {
   };
   // Its file's name, and the [theme] id in it.
   string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string.pattern = "^[a-z][a-z0-9-]{1,31}$",
     (google.api.field_behavior) = IDENTIFIER
   ];

@@ -206,7 +206,11 @@ enum TimingApp {
 // What an app timed: how long you waited for a thread, the first screen, a post to send. Kept 30 days.
 message Timing {
   option (google.api.resource) = { type: "pointman.ai/Timing" pattern: "workspaces/{workspace}/timings/{timing}" };
-  string id = 1 [(buf.validate.field).string.pattern = "^tim_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^tim_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   // What: thread, launch, send, inbox, channel, needs-you, today…
   string name = 2;
   // How long it took.

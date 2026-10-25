@@ -158,7 +158,11 @@ message Progress {
 
 message Initiative {
   option (google.api.resource) = { type: "pointman.ai/Initiative" pattern: "workspaces/{workspace}/initiatives/{initiative}" };
-  string id = 1 [(buf.validate.field).string.pattern = "^init_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^init_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   Work work = 2;
   repeated ProjectRef projects = 3 [(google.api.field_behavior) = OUTPUT_ONLY];  // the projects under it
   // What it's for, in a sentence.
@@ -172,6 +176,7 @@ message Initiative {
 message Project {
   option (google.api.resource) = { type: "pointman.ai/Project" pattern: "workspaces/{workspace}/projects/{project}" };
   string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string.pattern = "^project_[1-9][0-9]*$",
     (google.api.field_behavior) = IDENTIFIER
   ];
@@ -210,14 +215,21 @@ message ProjectSource {
 }
 
 message ProjectSummary {
-  string id = 1 [(buf.validate.field).string.pattern = "^project_[1-9][0-9]*$"];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^project_[1-9][0-9]*$"
+  ];
   string key = 2;
   string title = 3;
 }
 
 message Epic {
   option (google.api.resource) = { type: "pointman.ai/Epic" pattern: "workspaces/{workspace}/epics/{epic}" };
-  string id = 1 [(buf.validate.field).string.pattern = "^epic_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^epic_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   string ref = 2 [(google.api.field_behavior) = OUTPUT_ONLY];                 // MB-541
   repeated string past_refs = 3 [(google.api.field_behavior) = OUTPUT_ONLY];  // still resolve to it (MB-625)
   ProjectRef project = 4 [(google.api.field_behavior) = OUTPUT_ONLY];  // set at create
@@ -237,7 +249,10 @@ message Epic {
 }
 
 message EpicSummary {
-  string id = 1 [(buf.validate.field).string.pattern = "^epic_[1-9][0-9]*$"];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^epic_[1-9][0-9]*$"
+  ];
   string ref = 2;
   string title = 3;
   State state = 4;
@@ -245,7 +260,11 @@ message EpicSummary {
 
 message Task {
   option (google.api.resource) = { type: "pointman.ai/Task" pattern: "workspaces/{workspace}/tasks/{task}" };
-  string id = 1 [(buf.validate.field).string.pattern = "^task_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^task_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   string ref = 2 [(google.api.field_behavior) = OUTPUT_ONLY];                 // MB-12
   repeated string past_refs = 3 [(google.api.field_behavior) = OUTPUT_ONLY];  // still resolve to it (MB-625)
   ProjectRef project = 4 [(google.api.field_behavior) = OUTPUT_ONLY];  // set at create, changed by a move
@@ -276,7 +295,10 @@ message Task {
 
 // What a task pill draws (James, 5918 [19400]).
 message TaskSummary {
-  string id = 1 [(buf.validate.field).string.pattern = "^task_[1-9][0-9]*$"];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^task_[1-9][0-9]*$"
+  ];
   string ref = 2;
   string title = 3;
   State state = 4;
@@ -285,7 +307,11 @@ message TaskSummary {
 // A dated goal in a project, that its tasks and epics count toward.
 message Milestone {
   option (google.api.resource) = { type: "pointman.ai/Milestone" pattern: "workspaces/{workspace}/milestones/{milestone}" };
-  string id = 1 [(buf.validate.field).string.pattern = "^ms_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^ms_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   ProjectRef project = 2 [(google.api.field_behavior) = OUTPUT_ONLY];  // set at create
   // What it is, in a line.
   string title = 3 [(pointman.v1.text) = TEXT_KIND_TITLE, (google.api.field_behavior) = REQUIRED];
@@ -305,6 +331,7 @@ message Milestone {
 message Sprint {
   option (google.api.resource) = { type: "pointman.ai/Sprint" pattern: "workspaces/{workspace}/sprints/{sprint}" };
   string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string.pattern = "^sprint_[1-9][0-9]*$",
     (google.api.field_behavior) = IDENTIFIER
   ];
@@ -322,7 +349,10 @@ message Sprint {
 // (a commit that says "Fixes MB-12").
 message Move {
   option (google.api.resource) = { type: "pointman.ai/Move" pattern: "workspaces/{workspace}/moves/{move}" };
-  string id = 1 [(buf.validate.field).string.pattern = "^move_[1-9][0-9]*$"];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^move_[1-9][0-9]*$"
+  ];
   ItemRef item = 2;
   optional State from_state = 3;
   optional State to_state = 4;

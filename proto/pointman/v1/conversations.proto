@@ -17,7 +17,11 @@ import "pointman/v1/text.proto";
 // A workspace you're in: its people, agents, channels and projects.
 message Workspace {
   option (google.api.resource) = { type: "pointman.ai/Workspace" pattern: "workspaces/{workspace}" };
-  string id = 1 [(buf.validate.field).string.pattern = "^ws_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^ws_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   // Its name in addresses.
   string slug = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
   string name = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -27,7 +31,10 @@ message Workspace {
 
 message Channel {
   option (google.api.resource) = { type: "pointman.ai/Channel" pattern: "workspaces/{workspace}/channels/{channel}" };
-  string id = 1 [(buf.validate.field).string.pattern = "^ch_[1-9][0-9]*$"];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^ch_[1-9][0-9]*$"
+  ];
   WorkspaceRef workspace = 2;
   Kind kind = 3;
   optional string name = 4;           // channels have one; a DM is named by its members
@@ -50,19 +57,29 @@ message Channel {
 // The DM with some people or agents, and you: a channel of kind DM, opened by who's in it.
 message Dm {
   option (google.api.resource) = { type: "pointman.ai/Dm" pattern: "workspaces/{workspace}/dms/{dm}" };
-  string id = 1 [(buf.validate.field).string.pattern = "^ch_[1-9][0-9]*$"];  // its channel
+  // Its channel.
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^ch_[1-9][0-9]*$"
+  ];
   repeated MemberRef members = 2;
 }
 
 message ChannelSummary {
-  string id = 1 [(buf.validate.field).string.pattern = "^ch_[1-9][0-9]*$"];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^ch_[1-9][0-9]*$"
+  ];
   Channel.Kind kind = 2;
   optional string name = 3;
 }
 
 message Thread {
   option (google.api.resource) = { type: "pointman.ai/Thread" pattern: "workspaces/{workspace}/threads/{thread}" };
-  string id = 1 [(buf.validate.field).string.pattern = "^thr_[1-9][0-9]*$"];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^thr_[1-9][0-9]*$"
+  ];
   ChannelRef channel = 2;
   string title = 3 [(pointman.v1.text) = TEXT_KIND_TITLE];
   MemberRef started_by = 4;
@@ -90,7 +107,10 @@ message Thread {
 }
 
 message ThreadSummary {
-  string id = 1 [(buf.validate.field).string.pattern = "^thr_[1-9][0-9]*$"];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^thr_[1-9][0-9]*$"
+  ];
   string title = 2;
   ChannelRef channel = 3;
 }
@@ -98,7 +118,10 @@ message ThreadSummary {
 // Who, where, when, and its blocks (James, 5918 [19342]-[19365]). Its address names its routes (AIP-122): flat, since a post's id is unique (cairn, [19459]).
 message Post {
   option (google.api.resource) = { type: "pointman.ai/Post" pattern: "workspaces/{workspace}/posts/{post}" };
-  string id = 1 [(buf.validate.field).string.pattern = "^post_[1-9][0-9]*$"];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^post_[1-9][0-9]*$"
+  ];
   ThreadRef thread = 2;
   MemberRef author = 3;
   google.protobuf.Timestamp created_at = 4;
@@ -121,7 +144,10 @@ message Post {
 }
 
 message PostSummary {
-  string id = 1 [(buf.validate.field).string.pattern = "^post_[1-9][0-9]*$"];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^post_[1-9][0-9]*$"
+  ];
   ThreadRef thread = 2;
   MemberRef author = 3;
   string preview = 4;  // the start of its words
@@ -216,7 +242,10 @@ message ThreadFile {
 // new head; it stops after 6 hours with CI unfinished.
 message GithubWatch {
   option (google.api.resource) = { type: "pointman.ai/GithubWatch" pattern: "workspaces/{workspace}/threads/{thread}/github-watches/{github_watch}" plural: "githubWatches" };
-  string id = 1 [(buf.validate.field).string.pattern = "^ghw_[1-9][0-9]*$"];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^ghw_[1-9][0-9]*$"
+  ];
   ThreadRef thread = 2;
   string repo = 3;                        // owner/repo
   int32 number = 4;                       // the PR's

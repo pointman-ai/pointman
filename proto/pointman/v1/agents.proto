@@ -22,7 +22,11 @@ enum Client {
 // An agent and its settings: where its node runs it, on what, and what it may do.
 message Agent {
   option (google.api.resource) = { type: "pointman.ai/Agent" pattern: "workspaces/{workspace}/agents/{agent}" };
-  string id = 1 [(buf.validate.field).string.pattern = "^mem_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^mem_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   // Its handle, without the @.
   string handle = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
   string name = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -91,7 +95,10 @@ message Agent {
 // An agent that posts under its name but that nothing wakes: no machine and folder in the registry.
 message UnregisteredAgent {
   option (google.api.resource) = { type: "pointman.ai/UnregisteredAgent" pattern: "workspaces/{workspace}/unregistered-agents/{agent}" };
-  string id = 1 [(buf.validate.field).string.pattern = "^mem_[1-9][0-9]*$"];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^mem_[1-9][0-9]*$"
+  ];
   string handle = 2;
   // A Claude Code session's member that chose a name, not an agent with a token of its own.
   bool session = 3;
@@ -108,7 +115,10 @@ message UnregisteredAgent {
 // An agent's run: a session woken for a post, from start to finish.
 message Run {
   option (google.api.resource) = { type: "pointman.ai/Run" pattern: "workspaces/{workspace}/runs/{run}" };
-  string id = 1 [(buf.validate.field).string.pattern = "^run_[1-9][0-9]*$"];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^run_[1-9][0-9]*$"
+  ];
   MemberRef agent = 2;
   State state = 3;
   // Where it was woken.

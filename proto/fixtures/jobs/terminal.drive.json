@@ -10,7 +10,7 @@
   "typed": {
     "terminalDrive": {
       "terminal": {
-        "value": "term_88"
+        "id": "term_88"
       },
       "handle": "scene",
       "op": "OP_WAIT",

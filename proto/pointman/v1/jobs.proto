@@ -20,7 +20,11 @@ import "pointman/v1/terminals.proto";
 
 message Job {
   option (google.api.resource) = { type: "pointman.ai/Job" pattern: "workspaces/{workspace}/jobs/{job}" };
-  string id = 1 [(buf.validate.field).string.pattern = "^job_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^job_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   // What to do: a built-in kind (render), or an extension's command (rota.status).
   string kind = 2 [
     (buf.validate.field).string = {min_len: 1, max_len: 80, pattern: "^[a-z][a-z0-9_-]*([.][a-z][a-z0-9_-]*)*$"}

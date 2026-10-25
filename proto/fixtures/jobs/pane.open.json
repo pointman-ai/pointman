@@ -20,10 +20,10 @@
   "typed": {
     "paneOpen": {
       "pane": {
-        "value": "pane_42"
+        "id": "pane_42"
       },
       "extension": {
-        "value": "resolve"
+        "id": "resolve"
       },
       "open": "timeline",
       "target": {

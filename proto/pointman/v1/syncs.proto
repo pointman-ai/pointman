@@ -12,7 +12,11 @@ import "pointman/v1/refs.proto";
 
 message Sync {
   option (google.api.resource) = { type: "pointman.ai/Sync" pattern: "workspaces/{workspace}/syncs/{sync}" };
-  string id = 1 [(buf.validate.field).string.pattern = "^sync_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^sync_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   // The folder or file, inside the machine's watched folder.
   string path = 2 [(buf.validate.field).string.max_len = 1000];
   ChannelRef channel = 3 [(google.api.field_behavior) = OUTPUT_ONLY];

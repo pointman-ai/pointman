@@ -26,7 +26,11 @@ message Permission {
     type: "pointman.ai/Permission"
     pattern: "workspaces/{workspace}/permissions/{permission}"
   };
-  string id = 1 [(buf.validate.field).string.pattern = "^perm_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^perm_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   // A Claude Code permission rule, like Bash(gh pr merge:*); an autoMode list's in words.
   string rule = 2;
   PermissionList list = 3;

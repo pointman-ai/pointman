@@ -56,12 +56,12 @@
   },
   "typed": {
     "agentWake": {
-      "runId": {
-        "value": "run_3301"
+      "run": {
+        "id": "run_3301"
       },
       "handle": "scene",
       "thread": {
-        "value": "thr_18120"
+        "id": "thr_18120"
       },
       "folder": "~/agents/scene",
       "client": "claude",
@@ -88,8 +88,8 @@
           "secrets": {
             "spare": {},
             "docs_token": {
-              "secretId": {
-                "value": "sec_77"
+              "secret": {
+                "id": "sec_77"
               },
               "sealed": "c2VhbGVkLWZvci1zdHVkaW8="
             }

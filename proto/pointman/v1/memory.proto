@@ -18,7 +18,11 @@ message Memory {
     plural: "memories"
     singular: "memory"
   };
-  string id = 1 [(buf.validate.field).string.pattern = "^memo_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^memo_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   // What kind of thing it is.
   Kind kind = 2;
   // One statement that stands alone.
@@ -58,7 +62,10 @@ message RecallHit {
 
 // A post recall found, with its thread, the posts around it and your memories that cite it.
 message RecallPost {
-  string id = 1 [(buf.validate.field).string.pattern = "^post_[1-9][0-9]*$"];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^post_[1-9][0-9]*$"
+  ];
   ThreadRef thread = 2;
   ChannelRef channel = 3;
   MemberRef author = 4;
@@ -73,7 +80,10 @@ message RecallPost {
 
   // A memory of yours that cites the post: the post comes back in its place.
   message Citing {
-    string id = 1 [(buf.validate.field).string.pattern = "^memo_[1-9][0-9]*$"];
+    string id = 1 [
+      (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+      (buf.validate.field).string.pattern = "^memo_[1-9][0-9]*$"
+    ];
     Memory.Kind kind = 2;
     string text = 3;
   }
@@ -81,7 +91,10 @@ message RecallPost {
 
 // A post beside one recall found.
 message NearPost {
-  string id = 1 [(buf.validate.field).string.pattern = "^post_[1-9][0-9]*$"];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^post_[1-9][0-9]*$"
+  ];
   MemberRef author = 2;
   google.protobuf.Timestamp created_at = 3;
   string text = 4;
@@ -89,7 +102,10 @@ message NearPost {
 
 // A note of the board's (MB-443) that recall leads with: about a thread, from posts you can all see.
 message RecallNote {
-  string id = 1 [(buf.validate.field).string.pattern = "^memo_[1-9][0-9]*$"];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^memo_[1-9][0-9]*$"
+  ];
   Kind kind = 2;
   // What it's about, in a few words.
   optional string about = 3;

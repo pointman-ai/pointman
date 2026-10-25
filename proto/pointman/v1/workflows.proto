@@ -41,7 +41,11 @@ message Workflow {
     type: "pointman.ai/Workflow"
     pattern: "workspaces/{workspace}/workflows/{workflow}"
   };
-  string id = 1 [(buf.validate.field).string.pattern = "^flow_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^flow_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   // Its name, given when it's first saved: how people, links and routes name it.
   string name = 2 [(google.api.field_behavior) = IMMUTABLE];
   // What its file calls it (its `name`).
@@ -145,6 +149,7 @@ message WorkflowEvent {
     pattern: "workspaces/{workspace}/workflows/{workflow}/events/{event}"
   };
   string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string.pattern = "^flowevt_[1-9][0-9]*$",
     (google.api.field_behavior) = IDENTIFIER
   ];
@@ -165,6 +170,7 @@ message WorkflowRun {
     pattern: "workspaces/{workspace}/workflows/{workflow}/runs/{run}"
   };
   string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string.pattern = "^flowrun_[1-9][0-9]*$",
     (google.api.field_behavior) = IDENTIFIER
   ];

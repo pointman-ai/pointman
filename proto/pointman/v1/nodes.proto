@@ -13,7 +13,11 @@ import "pointman/v1/refs.proto";
 // A node: the program on a machine that runs its agents and extensions.
 message Node {
   option (google.api.resource) = { type: "pointman.ai/Node" pattern: "workspaces/{workspace}/nodes/{node}" };
-  string id = 1 [(buf.validate.field).string.pattern = "^node_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^node_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   // What it goes by: its machine's short name, else its token's.
   string name = 2;
   // The computer it runs on.
@@ -45,7 +49,10 @@ message Node {
   }
   // An extension on the node.
   message Extension {
-    string id = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
+    string id = 1 [
+      (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+      (buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"
+    ];
     optional string version = 2;
     // As the node says: running, starting, failed, off.
     optional string state = 3;

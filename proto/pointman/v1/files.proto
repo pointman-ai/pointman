@@ -30,7 +30,11 @@ enum FileKind {
 
 message File {
   option (google.api.resource) = { type: "pointman.ai/File" pattern: "workspaces/{workspace}/files/{file}" };
-  string id = 1 [(buf.validate.field).string.pattern = "^file_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^file_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   string name = 2;
   // Its path on the machine it came from (Copy path, Republish).
   string path = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -76,7 +80,10 @@ message FileVersion {
     type: "pointman.ai/FileVersion"
     pattern: "workspaces/{workspace}/files/{file}/versions/{file_version}"
   };
-  string id = 1 [(buf.validate.field).string.pattern = "^ver_[1-9][0-9]*$"];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^ver_[1-9][0-9]*$"
+  ];
   int32 number = 2;
   // Who published it.
   optional MemberRef by = 3;
@@ -130,7 +137,10 @@ message Rendition {
 
 // What a Files block draws for each file.
 message FileSummary {
-  string id = 1 [(buf.validate.field).string.pattern = "^file_[1-9][0-9]*$"];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^file_[1-9][0-9]*$"
+  ];
   string name = 2;
   string kind = 3;  // the File's kind, by name
   // A screen-sized image to show: the image itself, or a video's poster.
@@ -195,7 +205,11 @@ message Upload {
 // A note on a file: a review comment, at a moment (timecode) and a spot (x, y), if it has them.
 message Note {
   option (google.api.resource) = { type: "pointman.ai/Note" pattern: "workspaces/{workspace}/notes/{note}" };
-  string id = 1 [(buf.validate.field).string.pattern = "^note_[1-9][0-9]*$", (google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^note_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   FileRef file = 2;
   // The version it's about.
   optional FileVersionRef version = 3;

@@ -19,7 +19,10 @@ import "pointman/v1/waterfall.proto";
 // through the pane's own updates, not through these routes, since panels aren't stored in core.
 message Block {
   option (google.api.resource) = { type: "pointman.ai/Block" pattern: "workspaces/{workspace}/posts/{post}/blocks/{block}" };
-  string id = 1 [(buf.validate.field).string.pattern = "^block_[1-9][0-9]*$"];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^block_[1-9][0-9]*$"
+  ];
   // The name a Today section or a panel gives its block (todos, ring.nodes), which inputs say; a post's has `id`.
   optional string name = 2;
   oneof family {
@@ -354,7 +357,10 @@ message Ask {
     string why = 4;
     optional string result = 5;  // what the node said: added, or why it couldn't
     // The request ApprovePermission and DeclinePermission name.
-    string id = 6 [(buf.validate.field).string.pattern = "^perm_[1-9][0-9]*$"];
+    string id = 6 [
+      (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+      (buf.validate.field).string.pattern = "^perm_[1-9][0-9]*$"
+    ];
     string file = 7;             // whose settings file: ~/.claude/settings.json
     optional string device = 8;  // the device that signed its approval (its fingerprint)
   }
@@ -368,7 +374,10 @@ message Ask {
     string text = 1;
     repeated Option options = 2;
     // The question AnswerQuestion names.
-    string id = 3 [(buf.validate.field).string.pattern = "^q_[1-9][0-9]*$"];
+    string id = 3 [
+      (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+      (buf.validate.field).string.pattern = "^q_[1-9][0-9]*$"
+    ];
     Kind kind = 4;
     optional MachineRef machine = 5;  // where the session is: a signed answer names it
     optional string pane = 6;        // the session's pane, like w1:p2: a signed answer names it

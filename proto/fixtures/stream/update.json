@@ -34,9 +34,7 @@
       ],
       "extensions": [
        {
-        "id": {
-         "value": "resolve"
-        },
+        "id": "resolve",
         "version": "1.0.0",
         "state": "failed"
        }

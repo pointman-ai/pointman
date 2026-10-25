@@ -16,13 +16,13 @@
   "typed": {
     "permissionAdd": {
       "request": {
-        "value": "perm_13"
+        "id": "perm_13"
       },
       "rule": "Bash(npm test:*)",
       "list": "permissions.allow",
       "file": "~/.claude/settings.json",
       "thread": {
-        "value": "thr_5918"
+        "id": "thr_5918"
       },
       "handle": "scene",
       "signed": {
@@ -43,7 +43,7 @@
   "typedResult": {
     "permissionAdd": {
       "request": {
-        "value": "perm_13"
+        "id": "perm_13"
       },
       "rule": "Bash(npm test:*)",
       "list": "permissions.allow",
