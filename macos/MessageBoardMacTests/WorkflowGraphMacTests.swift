@@ -59,7 +59,8 @@ final class WorkflowGraphMacTests: XCTestCase {
         XCTAssertFalse(editor.asText)
         XCTAssertEqual(WorkflowEditor.MakeShows(rawValue: "graph"), .graph)
         XCTAssertEqual(WorkflowEditor.makeShowsKey, "workflows.make_shows")
-        let host = NSHostingView(rootView: WorkflowMakePage(editor: editor).frame(width: 860))
+        let model = AppModel(api: API(baseURL: URL(string: "https://graph-make.example")!, token: "mb_graph_make"))
+        let host = NSHostingView(rootView: WorkflowMakePage(editor: editor).frame(width: 860).environment(model))
         host.layout()
         XCTAssertGreaterThan(host.fittingSize.height, 200)
     }
