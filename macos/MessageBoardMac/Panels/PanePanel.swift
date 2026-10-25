@@ -9,7 +9,7 @@ struct PanePanel: View {
     @Environment(Navigator.self) private var nav
     let panel: Panel
     @State private var problem: String?
-    /// a call panel this device didn't ask to open (CallAsk): Join opens it
+    /// a call's panel this device didn't start or join (CallStore.mayOpen): Join opens it
     @State private var notJoined = false
     @Environment(\.panelFocused) private var panelFocused
     /// a board pane's cards are asked to take the keys as its panel gets the focus (MB-619): they ask nothing of a
@@ -30,7 +30,7 @@ struct PanePanel: View {
                 PaneView(pane: session, connected: model.paneHub?.connected ?? false)
                     .environment(\.paneLeave, { [nav, id = panel.id] in withAnimation(.snappy(duration: 0.2)) { nav.panels.close(id) } })
             } else if notJoined {
-                CallNotJoinedView(join: { CallAsk.refused.remove(panel.id); CallAsk.arm(); Task { await open() } },
+                CallNotJoinedView(join: { Task { await join() } },
                                   close: { withAnimation(.snappy(duration: 0.2)) { nav.panels.close(panel.id) } })
             } else if let problem {
                 ContentUnavailableView {
@@ -59,7 +59,7 @@ struct PanePanel: View {
             return
         }
         if let s = hub.session(panel.id), s.request == r { return }
-        if CallAsk.refused.contains(panel.id) {                         // its call was refused: only Join opens it
+        if let call = r.call, !model.calls.mayOpen(call) {              // not started or joined here: only Join opens it
             notJoined = true
             return
         }
@@ -71,8 +71,21 @@ struct PanePanel: View {
             return
         } catch {
             notJoined = error is CallNotJoined
-            if notJoined { CallAsk.refused.insert(panel.id) }
             problem = LoadFailure(error).message
         }
+    }
+
+    /// Join on a call's panel: JoinCall, then its pane opens here.
+    private func join() async {
+        guard let call = panel.content?.pane?.request()?.call else { return }
+        do {
+            try await model.calls.join(call)
+        } catch {
+            problem = LoadFailure.line("Couldn't join the call", error)
+            notJoined = false
+            return
+        }
+        notJoined = false
+        await open()
     }
 }

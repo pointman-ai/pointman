@@ -69,6 +69,16 @@ enum TerminalSigning {
                                now: now, nonce: nonce)
     }
 
+    /// A call's pane's payload (VOICE-16; shipwright, 21420 [21519]): the call in place of an extension and its pane,
+    /// no `extension` or `open` keys at all. The node checks the call is the job's and one it hosts.
+    static func callOpenPayload(call: String, target: [String: Any], machine: String, ws: String, sealedKey: String,
+                                openID: String, now: Date = Date(), nonce: String = SignedPayload.nonce()) throws -> String {
+        try SignedPayload.make(ws: ws, machine: machine,
+                               ["op": "pane.open", "call": call, "target": target,
+                                "sealed_key_sha256": sealedKeySHA256(sealedKey), "open_id": openID],
+                               now: now, nonce: nonce)
+    }
+
     /// An answer's payload: which question, in which pane, and the key it types.
     static func answerPayload(question: String, pane: String, key: String, machine: String, ws: String,
                               now: Date = Date(), nonce: String = SignedPayload.nonce()) throws -> String {

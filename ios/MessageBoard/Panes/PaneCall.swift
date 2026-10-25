@@ -830,37 +830,19 @@ protocol CallSocket: FrameSocket {
     func receiveCallFrame() async throws -> Data
 }
 
-/// A call opens only when this device asked for one in this run (loupe, 17032 [20398]): the Call menu or `/voice …` sent
-/// from here, a voice post's button tapped here, or Join on a call panel. A call panel that comes back with a layout (a
-/// cold launch, a layout that arrives late, another device's shared one) asked for nothing, so it opens no call and no
-/// mic: it says so and offers Join (CallNotJoinedView). An ask is taken by the one open it lets through, or goes after
-/// two minutes (a command whose answer opened nothing).
-@MainActor
-enum CallAsk {
-    static var window: TimeInterval = 120
-    private static var at: Date?
-    /// the panels whose call was refused: a view of one drawn again (a tab switched back, a panel moved) doesn't take a
-    /// later ask meant for another; only its Join does
-    static var refused: Set<UUID> = []
-
-    static func arm(now: Date = Date()) { at = now }
-
-    /// true once, for an ask within the window; the ask is gone after either way
-    static func take(now: Date = Date()) -> Bool {
-        defer { at = nil }
-        guard let at else { return false }
-        return now.timeIntervalSince(at) <= window
-    }
-}
-
-/// A call pane's open refused because nobody on this device asked for a call.
+/// A call's pane refused here: the call wasn't started or joined on this device in this run (CallStore.mayOpen). A
+/// call panel a layout brings back (a cold launch, a layout that arrives late, another device's) opens no call and no
+/// mic: it says so and offers Join (loupe, 17032 [20398]).
 struct CallNotJoined: LocalizedError {
     var errorDescription: String? { "Not joined on this device: start or join the call here to open it." }
 }
 
 extension AppModel {
-    /// A call pane (docs/dev/call.md, "Opening one: exactly as a video pane"): its key sealed with kind `call`.
+    /// A call's pane (docs/dev/call.md, "Opening one: exactly as a video pane"): its key sealed with kind `call`.
     func openCallPane(_ r: PaneRequest, api: API) async throws -> PaneOpened {
         try await openDirectPane(r, api: api, kind: .call)
     }
+
+    /// what an extension's call pane gets (the voice extension's, before VOICE-16): calls are the apps' own now
+    static let callsBuiltIn = "Calls are built into Pointman now: start one with the thread's Call button."
 }

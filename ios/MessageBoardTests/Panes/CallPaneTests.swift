@@ -359,39 +359,48 @@ final class CallPaneTests: XCTestCase {
         XCTAssertNil(plain.call)
     }
 
-    /// The manifest says call, and this device asked for one: it opens with its own key (kind `call`), not plain or as
-    /// video, and the ask is used up by it.
-    func testACallPaneOpensAsACall() async throws {
+    /// A call's pane (VOICE-16) names its call and no extension: it opens with its own key (kind `call`), never plain
+    /// or as video, and only for a call this device started or joined. An extension's pane whose manifest says call
+    /// (the voice extension's, before calls were built in) opens nothing and says why.
+    func testACallsPaneOpensAsACallOnlyOnceJoinedHere() async throws {
         let before = ExtensionPanes.formats
         defer { ExtensionPanes.formats = before }
         ExtensionPanes.formats = ["voice/call": "call"]
         var asked: [String] = []
-        func open() async throws -> PaneOpened {
-            try await AppModel.openPane(PaneRequest(ext: "voice", open: "call", target: .object(["call": .string("call-1")])), list: { [] },
+        var joined: Set<String> = []
+        func open(_ r: PaneRequest) async throws -> PaneOpened {
+            try await AppModel.openPane(r, list: { [] },
                                         plain: { asked.append("plain"); throw TerminalProblem("no") },
                                         video: { asked.append("video"); throw TerminalProblem("no") },
-                                        call: { asked.append("call"); return PaneOpened(id: "pane_40", extension: "voice") })
+                                        call: { asked.append("call"); return PaneOpened(id: "pane_40", extension: "") },
+                                        mayOpen: { joined.contains($0) })
         }
-        CallAsk.arm()                                                   // the Call menu, `/voice call` or Join, here
-        let opened = try await open()
+        let r = PaneRequest.call("call_1", machine: "mac-m4")
+        XCTAssertEqual(r.target, .object(["call": .string("call_1")]))
+        do {
+            _ = try await open(r)
+            XCTFail("not joined here")
+        } catch is CallNotJoined {}
+        XCTAssertEqual(asked, [], "no key sealed, core never asked")
+        joined.insert("call_1")                                          // started or joined here (CallStore)
+        let opened = try await open(r)
         XCTAssertEqual(asked, ["call"])
         XCTAssertEqual(opened.id, "pane_40")
         do {
-            _ = try await open()
-            XCTFail("one ask, one call")
-        } catch is CallNotJoined {}
+            _ = try await open(PaneRequest(ext: "voice", open: "call", target: .object(["call": .string("call_1")])))
+            XCTFail("an extension's call pane")
+        } catch {
+            XCTAssertEqual(LoadFailure(error).message, AppModel.callsBuiltIn)
+        }
         XCTAssertEqual(asked, ["call"])
     }
 
     /// A call panel that comes back with a saved layout (a cold launch, the iPad's layout arriving late: loupe, 17032
     /// [20398]) opens no call: the hub's open is refused before any key is sealed or core is asked, no session takes the
-    /// slot, no sound starts, and it isn't tried again. An ask past its two minutes doesn't count either. Join (an ask)
-    /// then opens it.
+    /// slot, no sound starts, and it isn't tried again. Joined here, it opens; closed under it, it isn't joined again.
     func testARestoredCallPaneOpensNoCall() async throws {
-        let before = ExtensionPanes.formats
-        defer { ExtensionPanes.formats = before }
-        ExtensionPanes.formats = ["voice/call": "call"]
         var calls = 0
+        var joined: Set<String> = []
         var sockets: [PaneHubTests.FakeSocket] = []
         defer { sockets.forEach { $0.close() } }                        // its reader goes with it
         let hub = PaneHub(connect: {
@@ -402,14 +411,16 @@ final class CallPaneTests: XCTestCase {
             try await AppModel.openPane(r, list: { [] }, plain: { throw TerminalProblem("not plain") },
                                         video: { throw TerminalProblem("not video") }, call: {
                 calls += 1
-                var opened = PaneOpened(id: "pane_\(40 + calls)", extension: "voice", open: "call", machine: "mac-m4", state: "opening")
+                var opened = PaneOpened(id: "pane_\(40 + calls)", extension: "", machine: "mac-m4", state: "opening")
                 opened.call = VideoKey(raw: Data(0..<32), machine: "mac-m4")
                 return opened
-            })
+            }, mayOpen: { joined.contains($0) })
         }, close: { _ in })
-        let restored = PaneRequest(ext: "voice", open: "call", target: .object(["call": .string("call-1")]))
+        let spec = PaneLayout.Spec.call(CallState(id: "call_1", thread: 7, machine: "mac-m4"))
+        XCTAssertEqual(spec.kind, "call")
+        let restored = try XCTUnwrap(spec.request())
+        XCTAssertEqual(restored, .call("call_1", machine: "mac-m4"), "a layout's call panel asks for its call's pane")
         let slot = UUID()
-        _ = CallAsk.take()                                              // nothing asked in this run
         do {
             try await hub.open(restored, in: slot)
             XCTFail("a restored call panel opened a call")
@@ -418,21 +429,26 @@ final class CallPaneTests: XCTestCase {
         XCTAssertNil(hub.session(slot), "nothing in its slot: the panel says it isn't joined here")
         XCTAssertTrue(FakeCallSound.made.isEmpty, "no sound card, so no mic")
 
-        CallAsk.arm(now: Date().addingTimeInterval(-CallAsk.window - 1))  // asked, but too long ago
-        do {
-            try await hub.open(restored, in: slot)
-            XCTFail("a stale ask opened a call")
-        } catch is CallNotJoined {}
-        XCTAssertEqual(calls, 0)
-
-        CallAsk.arm()                                                   // Join
+        joined.insert("call_1")                                          // Join
         try await hub.open(restored, in: slot)
         XCTAssertEqual(calls, 1)
         let pane = try XCTUnwrap(hub.session(slot))
         XCTAssertEqual(pane.format, .call)
+        XCTAssertEqual(pane.request?.call, "call_1")
         pane.receive(PaneFrames.ctl(pane.id, "closed", ["reason": "node_gone"]))
         XCTAssertFalse(pane.reopens, "closed under it, it isn't joined again by itself")
         hub.close(slot)
+    }
+
+    /// A call's pane's open is signed for the call (shipwright, 21420 [21519]): `call` in place of `extension` and `open`,
+    /// which aren't there at all.
+    func testACallsOpenIsSignedForTheCall() throws {
+        let sealed = Data(repeating: 1, count: 92).base64EncodedString()
+        let payload = try TerminalSigning.callOpenPayload(call: "call_4", target: ["call": "call_4"], machine: "mac-m4", ws: "ws_1",
+                                                          sealedKey: sealed, openID: "AAECAwQFBgcICQoLDA0ODxAR",
+                                                          now: Date(timeIntervalSince1970: 1_791_800_000),
+                                                          nonce: "000102030405060708090a0b0c0d0e0f")
+        XCTAssertEqual(payload, #"{"call":"call_4","machine":"mac-m4","nonce":"000102030405060708090a0b0c0d0e0f","op":"pane.open","open_id":"AAECAwQFBgcICQoLDA0ODxAR","sealed_key_sha256":"8681f4a931cc91f7bd66ac8ae2ae8b228782c22a0740bf45890e681f8bb0cef2","target":{"call":"call_4"},"ts":1791800000,"ws":"ws_1"}"#)
     }
 
     // MARK: - the feed, on fake paths
@@ -558,13 +574,13 @@ final class CallPaneTests: XCTestCase {
         feed.stop()
     }
 
-    /// A post's buttons keep the command each runs, so only a voice post's Join (or call) asks for a call here
+    /// A post's buttons keep the command each runs
     func testAPostButtonKeepsItsCommand() throws {
         let block = PostBlock(.object(["type": .string("actions"), "buttons": .array([
-            .object(["title": .string("Join"), "command": .string("voice.join"), "params": .object(["call": .string("call-1")])]),
-            .object(["title": .string("Voices"), "command": .string("voice.voices")])])]))
+            .object(["title": .string("Open"), "command": .string("linear.open"), "params": .object(["issue": .string("ENG-1")])]),
+            .object(["title": .string("Assign"), "command": .string("linear.assign")])])]))
         guard case .actions(let buttons)? = block else { return XCTFail("an actions block") }
-        XCTAssertEqual(buttons.map(\.command), ["voice.join", "voice.voices"])
+        XCTAssertEqual(buttons.map(\.command), ["linear.open", "linear.assign"])
         XCTAssertEqual(PostBlock(block!.json), block, "and through its JSON again")
     }
 

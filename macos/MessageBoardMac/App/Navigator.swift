@@ -279,7 +279,7 @@ final class Navigator {
     }
 
     /// The panels on screen: a page filling the window hides them.
-    private func showPanels() {
+    func showPanels() {
         pageFull = false
     }
 
