@@ -503,6 +503,9 @@ message PaneCtlFrame {
       MemberRef person = 5;
       // The last input seq it had: core counts on from there.
       optional uint64 up = 6 [(buf.validate.field).uint64.lte = 9007199254740992];
+      // A call's pane (VOICE-16), in place of `extension` and `open`: the node still hosts that call, so core keeps
+      // the pane, and the people in it stay in (callnode, #pm-voice 21420 [21532]).
+      optional CallId call = 7;
     }
   }
 }
