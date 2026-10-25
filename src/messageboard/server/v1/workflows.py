@@ -36,8 +36,8 @@ def named(c: sqlite3.Connection, w: Workspace, name: str):
 
 
 def person_only(p, w: Workspace, why: str) -> None:
-    """A member's own: never an agent's, nor a guest's (patchbay's review, #security 18010 [18471])."""
-    if p.kind == "agent" or w.role == "guest":
+    """A member's own: never an agent's or a robot's, nor a guest's (patchbay's review, #security 18010 [18471])."""
+    if p.kind != "human" or w.role == "guest":
         raise ApiError(403, "forbidden", why)
 
 
@@ -105,7 +105,7 @@ def put_workflow_file(name: str, body: WorkflowFileIn, response: Response, if_ma
         raise ApiError(400, "invalid_request", "If-Match: the file's revision, a number")
     try:
         with core_db.transaction(c):
-            out = wf.save(c, w.id, name, body.text, member_id=p.member_id, person=p.kind != "agent",
+            out = wf.save(c, w.id, name, body.text, member_id=p.member_id, person=p.kind == "human",
                           revision=int(tag) if tag else None)
             if dry_run:
                 raise _DryRun(out)
@@ -139,7 +139,7 @@ def new_workflow_secret(name: str, request: Request, w: Workspace = Depends(work
     stops working, so a new one is a member's to make. An agent may make only a workflow's first, to set its sender
     up (a canary's tokens) before a person switches it on; never a replacement, which would cut the sender off."""
     row = named(c, w, name)
-    first = p.kind == "agent"
+    first = p.kind != "human"
     if not (first and w.role != "guest" and not row["secret_salt"]):
         person_only(p, w, "a member makes a workflow's new secret: the old address stops working")
     kind = wf.parse(wf.live_text(c, row)).trigger.get("kind")

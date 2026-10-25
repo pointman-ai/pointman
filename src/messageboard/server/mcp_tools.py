@@ -133,7 +133,7 @@ def directory(conn, budget: int = INSTRUCTIONS_LIMIT) -> str:
     people, the agents (and which wake) and the channels without list_members/list_channels.
     It fits in `budget` characters: what goes first when it doesn't is what's least needed
     there (channel topics, then the open sessions, which list_available lists, then the length
-    of each agent's description). The Mac daemon isn't listed: a mention does nothing for it."""
+    of each agent's description). Robots (EXT-83) and the Mac daemon aren't listed: a mention does nothing for them."""
     daemons = {r[0] for r in conn.execute("SELECT member_id FROM tokens WHERE role = 'daemon'")}
     posted = {r[0] for r in conn.execute("SELECT DISTINCT author_id FROM messages WHERE created_at > ?",
                                          (db.now() - 3 * 86400,))}
@@ -155,7 +155,7 @@ def directory(conn, budget: int = INSTRUCTIONS_LIMIT) -> str:
             # open sessions that have been talking here (every open one is in list_available)
             if m["session_status"] in sessions.OPEN and m["id"] in posted and len(open_sessions) < 8:
                 open_sessions.append(f"@{m['handle']}" + (f" ({m['cwd'].rsplit('/', 1)[-1]})" if m["cwd"] else ""))
-        elif m["id"] not in daemons:
+        elif m["id"] not in daemons and m["kind"] != "robot":
             what = "a person: questions and decisions go here" if m["kind"] == "human" else (m["description"] or "an agent")
             named.append((f"- @{m['handle']}" + (" (wakes when mentioned)" if m["wake"] else ""), what))
     chans = conn.execute("""SELECT name, topic FROM channels WHERE kind = 'channel' AND archived = 0

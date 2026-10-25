@@ -51,7 +51,7 @@ CHANNEL_GRACE = 10
 
 SETTINGS = """SELECT m.handle, s.machine, s.folder, s.client, s.model, s.mcp, s.limits, s.behaviors, s.mcp_servers,
                      s.permissions, s.profile, s.notes, s.resident
-              FROM agent_settings s JOIN members m ON m.id = s.member_id"""
+              FROM agent_settings s JOIN members m ON m.id = s.member_id AND m.kind = 'agent'"""
 
 
 def _settings(r) -> dict:

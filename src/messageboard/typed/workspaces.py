@@ -25,7 +25,7 @@ from .convert import stamp
 from .posts import posts_pb
 from .routes import Call
 
-KINDS = {"human": people_pb2.Member.KIND_PERSON, "agent": people_pb2.Member.KIND_AGENT}
+KINDS = convert.MEMBER_KINDS
 ROLES = {"owner": people_pb2.Member.ROLE_OWNER, "admin": people_pb2.Member.ROLE_ADMIN,
          "member": people_pb2.Member.ROLE_MEMBER, "guest": people_pb2.Member.ROLE_GUEST,
          "agent": people_pb2.Member.ROLE_AGENT}
@@ -62,8 +62,10 @@ def workspace_pb(w) -> conversations_pb2.Workspace:
                                        role=ROLES.get(w.role, people_pb2.Member.ROLE_UNSPECIFIED))
 
 
-def member_pb(m, unlock_all: bool | None = None, parents: dict[str, str] | None = None) -> people_pb2.Member:
-    """Today's MemberOut as a Member: `parents` has the ids of agents' sessions' parents, by handle."""
+def member_pb(m, unlock_all: bool | None = None, parents: dict[str, str] | None = None,
+              extension: str | None = None) -> people_pb2.Member:
+    """Today's MemberOut as a Member: `parents` has the ids of agents' sessions' parents, by handle; `extension` the
+    extension a robot is the own account of (EXT-83)."""
     out = people_pb2.Member(id=ids_pb2.MemberId(value=m.id), kind=KINDS.get(m.kind, 0), handle=m.handle, name=m.name,
                             role=ROLES.get(m.role, 0), online=m.online)
     if m.description is not None:
@@ -84,6 +86,8 @@ def member_pb(m, unlock_all: bool | None = None, parents: dict[str, str] | None 
             s.parent.value = parent
     if unlock_all is not None:
         out.unlock_all = unlock_all
+    if extension:
+        out.extension.value = extension
     return out
 
 
@@ -96,21 +100,27 @@ def handle_ids(c, handles: list[str]) -> dict[str, str]:
                                                              handles)}
 
 
-def unlocked(c, ids: list[str]) -> dict[str, bool]:
-    """Whether everything the apps unlock is open to each of these members (mem_7)."""
+def unlocked(c, ids: list[str]) -> dict[str, tuple[bool, str | None]]:
+    """Each of these members (mem_7): whether everything the apps unlock is open to them, and the extension a robot
+    is the own account of (EXT-83)."""
     if not ids:
         return {}
     numbers = [int(i.split("_", 1)[1]) for i in ids]
     marks = ",".join("?" * len(numbers))
-    return {f"mem_{r['id']}": bool(r["unlock_all"])
-            for r in c.execute(f"SELECT id, unlock_all FROM members WHERE id IN ({marks})", numbers)}
+    return {f"mem_{r['id']}": (bool(r["unlock_all"]), r["extension"])
+            for r in c.execute(f"SELECT id, unlock_all, extension FROM members WHERE id IN ({marks})", numbers)}
 
 
 def members(x: Call, rows) -> list[people_pb2.Member]:
-    """Today's MemberOuts as Members, with what MemberOut leaves out: unlock_all, and sessions' parents' ids."""
+    """Today's MemberOuts as Members, with what MemberOut leaves out: unlock_all, a robot's extension, and sessions'
+    parents' ids."""
     flags = unlocked(x.c, [m.id for m in rows])
     parents = handle_ids(x.c, sorted({m.session.parent for m in rows if m.session is not None and m.session.parent}))
-    return [member_pb(m, flags.get(m.id, False), parents) for m in rows]
+    out = []
+    for m in rows:
+        unlock_all, extension = flags.get(m.id, (False, None))
+        out.append(member_pb(m, unlock_all, parents, extension))
+    return out
 
 
 def handle_of(x: Call, ref: people_pb2.MemberRef) -> str:

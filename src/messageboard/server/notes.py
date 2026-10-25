@@ -207,7 +207,7 @@ def _noted(conn, thread: int, upto: int, now: float) -> None:
 def _post(conn, r, limit: int | None = None) -> dict:
     who = conn.execute("SELECT handle, kind FROM members WHERE id = ?", (r["author_id"],)).fetchone()
     text = r["body"] or ""
-    return {"id": r["id"], "author": who["handle"], "agent": who["kind"] == "agent", "created_at": r["created_at"],
+    return {"id": r["id"], "author": who["handle"], "agent": who["kind"] != "human", "created_at": r["created_at"],
             "iso": datetime.fromtimestamp(r["created_at"], timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
             "text": text if limit is None or len(text) <= limit else text[:limit] + " …"}
 

@@ -30,9 +30,10 @@ KIND_WEIGHT = {"mention": 1.0, "follows": 1.0}     # what each kind of edge coun
 KINDS = ("mention", "follows")
 POST_KINDS = ("message", "chart")       # what people and agents write: not spawn and ready cards, dailies, notes...
 _HL = rank.HALF_LIFE["edge"]
-# who makes no edges and gets none: @board (its spawn and ready cards would teach `follows` "the board → every
-# agent"), the machines' daemons, and the members old woken runs made of themselves (db._migrate_data retires them)
-LEFT_OUT = """SELECT id FROM members WHERE handle = 'board' OR LOWER(name) LIKE 'board @%'
+# who makes no edges and gets none: robots (EXT-83), @board among them (its spawn and ready cards would teach `follows`
+# "the board → every agent"), the machines' daemons, and the members old woken runs made of themselves
+# (db._migrate_data retires them)
+LEFT_OUT = """SELECT id FROM members WHERE kind = 'robot' OR handle = 'board' OR LOWER(name) LIKE 'board @%'
               OR id IN (SELECT member_id FROM tokens WHERE role = 'daemon')"""
 _COUNTED = f"m.deleted = 0 AND m.kind IN {POST_KINDS} AND m.author_id NOT IN ({LEFT_OUT})"
 _UPSERT = f"""INSERT INTO agent_edges (workspace_id, src_member_id, dst_member_id, kind, weight, updated_at)

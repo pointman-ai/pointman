@@ -382,7 +382,7 @@ def person_or_node(p=Depends(caller)):
 
 
 def _agent(p) -> bool:
-    """A workspace's agent with its own token: not a node (which has a member of its own, an agent too)."""
+    """A workspace's agent with its own token: not a node (whose member of its own is a robot, EXT-83)."""
     return p.kind == "agent" and not node_binding.is_node(p)
 
 

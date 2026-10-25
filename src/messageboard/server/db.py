@@ -222,7 +222,8 @@ def _migrate_data(conn) -> None:
         owner = owner_member(conn)
         # everyone on a one-workspace board belongs to it: its owner, the other people, the agents
         conn.execute("""INSERT INTO workspace_members (workspace_id, member_id, role, joined_at)
-                        SELECT 1, id, CASE WHEN id = ? THEN 'owner' WHEN kind = 'agent' THEN 'agent' ELSE 'member' END,
+                        SELECT 1, id, CASE WHEN id = ? THEN 'owner' WHEN kind IN ('agent', 'robot') THEN 'agent'
+                                           ELSE 'member' END,
                                COALESCE(created_at, ?)
                         FROM members WHERE true
                         ON CONFLICT DO NOTHING""", (owner, now()))
@@ -232,7 +233,7 @@ def _migrate_data(conn) -> None:
     orphans = conn.execute("SELECT id, name, role FROM tokens WHERE member_id IS NULL").fetchall()
     for t in orphans:
         if t["role"] == "daemon":
-            member = ensure_member(conn, "mac", "Mac", "agent",
+            member = ensure_member(conn, "mac", "Mac", "robot",
                                    "The Mac: publishes new work from ~/Documents/youtube and renders Resolve previews.")
         else:
             member = owner_member(conn)
@@ -285,7 +286,8 @@ TOKEN_KINDS = ("app", "node", "agent")
 # a token's kind, from who holds it: the Macs' and Linux's daemons are nodes, an agent member's
 # token is the agent's own, and the rest are apps signed in as a person (pg.py's tokens_kind too)
 TOKEN_KIND_OF = """CASE WHEN role = 'daemon' THEN 'node'
-                        WHEN member_id IN (SELECT id FROM members WHERE kind = 'agent') THEN 'agent'
+                        WHEN member_id IN (SELECT id FROM members WHERE kind IN ('agent', 'robot'))
+                             THEN 'agent'
                         ELSE 'app' END"""
 
 

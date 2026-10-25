@@ -408,7 +408,7 @@ def doc(conn, r) -> dict:
     head = conn.execute("SELECT c.name, a.handle, a.kind FROM channels c, members a WHERE c.id = ? AND a.id = ?",
                         (r["channel_id"], r["author_id"])).fetchone()
     where = f"#{head['name']}" if head["name"] else "a DM"
-    who = f"@{head['handle']}" + (" (agent)" if head["kind"] == "agent" else "")
+    who = f"@{head['handle']}" + (f" ({head['kind']})" if head["kind"] in ("agent", "robot") else "")
     when = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(r["created_at"]))
     return {"id": r["id"], "thread_id": root, "channel_id": r["channel_id"], "author_id": r["author_id"],
             "created_at": r["created_at"], "kind": "post", "title": "",
