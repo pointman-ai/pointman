@@ -88,6 +88,10 @@ final class CallStartTests: XCTestCase {
         guard case .open(let mine) = CallButtonState(thread: 21420, calls: calls) else { return XCTFail("not in it") }
         XCTAssertEqual(mine.id, "call_3")
         XCTAssertEqual(CallButtonState(thread: 21420, calls: calls).title, "In the Call")
+        calls.calls["call_3"]?.phase = .starting                            // its node hasn't taken it yet: still this device's
+        guard case .open(let starting) = CallButtonState(thread: 21420, calls: calls) else { return XCTFail("not mine while starting") }
+        XCTAssertEqual(starting.phase, .starting)
+        calls.calls["call_3"]?.phase = .live
         // an ended call is no call: Call again
         calls.calls["call_3"]?.phase = .ended
         calls.mineId = nil
@@ -261,13 +265,35 @@ final class CallStartTests: XCTestCase {
         card.call = "call_3"
         var endedCard = Self.post(800, by: Self.james)
         endedCard.call = "call_2"
+        // its transcript as core adds it to the card (calls.py's transcript): a lines list, `speaker: words`, the first 12
+        // shown, then "Show all"
+        let said = [("loupe", "Kokoro, by a long way. I've put both voices on screen, with Orpheus beside them."),
+                    ("james", "And does it sound as good on the phone?"), ("cairn", "On AirPods, yes. On the speaker it's thinner."),
+                    ("loupe", "First audio is 0.1 s for Kokoro, 0.2 for Orpheus."), ("james", "Kokoro then. Cairn, can you file it?"),
+                    ("cairn", "Filed as VOICE-18, under the engine."), ("james", "Thanks. Anything else before we stop?"),
+                    ("loupe", "Only the barge-in timing: 0.24 s, inside Spark's rule."), ("cairn", "That's fine for tonight."),
+                    ("james", "Good."), ("loupe", "I'll post the bench in the thread."), ("cairn", "And I'll review it."),
+                    ("james", "Talk tomorrow."), ("loupe", "Bye."), ("cairn", "Bye.")]
+        let lines = said.enumerated().map { i, line -> String in
+            let at = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-3600 + Double(i) * 50))
+            let name = Self.model().members.first { $0.handle == line.0 }?.name ?? line.0
+            return #"{"id": "cap_\#(i)", "title": "\#(name): \#(line.1)", "avatar": "\#(line.0)", "at": "\#(at)"}"#
+        }
+        let transcript = PostComponents(PaneFixture.json(
+            #"[{"type": "list", "id": "transcript", "style": "lines", "limit": 12, "items": [\#(lines.joined(separator: ", "))]}]"#))
+        XCTAssertEqual(transcript.problems, [])
+        // the ended card as a thread draws its post: the card, then its own blocks (MessageViews)
+        let endedPost = VStack(alignment: .leading, spacing: Space.s) {
+            CallCard(message: endedCard, call: "call_2")
+            PostComponentsView(components: transcript)
+        }
         let picking = Binding.constant(false)
         let shots: [(String, CGSize, AnyView)] = [
             ("button-call", CGSize(width: 220, height: 80), AnyView(CallButton(thread: 17032, posts: posts, picking: picking).buttonStyle(.bordered))),
             ("button-join", CGSize(width: 220, height: 80), AnyView(CallButton(thread: 21420, posts: posts, picking: picking).buttonStyle(.bordered))),
             ("picker", CGSize(width: 420, height: 520), AnyView(StartCallPicker(thread: 17032, posts: posts) {})),
             ("card-live", CGSize(width: 480, height: 220), AnyView(CallCard(message: card, call: "call_3"))),
-            ("card-ended", CGSize(width: 480, height: 200), AnyView(CallCard(message: endedCard, call: "call_2"))),
+            ("card-ended", CGSize(width: 480, height: 640), AnyView(endedPost.frame(maxHeight: .infinity, alignment: .top))),
             ("bar-sidebar", CGSize(width: 280, height: 240), AnyView(VStack { Spacer(); CallBar(place: .sidebar) })),
         ]
         for dark in [false, true] {

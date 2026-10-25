@@ -326,9 +326,22 @@ struct CallBar: View {
                 }
             }
             Button(role: .destructive) { Task { await calls.leave() } } label: {
+                #if os(macOS)
+                // red always, as the iPhone's and the pill's: a prominent button on the Mac goes grey by day in a window
+                // that isn't key (loupe, 21420 [21679])
+                Image(systemName: "phone.down.fill").foregroundStyle(Tone.alertInk)
+                    .frame(maxWidth: large ? .infinity : nil).padding(.vertical, 5).padding(.horizontal, Space.s)
+                    .background(Tone.needsYou, in: RoundedRectangle(cornerRadius: Radius.control))
+                    .contentShape(Rectangle())
+                #else
                 Image(systemName: "phone.down.fill").frame(maxWidth: large ? .infinity : nil)
+                #endif
             }
+            #if os(macOS)
+            .buttonStyle(.plain)
+            #else
             .buttonStyle(.borderedProminent).tint(Tone.needsYou)
+            #endif
             .help(help("Leave the call", "thread.start_call"))
             .accessibilityLabel("Leave")
             .accessibilityIdentifier("call-bar-leave")
@@ -354,6 +367,37 @@ struct CallBar: View {
         if let key = Keys.shared.keys(id).first?.symbol { return "\(words) (\(key))" }
         #endif
         return words
+    }
+}
+
+/// One of a post's `lines` list, said in full and wrapped: its face, "Loupe: words" with the speaker's name bold, and
+/// the time. A call's transcript on its card is one, as core adds it at the end (calls.md, "The transcript").
+struct PostLine: View {
+    let face: Member?
+    let title: String
+    let at: Date?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+            Avatar(member: face, size: 20)
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+            words.font(.subheadline).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: Space.s)
+            if let at {
+                Text(at.formatted(date: .omitted, time: .shortened))
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    /// "**Loupe:** Kokoro, by a long way." where the line starts with a name and a colon
+    private var words: Text {
+        guard let colon = title.range(of: ": "), title.distance(from: title.startIndex, to: colon.lowerBound) <= 40 else {
+            return Text(title)
+        }
+        return Text(title[..<colon.upperBound]).fontWeight(.semibold) + Text(title[colon.upperBound...])
     }
 }
 
