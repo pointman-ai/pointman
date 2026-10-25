@@ -62,13 +62,17 @@ def _out_of_usage(h: str, limit: dict, where: str) -> str:
 
 def reason(m, registered: dict[str, dict], woken: set[str], now: float,
            held: dict[int, dict] | None = None, machines: set[int] | None = None) -> tuple[str, str] | None:
-    """(why, what's said) for an agent member that won't hear a mention now, else None. `held`: limits(), the
+    """(why, what's said) for an agent or robot member that won't hear a mention now, else None. `held`: limits(), the
     agents out of usage. `machines`: the machines' own members (a node token's: @mac, @linux), which no node runs,
     as nothing reads their posts: told so, not to move them into a node (PFE-29)."""
     h = m["handle"]
     if machines and m["id"] in machines:
         return "machine", (f"`@{h}` is a machine: scripts and jobs there post as it, but it doesn't read posts, so "
                            "nothing hears this. Mention the agent it's for.")
+    if m["kind"] == "robot":        # an extension's own account, core's @github (EXT-83): never woken
+        what = f"the {m['name']} extension's own account" if m["extension"] else "a robot"
+        return "robot", (f"`@{h}` is {what}: it posts by itself, but it doesn't read posts, so nothing hears this. "
+                         "Mention the agent it's for.")
     if m["despawned_at"]:
         return "despawned", f"`@{h}` was despawned, so nothing hears this. `/spawn {h}` brings it back as it was."
     if held and (limit := held.get(m["id"])) is not None:
@@ -119,7 +123,7 @@ def sweep(conn) -> list[int]:
             if me is None or f["member_id"] == f["author_id"] or f["author_id"] == me:
                 continue
             m = conn.execute("SELECT * FROM members WHERE id = ?", (f["member_id"],)).fetchone()
-            if m is None or m["kind"] != "agent" or m["id"] == me:
+            if m is None or m["kind"] not in ("agent", "robot") or m["id"] == me:
                 continue
             got = reason(m, registered, woken, now, held, machines)
             if got is None:

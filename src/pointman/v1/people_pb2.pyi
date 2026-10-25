@@ -15,15 +15,17 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class Member(_message.Message):
-    __slots__ = ("id", "kind", "handle", "name", "description", "role", "online", "machine", "last_seen_at", "despawned_at", "avatar_url", "session", "unlock_all")
+    __slots__ = ("id", "kind", "handle", "name", "description", "role", "online", "machine", "last_seen_at", "despawned_at", "avatar_url", "session", "unlock_all", "extension")
     class Kind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         KIND_UNSPECIFIED: _ClassVar[Member.Kind]
         KIND_PERSON: _ClassVar[Member.Kind]
         KIND_AGENT: _ClassVar[Member.Kind]
+        KIND_ROBOT: _ClassVar[Member.Kind]
     KIND_UNSPECIFIED: Member.Kind
     KIND_PERSON: Member.Kind
     KIND_AGENT: Member.Kind
+    KIND_ROBOT: Member.Kind
     class Role(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         ROLE_UNSPECIFIED: _ClassVar[Member.Role]
@@ -51,6 +53,7 @@ class Member(_message.Message):
     AVATAR_URL_FIELD_NUMBER: _ClassVar[int]
     SESSION_FIELD_NUMBER: _ClassVar[int]
     UNLOCK_ALL_FIELD_NUMBER: _ClassVar[int]
+    EXTENSION_FIELD_NUMBER: _ClassVar[int]
     id: _ids_pb2.MemberId
     kind: Member.Kind
     handle: str
@@ -64,7 +67,8 @@ class Member(_message.Message):
     avatar_url: str
     session: AgentSession
     unlock_all: bool
-    def __init__(self, id: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., kind: _Optional[_Union[Member.Kind, str]] = ..., handle: _Optional[str] = ..., name: _Optional[str] = ..., description: _Optional[str] = ..., role: _Optional[_Union[Member.Role, str]] = ..., online: _Optional[bool] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., last_seen_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., despawned_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., avatar_url: _Optional[str] = ..., session: _Optional[_Union[AgentSession, _Mapping]] = ..., unlock_all: _Optional[bool] = ...) -> None: ...
+    extension: _ids_pb2.ExtensionId
+    def __init__(self, id: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., kind: _Optional[_Union[Member.Kind, str]] = ..., handle: _Optional[str] = ..., name: _Optional[str] = ..., description: _Optional[str] = ..., role: _Optional[_Union[Member.Role, str]] = ..., online: _Optional[bool] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., last_seen_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., despawned_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., avatar_url: _Optional[str] = ..., session: _Optional[_Union[AgentSession, _Mapping]] = ..., unlock_all: _Optional[bool] = ..., extension: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ...) -> None: ...
 
 class AgentSession(_message.Message):
     __slots__ = ("machine", "folder", "open", "parent", "agent", "session_id")

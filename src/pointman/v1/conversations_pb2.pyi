@@ -87,7 +87,7 @@ class ChannelSummary(_message.Message):
     def __init__(self, id: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., kind: _Optional[_Union[Channel.Kind, str]] = ..., name: _Optional[str] = ...) -> None: ...
 
 class Thread(_message.Message):
-    __slots__ = ("id", "channel", "title", "started_by", "created_at", "last_post_at", "replies", "item", "preview", "last_post", "file_count", "first_file", "unread", "mentions", "read_through", "sync")
+    __slots__ = ("id", "channel", "title", "started_by", "created_at", "last_post_at", "replies", "item", "preview", "last_post", "file_count", "first_file", "unread", "mentions", "read_through", "sync", "archived_at", "archived_by")
     class Sync(_message.Message):
         __slots__ = ("id", "path", "paused")
         ID_FIELD_NUMBER: _ClassVar[int]
@@ -113,6 +113,8 @@ class Thread(_message.Message):
     MENTIONS_FIELD_NUMBER: _ClassVar[int]
     READ_THROUGH_FIELD_NUMBER: _ClassVar[int]
     SYNC_FIELD_NUMBER: _ClassVar[int]
+    ARCHIVED_AT_FIELD_NUMBER: _ClassVar[int]
+    ARCHIVED_BY_FIELD_NUMBER: _ClassVar[int]
     id: _ids_pb2.ThreadId
     channel: _ids_pb2.ChannelId
     title: str
@@ -129,7 +131,9 @@ class Thread(_message.Message):
     mentions: int
     read_through: _ids_pb2.PostId
     sync: Thread.Sync
-    def __init__(self, id: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., channel: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., title: _Optional[str] = ..., started_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_post_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., replies: _Optional[int] = ..., item: _Optional[_Union[_ids_pb2.ObjectId, _Mapping]] = ..., preview: _Optional[str] = ..., last_post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., file_count: _Optional[int] = ..., first_file: _Optional[_Union[_ids_pb2.FileId, _Mapping]] = ..., unread: _Optional[int] = ..., mentions: _Optional[int] = ..., read_through: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., sync: _Optional[_Union[Thread.Sync, _Mapping]] = ...) -> None: ...
+    archived_at: _timestamp_pb2.Timestamp
+    archived_by: _ids_pb2.MemberId
+    def __init__(self, id: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., channel: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., title: _Optional[str] = ..., started_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_post_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., replies: _Optional[int] = ..., item: _Optional[_Union[_ids_pb2.ObjectId, _Mapping]] = ..., preview: _Optional[str] = ..., last_post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., file_count: _Optional[int] = ..., first_file: _Optional[_Union[_ids_pb2.FileId, _Mapping]] = ..., unread: _Optional[int] = ..., mentions: _Optional[int] = ..., read_through: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., sync: _Optional[_Union[Thread.Sync, _Mapping]] = ..., archived_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., archived_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ...) -> None: ...
 
 class ThreadSummary(_message.Message):
     __slots__ = ("id", "title", "channel")
@@ -142,7 +146,7 @@ class ThreadSummary(_message.Message):
     def __init__(self, id: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., title: _Optional[str] = ..., channel: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ...) -> None: ...
 
 class Post(_message.Message):
-    __slots__ = ("id", "thread", "author", "created_at", "edited_at", "reply_to", "side_of", "also_in_thread", "blocks", "about", "machine", "item")
+    __slots__ = ("id", "thread", "author", "created_at", "edited_at", "reply_to", "side_of", "also_in_thread", "blocks", "machine", "item", "tasks", "links")
     ID_FIELD_NUMBER: _ClassVar[int]
     THREAD_FIELD_NUMBER: _ClassVar[int]
     AUTHOR_FIELD_NUMBER: _ClassVar[int]
@@ -152,9 +156,10 @@ class Post(_message.Message):
     SIDE_OF_FIELD_NUMBER: _ClassVar[int]
     ALSO_IN_THREAD_FIELD_NUMBER: _ClassVar[int]
     BLOCKS_FIELD_NUMBER: _ClassVar[int]
-    ABOUT_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     ITEM_FIELD_NUMBER: _ClassVar[int]
+    TASKS_FIELD_NUMBER: _ClassVar[int]
+    LINKS_FIELD_NUMBER: _ClassVar[int]
     id: _ids_pb2.PostId
     thread: _ids_pb2.ThreadId
     author: _ids_pb2.MemberId
@@ -164,10 +169,11 @@ class Post(_message.Message):
     side_of: _ids_pb2.PostId
     also_in_thread: bool
     blocks: _containers.RepeatedCompositeFieldContainer[_blocks_pb2.Block]
-    about: _containers.RepeatedCompositeFieldContainer[_ids_pb2.ObjectId]
     machine: _ids_pb2.MachineId
     item: _ids_pb2.ObjectId
-    def __init__(self, id: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., author: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., edited_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., reply_to: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., side_of: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., also_in_thread: _Optional[bool] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., about: _Optional[_Iterable[_Union[_ids_pb2.ObjectId, _Mapping]]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., item: _Optional[_Union[_ids_pb2.ObjectId, _Mapping]] = ...) -> None: ...
+    tasks: _containers.RepeatedCompositeFieldContainer[_ids_pb2.TaskId]
+    links: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, id: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., author: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., edited_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., reply_to: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., side_of: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., also_in_thread: _Optional[bool] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., item: _Optional[_Union[_ids_pb2.ObjectId, _Mapping]] = ..., tasks: _Optional[_Iterable[_Union[_ids_pb2.TaskId, _Mapping]]] = ..., links: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class PostSummary(_message.Message):
     __slots__ = ("id", "thread", "author", "preview", "created_at")

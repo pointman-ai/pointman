@@ -1879,36 +1879,48 @@ struct NewDMSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let others = model.members.filter { $0.id != model.me?.id }
         NavigationStack {
-            List(model.members.filter { $0.id != model.me?.id }) { m in
-                Button {
-                    Task {
-                        if let c = try? await model.api?.openDM(with: m.handle) {
-                            await model.refreshBoard()
-                            dismiss()
-                            model.open(.channel(c.id), in: .board)
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 12) {
-                        Avatar(member: m, size: 34)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(m.name).font(.body.weight(.medium))
-                            Text(m.description ?? "@\(m.handle)").font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                            if m.wakes {
-                                Label("Starts working when you message it", systemImage: "bolt.fill")
-                                    .font(.caption2).foregroundStyle(.tint)
-                            }
-                        }
-                    }
+            List {
+                ForEach(others.filter { !$0.isRobot }) { row($0) }
+                let robots = others.filter(\.isRobot)       // apart from agents (EXT-83): automated, a message wakes none
+                if !robots.isEmpty {
+                    Section("Robots") { ForEach(robots) { row($0) } }
                 }
-                .buttonStyle(.plain)
             }
             .navigationTitle("Message someone")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .task { model.members = (try? await model.api?.members()) ?? model.members }
         }
+    }
+
+    private func row(_ m: Member) -> some View {
+        Button {
+            Task {
+                if let c = try? await model.api?.openDM(with: m.handle) {
+                    await model.refreshBoard()
+                    dismiss()
+                    model.open(.channel(c.id), in: .board)
+                }
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Avatar(member: m, size: 34)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(m.name).font(.body.weight(.medium))
+                        if m.isRobot { RobotMark(member: m) }
+                    }
+                    Text(m.description ?? "@\(m.handle)").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    if m.wakes {
+                        Label("Starts working when you message it", systemImage: "bolt.fill")
+                            .font(.caption2).foregroundStyle(.tint)
+                    }
+                }
+            }
+        }
+        .buttonStyle(.plain)
     }
 }
 

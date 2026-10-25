@@ -79,12 +79,16 @@ def create_token(conn, name: str, role: str, member: str | None = None) -> str:
     if role not in ("member", "daemon", "admin"):
         raise AdminError(f"unknown role {role!r}")
     if member:
-        row = conn.execute("SELECT id FROM members WHERE handle = ?", (member.lstrip("@").lower(),)).fetchone()
+        row = conn.execute("SELECT id, extension FROM members WHERE handle = ?",
+                           (member.lstrip("@").lower(),)).fetchone()
         if row is None:
             raise AdminError(f"no member @{member}; add it first: `/member add {member}` in the apps, or `pointman member add {member}`")
+        if row["extension"]:
+            raise AdminError(f"@{member.lstrip('@')} is the {row['extension']} extension's own account: it holds no "
+                             "token, and posts what the extension sends through its node")
         member_id = row["id"]
     elif role == "daemon":
-        member_id = db.ensure_member(conn, "mac", "Mac", "agent",
+        member_id = db.ensure_member(conn, "mac", "Mac", "robot",
                                      "The Mac: publishes new work from ~/Documents/youtube and renders Resolve previews.")
     else:
         member_id = db.owner_member(conn)

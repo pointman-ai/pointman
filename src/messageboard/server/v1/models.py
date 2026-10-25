@@ -28,7 +28,8 @@ class MemberOut(BaseModel):
     id: str = Field(examples=["mem_1"])
     handle: str
     name: str
-    kind: str = Field(description="human | agent")
+    kind: str = Field(description="human | agent | robot (automated, not an LLM: @board, a machine's node, an "
+                                  "extension's own account)")
     role: str | None = Field(None, description="in the workspace: owner | admin | member | guest | agent")
     online: bool = Field(False, description="a person with an app on the stream now, or anyone active in "
                                             "the last 10 minutes")
@@ -308,6 +309,8 @@ class PostOut(BaseModel):
                                                           "why, by, status: open | stored, stored_by}; the apps "
                                                           "draw it as a card with Add it")
     machine: str | None = Field(None, description="the computer an agent posted from")
+    links: list[str] = Field(default_factory=list, description="pages outside Pointman it links (EXT-83): https "
+                                                                 "links, drawn as chips under it")
     extension: dict | None = Field(None, description="an extension's answer (MB-276): {id, name, command, machine, "
                                                      "asked_by, status: running | done | failed, error?, problems?, "
                                                      "tapped_by?, tapped?, asked_on? (the asking app's device), "
@@ -415,6 +418,9 @@ class ThreadOut(BaseModel):
     sync: SyncOut | None = None
     item: PostItemOut | None = Field(None, description="its first post's item: in an item's own thread, that item (its "
                                                        "replies there carry it too)")
+    archived_at: str | None = Field(None, description="archived (MB-638): readable, and nothing changes in it until a "
+                                                      "person restores it")
+    archived_by: AuthorOut | None = None
     present: list[PresentOut] | None = Field(None, description="who's in it now (one thread's read only; "
                                                                "`thread.present` events keep it current)")
     status: list[StatusLineOut] | None = Field(None, description="what's going on in it (one thread's read only; "
@@ -888,6 +894,8 @@ class EventOut(BaseModel):
                                   "channel made, renamed, given a topic or archived: `channel_info`) | "
                                   "channel.deleted (a channel deleted: `channel`; take it and its threads away) | "
                                   "channel.restored (a deleted channel brought back: `channel_info`) | "
+                                  "thread.archived | thread.restored (a thread archived or open again, MB-638: "
+                                  "`thread_info`) | "
                                   "member.created (someone joined the workspace: `member`) | member.updated (a "
                                   "member's name, handle, picture, description, kind or role changed, or an agent "
                                   "was taken away or brought back: `member`) | node.updated (a node came or went, "
@@ -938,6 +946,8 @@ class EventOut(BaseModel):
     channel_info: "ChannelOut | None" = Field(None, description="channel.updated, channel.restored: the channel as GET "
                                                                "…/channels lists it for you now (null: archived, "
                                                                "deleted, or not one you see)")
+    thread_info: "ThreadOut | None" = Field(None, description="thread.archived, thread.restored: the thread as GET "
+                                                             "…/threads/{thr} gives it now")
     member: "MemberOut | None" = Field(None, description="member.created / member.updated: the member as GET "
                                                          "…/members lists them now (null: no longer listed, like an "
                                                          "agent taken away)")

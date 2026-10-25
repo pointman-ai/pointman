@@ -601,6 +601,14 @@ mod tests {
     }
 
     #[test]
+    fn a_post_takes_its_links_and_never_the_nodes_own_field() {
+        // `as_extension` is set by the node alone (options.proto `set_by`, EXT-83): no flag for it
+        let d = door("pointman posts create");
+        let flags: Vec<&str> = d.fields.iter().map(|f| f.name.as_str()).collect();
+        assert!(flags.contains(&"links") && !flags.contains(&"as_extension"), "{flags:?}");
+    }
+
+    #[test]
     fn a_block_from_a_file() {
         let dir = std::env::temp_dir().join(format!("pm-typed-block-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

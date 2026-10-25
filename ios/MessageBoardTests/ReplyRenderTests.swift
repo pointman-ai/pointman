@@ -495,7 +495,7 @@ final class TaskRenderTests: XCTestCase {
                          summary(15, "Relay registry picks by latency", "In review", "review")]
         func typedPost(_ id: Int, _ by: Int, _ text: String, minute: Int, task: Int? = nil, thread: Int = 880) -> [String: Any] {
             Typed.post(id, thread: thread, author: by, text: text, at: "2026-10-19T14:\(String(format: "%02d", minute)):00Z",
-                       extra: task.map { ["about": [["task": Typed.id("task", $0)]]] } ?? [:])
+                       extra: task.map { ["tasks": [Typed.id("task", $0)]] } ?? [:])
         }
         let people = [Typed.member(1, "james", name: "James", kind: "person"), Typed.member(2, "loupe", name: "Loupe"),
                       Typed.member(8, "autoproj", name: "Autoproj")]

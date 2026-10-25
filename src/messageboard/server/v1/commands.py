@@ -242,8 +242,9 @@ def spec(given: str) -> tuple[str, str | None]:
 
 
 def person_or_agent(p) -> None:
-    """/add and /remove of a catalogue extension are an app's, or an agent's own (MB-586); the rest need an app."""
-    if p.kind != "agent":
+    """/add and /remove of a catalogue extension are an app's, or an agent's own (MB-586); the rest need an app. A
+    node's robot (EXT-83) goes on as it did as an agent."""
+    if p.kind == "human":
         person(p)
 
 

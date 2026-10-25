@@ -22,6 +22,13 @@ WHOLE = {"pointman.v1.Post": "post", "pointman.v1.Thread": "thread", "pointman.v
          "pointman.v1.Member": "member"}
 LEVELS = {"task": ("task", ids_pb2.TaskId, "task"), "epic": ("epic", ids_pb2.EpicId, "epic"),
           "project": ("project", ids_pb2.ProjectId, "project"), "initiative": ("initiative", ids_pb2.InitiativeId, "init")}
+# a member's kind as core keeps it (members.kind): a robot is automated, not an LLM (EXT-83): @board, a machine's node
+MEMBER_KINDS = {"human": people_pb2.Member.KIND_PERSON, "agent": people_pb2.Member.KIND_AGENT,
+                "robot": people_pb2.Member.KIND_ROBOT}
+
+
+def member_kind(kind: str | None) -> int:
+    return MEMBER_KINDS.get(kind or "", people_pb2.Member.KIND_UNSPECIFIED)
 
 
 def stamp(at: str | float | None) -> timestamp_pb2.Timestamp | None:
@@ -130,6 +137,10 @@ def thread_pb(o, about: dict[int, ids_pb2.ObjectId]) -> conversations_pb2.Thread
         out.sync.path, out.sync.paused = o.sync.path, o.sync.paused
         if o.sync.id:
             out.sync.id.value = o.sync.id
+    if o.archived_at:
+        out.archived_at.CopyFrom(stamp(o.archived_at))
+    if o.archived_by:
+        out.archived_by.value = o.archived_by.id
     return out
 
 
@@ -334,9 +345,7 @@ def linked(x, *messages) -> common_pb2.Linked:
                                 OR EXISTS (SELECT 1 FROM messages wrote JOIN channels ch ON ch.id = wrote.channel_id
                                            WHERE wrote.author_id = m.id AND wrote.deleted = 0 AND {where}))
                            ORDER BY m.id""", (*people, w.id, *args)) if people else []:
-        s = out.members.add(id=member(r["id"]), handle=r["handle"], name=r["name"],
-                            kind=people_pb2.Member.KIND_AGENT if r["kind"] == "agent"
-                            else people_pb2.Member.KIND_PERSON)
+        s = out.members.add(id=member(r["id"]), handle=r["handle"], name=r["name"], kind=member_kind(r["kind"]))
         if sign is not None and r["avatar_sha"]:      # their picture, as /v1's author_out signs it; unset: initials
             s.avatar_url = sign(r["avatar_sha"], "avatar.webp")
     # the files /v1 shows the reader (files.seen_where): the workspace's, posted where they can read it, their own

@@ -157,7 +157,8 @@ def threads_out(c: sqlite3.Connection, ctx, me: int, roots: list[sqlite3.Row]) -
     last_ids = [r["last_post_id"] for r in roots if r["last_post_id"] and r["last_post_id"] != r["id"]]
     lasts = {r["id"]: r for r in c.execute(f"SELECT id, thread_id, author_id, body, created_at FROM messages "
                                           f"WHERE id IN ({marks(last_ids)})", last_ids)} if last_ids else {}
-    authors = authors_of(c, [r["author_id"] for r in roots] + [r["author_id"] for r in lasts.values()])
+    authors = authors_of(c, [r["author_id"] for r in roots] + [r["author_id"] for r in lasts.values()]
+                         + [r["archived_by"] for r in roots if r["archived_by"]])
     files = attached(c, ctx, ids)
     syncs: dict[int, SyncOut] = {}
     for r in c.execute(f"SELECT id, thread_id, path, paused FROM syncs WHERE thread_id IN ({marks(ids)}) ORDER BY id DESC",
@@ -179,7 +180,9 @@ def threads_out(c: sqlite3.Connection, ctx, me: int, roots: list[sqlite3.Row]) -
                                   author=author_out(authors[last["author_id"]], ctx), text=preview(last["body"]),
                                   at=iso(last["created_at"])) if last and last["author_id"] in authors else None,
             file_count=len(mine), first_file=mine[0] if mine else None, sync=syncs.get(r["id"]),
-            item=PostItemOut(**items[r["item_id"]]) if r["item_id"] in items else None))
+            item=PostItemOut(**items[r["item_id"]]) if r["item_id"] in items else None,
+            archived_at=iso(r["archived_at"]),
+            archived_by=author_out(authors[r["archived_by"]], ctx) if r["archived_by"] in authors else None))
     return out
 
 
@@ -215,9 +218,21 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
     questions = questions_out(c, [r["id"] for r in rows if r["kind"] == "question"])
     asked = permissions_out(c, [r["id"] for r in rows if r["kind"] == "permission"])
     found = text_refs.load(c, "post", ids)
-    # the items each is about: its own, then those its text names (MB-618), once each
-    about = {r["id"]: list(dict.fromkeys(i for i in [r["item_id"], *(int(f["target"]) for f in found.get(r["id"], [])
-                                                                       if f["kind"] == "item")] if i))
+    # the tasks it was given besides its own and the pages outside Pointman it links (EXT-83), each in the order
+    # given: one statement for both, however many posts
+    given: dict[int, list[int]] = {}
+    links: dict[int, list[str]] = {}
+    for r in c.execute(f"""SELECT post_id, item_id, NULL AS url, at FROM post_tasks WHERE post_id IN ({marks(ids)})
+                           UNION ALL SELECT post_id, NULL, url, at FROM post_links WHERE post_id IN ({marks(ids)})
+                           ORDER BY post_id, at""", [*ids, *ids]):
+        if r["url"] is None:
+            given.setdefault(r["post_id"], []).append(r["item_id"])
+        else:
+            links.setdefault(r["post_id"], []).append(r["url"])
+    # the items each is about: its own, then those it was given, then those its text names (MB-618), once each
+    about = {r["id"]: list(dict.fromkeys(i for i in [r["item_id"], *given.get(r["id"], []),
+                                                     *(int(f["target"]) for f in found.get(r["id"], [])
+                                                       if f["kind"] == "item")] if i))
              for r in rows}
     items = projects.linked(c, [i for each in about.values() for i in each])
     pinned = post_pins.pinned(c, me, ids)
@@ -246,7 +261,7 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
                            mentions=mentions.get(r["id"], []), refs=text_refs_out, decision=decision_out(r),
                            secret_request=secret_requests.out(meta),
                            machine=r["machine"] or (a["machine"] if a["session_id"] else None),
-                           extension=meta.get("extension"),
+                           extension=meta.get("extension"), links=links.get(r["id"], []),
                            question=questions.get(r["id"]), permission=asked.get(r["id"]),
                            spawn=spawn_out(meta) if r["kind"] == "spawn" else None,
                            reply_to=encode("post", r["reply_to"]), side_of=encode("post", r["side_of"]),
@@ -510,11 +525,13 @@ def open_dm(body: NewDM, w: Workspace = Depends(workspace), p=Depends(actor), c:
 @router.get("/workspaces/{ws}/channels/{ch}/threads", response_model=Page[ThreadOut], tags=["conversations"])
 def list_threads(ch: str, after: str | None = None, limit: int = Query(30, ge=1, le=100),
                  w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
-                 x=Depends(core)):
-    """A channel's threads, the latest activity first, each with what's unread for you."""
+                 x=Depends(core), archived: bool | None = None):
+    """A channel's threads, the latest activity first, each with what's unread for you; only archived ones or only
+    open ones with `archived` (MB-638)."""
     channel = visible(c, w, p, decode("channel", ch))
     before = cursor(after)
-    rows = c.execute(f"""SELECT * FROM messages WHERE channel_id = ? AND thread_id IS NULL AND deleted = 0
+    which = "" if archived is None else "AND archived_at IS NOT NULL" if archived else "AND archived_at IS NULL"
+    rows = c.execute(f"""SELECT * FROM messages WHERE channel_id = ? AND thread_id IS NULL AND deleted = 0 {which}
                          {"AND last_post_id < ?" if before else ""} ORDER BY last_post_id DESC LIMIT ?""",
                      (channel["id"], *([before] if before else []), limit + 1)).fetchall()
     more = len(rows) > limit
@@ -625,6 +642,17 @@ def rename_thread(thr: str, body: ThreadChanges, w: Workspace = Depends(workspac
     return thread_out(c, x, p.member_id, board.message(c, root["id"]))
 
 
+def archive_thread(thr: str, *, archive: bool, w: Workspace, p, c: sqlite3.Connection, x) -> ThreadOut:
+    """ArchiveThread's and RestoreThread's work (MB-638): a person's, anyone in the workspace but guests (a DM's
+    people, as only they see it). Again on one that already is answers it as it is."""
+    root = thread_row(c, w, p, thr)
+    if w.role == "guest":
+        raise ApiError(403, "forbidden", "a guest can't archive or restore a thread")
+    with core_db.transaction(c):
+        (board.archive_thread if archive else board.restore_thread)(c, root["id"], p.member_id)
+    return thread_out(c, x, p.member_id, board.message(c, root["id"]))
+
+
 @router.get("/workspaces/{ws}/threads/{thr}/pins", response_model=list[PinOut], tags=["conversations"])
 def list_pins(thr: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Links pinned to the thread, first first. Pin one by posting `/pin <link> [title]` in it, and
@@ -714,21 +742,24 @@ def reply(thr: str, body: NewPost, request: Request, idempotency_key: str | None
 
 def post_reply(thr: str, body: NewPost, request: Request, idempotency_key: str | None, w: Workspace, p,
                c: sqlite3.Connection, x, *, attachments: list[tuple[int, int | None]] | None = None, rows=None,
-               then=None):
+               then=None, author: int | None = None):
     """reply's work. A typed post gives its files as `attachments`, checked, its blocks as `rows` (board.post writes
     them), and `then(post id)`, which writes what else it has in the same transaction once an ordinary post is made
-    (not a command's)."""
+    (not a command's). `author`: another member it's from, an extension's robot posted by the node that runs it
+    (EXT-83), whose words never run as a command; the caller's access to the thread is what's checked."""
     root = thread_row(c, w, p, thr)
+    board.writable(c, root["id"])   # (a slash command in it too)
     attachments = attachable(c, request, w, p, body.files) if attachments is None else attachments
     reply_to = decode("post", body.reply_to) if body.reply_to else None
     side_of = decode("post", body.side_of) if body.side_of else None
     item = task(c, w, body.item)
 
     def make():
-        mid = command(c, p, body.text, root["id"], root["channel_id"], registry=_registry(request),
-                      workspace_id=w.id, ctx=request.app.state.ctx)
+        mid = None if author is not None else command(c, p, body.text, root["id"], root["channel_id"],
+                                                      registry=_registry(request), workspace_id=w.id,
+                                                      ctx=request.app.state.ctx)
         if mid is None:
-            mid = board.post(c, root["channel_id"], p.member_id, body.text, thread_id=root["id"],
+            mid = board.post(c, root["channel_id"], author or p.member_id, body.text, thread_id=root["id"],
                              attachments=attachments, reply_to=reply_to, side_of=side_of, side=body.side,
                              also_in_thread=body.also_in_thread, item_id=item, blocks=body.blocks, rows=rows)
             if then is not None:

@@ -454,7 +454,7 @@ first post `thread_for` makes.
   backfill has read them.
 - **On a post:** `PostOut.item` and `ThreadOut.item` (the first post's) are `{id, ref, title, state,
   category}`, or null. `PostOut.items` is every item the post is about, once each: `item` first, then those
-  its text names in the order written. The typed `Post` has the same as `item` and `about`.
+  its text names in the order written. The typed `Post` has the same as `item` and `links` (with pages outside Pointman, EXT-83).
 - **On the item:** `GET …/items/{item}/posts` lists them newest first, each with its thread, paged
   (`next` → `after`); `elsewhere=true` leaves out the item's own thread. Only posts in channels are
   listed: a DM's post can carry or name an item, but the item's card is the workspace's. `ItemOut.post_count`

@@ -36,11 +36,17 @@ message Member {
   optional AgentSession session = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Everything the apps unlock is open to them, for testing.
   optional bool unlock_all = 14;
+  // The extension a robot is the own account of (EXT-83): what the extension posts comes from it. Its handle is the
+  // extension's id, its name the extension's; it holds no token. Unset for any other member.
+  optional ExtensionId extension = 15 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   enum Kind {
     KIND_UNSPECIFIED = 0;
     KIND_PERSON = 1;
     KIND_AGENT = 2;
+    // Automated, not an LLM (James, 6914 [21169]): core's own @board, a machine's node (@mac), an extension's own
+    // account (@spacesheep, with `extension`). Never woken by a mention, and listed apart from agents.
+    KIND_ROBOT = 3;
   }
   enum Role {
     ROLE_UNSPECIFIED = 0;

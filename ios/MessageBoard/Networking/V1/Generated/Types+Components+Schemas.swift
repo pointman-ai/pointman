@@ -6778,6 +6778,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/alsoInThread`.
             internal var alsoInThread: Swift.Bool?
+            /// The extension it comes from, posted by the node that runs it: its author is that extension's own member (EXT-83). Only that node may set it, and a node's token posts only with it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreatePostRequest/asExtension`.
+            internal var asExtension: Components.Schemas.ExtensionId?
             /// What it says, in order, at least one block: its words first, as a string (a text block), then any others as JSON. A heading `{"text": {"markdown": "Release 18", "heading": {"level": 2}}}`, a table `{"chart": {"type": "TYPE_TABLE", "title": "Checks", "data": {"columns": ["Check", "Result"], "rows": [["iOS", "pass"]], "row_ids": ["ios"]}}}`, a stat `{"chart": {"type": "TYPE_STAT", "title": "Tests", "data": {"columns": ["value"], "rows": [[1584]]}, "encoding": {"y": {"field": "value"}}, "tone": "TONE_GOOD"}}`, a bar chart `{"chart": {"type": "TYPE_BAR", "title": "Runs", "data": {"columns": ["day", "runs"], "rows": [["Mon", 12], ["Tue", 9]]}, "encoding": {"x": {"field": "day", "type": "FIELD_TYPE_NOMINAL"}, "y": {"field": "runs", "type": "FIELD_TYPE_QUANTITATIVE"}}, "palette": "PALETTE_CATEGORICAL"}}`, a list `{"list": {"style": "STYLE_ROWS", "items": [{"id": "a", "title": "MB-12", "subtitle": "In review"}]}}`, a diff `{"code": {"diff": {"files": [{"path": "a.py", "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+b"}]}}}`. A decision that's a person's is an Ask block with a choice, `{"ask": {"choice": {"options": ["A", "B"], "pick": 2}}}`: 2 to 4 short options and your pick, for whom the post @mentions, the words saying why. Their answer comes as a reply that mentions you.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/blocks`.
@@ -6786,6 +6790,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/expect`.
             internal var expect: Swift.String?
+            /// Pages outside Pointman it links, by their https link: chips under it that open them (EXT-83).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreatePostRequest/links`.
+            internal var links: [Swift.String]?
             /// People who must do something (run a command, approve, sign in), by handle or id: it stays in their Needs you until they reply in the thread. Ways forward to pick from are a decision instead.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/needs`.
@@ -6810,6 +6818,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/task`.
             internal var task: Components.Schemas.TaskRef?
+            /// Other tasks it's about, by id or ref (MB-12), beside those its words name; `task` stays the one it's filed under.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreatePostRequest/tasks`.
+            internal var tasks: [Components.Schemas.TaskRef]?
             /// The thread.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/thread`.
@@ -6824,54 +6836,66 @@ extension Components {
             ///
             /// - Parameters:
             ///   - alsoInThread: With a side thread: shown in the main stream too.
+            ///   - asExtension: The extension it comes from, posted by the node that runs it: its author is that extension's own member (EXT-83). Only that node may set it, and a node's token posts only with it.
             ///   - blocks: What it says, in order, at least one block: its words first, as a string (a text block), then any others as JSON. A heading `{"text": {"markdown": "Release 18", "heading": {"level": 2}}}`, a table `{"chart": {"type": "TYPE_TABLE", "title": "Checks", "data": {"columns": ["Check", "Result"], "rows": [["iOS", "pass"]], "row_ids": ["ios"]}}}`, a stat `{"chart": {"type": "TYPE_STAT", "title": "Tests", "data": {"columns": ["value"], "rows": [[1584]]}, "encoding": {"y": {"field": "value"}}, "tone": "TONE_GOOD"}}`, a bar chart `{"chart": {"type": "TYPE_BAR", "title": "Runs", "data": {"columns": ["day", "runs"], "rows": [["Mon", 12], ["Tue", 9]]}, "encoding": {"x": {"field": "day", "type": "FIELD_TYPE_NOMINAL"}, "y": {"field": "runs", "type": "FIELD_TYPE_QUANTITATIVE"}}, "palette": "PALETTE_CATEGORICAL"}}`, a list `{"list": {"style": "STYLE_ROWS", "items": [{"id": "a", "title": "MB-12", "subtitle": "In review"}]}}`, a diff `{"code": {"diff": {"files": [{"path": "a.py", "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+b"}]}}}`. A decision that's a person's is an Ask block with a choice, `{"ask": {"choice": {"options": ["A", "B"], "pick": 2}}}`: 2 to 4 short options and your pick, for whom the post @mentions, the words saying why. Their answer comes as a reply that mentions you.
             ///   - expect: Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board @mentions you once to ask where it stands.
+            ///   - links: Pages outside Pointman it links, by their https link: chips under it that open them (EXT-83).
             ///   - needs: People who must do something (run a command, approve, sign in), by handle or id: it stays in their Needs you until they reply in the thread. Ways forward to pick from are a decision instead.
             ///   - replyTo: The post it answers, in the same thread.
             ///   - requestId: The same id on a retry answers with the post it made the first time, never a second one.
             ///   - side: In reply_to's side thread: reply_to's own, or reply_to's when it's in the main stream.
             ///   - sideOf: The main-stream post whose side thread it goes in.
             ///   - task: The task it's about: its id or ref (MB-12). Tasks its text blocks name are found by themselves.
+            ///   - tasks: Other tasks it's about, by id or ref (MB-12), beside those its words name; `task` stays the one it's filed under.
             ///   - thread: The thread.
             ///   - waitingOn: Whom you're waiting on, by handle or id: the thread's status shows it.
             ///   - workspace:
             internal init(
                 alsoInThread: Swift.Bool? = nil,
+                asExtension: Components.Schemas.ExtensionId? = nil,
                 blocks: [Components.Schemas.Block],
                 expect: Swift.String? = nil,
+                links: [Swift.String]? = nil,
                 needs: [Components.Schemas.MemberRef]? = nil,
                 replyTo: Components.Schemas.PostId? = nil,
                 requestId: Swift.String? = nil,
                 side: Swift.Bool? = nil,
                 sideOf: Components.Schemas.PostId? = nil,
                 task: Components.Schemas.TaskRef? = nil,
+                tasks: [Components.Schemas.TaskRef]? = nil,
                 thread: Components.Schemas.ThreadId,
                 waitingOn: [Components.Schemas.MemberRef]? = nil,
                 workspace: Components.Schemas.WorkspaceId? = nil
             ) {
                 self.alsoInThread = alsoInThread
+                self.asExtension = asExtension
                 self.blocks = blocks
                 self.expect = expect
+                self.links = links
                 self.needs = needs
                 self.replyTo = replyTo
                 self.requestId = requestId
                 self.side = side
                 self.sideOf = sideOf
                 self.task = task
+                self.tasks = tasks
                 self.thread = thread
                 self.waitingOn = waitingOn
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
                 case alsoInThread
+                case asExtension
                 case blocks
                 case expect
+                case links
                 case needs
                 case replyTo
                 case requestId
                 case side
                 case sideOf
                 case task
+                case tasks
                 case thread
                 case waitingOn
                 case workspace
@@ -19321,6 +19345,10 @@ extension Components {
             internal var description: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Member/despawnedAt`.
             internal var despawnedAt: Foundation.Date?
+            /// The extension a robot is the own account of (EXT-83): what the extension posts comes from it. Its handle is the extension's id, its name the extension's; it holds no token. Unset for any other member.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Member/extension`.
+            internal var _extension: Components.Schemas.ExtensionId?
             /// Without the @.
             ///
             /// - Remark: Generated from `#/components/schemas/Member/handle`.
@@ -19359,6 +19387,7 @@ extension Components {
             ///   - avatarUrl: Their picture, a 512 px square WebP, signed; unset: their initials.
             ///   - description: Their profile: what they work on, what they're good at.
             ///   - despawnedAt:
+            ///   - _extension: The extension a robot is the own account of (EXT-83): what the extension posts comes from it. Its handle is the extension's id, its name the extension's; it holds no token. Unset for any other member.
             ///   - handle: Without the @.
             ///   - id:
             ///   - kind:
@@ -19373,6 +19402,7 @@ extension Components {
                 avatarUrl: Swift.String? = nil,
                 description: Swift.String? = nil,
                 despawnedAt: Foundation.Date? = nil,
+                _extension: Components.Schemas.ExtensionId? = nil,
                 handle: Swift.String? = nil,
                 id: Components.Schemas.MemberId? = nil,
                 kind: Components.Schemas.MemberKind? = nil,
@@ -19387,6 +19417,7 @@ extension Components {
                 self.avatarUrl = avatarUrl
                 self.description = description
                 self.despawnedAt = despawnedAt
+                self._extension = _extension
                 self.handle = handle
                 self.id = id
                 self.kind = kind
@@ -19402,6 +19433,7 @@ extension Components {
                 case avatarUrl
                 case description
                 case despawnedAt
+                case _extension = "extension"
                 case handle
                 case id
                 case kind
@@ -19429,7 +19461,7 @@ extension Components {
                 case value
             }
         }
-        /// Known values: KIND_UNSPECIFIED, KIND_PERSON, KIND_AGENT
+        /// Known values: KIND_UNSPECIFIED, KIND_PERSON, KIND_AGENT, KIND_ROBOT
         ///
         /// - Remark: Generated from `#/components/schemas/MemberKind`.
         internal typealias MemberKind = Swift.String
@@ -24505,10 +24537,6 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/Post`.
         internal struct Post: Codable, Hashable, Sendable {
-            /// tasks and the rest it's about: carried or named (MB-618)
-            ///
-            /// - Remark: Generated from `#/components/schemas/Post/about`.
-            internal var about: [Components.Schemas.ObjectId]?
             /// - Remark: Generated from `#/components/schemas/Post/alsoInThread`.
             internal var alsoInThread: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/Post/author`.
@@ -24521,10 +24549,14 @@ extension Components {
             internal var editedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Post/id`.
             internal var id: Components.Schemas.PostId?
-            /// Its own task, epic or project: the one it carries, or whose own thread it's in. It's in `about` too, first.
+            /// Its own task, epic or project: the one it carries, or whose own thread it's in. A task's in `tasks` too, first.
             ///
             /// - Remark: Generated from `#/components/schemas/Post/item`.
             internal var item: Components.Schemas.ObjectId?
+            /// Pages outside Pointman it links (EXT-83): chips under it that open them.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Post/links`.
+            internal var links: [Swift.String]?
             /// the computer an agent posted from
             ///
             /// - Remark: Generated from `#/components/schemas/Post/machine`.
@@ -24535,25 +24567,29 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Post/sideOf`.
             internal var sideOf: Components.Schemas.PostId?
+            /// The tasks it's about, once each: those it was given and those its words name (MB-618, EXT-83). Tasks only: an epic or project it names is in its words' references (a TextRef whose object is it), still lists this post among its own, and `item` can be one, so there's no list for them (shipwright, 6914 [21189]).
+            ///
+            /// - Remark: Generated from `#/components/schemas/Post/tasks`.
+            internal var tasks: [Components.Schemas.TaskId]?
             /// - Remark: Generated from `#/components/schemas/Post/thread`.
             internal var thread: Components.Schemas.ThreadId?
             /// Creates a new `Post`.
             ///
             /// - Parameters:
-            ///   - about: tasks and the rest it's about: carried or named (MB-618)
             ///   - alsoInThread:
             ///   - author:
             ///   - blocks:
             ///   - createdAt:
             ///   - editedAt:
             ///   - id:
-            ///   - item: Its own task, epic or project: the one it carries, or whose own thread it's in. It's in `about` too, first.
+            ///   - item: Its own task, epic or project: the one it carries, or whose own thread it's in. A task's in `tasks` too, first.
+            ///   - links: Pages outside Pointman it links (EXT-83): chips under it that open them.
             ///   - machine: the computer an agent posted from
             ///   - replyTo:
             ///   - sideOf: in that post's side thread
+            ///   - tasks: The tasks it's about, once each: those it was given and those its words name (MB-618, EXT-83). Tasks only: an epic or project it names is in its words' references (a TextRef whose object is it), still lists this post among its own, and `item` can be one, so there's no list for them (shipwright, 6914 [21189]).
             ///   - thread:
             internal init(
-                about: [Components.Schemas.ObjectId]? = nil,
                 alsoInThread: Swift.Bool? = nil,
                 author: Components.Schemas.MemberId? = nil,
                 blocks: [Components.Schemas.Block]? = nil,
@@ -24561,12 +24597,13 @@ extension Components {
                 editedAt: Foundation.Date? = nil,
                 id: Components.Schemas.PostId? = nil,
                 item: Components.Schemas.ObjectId? = nil,
+                links: [Swift.String]? = nil,
                 machine: Components.Schemas.MachineId? = nil,
                 replyTo: Components.Schemas.PostId? = nil,
                 sideOf: Components.Schemas.PostId? = nil,
+                tasks: [Components.Schemas.TaskId]? = nil,
                 thread: Components.Schemas.ThreadId? = nil
             ) {
-                self.about = about
                 self.alsoInThread = alsoInThread
                 self.author = author
                 self.blocks = blocks
@@ -24574,13 +24611,14 @@ extension Components {
                 self.editedAt = editedAt
                 self.id = id
                 self.item = item
+                self.links = links
                 self.machine = machine
                 self.replyTo = replyTo
                 self.sideOf = sideOf
+                self.tasks = tasks
                 self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
-                case about
                 case alsoInThread
                 case author
                 case blocks
@@ -24588,9 +24626,11 @@ extension Components {
                 case editedAt
                 case id
                 case item
+                case links
                 case machine
                 case replyTo
                 case sideOf
+                case tasks
                 case thread
             }
         }

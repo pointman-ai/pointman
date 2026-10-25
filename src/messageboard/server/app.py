@@ -86,7 +86,7 @@ class Principal:
     role: str
     member_id: int
     handle: str
-    kind: str            # human | agent
+    kind: str            # human | agent | robot (a node's token: its machine's own member, EXT-83)
     member_name: str
     token_id: int | None = None
     token_kind: str | None = None   # app | node | agent (db.migrate_workspaces); read, a read card's (approvals.py)
@@ -1058,7 +1058,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return p
 
     def principal(p: Principal = Depends(token_principal)) -> Principal:
-        if p.kind == "agent" and p.role not in ("daemon", "admin") and not AGENT_REST:
+        if p.kind != "human" and p.role not in ("daemon", "admin") and not AGENT_REST:
             # agents use the board through MCP (where each session is identified), never the REST API
             raise HTTPException(403, "agents use Pointman through its MCP server (/mcp), not the REST API")
         return p

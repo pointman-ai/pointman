@@ -434,7 +434,9 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
         let history = core.history.lock().unwrap();
         history
             .iter()
-            .filter(|f| f["path"].as_str().is_some_and(|p| p.starts_with("/v1/node/channels/")))
+            .filter(|f| {
+                f["path"].as_str().is_some_and(|p| p.ends_with("/posts") || p.starts_with("/v1/node/channels/"))
+            })
             .cloned()
             .collect()
     };
@@ -472,6 +474,9 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
         post(thr(5), "  "),
         json!(["board.post", {"thread": thr(5), "text": "Nightly: all green", "blocks": stats}]),
         json!(["board.post", {"thread": thr(5), "text": "Nightly", "blocks": {"name": "stat"}}]),
+        json!(["board.post", {"thread": thr(5), "text": "A comment on your page", "tasks": [{"ref": "EXT-83"}],
+                              "links": ["https://spacesheep.dev/space/971ae1ce?comment=49a23c7f"]}]),
+        json!(["board.post", {"thread": thr(5), "text": "x", "links": ["http://example.com"]}]),
     ]);
     let calls = json!([["GET", "/v1/node/messages/4401"]]);
     let answers = posts_job(&mut core, &ctl, &node, 531, json!({"post": false, "asks": asks, "calls": calls})).await;
@@ -485,23 +490,30 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     assert_eq!(answers[1]["result"], json!({"post": {"value": "post_4401"}}), "{answers}");
     let refused = |n: usize| answers[n]["error"]["message"].as_str().unwrap_or("").to_string();
     assert_eq!(refused(2), "board.post posts text, never a slash command");
-    assert_eq!(refused(3), "no thread 404: no such message");
+    assert_eq!(refused(3), "core didn't take the post: no such thread");
     assert_eq!(refused(4), "board.post needs the thread to post in (thr_<number>)");
     assert_eq!(refused(5), "board.post needs the text to post");
     // with blocks under its text (James, thread 649 [16650]): passed to core, which checks them
     assert_eq!(answers[6]["result"], json!({"post": {"value": "post_4401"}}), "{answers}");
     assert!(refused(7).starts_with("board.post: "), "blocks that aren't a list of blocks: {}", refused(7));
-    // as the machine, through core's node route for posting in the thread's channel; once each
+    // what it links and the tasks it's about (EXT-83); an http link is refused before core is asked
+    assert_eq!(answers[8]["result"], json!({"post": {"value": "post_4401"}}), "{answers}");
+    assert!(refused(9).starts_with("board.post: "), "an http link: {}", refused(9));
+    // from the extension's own robot (EXT-83): CreatePost with as_extension, in the node's workspace; once each
     let posted = posted_in_core(&core);
-    assert_eq!(posted.len(), 2, "{posted:?}");
-    assert_eq!(posted[0]["method"], "POST");
-    assert_eq!(posted[0]["path"], "/v1/node/channels/3/messages");
-    assert_eq!(posted[0]["body"], json!({"body": text, "thread_id": 5}));
-    assert_eq!(posted[1]["body"], json!({"body": "Nightly: all green", "thread_id": 5, "blocks": stats}));
+    assert_eq!(posted.len(), 4, "{posted:?}");
+    assert!(posted.iter().all(|p| p["method"] == "POST" && p["path"] == "/v1/workspaces/ws_1/posts"), "{posted:?}");
+    let words = |t: &str| json!([{"text": {"markdown": t}}]);
+    assert_eq!(posted[0]["body"], json!({"thread": thr(5), "blocks": words(text), "asExtension": {"value": "demo"}}));
+    let mut with_stats = words("Nightly: all green");
+    with_stats.as_array_mut().unwrap().extend(stats.as_array().unwrap().iter().cloned());
+    assert_eq!(posted[2]["body"]["blocks"], with_stats);
+    assert_eq!(posted[3]["body"]["tasks"], json!([{"ref": "EXT-83"}]));
+    assert_eq!(posted[3]["body"]["links"], json!(["https://spacesheep.dev/space/971ae1ce?comment=49a23c7f"]));
     // kept as its own post, which it reads back
     assert_eq!(std::fs::read_to_string(dir.path("state/extension-posts/demo.json")).unwrap(), "[4401]");
-    assert_eq!(answers[8]["result"]["status"], 200, "{answers}");
-    assert_eq!(answers[8]["result"]["body"]["id"], 4401, "{answers}");
+    assert_eq!(answers[10]["result"]["status"], 200, "{answers}");
+    assert_eq!(answers[10]["result"]["body"]["id"], 4401, "{answers}");
 }
 
 /// EXT-62 (James, thread 18342 [18417]): an extension keeps its own files in the workspace and reads them back,

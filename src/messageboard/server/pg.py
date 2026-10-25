@@ -603,6 +603,9 @@ CREATE INDEX IF NOT EXISTS messages_reply_to ON messages(reply_to) WHERE reply_t
 -- the project item a post is about (create_post's task, MB-526): a post in an item's own thread is its by default
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS item_id bigint;
 CREATE INDEX IF NOT EXISTS messages_item ON messages(item_id, id) WHERE item_id IS NOT NULL;
+-- an archived thread (MB-638), on its first post: read as before, and nothing changes in it until a person restores it
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS archived_at double precision;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS archived_by bigint REFERENCES members(id);
 -- decisions put to someone (the inbox's `needs`: board.inbox), as messages_needs is for posts that name them
 CREATE INDEX IF NOT EXISTS messages_decisions ON messages(id) WHERE (meta::jsonb #> '{decision,for}') IS NOT NULL;
 CREATE INDEX IF NOT EXISTS messages_channel ON messages(channel_id, id);
@@ -704,6 +707,8 @@ CREATE TABLE IF NOT EXISTS syncs (
     paused integer NOT NULL DEFAULT 0,
     last_synced_at double precision
 );
+-- a sync its thread's archiving paused (MB-638), which restoring it resumes; one a person paused stays paused
+ALTER TABLE syncs ADD COLUMN IF NOT EXISTS paused_by_archive boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS thread_reads (
     member_id bigint NOT NULL REFERENCES members(id),
     thread_id bigint NOT NULL REFERENCES messages(id),
@@ -1262,6 +1267,9 @@ ALTER TABLE uploads ADD COLUMN IF NOT EXISTS workspace_id bigint;
 -- newest first; NULL once they're stored (an upload of the same bytes clears it)
 ALTER TABLE blobs ADD COLUMN IF NOT EXISTS held_on jsonb;
 ALTER TABLE members ADD COLUMN IF NOT EXISTS unlock_all integer NOT NULL DEFAULT 0;
+-- a robot that's an extension's own account (EXT-83): its id; what the extension posts comes from it
+ALTER TABLE members ADD COLUMN IF NOT EXISTS extension text;
+CREATE UNIQUE INDEX IF NOT EXISTS members_extension ON members(extension) WHERE extension IS NOT NULL;
 ALTER TABLE vault_items ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAULT 1;
 ALTER TABLE requests ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAULT 1;
 ALTER TABLE requests ADD COLUMN IF NOT EXISTS parent_id bigint;
@@ -1363,6 +1371,17 @@ CREATE OR REPLACE TRIGGER events_post_changed AFTER UPDATE OF body, meta, title,
                        OR new.meta IS DISTINCT FROM old.meta OR new.title IS DISTINCT FROM old.title
                        OR new.updated_at IS DISTINCT FROM old.updated_at))
     EXECUTE FUNCTION events_post();
+-- a thread archived or restored (MB-638): thread.archived or thread.restored, its first post the subject
+CREATE OR REPLACE FUNCTION events_thread_archived() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO events (at, workspace_id, channel_id, kind, subject)
+    VALUES (mb_now(), (SELECT workspace_id FROM channels WHERE id = new.channel_id), new.channel_id,
+            CASE WHEN new.archived_at IS NULL THEN 'thread.restored' ELSE 'thread.archived' END, new.id);
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_thread_archived AFTER UPDATE OF archived_at ON messages
+    FOR EACH ROW WHEN (new.thread_id IS NULL AND new.archived_at IS DISTINCT FROM old.archived_at)
+    EXECUTE FUNCTION events_thread_archived();
 CREATE OR REPLACE TRIGGER events_reaction_added AFTER INSERT ON reactions
     FOR EACH ROW EXECUTE FUNCTION events_reaction();
 CREATE OR REPLACE TRIGGER events_reaction_removed AFTER DELETE ON reactions
@@ -1727,6 +1746,24 @@ CREATE TABLE IF NOT EXISTS items (
     channel_id bigint,
     UNIQUE (workspace_id, ref)
 );
+-- the tasks a post was given besides its own (EXT-83: CreatePost's and board.post's tasks), in the order given;
+-- with its own (messages.item_id) and those its words name (text_refs), what it's about (projects.about)
+CREATE TABLE IF NOT EXISTS post_tasks (
+    post_id bigint NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    item_id bigint NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    at integer NOT NULL,
+    PRIMARY KEY (post_id, item_id)
+);
+CREATE INDEX IF NOT EXISTS post_tasks_item ON post_tasks(item_id);
+-- the pages outside Pointman a post links (EXT-83: CreatePost's and board.post's links), https, in the order given;
+-- by url, every post that links a page (shipwright, 6914 [21221])
+CREATE TABLE IF NOT EXISTS post_links (
+    post_id bigint NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    url text NOT NULL,
+    at integer NOT NULL,
+    PRIMARY KEY (post_id, url)
+);
+CREATE INDEX IF NOT EXISTS post_links_url ON post_links(url);
 CREATE INDEX IF NOT EXISTS items_project ON items(workspace_id, project_id, category);
 CREATE INDEX IF NOT EXISTS items_owner ON items(owner_id);
 CREATE INDEX IF NOT EXISTS items_sprint ON items(sprint_id);
@@ -2381,13 +2418,24 @@ CREATE OR REPLACE TRIGGER search_outbox_items_delete AFTER DELETE ON items
 CREATE OR REPLACE FUNCTION tokens_kind() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     UPDATE tokens SET kind = CASE WHEN role = 'daemon' THEN 'node'
-                                  WHEN member_id IN (SELECT id FROM members WHERE kind = 'agent') THEN 'agent'
+                                  WHEN member_id IN (SELECT id FROM members WHERE kind IN ('agent', 'robot'))
+                                       THEN 'agent'
                                   ELSE 'app' END
         WHERE id = new.id;
     RETURN NULL;
 END $$;
 CREATE OR REPLACE TRIGGER tokens_kind AFTER INSERT ON tokens
     FOR EACH ROW WHEN (new.kind IS NULL) EXECUTE FUNCTION tokens_kind();
+-- an extension's robot holds no token (EXT-83): what the extension posts comes through the node that runs it
+CREATE OR REPLACE FUNCTION tokens_not_extensions() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM members WHERE id = new.member_id AND extension IS NOT NULL) THEN
+        RAISE EXCEPTION 'an extension''s robot holds no token';
+    END IF;
+    RETURN new;
+END $$;
+CREATE OR REPLACE TRIGGER tokens_not_extensions BEFORE INSERT OR UPDATE OF member_id ON tokens
+    FOR EACH ROW EXECUTE FUNCTION tokens_not_extensions();
 
 -- terminals from the apps (terminals.py, docs/dev/terminals.md, MB-259). A question an agent's pane is
 -- blocked on, as a card in its thread (the post's `question`): a change of state is a question.updated
@@ -2753,7 +2801,7 @@ CREATE OR REPLACE FUNCTION members_join_the_workspace() RETURNS trigger LANGUAGE
 BEGIN
     IF (SELECT COUNT(*) FROM workspaces) = 1 THEN
         INSERT INTO workspace_members (workspace_id, member_id, role, joined_at)
-            VALUES (1, new.id, CASE WHEN new.kind = 'agent' THEN 'agent'
+            VALUES (1, new.id, CASE WHEN new.kind IN ('agent', 'robot') THEN 'agent'
                 WHEN NOT EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = 1
                                  AND role = 'owner') THEN 'owner'
                 ELSE 'member' END, new.created_at)
@@ -3187,6 +3235,11 @@ CREATE TABLE IF NOT EXISTS owned_machines (
 CREATE UNIQUE INDEX IF NOT EXISTS owned_machines_name ON owned_machines(lower(machine));
 CREATE INDEX IF NOT EXISTS owned_machines_member ON owned_machines(member_id);
 CREATE UNIQUE INDEX IF NOT EXISTS owned_machines_token ON owned_machines(token_id) WHERE token_id IS NOT NULL;
+-- robots (EXT-83): core's own @board and @github, and each machine's node (owned_machines.node_id, a node token's:
+-- @mac)
+UPDATE members SET kind = 'robot' WHERE kind = 'agent' AND session_id IS NULL AND spawned_by IS NULL
+    AND (handle IN ('board', 'github') OR id IN (SELECT node_id FROM owned_machines)
+         OR id IN (SELECT member_id FROM tokens WHERE kind = 'node' OR role = 'daemon'));
 DO $$
 DECLARE t text;
 BEGIN

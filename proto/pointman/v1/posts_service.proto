@@ -31,6 +31,10 @@ service PostService {
   // Post in a thread: the answer first, then the blocks.
   rpc CreatePost(CreatePostRequest) returns (CreatePostResponse) {
     option (pointman.v1.always_load) = true;
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    // only for an extension it runs, its post's as_extension (EXT-83): core refuses a node's post without one
+    option (pointman.v1.callers) = CALLER_NODE;
   }
 
   // A thread's main stream, oldest first (or newest first), a post's side thread, or the posts about a task; with
@@ -166,7 +170,15 @@ message CreatePostRequest {
   }];
   // Whom you're waiting on, by handle or id: the thread's status shows it.
   repeated MemberRef waiting_on = 12;
+  // Other tasks it's about, by id or ref (MB-12), beside those its words name; `task` stays the one it's filed under.
+  repeated TaskRef tasks = 13 [(buf.validate.field).repeated.max_items = 10];
+  // The extension it comes from, posted by the node that runs it: its author is that extension's own member
+  // (EXT-83). Only that node may set it, and a node's token posts only with it.
+  optional ExtensionId as_extension = 14 [(pointman.v1.set_by) = CALLER_NODE];
+  // Pages outside Pointman it links, by their https link: chips under it that open them (EXT-83).
+  repeated string links = 15 [(buf.validate.field).repeated = {max_items: 10, items: {string: {pattern: "^https://\\S+$", max_len: 2048}}}];
 }
+
 
 message ListPostsRequest {
   WorkspaceId workspace = 1;

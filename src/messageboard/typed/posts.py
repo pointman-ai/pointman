@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from pointman.v1 import conversations_pb2, ids_pb2, posts_service_pb2
 
-from ..server import board, decisions, thread_status
+from ..server import board, decisions, ext_commands, node_binding, robots, thread_status
 from ..server import db as core_db
 from ..server.v1 import conversations as v1_conv
 from ..server.v1.common import ApiError
@@ -22,7 +22,7 @@ from .routes import Call
 
 def post_pb(q, about: dict[int, ids_pb2.ObjectId] | None = None, rows: list | None = None,
             by_handle: dict[str, int] | None = None) -> conversations_pb2.Post:
-    """Today's PostOut as a Post: its ids, author, times, what it's about (its own item too), and its blocks, its
+    """Today's PostOut as a Post: its ids, author, times, what it links (its own item too), and its blocks, its
     `rows`, the drawn ones filled in from its records (`by_handle`: members' ids by handle, for who asked, answered
     or tapped)."""
     out = conversations_pb2.Post(id=ids_pb2.PostId(value=q.id), thread=ids_pb2.ThreadId(value=q.thread),
@@ -36,9 +36,11 @@ def post_pb(q, about: dict[int, ids_pb2.ObjectId] | None = None, rows: list | No
     out.also_in_thread = bool(getattr(q, "also_in_thread", False))
     if q.machine:
         out.machine.value = q.machine
-    for i in q.items if about else []:   # its own item first, then those its words name (MB-618)
-        if convert.number(i.id) in about:
-            out.about.append(about[convert.number(i.id)])
+    for i in q.items if about else []:   # its own task first, then those it's given or its words name (MB-618)
+        o = about.get(convert.number(i.id))
+        if o is not None and o.HasField("task"):   # tasks only: an epic or project is in its words' refs
+            out.tasks.append(o.task)
+    out.links.extend(q.links or [])   # pages outside Pointman (EXT-83)
     if q.item and about and convert.number(q.item.id) in about:   # its own: carried, or its thread's
         out.item.CopyFrom(about[convert.number(q.item.id)])
     out.blocks.extend(rows or [])
@@ -118,8 +120,18 @@ def extras(x: Call, req):
         needs.append(m["id"])
     waiting = [handle_of(x, ref, "waiting_on") for ref in req.waiting_on]
     expect = expect_words(req.expect) if req.HasField("expect") else None
+    # the tasks it's given besides its own, and the pages it links (EXT-83), checked before it's made
+    given = list(dict.fromkeys(v1_conv.task(x.c, x.w, item_key(t)) for t in getattr(req, "tasks", [])))
+    links = list(dict.fromkeys(getattr(req, "links", [])))
 
     def then(mid: int) -> None:
+        own = board.message(x.c, mid)["item_id"]
+        for at, item in enumerate(i for i in given if i != own):
+            x.c.execute("INSERT INTO post_tasks (post_id, item_id, at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                        (mid, item, at))
+        for at, url in enumerate(links):
+            x.c.execute("INSERT INTO post_links (post_id, url, at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                        (mid, url, at))
         if choice is not None:
             decisions.attach(x.c, mid, *choice)
         if needs:
@@ -134,17 +146,36 @@ def extras(x: Call, req):
     return then
 
 
+def node_post(req: posts_service_pb2.CreatePostRequest, x: Call) -> str | None:
+    """A node posts only for an extension it runs (EXT-83, shipwright 6914 [21151]): that extension's id, else refused.
+    None for anyone else (the routes refuse `as_extension` from them: it's set_by the node)."""
+    if not node_binding.is_node(x.p):
+        return None
+    if not req.HasField("as_extension"):
+        raise ApiError(403, "forbidden", "a node posts only for an extension it runs: as_extension names it")
+    ext = req.as_extension.value
+    machine = node_binding.machine_of(x.c, x.p.token_id)
+    if not machine or machine not in ext_commands.machines_running(x.c, ext):
+        raise ApiError(403, "forbidden", f"as_extension: {machine or 'this node'} isn't running {ext}")
+    return ext
+
+
 def CreatePost(req: posts_service_pb2.CreatePostRequest, x: Call) -> posts_service_pb2.CreatePostResponse:
     """Its words and files as /v1 posts them (its words run as a command, as on every surface), and its blocks as rows,
     its decision, needs and promise (extras) in the same transaction."""
+    ext = node_post(req, x)
     text, attachments = blockrows.check(x, req.blocks)
+    if ext and text.lstrip().startswith("/"):
+        raise ApiError(422, "invalid_request", "an extension's post is words, never a slash command")
     then = extras(x, req)
     body = checked(NewPost, text=text, files=[f"file_{a}" for a, _ in attachments],
                    reply_to=req.reply_to.value if req.HasField("reply_to") else None,
                    side_of=req.side_of.value if req.HasField("side_of") else None, side=req.side,
                    also_in_thread=req.also_in_thread, item=item_key(req.task) if req.HasField("task") else None)
+    author = robots.extension_robot(x.c, x.w.id, ext) if ext else None   # its own robot (EXT-83)
     q = v1_conv.post_reply(req.thread.value, body, x.request, req.request_id if req.HasField("request_id") else None,
-                           x.w, x.p, x.c, x.ctx, attachments=attachments, rows=list(req.blocks), then=then)
+                           x.w, x.p, x.c, x.ctx, attachments=attachments, rows=list(req.blocks), then=then,
+                           author=author)
     q = PostOut.model_validate(q) if isinstance(q, dict) else q
     [post], _ = posts_pb(x.c, [q])
     return posts_service_pb2.CreatePostResponse(post=post, linked=convert.linked(x, post))

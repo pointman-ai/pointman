@@ -45,7 +45,7 @@ struct Avatar: View {
                     .offset(x: size * 0.08, y: size * 0.08)
             }
         }
-        .accessibilityLabel(member.map { "\($0.name)\($0.isAgent ? ", agent" : "")" } ?? "unknown")
+        .accessibilityLabel(member.map { "\($0.name)\($0.isAgent ? ", agent" : $0.isRobot ? ", robot" : "")" } ?? "unknown")
     }
 }
 
@@ -157,13 +157,14 @@ struct MessageRow: View {
 
     private var mine: Bool { message.author?.id == model.me?.id }
 
-    /// the task chips it shows (MB-526, MB-618): none on a deleted post
-    private var chips: [PostTask] { PostTask.chips(on: message, threadTask: threadTask) }
+    /// the chips it shows (MB-526, MB-618, EXT-83): its tasks and its links; none on a deleted post
+    private var chips: [PostChip] { PostChip.on(message, threadTask: threadTask) }
 
-    /// Name and time; the ✦ on the face says agent, and the machine is in the tooltip.
+    /// Name and time; the ✦ on the face says agent, BOT beside the name robot, and the machine is in the tooltip.
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             profileLink { Text(message.author?.name ?? "Someone").fontWeight(.semibold) }
+            if let robot = message.author, robot.isRobot { RobotMark(member: robot) }    // automated (EXT-83)
             Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
                 .help(message.date.formatted(date: .complete, time: .shortened))
             if message.editedAt != nil && !message.isDailies {
@@ -198,13 +199,13 @@ struct MessageRow: View {
                 if showHeader, !chips.isEmpty {
                     // its tasks beside the name and time where they fit (a narrow panel: under them)
                     ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) { header; PostTaskChips(tasks: chips) }
-                        VStack(alignment: .leading, spacing: 5) { header; PostTaskChips(tasks: chips) }
+                        HStack(alignment: .firstTextBaseline, spacing: 6) { header; PostChips(chips: chips) }
+                        VStack(alignment: .leading, spacing: 5) { header; PostChips(chips: chips) }
                     }
                 } else if showHeader {
                     header
                 } else if !chips.isEmpty {
-                    PostTaskChips(tasks: chips)                // under the one before it, by the same person
+                    PostChips(chips: chips)                    // under the one before it, by the same person
                 }
                 if let quote, !message.deleted {
                     ReplyQuoteLine(quote: quote) { onQuote(quote.id) }
@@ -1375,7 +1376,8 @@ final class MentionPicker {
     }
 
     /// Who's in this thread, then this board, then the agents that would answer now; sessions
-    /// working elsewhere, and people who aren't here, once what's typed matches them.
+    /// working elsewhere, and people who aren't here, once what's typed matches them. Robots last,
+    /// under their own heading: a mention wakes none of them (EXT-83).
     func suggestions(for text: String, members: [Member], me: Int?) -> [MentionCandidate] {
         guard let q = Self.query(in: typed ?? text), q != dismissed else { return [] }
         let all = candidates ?? members.filter { $0.id != me }.map(MentionCandidate.init)
@@ -1383,10 +1385,10 @@ final class MentionPicker {
             q.isEmpty || c.handle.hasPrefix(q) || c.name.lowercased().hasPrefix(q) || c.handle.contains("-" + q)
         }
         if q.isEmpty {
-            return Array(all.filter { $0.isHere || ($0.active && $0.session == nil) }.prefix(8))
+            return MentionCandidate.apart(all.filter { $0.isHere || ($0.active && $0.session == nil) })
         }
         let hits = all.filter(matches)
-        return Array((hits.filter { $0.isHere || $0.active } + hits.filter { !($0.isHere || $0.active) }).prefix(8))
+        return MentionCandidate.apart(hits.filter { $0.isHere || $0.active } + hits.filter { !($0.isHere || $0.active) })
     }
 
     func highlighted(in shown: [MentionCandidate]) -> MentionCandidate? {
@@ -1495,12 +1497,18 @@ struct MentionSuggestions: View {
                     ScrollView {
                         VStack(spacing: 0) {
                             ForEach(shown) { c in
+                                if c.isRobot, c.id == shown.first(where: \.isRobot)?.id {
+                                    Text("Robots").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.horizontal, 8).padding(.top, 4).padding(.bottom, 1)
+                                        .accessibilityAddTraits(.isHeader)
+                                }
                                 row(c, highlighted: c.id == current).id(c.id)
                             }
                         }
                         .padding(4)
                     }
-                    .frame(maxHeight: min(CGFloat(shown.count) * 40 + 8, 6 * 40 + 8))
+                    .frame(maxHeight: min(CGFloat(shown.count) * 40 + 8 + (shown.contains(where: \.isRobot) ? 22 : 0), 6 * 40 + 8))
                     .onChange(of: current) { _, id in if let id { proxy.scrollTo(id) } }
                 }
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -1531,6 +1539,7 @@ struct MentionSuggestions: View {
             HStack(spacing: 8) {
                 Avatar(member: c.member, size: 22)
                 Text("@\(c.handle)").font(.callout.weight(.semibold))
+                if c.isRobot { RobotMark(member: c.member) }
                 MentionStatus(candidate: c)
                 Text(detail(c)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 0)

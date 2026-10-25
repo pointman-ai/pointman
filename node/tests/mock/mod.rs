@@ -710,9 +710,21 @@ fn answer(
         }
         return Some((Duration::ZERO, 200, out));
     }
-    // a post in a channel, as an extension's board.post makes it: in the thread it names
+    // a post in a channel, as the machine posts through core's node route: in the thread it names
     if method == "POST" && path.starts_with("/api/channels/") && path.ends_with("/messages") {
         return Some((Duration::ZERO, 200, json!({"id": 4401, "thread_id": body["thread_id"], "body": body["body"]})));
+    }
+    // whose token it is (MeService.GetMe): the node's workspace, where its extensions' posts go (EXT-83)
+    if method == "GET" && path == "/v1/me" {
+        return Some((Duration::ZERO, 200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})));
+    }
+    // an extension's post from its own robot (CreatePost with as_extension, EXT-83): in the thread it names, but
+    // thr_404, which there isn't
+    if method == "POST" && path == "/v1/workspaces/ws_1/posts" {
+        if body["thread"]["value"] == "thr_404" {
+            return Some((Duration::ZERO, 404, json!({"error": {"code": "not_found", "message": "no such thread"}})));
+        }
+        return Some((Duration::ZERO, 201, json!({"post": {"id": {"value": "post_4401"}, "thread": body["thread"]}})));
     }
     // a message, as core's GET /v1/node/messages/{id} answers (with a ✅ on it): any id but 404, which there isn't
     if let Some(id) =

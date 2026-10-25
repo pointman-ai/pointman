@@ -78,6 +78,11 @@ message Thread {
   optional PostId read_through = 15;   // the last post you've read: open at the one after
   // A folder or file on a machine that posts into it whenever it changes: its row's folder line.
   optional Sync sync = 16;
+  // Archived (MB-638): it reads as before, but nothing changes in it, no posts, edits, reactions, link pins or new
+  // title, until a person restores it. Unset: open.
+  optional google.protobuf.Timestamp archived_at = 17 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Who archived it.
+  optional MemberId archived_by = 18 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   message Sync {
     // Stopping it: DeleteSync.
@@ -106,10 +111,17 @@ message Post {
   optional PostId side_of = 7;    // in that post's side thread
   bool also_in_thread = 8;
   repeated Block blocks = 9;
-  repeated ObjectId about = 10;   // tasks and the rest it's about: carried or named (MB-618)
+  reserved 10;
+  reserved "about";
   optional MachineId machine = 11;  // the computer an agent posted from
-  // Its own task, epic or project: the one it carries, or whose own thread it's in. It's in `about` too, first.
+  // Its own task, epic or project: the one it carries, or whose own thread it's in. A task's in `tasks` too, first.
   optional ObjectId item = 12;
+  // The tasks it's about, once each: those it was given and those its words name (MB-618, EXT-83). Tasks only: an
+  // epic or project it names is in its words' references (a TextRef whose object is it), still lists this post among
+  // its own, and `item` can be one, so there's no list for them (shipwright, 6914 [21189]).
+  repeated TaskId tasks = 13;
+  // Pages outside Pointman it links (EXT-83): chips under it that open them.
+  repeated string links = 14;
 }
 
 message PostSummary {

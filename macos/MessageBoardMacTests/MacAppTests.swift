@@ -3691,3 +3691,74 @@ final class ThisMacNodeTokenTests: XCTestCase {
         XCTAssertEqual(MachineCore.asked.map(\.name), ["studio"], "only a taken name is tried again")
     }
 }
+
+/// A post's links (EXT-83) as chips beside its tasks' on the Mac, and robots (@spacesheep, an extension's own account)
+/// marked by their name and listed after people and agents in the @ picker.
+@MainActor
+final class LinkChipsMacTests: XCTestCase {
+    private let spacesheep = ExtensionLinks.Rule(ext: "spacesheep", name: "Spacesheep", kind: "page",
+                                                 match: "https://spacesheep.dev/@{owner}/{space}", show: ["title"])
+    private let page = "https://spacesheep.dev/@james/ext-83-plan?comment=c_12"
+    private let james = Member(id: 1, handle: "james", name: "James", kind: "person", description: nil, lastSeen: nil, wake: nil)
+    private let bot = Member(id: 7, handle: "spacesheep", name: "Spacesheep", kind: "robot", description: "Spacesheep pages",
+                             lastSeen: nil, wake: nil, extensionId: "spacesheep")
+    private let shipwright = Member(id: 3, handle: "shipwright", name: "Shipwright", kind: "agent", description: nil, lastSeen: nil,
+                                    wake: true)
+    private let sam = Member(id: 4, handle: "sam", name: "Sam", kind: "person", description: nil, lastSeen: nil, wake: nil)
+
+    /// robots after the people and agents it matches, even those who wouldn't answer now
+    func testThePickerListsRobotsLast() {
+        let picker = MentionPicker()
+        let shown = picker.suggestions(for: "hi @s", members: [james, bot, sam, shipwright], me: 1)
+        XCTAssertEqual(shown.map(\.handle), ["shipwright", "sam", "spacesheep"])
+        XCTAssertEqual(shown.map(\.isRobot), [false, false, true])
+    }
+
+    /// @spacesheep's post with two task chips and its page's chip, a person's with a plain link, and the @ picker with
+    /// Robots, light and dark: logged as PNGs (macos/Tools/render-from-log.py).
+    func testRenderLinkChipsAndARobot() async throws {
+        let kept = ExtensionLinks.rules
+        ExtensionLinks.rules = [spacesheep]               // as the extensions list says (never `learn`: it saves them)
+        defer { ExtensionLinks.rules = kept }
+        let model = AppModel()
+        model.me = james
+        model.members = [james, bot, sam, shipwright]
+        func message(_ id: Int, by: Member, _ body: String) -> Message {
+            Message(id: id, channelId: 3, threadId: 6914, author: by, body: body, kind: "message", meta: [:],
+                    createdAt: 1_790_000_000 + Double(id) * 60, editedAt: nil, deleted: false, replyCount: 0, lastReplyAt: nil,
+                    attachments: [], attachmentCount: 0, reactions: [], mentions: [])
+        }
+        var comment = message(1, by: bot, "James commented on **EXT-83 plan**: “Can a chip say the page's title?”")
+        comment.items = [PostTask(id: "item_83", ref: "EXT-83", title: "Extensions post as their own account", state: "In progress",
+                                  category: "active"),
+                         PostTask(id: "item_618", ref: "MB-618", title: "A post is about every task it names", state: "Done",
+                                  category: "done")]
+        comment.links = [page]
+        var plain = message(2, by: james, "The chip for a page no extension knows: its host and path.")
+        plain.links = ["https://developer.apple.com/documentation/swiftui/viewthatfits"]
+        for scheme in [ColorScheme.light, .dark] {
+            let size = CGSize(width: 640, height: 400)
+            let view = VStack(alignment: .leading, spacing: 0) {
+                MessageRow(message: comment)
+                MessageRow(message: plain)
+                Spacer()
+                MentionSuggestions(picker: MentionPicker(), text: .constant("@s")).frame(width: 420).padding(16)
+            }
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .environment(model)
+            .background(Color(nsColor: .windowBackgroundColor))
+            let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: size.width, height: size.height), styleMask: [.borderless],
+                                  backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+            let host = NSHostingView(rootView: view)
+            window.contentView = host
+            window.orderFront(nil)
+            try await Task.sleep(for: .milliseconds(800))
+            host.layoutSubtreeIfNeeded()
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            window.orderOut(nil)
+            logPNG("linkchips-mac-\(scheme == .dark ? "dark" : "light")", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+        }
+    }
+}
