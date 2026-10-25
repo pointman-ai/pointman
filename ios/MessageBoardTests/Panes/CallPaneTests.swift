@@ -300,6 +300,16 @@ final class CallPaneTests: XCTestCase {
             XCTAssertTrue(decoded.dropFirst().allSatisfy { $0.count == up.frameCount }, "\(rate): 20 ms each, \(decoded.map(\.count).prefix(3))")
             XCTAssertGreaterThan(decoded.suffix(10).flatMap { $0 }.map(abs).max() ?? 0, 0.05, "\(rate): the tone comes back")
         }
+        // the echo's case (voicelab's 0.3.0; cairn, 17032 [21174]): mic packets made at 16 kHz, decoded at the voices' 24 kHz
+        let mic16 = try XCTUnwrap(OpusEncoder(from: mic, to: .init(rate: 16000)))
+        var packets16: [Data] = []
+        for chunk in 0..<50 { packets16 += mic16.encode(Self.tone(mic, from: chunk * 960, count: 960)) }
+        let at24 = try XCTUnwrap(OpusDecoder(rate: 24000, channels: 1))
+        let heard = packets16.compactMap { at24.decode($0) }
+        XCTAssertEqual(heard.count, packets16.count, "16 kHz packets decode at 24 kHz")
+        XCTAssertTrue(heard.dropFirst().allSatisfy { $0.count == 480 }, "20 ms each at 24 kHz, \(heard.map(\.count).prefix(3))")
+        XCTAssertGreaterThan(heard.suffix(10).flatMap { $0 }.map(abs).max() ?? 0, 0.05, "the tone comes back")
+
         let decoder = try XCTUnwrap(OpusDecoder(rate: 48000, channels: 1))
         // a fresh decoder holds back the start of its first packet (Opus's pre-skip: 840 of 960 on mac-m4), then 20 ms each
         XCTAssertEqual(decoder.decode(Self.packet).map { $0.count > 0 && $0.count <= 960 }, true, "the doc's packet decodes")
