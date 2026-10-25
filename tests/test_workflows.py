@@ -30,10 +30,15 @@ needs_you = { person = "james", title = "Rotate the keys {{ event.memo }} names"
 """
 
 
+def sent(text: str) -> wf.Workflow:
+    """A file sent to be saved or tried, which may be a step list (a kept one is a graph)."""
+    return wf.parse(text, sent=True)
+
+
 def problems(text: str) -> list[tuple[str, str, str]]:
     """Every problem with `text`, as (code, at, message): codes and places as docs/dev/workflow-graph.md, section 9."""
     with pytest.raises(wf.Problems) as e:
-        wf.parse(text)
+        sent(text)
     return [(p["code"], p["at"], p["message"]) for p in e.value.problems]
 
 
@@ -42,7 +47,7 @@ def has(got: list[tuple[str, str, str]], code: str, at: str, words: str = "") ->
 
 
 def test_the_specs_canary_workflow_parses():
-    w = wf.parse(CANARY)
+    w = sent(CANARY)
     assert (w.name, w.on, w.trigger, w.where) == ("Canary fired", True, {"kind": "canary"}, [])
     assert [(s.id, s.kind) for s in w.steps] == [("say", "post"), ("check", "wake"), ("ask", "ask"),
                                                  ("step4", "needs_you")]
@@ -51,11 +56,11 @@ def test_the_specs_canary_workflow_parses():
 
 def test_each_trigger_and_its_fields_are_checked():
     base = '[[step]]\nstop = {}\n'
-    assert wf.parse('name = "x"\n[trigger]\nkind = "schedule"\ncron = "0 8 * * 1-5"\nzone = "Asia/Makassar"\n' + base)
-    assert wf.parse('name = "x"\n[trigger]\nkind = "event"\nevent = "item.moved"\n'
+    assert sent('name = "x"\n[trigger]\nkind = "schedule"\ncron = "0 8 * * 1-5"\nzone = "Asia/Makassar"\n' + base)
+    assert sent('name = "x"\n[trigger]\nkind = "event"\nevent = "item.moved"\n'
                     'where = [{ field = "event.to", is = "In review" }]\n' + base).where == [
         {"field": "event.to", "is": "In review"}]
-    assert wf.parse('name = "x"\n[trigger]\nkind = "webhook"\nverify = "hmac-sha256"\nheader = "X-Sig"\n' + base)
+    assert sent('name = "x"\n[trigger]\nkind = "webhook"\nverify = "hmac-sha256"\nheader = "X-Sig"\n' + base)
     # a step list's trigger is node t
     for trigger, code, at, says in [
         ('kind = "extension"', "E_UNKNOWN_KIND", "t", "an extension's events start workflows in version 2"),
@@ -77,7 +82,7 @@ def test_each_trigger_and_its_fields_are_checked():
 def test_each_step_and_its_fields_are_checked():
     head = 'name = "x"\n[trigger]\nkind = "canary"\n'
     # a post that says only its text saves, as the spec's fixtures do; its run says where it's missing
-    assert wf.parse(head + '[[step]]\npost = { text = "x" }')
+    assert sent(head + '[[step]]\npost = { text = "x" }')
     for steps, code, at, says in [
         ('[[step]]\ncall = { machine = "m" }', "E_FIELD", "step1.machine", "call has no field machine"),
         ('[[step]]\npost = { channel = "security", text = "x" }', "E_LITERAL", "step1.channel", "isn't a channel"),
@@ -120,7 +125,7 @@ def test_each_step_and_its_fields_are_checked():
         got = problems(head + steps)
         assert has(got, code, at, says), f"{steps}: {got}"
     # each problem says how to fix it
-    assert all(p["fix"] for p in pytest.raises(wf.Problems, wf.parse, head + '[[step]]\nstop = { as = "x" }')
+    assert all(p["fix"] for p in pytest.raises(wf.Problems, sent, head + '[[step]]\nstop = { as = "x" }')
                .value.problems)
 
 

@@ -716,6 +716,10 @@ def read(text: str, catalog: dict[str, Kind] = CATALOG) -> Read:
     else:
         got = Read(steps=True)
         got = _from_steps(_steps_of_file(data, got.problems), catalog, got)
+        notes = [line.strip() for line in text.splitlines() if line.strip().startswith("#")]
+        if got.text and notes:     # a step list's own comments, kept at the top of the graph file it becomes
+            head, rest = got.text.split("\n\n", 1)
+            got.text = "\n".join([head, "", *notes, "", rest])
     return _checked(got, catalog)
 
 

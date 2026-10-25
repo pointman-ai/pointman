@@ -267,7 +267,7 @@ def test_agents_use_workflows_through_mcp(env):
     assert not err and (line(text, "revision"), line(text, "draft")) == ("1", "true") and " on: " not in text, text
     text, err = call(c, scene, "get_workflow", workflow="canary")
     assert line(text, "revision") == "1" and " on: " not in text, text
-    assert textwrap.indent(wf.parse(CANARY).text.strip(), "    ") in text, text   # the graph its step list is
+    assert textwrap.indent(wf.parse(CANARY, sent=True).text.strip(), "    ") in text, text   # the graph its step list is
     # read back and saved again, at the revision read
     again, err = call(c, scene, "save_workflow", workflow="canary", text=CANARY.replace("Canary fired", "Canary!"),
                       revision=1)

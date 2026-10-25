@@ -158,15 +158,63 @@ def test_the_canary_converts_once_validates_and_dry_runs_as_today():
     assert text is not None and "[[node]]" in text and "[[step]]" not in text
     assert graph.read(text).problems == []
     flow = wf.parse(text)
-    assert flow.chain and flow.steps == wf.parse(CANARY).steps
+    assert flow.chain and flow.steps == wf.parse(CANARY, sent=True).steps
     assert workflow_runs.dry_run(flow, workflow_runs.SAMPLES["canary"]) == TODAY
     assert graph.converted(text) is None                     # a graph file is never converted again
+    # a step list's comments come along, at the top
+    noted = graph.converted(CANARY.replace('kind = "canary"\n', 'kind = "canary"\n# a test alert isn\'t a decoy\n'))
+    assert noted.startswith('name = "Canary fired"\non = true\n\n# a test alert isn\'t a decoy\n\n[[node]]\n')
+    assert wf.parse(noted).steps == flow.steps
     # the derived wires come from its refs, and are never written as edges
     wires = graph.wires(graph.read(text).graph)
     assert {"from": "t.memo", "to": "say.text", "data": True, "derived": True} in wires
     assert {"from": "ask.choice", "to": "if_step4.a", "data": True, "derived": False} in wires
     assert {"from": "t.fire", "to": "say.in", "data": False, "derived": False} in wires
     assert "t.memo" not in "".join(line for line in text.splitlines() if line.startswith(("from", "to")))
+
+
+# production's canary as it ran before graphs (revision 2, saved 22 Oct 2026), and its dry run then
+LIVE_CANARY = '''name = "Canary fired"
+on = true
+
+[trigger]
+kind = "canary"
+# Canarytokens checks a new token's webhook with a test alert: it isn't a decoy being used
+where = [{ field = "event.token", is_not = "a+test+token" }]
+
+[[step]]
+id = "say"
+post = { channel = "#security", thread = "Canary", text = "Decoy used: {{ event.memo }}, from {{ event.src_ip }} at {{ event.time }} ({{ event.token_type }})." }
+
+[[step]]
+id = "check"
+wake = { agent = "shipwright", thread = "steps.say.post", instructions = "A decoy fired. Check the machine and file its memo names: who or what read it, from where, and whether anything else was touched. Report here, and say whether it looks real or like a test." }
+
+[[step]]
+id = "ask"
+ask = { person = "james", thread = "steps.say.post", text = "Canary {{ event.memo }}: real or a test?", options = ["Real", "A test"] }
+
+[[step]]
+if = [{ field = "steps.ask.choice", is = 1 }]
+needs_you = { person = "james", title = "Rotate what {{ event.memo }} names, and check the machine" }
+'''
+LIVE_TODAY = [
+    {"id": "say", "kind": "post", "would": "post in #security › Canary: Decoy used: aws keys on mac-m4, from 203.0.113.7 at 2026-10-22 06:00:00 (UTC) (aws_keys)."},
+    {"id": "check", "kind": "wake", "would": "wake @shipwright: A decoy fired. Check the machine and file its memo names: who or what read it, from where, and whether anything else was touched. Report here, and say whether it looks real or like a test."},
+    {"id": "ask", "kind": "ask", "would": "ask @james: Canary aws keys on mac-m4: real or a test? (Real / A test), then wait for the answer"},
+    {"id": "step4", "kind": "needs_you", "would": "runs if steps.ask.choice hold(s), once known: put in @james's Needs you: Rotate what aws keys on mac-m4 names, and check the machine"},
+]
+
+
+def test_the_live_canary_converts_and_dry_runs_as_today():
+    text = graph.converted(LIVE_CANARY)
+    assert text is not None and graph.read(text).problems == []
+    assert "# Canarytokens checks a new token's webhook" in text
+    flow = wf.parse(text)
+    assert flow.where == [{"field": "event.token", "is_not": "a+test+token"}]
+    assert workflow_runs.dry_run(flow, workflow_runs.SAMPLES["canary"]) == LIVE_TODAY
+    assert {(e[0], e[1]) for e in graph.read(text).graph["edges"]} >= {("say.post", "check.thread"),
+                                                                        ("say.post", "ask.thread")}
 
 
 def test_a_graph_that_isnt_a_chain_saves_but_v1_doesnt_run_it():
@@ -178,29 +226,55 @@ def test_a_graph_that_isnt_a_chain_saves_but_v1_doesnt_run_it():
 
 
 def test_the_stored_canary_converts_in_place(env):  # noqa: F811
+    """Production's canary as a core from before graphs kept it: revision 1 (claude's) and revision 2 (shipwright's,
+    the live one, switched on by james). The migration rewrites each text as its graph and nothing else."""
     c, james = env["client"], env["james"]
-    assert c.post(f"{FLOWS}/canary:save", headers=james, json={"text": CANARY}).status_code == 200
+    live1 = LIVE_CANARY.replace("({{ event.token_type }}).", "({{ event.token_type }}). Manage it: "
+                                                              "{{ event.manage_url }}")
+    for _ in range(2):
+        assert c.post(f"{FLOWS}/canary:save", headers=james, json={"text": CANARY}).status_code == 200
     assert c.post(f"{FLOWS}/odd:save", headers=james, json={"text": CANARY}).status_code == 200
     conn = db.connect(env["data"] / "board.db")
     try:
-        odd = CANARY.replace('id = "say"', 'id = "say-it"')      # v1 allowed a - in an id: it stays a step list
+        odd = CANARY.replace('id = "say"', 'id = "say-it"')       # v1 let an id have a -: not the same steps
+        scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
         with db.transaction(conn):    # as a core from before graphs kept them
-            conn.execute("UPDATE workflows SET text = ? WHERE name = 'canary'", (CANARY,))
-            conn.execute("UPDATE workflow_revisions SET text = ?", (CANARY,))
+            conn.execute("UPDATE workflows SET text = ? WHERE name = 'canary'", (LIVE_CANARY,))
+            conn.execute("""UPDATE workflow_revisions SET text = ?, saved_by = ? WHERE revision = 1 AND workflow_id =
+                            (SELECT id FROM workflows WHERE name = 'canary')""", (live1, scene))
+            conn.execute("""UPDATE workflow_revisions SET text = ? WHERE revision = 2 AND workflow_id =
+                            (SELECT id FROM workflows WHERE name = 'canary')""", (LIVE_CANARY,))
             conn.execute("UPDATE workflows SET text = ? WHERE name = 'odd'", (odd,))
             conn.execute("UPDATE workflow_revisions SET text = ? WHERE workflow_id = (SELECT id FROM workflows "
                          "WHERE name = 'odd')", (odd,))
+            # a kept step list doesn't read any more: core reads graph files only
+            with pytest.raises(wf.Problems) as e:
+                wf.parse(LIVE_CANARY)
+            assert e.value.problems[0]["code"] == "E_PARSE"
+        before = [dict(r) for r in conn.execute("""SELECT workflow_id, revision, saved_by, saved_at FROM
+                                                   workflow_revisions ORDER BY workflow_id, revision""")]
+        row0 = dict(conn.execute("SELECT * FROM workflows WHERE name = 'canary'").fetchone())
         with db.transaction(conn):
-            assert wf.convert_stored(conn) == 2           # canary's file and its revision
-        row = conn.execute("SELECT * FROM workflows WHERE name = 'canary'").fetchone()
-        assert row["text"] == graph.converted(CANARY) and (row["revision"], row["live_revision"]) == (1, 1)
-        assert conn.execute("SELECT text FROM workflow_revisions WHERE workflow_id = ?",
-                            (row["id"],)).fetchone()[0] == row["text"]
-        assert conn.execute("SELECT text FROM workflows WHERE name = 'odd'").fetchone()[0] == odd
+            assert wf.convert_stored(conn) == 5                    # canary's file and 2 revisions, odd's and 1
+        row = dict(conn.execute("SELECT * FROM workflows WHERE name = 'canary'").fetchone())
+        assert row["text"] == graph.converted(LIVE_CANARY)
+        assert {k: v for k, v in row.items() if k != "text"} == {k: v for k, v in row0.items() if k != "text"}
+        assert (row["revision"], row["live_revision"], row["enabled"]) == (2, 2, 1)
+        texts = [r[0] for r in conn.execute("SELECT text FROM workflow_revisions WHERE workflow_id = ? ORDER BY "
+                                            "revision", (row["id"],))]
+        assert texts == [graph.converted(live1), graph.converted(LIVE_CANARY)]
+        assert [dict(r) for r in conn.execute("""SELECT workflow_id, revision, saved_by, saved_at FROM
+                                                 workflow_revisions ORDER BY workflow_id, revision""")] == before
+        assert wf.parse(texts[1]).steps and workflow_runs.dry_run(wf.parse(texts[1]),
+                                                                  workflow_runs.SAMPLES["canary"]) == LIVE_TODAY
+        # odd's ids changed (say-it is say_it), so it's kept as its graph and logged
+        got = conn.execute("SELECT text FROM workflows WHERE name = 'odd'").fetchone()[0]
+        assert got == graph.read(odd).text and [s.id for s in wf.parse(got).steps][0] == "say_it"
         with db.transaction(conn):
-            assert wf.convert_stored(conn) == 0           # once
+            assert wf.convert_stored(conn) == 0                    # once
         got = c.get(f"{FLOWS}/canary", headers=james).json()
         assert got["file"]["text"] == row["text"] and got["workflow"]["on"] is True
+        assert "# Canarytokens checks" in got["file"]["text"]
     finally:
         conn.close()
 
@@ -243,9 +317,17 @@ def test_a_save_with_errors_is_refused_and_one_with_warnings_saves(env):  # noqa
     assert len(got["graph"]["nodes"]) == 7 and not any(w.get("derived") for w in got["graph"]["wires"])
     assert {"from": "x.post", "to": "j.x", "data": True} in got["graph"]["wires"]
     assert {"from": "i.true", "to": "x.in"} in got["graph"]["wires"]
-    # a graph v1's runner can't run saves, but isn't dry-run here: that's the graph runner's (FLOW-10)
+    # a graph v1's runner can't run saves off or as a draft, but isn't switched on or dry-run here: that's the
+    # graph runner's (FLOW-10)
     r = c.post(f"{FLOWS}/joined:test", headers=james, json={})
     assert r.status_code == 409 and "FLOW-10" in r.json()["error"]["message"]
+    on = graph.dump("Joined", True, joined)
+    r = c.post(f"{FLOWS}/joined:save", headers=james, json={"text": on})
+    assert r.status_code == 422 and [p["code"] for p in r.json()["error"]["problems"]] == ["E_NOT_A_CHAIN"]
+    r = c.post(f"{FLOWS}/joined:save", headers=env["scene"], json={"text": on})
+    assert r.status_code == 200 and r.json()["draft"] is True and not r.json()["workflow"].get("on")
+    r = c.post(f"{FLOWS}/joined:propose", headers=env["scene"], json={"person": {"handle": "james"}})
+    assert r.status_code == 422 and [p["code"] for p in r.json()["error"]["problems"]] == ["E_NOT_A_CHAIN"]
 
 
 def test_the_schema_has_every_node_kind_with_its_ports(env):  # noqa: F811

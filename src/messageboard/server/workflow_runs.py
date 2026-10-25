@@ -367,7 +367,10 @@ def ask_on(conn, row, person: dict, by: dict) -> int:
 
     flow = wf.parse(row["text"])
     if not flow.on:
-        raise wf.Problems([{"at": "on", "message": "say on = true in the file to ask for it to be switched on"}])
+        raise wf.Problems([{"code": "E_LITERAL", "at": "on", "message": "say on = true in the file to ask for it to be "
+                            "switched on", "fix": "Save it with on = true first."}])
+    if not flow.chain:
+        raise wf.not_a_chain("proposed")
     me = board_member(conn)
     kind = flow.trigger.get("kind")
     steps = dry_run(flow, SAMPLES.get(kind, {"at": "now"}))

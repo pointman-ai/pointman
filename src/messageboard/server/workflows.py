@@ -113,6 +113,12 @@ class NotAChain(Exception):
         super().__init__(NOT_A_CHAIN)
 
 
+def not_a_chain(what: str) -> Problems:
+    """Switching on (`what`) a graph v1's runner can't run: refused until the graph runner (FLOW-10)."""
+    return Problems([graph.problem("E_NOT_A_CHAIN", "on", f"Not {what}: {NOT_A_CHAIN}.",
+                                   "Keep it off (on = false) or as a draft until then.")])
+
+
 class Problems(Exception):
     """A file that isn't a workflow: every problem, each with its code, where it is, and how to fix it."""
 
@@ -121,11 +127,15 @@ class Problems(Exception):
         self.problems = problems
 
 
-def parse(text: str) -> Workflow:
-    """The workflow `text` says, a graph file or a step list expanded to one (workflow_graph.read), checked whole:
-    Problems with all of them, warnings too, when any is an error. Its steps are the graph's chain, for v1's runner;
-    a graph that isn't one (`chain` false) has none."""
+def parse(text: str, *, sent: bool = False) -> Workflow:
+    """The workflow `text` says, checked whole: Problems with all of them, warnings too, when any is an error. A kept
+    file is a graph; one `sent` to be saved or tried may be a step list too, expanded to one (workflow_graph.read).
+    Its steps are the graph's chain, for v1's runner; a graph that isn't one (`chain` false) has none."""
     r = graph.read(text)
+    if r.steps and not sent:
+        raise Problems([graph.problem("E_PARSE", "", "A kept workflow file is a graph ([[node]]s and [[edge]]s), not "
+                                                     "a step list.", "Save it again: a step list sent to be saved is "
+                                                                     "kept as the graph it expands to.")])
     if r.errors:
         raise Problems(r.problems)
     trig = next(n for n in r.graph["nodes"] if n["kind"].startswith("trigger."))
@@ -258,7 +268,9 @@ def save(conn, workspace_id: int, name: str, text: str, *, member_id: int, perso
     nothing, and a workflow that's on keeps running the revision a person saved, so an agent (one a webhook's text
     talked into it, say) can't change or stop it. The person it runs as is told there's a draft (docs/dev/workflows.md;
     patchbay's review, #security 18010 [18471])."""
-    w = parse(text)
+    w = parse(text, sent=True)
+    if person and w.on and not w.chain:
+        raise not_a_chain("switched on")
     text = w.text
     row = get(conn, workspace_id, name)
     if revision is not None and (row["revision"] if row else 0) != revision:
@@ -297,25 +309,32 @@ def save(conn, workspace_id: int, name: str, text: str, *, member_id: int, perso
 
 
 def convert_stored(conn) -> int:
-    """Once, in the release that brings graphs (docs/dev/workflow-graph.md, section 7): every kept file still written
-    as a step list, the newest and each revision, rewritten in place as the graph it expands to, so only graph files
-    are kept. Only when that graph has no errors and reads back as the very same steps, so v1's runner runs it as
-    before (a run in flight reads its revision again at each step), and the revision numbers, who saved each and which
-    one runs stay as they were. One that doesn't stays as written and still reads (parse expands it), and is logged.
-    How many it rewrote."""
+    """Once, in the release that brings graphs (docs/dev/workflow-graph.md, section 7; FLOW-9): every kept file still
+    written as a step list, the newest and each revision, rewritten in place as the graph file it expands to, its
+    full-line comments kept at the top. Only the text changes: revision numbers, who saved each, who switched it on
+    and which revision runs stay as they were. From then on core reads graph files only (a step list is an input,
+    expanded before it's kept). Each should read back as the very same steps, so v1's runner runs it as before (a run
+    in flight reads its revision again at each step); one that doesn't is still rewritten and logged, and one that
+    isn't TOML at all is left and logged. Runs at every start, and finds nothing after the first. How many it
+    rewrote."""
     import logging
 
+    say = logging.getLogger(__name__).warning
     done = 0
     for table, key in (("workflows", ("id",)), ("workflow_revisions", ("workflow_id", "revision"))):
         rows = conn.execute(f"SELECT {', '.join(key)}, text FROM {table} WHERE text NOT LIKE '%[[node]]%'").fetchall()
         for row in rows:
+            which = [row[k] for k in key]
             new = graph.converted(row["text"])
             if new is None:
-                logging.getLogger(__name__).warning("workflow file %s %s stays a step list: it doesn't convert "
-                                                    "to the same steps", table, [row[k] for k in key])
-                continue
-            conn.execute(f"UPDATE {table} SET text = ? WHERE {' AND '.join(f'{k} = ?' for k in key)}",
-                         (new, *[row[k] for k in key]))
+                r = graph.read(row["text"])
+                if not (r.steps and r.text):
+                    say("workflow file %s %s isn't a step list core can read: left as it is", table, which)
+                    continue
+                say("workflow file %s %s doesn't read back as the same steps; kept as its graph: %s", table, which,
+                    "; ".join(f"{p['at']}: {p['message']}" for p in r.errors) or "a different chain")
+                new = r.text
+            conn.execute(f"UPDATE {table} SET text = ? WHERE {' AND '.join(f'{k} = ?' for k in key)}", (new, *which))
             done += 1
     return done
 

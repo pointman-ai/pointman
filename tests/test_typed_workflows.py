@@ -82,7 +82,7 @@ def test_a_workflow_saved_read_and_listed(env, conn):  # noqa: F811
     got = got.json()
     assert got == c.get(f"{FLOWS}/{flow}", headers=scene).json()
     # a step list is kept as the graph it expands to (docs/dev/workflow-graph.md, section 7)
-    assert got["workflow"]["revision"] == 2 and got["file"] == {"revision": 2, "text": wf.parse(CANARY).text,
+    assert got["workflow"]["revision"] == 2 and got["file"] == {"revision": 2, "text": wf.parse(CANARY, sent=True).text,
                                                                "savedBy": {"value": member_id(conn, "james")}}
     assert [m["handle"] for m in got["linked"]["members"]] == ["james"]
     assert got["linked"]["members"][0]["kind"] == "KIND_PERSON"

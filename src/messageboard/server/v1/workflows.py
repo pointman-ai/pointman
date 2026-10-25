@@ -174,8 +174,6 @@ def ask_on(name: str, body: WorkflowAskOnIn, w: Workspace = Depends(workspace), 
             mid = workflow_runs.ask_on(c, row, dict(person), dict(board.member(c, p.member_id)))
     except wf.Problems as e:
         raise ApiError(422, "invalid_request", str(e)[:2000], more={"problems": e.problems}) from None
-    except wf.NotAChain as e:
-        raise ApiError(409, "conflict", f"Not proposed: {e}") from None
     return {"post": mid}
 
 
@@ -201,7 +199,7 @@ def test_workflow(name: str, body: WorkflowTestIn, w: Workspace = Depends(worksp
 
     row = named(c, w, name) if body.text is None else None
     try:
-        flow = wf.parse(body.text if body.text is not None else row["text"])
+        flow = wf.parse(body.text if body.text is not None else row["text"], sent=body.text is not None)
     except wf.Problems as e:
         raise ApiError(422, "invalid_request", str(e)[:2000], more={"problems": e.problems}) from None
     event = body.event

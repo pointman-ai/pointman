@@ -189,7 +189,7 @@ def SaveWorkflow(req: svc.SaveWorkflowRequest, x: Call) -> svc.SaveWorkflowRespo
     row = wf.get(x.c, x.w.id, name)
     w = workflow_pb(v1.workflow_out(x.c, row), row) if row is not None else Workflow(name=name)
     if not saved.saved:   # a dry run: as the save would leave it, its title and trigger from the file it checked
-        flow = wf.parse(req.text)
+        flow = wf.parse(req.text, sent=True)
         w.title, w.trigger, w.revision, w.on = flow.name, trigger(flow.trigger.get("kind")), saved.revision, saved.on
         if saved.live_revision is None:
             w.ClearField("live_revision")
