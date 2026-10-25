@@ -22,8 +22,9 @@ service CallService {
   rpc StartCall(StartCallRequest) returns (StartCallResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
-  // Join a live call in a thread you can see (VOICE-15), else refused. Your device then opens the call's pane
-  // (CreatePane with `call`); you're in its members once its node says the pane attached.
+  // Join a live call in a thread you can see (VOICE-15), else refused. Core keeps that you joined (until you leave),
+  // and your device then opens the call's pane (CreatePane with `call`); you're in its members once its node says
+  // the pane attached.
   rpc JoinCall(JoinCallRequest) returns (JoinCallResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
@@ -45,7 +46,7 @@ service CallService {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
   }
-  // End a call for everyone in it (END_REASON_ENDED): anyone who can see its thread.
+  // End a call for everyone in it (END_REASON_ENDED): someone in it, or whoever started it.
   rpc EndCall(EndCallRequest) returns (EndCallResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
@@ -69,7 +70,8 @@ service CallService {
   rpc AddCaptions(AddCaptionsRequest) returns (AddCaptionsResponse) {
     option (pointman.v1.callers) = CALLER_NODE;
   }
-  // Its node's only: the call ended (EMPTY, ERROR or SHUTDOWN). Core posts the transcript on its card.
+  // Its node's only: the call ended (EMPTY, ERROR or SHUTDOWN). Core puts the transcript on its card: its latest lines,
+  // and all of it as a file on the card when it doesn't fit.
   rpc CloseCall(CloseCallRequest) returns (CloseCallResponse) {
     option (pointman.v1.callers) = CALLER_NODE;
   }
