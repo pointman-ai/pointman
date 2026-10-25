@@ -1,0 +1,42 @@
+# Core's whole suite for one commit, in four shards (MB-637): deploy/push.sh starts it beside the core image and
+# deploys only once both are green, so a release goes live without anyone running the suite on a Mac. A commit
+# tested once isn't tested again. The node's suite stays on nixos, where its Rust build is warm.
+name: core suite
+run-name: core suite ${{ inputs.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: the full commit to test (deploy/push.sh passes HEAD)
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-suite-${{ inputs.sha }}
+
+jobs:
+  suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+      # what a few tests use when it's there (a video's renditions, a PDF's pages); without it they skip
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg poppler-utils
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      # every fourth test file, so each shard takes about a quarter (Postgres comes from pgserver, in the venv)
+      - name: shard ${{ matrix.shard }} of 4
+        run: |
+          files=$(find tests -name 'test_*.py' | sort | awk -v s=${{ matrix.shard }} 'NR % 4 == s')
+          uv run pytest -q -p no:warnings $files
