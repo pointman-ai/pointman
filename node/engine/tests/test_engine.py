@@ -214,6 +214,18 @@ class TextTests(unittest.TestCase):
         self.assertEqual((out, rest), (["Sure."], "I'll look that up"))
         self.assertEqual(sentences(rest, done=True), (["I'll look that up"], ""))
 
+    def test_a_turns_first_long_sentence_goes_at_its_first_comma(self):
+        long = "It's instantly clear what it does, and it's short and familiar from other products."
+        self.assertEqual(sentences(long + " More", done=False, first=True),
+                         (["It's instantly clear what it does,", "and it's short and familiar from other products."],
+                          "More"))
+        self.assertEqual(sentences(long + " More", done=False)[0], [long])           # later sentences go whole
+        self.assertEqual(sentences("Sure, I'll look. Then", done=False, first=True), (["Sure, I'll look."], "Then"))
+        counting = "One, two, three, four, five, six, seven, eight, nine"
+        self.assertEqual(sentences(counting, done=False, first=True), ([], counting))   # short so far: wait
+        self.assertEqual(sentences(counting + ", ten, eleven", done=False, first=True),
+                         (["One, two, three, four,"], " five, six, seven, eight, nine, ten, eleven"))
+
     def test_markdown_and_links_are_spoken_plainly(self):
         self.assertEqual(speakable("**Done**: see [the PR](https://x.y/1) or https://x.y/2 `ok`"),
                          "Done : see the PR or a link ok")

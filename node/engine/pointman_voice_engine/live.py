@@ -15,7 +15,7 @@ import queue
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -24,6 +24,7 @@ import numpy as np
 WINDOW_S = 0.032          # one VAD decision (512 samples at 16 kHz)
 SPEECH_ON, SPEECH_OFF = 0.5, 0.35
 START_WINDOWS = 3         # ~0.1 s of speech before it counts as speaking
+FIRST_LONG, FIRST_COMMA = 60, 20   # a turn's first sentence longer than this goes at its first comma past that
 LEAD_S = 0.3              # how far ahead of each device's playing the voices are sent: a late wake-up (macOS
                           # coalesces a background process's timers by up to 150 ms) never runs its queue dry
 MIN_TURN_S = 0.25         # shorter than this is a cough, not a turn
@@ -88,9 +89,10 @@ def speakable(text: str) -> str:
     return " ".join(text.split())
 
 
-def sentences(buffer: str, *, done: bool) -> tuple[list[str], str]:
+def sentences(buffer: str, *, done: bool, first: bool = False) -> tuple[list[str], str]:
     """Whole sentences out of what's streamed so far, and what's left over. A long run without a full stop is cut
-    at its last comma so the voice can start; at the turn's end everything goes."""
+    at its last comma so the voice can start; at the turn's end everything goes. A turn's first long sentence goes
+    at its first comma, so the voice starts on a few words rather than all of them."""
     out, rest = [], buffer
     while True:
         m = _SENTENCE.match(rest)
@@ -98,6 +100,14 @@ def sentences(buffer: str, *, done: bool) -> tuple[list[str], str]:
             break
         out.append(m.group(1))
         rest = rest[m.end():]
+    if first:
+        head = out[0] if out else rest
+        i = head.find(",", FIRST_COMMA)
+        if len(head) > FIRST_LONG and 0 < i < len(head) - 12:
+            if out:
+                out[0:1] = [head[:i + 1], head[i + 1:]]
+            elif not done:
+                out, rest = [head[:i + 1]], head[i + 1:]
     if not done and len(rest) > 160 and "," in rest[40:]:
         cut = rest.rindex(",") + 1
         out.append(rest[:cut])
@@ -168,11 +178,11 @@ class Speaker:
     def say(self, agent: Agent, text: str, cid: str, *, last: bool = False) -> None:
         with self._lock:
             self.busy = True
-            self._synth.put((self._gen, agent, text, cid, last))
+            self._synth.put((self._gen, agent, text, cid, last, agent.said_at))
 
     def end_turn(self, agent: Agent, cid: str) -> None:
         with self._lock:
-            self._synth.put((self._gen, agent, None, cid, True))
+            self._synth.put((self._gen, agent, None, cid, True, agent.said_at))
 
     def cut(self) -> dict | None:
         """Stop now: what was playing is dropped on every device, and its caption ends with what was heard."""
@@ -206,20 +216,21 @@ class Speaker:
             item = self._synth.get()
             if item is None:
                 return
-            gen, agent, text, cid, last = item
+            gen, agent, text, cid, last, said_at = item
             if gen != self._gen:
                 continue
-            packets: list[bytes] = []
-            took = 0.0
+            packets: Iterable[bytes] = ()
+            took, n = 0.0, 1
             if text:
                 t = time.perf_counter()
                 try:
                     pcm = self.call.engine.tts(text, agent.voice, agent.speed)
-                    packets = self.call.engine.encoder.frames(pcm)
+                    packets = self.call.engine.encoder.frames(pcm)   # encoded as they're sent
+                    n = max(1, -(-len(pcm) // 480))
                 except Exception as e:  # noqa: BLE001 - one sentence that won't speak is skipped, not the call
                     self.call.host.log(f"voice: {agent.handle}: {e}")
                 took = (time.perf_counter() - t) * 1000
-            self._play.put((gen, agent, text, cid, last, packets, took))
+            self._play.put((gen, agent, text, cid, last, packets, took, n, said_at))
 
     def _play_loop(self) -> None:
         tick = 0.020
@@ -227,22 +238,21 @@ class Speaker:
             item = self._play.get()
             if item is None:
                 return
-            gen, agent, text, cid, last, packets, took = item
+            gen, agent, text, cid, last, packets, took, n, said_at = item
             with self._lock:
                 if gen != self._gen:
                     continue
-                if self.current is None or self.current["cid"] != cid:
+                started = self.current is None or self.current["cid"] != cid
+                if started:
                     self.current = {"agent": agent, "cid": cid, "heard": [], "partial": ""}
                     self.call.speaking(agent.handle, True)
                 cur = self.current
             if text:
                 shown = " ".join(cur["heard"] + [text])
                 self.call.caption(cid, agent.handle, shown, final=False)
-                if not agent.spoke:
-                    agent.spoke = True
-                    self.call.timing(agent, "first_sound", took)
+                if started:   # this turn's first sound, timed from its own words to the agent
+                    self.call.timing(agent, "first_sound", took, since=said_at)
                 words = text.split()
-                n = max(1, len(packets))
                 for i, p in enumerate(packets):
                     now = time.monotonic()
                     self._due = max(self._due, now)
@@ -310,10 +320,11 @@ class Call:
     def cid(self, handle: str) -> str:
         return f"{handle}-{next(self._ids)}"
 
-    def timing(self, agent: Agent, mark: str, ms: float = 0.0) -> None:
+    def timing(self, agent: Agent, mark: str, ms: float = 0.0, since: float | None = None) -> None:
         now = time.monotonic()
+        since = agent.said_at if since is None else since
         line = {"call": self.id, "agent": agent.handle, "mark": mark,
-                "since_said_ms": round((now - agent.said_at) * 1000) if agent.said_at else None}
+                "since_said_ms": round((now - since) * 1000) if since else None}
         if ms:
             line["took_ms"] = round(ms)
         self.host.log("timing " + json.dumps(line))
@@ -392,7 +403,8 @@ class Call:
             self.timing(a, "first_text")
         self._cancel_filler(a)
         a.pending += p.get("text", "")
-        out, a.pending = sentences(a.pending, done=False)
+        out, a.pending = sentences(a.pending, done=False, first=not a.spoke)
+        a.spoke = a.spoke or bool(out)
         if out and not a.cid:
             a.cid = self.cid(a.handle)
         for s in out:
@@ -419,7 +431,7 @@ class Call:
     def _on_turn(self, a: Agent, p: dict) -> None:
         self._cancel_filler(a)
         if not a.dropping:
-            out, a.pending = sentences(a.pending, done=True)
+            out, a.pending = sentences(a.pending, done=True, first=not a.spoke)
             cid = a.cid or self.cid(a.handle)
             for s in out:
                 self.speaker.say(a, s, cid)

@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import itertools
 import json
+import queue
 import sys
 import threading
 import time
@@ -93,6 +94,12 @@ class Wire:
         if slot[2] is not None:
             raise RuntimeError(slot[2])
         return slot[1] or {}
+
+    def close(self) -> None:
+        """stdin closed: nothing will answer, so nothing waits for an answer any more."""
+        self.gone = True
+        for slot in list(self._waiting.values()):
+            slot[0].set()
 
     def answered(self, msg: dict) -> None:
         self.read_answers.append(str(msg.get("id")))
@@ -246,6 +253,17 @@ class Server:
             self.wire.send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": str(e) or type(e).__name__}})
 
     def run(self) -> None:
+        """Until stdin closes, or `shutdown` is answered. The node's lines are read on a thread of their own, so the
+        answers to the engine's own requests (agents.join, leave, interrupt) are read whatever else is going on.
+        Notifications are acted on as they're read, in order. Requests go to one worker and are answered one at a
+        time, in the order they came: a node can send engine.start and engine.seat together."""
+        work: queue.Queue = queue.Queue()
+        done = threading.Event()
+        threading.Thread(target=self._requests, args=(work, done), name="requests", daemon=True).start()
+        threading.Thread(target=self._read, args=(work,), name="read", daemon=True).start()
+        done.wait()
+
+    def _read(self, work: queue.Queue) -> None:
         for line in self._in:
             line = line.strip()
             if not line:
@@ -258,27 +276,32 @@ class Server:
             method, rid, params = msg.get("method"), msg.get("id"), msg.get("params") or {}
             if method is None:
                 self.wire.answered(msg)
-                continue
-            if method == "shutdown":
+            elif method == "shutdown" or (method in self.REQUESTS and rid is not None):
+                work.put((rid, method, params))
+            elif rid is not None:
+                self.wire.send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"no method {method}"}})
+            else:
+                try:
+                    self.notified(method, params)
+                except Exception as e:  # noqa: BLE001 - one bad notification never stops the engine
+                    self.host.log(f"{method}: {type(e).__name__}: {e}")
+        self.wire.close()
+        work.put(None)
+
+    def _requests(self, work: queue.Queue, done: threading.Event) -> None:
+        while True:
+            item = work.get()
+            if item is None:                                  # stdin closed
+                self.shutdown()
+                break
+            rid, method, params = item
+            if method == "shutdown":                          # the node still reads: the agents leave properly
                 self.shutdown()
                 if rid is not None:
                     self.wire.send({"jsonrpc": "2.0", "id": rid, "result": {}})
-                return
-            name = self.REQUESTS.get(method)
-            if name is not None and rid is not None:
-                # on a thread of its own: engine.end asks the node to take the agents out, and its answers come
-                # in on this very loop
-                threading.Thread(target=self._answer, args=(rid, name, params), name=method, daemon=True).start()
-                continue
-            if rid is not None:
-                self.wire.send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"no method {method}"}})
-                continue
-            try:
-                self.notified(method, params)
-            except Exception as e:  # noqa: BLE001 - one bad notification never stops the engine
-                self.host.log(f"{method}: {type(e).__name__}: {e}")
-        self.wire.gone = True
-        self.shutdown()
+                break
+            self._answer(rid, self.REQUESTS[method], params)
+        done.set()
 
     def shutdown(self) -> None:
         """stdin closed, or the node said shutdown: every call's agents leave."""
@@ -290,4 +313,3 @@ class Server:
                 e.end(call, "shutdown")
             except Exception as ex:  # noqa: BLE001
                 self.host.log(f"ending {call}: {ex}")
-        time.sleep(0.05)
