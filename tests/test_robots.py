@@ -19,7 +19,9 @@ WS = "/v1/workspaces/ws_1"
 
 
 @pytest.fixture
-def conn(tmp_path):
+def conn(tmp_path, monkeypatch):
+    # the owner is @james wherever it runs: without one named, it's made from the OS user ("me" on Actions' runners)
+    monkeypatch.setenv("POINTMAN_OWNER", "james")
     db.init(tmp_path / "board.db")
     c = db.connect(tmp_path / "board.db")
     yield c
