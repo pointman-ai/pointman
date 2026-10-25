@@ -240,12 +240,19 @@ struct ArchivedBar: View {
 /// Its first page loads with the list, so the fold shows only when there are some.
 @MainActor @Observable final class ArchivedFold {
     let channel: Int
-    var open = false
+    /// opened or closed: as you left it, coming back to the channel while the app runs
+    var open: Bool { didSet { if open { Self.opened.insert(channel) } else { Self.opened.remove(channel) } } }
     private(set) var threads: [ForumThread] = []
     private(set) var next: String?
     private(set) var loaded = false
 
-    init(channel: Int) { self.channel = channel }
+    /// the channels whose folds are open
+    static var opened: Set<Int> = []
+
+    init(channel: Int) {
+        self.channel = channel
+        open = Self.opened.contains(channel)
+    }
 
     /// The first page again, keeping later pages already loaded.
     func load(_ api: API) async {

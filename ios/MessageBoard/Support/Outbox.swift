@@ -91,15 +91,14 @@ extension AppModel {
                                         attachments: files.map { ($0.assetId, Optional($0.versionId)) }, answer: post.answer)
             Perf.end("send-\(id)", files.isEmpty ? "" : "\(files.count) file\(files.count == 1 ? "" : "s")", as: "send")
             return m
-        } catch let e as BoardV1.Failure where e.archivedThread {
-            // archived since it was opened (MB-638): core's words, and the thread shows it at once
-            setFailed(LoadFailure(e).message, id, in: thread)
-            if let i = outbox[thread]?.firstIndex(where: { $0.id == id }) { outbox[thread]?[i].archived = true }
-            refusedArchived(thread, channel: nil)
-            notice = LoadFailure(e).message
-            return nil
         } catch {
             setFailed(LoadFailure(error).message, id, in: thread)
+            if (LoadFailure.cause(of: error) as? BoardV1.Failure)?.archivedThread == true {
+                // archived since it was opened (MB-638): core's words, and the thread shows it at once
+                if let i = outbox[thread]?.firstIndex(where: { $0.id == id }) { outbox[thread]?[i].archived = true }
+                refusedArchived(thread, channel: nil)
+                notice = LoadFailure(error).message
+            }
             return nil
         }
     }
