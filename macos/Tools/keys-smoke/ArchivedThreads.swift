@@ -160,7 +160,19 @@ enum ArchivedThreadsCore {
     host()
     await settle(1.6)
     let opened = rows()
-    await shots("threadarchive-list", window)
+    // by day and by night, as the threadmenu checks' window: the theme's own looks (its window follows them, not NSApp's)
+    let theme = UserDefaults.standard.string(forKey: Look.key)
+    for (look, named, scheme) in [("day", NSAppearance.Name.aqua, "light"), ("night", .darkAqua, "dark")] {
+        UserDefaults.standard.set(look, forKey: Look.key)
+        ActiveLook.shared.reload()
+        window.appearance = NSAppearance(named: named)
+        await settle(1.0)
+        saveShot(capture(window), "mac-threadarchive-list-\(scheme)")
+    }
+    UserDefaults.standard.set(theme, forKey: Look.key)
+    ActiveLook.shared.reload()
+    window.appearance = nil
+    await settle(0.4)
     let foldMenu = await menu(row: 3)
     await pick("Unarchive", row: 3)
     let back = model.archives.state(of: 1018) == nil
