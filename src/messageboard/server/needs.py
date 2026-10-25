@@ -78,7 +78,9 @@ def clean(raw: dict, prefix: str, people: dict[str, int]) -> dict:
     if state not in STATES:
         raise Refused(f"{rid}: state is one of {', '.join(STATES)}")
     kind = raw.get("kind")
-    if kind is not None and (state != "blocked" or kind not in KINDS):
+    if kind not in KINDS:
+        kind = None             # a later node's kind reads as unset, and the record is kept (types.md's rule 4)
+    elif state != "blocked":
         raise Refused(f"{rid}: kind ({', '.join(KINDS)}) goes with blocked only")
     app = raw.get("app")
     if app is not None and not (isinstance(app, str) and APP.fullmatch(app)):

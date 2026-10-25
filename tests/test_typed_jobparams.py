@@ -88,6 +88,13 @@ def test_open_lists_skip_the_unknown():
     # and a value of the wrong type is left out, not the job refused
     got = jobparams.params_pb("agent.wake", {"handle": "scene", "mcp": "none", "notes": 4, "thread": [1]})
     assert jobparams.params_dict(got) == {"handle": "scene"}
+    # a later node's result (types.md's rule 4): a state, an action and fields core doesn't know are left out, the
+    # rest of the part kept
+    got = jobparams.result_pb("health.check", {"parts": [{"id": "node", "kind": "node", "version": "0.48.0",
+                                                           "state": "degraded", "needs": ["reinstall", "update"],
+                                                           "glow": 1}], "later": 2})
+    assert jobparams.result_dict(got) == {"parts": [{"id": "node", "kind": "node", "version": "0.48.0",
+                                                     "needs": ["update"]}]}
 
 
 def test_core_builds_only_what_fits():

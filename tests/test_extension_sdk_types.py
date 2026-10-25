@@ -80,6 +80,10 @@ def test_lists_stay_open():
     assert t.OutputRequest.from_json({"role": 9}).to_json() == {"role": 9}
     part = t.Health.Part.from_json({"id": "x", "needs": ["ACTION_AUTH", "ACTION_LATER"]})
     assert part.needs == [t.Health.Action.ACTION_AUTH]
+    # a map's value it doesn't know is left out, as a list's item is (types.md's rule 4)
+    chart = t.Chart.from_json({"title": "Runs", "valence": {"up": "VALENCE_POSITIVE", "odd": "VALENCE_LATER"},
+                               "type": "TYPE_LATER", "later": 1})
+    assert (chart.title, chart.valence, chart.type) == ("Runs", {"up": t.Chart.Valence.VALENCE_POSITIVE}, 0)
     with pytest.raises(ValueError, match="PaneTitleRequest.title"):
         t.PaneTitleRequest.from_json({"title": 5})
 
