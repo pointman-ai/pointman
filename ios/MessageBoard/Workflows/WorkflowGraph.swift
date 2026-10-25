@@ -362,7 +362,8 @@ struct WorkflowGraphLayout: Equatable {
     static let header: CGFloat = 36
     static let row: CGFloat = 20
     static let foot: CGFloat = 8
-    static let columnGap: CGFloat = 72
+    /// room between columns for a wire's value on its middle
+    static let columnGap: CGFloat = 96
     static let rowGap: CGFloat = 28
     static let margin: CGFloat = 24
 
@@ -506,15 +507,21 @@ final class WorkflowGraphState {
     var details = false
     /// which time through a loop each wire's value is from, from 1; nil: each wire's last
     var pass: Int?
+    /// every data wire's value on it; else only the picked node's wires'
+    var allValues = false
+    /// moved in to a node (a key or a tap), at full size; else the whole graph fits its canvas, as it opens
+    var zoomed = false
 
     init(selected: String? = nil) {
         self.selected = selected
     }
 
-    /// Picks out another node: h/l along the columns left to right (each top to bottom), j/k in its column.
+    /// Picks out another node: h/l along the columns left to right (each top to bottom), j/k in its column. It moves in
+    /// from the whole graph to the node.
     func move(_ m: Move, in layout: WorkflowGraphLayout) {
         let order = layout.order
         guard !order.isEmpty else { return }
+        zoomed = true
         guard let at = selected, let i = order.firstIndex(of: at) else {
             selected = m == .last || m == .previous ? order.last : order.first
             return

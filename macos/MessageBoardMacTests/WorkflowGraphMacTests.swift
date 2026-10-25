@@ -33,6 +33,8 @@ final class WorkflowGraphMacTests: XCTestCase {
         XCTAssertEqual(act(keys, "d", in: "graph"), "graph.data_wires")
         XCTAssertEqual(act(keys, "]", in: "graph"), "graph.next_pass")
         XCTAssertEqual(act(keys, "[", in: "graph"), "graph.previous_pass")
+        XCTAssertEqual(act(keys, "v", in: "graph"), "graph.all_values")
+        XCTAssertEqual(act(keys, "f", in: "graph"), "graph.fit")
         XCTAssertEqual(act(keys, "d>d", in: "workflows"), "workflows.delete", "the list's d d is its own")
         XCTAssertEqual(act(keys, "opt+cmd+g", in: "workflows"), "workflows.graph")
         XCTAssertEqual(Keys.groupName("graph"), "In a Workflow's Graph")

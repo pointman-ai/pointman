@@ -271,8 +271,10 @@ final class WorkflowGraphTests: XCTestCase {
     func testMovingBetweenNodes() throws {
         let layout = WorkflowGraphLayout.make(try fixture("Branch").graph, kinds: kinds)
         let s = WorkflowGraphState()
+        XCTAssertFalse(s.zoomed, "it opens fitted")
         s.move(.next, in: layout)
         XCTAssertEqual(s.selected, "t", "the first press: the trigger")
+        XCTAssertTrue(s.zoomed, "and moves in")
         s.move(.next, in: layout)
         XCTAssertEqual(s.selected, "sev")
         s.move(.up, in: layout)
@@ -304,7 +306,7 @@ final class WorkflowGraphTests: XCTestCase {
     /// Every graph key is the Mac's, in the graph's own place, and ⌥⌘G is the editor's.
     func testTheGraphsKeys() {
         let ids = ["graph.next", "graph.previous", "graph.down", "graph.up", "graph.first", "graph.last", "graph.details",
-                   "graph.order_wires", "graph.data_wires", "graph.next_pass", "graph.previous_pass"]
+                   "graph.order_wires", "graph.data_wires", "graph.next_pass", "graph.previous_pass", "graph.all_values", "graph.fit"]
         for id in ids {
             let a = Keys.shared.action(id)
             XCTAssertEqual(a?.on, ["mac"], id)

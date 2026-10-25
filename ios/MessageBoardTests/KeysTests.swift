@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 222)
+        XCTAssertEqual(keys.actions.count, 224)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -163,6 +163,7 @@ final class KeysTests: XCTestCase {
             "graph.next": ["l", "right"], "graph.previous": ["h", "left"], "graph.down": ["j", "down"], "graph.up": ["k", "up"],
             "graph.first": ["g>g", "home"], "graph.last": ["shift+g", "end"], "graph.details": ["enter", "space"],
             "graph.order_wires": ["o"], "graph.data_wires": ["d"], "graph.next_pass": ["]"], "graph.previous_pass": ["["],
+            "graph.all_values": ["v"], "graph.fit": ["f"],
             // a pane's instructions, while its panel has the focus (FLOW-4, the workflows mock): ⌘↩ done, Esc hides them
             "instructions.done": ["cmd+enter"], "instructions.hide": ["escape"],
             // a task's references in a picker (MB-610, thread 2141 [18715]): ⌥⌘L, L for link, beside the task keys' ⌥⌘

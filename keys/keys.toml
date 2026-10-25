@@ -1308,6 +1308,20 @@ keys = ["["]
 doc = "In a run with a loop: each wire's value the time before"
 on = ["mac"]
 
+[[action]]
+id = "graph.all_values"
+name = "All Values"
+keys = ["v"]
+doc = "In a run: every data wire's value on it, or only the picked node's wires'"
+on = ["mac"]
+
+[[action]]
+id = "graph.fit"
+name = "Fit the Graph"
+keys = ["f"]
+doc = "The whole graph in view, as it opens; moving to a node goes in again"
+on = ["mac"]
+
 # A pane's instructions (instructions.*): what a workflow's panel step put on top of a pane, while its panel has the
 # focus (FLOW-4)
 

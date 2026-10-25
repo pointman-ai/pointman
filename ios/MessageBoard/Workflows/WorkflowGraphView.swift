@@ -136,6 +136,7 @@ struct WorkflowGraphCanvas: View {
                         .layoutValue(key: GraphSpot.self, value: .frame(placed.frame))
                         .onTapGesture {
                             state.selected = n.id
+                            state.zoomed = true
                             picked(n.id)
                         }
                 }
@@ -143,11 +144,12 @@ struct WorkflowGraphCanvas: View {
             if let run, state.showData {
                 ForEach(labels(run), id: \.wire) { label in
                     Text(label.text)
-                        .font(.caption2)
+                        .font(.caption2.weight(.medium))
                         .lineLimit(1)
-                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(.background, in: Capsule())
-                        .overlay(Capsule().strokeBorder(label.hue.opacity(0.8)))
+                        .overlay(Capsule().strokeBorder(label.hue, lineWidth: 1.5))
+                        .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
                         .layoutValue(key: GraphSpot.self, value: .center(label.at))
                         .accessibilityLabel("\(label.wire): \(label.text)")
                 }
@@ -174,12 +176,16 @@ struct WorkflowGraphCanvas: View {
         let hue: Color
     }
 
-    /// Each data wire's value, the time picked (or its last), at its middle.
+    /// The data wires' values, the time picked (or their last), each on its wire's middle: the picked node's wires', or
+    /// every one's with All values. A data wire a run went along always carried a value, null too (which the generated
+    /// client reads as none).
     private func labels(_ run: WorkflowGraphRun) -> [Label] {
         graph.wires.compactMap { w in
-            guard w.data, let v = run.value(w, pass: state.pass)?.value, let route = WorkflowWireRoute(w, in: layout) else { return nil }
+            guard w.data, state.allValues || touches(w), let entry = run.value(w, pass: state.pass),
+                  let route = WorkflowWireRoute(w, in: layout) else { return nil }
             // short: a label wider than the gap between two columns covers their ports' names
-            return Label(wire: w.key, text: Workflows.value(v, cut: 18), at: route.mid, hue: PortHue.of(kinds.type(of: w, in: graph)))
+            return Label(wire: w.key, text: Workflows.value(entry.value ?? .null, cut: 16), at: route.mid,
+                         hue: PortHue.of(kinds.type(of: w, in: graph)))
         }
     }
 
@@ -387,9 +393,35 @@ struct WorkflowGraphBar: View {
                 }
                 .accessibilityElement(children: .combine)
             }
+            if run != nil {
+                chip("All values", on: state.allValues, key: "graph.all_values") { state.allValues.toggle() }
+                    .accessibilityIdentifier("graph-all-values")
+            }
             if let run, run.passes > 1 { passes(run.passes) }
+            if state.zoomed {
+                Button { state.zoomed = false } label: { Label("Fit", systemImage: "arrow.down.right.and.arrow.up.left") }
+                    .buttonStyle(.borderless).font(.caption)
+                    #if os(macOS)
+                    .help(Keys.shared.hint("The whole graph in view", "graph.fit"))
+                    #endif
+                    .accessibilityIdentifier("graph-fit")
+            }
         }
         .accessibilityIdentifier("graph-bar")
+    }
+
+    private func chip(_ title: String, on: Bool, key: String, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            Text(title).font(.caption.weight(.medium))
+                .padding(.horizontal, Space.s).padding(.vertical, 3)
+                .background(on ? Tone.working.opacity(Fill.chip) : .clear, in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.secondary.opacity(Fill.edge)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        #if os(macOS)
+        .help(Keys.shared.hint(on ? "Only the picked node's wires' values" : "Every wire's value", key))
+        #endif
     }
 
     /// The types this graph's data ports carry, in the key's order.
@@ -538,7 +570,7 @@ struct WorkflowNodeDetails: View {
             let other = p.out ? w.to : w.from
             var line = p.out ? "→ \(other)" : (w.derived ? "{{ \(other) }}" : "← \(other)")
             if let run {
-                let values = run.values(w).compactMap { v in v.value.map { (v.iteration, $0) } }
+                let values = w.data ? run.values(w).map { ($0.iteration, $0.value ?? .null) } : []
                 if values.count > 1 {
                     line += ": " + values.map { "\($0.0 == pass ? "▸" : "")\($0.0): \(Workflows.value($0.1, cut: 40))" }.joined(separator: " · ")
                 } else if let v = values.first {
@@ -576,18 +608,27 @@ struct WorkflowGraphPanel: View {
     @FocusState private var focused: Bool
     /// the panel's width, as laid out: under 720 pt the details go under the canvas, which keeps its room
     @State private var width: CGFloat = 0
-    /// the canvas's scale: a pinch on the iPad and the iPhone, which starts a phone's a little smaller
-    @State private var zoom: CGFloat?
+    /// the canvas's own width, which the whole graph fits as it opens
+    @State private var canvasWidth: CGFloat = 0
+    /// moved in: full size, or what a pinch made it on the iPad and the iPhone
+    @State private var zoom: CGFloat = 1
     @State private var pinch: CGFloat = 1
+    /// the inspector's column beside the canvas
+    static let inspector: CGFloat = 300
     #if os(iOS)
     /// a phone's width (or an iPad's narrow window): the details go under the canvas
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var side: Bool { beside && sizeClass != .compact && (width == 0 || width >= 720) }
-    private var scale: CGFloat { min(1.5, max(0.4, (zoom ?? (sizeClass == .compact ? 0.75 : 1)) * pinch)) }
     #else
     private var side: Bool { beside && (width == 0 || width >= 720) }
-    private var scale: CGFloat { 1 }
     #endif
+
+    /// The whole graph in the canvas (never past full size), or moved in.
+    private func scale(_ layout: WorkflowGraphLayout) -> CGFloat {
+        if state.zoomed { return min(1.5, max(0.3, zoom * pinch)) }
+        guard canvasWidth > 0, layout.size.width > 0 else { return 1 }
+        return max(0.3, min(1, (canvasWidth - 2) / layout.size.width, maxHeight / layout.size.height))
+    }
 
     var body: some View {
         let layout = WorkflowGraphLayout.make(graph, kinds: kinds, saved: saved)
@@ -596,7 +637,10 @@ struct WorkflowGraphPanel: View {
             if side {
                 HStack(alignment: .top, spacing: Space.m) {
                     canvas(layout)
-                    if let node = shownNode { details(node).frame(width: 280) }
+                    Group {
+                        if let node = shownNode { details(node) } else { inspectorEmpty }
+                    }
+                    .frame(width: Self.inspector)
                 }
             } else {
                 canvas(layout)
@@ -619,7 +663,25 @@ struct WorkflowGraphPanel: View {
 
     private var seen: WorkflowGraphProbe.Seen {
         .init(nodes: graph.nodes.count, selected: state.selected, details: state.details, showOrder: state.showOrder,
-              showData: state.showData, pass: state.pass, passes: run?.passes ?? 0, traced: run != nil, keys: focused)
+              showData: state.showData, pass: state.pass, passes: run?.passes ?? 0, traced: run != nil, keys: focused,
+              zoomed: state.zoomed, allValues: state.allValues)
+    }
+
+    /// The inspector's column with no node in it: what goes there, and how.
+    private var inspectorEmpty: some View {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            Text("Pick a node").font(.headline)
+            Text("Its ports show here: each one's type, what fills it, and in a run what it carried.")
+                .font(.callout).foregroundStyle(.secondary)
+            #if os(macOS)
+            Text("\(Keys.shared.symbols("workflows.graph")) gives the graph the keys, then \(Keys.shared.symbols("graph.details")).")
+                .font(.caption).foregroundStyle(.tertiary)
+            #endif
+        }
+        .padding(Space.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(Color.secondary.opacity(Fill.edge), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+        .accessibilityIdentifier("graph-inspector-empty")
     }
 
     private var shownNode: WorkflowGraph.Node? {
@@ -637,29 +699,33 @@ struct WorkflowGraphPanel: View {
                         focused = true
                         #endif
                     }
-                    .scaleEffect(scale, anchor: .topLeading)
-                    .frame(width: layout.size.width * scale, height: layout.size.height * scale, alignment: .topLeading)
+                    .scaleEffect(scale(layout), anchor: .topLeading)
+                    .frame(width: layout.size.width * scale(layout), height: layout.size.height * scale(layout), alignment: .topLeading)
                     // where each node is at this scale, for scrolling to it (a scale moves no frames)
                     ForEach(layout.order, id: \.self) { id in
                         if let f = layout.placed[id]?.frame {
-                            Color.clear.frame(width: f.width * scale, height: f.height * scale).id("node-" + id)
-                                .padding(.leading, f.minX * scale).padding(.top, f.minY * scale)
+                            Color.clear.frame(width: f.width * scale(layout), height: f.height * scale(layout)).id("node-" + id)
+                                .padding(.leading, f.minX * scale(layout)).padding(.top, f.minY * scale(layout))
                                 .allowsHitTesting(false)
                                 .accessibilityHidden(true)
                         }
                     }
                 }
             }
-            .frame(height: min(layout.size.height * scale, maxHeight))
+            .frame(height: min(layout.size.height * scale(layout), maxHeight))
             #if os(iOS)
             .simultaneousGesture(MagnifyGesture()
-                .onChanged { pinch = $0.magnification }
+                .onChanged { g in
+                    if !state.zoomed { zoom = scale(layout); state.zoomed = true }
+                    pinch = g.magnification
+                }
                 .onEnded { _ in
-                    zoom = scale
+                    zoom = min(1.5, max(0.3, zoom * pinch))
                     pinch = 1
                 })
             #endif
             .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { canvasWidth = $0 }
             .background(.background.opacity(0.6), in: RoundedRectangle(cornerRadius: Radius.card))
             .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(focused ? Tone.working : Color.secondary.opacity(Fill.edge)))
             #if os(macOS)
@@ -670,14 +736,18 @@ struct WorkflowGraphPanel: View {
             #endif
             .onChange(of: state.selected) { _, id in
                 guard let id else { return }
-                withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo("node-" + id, anchor: .center) }
+                // moved in this time: the scroll waits for the new size to be laid out
+                Task { @MainActor in
+                    await Task.yield()
+                    withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo("node-" + id, anchor: .center) }
+                }
             }
+            .onChange(of: state.zoomed) { _, now in if !now { zoom = 1 } }
             .onChange(of: focusAsk) { _, _ in
                 focused = true
                 if state.selected == nil { state.move(.first, in: layout) }
             }
             .onAppear {
-                if let id = state.selected { Task { @MainActor in proxy.scrollTo("node-" + id, anchor: .center) } }
                 guard keysOnShow else { return }
                 if state.selected == nil { state.move(.first, in: layout) }
                 Task { @MainActor in focused = true }                 // once it's in its window
@@ -717,6 +787,8 @@ struct WorkflowGraphPanel: View {
         case .act("graph.data_wires"): state.showData.toggle()
         case .act("graph.next_pass"): state.step(1, passes: run?.passes ?? 0)
         case .act("graph.previous_pass"): state.step(-1, passes: run?.passes ?? 0)
+        case .act("graph.all_values"): state.allValues.toggle()
+        case .act("graph.fit"): state.zoomed = false
         case .act, .pass: return .ignored
         case .hold: return .handled
         }
@@ -738,6 +810,8 @@ struct WorkflowGraphPanel: View {
         var passes: Int
         var traced: Bool
         var keys: Bool
+        var zoomed: Bool
+        var allValues: Bool
     }
 
     static var on = false
