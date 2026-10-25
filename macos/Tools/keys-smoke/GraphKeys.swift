@@ -1,4 +1,6 @@
 import AppKit
+import HTTPTypes
+import OpenAPIRuntime
 import SwiftUI
 
 // A workflow's graph by keys (FLOW-12; James is keyboard-only): a workflow opens on Make's graph; ⌥⌘G gives the graph
@@ -27,6 +29,23 @@ enum GraphLive {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         guard let (data, response) = try? await URLSession.shared.data(for: req) else { return (502, Data()) }
         return ((response as? HTTPURLResponse)?.statusCode ?? 0, data)
+    }
+}
+
+/// The live graph set's transport for the generated client: a workflow call goes to the real core, its body with it
+/// (a StubTransport answer never sees a body, and Reject's says which revision); the rest to the stand-in's answer.
+struct GraphLiveTransport: ClientTransport {
+    let rest: @Sendable (_ method: String, _ path: String) async -> (Int, Data)
+    let hits: Locked<[String]>
+
+    func send(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String) async throws -> (HTTPResponse, HTTPBody?) {
+        let path = request.path ?? ""
+        let method = request.method.rawValue
+        hits.withLock { $0.append("\(method) \(path)") }
+        var sent: Data?
+        if let body { sent = try await Data(collecting: body, upTo: 4 << 20) }
+        let (status, data) = path.contains("/workflow") ? await GraphLive.forward(method, path, body: sent) : await rest(method, path)
+        return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(data))
     }
 }
 
@@ -81,15 +100,18 @@ final class GraphSmoke: URLProtocol, @unchecked Sendable {
     let hits = Locked<[String]>([])
     GraphSmoke.asked.withLock { $0 = [] }
     let hold = Locked(false)
-    BoardV1.answer(api, with: StubTransport { method, path, _ in
-        hits.withLock { $0.append("\(method) \(path)") }
-        if GraphLive.core != nil, path.contains("/workflow") { return await GraphLive.forward(method, path, body: nil) }
-        func ok(_ o: Any) -> (Int, Data) { (200, (try? JSONSerialization.data(withJSONObject: o)) ?? Data()) }
-        if method == "GET", path == TypedJSON.path("/workflows") { return ok(["workflows": WorkflowGraphStandIn.rows]) }
-        if method == "GET", path == TypedJSON.path("/workflowSchema") { return (200, WorkflowGraphStandIn.schema(WorkflowFixtures.schema)) }
-        if let a = WorkflowGraphStandIn.answer(method, path) { return a }
-        return await projectAnswer(method, path, hold: hold)
-    })
+    if GraphLive.core != nil {
+        BoardV1.answer(api, with: GraphLiveTransport(rest: { method, path in await projectAnswer(method, path, hold: hold) }, hits: hits))
+    } else {
+        BoardV1.answer(api, with: StubTransport { method, path, _ in
+            hits.withLock { $0.append("\(method) \(path)") }
+            func ok(_ o: Any) -> (Int, Data) { (200, (try? JSONSerialization.data(withJSONObject: o)) ?? Data()) }
+            if method == "GET", path == TypedJSON.path("/workflows") { return ok(["workflows": WorkflowGraphStandIn.rows]) }
+            if method == "GET", path == TypedJSON.path("/workflowSchema") { return (200, WorkflowGraphStandIn.schema(WorkflowFixtures.schema)) }
+            if let a = WorkflowGraphStandIn.answer(method, path) { return a }
+            return await projectAnswer(method, path, hold: hold)
+        })
+    }
     let wireBefore = WorkflowCalls.wire
     WorkflowCalls.wire = Wire(timeout: 5, reads: 5) { $0.protocolClasses = [GraphSmoke.self] }
     WorkflowGraphProbe.on = true
@@ -141,6 +163,8 @@ final class GraphSmoke: URLProtocol, @unchecked Sendable {
     await press("shift+cmd+e", window: window, gap: 0.8)
     for _ in 0..<20 where hits.withLock({ $0 }).filter({ $0 == "GET \(TypedJSON.path("/workflows"))" }).isEmpty { await settle(0.25) }
     await settle(0.8)
+    // from the first row: a list the keys have just reached may have none picked yet, and j picks the first
+    await press("g", "g", window: window, gap: 0.15)
     for _ in 0..<branchRow { await press("j", window: window, gap: 0.15) }
     await press("enter", window: window, gap: 0.5)
     await waitSheet(true)
