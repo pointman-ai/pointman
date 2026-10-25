@@ -371,10 +371,6 @@ impl Hosted {
         ids
     }
 
-    /// Whether this pane is one of a hosted call's.
-    pub fn is_pane(&self, pane: &str) -> bool {
-        self.panes.lock().unwrap().contains_key(pane)
-    }
 
     // ------------------------------------------------------------------ jobs
 
