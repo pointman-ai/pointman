@@ -14871,6 +14871,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/GetWorkflowResponse`.
         internal struct GetWorkflowResponse: Codable, Hashable, Sendable {
+            /// When this revision isn't the one that runs (an agent's draft beside it): what it changes against that one.
+            ///
+            /// - Remark: Generated from `#/components/schemas/GetWorkflowResponse/diff`.
+            internal var diff: Components.Schemas.WorkflowDiff?
             /// Its file at that revision.
             ///
             /// - Remark: Generated from `#/components/schemas/GetWorkflowResponse/file`.
@@ -14888,22 +14892,26 @@ extension Components {
             /// Creates a new `GetWorkflowResponse`.
             ///
             /// - Parameters:
+            ///   - diff: When this revision isn't the one that runs (an agent's draft beside it): what it changes against that one.
             ///   - file: Its file at that revision.
             ///   - graph: Its file as a graph, its {{ }} refs' wires marked derived: as far as the file reads, even with problems.
             ///   - linked: who saved it
             ///   - workflow:
             internal init(
+                diff: Components.Schemas.WorkflowDiff? = nil,
                 file: Components.Schemas.WorkflowFile? = nil,
                 graph: Components.Schemas.WorkflowGraph? = nil,
                 linked: Components.Schemas.Linked? = nil,
                 workflow: Components.Schemas.Workflow? = nil
             ) {
+                self.diff = diff
                 self.file = file
                 self.graph = graph
                 self.linked = linked
                 self.workflow = workflow
             }
             internal enum CodingKeys: String, CodingKey {
+                case diff
                 case file
                 case graph
                 case linked
@@ -27678,6 +27686,62 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/RejectMachineResponse`.
         internal typealias RejectMachineResponse = OpenAPIRuntime.OpenAPIObjectContainer
+        /// - Remark: Generated from `#/components/schemas/RejectWorkflowRequest`.
+        internal struct RejectWorkflowRequest: Codable, Hashable, Sendable {
+            /// The draft's revision, as you read it: refused unless it's still the newest and isn't the one that runs.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RejectWorkflowRequest/revision`.
+            internal var revision: Swift.Int32?
+            /// Why, in a line, for the agent that saved it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RejectWorkflowRequest/why`.
+            internal var why: Swift.String?
+            /// The workflow: its id or name.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RejectWorkflowRequest/workflow`.
+            internal var workflow: Components.Schemas.WorkflowRef
+            /// - Remark: Generated from `#/components/schemas/RejectWorkflowRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `RejectWorkflowRequest`.
+            ///
+            /// - Parameters:
+            ///   - revision: The draft's revision, as you read it: refused unless it's still the newest and isn't the one that runs.
+            ///   - why: Why, in a line, for the agent that saved it.
+            ///   - workflow: The workflow: its id or name.
+            ///   - workspace:
+            internal init(
+                revision: Swift.Int32? = nil,
+                why: Swift.String? = nil,
+                workflow: Components.Schemas.WorkflowRef,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.revision = revision
+                self.why = why
+                self.workflow = workflow
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case revision
+                case why
+                case workflow
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/RejectWorkflowResponse`.
+        internal struct RejectWorkflowResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RejectWorkflowResponse/workflow`.
+            internal var workflow: Components.Schemas.Workflow?
+            /// Creates a new `RejectWorkflowResponse`.
+            ///
+            /// - Parameters:
+            ///   - workflow:
+            internal init(workflow: Components.Schemas.Workflow? = nil) {
+                self.workflow = workflow
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case workflow
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/RekeyWorkflowRequest`.
         internal struct RekeyWorkflowRequest: Codable, Hashable, Sendable {
             /// The workflow: its id or name.
@@ -28840,7 +28904,11 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SaveWorkflowRequest/revision`.
             internal var revision: Swift.Int32?
-            /// The whole file, TOML, at most 64 KB: a graph ([[node]], [[edge]]), or a step list ([trigger], [[step]]), which is kept as the graph it expands to.
+            /// A step list instead of `text`: kept as the graph it expands to (docs/dev/workflow-graph.md, section 7).
+            ///
+            /// - Remark: Generated from `#/components/schemas/SaveWorkflowRequest/steps`.
+            internal var steps: Components.Schemas.WorkflowSteps?
+            /// The whole file, TOML, at most 64 KB: a graph ([[node]], [[edge]]), or a step list ([trigger], [[step]]), which is kept as the graph it expands to. Or send `steps` instead.
             ///
             /// - Remark: Generated from `#/components/schemas/SaveWorkflowRequest/text`.
             internal var text: Swift.String?
@@ -28855,18 +28923,21 @@ extension Components {
             /// - Parameters:
             ///   - dryRun: Check it and say what it would be, saving nothing.
             ///   - revision: The revision you read (0: only if it's new). Refused if it's changed since.
-            ///   - text: The whole file, TOML, at most 64 KB: a graph ([[node]], [[edge]]), or a step list ([trigger], [[step]]), which is kept as the graph it expands to.
+            ///   - steps: A step list instead of `text`: kept as the graph it expands to (docs/dev/workflow-graph.md, section 7).
+            ///   - text: The whole file, TOML, at most 64 KB: a graph ([[node]], [[edge]]), or a step list ([trigger], [[step]]), which is kept as the graph it expands to. Or send `steps` instead.
             ///   - workflow: The workflow: its name (a new one is made), or its id.
             ///   - workspace:
             internal init(
                 dryRun: Swift.Bool? = nil,
                 revision: Swift.Int32? = nil,
+                steps: Components.Schemas.WorkflowSteps? = nil,
                 text: Swift.String? = nil,
                 workflow: Components.Schemas.WorkflowRef,
                 workspace: Components.Schemas.WorkspaceId? = nil
             ) {
                 self.dryRun = dryRun
                 self.revision = revision
+                self.steps = steps
                 self.text = text
                 self.workflow = workflow
                 self.workspace = workspace
@@ -28874,6 +28945,7 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case dryRun
                 case revision
+                case steps
                 case text
                 case workflow
                 case workspace
@@ -28881,6 +28953,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/SaveWorkflowResponse`.
         internal struct SaveWorkflowResponse: Codable, Hashable, Sendable {
+            /// An agent's draft beside a revision that runs: what it changes against that one.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SaveWorkflowResponse/diff`.
+            internal var diff: Components.Schemas.WorkflowDiff?
             /// An agent saved it: it switches nothing, and it runs only once a person saves it.
             ///
             /// - Remark: Generated from `#/components/schemas/SaveWorkflowResponse/draft`.
@@ -28900,22 +28976,26 @@ extension Components {
             /// Creates a new `SaveWorkflowResponse`.
             ///
             /// - Parameters:
+            ///   - diff: An agent's draft beside a revision that runs: what it changes against that one.
             ///   - draft: An agent saved it: it switches nothing, and it runs only once a person saves it.
             ///   - saved: False for a dry run.
             ///   - warnings: What's worth a look but didn't stop it saving. A file with errors isn't saved: they come in the error's `problems`, each a WorkflowProblem.
             ///   - workflow: The workflow as saved, or as it would be with dry_run (a new one has no id until it's saved).
             internal init(
+                diff: Components.Schemas.WorkflowDiff? = nil,
                 draft: Swift.Bool? = nil,
                 saved: Swift.Bool? = nil,
                 warnings: [Components.Schemas.WorkflowProblem]? = nil,
                 workflow: Components.Schemas.Workflow? = nil
             ) {
+                self.diff = diff
                 self.draft = draft
                 self.saved = saved
                 self.warnings = warnings
                 self.workflow = workflow
             }
             internal enum CodingKeys: String, CodingKey {
+                case diff
                 case draft
                 case saved
                 case warnings
@@ -37533,6 +37613,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Workflow/on`.
             internal var on: Swift.Bool?
+            /// A person turned this revision down (RejectWorkflow): an agent's draft that stays a revision but no longer waits. A draft waits while `revision` isn't `live_revision` and isn't this.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Workflow/rejectedRevision`.
+            internal var rejectedRevision: Swift.Int32?
             /// Its newest revision, which may be an agent's draft.
             ///
             /// - Remark: Generated from `#/components/schemas/Workflow/revision`.
@@ -37557,6 +37641,7 @@ extension Components {
             ///   - liveRevision: The revision that runs, saved on by a person; unset when it's off.
             ///   - name: Its name, given when it's first saved: how people, links and routes name it.
             ///   - on: A person switched it on, and it runs as them. Off: a draft, or switched off.
+            ///   - rejectedRevision: A person turned this revision down (RejectWorkflow): an agent's draft that stays a revision but no longer waits. A draft waits while `revision` isn't `live_revision` and isn't this.
             ///   - revision: Its newest revision, which may be an agent's draft.
             ///   - title: What its file calls it (its `name`).
             ///   - trigger: What starts it; unspecified when its file no longer parses.
@@ -37569,6 +37654,7 @@ extension Components {
                 liveRevision: Swift.Int32? = nil,
                 name: Swift.String? = nil,
                 on: Swift.Bool? = nil,
+                rejectedRevision: Swift.Int32? = nil,
                 revision: Swift.Int32? = nil,
                 title: Swift.String? = nil,
                 trigger: Components.Schemas.WorkflowTriggerKind? = nil,
@@ -37581,6 +37667,7 @@ extension Components {
                 self.liveRevision = liveRevision
                 self.name = name
                 self.on = on
+                self.rejectedRevision = rejectedRevision
                 self.revision = revision
                 self.title = title
                 self.trigger = trigger
@@ -37594,10 +37681,68 @@ extension Components {
                 case liveRevision
                 case name
                 case on
+                case rejectedRevision
                 case revision
                 case title
                 case trigger
                 case updatedAt
+            }
+        }
+        /// What an agent's draft changes against the revision that runs (docs/dev/workflow-graph.md, section 10), in WorkflowGraph's own shapes, so the apps mark them on the canvas: its nodes, and its wires, {{ }} refs' among them.
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowDiff`.
+        internal struct WorkflowDiff: Codable, Hashable, Sendable {
+            /// The revision it's against: the one that runs.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowDiff/against`.
+            internal var against: Swift.Int32?
+            /// In the draft and not in the one that runs.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowDiff/nodesAdded`.
+            internal var nodesAdded: [Components.Schemas.WorkflowGraphNode]?
+            /// The same id with another kind or other literals, as the draft has it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowDiff/nodesChanged`.
+            internal var nodesChanged: [Components.Schemas.WorkflowGraphNode]?
+            /// In the one that runs and not in the draft.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowDiff/nodesRemoved`.
+            internal var nodesRemoved: [Components.Schemas.WorkflowGraphNode]?
+            /// - Remark: Generated from `#/components/schemas/WorkflowDiff/wiresAdded`.
+            internal var wiresAdded: [Components.Schemas.WorkflowGraphWire]?
+            /// - Remark: Generated from `#/components/schemas/WorkflowDiff/wiresRemoved`.
+            internal var wiresRemoved: [Components.Schemas.WorkflowGraphWire]?
+            /// Creates a new `WorkflowDiff`.
+            ///
+            /// - Parameters:
+            ///   - against: The revision it's against: the one that runs.
+            ///   - nodesAdded: In the draft and not in the one that runs.
+            ///   - nodesChanged: The same id with another kind or other literals, as the draft has it.
+            ///   - nodesRemoved: In the one that runs and not in the draft.
+            ///   - wiresAdded:
+            ///   - wiresRemoved:
+            internal init(
+                against: Swift.Int32? = nil,
+                nodesAdded: [Components.Schemas.WorkflowGraphNode]? = nil,
+                nodesChanged: [Components.Schemas.WorkflowGraphNode]? = nil,
+                nodesRemoved: [Components.Schemas.WorkflowGraphNode]? = nil,
+                wiresAdded: [Components.Schemas.WorkflowGraphWire]? = nil,
+                wiresRemoved: [Components.Schemas.WorkflowGraphWire]? = nil
+            ) {
+                self.against = against
+                self.nodesAdded = nodesAdded
+                self.nodesChanged = nodesChanged
+                self.nodesRemoved = nodesRemoved
+                self.wiresAdded = wiresAdded
+                self.wiresRemoved = wiresRemoved
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case against
+                case nodesAdded
+                case nodesChanged
+                case nodesRemoved
+                case wiresAdded
+                case wiresRemoved
             }
         }
         /// What a workflow's trigger saw: kept a week, the last 50, matched or not.
@@ -38149,7 +38294,7 @@ extension Components {
                 case name
             }
         }
-        /// One run of a workflow: where it is in the file's steps, what it waits on, and each step as it ran.
+        /// One run of a workflow: how far it is, what it waits on, each action as it ran, and every wire and node as the graph runner took them.
         ///
         /// - Remark: Generated from `#/components/schemas/WorkflowRun`.
         internal struct WorkflowRun: Codable, Hashable, Sendable {
@@ -38163,7 +38308,7 @@ extension Components {
             internal var event: OpenAPIRuntime.OpenAPIObjectContainer?
             /// - Remark: Generated from `#/components/schemas/WorkflowRun/id`.
             internal var id: Components.Schemas.WorkflowRunId?
-            /// Each step as it ran, in order.
+            /// Each action as it ran, in order: what it did, why it failed, or that it was never reached.
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowRun/log`.
             internal var log: [Components.Schemas.WorkflowRunRan]?
@@ -38183,13 +38328,13 @@ extension Components {
             internal var startedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/WorkflowRun/state`.
             internal var state: Components.Schemas.WorkflowRunState?
-            /// The next step's place in the file, from 0.
+            /// How many nodes it has run (a node in a loop counts each time).
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowRun/step`.
             internal var step: Swift.Int32?
             /// - Remark: Generated from `#/components/schemas/WorkflowRun/updatedAt`.
             internal var updatedAt: Foundation.Date?
-            /// What it waits on, while it's waiting.
+            /// What it waits on, while it's waiting: the soonest of its parked branches.
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowRun/waiting`.
             internal var waiting: Components.Schemas.WorkflowRunWait?
@@ -38203,15 +38348,15 @@ extension Components {
             ///   - error: Why it failed.
             ///   - event: The event it runs with: free JSON, as WorkflowEvent's.
             ///   - id:
-            ///   - log: Each step as it ran, in order.
+            ///   - log: Each action as it ran, in order: what it did, why it failed, or that it was never reached.
             ///   - nodes: What each node did, each time it was reached: a graph's run (FLOW-10).
             ///   - revision: The file's revision it runs.
             ///   - skipped: Firings over the limit (5 a minute) while it was the newest run.
             ///   - startedAt:
             ///   - state:
-            ///   - step: The next step's place in the file, from 0.
+            ///   - step: How many nodes it has run (a node in a loop counts each time).
             ///   - updatedAt:
-            ///   - waiting: What it waits on, while it's waiting.
+            ///   - waiting: What it waits on, while it's waiting: the soonest of its parked branches.
             ///   - wires: Each value that crossed a wire, in order: a graph's run (FLOW-10).
             internal init(
                 error: Swift.String? = nil,
@@ -38467,7 +38612,7 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/WorkflowSchemaNodeKind`.
         internal struct WorkflowSchemaNodeKind: Codable, Hashable, Sendable {
-            /// One node of this kind, as a graph file writes it.
+            /// A small graph file that uses it, ready to copy: it validates with no problems, and dry-runs.
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowSchemaNodeKind/example`.
             internal var example: Swift.String?
@@ -38490,7 +38635,7 @@ extension Components {
             /// Creates a new `WorkflowSchemaNodeKind`.
             ///
             /// - Parameters:
-            ///   - example: One node of this kind, as a graph file writes it.
+            ///   - example: A small graph file that uses it, ready to copy: it validates with no problems, and dry-runs.
             ///   - help: What it does, in a line.
             ///   - kind: As the file writes it; a string, so a later core's new kinds reach an older reader.
             ///   - ports: Its inputs, then its outputs.

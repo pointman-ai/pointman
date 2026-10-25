@@ -25,6 +25,8 @@ extension BoardV1 {
         var lastRun: String? = nil
         var lastRunAt: Double? = nil
         var hasSecret = false
+        /// a draft a person turned down (RejectWorkflow): it stays a revision but no longer waits
+        var rejectedRevision: Int? = nil
     }
 
     /// A workflow's file, with what the editor shows beside it: who saved it (a handle) and whether it's on. (Its
@@ -39,6 +41,10 @@ extension BoardV1 {
         let text: String
         /// the file as a graph, as core parsed it (FLOW-9); none from an older core
         var graph: WorkflowGraph? = nil
+        /// an agent's draft against the revision that runs, as nodes and wires (FLOW-11); none when it isn't a draft
+        var diff: WorkflowGraphDiff? = nil
+        /// a draft a person turned down, which no longer waits
+        var rejectedRevision: Int? = nil
     }
 
     /// A webhook's secret, shown once, and the address deliveries go to.
@@ -62,7 +68,8 @@ extension BoardV1 {
             let w = got.workflow, f = got.file
             return WorkflowFileOut(hasSecret: w?.hasSecret, liveRevision: w?.liveRevision.map(Int.init), name: w?.name ?? name, on: w?.on ?? false,
                                    revision: Int(f?.revision ?? w?.revision ?? 0), savedBy: Linked(got.linked).member(f?.savedBy)?.handle,
-                                   text: f?.text ?? "", graph: got.graph.map(WorkflowGraph.init).flatMap { $0.nodes.isEmpty ? nil : $0 })
+                                   text: f?.text ?? "", graph: got.graph.map(WorkflowGraph.init).flatMap { $0.nodes.isEmpty ? nil : $0 },
+                                   diff: got.diff.map(WorkflowGraphDiff.init), rejectedRevision: w?.rejectedRevision.map(Int.init))
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -70,6 +77,16 @@ extension BoardV1 {
     func workflowSchema(in ws: String) async throws -> WorkflowSchema {
         switch try await client.getWorkflowSchema(path: .init(workspace: ws)) {
         case .ok(let ok): return WorkflowSchema(try ok.body.json.workflowSchema ?? .init())
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Rejects an agent's draft, a person's call: it stays a revision but stops waiting, its Needs you clears, and the
+    /// agent that saved it is told. `revision` is the draft's, so a newer one isn't rejected unseen.
+    func rejectWorkflow(_ name: String, revision: Int, in ws: String) async throws {
+        let body = Components.Schemas.RejectWorkflowRequest(revision: Int32(revision), workflow: .init(name: name))
+        switch try await client.rejectWorkflow(path: .init(workspace: ws, workflow: name), body: .json(body)) {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -132,7 +149,7 @@ extension BoardV1.WorkflowListed {
     init(_ w: Components.Schemas.Workflow) {
         self.init(name: w.name ?? "", title: w.title ?? "", on: w.on ?? false, trigger: BoardV1.word(w.trigger, "WORKFLOW_TRIGGER_KIND_") ?? "",
                   revision: Int(w.revision ?? 0), liveRevision: w.liveRevision.map(Int.init), lastRun: BoardV1.word(w.lastRun, "STATE_"),
-                  lastRunAt: BoardV1.seconds(w.lastRunAt), hasSecret: w.hasSecret ?? false)
+                  lastRunAt: BoardV1.seconds(w.lastRunAt), hasSecret: w.hasSecret ?? false, rejectedRevision: w.rejectedRevision.map(Int.init))
     }
 }
 
@@ -166,10 +183,21 @@ extension WorkflowSchema {
 
 extension WorkflowGraph {
     init(_ g: Components.Schemas.WorkflowGraph) {
-        self.init(nodes: (g.nodes ?? []).map { n in
-                      Node(id: n.id ?? "", kind: n.kind ?? "", with: n.with.flatMap { BoardV1.plain($0)?.object } ?? [:])
-                  },
-                  wires: (g.wires ?? []).map(Wire.init))
+        self.init(nodes: (g.nodes ?? []).map(Node.init), wires: (g.wires ?? []).map(Wire.init))
+    }
+}
+
+extension WorkflowGraph.Node {
+    init(_ n: Components.Schemas.WorkflowGraphNode) {
+        self.init(id: n.id ?? "", kind: n.kind ?? "", with: n.with.flatMap { BoardV1.plain($0)?.object } ?? [:])
+    }
+}
+
+extension WorkflowGraphDiff {
+    init(_ d: Components.Schemas.WorkflowDiff) {
+        self.init(against: d.against.map(Int.init), nodesAdded: (d.nodesAdded ?? []).map(WorkflowGraph.Node.init),
+                  nodesRemoved: (d.nodesRemoved ?? []).map(WorkflowGraph.Node.init), nodesChanged: (d.nodesChanged ?? []).map(WorkflowGraph.Node.init),
+                  wiresAdded: (d.wiresAdded ?? []).map(WorkflowGraph.Wire.init), wiresRemoved: (d.wiresRemoved ?? []).map(WorkflowGraph.Wire.init))
     }
 }
 
@@ -386,16 +414,6 @@ enum WorkflowCalls {
                                                           workflow: .init(name: name))
         let data = try await send("POST", name, verb: "save", body, api: api, ws: ws, wire: wire)
         return Saved(try BoardV1.decode(Components.Schemas.SaveWorkflowResponse.self, from: data), name: name)
-    }
-
-    /// Rejects an agent's draft, a person's call (RejectWorkflow, FLOW-11): it stops waiting, and the agent is told.
-    static func reject(_ name: String, revision: Int, api: API, ws: String, wire: Wire = WorkflowCalls.wire) async throws {
-        struct Body: Encodable {
-            struct Ref: Encodable { let name: String }
-            let workflow: Ref
-            let revision: Int
-        }
-        _ = try await send("POST", name, verb: "reject", Body(workflow: .init(name: name), revision: revision), api: api, ws: ws, wire: wire)
     }
 
     /// What each step would do with `event` (nil: the last its trigger saw, else a sample), with `text` (an unsaved

@@ -8098,6 +8098,10 @@
    },
    "GetWorkflowResponse": {
     "properties": {
+     "diff": {
+      "$ref": "#/components/schemas/WorkflowDiff",
+      "description": "When this revision isn't the one that runs (an agent's draft beside it): what it changes against that one."
+     },
      "file": {
       "$ref": "#/components/schemas/WorkflowFile",
       "description": "Its file at that revision."
@@ -15165,6 +15169,38 @@
     "properties": {},
     "type": "object"
    },
+   "RejectWorkflowRequest": {
+    "properties": {
+     "revision": {
+      "description": "The draft's revision, as you read it: refused unless it's still the newest and isn't the one that runs.",
+      "format": "int32",
+      "type": "integer"
+     },
+     "why": {
+      "description": "Why, in a line, for the agent that saved it.",
+      "type": "string"
+     },
+     "workflow": {
+      "$ref": "#/components/schemas/WorkflowRef",
+      "description": "The workflow: its id or name."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "workflow"
+    ],
+    "type": "object"
+   },
+   "RejectWorkflowResponse": {
+    "properties": {
+     "workflow": {
+      "$ref": "#/components/schemas/Workflow"
+     }
+    },
+    "type": "object"
+   },
    "RekeyWorkflowRequest": {
     "properties": {
      "workflow": {
@@ -15790,8 +15826,12 @@
       "format": "int32",
       "type": "integer"
      },
+     "steps": {
+      "$ref": "#/components/schemas/WorkflowSteps",
+      "description": "A step list instead of `text`: kept as the graph it expands to (docs/dev/workflow-graph.md, section 7)."
+     },
      "text": {
-      "description": "The whole file, TOML, at most 64 KB: a graph ([[node]], [[edge]]), or a step list ([trigger], [[step]]), which is kept as the graph it expands to.",
+      "description": "The whole file, TOML, at most 64 KB: a graph ([[node]], [[edge]]), or a step list ([trigger], [[step]]), which is kept as the graph it expands to. Or send `steps` instead.",
       "type": "string"
      },
      "workflow": {
@@ -15809,6 +15849,10 @@
    },
    "SaveWorkflowResponse": {
     "properties": {
+     "diff": {
+      "$ref": "#/components/schemas/WorkflowDiff",
+      "description": "An agent's draft beside a revision that runs: what it changes against that one."
+     },
      "draft": {
       "description": "An agent saved it: it switches nothing, and it runs only once a person saves it.",
       "type": "boolean"
@@ -20742,6 +20786,11 @@
       "description": "A person switched it on, and it runs as them. Off: a draft, or switched off.",
       "type": "boolean"
      },
+     "rejectedRevision": {
+      "description": "A person turned this revision down (RejectWorkflow): an agent's draft that stays a revision but no longer waits. A draft waits while `revision` isn't `live_revision` and isn't this.",
+      "format": "int32",
+      "type": "integer"
+     },
      "revision": {
       "description": "Its newest revision, which may be an agent's draft.",
       "format": "int32",
@@ -20758,6 +20807,50 @@
      "updatedAt": {
       "format": "date-time",
       "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "WorkflowDiff": {
+    "description": "What an agent's draft changes against the revision that runs (docs/dev/workflow-graph.md, section 10), in WorkflowGraph's own shapes, so the apps mark them on the canvas: its nodes, and its wires, {{ }} refs' among them.",
+    "properties": {
+     "against": {
+      "description": "The revision it's against: the one that runs.",
+      "format": "int32",
+      "type": "integer"
+     },
+     "nodesAdded": {
+      "description": "In the draft and not in the one that runs.",
+      "items": {
+       "$ref": "#/components/schemas/WorkflowGraphNode"
+      },
+      "type": "array"
+     },
+     "nodesChanged": {
+      "description": "The same id with another kind or other literals, as the draft has it.",
+      "items": {
+       "$ref": "#/components/schemas/WorkflowGraphNode"
+      },
+      "type": "array"
+     },
+     "nodesRemoved": {
+      "description": "In the one that runs and not in the draft.",
+      "items": {
+       "$ref": "#/components/schemas/WorkflowGraphNode"
+      },
+      "type": "array"
+     },
+     "wiresAdded": {
+      "items": {
+       "$ref": "#/components/schemas/WorkflowGraphWire"
+      },
+      "type": "array"
+     },
+     "wiresRemoved": {
+      "items": {
+       "$ref": "#/components/schemas/WorkflowGraphWire"
+      },
+      "type": "array"
      }
     },
     "type": "object"
@@ -21035,7 +21128,7 @@
     "type": "object"
    },
    "WorkflowRun": {
-    "description": "One run of a workflow: where it is in the file's steps, what it waits on, and each step as it ran.",
+    "description": "One run of a workflow: how far it is, what it waits on, each action as it ran, and every wire and node as the graph runner took them.",
     "properties": {
      "error": {
       "description": "Why it failed.",
@@ -21049,7 +21142,7 @@
       "$ref": "#/components/schemas/WorkflowRunId"
      },
      "log": {
-      "description": "Each step as it ran, in order.",
+      "description": "Each action as it ran, in order: what it did, why it failed, or that it was never reached.",
       "items": {
        "$ref": "#/components/schemas/WorkflowRunRan"
       },
@@ -21080,7 +21173,7 @@
       "$ref": "#/components/schemas/WorkflowRunState"
      },
      "step": {
-      "description": "The next step's place in the file, from 0.",
+      "description": "How many nodes it has run (a node in a loop counts each time).",
       "format": "int32",
       "type": "integer"
      },
@@ -21090,7 +21183,7 @@
      },
      "waiting": {
       "$ref": "#/components/schemas/WorkflowRunWait",
-      "description": "What it waits on, while it's waiting."
+      "description": "What it waits on, while it's waiting: the soonest of its parked branches."
      },
      "wires": {
       "description": "Each value that crossed a wire, in order: a graph's run (FLOW-10).",
@@ -21226,7 +21319,7 @@
     "description": "A kind of node: a trigger (trigger.canary), an action (post), flow (if, join, foreach) or data (field).",
     "properties": {
      "example": {
-      "description": "One node of this kind, as a graph file writes it.",
+      "description": "A small graph file that uses it, ready to copy: it validates with no problems, and dry-runs.",
       "type": "string"
      },
      "help": {
@@ -34381,6 +34474,55 @@
      }
     },
     "summary": "Ask a person to switch a workflow's newest revision on: they get a decision card with what each step would do, and their \"Switch it on\" runs it as them. The file must say `on = true`.",
+    "tags": [
+     "WorkflowService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/workflows/{workflow}:reject": {
+   "post": {
+    "operationId": "rejectWorkflow",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "workflow",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RejectWorkflowRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RejectWorkflowResponse"
+        }
+       }
+      },
+      "description": "RejectWorkflowResponse"
+     }
+    },
+    "summary": "Turn down an agent's draft, the newest revision: it stays a revision but no longer waits, its Needs you card clears, and the agent that saved it is told. Only a person.",
     "tags": [
      "WorkflowService"
     ]

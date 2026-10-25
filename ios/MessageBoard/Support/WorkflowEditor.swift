@@ -53,10 +53,11 @@ final class WorkflowList {
         loaded = true
     }
 
-    /// An agent's draft waits beside the revision that runs (`live_revision` isn't `revision`).
+    /// An agent's draft waits beside the revision that runs (`live_revision` isn't `revision`), until a person turns it
+    /// down (`rejected_revision`).
     static func draftWaiting(_ w: BoardV1.WorkflowListed) -> Bool {
         guard let live = w.liveRevision else { return false }
-        return live != w.revision
+        return live != w.revision && w.rejectedRevision != w.revision
     }
 
     /// The row's last run in words: "Done · 14 min ago", "Never run".
@@ -106,6 +107,12 @@ final class WorkflowEditor {
     private(set) var loadedFile: WorkflowFile?
     /// the revision that runs, beside an agent's draft
     private(set) var liveText: String?
+    /// the revision that runs as a graph, beside an agent's draft: what a changed node was
+    private(set) var liveGraph: WorkflowGraph?
+    /// the newest revision's diff against the one that runs, as core gave it
+    private(set) var coreDiff: WorkflowGraphDiff?
+    /// a draft a person turned down
+    private(set) var rejectedRevision: Int?
     private(set) var liveProblem: String?
 
     private(set) var schema = WorkflowSchema()
@@ -156,8 +163,8 @@ final class WorkflowEditor {
     enum MakeShows: String { case graph, steps }
     static let makeShowsKey = "workflows.make_shows"
 
-    /// Whether core takes Reject of an agent's draft yet (RejectWorkflow, FLOW-11): until then the button is greyed.
-    nonisolated(unsafe) static var rejects = false
+    /// Whether core takes Reject of an agent's draft (RejectWorkflow, FLOW-11: it does since core 3abeab4d).
+    nonisolated(unsafe) static var rejects = true
 
     /// core's problems as the graph marks them
     var graphProblems: [WorkflowProblem] { problems.map(\.onGraph) }
@@ -174,7 +181,7 @@ final class WorkflowEditor {
     /// For tests and renders: an editor on a file as core gave it.
     init(name: String, file f: BoardV1.WorkflowFileOut, live: String? = nil, schema: WorkflowSchema = WorkflowSchema(),
          events: [WorkflowEvent] = [], runs: [WorkflowRun] = [], dryRun: WorkflowCalls.DryRun? = nil,
-         graph: WorkflowGraph? = nil, kinds: WorkflowKinds = WorkflowKinds()) {
+         graph: WorkflowGraph? = nil, kinds: WorkflowKinds = WorkflowKinds(), liveGraph: WorkflowGraph? = nil) {
         self.name = name
         isNew = false
         self.schema = schema
@@ -185,15 +192,20 @@ final class WorkflowEditor {
         took(f)
         if let graph { self.graph = graph }
         liveText = live
+        self.liveGraph = liveGraph
     }
 
     // MARK: what it is now
 
-    /// An agent's draft waits beside the revision that runs.
+    /// An agent's draft waits beside the revision that runs, until a person turns it down.
     var draftWaiting: Bool {
         guard let liveRevision, let revision else { return false }
-        return liveRevision != revision
+        return liveRevision != revision && rejectedRevision != revision
     }
+
+    /// A draft's nodes and wires against the revision that runs (core's `diff`); none from an older core, which leaves
+    /// the file's text diff.
+    var graphDiff: WorkflowGraphDiff? { draftWaiting ? coreDiff.flatMap { $0.isEmpty ? nil : $0 } : nil }
 
     /// The file as it would be saved.
     var currentText: String { asText ? text : file.toml }
@@ -311,7 +323,9 @@ final class WorkflowEditor {
             runs = (try? await v1.workflowRuns(name, in: ws)) ?? []
             if draftWaiting, let live = liveRevision {
                 do {
-                    liveText = try await v1.workflowFile(name, revision: live, in: ws).text
+                    let running = try await v1.workflowFile(name, revision: live, in: ws)
+                    liveText = running.text
+                    liveGraph = running.graph
                     liveProblem = nil
                 } catch {
                     liveProblem = "Revision \(live), the one that runs, couldn't be read: \(LoadFailure(error).message)"
@@ -335,6 +349,8 @@ final class WorkflowEditor {
     func took(_ f: BoardV1.WorkflowFileOut) {
         revision = f.revision
         graph = f.graph
+        coreDiff = f.diff
+        rejectedRevision = f.rejectedRevision
         savedOn = f.on
         liveRevision = f.liveRevision
         savedBy = f.savedBy
@@ -469,12 +485,12 @@ final class WorkflowEditor {
         defer { busy = false }
         do {
             let (v1, ws) = try await api.workflowsV1()
-            try await WorkflowCalls.reject(name, revision: revision, api: api, ws: ws)
+            try await v1.rejectWorkflow(name, revision: revision, in: ws)
             took(try await v1.workflowFile(name, in: ws))
-            message = "Rejected: revision \(revision) stays as it was, and doesn't run."
+            message = "Rejected: revision \(revision) stays a revision, and doesn't run. Its agent is told."
             return true
         } catch {
-            message = (error as? WorkflowCalls.Refused)?.message ?? LoadFailure(error).message
+            message = LoadFailure(error).message
             return false
         }
     }

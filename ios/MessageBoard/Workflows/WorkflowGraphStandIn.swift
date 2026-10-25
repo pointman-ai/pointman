@@ -15,9 +15,18 @@ enum WorkflowGraphStandIn {
         var dryRun: WorkflowGraphRun? = nil
     }
 
+    /// An agent's draft of a fixture (`live`, a fixture's name's start), with core's diff against it.
+    struct Draft: Decodable {
+        let name: String
+        let live: String
+        let graph: WorkflowGraph
+        let diff: WorkflowGraphDiff
+    }
+
     private struct All: Decodable {
         let kinds: [WorkflowNodeKind]
         let graphs: [Fixture]
+        var drafts: [Draft] = []
     }
 
     private static let all = try! JSONDecoder().decode(All.self, from: Data(json.utf8))
@@ -25,6 +34,7 @@ enum WorkflowGraphStandIn {
     /// the schema's node kinds
     static var kinds: WorkflowKinds { WorkflowKinds(all.kinds) }
     static var fixtures: [Fixture] { all.graphs }
+    static var drafts: [Draft] { all.drafts }
 
     /// The fixture whose name starts with `prefix`: "Branch", "Loop", "A loop back".
     static func fixture(_ prefix: String) -> Fixture? { all.graphs.first { $0.name.hasPrefix(prefix) } }
@@ -71,6 +81,8 @@ enum WorkflowGraphStandIn {
       {"name": "A literal of the wrong type", "graph": {"nodes": [{"id": "t", "kind": "trigger.schedule", "with": {"cron": "* * * * *"}}, {"id": "a", "kind": "ask", "with": {"person": "james", "text": "ok?", "options": ["Y", "N"], "minutes": "soon"}}], "wires": [{"from": "t.fire", "to": "a.in"}]}, "problems": [{"code": "E_LITERAL", "at": "a.minutes", "message": "\"soon\" is not a number.", "fix": "Give minutes a number."}]},
       {"name": "Too many nodes", "graph": {"nodes": [{"id": "t", "kind": "trigger.schedule", "with": {"cron": "* * * * *"}}, {"id": "p0", "kind": "post", "with": {"text": "x"}}, {"id": "p1", "kind": "post", "with": {"text": "x"}}, {"id": "p2", "kind": "post", "with": {"text": "x"}}, {"id": "p3", "kind": "post", "with": {"text": "x"}}, {"id": "p4", "kind": "post", "with": {"text": "x"}}, {"id": "p5", "kind": "post", "with": {"text": "x"}}, {"id": "p6", "kind": "post", "with": {"text": "x"}}, {"id": "p7", "kind": "post", "with": {"text": "x"}}, {"id": "p8", "kind": "post", "with": {"text": "x"}}, {"id": "p9", "kind": "post", "with": {"text": "x"}}, {"id": "p10", "kind": "post", "with": {"text": "x"}}, {"id": "p11", "kind": "post", "with": {"text": "x"}}, {"id": "p12", "kind": "post", "with": {"text": "x"}}, {"id": "p13", "kind": "post", "with": {"text": "x"}}, {"id": "p14", "kind": "post", "with": {"text": "x"}}, {"id": "p15", "kind": "post", "with": {"text": "x"}}, {"id": "p16", "kind": "post", "with": {"text": "x"}}, {"id": "p17", "kind": "post", "with": {"text": "x"}}, {"id": "p18", "kind": "post", "with": {"text": "x"}}, {"id": "p19", "kind": "post", "with": {"text": "x"}}, {"id": "p20", "kind": "post", "with": {"text": "x"}}, {"id": "p21", "kind": "post", "with": {"text": "x"}}, {"id": "p22", "kind": "post", "with": {"text": "x"}}, {"id": "p23", "kind": "post", "with": {"text": "x"}}, {"id": "p24", "kind": "post", "with": {"text": "x"}}, {"id": "p25", "kind": "post", "with": {"text": "x"}}, {"id": "p26", "kind": "post", "with": {"text": "x"}}, {"id": "p27", "kind": "post", "with": {"text": "x"}}, {"id": "p28", "kind": "post", "with": {"text": "x"}}, {"id": "p29", "kind": "post", "with": {"text": "x"}}, {"id": "p30", "kind": "post", "with": {"text": "x"}}, {"id": "p31", "kind": "post", "with": {"text": "x"}}, {"id": "p32", "kind": "post", "with": {"text": "x"}}, {"id": "p33", "kind": "post", "with": {"text": "x"}}, {"id": "p34", "kind": "post", "with": {"text": "x"}}, {"id": "p35", "kind": "post", "with": {"text": "x"}}, {"id": "p36", "kind": "post", "with": {"text": "x"}}, {"id": "p37", "kind": "post", "with": {"text": "x"}}, {"id": "p38", "kind": "post", "with": {"text": "x"}}, {"id": "p39", "kind": "post", "with": {"text": "x"}}, {"id": "p40", "kind": "post", "with": {"text": "x"}}, {"id": "p41", "kind": "post", "with": {"text": "x"}}, {"id": "p42", "kind": "post", "with": {"text": "x"}}, {"id": "p43", "kind": "post", "with": {"text": "x"}}, {"id": "p44", "kind": "post", "with": {"text": "x"}}, {"id": "p45", "kind": "post", "with": {"text": "x"}}, {"id": "p46", "kind": "post", "with": {"text": "x"}}, {"id": "p47", "kind": "post", "with": {"text": "x"}}, {"id": "p48", "kind": "post", "with": {"text": "x"}}, {"id": "p49", "kind": "post", "with": {"text": "x"}}, {"id": "p50", "kind": "post", "with": {"text": "x"}}], "wires": [{"from": "t.fire", "to": "p0.in"}, {"from": "p0.done", "to": "p1.in"}, {"from": "p1.done", "to": "p2.in"}, {"from": "p2.done", "to": "p3.in"}, {"from": "p3.done", "to": "p4.in"}, {"from": "p4.done", "to": "p5.in"}, {"from": "p5.done", "to": "p6.in"}, {"from": "p6.done", "to": "p7.in"}, {"from": "p7.done", "to": "p8.in"}, {"from": "p8.done", "to": "p9.in"}, {"from": "p9.done", "to": "p10.in"}, {"from": "p10.done", "to": "p11.in"}, {"from": "p11.done", "to": "p12.in"}, {"from": "p12.done", "to": "p13.in"}, {"from": "p13.done", "to": "p14.in"}, {"from": "p14.done", "to": "p15.in"}, {"from": "p15.done", "to": "p16.in"}, {"from": "p16.done", "to": "p17.in"}, {"from": "p17.done", "to": "p18.in"}, {"from": "p18.done", "to": "p19.in"}, {"from": "p19.done", "to": "p20.in"}, {"from": "p20.done", "to": "p21.in"}, {"from": "p21.done", "to": "p22.in"}, {"from": "p22.done", "to": "p23.in"}, {"from": "p23.done", "to": "p24.in"}, {"from": "p24.done", "to": "p25.in"}, {"from": "p25.done", "to": "p26.in"}, {"from": "p26.done", "to": "p27.in"}, {"from": "p27.done", "to": "p28.in"}, {"from": "p28.done", "to": "p29.in"}, {"from": "p29.done", "to": "p30.in"}, {"from": "p30.done", "to": "p31.in"}, {"from": "p31.done", "to": "p32.in"}, {"from": "p32.done", "to": "p33.in"}, {"from": "p33.done", "to": "p34.in"}, {"from": "p34.done", "to": "p35.in"}, {"from": "p35.done", "to": "p36.in"}, {"from": "p36.done", "to": "p37.in"}, {"from": "p37.done", "to": "p38.in"}, {"from": "p38.done", "to": "p39.in"}, {"from": "p39.done", "to": "p40.in"}, {"from": "p40.done", "to": "p41.in"}, {"from": "p41.done", "to": "p42.in"}, {"from": "p42.done", "to": "p43.in"}, {"from": "p43.done", "to": "p44.in"}, {"from": "p44.done", "to": "p45.in"}, {"from": "p45.done", "to": "p46.in"}, {"from": "p46.done", "to": "p47.in"}, {"from": "p47.done", "to": "p48.in"}, {"from": "p48.done", "to": "p49.in"}, {"from": "p49.done", "to": "p50.in"}]}, "problems": [{"code": "E_LIMIT", "message": "52 nodes; the limit is 50.", "fix": "Split the workflow in two."}]},
       {"name": "A join over both exits of one if", "graph": {"nodes": [{"id": "t", "kind": "trigger.webhook"}, {"id": "sev", "kind": "field", "with": {"path": "s"}}, {"id": "i", "kind": "if"}, {"id": "x", "kind": "post", "with": {"text": "x"}}, {"id": "y", "kind": "post", "with": {"text": "y"}}, {"id": "j", "kind": "join"}, {"id": "p", "kind": "post", "with": {"text": "z"}}], "wires": [{"from": "t.fire", "to": "i.in"}, {"from": "t.event", "to": "sev.record", "data": true}, {"from": "sev.value", "to": "i.a", "data": true}, {"from": "i.true", "to": "x.in"}, {"from": "i.false", "to": "y.in"}, {"from": "x.done", "to": "j.a"}, {"from": "y.done", "to": "j.b"}, {"from": "x.post", "to": "j.x", "data": true}, {"from": "y.post", "to": "j.y", "data": true}, {"from": "j.done", "to": "p.in"}]}, "problems": [{"code": "W_JOIN_EXITS", "at": "j", "message": "Join j waits for both exits of i; only one ever fires.", "fix": "Merge the branches into an ordinary input instead.", "warning": true}], "dryRun": {"wires": [{"wire": {"from": "t.fire", "to": "i.in"}, "iteration": 1}, {"wire": {"from": "t.event", "to": "sev.record"}, "iteration": 1, "value": {"severity": "high", "title": "Disk full on db-2", "version": "2.4.1", "s": "x"}}, {"wire": {"from": "sev.value", "to": "i.a"}, "iteration": 1, "value": "x"}, {"wire": {"from": "i.false", "to": "y.in"}, "iteration": 1}, {"wire": {"from": "y.done", "to": "j.b"}, "iteration": 1}], "nodes": [{"node": "t", "iteration": 1, "outcome": "ran"}, {"node": "sev", "iteration": 1, "outcome": "ran"}, {"node": "i", "iteration": 1, "outcome": "ran"}, {"node": "y", "iteration": 1, "outcome": "ran"}, {"node": "x", "iteration": 1, "outcome": "skipped"}, {"node": "j", "iteration": 1, "outcome": "skipped"}, {"node": "p", "iteration": 1, "outcome": "skipped"}]}}
+    ], "drafts": [
+      {"name": "Draft: alert triage, as an agent changed it", "live": "Branch", "graph": {"nodes": [{"id": "t", "kind": "trigger.webhook"}, {"id": "sev", "kind": "field", "with": {"path": "severity"}}, {"id": "ttl", "kind": "field", "with": {"path": "title"}}, {"id": "i", "kind": "if", "with": {"test": "is", "b": "high"}}, {"id": "p", "kind": "post", "with": {"channel": "#alerts", "text": "Low alert: {{ ttl.value }}"}}, {"id": "n", "kind": "needs_you", "with": {"person": "james", "title": "High alert: {{ ttl.value }}"}}], "wires": [{"from": "t.fire", "to": "i.in"}, {"from": "t.event", "to": "sev.record", "data": true}, {"from": "t.event", "to": "ttl.record", "data": true}, {"from": "sev.value", "to": "i.a", "data": true}, {"from": "i.true", "to": "n.in"}, {"from": "i.false", "to": "p.in"}, {"from": "ttl.value", "to": "p.text", "data": true, "derived": true}, {"from": "ttl.value", "to": "n.title", "data": true, "derived": true}]}, "diff": {"against": 3, "nodesAdded": [{"id": "n", "kind": "needs_you", "with": {"person": "james", "title": "High alert: {{ ttl.value }}"}}], "nodesRemoved": [{"id": "w", "kind": "wake", "with": {"agent": "oncall", "instructions": "Handle this alert."}}], "nodesChanged": [{"id": "p", "kind": "post", "with": {"channel": "#alerts", "text": "Low alert: {{ ttl.value }}"}}], "wiresAdded": [{"from": "i.true", "to": "n.in"}, {"from": "ttl.value", "to": "n.title", "data": true, "derived": true}], "wiresRemoved": [{"from": "i.true", "to": "w.in"}]}}
     ]}
     """#
 }
@@ -84,25 +96,44 @@ extension WorkflowGraphStandIn {
         ("two-reviewers", "Parallel"), ("canary-graph", "Canary"), ("morning", "Chain"),
     ]
 
+    /// the workflow with an agent's draft waiting (revision 4) beside the revision that runs (3, its fixture)
+    static let draftName = "alert-draft"
+
+    /// drafts a Reject turned down, as core keeps them (`rejected_revision`)
+    nonisolated(unsafe) static var rejected = Set<String>()
+
     private static let raw = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
 
+    private static func rawDraft() -> [String: Any]? { (raw["drafts"] as? [[String: Any]])?.first }
+
     private static func rawFixture(_ name: String) -> [String: Any]? {
+        if name == draftName, let d = rawDraft() {
+            return (raw["graphs"] as? [[String: Any]])?.first { ($0["name"] as? String)?.hasPrefix(d["live"] as? String ?? "") == true }
+        }
         guard let prefix = workflows.first(where: { $0.name == name })?.fixture else { return nil }
         return (raw["graphs"] as? [[String: Any]])?.first { ($0["name"] as? String)?.hasPrefix(prefix) == true }
     }
 
-    /// The list's rows (ListWorkflows' `workflows`) for these.
+    /// The list's rows (ListWorkflows' `workflows`) for these, the draft's last.
     static var rows: [[String: Any]] {
-        workflows.compactMap { w in
+        var draft: [[String: Any]] = []
+        if let f = rawFixture(draftName) {
+            var row: [String: Any] = ["name": draftName, "title": "Alert triage, drafted", "on": true, "revision": 4, "liveRevision": 3,
+                                      "trigger": "WORKFLOW_TRIGGER_KIND_" + trigger(f).uppercased()]
+            if rejected.contains(draftName) { row["rejectedRevision"] = 4 }
+            draft = [row]
+        }
+        return workflows.compactMap { w in
             guard let f = rawFixture(w.name) else { return nil }
             return ["name": w.name, "title": f["name"] as? String ?? w.name, "on": true, "revision": 3, "liveRevision": 3,
                     "trigger": "WORKFLOW_TRIGGER_KIND_" + trigger(f).uppercased(), "lastRun": "STATE_DONE", "lastRunAt": "2026-10-25T09:00:00Z"] as [String: Any]
-        }
+        } + draft
     }
 
     /// The answer to `method` `path` (with its query) if it's about one of these, or the schema; nil for anything else.
-    static func answer(_ method: String, _ path: String) -> (Int, Data)? {
-        let path = String(path.split(separator: "?", maxSplits: 1).first ?? "")
+    static func answer(_ method: String, _ fullPath: String) -> (Int, Data)? {
+        let path = String(fullPath.split(separator: "?", maxSplits: 1).first ?? "")
+        func query(_ p: String) -> String { String(fullPath.split(separator: "?", maxSplits: 1).dropFirst().first ?? "") }
         func ok(_ o: [String: Any]) -> (Int, Data) { (200, (try? JSONSerialization.data(withJSONObject: o)) ?? Data()) }
         if method == "GET", path.hasSuffix("/workflowSchema") {
             return ok(["workflowSchema": ["triggers": [Any](), "steps": [Any](), "nodes": raw["kinds"] ?? [Any]()] as [String: Any]])
@@ -112,6 +143,28 @@ extension WorkflowGraphStandIn {
         let name = String(rest.prefix { $0 != "/" && $0 != ":" })
         guard let f = rawFixture(name), let graph = f["graph"] as? [String: Any] else { return nil }
         let dry = f["dryRun"] as? [String: Any]
+        if name == draftName, let d = rawDraft(), let draftGraph = d["graph"] as? [String: Any] {
+            switch (method, String(rest.dropFirst(name.count))) {
+            case ("GET", ""):
+                // the newest is the agent's draft (4) with core's diff, unless a Reject turned it down; ?revision=3 runs
+                var workflow: [String: Any] = ["name": name, "title": "Alert triage, drafted", "on": true, "revision": 4, "liveRevision": 3,
+                                               "hasSecret": false]
+                if rejected.contains(name) { workflow["rejectedRevision"] = 4 }
+                let linked: [String: Any] = ["members": [["id": ["value": "mem_12"], "handle": "graph-builer"] as [String: Any]]]
+                if query(path).contains("revision=3") {
+                    return ok(["workflow": workflow, "file": ["revision": 3, "text": file(f)] as [String: Any], "graph": graph])
+                }
+                let draftFile: [String: Any] = ["name": d["name"] ?? "", "graph": ["nodes": draftGraph["nodes"] ?? [], "wires": draftGraph["wires"] ?? []]]
+                return ok(["workflow": workflow, "file": ["revision": 4, "text": file(draftFile), "savedBy": ["value": "mem_12"]] as [String: Any],
+                           "graph": draftGraph, "diff": d["diff"] ?? [:], "linked": linked])
+            case ("POST", ":reject"):
+                rejected.insert(name)
+                return ok(["workflow": ["name": name, "revision": 4, "liveRevision": 3, "rejectedRevision": 4] as [String: Any]])
+            case ("GET", "/layout"): return ok(["layout": ["nodes": [String: Any]()]])
+            case ("GET", "/events"), ("GET", "/runs"): return ok([:])
+            default: return nil
+            }
+        }
         switch (method, String(rest.dropFirst(name.count))) {
         case ("GET", ""):
             return ok(["workflow": ["name": name, "title": f["name"] ?? name, "on": true, "revision": 3, "liveRevision": 3, "hasSecret": false] as [String: Any],

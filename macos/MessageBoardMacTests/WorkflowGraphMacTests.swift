@@ -37,6 +37,7 @@ final class WorkflowGraphMacTests: XCTestCase {
         XCTAssertEqual(act(keys, "f", in: "graph"), "graph.fit")
         XCTAssertEqual(act(keys, "d>d", in: "workflows"), "workflows.delete", "the list's d d is its own")
         XCTAssertEqual(act(keys, "opt+cmd+g", in: "workflows"), "workflows.graph")
+        XCTAssertEqual(act(keys, "ctrl+cmd+delete", in: "workflows"), "workflows.reject")
         XCTAssertEqual(Keys.groupName("graph"), "In a Workflow's Graph")
     }
 
@@ -101,6 +102,37 @@ final class WorkflowGraphMacTests: XCTestCase {
         try shoot("graph-mac-branch-run", "Branch", run: true, selected: "i")
         try shoot("graph-mac-foreach-time2", "Loop", run: true, selected: "n", pass: 2)
         try shoot("graph-mac-loop-refused", "A loop back", run: false, selected: "f")
+    }
+
+    /// An agent's draft (FLOW-16): core's diff as a list, and on the canvas a node added, one changed and one removed
+    /// (drawn from the diff's own shape), by day and by night.
+    func testRenderADraft() throws {
+        let d = try XCTUnwrap(WorkflowGraphStandIn.drafts.first)
+        let live = try XCTUnwrap(WorkflowGraphStandIn.fixture(d.live)).graph
+        let kinds = WorkflowGraphStandIn.kinds
+        let drawn = d.diff.drawn(over: d.graph)
+        let layout = WorkflowGraphLayout.make(drawn, kinds: kinds)
+        let state = WorkflowGraphState(selected: "p")
+        state.details = true
+        let node = try XCTUnwrap(drawn.node("p"))
+        let view = VStack(alignment: .leading, spacing: Space.m) {
+            Text(d.name).font(.headline)
+            WorkflowGraphDiffList(diff: d.diff, was: live)
+            WorkflowGraphBar(graph: drawn, kinds: kinds, diff: d.diff, state: state)
+            HStack(alignment: .top, spacing: Space.m) {
+                WorkflowGraphCanvas(graph: drawn, kinds: kinds, layout: layout, diff: d.diff, state: state)
+                WorkflowNodeDetails(node: node, graph: drawn, kinds: kinds, mark: d.diff.mark(node: "p"), was: live).frame(width: 300)
+            }
+        }
+        .padding(16)
+        for scheme in [ColorScheme.light, .dark] {
+            let framed = view.background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: framed)
+            renderer.scale = 2
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+            logPNG("graph-mac-draft-\(scheme)", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+        }
+        XCTAssertEqual(layout.placed.count, 7, "the draft's six and the removed wake")
     }
 }
 

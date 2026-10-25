@@ -135,6 +135,9 @@ struct WorkflowSheet: View {
             editor.toggleText()
             if editor.asText { makeShows = WorkflowEditor.MakeShows.steps.rawValue }
         case "workflows.switch_file": editor.setOn(!editor.onShown)
+        case "workflows.reject":
+            guard editor.draftWaiting, !editor.busy else { return false }
+            rejectDraft()
         case "workflows.graph":
             // the keys to the graph (Make's, or a run's on Test and the Log); pressed on Make's graph, its step cards
             // (or its file) instead, and again, back to the graph with the keys
@@ -182,12 +185,17 @@ struct WorkflowSheet: View {
         Task { await editor.test(model.api) }
     }
 
+    /// Turns an agent's draft down: the sheet stays, on the revision that runs, with core's words for it.
+    private func rejectDraft() {
+        Task { _ = await editor.reject(model.api) }
+    }
+
     @ViewBuilder private var page: some View {
         switch editor.page {
         case .make:
             VStack(alignment: .leading, spacing: 0) {
                 if editor.draftWaiting, !editor.changed {       // an agent's draft first, beside the revision that runs
-                    WorkflowDraftDiff(editor: editor, buttons: false).padding(Space.l)
+                    WorkflowDraftDiff(editor: editor, reject: rejectDraft, buttons: false).padding(Space.l)
                     Divider()
                 }
                 WorkflowMakePage(editor: editor)
@@ -314,6 +322,7 @@ struct WorkflowGraphSection: View {
                         .accessibilityIdentifier("workflow-graph-saved")
                 }
                 WorkflowGraphPanel(graph: graph, kinds: editor.kinds, saved: editor.layout, problems: editor.graphProblems,
+                                   diff: editor.changed ? nil : editor.graphDiff, was: editor.liveGraph,
                                    state: state, focusAsk: editor.graphAsk, keys: { has in
                                        editor.graphHasKeys = has
                                        if has { editor.graphKeysOnShow = false }
@@ -1062,10 +1071,13 @@ struct WorkflowDraftDiff: View {
     var saved: () -> Void = {}
     /// "Edit it first": where the diff is a page of its own (nil: no button)
     var edit: (() -> Void)? = nil
-    /// Reject: the iPhone's, which reads and approves (FLOW-12); greyed until core takes it (RejectWorkflow, FLOW-11)
+    /// Reject (RejectWorkflow): it stays a revision but no longer waits, and its agent is told
     var reject: (() -> Void)? = nil
     /// its own Accept; the Mac's and iPad's sheet has it in its foot (⌘↩) instead
     var buttons = true
+    /// the draft's graph with its marks under the list: the iPhone's, whose Draft page is all it shows
+    var canvas = false
+    @State private var graphState = WorkflowGraphState()
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.m) {
@@ -1074,7 +1086,15 @@ struct WorkflowDraftDiff: View {
                 Text("@\(editor.savedBy ?? "an agent")'s draft, revision \(editor.revision ?? 0)").font(.headline)
                 Text("revision \(editor.liveRevision ?? 0) runs").font(.callout).foregroundStyle(.secondary)
             }
-            if let diff = editor.diff {
+            if let graphDiff = editor.graphDiff {
+                // core's diff, as nodes and wires (spec section 10): nothing here builds or parses a wire's text
+                WorkflowGraphDiffList(diff: graphDiff, was: editor.liveGraph)
+                if canvas, let graph = editor.graph {
+                    WorkflowGraphPanel(graph: graph, kinds: editor.kinds, saved: editor.layout, diff: graphDiff, was: editor.liveGraph,
+                                       state: graphState, beside: false, maxHeight: 360)
+                        .accessibilityIdentifier("workflow-draft-graph")
+                }
+            } else if let diff = editor.diff {
                 let counts = WorkflowDiff.counts(diff)
                 Text("\(counts.added) \(counts.added == 1 ? "line" : "lines") added, \(counts.removed) taken out")
                     .font(.callout).foregroundStyle(.secondary)
@@ -1126,7 +1146,18 @@ struct WorkflowDraftDiff: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             } else {
-                Text("Accept runs it as you; or change it below, and your save runs that.").font(.callout).foregroundStyle(.secondary)
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Accept runs it as you; or change it below, and your save runs that.").font(.callout).foregroundStyle(.secondary)
+                    Spacer(minLength: Space.s)
+                    if let reject {
+                        Button("Reject", role: .destructive, action: reject)
+                            .disabled(editor.busy || !WorkflowEditor.rejects)
+                            #if os(macOS)
+                            .help(Keys.shared.hint("Turn the draft down: it stays a revision, doesn't run, and its agent is told", "workflows.reject"))
+                            #endif
+                            .accessibilityIdentifier("workflow-reject")
+                    }
+                }
             }
         }
         .accessibilityIdentifier("workflow-draft")

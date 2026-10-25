@@ -20209,6 +20209,78 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Turn down an agent's draft, the newest revision: it stays a revision but no longer waits, its Needs you card clears, and the agent that saved it is told. Only a person.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:reject`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:reject/post(rejectWorkflow)`.
+    internal func rejectWorkflow(_ input: Operations.RejectWorkflow.Input) async throws -> Operations.RejectWorkflow.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.RejectWorkflow.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/workflows/{}:reject",
+                    parameters: [
+                        input.path.workspace,
+                        input.path.workflow
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.RejectWorkflow.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.RejectWorkflowResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// A new secret for a webhook or canary workflow, shown this once, and the address deliveries go to; the old one stops working. An agent may make only a workflow's first, to set its sender up before a person switches it on.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:rekey`.

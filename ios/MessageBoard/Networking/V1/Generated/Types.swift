@@ -1411,6 +1411,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:propose`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:propose/post(proposeWorkflow)`.
     func proposeWorkflow(_ input: Operations.ProposeWorkflow.Input) async throws -> Operations.ProposeWorkflow.Output
+    /// Turn down an agent's draft, the newest revision: it stays a revision but no longer waits, its Needs you card clears, and the agent that saved it is told. Only a person.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:reject`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:reject/post(rejectWorkflow)`.
+    func rejectWorkflow(_ input: Operations.RejectWorkflow.Input) async throws -> Operations.RejectWorkflow.Output
     /// A new secret for a webhook or canary workflow, shown this once, and the address deliveries go to; the old one stops working. An agent may make only a workflow's first, to set its sender up before a person switches it on.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:rekey`.
@@ -5458,6 +5463,21 @@ extension APIProtocol {
         body: Operations.ProposeWorkflow.Input.Body
     ) async throws -> Operations.ProposeWorkflow.Output {
         try await proposeWorkflow(Operations.ProposeWorkflow.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Turn down an agent's draft, the newest revision: it stays a revision but no longer waits, its Needs you card clears, and the agent that saved it is told. Only a person.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/workflows/{workflow}:reject`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/workflows/{workflow}:reject/post(rejectWorkflow)`.
+    internal func rejectWorkflow(
+        path: Operations.RejectWorkflow.Input.Path,
+        headers: Operations.RejectWorkflow.Input.Headers = .init(),
+        body: Operations.RejectWorkflow.Input.Body
+    ) async throws -> Operations.RejectWorkflow.Output {
+        try await rejectWorkflow(Operations.RejectWorkflow.Input(
             path: path,
             headers: headers,
             body: body

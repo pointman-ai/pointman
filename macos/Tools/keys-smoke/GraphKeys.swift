@@ -1,11 +1,14 @@
 import AppKit
+import HTTPTypes
+import OpenAPIRuntime
 import SwiftUI
 
 // A workflow's graph by keys (FLOW-12; James is keyboard-only): a workflow opens on Make's graph; ⌥⌘G gives the graph
 // the keys, l/h and j/k move between nodes, gg and G go to the trigger and the last, Return shows a node's ports and
 // values, o and d hide and show each kind of wire; ⌥⌘G on the graph turns Make to the file, and again back. A for-each's
 // dry run on Test steps through its times with [ and ]. The graph opens fitted; moving to a node goes in, and f fits it
-// again. The stand-in core answers FLOW-8's fixtures as a core with FLOW-9 does (WorkflowGraphStandIn); with
+// again. An agent's draft opens with core's diff marked on its graph, and ⌃⌘⌫ rejects it (FLOW-16). The stand-in core
+// answers FLOW-8's fixtures as a core with FLOW-9 does (WorkflowGraphStandIn); with
 // KEYS_SMOKE_GRAPH_CORE and KEYS_SMOKE_GRAPH_TOKEN, a real core answers every workflow call instead (a scratch one with
 // the fixtures saved: graphview's live.py). What the graph shows is read from WorkflowGraphProbe. `KEYS_SMOKE_ONLY=graph`
 // runs just these; with KEYS_SMOKE_SHOTS set, each screen by day and by night as mac-graph-*.png.
@@ -26,6 +29,23 @@ enum GraphLive {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         guard let (data, response) = try? await URLSession.shared.data(for: req) else { return (502, Data()) }
         return ((response as? HTTPURLResponse)?.statusCode ?? 0, data)
+    }
+}
+
+/// The live graph set's transport for the generated client: a workflow call goes to the real core, its body with it
+/// (a StubTransport answer never sees a body, and Reject's says which revision); the rest to the stand-in's answer.
+struct GraphLiveTransport: ClientTransport {
+    let rest: @Sendable (_ method: String, _ path: String) async -> (Int, Data)
+    let hits: Locked<[String]>
+
+    func send(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String) async throws -> (HTTPResponse, HTTPBody?) {
+        let path = request.path ?? ""
+        let method = request.method.rawValue
+        hits.withLock { $0.append("\(method) \(path)") }
+        var sent: Data?
+        if let body { sent = try await Data(collecting: body, upTo: 4 << 20) }
+        let (status, data) = path.contains("/workflow") ? await GraphLive.forward(method, path, body: sent) : await rest(method, path)
+        return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(data))
     }
 }
 
@@ -80,19 +100,23 @@ final class GraphSmoke: URLProtocol, @unchecked Sendable {
     let hits = Locked<[String]>([])
     GraphSmoke.asked.withLock { $0 = [] }
     let hold = Locked(false)
-    BoardV1.answer(api, with: StubTransport { method, path, _ in
-        hits.withLock { $0.append("\(method) \(path)") }
-        if GraphLive.core != nil, path.contains("/workflow") { return await GraphLive.forward(method, path, body: nil) }
-        func ok(_ o: Any) -> (Int, Data) { (200, (try? JSONSerialization.data(withJSONObject: o)) ?? Data()) }
-        if method == "GET", path == TypedJSON.path("/workflows") { return ok(["workflows": WorkflowGraphStandIn.rows]) }
-        if method == "GET", path == TypedJSON.path("/workflowSchema") { return (200, WorkflowGraphStandIn.schema(WorkflowFixtures.schema)) }
-        if let a = WorkflowGraphStandIn.answer(method, path) { return a }
-        return await projectAnswer(method, path, hold: hold)
-    })
+    if GraphLive.core != nil {
+        BoardV1.answer(api, with: GraphLiveTransport(rest: { method, path in await projectAnswer(method, path, hold: hold) }, hits: hits))
+    } else {
+        BoardV1.answer(api, with: StubTransport { method, path, _ in
+            hits.withLock { $0.append("\(method) \(path)") }
+            func ok(_ o: Any) -> (Int, Data) { (200, (try? JSONSerialization.data(withJSONObject: o)) ?? Data()) }
+            if method == "GET", path == TypedJSON.path("/workflows") { return ok(["workflows": WorkflowGraphStandIn.rows]) }
+            if method == "GET", path == TypedJSON.path("/workflowSchema") { return (200, WorkflowGraphStandIn.schema(WorkflowFixtures.schema)) }
+            if let a = WorkflowGraphStandIn.answer(method, path) { return a }
+            return await projectAnswer(method, path, hold: hold)
+        })
+    }
     let wireBefore = WorkflowCalls.wire
     WorkflowCalls.wire = Wire(timeout: 5, reads: 5) { $0.protocolClasses = [GraphSmoke.self] }
     WorkflowGraphProbe.on = true
     WorkflowGraphProbe.seen = nil
+    WorkflowGraphStandIn.rejected = []
     UserDefaults.standard.set(WorkflowEditor.MakeShows.graph.rawValue, forKey: WorkflowEditor.makeShowsKey)
     defer {
         WorkflowGraphProbe.on = false
@@ -139,6 +163,8 @@ final class GraphSmoke: URLProtocol, @unchecked Sendable {
     await press("shift+cmd+e", window: window, gap: 0.8)
     for _ in 0..<20 where hits.withLock({ $0 }).filter({ $0 == "GET \(TypedJSON.path("/workflows"))" }).isEmpty { await settle(0.25) }
     await settle(0.8)
+    // from the first row: a list the keys have just reached may have none picked yet, and j picks the first
+    await press("g", "g", window: window, gap: 0.15)
     for _ in 0..<branchRow { await press("j", window: window, gap: 0.15) }
     await press("enter", window: window, gap: 0.5)
     await waitSheet(true)
@@ -239,6 +265,33 @@ final class GraphSmoke: URLProtocol, @unchecked Sendable {
 
     await press("escape", window: loop, gap: 0.6)
     await waitSheet(false)
+
+    // an agent's draft (FLOW-16): its row opens on Make's graph with core's diff marked, a node added, one changed and one
+    // removed (drawn from the diff's own shape); ⌃⌘⌫ turns it down, and the marks go with it
+    if let draftRow = names.firstIndex(of: WorkflowGraphStandIn.draftName) {
+        for _ in 0..<abs(draftRow - loopRow) { await press(draftRow > loopRow ? "j" : "k", window: window, gap: 0.15) }
+        await press("enter", window: window, gap: 0.5)
+        await waitSheet(true)
+        await until { seen()?.marks.isEmpty == false }
+        let marks = seen()?.marks ?? [:]
+        check("An agent's draft opens on Make's graph with core's diff marked: a node added, one changed and one removed",
+              marks == ["added": 1, "changed": 1, "removed": 1] && seen()?.nodes == 6
+              && typed("GET " + TypedJSON.path("/workflows/\(WorkflowGraphStandIn.draftName)")) >= 2, "\(marks); " + said())
+        if let draft = window.attachedSheet {
+            await shots("graph-draft", draft)
+            let before = typed(":reject")
+            await press("ctrl+cmd+delete", window: draft, gap: 0.8)
+            await until { typed(":reject") > before && seen()?.marks.isEmpty == true }
+            check("⌃⌘⌫ turns the draft down (RejectWorkflow): it no longer waits, and its marks go",
+                  typed(":reject") > before && seen()?.marks.isEmpty == true && seen()?.nodes == 6, said())
+            await shots("graph-draft-rejected", draft)
+            await press("escape", window: draft, gap: 0.6)
+            await waitSheet(false)
+        }
+    } else {
+        check("graph: the core has \(WorkflowGraphStandIn.draftName), an agent's draft", false, "\(names)")
+    }
+
     if let p = nav.panels.tree.leaves.first(where: { $0.content?.shownList == .workflows }) { nav.panels.close(p.id) }
     nav.sidebar = .channel(3)
     await settle(0.4)
