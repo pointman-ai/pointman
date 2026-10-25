@@ -126,6 +126,11 @@ fn setup(dir: &Scratch, phone: &Phone) {
 }
 
 async fn boot(dir: &Scratch) -> (Mock, Node, UnboundedSender<Ctl>) {
+    boot_with(dir, &dir.path("engine"), Path::new(python())).await
+}
+
+/// The node up on what's set up in `dir`, hosting calls with the engine in `engine`, run by `python`.
+async fn boot_with(dir: &Scratch, engine: &Path, python: &Path) -> (Mock, Node, UnboundedSender<Ctl>) {
     let mut core = Mock::start(Opts::default()).await;
     let (config, allow, key) = (dir.path("agent.toml"), dir.path("allow.toml"), dir.path("secret.key"));
     let args = [
@@ -139,7 +144,7 @@ async fn boot(dir: &Scratch) -> (Mock, Node, UnboundedSender<Ctl>) {
         "--key-file",
         key.to_str().unwrap(),
     ];
-    let (state, engine, marks) = (dir.path("state"), dir.path("engine"), dir.path("marks"));
+    let (state, marks) = (dir.path("state"), dir.path("marks"));
     let node = Node::start_with_env(
         dir,
         &core.url(),
@@ -147,8 +152,8 @@ async fn boot(dir: &Scratch) -> (Mock, Node, UnboundedSender<Ctl>) {
         &args,
         &[
             ("POINTMAN_AGENT_STATE", &state),
-            ("POINTMAN_CALL_ENGINE", &engine),
-            ("POINTMAN_CALL_ENGINE_PYTHON", Path::new(python())),
+            ("POINTMAN_CALL_ENGINE", engine),
+            ("POINTMAN_CALL_ENGINE_PYTHON", python),
             ("POINTMAN_CALL_MARKS", &marks),
         ],
     );
@@ -481,4 +486,51 @@ async fn opens_for_calls_it_doesnt_host_are_refused_and_stopping_ends_its_calls(
     let close = to_core(&core, &node, "close", |_| true).await;
     assert_eq!(close["reason"], "END_REASON_SHUTDOWN", "{close}");
     node.exited(10.0).await;
+}
+
+/// The real engine (node/engine) run by the node, opted into with `MBN_REAL_ENGINE_PYTHON` (a Python in an
+/// environment synced from node/engine's uv.lock): it says hello, readies the call with its models, seats a device's
+/// pane and unseats it, ends the call, and stops with the node. Its mic here is made-up bytes, never speech.
+#[tokio::test]
+#[ignore = "loads the real models: MBN_REAL_ENGINE_PYTHON=<node/engine's .venv/bin/python>"]
+async fn the_real_engine_hosts_a_call() {
+    let Some(python) = std::env::var_os("MBN_REAL_ENGINE_PYTHON") else {
+        panic!("MBN_REAL_ENGINE_PYTHON: node/engine's Python");
+    };
+    let dir = Scratch::new("calls-real");
+    let phone = Phone::new(7);
+    setup(&dir, &phone);
+    let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("engine");
+    let (mut core, mut node, ctl) = boot_with(&dir, &engine, Path::new(&python)).await;
+    let start = json!({"t": "command", "id": 91, "kind": "call.start", "params": {"call": "call_7", "thread": "thr_1",
+                       "agents": [], "started_by": "james", "workspace": "ws_1"}});
+    ctl.send(Ctl::Send(start)).unwrap();
+    let path = "/v1/node/requests/91";
+    let done = core.seen(0, 120.0, |f| f["path"] == path && f["body"]["status"].is_string()).await;
+    let done = done.unwrap_or_else(|| panic!("call.start never finished:\n{}", node.log_text()))["body"].clone();
+    assert_eq!(done["status"], "done", "{done}\n{}", node.log_text());
+    assert!(node.log_text().contains("the calls' engine"), "{}", node.log_text());
+    to_core(&core, &node, "report", |b| b["members"].as_array().is_none_or(|m| m.is_empty())).await;
+
+    let app = App::new(&dir, 60);
+    ctl.send(Ctl::Send(app.open(&phone, 92, "pane_60", 1))).unwrap();
+    let opened = ctl_frame(&mut core, &node, "pane_60", "opened", 10.0).await;
+    let port = opened["direct"]["port"].as_u64().expect("a port") as u16;
+    let mut p = WsPath::attach(port, &app, "pane_60").await;
+    let first = p.events_until(&app, 5.0, |e| e["kind"] == "floor").await;
+    let kinds: Vec<&str> = first.iter().map(|e| e["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["members", "floor"], "{first:?}");
+    to_core(&core, &node, "report", |b| b["members"][0]["member"]["value"] == "mem_2").await;
+    for seq in 0..5u64 {
+        p.send(app.mic(seq, 1_000 + seq * 20, &[0xfc, 0xff, 0xfe])).await;
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    ctl.send(Ctl::Send(json!({"t": "pane_ctl", "id": "pane_60", "op": "close", "reason": "left the call"}))).unwrap();
+    let close = to_core(&core, &node, "close", |_| true).await;
+    assert_eq!(close["reason"], "END_REASON_EMPTY", "{close}");
+    let log = std::fs::read_to_string(dir.path("state/extensions/calls/extension.log")).unwrap_or_default();
+    unsafe { libc::kill(node.child.id() as i32, libc::SIGTERM) };
+    let stopped = node.exited(15.0).await;
+    assert!(stopped.success(), "{stopped:?}\n{}", node.log_text());
+    assert!(!node.log_text().contains("the engine's engine."), "an engine request failed:\n{}\n{log}", node.log_text());
 }
