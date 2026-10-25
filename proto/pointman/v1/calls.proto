@@ -1,0 +1,72 @@
+// Calls, built in (VOICE-16, docs/dev/calls.md): a call in a thread, hosted by one machine's node. Core keeps who
+// started it, who's in it as its node reports them, and how it ended. The sound never passes through core: each
+// device's call pane talks to the hosting node (call.md).
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/ids.proto";
+
+message Call {
+  option (google.api.resource) = { type: "pointman.ai/Call" pattern: "workspaces/{workspace}/calls/{call}" };
+  CallId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // Its thread: its card is a post there, and only those who can see the thread may join (VOICE-15).
+  ThreadId thread = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The machine whose node hosts it.
+  MachineId machine = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  State state = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  MemberId started_by = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp started_at = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Unset while it's starting or live.
+  optional google.protobuf.Timestamp ended_at = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Why it ended, once it has. Every call ends with one (VOICE-15).
+  EndReason end_reason = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Who ended it, with END_REASON_ENDED.
+  optional MemberId ended_by = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Who's in it now, only as its node reports them (UpdateCallState): a person once a device of theirs has attached
+  // its call pane, an agent once its live session has joined. Empty once it has ended.
+  repeated CallMember members = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Everyone who was ever in it, people and agents, in the order they first joined: what an ended call's card shows.
+  repeated MemberId joined = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The agents asked in (StartCall, InviteToCall), whether or not they've joined yet.
+  repeated MemberId agents = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Its card: a post in its thread, live while the call is, then with its transcript once it has ended.
+  optional PostId post = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    // Core has asked its node (call.start). Live once the node takes it; ended (END_REASON_ERROR) if none does in 30 s.
+    STATE_STARTING = 1;
+    STATE_LIVE = 2;
+    STATE_ENDED = 3;
+  }
+
+  enum EndReason {
+    END_REASON_UNSPECIFIED = 0;  // not ended
+    END_REASON_ENDED = 1;        // a person ended it for everyone (EndCall)
+    END_REASON_EMPTY = 2;        // no person is left in it: agents don't keep a call going
+    END_REASON_ERROR = 3;        // its node couldn't host it, or no node took it in 30 s
+    END_REASON_SHUTDOWN = 4;     // its node stopped, came back without it, or was gone 60 s
+  }
+}
+
+// One member of a call now, as its node reports them.
+message CallMember {
+  MemberId member = 1;
+  // An agent's live session, not a person's device.
+  bool agent = 2;
+  google.protobuf.Timestamp joined_at = 3;
+  bool muted = 4;
+  bool hand = 5;
+}
+
+// One final caption: who said what, and when. Core keeps them only for the transcript; no sound is kept.
+message Caption {
+  MemberId speaker = 1 [(buf.validate.field).required = true];
+  string text = 2 [(buf.validate.field).string = {min_len: 1, max_len: 4000}];
+  google.protobuf.Timestamp at = 3 [(buf.validate.field).required = true];
+}

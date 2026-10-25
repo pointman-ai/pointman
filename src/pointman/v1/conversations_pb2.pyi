@@ -146,7 +146,7 @@ class ThreadSummary(_message.Message):
     def __init__(self, id: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., title: _Optional[str] = ..., channel: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ...) -> None: ...
 
 class Post(_message.Message):
-    __slots__ = ("id", "thread", "author", "created_at", "edited_at", "reply_to", "side_of", "also_in_thread", "blocks", "machine", "item", "tasks", "links")
+    __slots__ = ("id", "thread", "author", "created_at", "edited_at", "reply_to", "side_of", "also_in_thread", "blocks", "machine", "item", "tasks", "links", "call")
     ID_FIELD_NUMBER: _ClassVar[int]
     THREAD_FIELD_NUMBER: _ClassVar[int]
     AUTHOR_FIELD_NUMBER: _ClassVar[int]
@@ -160,6 +160,7 @@ class Post(_message.Message):
     ITEM_FIELD_NUMBER: _ClassVar[int]
     TASKS_FIELD_NUMBER: _ClassVar[int]
     LINKS_FIELD_NUMBER: _ClassVar[int]
+    CALL_FIELD_NUMBER: _ClassVar[int]
     id: _ids_pb2.PostId
     thread: _ids_pb2.ThreadId
     author: _ids_pb2.MemberId
@@ -173,7 +174,8 @@ class Post(_message.Message):
     item: _ids_pb2.ObjectId
     tasks: _containers.RepeatedCompositeFieldContainer[_ids_pb2.TaskId]
     links: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, id: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., author: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., edited_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., reply_to: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., side_of: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., also_in_thread: _Optional[bool] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., item: _Optional[_Union[_ids_pb2.ObjectId, _Mapping]] = ..., tasks: _Optional[_Iterable[_Union[_ids_pb2.TaskId, _Mapping]]] = ..., links: _Optional[_Iterable[str]] = ...) -> None: ...
+    call: _ids_pb2.CallId
+    def __init__(self, id: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., author: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., edited_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., reply_to: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., side_of: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., also_in_thread: _Optional[bool] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., item: _Optional[_Union[_ids_pb2.ObjectId, _Mapping]] = ..., tasks: _Optional[_Iterable[_Union[_ids_pb2.TaskId, _Mapping]]] = ..., links: _Optional[_Iterable[str]] = ..., call: _Optional[_Union[_ids_pb2.CallId, _Mapping]] = ...) -> None: ...
 
 class PostSummary(_message.Message):
     __slots__ = ("id", "thread", "author", "preview", "created_at")

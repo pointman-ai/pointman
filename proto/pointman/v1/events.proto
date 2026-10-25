@@ -14,6 +14,7 @@ import "google/protobuf/timestamp.proto";
 import "pointman/v1/agents.proto";
 import "pointman/v1/approvals.proto";
 import "pointman/v1/attention.proto";
+import "pointman/v1/calls.proto";
 import "pointman/v1/config.proto";
 import "pointman/v1/conversations.proto";
 import "pointman/v1/ids.proto";
@@ -79,6 +80,9 @@ message Event {
     DeviceUpdated device_updated = 49;
     ThreadArchived thread_archived = 50;
     ThreadRestored thread_restored = 51;
+    CallStarted call_started = 52;
+    CallUpdated call_updated = 53;
+    CallEnded call_ended = 54;
   }
 
   // Your badges after a post came, went or was read, so an app needn't ask.
@@ -198,6 +202,21 @@ message Event {
   // An archived thread restored: as it is now, open again.
   message ThreadRestored {
     Thread thread = 1;
+  }
+
+  // A call started in the thread (VOICE-16): as it is now, starting.
+  message CallStarted {
+    Call call = 1;
+  }
+
+  // A call changed: live, someone in or out, a mute or a hand.
+  message CallUpdated {
+    Call call = 1;
+  }
+
+  // A call ended, with its reason; its card holds the transcript.
+  message CallEnded {
+    Call call = 1;
   }
 
   // Someone joined the workspace.
