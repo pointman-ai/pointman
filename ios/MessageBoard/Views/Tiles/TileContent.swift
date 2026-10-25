@@ -120,7 +120,8 @@ enum TileTitles {
             return content.project.map { model.connectedProjects.shown($0)?.name ?? $0 } ?? content.kind.title
         case .pane:
             let open = model.paneHub?.panes.values.first { $0.request == content.pane?.request() }
-            return open?.title ?? content.pane?.raw["extension"]?.string?.capitalized ?? content.kind.title
+            let call = content.pane?.kind == "call" ? "Call" : nil              // a call's, not yet open here (VOICE-16)
+            return open?.title ?? call ?? content.pane?.raw["extension"]?.string?.capitalized ?? content.kind.title
         default: return content.label         // an Inbox panel's list: Needs you, Machines
         }
     }
@@ -226,7 +227,7 @@ struct PaneTile: View {
     @Environment(TouchTiles.self) private var tiles
     let panel: Panel
     @State private var problem: String?
-    /// a call tile this device didn't ask to open (CallAsk): Join opens it
+    /// a call's tile this device didn't start or join (CallStore.mayOpen): Join opens it
     @State private var notJoined = false
 
     private var session: PaneSession? { model.paneHub?.session(panel.id) }
@@ -246,7 +247,7 @@ struct PaneTile: View {
                     }
                     .transition(.opacity)
             } else if notJoined {
-                CallNotJoinedView(join: { CallAsk.refused.remove(panel.id); CallAsk.arm(); Task { await open() } },
+                CallNotJoinedView(join: { Task { await join() } },
                                   close: { withAnimation(.snappy(duration: 0.2)) { tiles.close(panel.id) } })
             } else if let problem {
                 ContentUnavailableView("Couldn't open this pane", systemImage: "exclamationmark.triangle", description: Text(problem))
@@ -266,7 +267,7 @@ struct PaneTile: View {
             return
         }
         if let s = hub.session(panel.id), s.request == r { return }
-        if CallAsk.refused.contains(panel.id) {                         // its call was refused: only Join opens it
+        if let call = r.call, !model.calls.mayOpen(call) {              // not started or joined here: only Join opens it
             notJoined = true
             return
         }
@@ -278,9 +279,22 @@ struct PaneTile: View {
             return
         } catch {
             notJoined = error is CallNotJoined
-            if notJoined { CallAsk.refused.insert(panel.id) }
             problem = LoadFailure(error).message
         }
+    }
+
+    /// Join on a call's panel: JoinCall, then its pane opens here.
+    private func join() async {
+        guard let call = panel.content?.pane?.request()?.call else { return }
+        do {
+            try await model.calls.join(call)
+        } catch {
+            problem = LoadFailure.line("Couldn't join the call", error)
+            notJoined = false
+            return
+        }
+        notJoined = false
+        await open()
     }
 }
 

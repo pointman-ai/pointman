@@ -162,6 +162,8 @@ struct BoardCommands: Commands {
             item("Stop the Agent Working Here", "thread.stop_agent", act)
             item("Show or Hide Agents at Work", "thread.status", act)
             Divider()
+            // Start a Call…, or Join the Call while the thread has one, or Leave the Call you're in: ⇧⌘H (VOICE-16)
+            item(CallToggle.title(thread: nav.thread, calls: model.callPlace), "thread.start_call", act)
             item(Self.archiveTitle(model, nav), "thread.archive", act)     // or Unarchive, on an archived one (MB-638)
             item("Mark Channel Read", "thread.mark_channel_read", act)
         }
@@ -184,6 +186,7 @@ struct BoardCommands: Commands {
             item("Inbox", "go.inbox", act)
             item("Extensions", "go.extensions", act)
             item("Workflows", "go.workflows", act)
+            item("Open the Call", "go.call", act)                    // the call you're in, from anywhere (VOICE-16)
             let channels = model.sidebarChannels                      // ⌘1–9's: the sidebar's order, your groups first
             ForEach(Array(channels.prefix(9).enumerated()), id: \.element.id) { i, c in
                 item(c.title, "go.channel_\(i + 1)", act)
@@ -249,7 +252,7 @@ struct BoardCommands: Commands {
 
 /// What the Thread menu asks of the open thread.
 enum ThreadCommand {
-    case attach, editLast, jumpToLatest, copyLink, rename, stopAgent, markRead, status, archive
+    case attach, editLast, jumpToLatest, copyLink, rename, stopAgent, markRead, status, archive, startCall
 }
 
 extension Notification.Name {

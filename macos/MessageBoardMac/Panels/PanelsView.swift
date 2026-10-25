@@ -104,6 +104,11 @@ struct PanelsView: View {
         .modifier(PanelsWindowTitle(title: multi ? windowTitle : nil))
         .onAppear {                                // panels kept from last time: the focused one's thread is the open one
             if multi, case .thread? = panels.focusedPanel?.content?.kind, let t = panels.focusedPanel?.content?.thread { nav.showFocused(thread: t) }
+            // a call started or joined here: its panel, beside its thread (VOICE-16)
+            model.calls.opener = { [nav] call in
+                nav.showPanels()
+                withAnimation(.snappy(duration: 0.2)) { nav.panels.openCall(call) }
+            }
         }
         // the focused panel's thread is the Navigator's: the list, the menus and ⌘J act on it
         .onChange(of: nav.thread, initial: true) { _, thread in
@@ -212,7 +217,8 @@ enum PanelTitles {
     @MainActor
     private static func paneTitle(_ content: PanelContent, model: AppModel) -> String {
         let open = model.paneHub?.panes.values.first { $0.request == content.pane?.request() }
-        return open?.title ?? content.pane?.raw["extension"]?.string?.capitalized ?? content.kind.title
+        let call = content.pane?.kind == "call" ? "Call" : nil              // a call's, not yet open here (VOICE-16)
+        return open?.title ?? call ?? content.pane?.raw["extension"]?.string?.capitalized ?? content.kind.title
     }
 
     @MainActor

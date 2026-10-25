@@ -132,6 +132,11 @@ targets:
       # a thread row's Mark as Read, Mark Complete and Dismiss, everywhere one shows (MB-623)
       - path: ../ios/MessageBoard/Support/ThreadMenu.swift
         group: Shared
+      # calls with no command: the Call button, its picker and ⇧⌘H; the call's card and the call bar (VOICE-16)
+      - path: ../ios/MessageBoard/Support/CallStart.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Support/CallCard.swift
+        group: Shared
       # archived threads: the list's fold, the bar where the reply box was, Archive and Unarchive (MB-638)
       - path: ../ios/MessageBoard/Support/ThreadArchive.swift
         group: Shared
@@ -177,6 +182,8 @@ targets:
         group: Shared
       # your pinned posts and side threads: the tint, the menus, Pinned, its keys (MB-624)
       - path: ../ios/MessageBoard/Support/PostPins.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Support/Calls.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Search.swift
         group: Shared
@@ -368,6 +375,8 @@ targets:
       - path: ../ios/MessageBoardTests/ThemeTests.swift
       # keys.toml, triggers and yours over the defaults (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/KeysTests.swift
+      # the Call button, its picker, ⇧⌘H, the card and the bar, and their renders (VOICE-16; shared with the iOS tests)
+      - path: ../ios/MessageBoardTests/CallStartTests.swift
       # settings/app.toml and AppConfig's defaults, the same settings (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/AppSettingsTests.swift
       # the sidebar's folds and groups laid over the channels (shared with the iOS tests)

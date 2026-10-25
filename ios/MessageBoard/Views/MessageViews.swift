@@ -300,6 +300,9 @@ struct MessageRow: View {
                     PostBody(message: message, expanded: expanded)
                         .font(message.isDailies ? .subheadline : .body)
                 }
+                if let call = message.call, !message.deleted {   // a call's card, its transcript under it (VOICE-16)
+                    CallCard(message: message, call: call)
+                }
                 if let components = message.components, !message.deleted {   // stats, tables, charts… under its text
                     PostComponentsView(components: components)
                 }
@@ -382,6 +385,7 @@ struct MessageRow: View {
     /// Long-press (iMessage's): reactions on top, then reply, copy, and your own edit and delete
     /// (last, in red). Edit opens the full editor; delete asks first.
     @ViewBuilder private var menu: some View {
+        if !message.deleted { ShowInCallItem { CallShow.post(message) } }   // first while you're in a call (VOICE-16)
         if !message.deleted && !archived {             // an archived thread takes no reactions or replies (MB-638)
             ControlGroup {                              // iOS menus fit three in a row
                 ForEach(Self.quickReactions.prefix(3), id: \.self) { e in Button(e) { onReact(e) } }

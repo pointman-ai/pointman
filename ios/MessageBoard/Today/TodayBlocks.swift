@@ -150,12 +150,14 @@ struct PaneCardList: View {
 
 /// Done today's rows: a line each, no box, the first `limit` then "Show all N". An item with an icon is a
 /// task closed (TodayClosedRow), its title as it is; else a result (TodayDoneRow), its title shortened to a
-/// headline as Today always has (no ✅, @mentions or markdown). Each opens its link.
+/// headline as Today always has (no ✅, @mentions or markdown). In a post, a line is said in full (PostLine): a
+/// call's transcript on its card (VOICE-16). Each opens its link.
 struct PaneLines: View {
     let id: String
     let items: [PaneBlock.Item]
     let tap: Bool
     let limit: Int?
+    @Environment(\.paneInPost) private var inPost
     @Environment(\.paneSend) private var send
     @Environment(\.openURL) private var openURL
     @Environment(AppModel.self) private var model: AppModel?
@@ -165,23 +167,31 @@ struct PaneLines: View {
         let open = RowOpen(block: id, tap: tap, send: send, openURL: openURL)
         VStack(alignment: .leading, spacing: Space.s) {
             ForEach(all ? items : Array(items.prefix(limit ?? items.count))) { item in
-                Button { open(item) } label: {
-                    let at = TodayText.date(item.at)
-                    if let icon = item.icon {
-                        TodayClosedRow(icon: icon, tone: item.tone?.color ?? Tone.done, title: item.title,
-                                       owner: item.avatar, at: at)
-                    } else {
-                        TodayDoneRow(face: TodayText.member(item.avatar, in: model), title: TodayText.headline(item.title), at: at)
+                if inPost, item.icon == nil, !open.opens(item), item.swipe.isEmpty {
+                    // a line that opens nothing (a transcript's): read as it is, not a greyed-out button
+                    PostLine(face: TodayText.member(item.avatar, in: model), title: item.title, at: TodayText.date(item.at))
+                        .accessibilityIdentifier("pane-line-\(id)-\(item.id)")
+                } else {
+                    Button { open(item) } label: {
+                        let at = TodayText.date(item.at)
+                        if let icon = item.icon {
+                            TodayClosedRow(icon: icon, tone: item.tone?.color ?? Tone.done, title: item.title,
+                                           owner: item.avatar, at: at)
+                        } else if inPost {
+                            PostLine(face: TodayText.member(item.avatar, in: model), title: item.title, at: at)
+                        } else {
+                            TodayDoneRow(face: TodayText.member(item.avatar, in: model), title: TodayText.headline(item.title), at: at)
+                        }
                     }
-                }
-                .buttonStyle(.plain)
-                .disabled(!open.opens(item))
-                .contextMenu {
-                    ForEach(item.swipe) { a in
-                        Button { send(.swipe(block: id, item: item.id, action: a.id)) } label: { Label(a.title, systemImage: TodayText.symbol(a.id)) }
+                    .buttonStyle(.plain)
+                    .disabled(!open.opens(item))
+                    .contextMenu {
+                        ForEach(item.swipe) { a in
+                            Button { send(.swipe(block: id, item: item.id, action: a.id)) } label: { Label(a.title, systemImage: TodayText.symbol(a.id)) }
+                        }
                     }
+                    .accessibilityIdentifier("pane-line-\(id)-\(item.id)")
                 }
-                .accessibilityIdentifier("pane-line-\(id)-\(item.id)")
             }
             if let limit, items.count > limit { ShowAll(count: items.count, all: $all) }
         }

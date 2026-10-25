@@ -867,8 +867,11 @@ struct API {
 
     /// Opens one of an extension's panes (CreatePane): its id, or its snapshot if its node is away.
     func openPane(_ r: PaneRequest, adding: PaneAdding = PaneAdding()) async throws -> PaneOpened {
-        let body = Components.Schemas.CreatePaneRequest(context: r.context.typed, _extension: r.ext, machine: (adding.machine ?? r.machine).map { .init($0) },
-                                                        open: r.open,
+        // a call's pane names its call in place of an extension and its pane (VOICE-16): exactly one of the two
+        let body = Components.Schemas.CreatePaneRequest(call: r.call.map { .init($0) }, context: r.context.typed,
+                                                        _extension: r.call == nil ? r.ext : nil,
+                                                        machine: (adding.machine ?? r.machine).map { .init($0) },
+                                                        open: r.call == nil ? r.open : nil,
                                                         openId: adding.openId, sealedKey: adding.sealedKey,
                                                         signed: adding.signed.map { .init($0) },
                                                         target: try BoardV1.decode(OpenAPIObjectContainer.self, from: BoardV1.protoEncoder.encode(r.target.object ?? [:])))

@@ -148,6 +148,13 @@ keys = []
 doc = "Mark every thread in the open channel read"
 on = ["mac"]
 
+[[action]]
+id = "thread.start_call"
+name = "Start a Call…"
+keys = ["shift+cmd+h"]
+doc = "Start a call in the open thread, with the agents you pick; join its call if it has one; leave the call you're in (VOICE-16, as Slack's huddle key)"
+on = ["mac"]
+
 # View
 
 [[action]]
@@ -342,6 +349,13 @@ id = "go.extensions"
 name = "Go to Extensions"
 keys = ["shift+cmd+x"]
 doc = "Open the extensions manager in a panel, or go to the one open, typing into its search, whether or not the sidebar shows Extensions"
+on = ["mac"]
+
+[[action]]
+id = "go.call"
+name = "Open the Call"
+keys = ["opt+cmd+3"]
+doc = "Bring the call you're in forward, from anywhere: its panel beside its thread (VOICE-16)"
 on = ["mac"]
 
 [[action]]
@@ -810,6 +824,13 @@ id = "post.pin_side"
 name = "Pin with Side Thread"
 keys = ["opt+shift+p"]
 doc = "Pin the selected side thread's first post with its side thread, so it opens there from Pinned; again, unpin it"
+on = ["mac"]
+
+[[action]]
+id = "post.show_in_call"
+name = "Show in Call"
+keys = ["c"]
+doc = "While you're in a call: show the selected post to everyone in it, under your face; it's posted in the call's thread too"
 on = ["mac"]
 
 [[action]]
@@ -1317,8 +1338,22 @@ on = ["mac"]
 [[action]]
 id = "call.leave"
 name = "Leave the Call"
-keys = ["shift+cmd+h"]
-doc = "Leave the call: your microphone stops and its panel closes"
+keys = []
+doc = "Leave the call: your microphone stops and its panel closes; the call goes on without you. ⇧⌘H leaves it from anywhere"
+on = ["mac"]
+
+[[action]]
+id = "call.end"
+name = "End the Call for Everyone"
+keys = ["opt+shift+cmd+h"]
+doc = "End the call for everyone in it: every microphone stops, and its transcript goes on its card in the thread"
+on = ["mac"]
+
+[[action]]
+id = "call.invite"
+name = "Invite an Agent"
+keys = ["i"]
+doc = "Pick an agent to bring into the call: it joins and says hello"
 on = ["mac"]
 
 [[action]]

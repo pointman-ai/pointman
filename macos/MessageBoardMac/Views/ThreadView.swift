@@ -61,6 +61,8 @@ struct ThreadView: View {
     @State private var opening: String?
     @State private var renaming = false
     @State private var newTitle = ""
+    /// the Call button's picker (VOICE-16): its click, the Thread menu's Start a Call… and ⇧⌘H
+    @State private var callPicking = false
     @State private var editing: Message?
     @State private var readUpTo = 0
     /// where you'd read up to when the thread opened: the first post after it, and how many came after
@@ -396,6 +398,9 @@ struct ThreadView: View {
                 let set = ThreadStatusSet(status: status, runs: runs)
                 if set.folds { withAnimation(.snappy(duration: 0.25)) { StatusPills.shared.toggle(threadId, set) } }
                 else { model.notice = set.isEmpty ? "No agent is at work here" : "Only one line here, already in full" }
+            case .startCall:                                // ⇧⌘H's picker, under the title bar's Call (VOICE-16)
+                if archive != nil { model.notice = "Unarchive the thread to start a call in it" }
+                else if lead == nil { callPicking = true } else { CallStartAsks.shared.asked = CallStartAsk(thread: threadId) }
             case .attach, .jumpToLatest, .markRead:
                 break                                   // the composer, the scroll view and the list
             }
@@ -503,12 +508,10 @@ struct ThreadView: View {
     private func titleBar(_ t: ForumThread) -> some View {
         HStack(alignment: .top, spacing: Space.s) {
             titleWords(t)
-            // a voice call with the agents here (VOICE-10): its answer opens the call beside the thread; not in an archived one
-            if archive == nil {
-                CallMenu(agents: CallMenu.agents(in: posts), call: { command in
-                    Task { await attempt("Couldn't start the call") { _ = try await $0.reply(in: threadId, body: command) } }
-                }, several: { text = "/voice call @" })
-                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.bordered).controlSize(.small).fixedSize()
+            // a call here (VOICE-16, CallStart.swift): Call and its picker, Join, or the call's time; not in an archived one
+            if archive == nil || CallButtonState(thread: threadId, calls: model.callPlace) != .start {
+                CallButton(thread: threadId, posts: posts, picking: $callPicking)
+                    .buttonStyle(.bordered).controlSize(.small).fixedSize()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -786,6 +789,7 @@ struct ThreadView: View {
         }
         PostKeys.took(id, in: threadId)
         if PinKeys.press(id, m, model: model) { return .handled }       // ⇧P, ⌥⇧P: pin it (MB-624)
+        if ShowInCallKeys.press(id, m, model: model) { return .handled } // C: show it in your call (VOICE-16)
         if let archive, ThreadArchiveKeys.changes.contains(id) {                    // nothing changes in an archived thread (MB-638)
             model.notice = ThreadArchiveKeys.refused(archive, model)
             return .handled

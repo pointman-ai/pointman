@@ -35,6 +35,12 @@ struct MainWindow: View {
         .sheet(item: Binding(get: { model.approvalAsked }, set: { model.approvalAsked = $0 })) { ApprovalSheet(asked: $0) }
         .modifier(ArchiveConfirm())                       // "Archive MB?", from a project's menus or ⇧⌘A (MB-537)
         .modifier(TaskCloseAsks())                        // Duplicate of…'s picker, "Delete MB-12?" (MB-576)
+        .modifier(CallStartSheet())                       // Start a Call… from a thread row's menu (VOICE-16)
+        .onChange(of: model.calls.failure) { _, failure in   // a call that didn't go through says so (VOICE-16)
+            guard let failure else { return }
+            withAnimation { model.notice = failure }
+            model.calls.failure = nil                     // said: the same failure again says so again
+        }
         .overlay(alignment: .top) {
             if let notice = model.notice {
                 Text(notice).font(.callout.weight(.medium))
@@ -185,6 +191,7 @@ struct BoardSplitView: View {
         @Bindable var nav = nav
         return NavigationSplitView(columnVisibility: $columns) {
             Sidebar(showsNew: columns == .all)
+                .callBarFoot()                        // the call you're in, as you browse (VOICE-16, CallCard.swift)
                 .navigationSplitViewColumnWidth(min: sidebarMin, ideal: 220 / unzoomed, max: 280 / unzoomed)
         } content: {
             Group {
@@ -205,6 +212,8 @@ struct BoardSplitView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .paneBackdrop()                           // MB-76: the theme's scene with Background on, else its sky
             .overlay { if panelsReachTop { HeaderDrag() } }   // the title's room over the list still moves the window
+            // the call you're in, as a pill in the toolbar while ⌘B hides the sidebar and its foot (VOICE-16; loupe, 21420 [21512])
+            .toolbar { if !sidebarShown, CallBar.showing(model) { ToolbarItem { CallBar(place: .pill) } } }
             .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 420)
         } detail: {
             NavigationStack(path: $nav.detailPath) {

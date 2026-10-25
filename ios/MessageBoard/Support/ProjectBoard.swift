@@ -675,6 +675,7 @@ struct KanbanView<Source: BoardSource>: View {
         if source.closesTasks { TaskCloseItems(item: item) }
         if let ref = item.ref {
             Button("Copy \(ref)") { copy(ref) }
+            ShowInCallItem { CallShow.task(ref: ref, title: item.title) }   // while you're in a call (VOICE-16)
         }
         if let link = source.link(for: item) {
             Button(link.title) { openURL(link.url) }
