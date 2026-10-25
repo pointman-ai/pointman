@@ -41,6 +41,8 @@ def post_pb(q, about: dict[int, ids_pb2.ObjectId] | None = None, rows: list | No
         if o is not None and o.HasField("task"):   # tasks only: an epic or project is in its words' refs
             out.tasks.append(o.task)
     out.links.extend(q.links or [])   # pages outside Pointman (EXT-83)
+    if getattr(q, "call", None):         # a call's card, or what was shown in it (VOICE-16)
+        out.call.value = q.call
     if q.item and about and convert.number(q.item.id) in about:   # its own: carried, or its thread's
         out.item.CopyFrom(about[convert.number(q.item.id)])
     out.blocks.extend(rows or [])

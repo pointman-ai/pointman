@@ -63,11 +63,19 @@ service PaneLayoutService {
 }
 
 message CreatePaneRequest {
+  // an extension's pane, or a call's (VOICE-16)
+  option (buf.validate.message).oneof = {fields: ["extension", "call"], required: true};
   WorkspaceId workspace = 1;
-  // The extension, like linear.
-  string extension = 2 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
-  // Which of its panes, like board.
-  string open = 3 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
+  // The extension, like linear. None for a call's pane.
+  string extension = 2 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"
+  ];
+  // Which of its panes, like board. None for a call's pane.
+  string open = 3 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"
+  ];
   // What to show, as the extension takes it (at most 4 KiB): free-form on purpose, the extension's own.
   google.protobuf.Struct target = 4;
   // A machine whose node runs the extension unless you say; a video or call pane names its own.
@@ -80,6 +88,9 @@ message CreatePaneRequest {
   optional string open_id = 8 [(buf.validate.field).string.pattern = "^[A-Za-z0-9_-]{16,64}$"];
   // A video or call pane's, required: op "pane.open", extension, open, target, open_id and sealed_key_sha256.
   Signed signed = 9;
+  // A call's pane (VOICE-16), in place of an extension and its pane: the node that hosts the call answers it, for a
+  // person in it (JoinCall), on that machine. Exactly one of `extension` or `call`.
+  optional CallId call = 10;
 }
 
 message CreatePaneResponse {

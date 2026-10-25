@@ -36,6 +36,7 @@ COUNTED = {"thread.created", "post.created", "post.deleted", "thread.read"}     
 MEMBERS = ("member.created", "member.updated")
 CHANNELS = ("channel.updated", "channel.deleted", "channel.restored")
 THREADS = ("thread.archived", "thread.restored")
+CALLS = ("call.started", "call.updated", "call.ended")       # a call in a thread (VOICE-16): its subject the call
 PROJECTS = ("project.updated", "project.archived", "project.restored")
 TODAY_BITS = {"rings": 1, "needs_you": 2, "todos": 4, "done": 8, "pinned": 16}   # a today.updated's subject
 
@@ -120,6 +121,9 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
     thread_infos = {decode("thread", t.id): t for t in threads_out(c, ctx, member_id, c.execute(
         f"SELECT * FROM messages WHERE id IN ({','.join('?' * len(archived))})", archived).fetchall())} \
         if archived else {}
+    calls = list({r["subject"] for r in rows if r["kind"] in CALLS})     # each call's thread
+    call_threads = {r[0]: r[1] for r in c.execute(
+        f"SELECT id, thread_id FROM calls WHERE id IN ({','.join('?' * len(calls))})", calls)} if calls else {}
     from .items import items_by_id, moves_by_id
 
     moves = moves_by_id(c, list({r["subject"] for r in rows if r["kind"] == "item.moved"}))
@@ -228,6 +232,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
         run = runs.get(r["subject"]) if r["kind"] == "run.updated" else None
         if r["kind"] in ("thread.read", "thread.present", "thread.status", *THREADS):
             thread = r["subject"]
+        elif r["kind"] in CALLS:
+            thread = call_threads.get(r["subject"])
         elif r["kind"] == "run.updated":
             thread = decode("thread", run.thread) if run and run.thread else None
         elif post is not None:
@@ -241,7 +247,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
         out.append(EventOut(cursor=encode("event", r["id"]), type=r["kind"], at=iso(r["at"]),
                             workspace=encode("workspace", r["workspace_id"]), channel=encode("channel", r["channel_id"]),
                             thread=encode("thread", thread), post=post,
-                            post_id=None if r["kind"] in ("thread.read", "thread.present", "thread.status", *THREADS,
+                            post_id=None if r["kind"] in ("thread.read", "thread.present", "thread.status", *THREADS, *CALLS,
                                                           "run.updated", "agent.updated", "job.updated",
                                                           "work.updated", "layout.updated", "config.updated",
                                                           "themes.updated", *PROJECTS, *CHANNELS,

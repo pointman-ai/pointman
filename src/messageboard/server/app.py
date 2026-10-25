@@ -966,7 +966,27 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     log.exception("workflows: a pass failed")
                 await asyncio.sleep(2)
 
+        async def calls_clock():
+            """Calls' two ends core makes itself (typed/calls.py, VOICE-16): ERROR when no node takes call.start in
+            30 s, SHUTDOWN when the hosting node is off the stream 60 s. Every 5 s."""
+            from ..typed import calls
+
+            def once() -> int:
+                conn = db.connect(db_path)
+                try:
+                    return calls.tick(conn, streams.off_since, ctx)
+                finally:
+                    conn.close()
+            while not changes.closing:
+                try:
+                    if n := await asyncio.to_thread(once):
+                        log.info("calls: %d call(s) ended by core", n)
+                except Exception:  # noqa: BLE001 - one bad pass mustn't stop it
+                    log.exception("calls: a pass failed")
+                await asyncio.sleep(5)
+
         task = asyncio.create_task(janitor())
+        calls_task = asyncio.create_task(calls_clock())
         refs_task = asyncio.create_task(refs_backfill())
         workflows_task = asyncio.create_task(workflows_clock())
         needs_you = asyncio.create_task(needs_you_watch())
@@ -995,6 +1015,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     await streams.drain(5)
         finally:
             task.cancel()
+            calls_task.cancel()
             refs_task.cancel()
             workflows_task.cancel()
             needs_you.cancel()
