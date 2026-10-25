@@ -98,12 +98,19 @@ class Extension(_Strict):
     summary: str = Field(min_length=1, max_length=200)
     node: str = Field(default=">=0.1,<1", description='node API versions it works with, as ">=0.1,<1"')
     platforms: list[Platform] = Field(default=[], description="where it runs; none for a service, which runs in core")
+    avatar: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_][A-Za-z0-9_./-]*\.(png|jpe?g|webp)$",
+                               description="its robot account's face, an image in its repo (EXT-85)")
 
     @field_validator("node")
     @classmethod
     def _range(cls, v: str) -> str:
         in_range("0.0.0", v)   # raises on a malformed range
         return v
+
+    @field_validator("avatar")
+    @classmethod
+    def _avatar(cls, v: str | None) -> str | None:
+        return v if v is None else _inside(v, "extension.avatar")
 
     @field_validator("id")
     @classmethod

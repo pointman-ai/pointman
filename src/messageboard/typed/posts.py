@@ -173,6 +173,8 @@ def CreatePost(req: posts_service_pb2.CreatePostRequest, x: Call) -> posts_servi
                    side_of=req.side_of.value if req.HasField("side_of") else None, side=req.side,
                    also_in_thread=req.also_in_thread, item=item_key(req.task) if req.HasField("task") else None)
     author = robots.extension_robot(x.c, x.w.id, ext) if ext else None   # its own robot (EXT-83)
+    if ext:
+        robots.face(x.c, getattr(x.ctx, "storage", None), x.w.id, ext)    # with its face (EXT-85)
     q = v1_conv.post_reply(req.thread.value, body, x.request, req.request_id if req.HasField("request_id") else None,
                            x.w, x.p, x.c, x.ctx, attachments=attachments, rows=list(req.blocks), then=then,
                            author=author)

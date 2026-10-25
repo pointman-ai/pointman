@@ -792,7 +792,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 await fill()
                 try:
                     taken = extension_releases.taken(getattr(app.state.ctx, "registry", None))
-                    if n := await asyncio.to_thread(extension_releases.poll, db_path, taken):
+                    if n := await asyncio.to_thread(extension_releases.poll, db_path, taken,
+                                                    getattr(app.state.ctx, "storage", None)):
                         log.info("extensions: %d new release(s) from public repos", n)
                 except Exception:  # noqa: BLE001 - one bad pass mustn't stop it
                     log.exception("extensions: polling public repos failed")
