@@ -99,6 +99,7 @@ impl Phone {
 fn setup(dir: &Scratch, phone: &Phone) {
     let engine = dir.path("engine/pointman_voice_engine");
     std::fs::create_dir_all(&engine).unwrap();
+    std::fs::write(engine.join("__init__.py"), "").unwrap();
     std::fs::write(engine.join("__main__.py"), ENGINE).unwrap();
     std::fs::write(
         dir.path("agent.toml"),
