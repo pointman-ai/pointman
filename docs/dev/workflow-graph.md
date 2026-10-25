@@ -55,7 +55,7 @@ A text literal may contain `{{ id.port }}`. Core derives a wire from each ref (f
 
 **Who-ports take a literal only.** `wake.agent`, `ask.person`, `needs_you.person` and `panel.person` are never filled by a wire or a `{{ }}` ref in version 1 (`E_LITERAL_ONLY`). Otherwise a webhook's body could choose who is woken or asked. `wait.from` takes a literal or a wire from `ask.by`.
 
-**Neutralise by the reader.** Every text that reaches a `post`, `wake`, `ask`, `panel` or `needs_you` is neutralised exactly as `fill()` does today (`@` plus a word joiner, the wake's fenced JSON), whether it arrived through a ref or a wire.
+**Neutralise by the reader.** Every text that reaches a `post`, `wake`, `ask`, `panel` or `needs_you` is neutralised exactly as `fill()` does today (`@` plus a word joiner, the wake's fenced JSON), whether it arrived through a ref or a wire. So write a mention in the reader's own field: an `@name` in a post's `text` still mentions, but one inside a `template` or `const` node reaches the post by a wire and mentions nobody.
 
 ## 4. Node catalog
 
