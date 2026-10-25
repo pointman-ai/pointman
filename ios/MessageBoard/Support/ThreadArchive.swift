@@ -290,9 +290,9 @@ struct ArchivedBar: View {
 @MainActor enum ThreadArchiveRows {
     /// The threads above the fold: the list's as shown, less those archived since, with the fold's unarchived since in
     /// their places (newest first). Dimmed in place: every one of the list's.
-    static func open(_ list: [ForumThread], fold: ArchivedFold, _ model: AppModel) -> [ForumThread] {
+    static func open(_ list: [ForumThread], fold: ArchivedFold, _ model: AppModel, look: ArchivedLook = .current) -> [ForumThread] {
         let shown = list.map(model.shown)
-        guard ArchivedLook.current == .fold else { return shown }
+        guard look == .fold else { return shown }
         let back = fold.threads.map(model.shown).filter { t in t.archived == nil && !list.contains { $0.id == t.id } }
         let open = shown.filter { $0.archived == nil }
         return back.isEmpty ? open : (open + back).sorted { $0.lastPostAt > $1.lastPostAt }

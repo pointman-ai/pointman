@@ -111,6 +111,11 @@ final class ThreadArchiveTests: XCTestCase {
         model.archives.hear(7001, nil, channel: 3)
         XCTAssertEqual(ThreadArchiveRows.open(list, fold: fold, model).map(\.id), [1018, 7001, 1020], "back in its place")
         XCTAssertEqual(fold.shown(list, model).map(\.id), [1019])
+
+        // the other look ([21272]): one list, every thread where it is, the archived ones marked (and dimmed by the rows)
+        let dimmed = ThreadArchiveRows.open(list, fold: fold, model, look: .dimmed)
+        XCTAssertEqual(dimmed.map(\.id), [1018, 1019, 1020])
+        XCTAssertEqual(dimmed.map { $0.archived != nil }, [false, true, false])
     }
 
     // MARK: Archive and Unarchive
