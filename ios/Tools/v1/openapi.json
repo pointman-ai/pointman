@@ -3655,6 +3655,10 @@
       "description": "With a side thread: shown in the main stream too.",
       "type": "boolean"
      },
+     "asExtension": {
+      "$ref": "#/components/schemas/ExtensionId",
+      "description": "The extension it comes from, posted by the node that runs it: its author is that extension's own member (EXT-83). Only that node may set it, and a node's token posts only with it."
+     },
      "blocks": {
       "description": "What it says, in order, at least one block: its words first, as a string (a text block), then any others as JSON. A heading `{\"text\": {\"markdown\": \"Release 18\", \"heading\": {\"level\": 2}}}`, a table `{\"chart\": {\"type\": \"TYPE_TABLE\", \"title\": \"Checks\", \"data\": {\"columns\": [\"Check\", \"Result\"], \"rows\": [[\"iOS\", \"pass\"]], \"row_ids\": [\"ios\"]}}}`, a stat `{\"chart\": {\"type\": \"TYPE_STAT\", \"title\": \"Tests\", \"data\": {\"columns\": [\"value\"], \"rows\": [[1584]]}, \"encoding\": {\"y\": {\"field\": \"value\"}}, \"tone\": \"TONE_GOOD\"}}`, a bar chart `{\"chart\": {\"type\": \"TYPE_BAR\", \"title\": \"Runs\", \"data\": {\"columns\": [\"day\", \"runs\"], \"rows\": [[\"Mon\", 12], [\"Tue\", 9]]}, \"encoding\": {\"x\": {\"field\": \"day\", \"type\": \"FIELD_TYPE_NOMINAL\"}, \"y\": {\"field\": \"runs\", \"type\": \"FIELD_TYPE_QUANTITATIVE\"}}, \"palette\": \"PALETTE_CATEGORICAL\"}}`, a list `{\"list\": {\"style\": \"STYLE_ROWS\", \"items\": [{\"id\": \"a\", \"title\": \"MB-12\", \"subtitle\": \"In review\"}]}}`, a diff `{\"code\": {\"diff\": {\"files\": [{\"path\": \"a.py\", \"status\": \"modified\", \"patch\": \"@@ -1 +1 @@\\n-a\\n+b\"}]}}}`. A decision that's a person's is an Ask block with a choice, `{\"ask\": {\"choice\": {\"options\": [\"A\", \"B\"], \"pick\": 2}}}`: 2 to 4 short options and your pick, for whom the post @mentions, the words saying why. Their answer comes as a reply that mentions you.",
       "items": {
@@ -3666,6 +3670,13 @@
       "description": "Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board @mentions you once to ask where it stands.",
       "pattern": "^-?\\d+(\\.\\d+)?s$",
       "type": "string"
+     },
+     "links": {
+      "description": "Pages outside Pointman it links, by their https link: chips under it that open them (EXT-83).",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
      },
      "needs": {
       "description": "People who must do something (run a command, approve, sign in), by handle or id: it stays in their Needs you until they reply in the thread. Ways forward to pick from are a decision instead.",
@@ -3693,6 +3704,13 @@
      "task": {
       "$ref": "#/components/schemas/TaskRef",
       "description": "The task it's about: its id or ref (MB-12). Tasks its text blocks name are found by themselves."
+     },
+     "tasks": {
+      "description": "Other tasks it's about, by id or ref (MB-12), beside those its words name; `task` stays the one it's filed under.",
+      "items": {
+       "$ref": "#/components/schemas/TaskRef"
+      },
+      "type": "array"
      },
      "thread": {
       "$ref": "#/components/schemas/ThreadId",
@@ -10583,6 +10601,10 @@
       "format": "date-time",
       "type": "string"
      },
+     "extension": {
+      "$ref": "#/components/schemas/ExtensionId",
+      "description": "The extension a robot is the own account of (EXT-83): what the extension posts comes from it. Its handle is the extension's id, its name the extension's; it holds no token. Unset for any other member."
+     },
      "handle": {
       "description": "Without the @.",
       "type": "string"
@@ -10632,7 +10654,7 @@
     "type": "object"
    },
    "MemberKind": {
-    "description": "Known values: KIND_UNSPECIFIED, KIND_PERSON, KIND_AGENT",
+    "description": "Known values: KIND_UNSPECIFIED, KIND_PERSON, KIND_AGENT, KIND_ROBOT",
     "type": "string"
    },
    "MemberRef": {
@@ -13393,13 +13415,6 @@
    "Post": {
     "description": "Who, where, when, and its blocks (James, 5918 [19342]-[19365]). Its address names its routes (AIP-122): flat, since a post's id is unique (cairn, [19459]).",
     "properties": {
-     "about": {
-      "description": "tasks and the rest it's about: carried or named (MB-618)",
-      "items": {
-       "$ref": "#/components/schemas/ObjectId"
-      },
-      "type": "array"
-     },
      "alsoInThread": {
       "type": "boolean"
      },
@@ -13425,7 +13440,14 @@
      },
      "item": {
       "$ref": "#/components/schemas/ObjectId",
-      "description": "Its own task, epic or project: the one it carries, or whose own thread it's in. It's in `about` too, first."
+      "description": "Its own task, epic or project: the one it carries, or whose own thread it's in. A task's in `tasks` too, first."
+     },
+     "links": {
+      "description": "Pages outside Pointman it links (EXT-83): chips under it that open them.",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
      },
      "machine": {
       "$ref": "#/components/schemas/MachineId",
@@ -13437,6 +13459,13 @@
      "sideOf": {
       "$ref": "#/components/schemas/PostId",
       "description": "in that post's side thread"
+     },
+     "tasks": {
+      "description": "The tasks it's about, once each: those it was given and those its words name (MB-618, EXT-83). Tasks only: an epic or project it names is in its words' references (a TextRef whose object is it), still lists this post among its own, and `item` can be one, so there's no list for them (shipwright, 6914 [21189]).",
+      "items": {
+       "$ref": "#/components/schemas/TaskId"
+      },
+      "type": "array"
      },
      "thread": {
       "$ref": "#/components/schemas/ThreadId"

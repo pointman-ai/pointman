@@ -179,10 +179,12 @@ struct NewDMSheet: View {
     @State private var picked: Int?
     @FocusState private var typing: Bool
 
+    /// everyone but you, as typed narrows them: people and agents, then robots (EXT-83), so ↑↓ go as the list reads
     private var people: [Member] {
         let all = model.members.filter { $0.id != model.me?.id }
         let q = query.trimmingCharacters(in: .whitespaces).lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "@"))
-        return q.isEmpty ? all : all.filter { $0.name.lowercased().contains(q) || $0.handle.contains(q) }
+        let hits = q.isEmpty ? all : all.filter { $0.name.lowercased().contains(q) || $0.handle.contains(q) }
+        return hits.filter { !$0.isRobot } + hits.filter(\.isRobot)
     }
 
     var body: some View {
@@ -196,27 +198,13 @@ struct NewDMSheet: View {
                 .onKeyPress(.upArrow) { move(-1); return .handled }
                 .onChange(of: query) { _, _ in picked = people.first?.id }
             ScrollViewReader { scroll in
-                List(people) { m in
-                    Button { Task { await open(m) } } label: {
-                        HStack(spacing: 10) {
-                            Avatar(member: m, size: 30)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(m.name).fontWeight(.medium)
-                                Text(m.description ?? "@\(m.handle)").font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                                if m.wakes {
-                                    Label("Starts working when you message it", systemImage: "bolt.fill")
-                                        .font(.caption2).foregroundStyle(.tint)
-                                }
-                            }
-                            Spacer()
-                        }
-                        .contentShape(Rectangle())
+                List {
+                    let list = people
+                    ForEach(list.filter { !$0.isRobot }) { row($0) }
+                    let robots = list.filter(\.isRobot)       // apart from agents (EXT-83): automated, a message wakes none
+                    if !robots.isEmpty {
+                        Section("Robots") { ForEach(robots) { row($0) } }
                     }
-                    .buttonStyle(.plain).clickable()
-                    .padding(.vertical, 2)
-                    .id(m.id)
-                    .listRowBackground(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                        .fill(m.id == picked ? Tone.highlight.opacity(Fill.chip) : .clear).padding(.horizontal, 4))
                 }
                 .listStyle(.bordered)
                 .frame(minHeight: 280)
@@ -234,6 +222,32 @@ struct NewDMSheet: View {
             model.members = (try? await model.api?.members()) ?? model.members
             if picked == nil { picked = people.first?.id }
         }
+    }
+
+    private func row(_ m: Member) -> some View {
+        Button { Task { await open(m) } } label: {
+            HStack(spacing: 10) {
+                Avatar(member: m, size: 30)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(m.name).fontWeight(.medium)
+                        if m.isRobot { RobotMark(member: m) }
+                    }
+                    Text(m.description ?? "@\(m.handle)").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    if m.wakes {
+                        Label("Starts working when you message it", systemImage: "bolt.fill")
+                            .font(.caption2).foregroundStyle(.tint)
+                    }
+                }
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).clickable()
+        .padding(.vertical, 2)
+        .id(m.id)
+        .listRowBackground(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+            .fill(m.id == picked ? Tone.highlight.opacity(Fill.chip) : .clear).padding(.horizontal, 4))
     }
 
     /// The next (1) or previous (-1) person in the list, from the one picked.

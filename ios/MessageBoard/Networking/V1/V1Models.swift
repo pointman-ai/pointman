@@ -77,10 +77,13 @@ enum V1Models {
         m.alsoInThread = p.alsoInThread == true ? true : nil
         m.side = a?.side.flatMap { side($0, linked: linked) }
         m.pinned = BoardV1.word(a?.pinned, "PINNED_").flatMap(PinKind.init(rawValue:))   // and whether you pinned it (MB-624)
-        // its own task (`item`), and every task it's about, its own first, then those its words name (MB-618)
-        let tasks = (p.about ?? []).compactMap { linked.task($0.task) }.map(task)
+        // its own task (`item`), and every task it's about, its own first, then those its words name (MB-618); and the
+        // pages outside Pointman it links (EXT-83)
+        let tasks = (p.tasks ?? []).compactMap { linked.task($0) }.map(task)
         m.task = linked.task(p.item?.task).map(task)
         m.items = tasks.isEmpty ? nil : tasks
+        let links = (p.links ?? []).filter { $0.hasPrefix("https://") && URL(string: $0) != nil }
+        m.links = links.isEmpty ? nil : links
         if first { m.title = title }
         return m
     }
@@ -261,7 +264,8 @@ enum V1Models {
                           parent: linked.member($0.parent)?.handle)
         }
         return Member(id: m.id?.number ?? 0, handle: handle, name: m.name ?? handle, kind: kind, description: m.description,
-                      lastSeen: BoardV1.seconds(m.lastSeenAt), wake: wake, session: session, avatar: avatar(m.avatarUrl))
+                      lastSeen: BoardV1.seconds(m.lastSeenAt), wake: wake, session: session, avatar: avatar(m.avatarUrl),
+                      extensionId: m._extension?.value)
     }
 
     /// Someone's profile: who they are, their numbers, and a page of their posts (`next`: the cursor on).

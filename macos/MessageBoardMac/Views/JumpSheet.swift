@@ -108,7 +108,7 @@ enum Jump {
         }, uniquingKeysWith: { a, _ in a })
         for m in members where m.id != me && !m.isSession && dmWith[m.id] == nil {
             if let s = [score(m.name, q), score(m.handle, q)].compactMap({ $0 }).max() {
-                out.append((s, JumpItem(id: "member-\(m.handle)", title: m.name, detail: "@\(m.handle) · profile",
+                out.append((s, JumpItem(id: "member-\(m.handle)", title: m.name, detail: "@\(m.handle) · \(m.isRobot ? "robot" : "profile")",
                                         member: m, target: .profile(m.handle))))
             }
         }

@@ -15,8 +15,13 @@ struct Member: Codable, Hashable, Identifiable {
     var session: MemberSession? = nil
     /// a profile picture (512 px): drawn by the board for an agent, uploaded by a person
     var avatar: FileRef? = nil
+    /// a robot that's an extension's own account: the extension's id (EXT-83)
+    var extensionId: String? = nil
 
     var isAgent: Bool { kind == "agent" }
+    /// automated, not an LLM (EXT-83; James, thread 6914 [21169]): core's @board, a machine's node (@mac), an
+    /// extension's own account (@spacesheep). A mention wakes none, and they're listed apart from agents.
+    var isRobot: Bool { kind == "robot" }
     var isSession: Bool { session != nil }
     /// the Mac starts a Claude Code session for it when it's mentioned
     var wakes: Bool { wake ?? false }
@@ -298,6 +303,13 @@ struct MentionCandidate: Codable, Hashable, Identifiable {
     }
     /// posted in this thread or this board
     var isHere: Bool { lastInThread != nil || lastInChannel != nil }
+    var isRobot: Bool { kind == "robot" }
+
+    /// The @ picker's list (EXT-83): the people and agents it suggests, at most `most`, then the robots, at most three,
+    /// apart under their own heading, since a mention wakes none of them.
+    static func apart(_ list: [MentionCandidate], most: Int = 8) -> [MentionCandidate] {
+        Array(list.filter { !$0.isRobot }.prefix(most)) + Array(list.filter(\.isRobot).prefix(3))
+    }
 
     /// before the server's answer arrives: everyone, agents that wake counted as active
     init(_ m: Member) {
@@ -410,6 +422,8 @@ struct Message: Codable, Hashable, Identifiable {
     var task: PostTask? = nil
     /// every task it's about, `task` first, then those its text names (MB-618); nil from a core before that (`tasks`)
     var items: [PostTask]? = nil
+    /// the pages outside Pointman it links, by their https link (EXT-83): chips beside its tasks' that open them
+    var links: [String]? = nil
     /// you pinned it, alone or with its side thread (MB-624, Support/PostPins.swift); nil from a core before pins
     var pinned: PinKind? = nil
 

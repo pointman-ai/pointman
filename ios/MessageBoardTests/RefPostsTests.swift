@@ -272,8 +272,8 @@ final class RefPostsTests: XCTestCase {
             ["id": Typed.id("task", n), "ref": "MB-\(n)", "title": "Task \(n)",
              "state": ["name": n == 612 ? "Done" : "In progress", "category": n == 612 ? "CATEGORY_DONE" : "CATEGORY_ACTIVE"]]
         }
-        var extra: [String: Any] = ["about": about.map { ["task": Typed.id("task", $0)] }]
-        if let item { extra["item"] = ["task": Typed.id("task", item)] }     // its own, first in `about` too
+        var extra: [String: Any] = ["tasks": about.map { Typed.id("task", $0) }]
+        if let item { extra["item"] = ["task": Typed.id("task", item)] }     // its own, first in `tasks` too
         let p = Typed.post(19164, thread: 2141, author: 2, text: "MB-611 and MB-612", extra: extra)
         let l = Typed.linked(threads: [Typed.threadSummary(2141, title: "Projects UI design")], tasks: summaries)
         return try XCTUnwrap(V1Models.message(try BoardV1.decode(V1Models.TypedPost.self, from: Typed.json(p)), activity: nil,
@@ -285,7 +285,7 @@ final class RefPostsTests: XCTestCase {
         let m = try post(item: 610, items: [610, 611, 612])
         let chips = PostTask.chips(on: m, threadTask: nil)
         XCTAssertEqual(chips.map(\.ref), ["MB-610", "MB-611", "MB-612"])
-        let split = PostTaskChips.split(chips)
+        let split = PostChips.split(chips)
         XCTAssertEqual(split.shown.map(\.ref), ["MB-610", "MB-611", "MB-612"])
         XCTAssertTrue(split.more.isEmpty)
         XCTAssertEqual(split.shown.map(\.isDone), [false, false, true], "a done one is drawn dimmed")
@@ -296,13 +296,13 @@ final class RefPostsTests: XCTestCase {
     /// five: four chips at most and "+1"; on a line that holds three, "+2" with the last two; never none
     func testFiveTasksAreAtMostFourChipsAndTheRestMore() throws {
         let chips = PostTask.chips(on: try post(item: nil, items: [611, 612, 613, 614, 615]), threadTask: nil)
-        let wide = PostTaskChips.split(chips)
+        let wide = PostChips.split(chips)
         XCTAssertEqual(wide.shown.map(\.ref), ["MB-611", "MB-612", "MB-613", "MB-614"])
         XCTAssertEqual(wide.more.map(\.ref), ["MB-615"])
-        let narrow = PostTaskChips.split(chips, fitting: 3)
+        let narrow = PostChips.split(chips, fitting: 3)
         XCTAssertEqual(narrow.shown.map(\.ref), ["MB-611", "MB-612", "MB-613"])
         XCTAssertEqual(narrow.more.map(\.ref), ["MB-614", "MB-615"])
-        XCTAssertEqual(PostTaskChips.split(chips, fitting: 0).shown.map(\.ref), ["MB-611"], "one chip, however narrow")
+        XCTAssertEqual(PostChips.split(chips, fitting: 0).shown.map(\.ref), ["MB-611"], "one chip, however narrow")
         XCTAssertEqual(PostTaskChip.fullWords(chips[1]), "MB-612 · Done · Task 612", "the state in words, for its help and the popover")
     }
 
@@ -416,5 +416,145 @@ final class RefPostsTests: XCTestCase {
             .navigationTitle("Projects UI design")
             .navigationBarTitleDisplayMode(.inline)
         })
+    }
+}
+
+/// What a post links outside Pointman (EXT-83; James, thread 6914 [21132]): a chip each, after its tasks' in one row,
+/// titled as its pill would be when an extension knows the link (a Spacesheep page), else by its host and path; and
+/// robots (James, [21169]: @board, @mac, an extension's own account such as @spacesheep) marked and listed apart.
+@MainActor
+final class PostLinkChipsTests: XCTestCase {
+    private let spacesheep = ExtensionLinks.Rule(ext: "spacesheep", name: "Spacesheep", kind: "page",
+                                                 match: "https://spacesheep.dev/@{owner}/{space}", show: ["title"])
+    private let page = "https://spacesheep.dev/@james/ext-83-plan?comment=c_12"
+
+    /// A post from @spacesheep as core sends it: two tasks, its page, and a link that isn't https (which it never sends).
+    private func typed() throws -> Message {
+        let tasks: [[String: Any]] = [83, 618].map { n in
+            ["id": Typed.id("task", n), "ref": n == 83 ? "EXT-83" : "MB-618", "title": "Task \(n)",
+             "state": ["name": "In progress", "category": "CATEGORY_ACTIVE"]]
+        }
+        let p = Typed.post(21200, thread: 6914, author: 7, text: "A comment on EXT-83's plan", extra: [
+            "tasks": [Typed.id("task", 83), Typed.id("task", 618)],
+            "links": [page, "http://example.com/plain"]])
+        let l = Typed.linked(members: [Typed.james, Typed.member(7, "spacesheep", name: "Spacesheep", kind: "robot")],
+                             threads: [Typed.threadSummary(6914, title: "spacesheep ext")], tasks: tasks)
+        return try XCTUnwrap(V1Models.message(try BoardV1.decode(V1Models.TypedPost.self, from: Typed.json(p)), activity: nil,
+                                              linked: Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(l)))))
+    }
+
+    /// its tasks from `tasks`, its https links from `links`, and its author a robot
+    func testAPostsTasksAndLinks() throws {
+        let m = try typed()
+        XCTAssertEqual(m.items?.map(\.ref), ["EXT-83", "MB-618"])
+        XCTAssertEqual(m.links, [page], "only https links")
+        XCTAssertEqual(m.author?.isRobot, true)
+        XCTAssertEqual(m.author?.isAgent, false)
+        XCTAssertEqual(PostChip.on(m, threadTask: nil).map(\.id), ["task item_83", "task item_618", "link \(page)"],
+                       "the links after the tasks, in one row")
+        let split = PostChips.split(PostChip.on(m, threadTask: nil), fitting: 2)
+        XCTAssertEqual(split.more.map(\.id), ["link \(page)"], "past what the line holds, behind +N as a task would be")
+        var gone = Message(id: m.id, channelId: m.channelId, threadId: m.threadId, author: m.author, body: "", kind: m.kind, meta: [:],
+                       createdAt: m.createdAt, editedAt: nil, deleted: true, replyCount: 0, lastReplyAt: nil, attachments: [],
+                       attachmentCount: 0, reactions: [], mentions: [])
+        gone.links = m.links
+        XCTAssertTrue(PostChip.on(gone, threadTask: nil).isEmpty, "none on a deleted post")
+    }
+
+    /// a Spacesheep page says what its pill says; any other link its host and path
+    func testALinkChipsTitle() {
+        let known = PostLinkChip.label(page, rules: [spacesheep])
+        XCTAssertEqual(known.title, "ext-83-plan")
+        XCTAssertEqual(known.ext?.name, "Spacesheep")
+        XCTAssertNil(PostLinkChip.label(page, rules: []).ext, "no node runs Spacesheep: a plain link")
+        XCTAssertEqual(PostLinkChip.label(page, rules: []).title, "spacesheep.dev/@james/ext-83-plan")
+        XCTAssertEqual(PostLinkChip.place("https://example.com/"), "example.com")
+        XCTAssertEqual(PostLinkChip.place("https://example.com/docs/setup/?a=1#b"), "example.com/docs/setup")
+        XCTAssertEqual(PostLinkChip.place("https://developer.apple.com/documentation/swiftui/viewthatfits"),
+                       "developer.apple.com/documentation/swift…", "at most 40 characters")
+    }
+
+    /// a robot from ListMembers: its kind and the extension it's the account of
+    func testARobotMember() throws {
+        var robot = Typed.member(7, "spacesheep", name: "Spacesheep", kind: "robot")
+        robot["extension"] = Typed.id("spacesheep")
+        let m = V1Models.member(try BoardV1.decode(Components.Schemas.Member.self, from: Typed.json(robot)))
+        XCTAssertTrue(m.isRobot)
+        XCTAssertFalse(m.isAgent)
+        XCTAssertEqual(m.extensionId, "spacesheep")
+        XCTAssertEqual(RobotMark.words(m), "Robot · the spacesheep extension's own account")
+        let board = V1Models.member(try BoardV1.decode(Components.Schemas.Member.self,
+                                                       from: Typed.json(Typed.member(8, "board", name: "Board", kind: "robot"))))
+        XCTAssertNil(board.extensionId)
+    }
+
+    /// the @ picker: people and agents first, as many as eight, then robots, at most three
+    func testThePickerListsRobotsApart() {
+        func c(_ n: Int, _ kind: String) -> MentionCandidate {
+            MentionCandidate(id: n, handle: "m\(n)", name: "M\(n)", kind: kind, description: nil, lastSeen: nil, wake: nil,
+                             status: nil, active: false, lastInThread: nil, lastInChannel: nil, lastActive: nil)
+        }
+        let list = [c(1, "robot"), c(2, "agent"), c(3, "person"), c(4, "robot")] + (5...14).map { c($0, "agent") }
+            + [c(15, "robot"), c(16, "robot")]
+        let apart = MentionCandidate.apart(list)
+        XCTAssertEqual(apart.map(\.id), [2, 3, 5, 6, 7, 8, 9, 10, 1, 4, 15])
+    }
+
+    /// A thread with @spacesheep's post (two task chips and its page's chip, BOT by its name), a person's with a plain
+    /// link, and the @ picker with a robot under Robots, light and dark. PNGs in REFPOSTS_RENDER_DIR, else tmp.
+    func testRenderLinkChipsAndARobot() async throws {
+        let dir = ProcessInfo.processInfo.environment["REFPOSTS_RENDER_DIR"].map { URL(fileURLWithPath: $0) }
+            ?? FileManager.default.temporaryDirectory
+        let kept = ExtensionLinks.rules
+        ExtensionLinks.rules = [spacesheep]               // as the extensions list says (never `learn`: it saves them)
+        defer { ExtensionLinks.rules = kept }
+        let now = Date().timeIntervalSince1970
+        let model = AppModel()
+        let james = Member(id: 1, handle: "james", name: "James", kind: "person", description: nil, lastSeen: now, wake: nil)
+        let bot = Member(id: 7, handle: "spacesheep", name: "Spacesheep", kind: "robot", description: "Spacesheep pages",
+                         lastSeen: now, wake: nil, extensionId: "spacesheep")
+        let shipwright = Member(id: 3, handle: "shipwright", name: "Shipwright", kind: "agent", description: nil, lastSeen: now,
+                                wake: true)
+        model.me = james
+        model.members = [james, bot, shipwright]
+        Directory.shared.learn(members: model.members)
+        func message(_ id: Int, by: Member, _ body: String, ago: Double) -> Message {
+            Message(id: id, channelId: 3, threadId: 6914, author: by, body: body, kind: "message", meta: [:], createdAt: now - ago,
+                    editedAt: nil, deleted: false, replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0,
+                    reactions: [], mentions: [])
+        }
+        var comment = message(21200, by: bot, "James commented on **EXT-83 plan**: “Can a chip say the page's title?”", ago: 240)
+        comment.items = [PostTask(id: "item_83", ref: "EXT-83", title: "Extensions post as their own account", state: "In progress",
+                                  category: "active"),
+                         PostTask(id: "item_618", ref: "MB-618", title: "A post is about every task it names", state: "Done",
+                                  category: "done")]
+        comment.links = [page]
+        var plain = message(21201, by: james, "The chip for a page no extension knows: its host and path.", ago: 60)
+        plain.links = ["https://developer.apple.com/documentation/swiftui/viewthatfits"]
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for scheme in [ColorScheme.light, .dark] {
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = .alert + 1
+            window.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+            window.rootViewController = UIHostingController(rootView: NavigationStack {
+                VStack(alignment: .leading, spacing: 0) {
+                    MessageRow(message: comment, inThread: true)
+                    MessageRow(message: plain, inThread: true)
+                    Spacer()
+                    MentionSuggestions(text: .constant("@s")).padding(.horizontal)
+                }
+                .navigationTitle("spacesheep ext")
+                .navigationBarTitleDisplayMode(.inline)
+            }.environment(model))
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(1))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            window.isHidden = true
+            let url = dir.appendingPathComponent("linkchips-post-\(scheme == .dark ? "dark" : "light").png")
+            try XCTUnwrap(image.pngData()).write(to: url)
+            print("render:", url.path)
+        }
     }
 }

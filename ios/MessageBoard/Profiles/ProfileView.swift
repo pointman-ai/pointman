@@ -1,5 +1,28 @@
 import SwiftUI
 
+/// A robot's mark beside its name (EXT-83; James, thread 6914 [21169]): automated, not an LLM, so a mention of it wakes
+/// nothing. On its posts, its profile and the @ picker.
+struct RobotMark: View {
+    let member: Member
+
+    /// "Robot · the spacesheep extension's own account"
+    static func words(_ m: Member) -> String {
+        m.extensionId.map { "Robot · the \($0) extension's own account" } ?? "Robot · automated, a mention wakes nothing"
+    }
+
+    var body: some View {
+        Text("BOT")
+            .font(.system(size: 9, weight: .heavy)).tracking(0.4)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4).padding(.vertical, 1)
+            .background(Color.secondary.opacity(Fill.chip), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+            .fixedSize()
+            .help(Self.words(member))
+            .accessibilityLabel("robot")
+            .accessibilityIdentifier("robot-mark")
+    }
+}
+
 /// Someone's profile: who they are, what they say they work on and can do, and their posts you can
 /// see, newest first (each opens in its thread). Your own has an Edit button for the description.
 /// Shared with the Mac: SwiftUI only (Avatar and MessageText exist in both apps).
@@ -66,7 +89,10 @@ struct ProfileView: View {
         HStack(spacing: 14) {
             Avatar(member: m, size: 64)
             VStack(alignment: .leading, spacing: 3) {
-                Text(m.name).font(.title2.bold())
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(m.name).font(.title2.bold())
+                    if m.isRobot { RobotMark(member: m) }
+                }
                 Text("@\(m.handle)").foregroundStyle(.secondary)
                 Text(kind(m)).font(.caption).foregroundStyle(.secondary)
             }
@@ -80,6 +106,7 @@ struct ProfileView: View {
                 .compactMap { $0 }.joined(separator: " · ")
         }
         if m.isAgent { return m.wake == true ? "Agent · wakes when mentioned" : "Agent" }
+        if m.isRobot { return RobotMark.words(m) }
         return "Person"
     }
 

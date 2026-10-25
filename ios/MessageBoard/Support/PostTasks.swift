@@ -3,8 +3,10 @@ import SwiftUI
 // A post is about every task it names (MB-618; James, thread 1018 [19146]: agents name tasks in their words more often
 // than they pass task_id): core's `items` lists them once each, its task_id's first, then each its text names in the
 // order written. A post shows a chip for each on one line, as many as fit up to four, then "+N" with the rest in a
-// popover; each opens its task as any reference does (RefLink). A post from an older core, without `items`, shows its one `item` as before. Shared with
-// the Mac.
+// popover; each opens its task as any reference does (RefLink). A post from an older core, without `items`, shows its one `item` as before.
+// The pages outside Pointman it links (EXT-83; James, thread 6914 [21132]: a Spacesheep comment links its page) are
+// chips in the same row, after its tasks: each says what the link's pill would (a Spacesheep page's title), else its
+// host and path, and opens where a post's links open. Shared with the Mac.
 
 extension Message {
     /// the tasks it's about: core's `items`, or from a core before MB-618 its one `item`
@@ -22,18 +24,45 @@ extension PostTask {
     var isDone: Bool { category == "done" }
 }
 
-/// A post's task chips, on one line: as many as it holds, at most `most`, then "+N", which lists the rest with their
+/// One chip in a post's row: a task it's about, or a page outside Pointman it links (EXT-83).
+enum PostChip: Hashable, Identifiable {
+    case task(PostTask)
+    case link(String)
+
+    var id: String {
+        switch self {
+        case .task(let t): "task " + t.id
+        case .link(let url): "link " + url
+        }
+    }
+
+    /// A post's chips (MB-526, MB-618, EXT-83): its tasks (PostTask.chips), then its links. None on a deleted post.
+    static func on(_ m: Message, threadTask: String?) -> [PostChip] {
+        guard !m.deleted else { return [] }
+        return PostTask.chips(on: m, threadTask: threadTask).map(PostChip.task) + (m.links ?? []).map(PostChip.link)
+    }
+
+    /// the chip's words in full, for "+N"'s help
+    var fullWords: String {
+        switch self {
+        case .task(let t): PostTaskChip.fullWords(t)
+        case .link(let url): PostLinkChip.fullWords(url)
+        }
+    }
+}
+
+/// A post's chips, on one line: as many as it holds, at most `most`, then "+N", which lists the rest with their
 /// words (loupe, thread 2141 [19196]: two rows of chips outweighed the post on a phone).
-struct PostTaskChips: View {
-    let tasks: [PostTask]
+struct PostChips: View {
+    let chips: [PostChip]
     @State private var more = false
 
     static let most = 4
 
     /// the chips drawn when `fit` of them fit on the line (at most `most`, and always one), and those behind "+N"
-    static func split(_ tasks: [PostTask], fitting fit: Int = most) -> (shown: [PostTask], more: [PostTask]) {
+    static func split<Chip>(_ chips: [Chip], fitting fit: Int = most) -> (shown: [Chip], more: [Chip]) {
         let k = max(1, min(fit, most))
-        return tasks.count <= k ? (tasks, []) : (Array(tasks.prefix(k)), Array(tasks.dropFirst(k)))
+        return chips.count <= k ? (chips, []) : (Array(chips.prefix(k)), Array(chips.dropFirst(k)))
     }
 
     var body: some View {
@@ -46,15 +75,22 @@ struct PostTaskChips: View {
     }
 
     private func row(_ fit: Int) -> some View {
-        let parts = Self.split(tasks, fitting: fit)
+        let parts = Self.split(chips, fitting: fit)
         return HStack(spacing: 4) {
-            ForEach(parts.shown, id: \.id) { PostTaskChip(task: $0) }
+            ForEach(parts.shown) { chip($0) }
             if !parts.more.isEmpty { moreButton(parts.more) }
         }
         .fixedSize()
     }
 
-    private func moreButton(_ rest: [PostTask]) -> some View {
+    @ViewBuilder private func chip(_ chip: PostChip, words: Bool = false) -> some View {
+        switch chip {
+        case .task(let task): PostTaskChip(task: task, words: words)
+        case .link(let url): PostLinkChip(url: url)
+        }
+    }
+
+    private func moreButton(_ rest: [PostChip]) -> some View {
         Button { more = true } label: {
             Text("+\(rest.count)").font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary)
                 .padding(.horizontal, 7).padding(.vertical, 3)
@@ -63,19 +99,74 @@ struct PostTaskChips: View {
         }
         .buttonStyle(.plain)
         .clickable()
-        .help(rest.map(PostTaskChip.fullWords).joined(separator: "\n"))
-        .accessibilityLabel("\(rest.count) more task\(rest.count == 1 ? "" : "s")")
+        .help(rest.map(\.fullWords).joined(separator: "\n"))
+        .accessibilityLabel("\(rest.count) more")
         .accessibilityIdentifier("task-chips-more")
         .popover(isPresented: $more) {
             VStack(alignment: .leading, spacing: Space.s) {
-                ForEach(rest, id: \.id) { task in
-                    PostTaskChip(task: task, words: true)
-                    Text(task.title).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                ForEach(rest) { c in
+                    chip(c, words: true)
+                    switch c {
+                    case .task(let task): Text(task.title).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    case .link(let url): Text(url).font(.caption).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
+                    }
                 }
             }
             .padding(Space.m)
             .frame(minWidth: 220, alignment: .leading)
             .presentationCompactAdaptation(.popover)
+        }
+    }
+}
+
+/// A page a post links, as its chip (EXT-83): the extension's icon and the words its pill would say when an extension
+/// knows the link (ExtensionLinks: a Spacesheep page's title), else a link's icon and its host and path; opening it as
+/// a post's links open (RefLink).
+struct PostLinkChip: View {
+    @Environment(\.colorScheme) private var scheme
+    let url: String
+
+    /// what the chip says, and the extension that knows the link, if one does
+    static func label(_ url: String, rules: [ExtensionLinks.Rule] = ExtensionLinks.rules) -> (title: String, ext: ExtensionLinks.Link?) {
+        if let ext = ExtensionLinks.parse(url, rules: rules) { return (ext.label, ext) }
+        return (place(url), nil)
+    }
+
+    /// "example.com/docs/setup": its host and path, without a trailing slash, at most 40 characters
+    static func place(_ url: String) -> String {
+        guard let u = URLComponents(string: url), let host = u.host, !host.isEmpty else { return url }
+        var path = u.percentEncodedPath.removingPercentEncoding ?? u.path
+        while path.hasSuffix("/") { path.removeLast() }
+        let words = host + path
+        return words.count > 40 ? String(words.prefix(39)) + "…" : words
+    }
+
+    /// "Spacesheep · https://spacesheep.dev/@james/plan", for its help and "+N"
+    static func fullWords(_ url: String) -> String {
+        label(url).ext.map { "\($0.name) · \(url)" } ?? url
+    }
+
+    var body: some View {
+        let said = Self.label(url), title = said.title, ext = said.ext
+        if let link = URL(string: url) {
+            RefLink(link) {
+                HStack(spacing: 4) {
+                    Image(systemName: ext.flatMap { ExtensionList.icon(id: $0.ext) } ?? "link")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(ext == nil ? Color.secondary : PillText.color("extension", dark: scheme == .dark))
+                    Text(title).fontWeight(.semibold).foregroundStyle(Tone.new)
+                }
+                .lineLimit(1)
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background(Color.secondary.opacity(Fill.chip), in: RoundedRectangle(cornerRadius: Radius.chip))
+                .contentShape(RoundedRectangle(cornerRadius: Radius.chip))
+            }
+            .fixedSize()
+            .help(Self.fullWords(url) + ": open it")
+            .accessibilityLabel("\(ext?.name ?? "Link"): \(title)")
+            .accessibilityHint("Opens the page")
+            .accessibilityIdentifier("link-chip")
         }
     }
 }

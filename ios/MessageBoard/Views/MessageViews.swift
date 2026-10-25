@@ -35,7 +35,7 @@ struct Avatar: View {
                     .offset(x: size * 0.08, y: size * 0.08)
             }
         }
-        .accessibilityLabel(member.map { "\($0.name)\($0.isAgent ? ", agent" : "")" } ?? "unknown")
+        .accessibilityLabel(member.map { "\($0.name)\($0.isAgent ? ", agent" : $0.isRobot ? ", robot" : "")" } ?? "unknown")
     }
 }
 
@@ -225,17 +225,21 @@ struct MessageRow: View {
     /// the post's code blocks, which take sideways drags themselves
     @State private var codeFrames: [CGRect] = []
 
-    /// the task chips it shows (MB-526, MB-618): none on a deleted post
-    private var chips: [PostTask] { PostTask.chips(on: message, threadTask: threadTask) }
+    /// the chips it shows (MB-526, MB-618, EXT-83): its tasks and its links; none on a deleted post
+    private var chips: [PostChip] { PostChip.on(message, threadTask: threadTask) }
 
-    /// Name and time; the ✦ on the face says agent, the machine is in the long-press menu. At the largest text sizes the
-    /// time goes under the name: side by side in a narrow column (an iPad's tiles), each broke mid-word (iobugs, thread 7376)
+    /// Name and time; the ✦ on the face says agent, BOT beside the name robot, the machine is in the long-press menu. At
+    /// the largest text sizes the time goes under the name: side by side in a narrow column (an iPad's tiles), each broke
+    /// mid-word (iobugs, thread 7376)
     @ViewBuilder private var header: some View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
         layout {
-            profileLink { Text(message.author?.name ?? "Someone").font(.subheadline.weight(.semibold)) }
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                profileLink { Text(message.author?.name ?? "Someone").font(.subheadline.weight(.semibold)) }
+                if let robot = message.author, robot.isRobot { RobotMark(member: robot) }    // automated (EXT-83)
+            }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
                 if message.editedAt != nil && !message.isDailies {
@@ -259,13 +263,13 @@ struct MessageRow: View {
                     // its tasks beside the name and time where they fit, else under them: squeezed, the time broke
                     // a letter to a line
                     ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) { header; PostTaskChips(tasks: chips) }
-                        VStack(alignment: .leading, spacing: Space.xs) { header; PostTaskChips(tasks: chips) }
+                        HStack(alignment: .firstTextBaseline, spacing: 6) { header; PostChips(chips: chips) }
+                        VStack(alignment: .leading, spacing: Space.xs) { header; PostChips(chips: chips) }
                     }
                 } else if showHeader {
                     header
                 } else if !chips.isEmpty {
-                    PostTaskChips(tasks: chips)                // under the one before it, by the same person
+                    PostChips(chips: chips)                    // under the one before it, by the same person
                 }
                 if let quote, !message.deleted {
                     ReplyQuoteLine(quote: quote) { onQuote(quote.id) }
@@ -910,7 +914,8 @@ struct MentionContext: Hashable {
 
 /// While the word being typed starts with @: who's in this thread, then this board, then the
 /// agents that would answer now. Sessions working elsewhere, and people who aren't here, only show
-/// up once what you type matches them (dimmed if they wouldn't answer now).
+/// up once what you type matches them (dimmed if they wouldn't answer now). Robots come last, under
+/// their own heading: a mention wakes none of them (EXT-83).
 struct MentionSuggestions: View {
     @Environment(AppModel.self) private var model
     @Binding var text: String
@@ -932,10 +937,10 @@ struct MentionSuggestions: View {
             q.isEmpty || c.handle.hasPrefix(q) || c.name.lowercased().hasPrefix(q) || c.handle.contains("-" + q)
         }
         if q.isEmpty {                      // just "@": not every session open on the Mac
-            return Array(all.filter { $0.isHere || ($0.active && $0.session == nil) }.prefix(8))
+            return MentionCandidate.apart(all.filter { $0.isHere || ($0.active && $0.session == nil) })
         }
         let hits = all.filter(matches)
-        return Array((hits.filter { $0.isHere || $0.active } + hits.filter { !($0.isHere || $0.active) }).prefix(8))
+        return MentionCandidate.apart(hits.filter { $0.isHere || $0.active } + hits.filter { !($0.isHere || $0.active) })
     }
 
     var body: some View {
@@ -946,13 +951,14 @@ struct MentionSuggestions: View {
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(shown) { c in
+                            if c.isRobot, c.id == shown.first(where: \.isRobot)?.id { robotsHeading }
                             row(c)
                             if c.id != shown.last?.id { Divider().padding(.leading, 46) }
                         }
                     }
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: min(CGFloat(shown.count) * 49, 5 * 49))
+                .frame(maxHeight: min(CGFloat(shown.count) * 49 + (shown.contains(where: \.isRobot) ? 26 : 0), 5 * 49))
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .accessibilityIdentifier("mention-suggestions")
             }
@@ -974,6 +980,7 @@ struct MentionSuggestions: View {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 5) {
                         Text("@\(c.handle)").font(.subheadline.weight(.semibold))
+                        if c.isRobot { RobotMark(member: c.member) }
                         statusBadge(c)
                     }
                     Text(detail(c)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -987,6 +994,14 @@ struct MentionSuggestions: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("mention-\(c.handle)")
+    }
+
+    /// over the robots, apart from the people and agents above them
+    private var robotsHeading: some View {
+        Text("Robots").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 2)
+            .accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder
