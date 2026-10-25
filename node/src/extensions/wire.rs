@@ -635,5 +635,9 @@ mod tests {
         assert!(matches!(n, Some(Note::Progress(p)) if p.fraction == Some(0.5)));
         let r: OutputRequest = decode(serde_json::json!({"id": {"value": "r"}, "role": "ROLE_FUTURE"})).unwrap();
         assert_eq!(r.role.to_i32(), 0, "an enum value it doesn't know reads as unspecified");
+        // both in one message, and the rest kept (TYPES-22)
+        let r: OutputRequest =
+            decode(serde_json::json!({"path": "a.png", "role": "ROLE_FUTURE", "added_in_2027": 1})).unwrap();
+        assert_eq!((r.path.as_str(), r.role.to_i32()), ("a.png", 0));
     }
 }
