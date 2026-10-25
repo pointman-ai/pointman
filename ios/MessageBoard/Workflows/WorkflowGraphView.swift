@@ -131,7 +131,8 @@ struct WorkflowGraphCanvas: View {
                 if let placed = layout.placed[n.id] {
                     WorkflowNodeCard(node: n, placed: placed, wired: wired(n.id), outcome: run?.outcome(n.id, pass: state.pass),
                                      traced: run != nil, selected: state.selected == n.id,
-                                     problem: problems.contains { !$0.warning && $0.names(node: n.id) })
+                                     problem: problems.contains { !$0.warning && $0.names(node: n.id) },
+                                     warned: problems.contains { $0.warning && $0.names(node: n.id) })
                         .layoutValue(key: GraphSpot.self, value: .frame(placed.frame))
                         .id(n.id)
                         .onTapGesture {
@@ -226,7 +227,10 @@ struct WorkflowNodeCard: View {
     /// a run is shown: what it didn't reach steps back
     var traced = false
     var selected = false
+    /// an error core found in it: it can't be saved so
     var problem = false
+    /// a warning: it saves, and core says why it may not do what it seems to
+    var warned = false
 
     private typealias L = WorkflowGraphLayout
 
@@ -311,7 +315,7 @@ struct WorkflowNodeCard: View {
     private var edge: Color {
         if problem || outcome == "failed" { return Tone.needsYou }
         if selected { return Tone.working }
-        if outcome == "waiting", traced { return Tone.warm }
+        if warned || (outcome == "waiting" && traced) { return Tone.warm }
         return Color.secondary.opacity(Fill.edge)
     }
 
@@ -348,7 +352,7 @@ struct WorkflowNodeCard: View {
     private var words: String {
         var parts = ["\(Workflows.nodeName(node.kind)) \(node.id)"]
         if traced { parts[0] += ", " + (outcome.map(Workflows.outcome) ?? "not reached").lowercased() }
-        if problem { parts.append("has a problem") }
+        if problem { parts.append("has a problem") } else if warned { parts.append("has a warning") }
         for p in placed.left where !p.order {
             parts.append([p.name, p.type, node.with[p.name].map { Workflows.value($0, cut: 60) }].compactMap { $0 }.joined(separator: " "))
         }
