@@ -119,13 +119,6 @@ def call_pb(c, call_id: int) -> calls_pb2.Call | None:
     return calls_pb(c, [row])[0] if row is not None else None
 
 
-def of_posts(c, post_ids) -> dict[int, str]:
-    """Post.call for each of these posts that has one: the call's id, by the post's number."""
-    ids = sorted({i for i in post_ids if i})
-    return {r["post_id"]: call_id(r["call_id"]) for r in c.execute(
-        f"SELECT post_id, call_id FROM call_posts WHERE post_id IN ({convert.marks(ids)})", ids)} if ids else {}
-
-
 # ---------------------------------------------------------------- changing
 
 

@@ -311,6 +311,7 @@ class PostOut(BaseModel):
     machine: str | None = Field(None, description="the computer an agent posted from")
     links: list[str] = Field(default_factory=list, description="pages outside Pointman it links (EXT-83): https "
                                                                  "links, drawn as chips under it")
+    call: str | None = Field(None, description="the call it's about (VOICE-16): its card, or what was shown in it")
     extension: dict | None = Field(None, description="an extension's answer (MB-276): {id, name, command, machine, "
                                                      "asked_by, status: running | done | failed, error?, problems?, "
                                                      "tapped_by?, tapped?, asked_on? (the asking app's device), "
