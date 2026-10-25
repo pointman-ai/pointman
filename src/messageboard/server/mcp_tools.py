@@ -890,15 +890,16 @@ def build(ctx) -> MCPServer:
     @mcp.tool()
     async def open_pane(context: Context, extension: str | None = None, pane: str = "view",
                         target: dict | None = None, thread_id: int | None = None, terminal_of: str | None = None,
-                        project: str | None = None, page: str | None = None, shell: dict | None = None,
-                        device: str | None = None, machine: str | None = None,
+                        project: str | None = None, list: str | None = None, page: str | None = None,
+                        shell: dict | None = None, device: str | None = None, machine: str | None = None,
                         at: str | None = None, split: str = "h", new_tab: str | None = None) -> str:
         """Open a pane on a screen of the person you're working for (whoever's post woke you), to show
         them what you're talking about: an extension's pane (extension, pane = which of its [[panes]],
         target as it takes it, like {"project": "ALA"} for linear's board), a thread (thread_id), a project's
-        board (project = its key, like MB or a Linear team's), a terminal on an agent's session (terminal_of =
-        its handle), or a web page (page = its https:// link, like a Spacesheep page you made: anything on the
-        web you'd show them, unless they open links in their browser, when it says so), or a shell you type in
+        board (project = its key, like MB or a Linear team's), one of the app's lists (list = workflows, pinned,
+        needs_you, inbox, machines or usage), a terminal on an agent's session (terminal_of = its handle), or a
+        web page (page = its https:// link, like a Spacesheep page you made: anything on the web you'd show
+        them, unless they open links in their browser, when it says so), or a shell you type in
         to show them how to do something (shell = {"machine": "studio", "folder": "~/x"}; then terminal_wait,
         terminal_send and terminal_read on its address; "command": "nvim ." starts that program there instead of
         a prompt, one line). machine: for an extension's pane, which machine's node
@@ -928,6 +929,10 @@ def build(ctx) -> MCPServer:
                 spec = {"kind": "terminal", "terminal": {"kind": "session", "handle": terminal_of.lstrip("@").lower()}}
             elif project:
                 spec = {"kind": "project", "project": project.strip().upper()}
+            elif list:                          # an inbox pane's list (FLOW-6): the workflows, your pins, Needs you…
+                if (name := list.strip().lower()) not in panes.LISTS:
+                    raise ToolError(f"list: one of {', '.join(panes.LISTS)}")
+                spec = {"kind": "inbox"} | ({"list": name} if name != "inbox" else {})
             elif page:
                 if not pane_agents.pages_in_panes(conn, person):
                     raise ToolError(f"@{handle} opens web links in their browser (app.links.open): post the link instead")
@@ -947,8 +952,8 @@ def build(ctx) -> MCPServer:
                         raise ToolError(f"shell: command, {why}")
                     spec["terminal"]["command"] = command
             else:
-                raise ToolError("say what to open: extension (+ pane, target), thread_id, terminal_of, project, page "
-                                "or shell")
+                raise ToolError("say what to open: extension (+ pane, target), thread_id, terminal_of, project, list, "
+                                "page or shell")
             try:
                 version, address = pane_agents.open_pane(conn, p, person, ws, pane=spec, at=at, split=split,
                                                          thread=working, tab=new_tab, device=on)
@@ -1021,6 +1026,7 @@ def build(ctx) -> MCPServer:
                     else f"terminal on @{term.get('handle')}" if x.get("kind") == "terminal"
                     else "the Roadmap (every project's plan)" if x.get("kind") == "project" and x.get("roadmap")
                     else f"project {x.get('project') or '(picking one)'}" if x.get("kind") == "project"
+                    else f"inbox: {x['list']}" if x.get("kind") == "inbox" and x.get("list")
                     else x.get("kind"))
             by = f" · opened by @{x['opened_by']}" if x.get("opened_by") else ""
             lines.append(f"- {x['address']} ({x['tab']}{', in front' if x['front'] else ''}): {what}"

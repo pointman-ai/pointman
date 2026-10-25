@@ -44,6 +44,8 @@ enum PostBlock: Hashable {
         let title: String
         /// asked before it runs
         let confirm: String?
+        /// the extension's command it runs (`voice.join`)
+        var command: String? = nil
     }
 
     init?(_ value: JSONValue) {
@@ -59,7 +61,7 @@ enum PostBlock: Hashable {
             guard case .array(let list)? = o["buttons"] else { return nil }
             self = .actions(list.compactMap { b in
                 guard case .object(let x) = b, let title = x["title"]?.string else { return nil }
-                return Button(title: title, confirm: x["confirm"]?.string)
+                return Button(title: title, confirm: x["confirm"]?.string, command: x["command"]?.string)
             })
         default:
             return nil
@@ -94,6 +96,7 @@ extension PostBlock: Codable {
             return .object(["type": .string("actions"), "buttons": .array(buttons.map { b in
                 var o: [String: JSONValue] = ["title": .string(b.title)]
                 if let c = b.confirm { o["confirm"] = .string(c) }
+                if let c = b.command { o["command"] = .string(c) }
                 return .object(o)
             })])
         }
@@ -153,7 +156,7 @@ struct ExtensionPostBody: View {
         }
         .confirmationDialog(asking?.button.confirm ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
                             titleVisibility: .visible) {
-            if let asking { Button(asking.button.title) { tap(asking.n) } }
+            if let asking { Button(asking.button.title) { tap(asking.n, asking.button) } }
             Button("Cancel", role: .cancel) {}
         }
     }
@@ -163,7 +166,7 @@ struct ExtensionPostBody: View {
             ForEach(Array(buttons.enumerated()), id: \.offset) { j, button in
                 let n = first + j
                 Button {
-                    if button.confirm != nil { asking = (n, button) } else { tap(n) }
+                    if button.confirm != nil { asking = (n, button) } else { tap(n, button) }
                 } label: {
                     HStack(spacing: Space.xs) {
                         if tapping == n { MarkLoader().controlSize(.small) }
@@ -191,10 +194,13 @@ struct ExtensionPostBody: View {
     }
 
     /// Runs the button as you; the post shows it running at once, and its answer arrives as an edit.
-    private func tap(_ n: Int) {
+    private func tap(_ n: Int, _ button: PostBlock.Button) {
         guard let api = model.api else { return }
         tapping = n
         failure = nil
+        if message.extensionAnswer?.id == "voice", ["voice.join", "voice.call"].contains(button.command ?? "") {
+            CallAsk.arm()                                                // a call's Join: its answer opens the call here
+        }
         Task {
             do {
                 let running = try await api.tapAction(message: message.id, n: n)

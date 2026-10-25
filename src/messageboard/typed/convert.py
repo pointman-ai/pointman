@@ -137,6 +137,10 @@ def thread_pb(o, about: dict[int, ids_pb2.ObjectId]) -> conversations_pb2.Thread
         out.sync.path, out.sync.paused = o.sync.path, o.sync.paused
         if o.sync.id:
             out.sync.id.value = o.sync.id
+    if o.archived_at:
+        out.archived_at.CopyFrom(stamp(o.archived_at))
+    if o.archived_by:
+        out.archived_by.value = o.archived_by.id
     return out
 
 

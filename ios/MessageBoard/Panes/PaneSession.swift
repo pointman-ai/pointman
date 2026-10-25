@@ -45,6 +45,8 @@ struct PaneOpened: Decodable, Hashable {
     var snapshot: Snapshot?
     /// a video pane's key, from this app's own open (core's answer never has it)
     var video: VideoKey? = nil
+    /// a call pane's, the same way
+    var call: VideoKey? = nil
     /// a pane opened on every machine that runs its extension (`machines = "all"`; EXT-65): each machine's open
     /// answer, this one's first among them
     var group: [PaneOpened]? = nil
@@ -161,6 +163,8 @@ final class PaneSession: Identifiable {
     private(set) var pagePath: String?
     /// a video pane's frames, on a path of their own (Panes/PaneVideo.swift)
     let video: VideoFeed?
+    /// a call pane's sound and events, on a path of their own (Panes/PaneCall.swift)
+    let call: CallFeed?
     /// the same pane on the group's other machines (EXT-65): each an ordinary pane, its frames by its own id, drawn
     /// with this one as one view (PaneGroupView)
     let members: [PaneSession]
@@ -192,7 +196,7 @@ final class PaneSession: Identifiable {
         ext = opened.extension
         machine = opened.machine
         openedBy = opened.openedBy
-        format = opened.video != nil ? .video : opened.format ?? opened.snapshot?.format
+        format = opened.video != nil ? .video : opened.call != nil ? .call : opened.format ?? opened.snapshot?.format
         title = opened.title ?? opened.snapshot?.title
         content = opened.snapshot.flatMap { $0.blocks ?? $0.board }
         typed = opened.snapshot?.content
@@ -206,6 +210,7 @@ final class PaneSession: Identifiable {
         }
         self.link = link
         video = opened.id == nil ? nil : opened.video.map { VideoFeed(paneID: opened.id ?? "", machine: $0.machine, key: $0.key) }
+        call = opened.id == nil ? nil : opened.call.map { CallFeed(paneID: opened.id ?? "", machine: $0.machine, key: $0.key) }
         // every machine but this one's (core lists it first too); an away one has no id, only its snapshot
         members = (opened.group ?? []).filter { $0.machine != opened.machine }.map { PaneSession($0, link: link) }
         control = Self.controllable(ext: opened.extension, video: video != nil) ? PaneControl() : nil
@@ -262,8 +267,10 @@ final class PaneSession: Identifiable {
             if let p = opened.path { pagePath = p }
             phase = .live
             video?.opened(opened)
+            call?.opened(opened)
         } else if let direct = frame.direct {
             video?.reachable(direct)                                 // where the node can be reached now
+            call?.reachable(direct)
         } else if let t = frame.title {
             if let t = t.title { title = t }
         } else if let controlled = frame.controlled {
@@ -281,6 +288,7 @@ final class PaneSession: Identifiable {
             }
             dropFiles()
             video?.stop()
+            call?.stop()
             control?.stop()
         }
     }
@@ -349,6 +357,7 @@ final class PaneSession: Identifiable {
     /// Closed by core for a reason that passes (its node or this app away, idle, core restarted): the hub
     /// opens it again in its place. One the node or extension closed itself, or this app did, stays shut.
     var reopens: Bool {
+        if format == .call { return false }                          // a call is joined by asking, never again by itself (CallAsk)
         if case .away = phase { return true }
         guard case .closed = phase, let code = closedCode else { return false }
         return Self.passing.contains(code)
@@ -401,6 +410,7 @@ final class PaneSession: Identifiable {
         phase = .closed(TermFrame.reason("closed"))
         dropFiles()
         video?.stop()
+        call?.stop()
         control?.stop()
     }
 

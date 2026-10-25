@@ -60,6 +60,8 @@
 	<string>Pointman asks for Face ID when you approve a command that acts as you, when you let a device in or remove one, and once when it replaces this device's old key.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Pointman connects to a board on your Mac, and straight to your machines on the same Wi-Fi so their terminals answer faster.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Pointman uses the microphone in voice calls with your agents. What you say goes straight to your own machine.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UIBackgroundModes</key>

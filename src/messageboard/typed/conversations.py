@@ -108,7 +108,8 @@ def ListThreads(req: cs.ListThreadsRequest, x: Call) -> cs.ListThreadsResponse:
                                                 ids)} if ids else {}
         found, nxt = v1_conv.threads_out(x.c, x.ctx, x.p.member_id, [rows[i] for i in ids if i in rows]), None
     else:
-        page = v1_conv.list_threads(req.channel.value, after, limit, w=x.w, p=x.p, c=x.c, x=x.ctx)
+        page = v1_conv.list_threads(req.channel.value, after, limit, w=x.w, p=x.p, c=x.c, x=x.ctx,
+                                    archived=req.archived if req.HasField("archived") else None)
         found, nxt = page.items, page.next
     out = cs.ListThreadsResponse(threads=convert.threads_pb(x.c, found))
     out.linked.CopyFrom(convert.linked(x, out))
@@ -168,6 +169,18 @@ def UpdateThread(req: cs.UpdateThreadRequest, x: Call) -> cs.UpdateThreadRespons
     thread, linked = thread_out(x, v1_conv.rename_thread(req.thread.value, ThreadChanges(title=req.title),
                                                          w=x.w, p=x.p, c=x.c, x=x.ctx))
     return cs.UpdateThreadResponse(thread=thread, linked=linked)
+
+
+def ArchiveThread(req: cs.ArchiveThreadRequest, x: Call) -> cs.ArchiveThreadResponse:
+    thread, linked = thread_out(x, v1_conv.archive_thread(req.thread.value, archive=True, w=x.w, p=x.p, c=x.c,
+                                                          x=x.ctx))
+    return cs.ArchiveThreadResponse(thread=thread, linked=linked)
+
+
+def RestoreThread(req: cs.RestoreThreadRequest, x: Call) -> cs.RestoreThreadResponse:
+    thread, linked = thread_out(x, v1_conv.archive_thread(req.thread.value, archive=False, w=x.w, p=x.p, c=x.c,
+                                                          x=x.ctx))
+    return cs.RestoreThreadResponse(thread=thread, linked=linked)
 
 
 def ListThreadPins(req: cs.ListThreadPinsRequest, x: Call) -> cs.ListThreadPinsResponse:
@@ -392,7 +405,7 @@ IMPLS = {
                                                        DeleteChannel, RestoreChannel)},
     "DmService.OpenDm": OpenDm,
     **{f"ThreadService.{fn.__name__}": fn for fn in (ListThreads, GetThread, CreateThread, UpdateThread,
-                                                      SearchThreads)},
+                                                      ArchiveThread, RestoreThread, SearchThreads)},
     "ThreadPinService.ListThreadPins": ListThreadPins,
     "ThreadFileService.ListThreadFiles": ListThreadFiles,
     "CommandService.ListCommands": ListCommands,

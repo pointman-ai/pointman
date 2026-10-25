@@ -1,9 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- None: no App Sandbox (James, thread 1018 [13712], [13731]). macOS refuses a sandboxed app's SMAppService
+<!-- No App Sandbox (James, thread 1018 [13712], [13731]). macOS refuses a sandboxed app's SMAppService
      register of a job that isn't sandboxed ("Operation not permitted"), and This Mac's node can't be: it runs agents
      and terminals with your access. Pointman is a Developer ID download, not the Mac App Store's, so it needs none.
-     See macos/project.yml, and LeftTheSandbox for the settings the old container kept. -->
+     See macos/project.yml, and LeftTheSandbox for the settings the old container kept.
+     Audio input: a voice call's mic, recorded by the app itself (docs/dev/call.md, VOICE-10). The hardened runtime
+     refuses the microphone without it, and macOS never asks. project.yml's `properties` carry the key too: xcodegen
+     leaves this file as it is while they match, and writes them over it when they don't (it emptied it once). -->
 <plist version="1.0">
-<dict/>
+<dict>
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
+</dict>
 </plist>

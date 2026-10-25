@@ -146,7 +146,10 @@ final class PaneFramesTests: XCTestCase {
         XCTAssertEqual(DirectInfo(video.direct)?.port, 7431)
         let call = live(Sent())
         call.receive(try Self.frame("pane_ctl.json", "opened call"))
-        XCTAssertEqual(call.format, .blocks, "a call's format is one this app doesn't draw: what it had stays")
+        XCTAssertEqual(call.format, .call, "a call's format, which the call view draws (VOICE-10)")
+        let opened = try XCTUnwrap(try Self.frame("pane_ctl.json", "opened call").paneCtl?.opened)
+        XCTAssertEqual(CallInfo(opened.call), CallInfo(down: .init(rate: 48000), up: .init(rate: 16000)), "Opus down at 48 kHz, up at 16")
+        XCTAssertEqual(DirectInfo(opened.direct)?.iroh, "k3jd8s2l")
 
         let away = live(Sent())
         away.receive(try Self.frame("pane.json", "set typed blocks"))

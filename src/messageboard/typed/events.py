@@ -30,7 +30,7 @@ KINDS = {k.replace(".", "_"): k for k in (
     "member.updated", "run.updated", "agent.updated", "job.updated", "work.updated", "node.updated",
     "extension.updated", "item.created", "item.updated", "item.moved", "project.updated", "project.archived",
     "project.restored", "needs_you.changed", "today.updated", "approval.created", "approval.updated", "layout.updated",
-    "pane.controlled", "config.updated", "themes.updated", "device.updated")}
+    "pane.controlled", "config.updated", "themes.updated", "device.updated", "thread.archived", "thread.restored")}
 assert set(KINDS) == PAYLOADS, "every /v1 kind has its payload in events.proto, and no other"
 WITH_POST = ("thread_created", "post_created", "post_edited", "reaction_changed", "question_updated",
              "permission_updated")
@@ -181,6 +181,12 @@ class Events:
             body.channel.CopyFrom(convert.channel_pb(o.channel_info, SimpleNamespace(id=decode("workspace", o.workspace))))
 
     channel_restored = channel_updated
+
+    def thread_archived(self, o, body, subject):
+        if o.thread_info is not None:
+            body.thread.CopyFrom(convert.threads_pb(self.c, [o.thread_info])[0])
+
+    thread_restored = thread_archived
 
     def member_created(self, o, body, subject):
         from .workspaces import members

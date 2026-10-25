@@ -31,6 +31,15 @@ is: any extension can hold a call in one, and the apps carry one call view for i
     anything else.
 - **No snapshot,** no `pane` frame through core either way, and never idle while a path is attached. A call
   pane is its opener's only: another device joins by opening its own.
+- **What starts one** (VOICE-10; cairn, 17032 [20418]): the voice extension's `[[panes]] call` with `opens =
+  ["command"]`, opened by a command's answer (`pane: {open: "call", target: {call}}`, [panes.md](panes.md#opening-a-pane)):
+  - `voice.call`, the command behind `/voice call @research @design`, starts a call and opens it on the device that ran it;
+  - `voice.join` `{call}`, the call post's Join button, opens it on the device that tapped it.
+
+  The apps open a call only when that device asked for one: `/voice call` sent from it, a button running `voice.call` or
+  `voice.join` on a voice post, the thread's Call menu, or Join on a call panel. A call panel that comes back with a saved
+  layout opens no call and no mic, and offers Join. Under any other command names, a Join tap opens "Not in this call
+  here", and Join has to be tapped a second time.
 
 ## What the node's `opened` carries
 
@@ -75,7 +84,7 @@ The nonce is `u32 BE direction ‖ u64 BE seq`, each direction with its own seq 
 | `2` | node → app | Sound: the agents' voices (as video's sound) |
 | `3` | app → node | Sound: the mic |
 | `4` | node → app | Events, as JSON: `flush`, and the call's own (joined, speaking, caption, block, floor…) |
-| `5` | app → node | Controls, as JSON: `mute`, `hand` |
+| `5` | app → node | Controls, as JSON: `{"kind": "mute", "on"}`, `{"kind": "hand", "up"}` |
 
 - **A sound frame** seals `u64 captured_ms ‖ u64 seq ‖ one Opus packet`, as video's does.
 - **The app seals each mic frame once** and sends those bytes on every attached path. The node takes each
@@ -102,8 +111,10 @@ The nonce is `u32 BE direction ‖ u64 BE seq`, each direction with its own seq 
   second open under it would seal sound under nonces already used. The node writes each key's SHA-256 down
   (owner-only, the latest 10,000) before it seals anything under it, and refuses an open whose key it has seen:
   while its pane is open, and after the node restarts too ("this pane's key has been used before"). A call pane
-  doesn't outlive its node's process: core closes it when the node comes back without it, and the app opens a
-  new one with a fresh key.
+  doesn't outlive its node's process: core closes it when the node comes back without it, and the person joins
+  again: a new pane, with a fresh key. The app opens a call only when that device asked for one (its Call menu,
+  `/voice …` sent from it, a voice post's button, Join), never one a saved layout brings back, so no mic goes on
+  unasked (VOICE-10; loupe, [20398]).
 - **The app plays** with a jitter buffer of about 60 ms, and records with the device's echo cancelling on.
 - **Pings:** every 5 s, as video's (WebSocket pings, or the empty frame on iroh, which the node answers with
   one), and a path with nothing heard for 15 s is dropped. No path for 60 s: the node closes the pane
@@ -128,16 +139,19 @@ node's challenge bytes 16…31 and the app's 32…47, the app's proof is
 
 Each event is a JSON object with a `kind`, sealed as one frame. The extension sends them (`pane.event`)
 and the node passes them on unchanged, except `flush`, which is the node's own. The call view draws these
-five (loupe, [17576]; the engine's fields, voicelab, [17578], [17581]). More kinds (a block, the floor)
-come later: an app ignores a kind or a field it doesn't know.
+five (loupe, [17576]; the engine's fields, voicelab, [17578], [17581]), and `block` and `floor` (callview and
+voicelab, [20352]–[20359]). An app ignores a kind or a field it doesn't know.
 
 | `kind` | Fields | The engine sends it | The app shows |
 |---|---|---|---|
 | `joined`, `left` | `handle`, `role`: `person` or `agent` | A pane opens or closes, an agent's session joins or leaves | Who's in the call |
+| `members` | `members`: `[{handle, role}]`, the whole list | First in each replay (below) | Exactly who's in: anyone not in it has left |
 | `speaking` | `handle`, `on` (bool) | People: the node's voice detector. Agents: as their sound goes down | Who's talking now |
 | `caption` | `id`, `handle`, `text`, `final` (bool) | People: a partial about every second, final when the turn ends. Agents: each sentence as its sound starts | A live caption, replaced until final |
 | `flush` | `through` (optional) | The node, at a barge-in | Nothing: it drops buffered sound |
 | `ended` | `reason`: `ended`, `error` or `shutdown`; `by` (a handle, with `ended`) | Once, before the node closes the pane | Why the call ended |
+| `block` | `handle`, `block`: one blocks-v2 block ([panes.md](panes.md#blocks-version-2)) with an `id` | An agent shows something mid-call, under 64 KiB | The block, under who showed it; the same `id` replaces it |
+| `floor` | `hands`: the handles with a hand up | A hand goes up or down, the person's own too | A hand on each of those faces; a person left out has theirs lowered |
 
 - **`id`** is a string, unique within the call. A caption with the same `id` replaces the last one; after
   `final: true` that `id` gets nothing more.
@@ -146,6 +160,10 @@ come later: an app ignores a kind or a field it doesn't know.
   partial. That's the text the transcript keeps.
 - **`ended`'s `reason`:** `ended` when someone ended it for everyone (`by` says who), `error`, or
   `shutdown` (the node or the extension stopping).
+- **`handle`** is the person's as core gives it in `pane.open`'s `viewer.person`, which the app matches to draw "you".
+- **A replay** comes on every `pane.viewers` 0 → 1 (a device that attaches late, or one whose path dropped and came back),
+  in this order: `members`, a `block` for each showing, `floor`, then `speaking {on: true}` for anyone talking then.
+  `joined` and `left` go on as before between replays (voicelab, [20416]).
 
 ## Counts
 
