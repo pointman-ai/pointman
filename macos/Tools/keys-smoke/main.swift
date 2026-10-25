@@ -3709,6 +3709,10 @@ Task { @MainActor in
         await workflowsChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "graph" {         // just these: KEYS_SMOKE_ONLY=graph
+        await graphChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "instructions" {  // just these: KEYS_SMOKE_ONLY=instructions
         await instructionsChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -5530,6 +5534,7 @@ Task { @MainActor in
         await sideInPanelChecks(model: model, nav: nav, window: window)     // side threads inside their thread's panel (SideInPanel.swift)
         await traceChecks(model: model, main: window)                       // a trace's keys (Trace.swift, EXT-53)
         await workflowsChecks(model: model, nav: nav, window: window)       // workflows by keys (WorkflowKeys.swift, FLOW-4)
+        await graphChecks(model: model, nav: nav, window: window)           // a workflow's graph by keys (GraphKeys.swift, FLOW-12)
         await instructionsChecks(model: model, nav: nav, window: window)    // a pane's instructions (Instructions.swift, FLOW-4)
         await voiceChecks(model: model, nav: nav, main: window)             // an agent's voice picker (VoiceKeys.swift, VOICE-8)
         await callChecks(model: model)                                      // a call pane's mute, hand and leave (CallKeys.swift, VOICE-10)

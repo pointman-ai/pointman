@@ -252,8 +252,12 @@ struct WorkflowNodeCard: View {
             Spacer(minLength: 0)
         }
         .frame(width: placed.frame.width, height: placed.frame.height, alignment: .topLeading)
-        .background(.background, in: RoundedRectangle(cornerRadius: Radius.card))
-        .background(tint.opacity(Fill.card), in: RoundedRectangle(cornerRadius: Radius.card))
+        .background {
+            ZStack {
+                RoundedRectangle(cornerRadius: Radius.card).fill(.background)
+                RoundedRectangle(cornerRadius: Radius.card).fill(tint.opacity(Fill.card))
+            }
+        }
         .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(edge, lineWidth: selected || problem || outcome == "failed" ? 2 : 1))
         .overlay(alignment: .topLeading) { dots }
         .opacity(traced && (outcome == nil || outcome == "skipped") ? 0.45 : 1)
@@ -561,6 +565,10 @@ struct WorkflowGraphPanel: View {
     /// the details beside the canvas (the Mac and the iPad), else under it (the iPhone)
     var beside = true
     var maxHeight: CGFloat = 440
+    /// it took the keys, or let them go
+    var keys: (Bool) -> Void = { _ in }
+    /// it takes the keys as it shows (⌥⌘G brought it back)
+    var keysOnShow = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -582,6 +590,17 @@ struct WorkflowGraphPanel: View {
             }
             #endif
         }
+        .onChange(of: focused) { _, now in keys(now) }
+        .onChange(of: seen, initial: true) { _, now in if WorkflowGraphProbe.on { WorkflowGraphProbe.seen = now } }
+        .onDisappear {
+            keys(false)
+            if WorkflowGraphProbe.on, WorkflowGraphProbe.seen == seen { WorkflowGraphProbe.seen = nil }
+        }
+    }
+
+    private var seen: WorkflowGraphProbe.Seen {
+        .init(nodes: graph.nodes.count, selected: state.selected, details: state.details, showOrder: state.showOrder,
+              showData: state.showData, pass: state.pass, passes: run?.passes ?? 0, traced: run != nil, keys: focused)
     }
 
     private var shownNode: WorkflowGraph.Node? {
@@ -616,6 +635,11 @@ struct WorkflowGraphPanel: View {
             .onChange(of: focusAsk) { _, _ in
                 focused = true
                 if state.selected == nil { state.move(.first, in: layout) }
+            }
+            .onAppear {
+                guard keysOnShow else { return }
+                if state.selected == nil { state.move(.first, in: layout) }
+                Task { @MainActor in focused = true }                 // once it's in its window
             }
         }
     }
@@ -658,4 +682,23 @@ struct WorkflowGraphPanel: View {
         return .handled
     }
     #endif
+}
+
+/// What keys-smoke reads of the graph on screen, since it has no accessibility tree: the last panel drawn, its picked
+/// node, its wires, its details, the time through a loop, and whether it has the keys. Only while `on`.
+@MainActor enum WorkflowGraphProbe {
+    struct Seen: Equatable {
+        var nodes: Int
+        var selected: String?
+        var details: Bool
+        var showOrder: Bool
+        var showData: Bool
+        var pass: Int?
+        var passes: Int
+        var traced: Bool
+        var keys: Bool
+    }
+
+    static var on = false
+    static var seen: Seen?
 }

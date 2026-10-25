@@ -185,6 +185,7 @@ struct WorkflowGraphRun: Equatable {
         let to: String
         /// the nth time it carried a value in the run, from 1
         var iteration = 1
+        /// what a data wire carried (null too); none on a run-order wire, which a token went along
         var value: JSONValue? = nil
     }
 
@@ -320,8 +321,8 @@ extension WorkflowGraphRun.WireValue: Decodable {
         from = end?.from ?? ""
         to = end?.to ?? ""
         iteration = try c.decodeIfPresent(Int.self, forKey: .iteration) ?? 1
-        value = try c.decodeIfPresent(JSONValue.self, forKey: .value)
-        if value == .null { value = nil }
+        // a data wire's value is always there, null too; a run-order wire's never is (shipwright, 21258 [21541])
+        if c.contains(.value) { value = try c.decodeNil(forKey: .value) ? .null : c.decode(JSONValue.self, forKey: .value) }
     }
 }
 

@@ -3,7 +3,7 @@ import XCTest
 @testable import MessageBoard
 
 /// Workflows on the iPad and the iPhone (FLOW-4, MB-596's mock): the tab and the sidebar's row, its tile and card
-/// (FLOW-6), and the iPhone's pages, where Next and ‹ go from each.
+/// (FLOW-6). The iPhone's pages, read and approve only, are WorkflowGraphTests'.
 @MainActor
 final class WorkflowsTouchTests: XCTestCase {
     /// Workflows is a tab on the iPhone, and a row on the iPad that opens its tile, as Pinned's does (FLOW-6: "workflows
@@ -57,35 +57,6 @@ final class WorkflowsTouchTests: XCTestCase {
         model.showList(.workflows)
         XCTAssertEqual(model.tab, .workflows)
         XCTAssertNil(model.listSheet)
-    }
-
-    /// Make's pages in order, then Test; ‹ goes back as far as the page it opened on, then closes.
-    func testNextAndBackThroughThePages() {
-        XCTAssertEqual(WorkflowPage.first(.make), .source)
-        XCTAssertEqual(WorkflowPage.first(.test), .test)
-        XCTAssertEqual(WorkflowPage.first(.log), .log)
-
-        var page = WorkflowPage.source, seen = [page]
-        while let next = page.next { page = next; seen.append(page) }
-        XCTAssertEqual(seen, [.source, .filter, .steps, .test], "Next: Source, Filter, Do this, then Test")
-        XCTAssertNil(WorkflowPage.log.next, "the Log stands alone")
-        XCTAssertEqual(WorkflowPage.draft.next, .source, "a draft's diff, then Make's pages")
-
-        XCTAssertEqual(WorkflowPage.filter.back(from: .source), .source)
-        XCTAssertEqual(WorkflowPage.test.back(from: .source), .steps)
-        XCTAssertNil(WorkflowPage.source.back(from: .source), "‹ on the first page closes it")
-        XCTAssertEqual(WorkflowPage.source.back(from: .draft), .draft, "back to the draft it opened on")
-        XCTAssertNil(WorkflowPage.test.back(from: .test), "Test from the list's swipe: ‹ closes it")
-        XCTAssertNil(WorkflowPage.log.back(from: .log))
-        XCTAssertNil(WorkflowPage.log.back(from: .source))
-    }
-
-    /// The three-part bar is Make's pages only, and each page's words are the mock's.
-    func testTheBarAndTheWords() {
-        XCTAssertEqual(WorkflowPage.allCases.compactMap(\.part), [1, 2, 3])
-        XCTAssertNil(WorkflowPage.test.part)
-        XCTAssertEqual(WorkflowPage.steps.title, "Do this")
-        XCTAssertEqual(WorkflowPage.filter.help, "Tap a field to add it.")
     }
 }
 
@@ -178,6 +149,8 @@ final class WorkflowsRenderTests: XCTestCase {
 
     nonisolated private static func answer(_ method: String, _ path: String, schema: String) -> (Int, Data) {
         func ok(_ s: String) -> (Int, Data) { (200, Data(s.utf8)) }
+        // the graph's workflows (FLOW-12): FLOW-8's fixtures, as a core with FLOW-9 answers them
+        if !path.hasSuffix("/workflowSchema"), let a = WorkflowGraphStandIn.answer(method, path) { return a }
         if path.hasSuffix("/me") {
             return ok(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
         }
@@ -187,7 +160,8 @@ final class WorkflowsRenderTests: XCTestCase {
                              row("releases", "Releases at 09:00", "schedule", ago: 3 * 3600),
                              row("payment-failed", "Payment failed", "webhook", run: "failed", ago: 2 * 3600),
                              row("task-review", "Task moved to Review", "event", revision: 5, live: 4, ago: 86_400),
-                             row("digest", "Weekly digest", "schedule", on: false, revision: 2, live: nil, run: nil)].joined(separator: ", ") + "]}")
+                             row("digest", "Weekly digest", "schedule", on: false, revision: 2, live: nil, run: nil),
+                             row("alert-triage", "Alert triage", "webhook", ago: 40 * 60)].joined(separator: ", ") + "]}")
         }
         if path.hasSuffix("/workflowSchema") { return ok(schema) }
         if path.contains("/workflows/pr-review/events") {
@@ -310,14 +284,15 @@ final class WorkflowsRenderTests: XCTestCase {
         return dir
     }
 
-    /// The iPhone: the list in its tab, each of Make's pages, Test, a draft's diff and the Log.
+    /// The iPhone, read and approve only (FLOW-12): the list in its tab, a workflow's graph, a for-each's run on its graph
+    /// in the Log, an agent's draft with Accept and Reject, and a workflow from a core without graphs (its file).
     func testRenderTheIPhonesPages() async throws {
         let dir = try renderDir()
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's pages") }
-        func pages(_ name: String, start: WorkflowPage, page: WorkflowPage? = nil) -> () -> AnyView {
+        func pages(_ name: String, start: WorkflowPage) -> () -> AnyView {
             {
                 let model = self.model(columns: false)
-                return AnyView(NavigationStack { WorkflowPages(editor: WorkflowEditor(name: name), start: start, page: page, close: {}) }
+                return AnyView(NavigationStack { WorkflowPages(editor: WorkflowEditor(name: name), start: start, close: {}) }
                     .environment(model).lookScheme())
             }
         }
@@ -325,12 +300,37 @@ final class WorkflowsRenderTests: XCTestCase {
             let model = self.model(columns: false)
             return AnyView(NavigationStack { WorkflowsPage() }.environment(model).lookScheme())
         }
-        try await shoot("source", in: dir, pages("pr-review", start: .source))
-        try await shoot("filter", in: dir, pages("pr-review", start: .source, page: .filter))
-        try await shoot("steps", in: dir, pages("pr-review", start: .source, page: .steps))
-        try await shoot("test", in: dir, pages("pr-review", start: .source, page: .test))
-        try await shoot("draft", in: dir, pages("task-review", start: .source))
-        try await shoot("log", in: dir, pages("pr-review", start: .log))
+        try await shoot("graph-branch", in: dir, pages("alert-triage", start: .graph))
+        try await shoot("log-foreach", in: dir, pages("stale-tasks", start: .log))
+        try await shoot("draft", in: dir, pages("task-review", start: .graph))
+        try await shoot("file", in: dir, pages("pr-review", start: .graph))
+        try await graphPanels(in: dir, beside: false)
+    }
+
+    /// The graph on its own, with a node's details: a branch's dry run, a for-each's second time through, and a loop
+    /// core refuses, its problem marked.
+    private func graphPanels(in dir: URL, beside: Bool) async throws {
+        func panel(_ prefix: String, run: Bool, selected: String?, pass: Int? = nil) -> () -> AnyView {
+            {
+                let f = WorkflowGraphStandIn.fixture(prefix)!
+                let state = WorkflowGraphState(selected: selected)
+                state.details = selected != nil
+                state.pass = pass
+                return AnyView(ScrollView {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        Text(f.name).font(.headline)
+                        WorkflowGraphPanel(graph: f.graph, kinds: WorkflowGraphStandIn.kinds, run: run ? f.dryRun : nil, problems: f.problems,
+                                           state: state, beside: beside)
+                    }
+                    .padding(Space.l)
+                }
+                .background { SkyBackground().ignoresSafeArea() }
+                .lookScheme())
+            }
+        }
+        try await shoot("graph-branch-run", in: dir, wait: 1.5, panel("Branch", run: true, selected: "i"))
+        try await shoot("graph-foreach-time2", in: dir, wait: 1.5, panel("Loop", run: true, selected: "n", pass: 2))
+        try await shoot("graph-loop-refused", in: dir, wait: 1.5, panel("A loop back", run: false, selected: "f"))
     }
 
     /// The iPad: a thread in its tile with Workflows' tile beside it (FLOW-6), opened from the sidebar's row, then a
@@ -371,6 +371,11 @@ final class WorkflowsRenderTests: XCTestCase {
         try await shoot("editor", in: dir, wait: 3.5, columns(sheet: ("pr-review", .make)))
         try await shoot("draft", in: dir, wait: 3.5, columns(sheet: ("task-review", .make)))
         try await shoot("log", in: dir, wait: 3.5, columns(sheet: ("pr-review", .log)))
+        // the graph (FLOW-12): Make on a branch's graph, a for-each's dry run on Test, and its run on the Log
+        try await shoot("editor-graph", in: dir, wait: 3.5, columns(sheet: ("alert-triage", .make)))
+        try await shoot("test-graph", in: dir, wait: 4.0, columns(sheet: ("stale-tasks", .test)))
+        try await shoot("log-graph", in: dir, wait: 3.5, columns(sheet: ("stale-tasks", .log)))
+        try await graphPanels(in: dir, beside: true)
     }
 }
 
@@ -385,7 +390,10 @@ final class WorkflowsRenderCore: URLProtocol, @unchecked Sendable {
         guard let url = request.url else { return }
         var status = 404
         var body = #"{"error": {"code": "not_found", "message": "Not Found"}}"#
-        if request.httpMethod == "POST", url.path.hasSuffix(":test") {
+        if let (s, data) = WorkflowGraphStandIn.answer(request.httpMethod ?? "GET", url.path + (url.query.map { "?" + $0 } ?? "")) {
+            status = s
+            body = String(decoding: data, as: UTF8.self)
+        } else if request.httpMethod == "POST", url.path.hasSuffix(":test") {
             status = 200
             body = #"{"event": {"action": "opened", "number": 42, "pull_request": {"title": "Add the canary webhook", "base": {"ref": "main"}, "draft": false, "user": {"login": "octocat"}}}, "steps": [{"step": "say", "kind": "WORKFLOW_STEP_KIND_POST", "would": "post in #message-board › PR 42: Add the canary webhook: Opened by octocat"}, {"step": "review", "kind": "WORKFLOW_STEP_KIND_WAKE", "would": "wake @shipwright: Review it: https://github.com/acme/app/pull/42, “Add the canary webhook” by octocat."}]}"#
         } else if request.httpMethod == "POST", url.path.hasSuffix(":save") {

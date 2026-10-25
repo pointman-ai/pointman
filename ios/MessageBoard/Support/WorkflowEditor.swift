@@ -145,6 +145,10 @@ final class WorkflowEditor {
     private(set) var traces: [Int: WorkflowGraphRun] = [:]
     /// the keys go to the graph each time this changes (the Mac's ⌥⌘G)
     var graphAsk = 0
+    /// the graph on the page has the keys: ⌥⌘G then turns Make to its steps
+    var graphHasKeys = false
+    /// Make's graph takes the keys as it shows again (⌥⌘G from the steps), until it has them
+    var graphKeysOnShow = false
 
     /// Make's graph or its step cards, kept on each device (UserDefaults): the cards still edit until FLOW-13's graph does.
     enum MakeShows: String { case graph, steps }

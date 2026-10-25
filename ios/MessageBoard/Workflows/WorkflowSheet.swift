@@ -133,15 +133,22 @@ struct WorkflowSheet: View {
         case "workflows.as_text":
             editor.page = .make
             editor.toggleText()
+            if editor.asText { makeShows = WorkflowEditor.MakeShows.steps.rawValue }
         case "workflows.switch_file": editor.setOn(!editor.onShown)
         case "workflows.graph":
-            // Make: its graph or its step cards; on a graph (Make's, or a run's on Test and the Log), the keys go to it
+            // the keys to the graph (Make's, or a run's on Test and the Log); pressed on Make's graph, its step cards
+            // (or its file) instead, and again, back to the graph with the keys
             guard editor.graph != nil else { return false }
-            if editor.page == .make, !editor.asText {
-                makeShows = makeShows == WorkflowEditor.MakeShows.graph.rawValue ? WorkflowEditor.MakeShows.steps.rawValue
-                    : WorkflowEditor.MakeShows.graph.rawValue
+            let graph = WorkflowEditor.MakeShows.graph.rawValue
+            if editor.page == .make, makeShows == graph, editor.graphHasKeys {
+                makeShows = WorkflowEditor.MakeShows.steps.rawValue
+                editor.graphHasKeys = false
+            } else if editor.page == .make, makeShows != graph {
+                makeShows = graph
+                editor.graphKeysOnShow = true
+            } else {
+                editor.graphAsk += 1
             }
-            if editor.page != .make || editor.asText || makeShows == WorkflowEditor.MakeShows.graph.rawValue { editor.graphAsk += 1 }
         default: return false
         }
         return true
@@ -231,15 +238,23 @@ struct WorkflowMakePage: View {
     @Bindable var editor: WorkflowEditor
     @AppStorage(WorkflowEditor.makeShowsKey) private var makeShows = WorkflowEditor.MakeShows.graph.rawValue
 
+    /// Make opens on the graph when core sends one (FLOW-12): in place of the step cards, or of the text of a file the
+    /// fields can't show (a graph file); the switch brings those back
+    private var onGraph: Bool { editor.graph != nil && makeShows == WorkflowEditor.MakeShows.graph.rawValue }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             WorkflowNames(editor: editor).padding(Space.l)
             if editor.asText {
-                WorkflowTextEditor(editor: editor).padding(.horizontal, Space.l).padding(.bottom, Space.l)
-                // the file as text, and the graph core made of it as saved (a graph file only opens as text)
-                if editor.graph != nil {
-                    Divider()
+                Divider()
+                if onGraph {
                     WorkflowGraphSection(editor: editor).padding(Space.l)
+                } else {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        if editor.graph != nil { HStack { Spacer(); WorkflowMakeSwitch(other: "File") } }
+                        WorkflowTextEditor(editor: editor)
+                    }
+                    .padding(Space.l)
                 }
             } else {
                 Divider()
@@ -248,7 +263,7 @@ struct WorkflowMakePage: View {
                 WorkflowFilterSection(editor: editor).padding(Space.l)
                     .background(Tone.working.opacity(Fill.card))
                 Divider()
-                if editor.graph != nil, makeShows == WorkflowEditor.MakeShows.graph.rawValue {
+                if onGraph {
                     WorkflowGraphSection(editor: editor).padding(Space.l)
                 } else {
                     WorkflowStepsSection(editor: editor).padding(Space.l)
@@ -260,14 +275,15 @@ struct WorkflowMakePage: View {
 }
 
 /// Make's Graph | Steps (FLOW-12): the graph, read-only, or today's step cards, which still edit until FLOW-13's graph
-/// does. Kept on each device; ⌥⌘G on the Mac.
+/// does (Graph | File for a file the fields can't show). Kept on each device; ⌥⌘G on the Mac.
 struct WorkflowMakeSwitch: View {
     @AppStorage(WorkflowEditor.makeShowsKey) private var makeShows = WorkflowEditor.MakeShows.graph.rawValue
+    var other = "Steps"
 
     var body: some View {
         Picker("Show", selection: $makeShows) {
             Text("Graph").tag(WorkflowEditor.MakeShows.graph.rawValue)
-            Text("Steps").tag(WorkflowEditor.MakeShows.steps.rawValue)
+            Text(other).tag(WorkflowEditor.MakeShows.steps.rawValue)
         }
         .pickerStyle(.segmented)
         .labelsHidden()
@@ -288,9 +304,9 @@ struct WorkflowGraphSection: View {
         if let graph = editor.graph {
             VStack(alignment: .leading, spacing: Space.m) {
                 HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-                    WorkflowHeading(number: 3, title: "Do this", detail: "the graph, read-only")
+                    WorkflowHeading(number: editor.asText ? 1 : 3, title: editor.asText ? "What it does" : "Do this", detail: "the graph, read-only")
                     Spacer(minLength: Space.s)
-                    if !editor.asText { WorkflowMakeSwitch() }
+                    WorkflowMakeSwitch(other: editor.asText ? "File" : "Steps")
                 }
                 if editor.changed, !editor.isNew, let r = editor.revision {
                     Label("This is revision \(r) as saved: your changes show on it once they're saved.", systemImage: "info.circle")
@@ -298,7 +314,10 @@ struct WorkflowGraphSection: View {
                         .accessibilityIdentifier("workflow-graph-saved")
                 }
                 WorkflowGraphPanel(graph: graph, kinds: editor.kinds, saved: editor.layout, problems: editor.graphProblems,
-                                   state: state, focusAsk: editor.graphAsk)
+                                   state: state, focusAsk: editor.graphAsk, keys: { has in
+                                       editor.graphHasKeys = has
+                                       if has { editor.graphKeysOnShow = false }
+                                   }, keysOnShow: editor.graphKeysOnShow)
             }
             .accessibilityIdentifier("workflow-graph")
         }
@@ -308,6 +327,7 @@ struct WorkflowGraphSection: View {
 /// Its name, a new one's id, On, and the file as text: above the three parts (the iPhone's first page too).
 struct WorkflowNames: View {
     @Bindable var editor: WorkflowEditor
+    @AppStorage(WorkflowEditor.makeShowsKey) private var makeShows = WorkflowEditor.MakeShows.graph.rawValue
     /// the name has the keys as the sheet opens, on the Mac: typing goes straight into the file
     @FocusState private var nameFocus: Bool
 
@@ -344,7 +364,10 @@ struct WorkflowNames: View {
                         .accessibilityIdentifier("workflow-on")
                 }
                 Spacer()
-                Button(editor.asText ? "Edit the fields" : "Edit the file") { editor.toggleText() }
+                Button(editor.asText ? "Edit the fields" : "Edit the file") {
+                    editor.toggleText()
+                    if editor.asText { makeShows = WorkflowEditor.MakeShows.steps.rawValue }
+                }
                     .buttonStyle(.borderless)
                     .accessibilityIdentifier("workflow-as-text")
             }
@@ -1143,7 +1166,7 @@ struct WorkflowTestPage: View {
                 if let graph = editor.graph, let trace = run.trace {
                     Text("On the graph").font(.headline)
                     WorkflowGraphPanel(graph: graph, kinds: editor.kinds, saved: editor.layout, run: trace, problems: editor.graphProblems,
-                                       state: graphState, focusAsk: editor.graphAsk)
+                                       state: graphState, focusAsk: editor.graphAsk, keys: { editor.graphHasKeys = $0 })
                         .accessibilityIdentifier("workflow-test-graph")
                 }
                 Text("What each step would do").font(.headline)
@@ -1264,7 +1287,7 @@ struct WorkflowLogPage: View {
                 Text("Run \(when(shown.run.startedAt)) on the graph").font(.headline)
                     .accessibilityIdentifier("workflow-log-graph-title")
                 WorkflowGraphPanel(graph: graph, kinds: editor.kinds, saved: editor.layout, run: shown.trace, state: graphState,
-                                   focusAsk: editor.graphAsk)
+                                   focusAsk: editor.graphAsk, keys: { editor.graphHasKeys = $0 })
                     .accessibilityIdentifier("workflow-log-graph")
             }
             ForEach(editor.runs) { run in runCard(run) }

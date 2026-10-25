@@ -1225,7 +1225,7 @@ on = ["mac"]
 id = "workflows.graph"
 name = "Graph or Steps"
 keys = ["opt+cmd+g"]
-doc = "In the editor: Make's graph or its step cards; on a graph, the keys go to it"
+doc = "In the editor: the keys to the graph; pressed on Make's graph, its step cards instead, and again, back"
 on = ["mac"]
 
 # A workflow's graph (graph.*, FLOW-12; docs/dev/workflow-graph.md): while the canvas in a workflow's editor has the
