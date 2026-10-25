@@ -259,7 +259,9 @@ cover those.
    KIND_ROBOT; shipwright, 6914 [21370]). The readers, each with a test that parses a message with an unknown enum
    value and an unknown field and keeps the rest: the CLI's and the node's typed reads (node/src/cli/typed.rs), the
    extension protocol (node/src/extensions/wire.rs), the local socket (node/src/socketwire.rs), both SDKs
-   (pointman-extension's, and the Python SDK's pointman_extension_types.py), and core's reads of what a node reports.
+   (pointman-extension's, and the Python SDK's pointman_extension_types.py), and core's reads of what a node reports:
+   its stream's frames (typed/stream.py), a job's result (typed/jobparams.py), its health (node_health.py) and its
+   Needs you records (needs.py; one whose state core doesn't know is left out of the set, and said why).
    Refusing an unknown field stays for requests to core and for inputs marked strict (approvals, agent changes, charts,
    manifests), as today.
 
