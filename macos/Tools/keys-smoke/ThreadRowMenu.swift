@@ -5,7 +5,7 @@ import SwiftUI
 
 // A thread row's menu in a channel's thread list (MB-623; James, thread 649 [19295]: right-clicking "Bug reports" with its
 // @2 gave only Copy Link): a row with mentions and Needs-you posts of yours offers Mark as Read, Mark Complete, Dismiss,
-// then Copy Link; a read row only Copy Link. Mark as Read clears its @N and its channel's badge at once, with Undo, then
+// then Archive (MB-638) and Copy Link; a read row only Archive and Copy Link. Mark as Read clears its @N and its channel's badge at once, with Undo, then
 // reads the thread; core's list after has it read. ⇧⌘U does it on the selected row, ⌘⌫ and ⌘↩ dismiss or complete all of
 // the selected thread's Needs-you posts. Its own window, model and stand-in core. `KEYS_SMOKE_ONLY=threadmenu` runs just
 // these; with KEYS_SMOKE_SHOTS set, the menu on Bug reports and the Undo toast, by day and by night, as threadmenu-*.png.
@@ -142,13 +142,13 @@ private struct ThreadMenuTransport: ClientTransport {
     ActiveLook.shared.reload()
     window.appearance = nil
     await settle(0.4)
-    check("a row with an @N and Needs-you posts: Mark as Read, Mark Complete, Dismiss, then Copy Link",
-          bugMenu?.items.map { $0.title } == ["Mark as Read", "Mark Complete", "Dismiss", "—", "Copy Link"]
+    check("a row with an @N and Needs-you posts: Mark as Read, Mark Complete, Dismiss, then Archive (MB-638) and Copy Link",
+          bugMenu?.items.map { $0.title } == ["Mark as Read", "Mark Complete", "Dismiss", "—", "Archive", "Copy Link"]
           && bugMenu?.items.allSatisfy { $0.enabled || $0.title == "—" } == true,            // a separator is never enabled
           "items \(bugMenu?.items.map { "\($0.title)\($0.enabled ? "" : " (off)")" } ?? []), drawn \(bugMenu?.image != nil)")
     var readMenu: OpenedMenu?
     if let t = table { readMenu = await rightClick(t, row: 0, window: window) }
-    check("a read row with nothing waiting on you: only Copy Link", readMenu?.items.map { $0.title } == ["Copy Link"],
+    check("a read row with nothing waiting on you: only Archive and Copy Link", readMenu?.items.map { $0.title } == ["Archive", "Copy Link"],
           "items \(readMenu?.items.map { $0.title } ?? [])")
 
     // 2. the menu's Mark as Read: the @2 and its unread go at once, the channel's badge with them, Undo offered; then the
@@ -178,7 +178,7 @@ private struct ThreadMenuTransport: ClientTransport {
           "at once \(atOnce), undone \(undone), \(said())")
     var after: OpenedMenu?
     if let t = table { after = await rightClick(t, row: 1, window: window) }
-    check("read now: its menu has no Mark as Read", after?.items.map { $0.title } == ["Mark Complete", "Dismiss", "—", "Copy Link"],
+    check("read now: its menu has no Mark as Read", after?.items.map { $0.title } == ["Mark Complete", "Dismiss", "—", "Archive", "Copy Link"],
           "items \(after?.items.map { $0.title } ?? [])")
 
     // 3. ⌘⌫ on the selected Bug reports: its two Needs-you posts and its blocked run dismissed, one Undo, then each call

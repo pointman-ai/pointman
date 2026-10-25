@@ -118,6 +118,8 @@ struct ThreadView: View {
     @State private var endShown = false
 
     private var mine: Bool { thread?.author?.id == model.me?.id }
+    /// archived (MB-638): it reads as before, but takes no posts, edits, reactions or new title until it's unarchived
+    private var archive: ThreadArchive? { thread.flatMap { model.archives.state($0) } }
     private var start: Int { PostEntry.start(posts, earliest: earliest, keeping: [landing.post, firstUnread, selected], window: Self.window) }
 
     /// How many posts are drawn at once: the latest when a thread opens, and while you're at the newest post; the
@@ -284,30 +286,36 @@ struct ThreadView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
                     atWork
-                    if answer != nil {
-                        AnswerBar(answer: $answer).padding(.horizontal, 16).padding(.top, 8)
-                            .frame(maxWidth: .infinity).skyEdgeBackground(top: false)
-                    }
-                    Composer(text: $text, pending: $pending, placeholder: lead == nil ? "Reply to \(thread?.title ?? "the thread")" : "Comment on \(title ?? "it")",
-                             sending: false, mentions: MentionContext(thread: threadId, channel: thread?.channelId),
-                             onEditLast: {
-                                 editing = posts.last { $0.author?.id == model.me?.id && !$0.deleted && !$0.isDailies }
-                             }, sendsWhileUploading: true) {
-                        guard let id = send() else { return }
-                        unland()
-                        Task {
-                            try? await Task.sleep(for: .milliseconds(50))
-                            withAnimation { proxy.scrollTo("bottom") }
-                            await deliver(id)
+                    if let archive, let thread {               // where the reply box was, until it's unarchived (MB-638)
+                        ArchivedBar(thread: threadId, channel: thread.channelId, archive: archive)
+                    } else {
+                        if answer != nil {
+                            AnswerBar(answer: $answer).padding(.horizontal, 16).padding(.top, 8)
+                                .frame(maxWidth: .infinity).skyEdgeBackground(top: false)
+                        }
+                        Composer(text: $text, pending: $pending, placeholder: lead == nil ? "Reply to \(thread?.title ?? "the thread")" : "Comment on \(title ?? "it")",
+                                 sending: false, mentions: MentionContext(thread: threadId, channel: thread?.channelId),
+                                 onEditLast: {
+                                     editing = posts.last { $0.author?.id == model.me?.id && !$0.deleted && !$0.isDailies }
+                                 }, sendsWhileUploading: true) {
+                            guard let id = send() else { return }
+                            unland()
+                            Task {
+                                try? await Task.sleep(for: .milliseconds(50))
+                                withAnimation { proxy.scrollTo("bottom") }
+                                await deliver(id)
+                            }
                         }
                     }
-                    .keepsDraft($text, place: "thread-\(threadId)")  // what you were writing, back when you return (649 [2420])
-                    .keepsDraftFiles($pending, place: "thread-\(threadId)")
                 }
+                // what you were writing, back when you return (649 [2420]), kept while it's archived too
+                .keepsDraft($text, place: "thread-\(threadId)")
+                .keepsDraftFiles($pending, place: "thread-\(threadId)")
             }
         }
+        .environment(\.threadArchived, archive != nil)          // its posts without react, reply or edit (MB-638)
         .dropDestination(for: URL.self) { urls, _ in
-            guard let api = model.api else { return false }
+            guard let api = model.api, archive == nil else { return false }
             for url in urls where url.isFileURL { Uploader.start(url, api: api, into: $pending) }
             return true
         } isTargeted: { dropping = $0 }
@@ -328,8 +336,11 @@ struct ThreadView: View {
                         Pasteboard.copy(PostActions.thread(threadId))
                         model.notice = "Copied the thread's link"
                     }
-                    if mine && lead == nil {          // an item's thread keeps its ref and title
+                    if mine && lead == nil && archive == nil {     // an item's thread keeps its ref and title
                         Button("Rename…") { newTitle = thread?.title ?? ""; renaming = true }
+                    }
+                    if let thread, lead == nil {                    // MB-638
+                        ArchiveItem(thread: threadId, channel: thread.channelId, archived: archive != nil)
                     }
                     if let sync = thread?.sync {
                         Divider()
@@ -369,10 +380,15 @@ struct ThreadView: View {
                 Pasteboard.copy(PostActions.thread(threadId))
                 model.notice = "Copied the thread's link"
             case .rename:
-                if mine { newTitle = thread?.title ?? ""; renaming = true } else { model.notice = "Only its author can rename a thread" }
+                if let archive { model.notice = ThreadArchiveKeys.refused(archive, model) }
+                else if mine { newTitle = thread?.title ?? ""; renaming = true } else { model.notice = "Only its author can rename a thread" }
             case .editLast:
+                if let archive { model.notice = ThreadArchiveKeys.refused(archive, model); break }
                 editing = posts.last { $0.author?.id == model.me?.id && !$0.deleted && !$0.isDailies }
                 if editing == nil { model.notice = "You haven't posted here yet" }
+            case .archive:                                  // ⌃⌘E: archived, or open again (MB-638)
+                guard let thread, model.canArchiveThreads else { model.notice = "Guests can't archive threads"; break }
+                model.archive(threadId, channel: thread.channelId, archive == nil)
             case .stopAgent:
                 if let run = runs.first(where: { $0.status == "running" }) { Task { await stop(run) } }
                 else { model.notice = "No agent is working here" }
@@ -487,11 +503,13 @@ struct ThreadView: View {
     private func titleBar(_ t: ForumThread) -> some View {
         HStack(alignment: .top, spacing: Space.s) {
             titleWords(t)
-            // a voice call with the agents here (VOICE-10): its answer opens the call beside the thread
-            CallMenu(agents: CallMenu.agents(in: posts), call: { command in
-                Task { await attempt("Couldn't start the call") { _ = try await $0.reply(in: threadId, body: command) } }
-            }, several: { text = "/voice call @" })
-            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.bordered).controlSize(.small).fixedSize()
+            // a voice call with the agents here (VOICE-10): its answer opens the call beside the thread; not in an archived one
+            if archive == nil {
+                CallMenu(agents: CallMenu.agents(in: posts), call: { command in
+                    Task { await attempt("Couldn't start the call") { _ = try await $0.reply(in: threadId, body: command) } }
+                }, several: { text = "/voice call @" })
+                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.bordered).controlSize(.small).fixedSize()
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
@@ -512,6 +530,7 @@ struct ThreadView: View {
                 ForEach(Array(pieces.enumerated()), id: \.offset) { i, piece in
                     Text(i < pieces.count - 1 ? piece + " ·" : piece).monospacedDigit()   // "Thread 2255", not "2.255" (MB-241)
                 }
+                if archive != nil { ArchivedMark() }                   // MB-638
             }
             .font(.callout).foregroundStyle(.secondary)
             PinnedLinks(pins: t.pins ?? []) { pin in Task { await unpin(pin) } }
@@ -623,6 +642,7 @@ struct ThreadView: View {
                 newCount = t.thread.unread
             }
             if t.thread != thread { thread = t.thread }
+            model.archives.saw([t.thread])
             if page.earlier != earlier { earlier = page.earlier }
             loadedThrough = t.posts.last?.id
             if let shown = posts.first?.id, let first = page.posts.first?.id, first < shown { scroll.prepend() }
@@ -766,6 +786,10 @@ struct ThreadView: View {
         }
         PostKeys.took(id, in: threadId)
         if PinKeys.press(id, m, model: model) { return .handled }       // ⇧P, ⌥⇧P: pin it (MB-624)
+        if let archive, ThreadArchiveKeys.changes.contains(id) {                    // nothing changes in an archived thread (MB-638)
+            model.notice = ThreadArchiveKeys.refused(archive, model)
+            return .handled
+        }
         switch id {
         case "post.next": return select(PostKeys.step(ids, from: selected, by: 1))
         case "post.previous": return select(PostKeys.step(ids, from: selected, by: -1))
@@ -961,7 +985,14 @@ struct ThreadView: View {
     }
 
     private func deliver(_ id: UUID) async {
-        guard let m = await model.deliver(id, in: threadId) else { return }
+        guard let m = await model.deliver(id, in: threadId) else {
+            // archived meanwhile (MB-638): core's words said, and the post back in the reply box for when it's unarchived
+            if let post = model.outbox[threadId]?.first(where: { $0.id == id }), post.archived {
+                edit(post)
+                await load()
+            }
+            return
+        }
         withAnimation(.easeOut(duration: 0.2)) {          // the greyed post becomes the board's
             _ = model.unqueue(id, in: threadId)
             if !posts.contains(where: { $0.id == m.id }) { posts.append(m) }

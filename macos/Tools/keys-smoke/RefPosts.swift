@@ -32,7 +32,7 @@ import SwiftUI
                   post(1601, asked, by: 6),
                   post(1602, "Looking now.", by: 9, extra: ["replyTo": ["value": "post_1601"]]),
                   post(1603, "@james its numbers are in: 38 ms from Singapore, 41 from Tokyo.", by: 6,
-                       extra: ["about": [["task": ["value": "task_12"]], ["task": ["value": "task_13"]]]]),    // and names PFE-13 (MB-618)
+                       extra: ["tasks": [["value": "task_12"], ["value": "task_13"]]]),    // and names PFE-13 (MB-618; `tasks` since EXT-83)
                   post(1604, "Thanks, switching it over.", by: 9)],
         "activity": [names(1601), names(1603)],
         "linked": ["members": [["id": ["value": "mem_9"], "handle": "james", "name": "James Briggs", "kind": "KIND_PERSON"],

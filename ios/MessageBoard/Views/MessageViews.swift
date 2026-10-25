@@ -204,6 +204,8 @@ struct MessageRow: View {
     var threadTask: String? = nil
     /// the root on top of its own side thread: its menu offers Pin with side thread (MB-624)
     var sideRoot = false
+    /// its thread is archived (MB-638): read and copy, pin, follow; no react, reply, edit or delete
+    @Environment(\.threadArchived) private var archived
 
     static let quickReactions = ["👍", "👀", "✅", "❤️", "😂", "🔥"]
 
@@ -317,7 +319,7 @@ struct MessageRow: View {
                     AttachmentsView(message: message)
                 }
                 if !message.reactions.isEmpty {
-                    ReactionsRow(reactions: message.reactions, onReact: onReact)
+                    ReactionsRow(reactions: message.reactions, onReact: onReact).disabled(archived)
                 }
                 if let side = message.side, let onSide {
                     SideThreadLine(side: side, onOpen: onSide)
@@ -356,7 +358,7 @@ struct MessageRow: View {
         }
         .contentShape(Rectangle())
         .simultaneousGesture(TapGesture(count: 2).onEnded {      // like iMessage: double-tap to 👍
-            guard !message.deleted else { return }
+            guard !message.deleted, !archived else { return }
             onReact("👍")
             liked += 1
         })
@@ -365,8 +367,8 @@ struct MessageRow: View {
         .coordinateSpace(.named(CodeFrame.space))
         .sensoryFeedback(.impact(weight: .light), trigger: liked)
         .sensoryFeedback(.selection, trigger: swipe >= Self.replyAt)
-        .accessibilityAction(named: "Thumbs up") { onReact("👍") }
-        .accessibilityAction(named: "Reply") { onReply() }
+        .accessibilityAction(named: "Thumbs up") { if !archived { onReact("👍") } }
+        .accessibilityAction(named: "Reply") { if !archived { onReply() } }
         .accessibilityAction(named: "Copy link") { copy(PostActions.link(message), "Copied the post's link") }
         .accessibilityAction(named: pin == nil ? "Pin" : "Unpin") {
             if inThread && !message.deleted { model.pin(message, pin == nil ? .post : nil) }
@@ -380,7 +382,7 @@ struct MessageRow: View {
     /// Long-press (iMessage's): reactions on top, then reply, copy, and your own edit and delete
     /// (last, in red). Edit opens the full editor; delete asks first.
     @ViewBuilder private var menu: some View {
-        if !message.deleted {
+        if !message.deleted && !archived {             // an archived thread takes no reactions or replies (MB-638)
             ControlGroup {                              // iOS menus fit three in a row
                 ForEach(Self.quickReactions.prefix(3), id: \.self) { e in Button(e) { onReact(e) } }
             }
@@ -388,11 +390,13 @@ struct MessageRow: View {
                 ForEach(Self.quickReactions.dropFirst(3), id: \.self) { e in Button(e) { onReact(e) } }
             } label: { Label("More reactions", systemImage: "face.smiling") }
         }
-        Button { onReply() } label: {
-            Label(inThread ? (message.sideOf == nil ? "Reply in side thread" : "Reply") : "Reply in thread",
-                  systemImage: "arrowshape.turn.up.left")
+        if !archived {
+            Button { onReply() } label: {
+                Label(inThread ? (message.sideOf == nil ? "Reply in side thread" : "Reply") : "Reply in thread",
+                      systemImage: "arrowshape.turn.up.left")
+            }
         }
-        if let onQuoteInThread, !message.deleted {
+        if let onQuoteInThread, !message.deleted, !archived {
             Button { onQuoteInThread() } label: { Label("Quote in thread", systemImage: "quote.opening") }
         }
         if inThread, message.side != nil, let on = model.following(Replies.root(of: message)) {
@@ -424,7 +428,7 @@ struct MessageRow: View {
             }
         }
         Button { copy(PostActions.link(message), "Copied the post's link") } label: { Label("Copy link", systemImage: "link") }
-        if mine && !message.deleted && !message.isDailies {
+        if mine && !message.deleted && !message.isDailies && !archived {
             Section {
                 Button { onEdit() } label: { Label("Edit", systemImage: "pencil") }
                 Button(role: .destructive) { onDelete() } label: { Label("Delete…", systemImage: "trash") }
@@ -441,7 +445,7 @@ struct MessageRow: View {
     private var swipeToReply: some Gesture {
         DragGesture(minimumDistance: 24, coordinateSpace: .named(CodeFrame.space))
             .onChanged { v in
-                guard inThread, !message.deleted, v.translation.width > 0,
+                guard inThread, !message.deleted, !archived, v.translation.width > 0,
                       !codeFrames.contains(where: { $0.contains(v.startLocation) }),
                       abs(v.translation.width) > abs(v.translation.height) * 2 else { return }
                 swipe = min(v.translation.width * 0.8, Self.replyAt + 24)
