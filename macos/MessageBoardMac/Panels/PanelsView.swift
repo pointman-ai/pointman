@@ -217,7 +217,8 @@ enum PanelTitles {
     @MainActor
     private static func paneTitle(_ content: PanelContent, model: AppModel) -> String {
         let open = model.paneHub?.panes.values.first { $0.request == content.pane?.request() }
-        return open?.title ?? content.pane?.raw["extension"]?.string?.capitalized ?? content.kind.title
+        let call = content.pane?.kind == "call" ? "Call" : nil              // a call's, not yet open here (VOICE-16)
+        return open?.title ?? call ?? content.pane?.raw["extension"]?.string?.capitalized ?? content.kind.title
     }
 
     @MainActor

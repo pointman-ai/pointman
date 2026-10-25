@@ -119,7 +119,8 @@ enum TileTitles {
             return content.project.map { model.connectedProjects.shown($0)?.name ?? $0 } ?? content.kind.title
         case .pane:
             let open = model.paneHub?.panes.values.first { $0.request == content.pane?.request() }
-            return open?.title ?? content.pane?.raw["extension"]?.string?.capitalized ?? content.kind.title
+            let call = content.pane?.kind == "call" ? "Call" : nil              // a call's, not yet open here (VOICE-16)
+            return open?.title ?? call ?? content.pane?.raw["extension"]?.string?.capitalized ?? content.kind.title
         default: return content.label         // an Inbox panel's list: Needs you, Machines
         }
     }
