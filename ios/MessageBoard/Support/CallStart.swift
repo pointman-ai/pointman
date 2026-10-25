@@ -451,13 +451,17 @@ struct CallButton: View {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         Label("\(state.title) · \(call.length(now: context.date))", systemImage: "phone")
                             .monospacedDigit()
+                            .foregroundStyle(Tone.done)                  // green on the Mac too, whose bordered button takes no tint
                     }
                 }
                 .tint(Tone.done)
                 .help(help("Open the call", "go.call"))
             } else {
-                Button { tap(state) } label: { Label(state.title, systemImage: state == .start ? "phone" : "phone.fill") }
-                    .tint(state == .start ? nil : Tone.done)             // a live call's Join, green (loupe, 21420 [21512])
+                Button { tap(state) } label: {
+                    Label(state.title, systemImage: state == .start ? "phone" : "phone.fill")
+                        .foregroundStyle(state == .start ? AnyShapeStyle(.primary) : AnyShapeStyle(Tone.done))
+                }
+                .tint(state == .start ? nil : Tone.done)                 // a live call's Join, green (loupe, 21420 [21512])
                     .help(state == .start ? help("Start a call here, with the agents you pick", "thread.start_call")
                                           : help("Join this thread's call", "thread.start_call"))
             }
