@@ -163,7 +163,7 @@ final class WorkflowsRenderTests: XCTestCase {
                              row("digest", "Weekly digest", "schedule", on: false, revision: 2, live: nil, run: nil),
                              row("alert-triage", "Alert triage", "webhook", ago: 40 * 60)].joined(separator: ", ") + "]}")
         }
-        if path.hasSuffix("/workflowSchema") { return ok(schema) }
+        if path.hasSuffix("/workflowSchema") { return (200, WorkflowGraphStandIn.schema(schema)) }
         if path.contains("/secrets") { return ok(#"{"secrets": []}"#) }
         if path.contains("/workflows/pr-review/events") {
             let closed = pr.replacingOccurrences(of: #""opened""#, with: #""closed""#)

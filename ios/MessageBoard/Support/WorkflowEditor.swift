@@ -142,7 +142,9 @@ final class WorkflowEditor {
     private(set) var kinds = WorkflowKinds()
     private(set) var layout: [String: CGPoint] = [:]
     /// each run's trace, by the run's number
-    private(set) var traces: [Int: WorkflowGraphRun] = [:]
+    var traces: [Int: WorkflowGraphRun] {
+        Dictionary(runs.compactMap { r in r.trace.map { (r.id, $0) } }, uniquingKeysWith: { a, _ in a })
+    }
     /// the keys go to the graph each time this changes (the Mac's ⌥⌘G)
     var graphAsk = 0
     /// the graph on the page has the keys: ⌥⌘G then turns Make to its steps
@@ -172,17 +174,16 @@ final class WorkflowEditor {
     /// For tests and renders: an editor on a file as core gave it.
     init(name: String, file f: BoardV1.WorkflowFileOut, live: String? = nil, schema: WorkflowSchema = WorkflowSchema(),
          events: [WorkflowEvent] = [], runs: [WorkflowRun] = [], dryRun: WorkflowCalls.DryRun? = nil,
-         graph: WorkflowGraph? = nil, kinds: WorkflowKinds = WorkflowKinds(), traces: [Int: WorkflowGraphRun] = [:]) {
+         graph: WorkflowGraph? = nil, kinds: WorkflowKinds = WorkflowKinds()) {
         self.name = name
         isNew = false
         self.schema = schema
         self.events = events
         self.runs = runs
         self.dryRun = dryRun
-        self.graph = graph
-        self.kinds = kinds
-        self.traces = traces
+        self.kinds = kinds.isEmpty ? schema.kinds : kinds
         took(f)
+        if let graph { self.graph = graph }
         liveText = live
     }
 
@@ -303,6 +304,7 @@ final class WorkflowEditor {
         do {
             let (v1, ws) = try await api.workflowsV1()
             schema = (try? await v1.workflowSchema(in: ws)) ?? schema
+            if !schema.kinds.isEmpty { kinds = schema.kinds }
             guard !isNew else { return }
             took(try await v1.workflowFile(name, in: ws))
             events = (try? await v1.workflowEvents(name, in: ws)) ?? []
@@ -315,20 +317,12 @@ final class WorkflowEditor {
                     liveProblem = "Revision \(live), the one that runs, couldn't be read: \(LoadFailure(error).message)"
                 }
             }
-            await loadGraph(api, ws: ws)
+            // the graph came with the file and the node kinds with the schema; where its nodes were put is its own record
+            if graph != nil { layout = (try? await v1.workflowLayout(name, in: ws)) ?? [:] }
             vaultURL = await vaultItem(api)
         } catch {
             message = LoadFailure(error).message
         }
-    }
-
-    /// The graph core made of the newest revision, and with it the node kinds, the layout record and the runs' traces.
-    private func loadGraph(_ api: API, ws: String) async {
-        graph = try? await WorkflowCalls.graph(name, api: api, ws: ws)
-        guard graph != nil else { return }
-        if kinds.isEmpty { kinds = (try? await WorkflowCalls.nodeKinds(api: api, ws: ws)) ?? kinds }
-        layout = (try? await WorkflowCalls.layout(name, api: api, ws: ws)) ?? [:]
-        traces = (try? await WorkflowCalls.traces(name, api: api, ws: ws)) ?? [:]
     }
 
     /// The run the Log's graph shows: the one picked, else the newest with a trace.
@@ -340,6 +334,7 @@ final class WorkflowEditor {
     /// Takes the file as core has it now, into the model (or as text, when the editor can't show it).
     func took(_ f: BoardV1.WorkflowFileOut) {
         revision = f.revision
+        graph = f.graph
         savedOn = f.on
         liveRevision = f.liveRevision
         savedBy = f.savedBy
@@ -365,7 +360,6 @@ final class WorkflowEditor {
         guard let (v1, ws) = try? await api.workflowsV1() else { return }
         runs = (try? await v1.workflowRuns(name, in: ws)) ?? runs
         events = (try? await v1.workflowEvents(name, in: ws)) ?? events
-        if graph != nil { traces = (try? await WorkflowCalls.traces(name, api: api, ws: ws)) ?? traces }
     }
 
     /// Switches between the fields and the file's text, keeping what's been changed. Back to the fields only when the

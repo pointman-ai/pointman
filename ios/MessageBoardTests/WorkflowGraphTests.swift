@@ -2,7 +2,7 @@ import XCTest
 @testable import MessageBoard
 
 /// A workflow's graph in the apps (FLOW-12; the spec is FLOW-8's docs/dev/workflow-graph.md): core's JSON read with its
-/// defaults left out, the ports each node shows, the layout (left to right in run order, a loop's way back not pushing
+/// defaults left out, the generated client's parts as the apps' models, the ports each node shows, the layout (left to right in run order, a loop's way back not pushing
 /// columns, pure nodes before their readers, the layout record over it), problems on the nodes and wires they name, a
 /// run's trace time by time, the keys' moves, the editor reading it all beside the file, and the iPhone's pages. The 20
 /// graphs are FLOW-8's fixtures (WorkflowGraphStandIn).
@@ -76,6 +76,42 @@ final class WorkflowGraphTests: XCTestCase {
         XCTAssertEqual(kind.ports.map(\.id), ["in.in", "in.agent", "out.run"])
         XCTAssertTrue(kind.ports[1].literalOnly && kind.ports[1].required && !kind.ports[1].out)
         XCTAssertFalse(kind.pure)
+    }
+
+    /// The generated client's parts (FLOW-9's proto) as the apps' models: a file's graph with its literals, a dry run's
+    /// trace (a run-order wire's entry has no value, a data wire's null is null), and the schema's node kinds.
+    func testTheGeneratedClientsParts() throws {
+        let got = try BoardV1.decode(Components.Schemas.GetWorkflowResponse.self, from: Data(#"""
+        {"workflow": {"name": "x"}, "file": {"revision": 2, "text": ""},
+         "graph": {"nodes": [{"id": "t", "kind": "trigger.canary"}, {"id": "p", "kind": "ask", "with": {"text": "Hi {{ t.memo }}", "options": ["a", "b"], "minutes": 30}}],
+                   "wires": [{"from": "t.fire", "to": "p.in"}, {"from": "t.memo", "to": "p.text", "data": true, "derived": true}]}}
+        """#.utf8))
+        let g = try XCTUnwrap(got.graph.map(WorkflowGraph.init))
+        XCTAssertEqual(g.nodes.map(\.kind), ["trigger.canary", "ask"])
+        XCTAssertEqual(g.nodes[0].with, [:])
+        XCTAssertEqual(g.nodes[1].with["text"], .string("Hi {{ t.memo }}"))
+        XCTAssertEqual(g.nodes[1].with["options"], .array([.string("a"), .string("b")]))
+        XCTAssertEqual(g.nodes[1].with["minutes"], .number(30))
+        XCTAssertEqual(g.wires, [WorkflowGraph.Wire(from: "t.fire", to: "p.in"), WorkflowGraph.Wire(from: "t.memo", to: "p.text", data: true, derived: true)])
+
+        let dry = try WorkflowCalls.dryRun(Data(#"""
+        {"event": {}, "steps": [], "wires": [{"wire": {"from": "t.fire", "to": "p.in"}, "iteration": 1},
+          {"wire": {"from": "t.memo", "to": "p.text", "data": true}, "iteration": 1, "value": null},
+          {"wire": {"from": "t.memo", "to": "p.text", "data": true}, "iteration": 2, "value": "AWS keys"}],
+         "nodes": [{"node": "t", "iteration": 1, "outcome": "ran"}, {"node": "p", "iteration": 2, "outcome": "failed"}]}
+        """#.utf8))
+        let trace = try XCTUnwrap(dry.trace)
+        XCTAssertNil(trace.wires[0].value, "a token went along a run-order wire")
+        XCTAssertEqual(trace.wires[1].value, .null, "a data wire's null")
+        XCTAssertEqual(trace.wires[2].value, .string("AWS keys"))
+        XCTAssertEqual(trace.outcome("p", pass: 2), "failed")
+        XCTAssertNil(try WorkflowCalls.dryRun(Data(#"{"event": {}, "steps": []}"#.utf8)).trace, "a chain's dry run has none")
+
+        let schema = try BoardV1.decode(Components.Schemas.GetWorkflowSchemaResponse.self, from: WorkflowGraphStandIn.schema(#"{"workflowSchema": {}}"#))
+        let kinds = WorkflowSchema(try XCTUnwrap(schema.workflowSchema)).kinds
+        XCTAssertEqual(kinds.byKind.count, 18)
+        XCTAssertEqual(kinds["wake"]?.ports.first { $0.name == "agent" }?.literalOnly, true)
+        XCTAssertEqual(kinds["field"]?.pure, true)
     }
 
     /// A save's 422 lists each problem in one shape, and the graph marks it.

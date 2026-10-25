@@ -133,6 +133,15 @@ extension WorkflowGraphStandIn {
         }
     }
 
+    /// GetWorkflowSchema's answer `schema` (a stand-in's own triggers and steps) with the node kinds added.
+    static func schema(_ schema: String) -> Data {
+        guard var o = (try? JSONSerialization.jsonObject(with: Data(schema.utf8))) as? [String: Any] else { return Data(schema.utf8) }
+        var inner = o["workflowSchema"] as? [String: Any] ?? [:]
+        inner["nodes"] = raw["kinds"]
+        o["workflowSchema"] = inner
+        return (try? JSONSerialization.data(withJSONObject: o)) ?? Data(schema.utf8)
+    }
+
     /// Its trigger's kind as the list's words have it: `webhook`, `schedule`.
     private static func trigger(_ f: [String: Any]) -> String {
         let nodes = (f["graph"] as? [String: Any])?["nodes"] as? [[String: Any]] ?? []

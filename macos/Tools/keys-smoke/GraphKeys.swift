@@ -8,7 +8,7 @@ import SwiftUI
 // FLOW-9 would (WorkflowGraphStandIn); what the graph shows is read from WorkflowGraphProbe. `KEYS_SMOKE_ONLY=graph` runs
 // just these; with KEYS_SMOKE_SHOTS set, each screen by day and by night as mac-graph-*.png.
 
-/// The stand-in core's plain requests (the graph, its node kinds, its layout, its runs, a dry run), on WorkflowCalls.wire.
+/// The stand-in core's plain requests (a dry run), on WorkflowCalls.wire.
 final class GraphSmoke: URLProtocol, @unchecked Sendable {
     static let asked = Locked<[String]>([])
 
@@ -39,7 +39,7 @@ final class GraphSmoke: URLProtocol, @unchecked Sendable {
         hits.withLock { $0.append("\(method) \(path)") }
         func ok(_ o: Any) -> (Int, Data) { (200, (try? JSONSerialization.data(withJSONObject: o)) ?? Data()) }
         if method == "GET", path == TypedJSON.path("/workflows") { return ok(["workflows": WorkflowGraphStandIn.rows]) }
-        if method == "GET", path == TypedJSON.path("/workflowSchema") { return (200, Data(WorkflowFixtures.schema.utf8)) }
+        if method == "GET", path == TypedJSON.path("/workflowSchema") { return (200, WorkflowGraphStandIn.schema(WorkflowFixtures.schema)) }
         if let a = WorkflowGraphStandIn.answer(method, path) { return a }
         return await projectAnswer(method, path, hold: hold)
     })
@@ -61,12 +61,13 @@ final class GraphSmoke: URLProtocol, @unchecked Sendable {
     await settle(0.8)
 
     func raw(_ s: String) -> Int { GraphSmoke.asked.withLock { $0 }.filter { $0.contains(s) }.count }
+    func typed(_ s: String) -> Int { hits.withLock { $0 }.filter { $0.contains(s) }.count }
     func seen() -> WorkflowGraphProbe.Seen? { WorkflowGraphProbe.seen }
     func said() -> String {
         let s = seen().map { "nodes \($0.nodes), picked \($0.selected ?? "-"), details \($0.details), order \($0.showOrder), data \($0.showData), "
             + "time \($0.pass.map(String.init) ?? "last") of \($0.passes), traced \($0.traced), keys \($0.keys)" } ?? "no graph drawn"
         return s + "; shows \(UserDefaults.standard.string(forKey: WorkflowEditor.makeShowsKey) ?? "-"), sheet \(window.attachedSheet != nil), "
-            + "raw \(GraphSmoke.asked.withLock { $0 }.suffix(5))"
+            + "asked \(hits.withLock { $0 }.filter { $0.contains("workflow") }.suffix(5)), raw \(GraphSmoke.asked.withLock { $0 }.suffix(3))"
     }
     @MainActor func waitSheet(_ on: Bool) async {
         for _ in 0..<24 where (window.attachedSheet != nil) != on { await settle(0.25) }
@@ -85,8 +86,8 @@ final class GraphSmoke: URLProtocol, @unchecked Sendable {
     await waitSheet(true)
     await until { seen()?.nodes == 6 }
     check("Return opens a workflow on Make's graph: core's graph read beside its file, with the node kinds and the layout record",
-          window.attachedSheet != nil && seen()?.nodes == 6 && raw("GET " + TypedJSON.path("/workflows/alert-triage")) >= 1
-          && raw("/workflowSchema") >= 1 && raw("/alert-triage/layout") >= 1, said())
+          window.attachedSheet != nil && seen()?.nodes == 6 && typed("GET " + TypedJSON.path("/workflows/alert-triage")) >= 1
+          && typed("/workflowSchema") >= 1 && typed("/alert-triage/layout") >= 1, said())
     guard let sheet = window.attachedSheet else { return }
     await shots("graph-make", sheet)
 
