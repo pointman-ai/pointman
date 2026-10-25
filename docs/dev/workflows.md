@@ -143,10 +143,18 @@ The Mac, iPad and iPhone apps' Workflows (FLOW-4, from MB-596's mock) are one se
 - **Switching on:** the save button says what a person's save does ("Save · runs as you"). Before a save that leaves
   it on, every step shows on one line, cut at 200 characters and marked "(cut short)", as `ask-on`'s card. An agent's
   draft shows as a diff beside the revision that runs (`…/toml?revision=`), with Accept.
+- **The graph** (FLOW-12; the model is docs/dev/workflow-graph.md): with a core that answers GetWorkflow's `graph`,
+  Make's "Do this" opens on the workflow drawn as a graph, read-only: nodes with their ports, run-order wires solid,
+  data wires dashed in their type's colour, a switch for each kind and the types' key, left to right in run order (or
+  where the layout record puts a node). Graph | Steps brings the step cards back, kept per device, until the canvas
+  edits (FLOW-13). Test and the Log draw a dry run or a run on it: each wire's value, the path taken, a loop's times.
+- **The iPhone reads and approves only** (FLOW-7, James): a workflow opens on its graph, with its Log, and an agent's
+  draft first, to accept or reject (RejectWorkflow). Nothing's made, edited or deleted there.
 - **Names** show on one line, every `@` followed by a word joiner, whatever core did.
 - **The Mac's keys** are keys.toml's `workflows.*` (j/k, Return, Space on or off, N, T, R, d d, /; in the editor ⌘↩
-  save, ⌃⌘↩ test, ⌃⇥ the next page, ⌥⌘A add a step, ⌥⌘K the trigger, ⌥⌘E the file as text, ⌃⌘O on or off) and
-  ⇧⌘E goes there.
+  save, ⌃⌘↩ test, ⌃⇥ the next page, ⌥⌘A add a step, ⌥⌘K the trigger, ⌥⌘E the file as text, ⌃⌘O on or off, ⌥⌘G the
+  graph's keys, then Graph | Steps) and ⇧⌘E goes there. On the graph, `graph.*`: h/l and j/k between nodes, g g and G,
+  Return a node's ports and values, o and d each kind of wire, [ and ] a loop's times.
 
 ## Versions
 
