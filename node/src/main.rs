@@ -11,6 +11,7 @@ mod awake;
 mod behaviors;
 mod bench;
 mod call;
+mod calls; // VOICE-16: the calls this node hosts
 mod claude;
 mod claude_logs;
 mod cli;
@@ -1204,6 +1205,8 @@ async fn run(a: RunArgs) -> Result<()> {
         x.set_agents(std::sync::Arc::new(move || woken.agent_sessions(&wake_toml)));
         // and agents join voice calls through it (VOICE-6)
         x.set_live(waker.clone());
+        // and it hosts calls, with the engine built into it (VOICE-16)
+        x.start_calls();
         x.start();
         // rota picks each woken run's account (the waker's session hooks)
         waker.runs.set_hooks(x.clone());
@@ -1477,6 +1480,10 @@ async fn run(a: RunArgs) -> Result<()> {
 
     stopped(stop).await;
     info!("stopping");
+    if let Some(x) = &extensions {
+        // core hears its calls end while the stream's still up (VOICE-16)
+        x.end_calls(Duration::from_secs(2)).await;
+    }
     terminals_stop.stop().await;
     let _ = tokio::time::timeout(Duration::from_secs(2), terminals_stop.close_iroh()).await;
     if let Some(x) = &extensions {

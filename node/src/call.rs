@@ -251,6 +251,19 @@ impl Call {
         seq
     }
 
+    /// For other modules' tests: the events held for the next path, opened (none is attached in a test).
+    #[cfg(test)]
+    pub(crate) fn held_for_test(&self) -> Vec<Value> {
+        let p = self.paths.lock().unwrap();
+        p.held
+            .iter()
+            .map(|b| {
+                let plain = self.cipher.decrypt(Nonce::from_slice(&b[..12]), &b[12..]).expect("sealed under its key");
+                serde_json::from_slice(&plain).expect("an event is JSON")
+            })
+            .collect()
+    }
+
     /// Something the extension sent that couldn't go: a line, at most once every [`WARN_EVERY`] (the next says
     /// how many weren't logged).
     pub fn refuse(&self, ext: &str, method: &str, why: &str) {
