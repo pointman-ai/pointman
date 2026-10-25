@@ -141,6 +141,13 @@ keys = []
 doc = "Mark every thread in the open channel read"
 on = ["mac"]
 
+[[action]]
+id = "thread.start_call"
+name = "Start a Call…"
+keys = ["shift+cmd+h"]
+doc = "Start a call in the open thread, with the agents you pick; join its call if it has one; leave the call you're in (VOICE-16, as Slack's huddle key)"
+on = ["mac"]
+
 # View
 
 [[action]]
@@ -335,6 +342,13 @@ id = "go.extensions"
 name = "Go to Extensions"
 keys = ["shift+cmd+x"]
 doc = "Open the extensions manager in a panel, or go to the one open, typing into its search, whether or not the sidebar shows Extensions"
+on = ["mac"]
+
+[[action]]
+id = "go.call"
+name = "Open the Call"
+keys = ["opt+cmd+3"]
+doc = "Bring the call you're in forward, from anywhere: its panel beside its thread (VOICE-16)"
 on = ["mac"]
 
 [[action]]
@@ -1310,7 +1324,7 @@ on = ["mac"]
 [[action]]
 id = "call.leave"
 name = "Leave the Call"
-keys = ["shift+cmd+h"]
+keys = []
 doc = "Leave the call: your microphone stops and its panel closes"
 on = ["mac"]
 

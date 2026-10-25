@@ -142,13 +142,14 @@ private struct ThreadMenuTransport: ClientTransport {
     ActiveLook.shared.reload()
     window.appearance = nil
     await settle(0.4)
-    check("a row with an @N and Needs-you posts: Mark as Read, Mark Complete, Dismiss, then Copy Link",
-          bugMenu?.items.map { $0.title } == ["Mark as Read", "Mark Complete", "Dismiss", "—", "Copy Link"]
+    check("a row with an @N and Needs-you posts: Mark as Read, Mark Complete, Dismiss, then Start a Call… and Copy Link",
+          bugMenu?.items.map { $0.title } == ["Mark as Read", "Mark Complete", "Dismiss", "—", "Start a Call…", "Copy Link"]
           && bugMenu?.items.allSatisfy { $0.enabled || $0.title == "—" } == true,            // a separator is never enabled
           "items \(bugMenu?.items.map { "\($0.title)\($0.enabled ? "" : " (off)")" } ?? []), drawn \(bugMenu?.image != nil)")
     var readMenu: OpenedMenu?
     if let t = table { readMenu = await rightClick(t, row: 0, window: window) }
-    check("a read row with nothing waiting on you: only Copy Link", readMenu?.items.map { $0.title } == ["Copy Link"],
+    check("a read row with nothing waiting on you: only Start a Call… and Copy Link",
+          readMenu?.items.map { $0.title } == ["Start a Call…", "Copy Link"],
           "items \(readMenu?.items.map { $0.title } ?? [])")
 
     // 2. the menu's Mark as Read: the @2 and its unread go at once, the channel's badge with them, Undo offered; then the
@@ -178,7 +179,7 @@ private struct ThreadMenuTransport: ClientTransport {
           "at once \(atOnce), undone \(undone), \(said())")
     var after: OpenedMenu?
     if let t = table { after = await rightClick(t, row: 1, window: window) }
-    check("read now: its menu has no Mark as Read", after?.items.map { $0.title } == ["Mark Complete", "Dismiss", "—", "Copy Link"],
+    check("read now: its menu has no Mark as Read", after?.items.map { $0.title } == ["Mark Complete", "Dismiss", "—", "Start a Call…", "Copy Link"],
           "items \(after?.items.map { $0.title } ?? [])")
 
     // 3. ⌘⌫ on the selected Bug reports: its two Needs-you posts and its blocked run dismissed, one Undo, then each call

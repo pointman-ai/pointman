@@ -13,6 +13,7 @@ import UIKit
 // - Mark Complete and Dismiss, while it holds Needs-you posts of yours: all of them at once, through AppModel.needs, with
 //   one Undo; and on the records whose button opens it (a blocked run in it: loupe, [19305]). An inbox row is a post: its
 //   acts are that post's, as MB-616 made them.
+// - Start a Call… (VOICE-16): the agents' picker, or Join the Call while it has one, or Leave the Call you're in.
 // - Copy Link, last.
 // A channel's sidebar row has Mark Channel Read (ChannelReadItem), as the Thread menu's thread.mark_channel_read.
 
@@ -112,8 +113,8 @@ extension AppModel {
     func known(_ hit: SearchHit) -> ForumThread? { channelCache[hit.channelId]?.first { $0.id == hit.thread }.map(shown) }
 }
 
-/// The row's menu: Mark as Read, Mark Complete and Dismiss, then Copy Link (the Mac's ⇧⌘U, ⌘↩ and ⌘⌫ do the same on
-/// its selected row).
+/// The row's menu: Mark as Read, Mark Complete and Dismiss, then Start a Call… and Copy Link (the Mac's ⇧⌘U, ⌘↩ and ⌘⌫
+/// do the same on its selected row).
 struct ThreadMenuItems: View {
     @Environment(AppModel.self) private var model
     let row: ThreadMenuRow
@@ -130,6 +131,7 @@ struct ThreadMenuItems: View {
             }
         }
         if read != nil || !needs.isEmpty { Divider() }
+        CallMenuItem(thread: row.thread)                       // Start a Call…, Join or Leave (VOICE-16, CallStart.swift)
         Button {
             ThreadMenuItems.copy(PostActions.thread(row.thread))
             model.notice = "Copied the thread's link"
