@@ -542,20 +542,22 @@ class PaneCtlFrame(_message.Message):
     class Resume(_message.Message):
         __slots__ = ("panes",)
         class Claim(_message.Message):
-            __slots__ = ("id", "extension", "open", "target", "person", "up")
+            __slots__ = ("id", "extension", "open", "target", "person", "up", "call")
             ID_FIELD_NUMBER: _ClassVar[int]
             EXTENSION_FIELD_NUMBER: _ClassVar[int]
             OPEN_FIELD_NUMBER: _ClassVar[int]
             TARGET_FIELD_NUMBER: _ClassVar[int]
             PERSON_FIELD_NUMBER: _ClassVar[int]
             UP_FIELD_NUMBER: _ClassVar[int]
+            CALL_FIELD_NUMBER: _ClassVar[int]
             id: _ids_pb2.PaneId
             extension: _ids_pb2.ExtensionId
             open: str
             target: _struct_pb2.Struct
             person: _people_pb2.MemberRef
             up: int
-            def __init__(self, id: _Optional[_Union[_ids_pb2.PaneId, _Mapping]] = ..., extension: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., open: _Optional[str] = ..., target: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., person: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., up: _Optional[int] = ...) -> None: ...
+            call: _ids_pb2.CallId
+            def __init__(self, id: _Optional[_Union[_ids_pb2.PaneId, _Mapping]] = ..., extension: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., open: _Optional[str] = ..., target: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., person: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., up: _Optional[int] = ..., call: _Optional[_Union[_ids_pb2.CallId, _Mapping]] = ...) -> None: ...
         PANES_FIELD_NUMBER: _ClassVar[int]
         panes: _containers.RepeatedCompositeFieldContainer[PaneCtlFrame.Resume.Claim]
         def __init__(self, panes: _Optional[_Iterable[_Union[PaneCtlFrame.Resume.Claim, _Mapping]]] = ...) -> None: ...
