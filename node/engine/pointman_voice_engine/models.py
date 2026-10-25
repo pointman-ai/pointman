@@ -145,6 +145,13 @@ class Models:
             f.current = None
             f.error = f"{type(e).__name__}: {e}"[:200]
 
+    def fetch_once(self) -> str:
+        """One pass over what's missing, on the caller's thread, and the summary after it."""
+        for f in self.fetches:
+            if not f.ready:
+                self._fetch(f)
+        return self.summary()
+
     def summary(self) -> str:
         """One line for health: what's here, or how far the fetch has got."""
         if all(f.ready for f in self.fetches):
