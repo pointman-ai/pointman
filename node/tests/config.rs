@@ -415,8 +415,8 @@ fn typed_config(c: &Value) -> Value {
     Value::Object(out.as_object().unwrap().clone().into_iter().filter(|(_, v)| given(v)).collect())
 }
 
-/// Core over HTTP, as /v1/node/config answers it (mock::config_answer) and /v1/me/config (typed_answer), on a port
-/// of its own: every call kept.
+/// Core over HTTP, as /v1/node/config answers it (mock::config_answer), /v1/me/config (typed_answer) and /v1/me, on a
+/// port of its own: every call kept.
 fn http_core(config: Arc<Mutex<Value>>, calls: Arc<Mutex<Vec<Value>>>) -> String {
     use std::io::{BufRead, Read, Write};
     let core = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -444,6 +444,10 @@ fn http_core(config: Arc<Mutex<Value>>, calls: Arc<Mutex<Vec<Value>>>) -> String
             calls.lock().unwrap().push(call.clone());
             let (status, reply) = match typed_answer(&call, &config) {
                 Some(answer) => answer,
+                // the node's workspace (MeService.GetMe), which a card on your device is for
+                None if call["method"] == "GET" && call["path"] == "/v1/me" => {
+                    (200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}}))
+                }
                 None => match mock::config_answer(&call, &config) {
                     Some((_, status, reply)) => (status, reply),
                     None => (404, json!({"error": {"message": "not here"}})),
