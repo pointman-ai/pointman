@@ -120,8 +120,7 @@ service CallsService {
 - **The call bar:** while you're in a call it stays as you browse. On the iPhone and iPad it sits above the
   tab bar or the sidebar's foot; on the Mac, in the window's toolbar. It shows the faces, mute and leave, and a
   tap opens the call.
-- **The call view** (VOICE-10's; the node–engine seam is voicelab's [21468], the extension protocol's
-  JSON-RPC on stdio plus `engine.*` requests, the engine a uv project in `node/engine/`):
+- **The call view** (VOICE-10's):
   - faces with a speaking ring, and live captions;
   - what's shown in the call, under whoever showed it;
   - mute and hand, Leave, and End for everyone;
