@@ -135,6 +135,17 @@ def test_each_tools_inputs_are_its_requests(env):  # noqa: F811
             assert all(limit in p["description"] for limit in d["limits"]), (name, d["name"])
 
 
+def test_a_field_only_the_node_sets_is_no_tools_input(env):  # noqa: F811
+    """A post's `as_extension` (options.proto `set_by = CALLER_NODE`, EXT-83) is the node's alone: no tool takes it,
+    while create_post takes what else a post is about (tasks and https links)."""
+    c, scene = env["client"], env["scene"]
+    listed = {t["name"]: t for t in mcp(c, scene, "tools/list")["result"]["tools"]}
+    props = listed["create_post"]["inputSchema"]["properties"]
+    assert "about" in props and "as_extension" not in props
+    for name, (_, m) in calls().items():
+        assert "as_extension" not in {d["name"] for d in m["fields"]}, name
+
+
 def line(text: str, field: str) -> str:
     """A field's value in a tool's answer (typed/text.py's `field: value` lines): its first, at any depth."""
     found = re.search(rf"^ *{field}: (.*)$", text, re.M)

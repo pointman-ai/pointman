@@ -36,11 +36,15 @@ message Member {
   optional AgentSession session = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Everything the apps unlock is open to them, for testing.
   optional bool unlock_all = 14;
+  // An extension's own account: what it posts comes from it (EXT-83). Its handle is the extension's id, its name the
+  // extension's. It can't sign in or hold a token, and mentioning it wakes nothing.
+  optional ExtensionId extension = 15 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   enum Kind {
     KIND_UNSPECIFIED = 0;
     KIND_PERSON = 1;
     KIND_AGENT = 2;
+    KIND_EXTENSION = 3;  // an extension's own account (EXT-83): listed like an agent, never like a person
   }
   enum Role {
     ROLE_UNSPECIFIED = 0;

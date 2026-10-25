@@ -887,6 +887,12 @@ message BoardPostRequest {
   string text = 2 [(buf.validate.field).string.min_len = 1];
   // Drawn under the text.
   repeated pointman.v1.Block blocks = 3;
+  // Pages it's about, by their https link: chips under it that open them. It's posted by the extension's own member
+  // (EXT-83).
+  repeated string links = 4 [(buf.validate.field).repeated = {
+    max_items: 10
+    items: {string: {pattern: "^https://\\S+$", max_len: 2048}}
+  }];
 }
 
 message BoardPostResponse {

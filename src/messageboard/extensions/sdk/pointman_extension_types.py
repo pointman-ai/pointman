@@ -2063,6 +2063,9 @@ class BoardPostRequest(Message):
     text: str = ""
     # Drawn under the text.
     blocks: list[Block] = _field(default_factory=list)
+    # Pages it's about, by their https link: chips under it that open them. It's posted by the extension's own member
+    # (EXT-83).
+    links: list[str] = _field(default_factory=list)
 
 
 @dataclass(kw_only=True)
@@ -2281,7 +2284,7 @@ FilesGetResponse._SPEC = (('file', 'file', 'message', OwnFile, 'opt', None),)
 AgentsSessionsRequest._SPEC = ()
 AgentsSessionsResponse._SPEC = (('agents', 'agents', 'message', AgentSessionOnMachine, 'rep', None),)
 AgentSessionOnMachine._SPEC = (('handle', 'handle', 'message', MemberRef, 'opt', None), ('client', 'client', 'string', None, 'opt', None), ('session_id', 'sessionId', 'string', None, 'one', None), ('thread', 'thread', 'message', ThreadId, 'opt', None), ('folder', 'folder', 'string', None, 'opt', None))
-BoardPostRequest._SPEC = (('thread', 'thread', 'message', ThreadId, 'opt', None), ('text', 'text', 'string', None, 'one', None), ('blocks', 'blocks', 'message', Block, 'rep', None))
+BoardPostRequest._SPEC = (('thread', 'thread', 'message', ThreadId, 'opt', None), ('text', 'text', 'string', None, 'one', None), ('blocks', 'blocks', 'message', Block, 'rep', None), ('links', 'links', 'string', None, 'rep', None))
 BoardPostResponse._SPEC = (('post', 'post', 'message', PostId, 'opt', None),)
 CoreCallRequest._SPEC = (('method', 'method', 'string', None, 'one', None), ('path', 'path', 'string', None, 'one', None), ('query', 'query', 'struct', None, 'opt', None), ('body', 'body', 'value', None, 'opt', None), ('gzip', 'gzip', 'bool', None, 'one', None))
 CoreCallResponse._SPEC = (('status', 'status', 'int32', None, 'one', None), ('body', 'body', 'value', None, 'opt', None))

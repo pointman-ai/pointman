@@ -165,6 +165,12 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
         return [{"name": f"{field.name}_remove", "type": "list of text", "required": False, "optional": False,
                  "doc": "Take these keys off.", "limits": [], "words": False, "at": at}]
 
+    def node_only(field) -> bool:
+        """Set only by callers other than people and agents (options.proto `set_by`: a post's `as_extension`, EXT-83):
+        no tool input, command flag or help line."""
+        by = set(field.options.Extensions[options_pb2.set_by])
+        return bool(by) and not by & {1, 2}
+
     def real_oneof(msg) -> bool:
         """A oneof of its own, not the hidden one proto3 makes for each `optional` field."""
         return any(f.HasField("oneof_index") and not f.proto3_optional for f in msg.field)
@@ -178,7 +184,7 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
         out = []
         for g in msg.field:
             behaviors = list(g.options.Extensions[behavior_pb2.field_behavior])
-            if OUTPUT_ONLY in behaviors or IDENTIFIER in behaviors:
+            if OUTPUT_ONLY in behaviors or IDENTIFIER in behaviors or node_only(g):
                 continue
             inner, here = g.type_name, [*at, g.name]
             if (g.type == 11 and g.label != 3 and depth == 0 and not g.proto3_optional
@@ -251,6 +257,8 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
                 for fl in req.field:
                     if fl.name in IMPLIED or fl.type_name == ".google.protobuf.FieldMask":
                         continue   # the change list: the fields given
+                    if node_only(fl):
+                        continue   # the node's own (as_extension): no input for people or agents
                     held = messages.get(fl.type_name)
                     if verb in ("Create", "Update") and held and held[0].name in resources and fl.type == 11 and fl.label != 3:
                         if real_oneof(held[0]):

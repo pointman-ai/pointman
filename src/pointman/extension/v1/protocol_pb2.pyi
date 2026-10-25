@@ -960,14 +960,16 @@ class AgentSessionOnMachine(_message.Message):
     def __init__(self, handle: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., client: _Optional[str] = ..., session_id: _Optional[str] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., folder: _Optional[str] = ...) -> None: ...
 
 class BoardPostRequest(_message.Message):
-    __slots__ = ("thread", "text", "blocks")
+    __slots__ = ("thread", "text", "blocks", "links")
     THREAD_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     BLOCKS_FIELD_NUMBER: _ClassVar[int]
+    LINKS_FIELD_NUMBER: _ClassVar[int]
     thread: _ids_pb2.ThreadId
     text: str
     blocks: _containers.RepeatedCompositeFieldContainer[_blocks_pb2.Block]
-    def __init__(self, thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., text: _Optional[str] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ...) -> None: ...
+    links: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., text: _Optional[str] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., links: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class BoardPostResponse(_message.Message):
     __slots__ = ("post",)

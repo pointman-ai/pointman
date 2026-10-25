@@ -44,6 +44,9 @@ enum V1Form {
 extend google.protobuf.FieldOptions {
   TextKind text = 51002;
   V1Form v1_form = 51006;
+  // Only these callers may set it (EXT-83, shipwright 6914 [21137]): the doors leave it out of tools and commands
+  // for the rest, and core refuses it from them. Unset: whoever may call the method.
+  repeated Caller set_by = 51007;
 }
 
 extend google.protobuf.MessageOptions {

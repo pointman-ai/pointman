@@ -166,6 +166,22 @@ message CreatePostRequest {
   }];
   // Whom you're waiting on, by handle or id: the thread's status shows it.
   repeated MemberRef waiting_on = 12;
+  // What else it's about: tasks by id or ref (MB-12), and pages outside Pointman by their https link, each drawn as a
+  // chip under it beside the tasks its words name. `task` stays the one it's filed under.
+  repeated PostAbout about = 13 [(buf.validate.field).repeated.max_items = 10];
+  // The extension it comes from, posted by the node that runs it: its author is that extension's own member
+  // (EXT-83). Only that node may set it, and a node's token may post only with it.
+  optional ExtensionId as_extension = 14 [(pointman.v1.set_by) = CALLER_NODE];
+}
+
+// One thing a post is about, beside the tasks its words name (EXT-83).
+message PostAbout {
+  oneof kind {
+    option (buf.validate.oneof).required = true;
+    TaskRef task = 1;
+    // A page outside Pointman: its https link.
+    string url = 2 [(buf.validate.field).string = {pattern: "^https://\\S+$", max_len: 2048}];
+  }
 }
 
 message ListPostsRequest {
