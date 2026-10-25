@@ -1281,6 +1281,9 @@ ALTER TABLE push_devices ADD COLUMN IF NOT EXISTS topic text;   -- the app id it
 ALTER TABLE extension_releases DROP CONSTRAINT IF EXISTS extension_releases_workspace_id_ext_version_key;
 CREATE UNIQUE INDEX IF NOT EXISTS extension_releases_one
     ON extension_releases (workspace_id, ext, version, platform);
+-- the face its manifest names for its robot, as a 512 px WebP, and that WebP's SHA-256 (EXT-85)
+ALTER TABLE extension_releases ADD COLUMN IF NOT EXISTS avatar bytea;
+ALTER TABLE extension_releases ADD COLUMN IF NOT EXISTS avatar_sha text;
 
 CREATE OR REPLACE FUNCTION mb_now() RETURNS double precision LANGUAGE sql VOLATILE AS $$
     SELECT extract(epoch FROM clock_timestamp())::double precision
