@@ -169,7 +169,7 @@ def doors(fds: descriptor_pb2.FileDescriptorSet) -> dict:
         """Set only by callers other than people and agents (options.proto `set_by`: a post's `as_extension`, EXT-83):
         no tool input, command flag or help line."""
         by = set(field.options.Extensions[options_pb2.set_by])
-        return bool(by) and not by & {1, 2}
+        return bool(by) and not by & {options_pb2.CALLER_PERSON, options_pb2.CALLER_AGENT}
 
     def real_oneof(msg) -> bool:
         """A oneof of its own, not the hidden one proto3 makes for each `optional` field."""

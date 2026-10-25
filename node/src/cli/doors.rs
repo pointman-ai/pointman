@@ -12,6 +12,8 @@ use buffa_descriptor::generated::descriptor::{DescriptorProto, FieldDescriptorPr
 use buffa_descriptor::{DescriptorPool, DynamicMessage, ReflectMessage, Value};
 use serde::Serialize;
 
+use crate::types::pointman::v1::Caller;
+
 const STANDARD: [&str; 5] = ["Create", "Get", "List", "Update", "Delete"];
 /// The caller's own: never an input.
 const IMPLIED: [&str; 1] = ["workspace"];
@@ -310,7 +312,8 @@ impl<'a> Schema<'a> {
     /// no flag or help line.
     fn node_only(&self, f: &FieldDescriptorProto) -> bool {
         let by = enum_numbers(f.options.as_option().and_then(|o| option(self.pool, o, "pointman.v1.set_by")));
-        !by.is_empty() && !by.iter().any(|c| *c == 1 || *c == 2)
+        let (person, agent) = (Caller::CALLER_PERSON as i32, Caller::CALLER_AGENT as i32);
+        !by.is_empty() && !by.iter().any(|c| *c == person || *c == agent)
     }
 
     fn behaviors(&self, f: &FieldDescriptorProto) -> Vec<i32> {

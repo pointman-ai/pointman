@@ -161,7 +161,7 @@ def test_posts_in_side_threads_newest_first_and_about_a_task(env):  # noqa: F811
     assert side["sideOf"] == root["id"] and not side.get("alsoInThread")
     both = new_post(c, scene, tid, f"Shown in both, about {task['ref']}", side_of=root["id"], also_in_thread=True,
                     request_id="side-2")
-    assert both["alsoInThread"] and both["about"] == [{"task": task["id"]}]
+    assert both["alsoInThread"] and both["links"] == [{"task": task["id"]}]
     assert new_post(c, scene, tid, "again", side_of=root["id"], request_id="side-2")["id"] == both["id"]
     main = ok(c.get(f"{NEXT}/posts", headers=james, params={"thread": tid}))
     ids = [p["id"]["value"] for p in main["posts"]]
@@ -171,7 +171,7 @@ def test_posts_in_side_threads_newest_first_and_about_a_task(env):  # noqa: F811
     assert {m["value"] for m in activity[root["id"]["value"]]["side"]["people"]} == {side["author"]["value"]}
     # what a post's words name: the task, in the post's text block, with its summary in Linked
     ref = activity[both["id"]["value"]]["refs"][0]
-    assert ref["written"] == task["ref"] and ref["object"] == both["about"][0] and ref["state"] == "STATE_OPEN"
+    assert ref["written"] == task["ref"] and ref["object"] == both["links"][0] and ref["state"] == "STATE_OPEN"
     assert ref["block"] == both["blocks"][0]["id"]
     assert [t["ref"] for t in main["linked"]["tasks"]] == [task["ref"]]
     newest = ok(c.get(f"{NEXT}/posts", headers=james, params={"thread": tid, "order": "newest", "limit": 2}))

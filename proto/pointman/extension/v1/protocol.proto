@@ -21,6 +21,7 @@ import "google/protobuf/empty.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/blocks.proto";
+import "pointman/v1/conversations.proto";
 import "pointman/v1/ids.proto";
 import "pointman/v1/nodes.proto";
 import "pointman/v1/panes.proto";
@@ -887,12 +888,9 @@ message BoardPostRequest {
   string text = 2 [(buf.validate.field).string.min_len = 1];
   // Drawn under the text.
   repeated pointman.v1.Block blocks = 3;
-  // Pages it's about, by their https link: chips under it that open them. It's posted by the extension's own member
-  // (EXT-83).
-  repeated string links = 4 [(buf.validate.field).repeated = {
-    max_items: 10
-    items: {string: {pattern: "^https://\\S+$", max_len: 2048}}
-  }];
+  // What it links: pages by their https link, and tasks, drawn as chips under it. It's posted by the extension's own
+  // member (EXT-83).
+  repeated pointman.v1.PostLink links = 4 [(buf.validate.field).repeated.max_items = 10];
 }
 
 message BoardPostResponse {

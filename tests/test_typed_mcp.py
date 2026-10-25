@@ -137,11 +137,11 @@ def test_each_tools_inputs_are_its_requests(env):  # noqa: F811
 
 def test_a_field_only_the_node_sets_is_no_tools_input(env):  # noqa: F811
     """A post's `as_extension` (options.proto `set_by = CALLER_NODE`, EXT-83) is the node's alone: no tool takes it,
-    while create_post takes what else a post is about (tasks and https links)."""
+    while create_post takes what else a post links (tasks and https links)."""
     c, scene = env["client"], env["scene"]
     listed = {t["name"]: t for t in mcp(c, scene, "tools/list")["result"]["tools"]}
     props = listed["create_post"]["inputSchema"]["properties"]
-    assert "about" in props and "as_extension" not in props
+    assert "links" in props and "as_extension" not in props
     for name, (_, m) in calls().items():
         assert "as_extension" not in {d["name"] for d in m["fields"]}, name
 
@@ -203,9 +203,9 @@ def test_calls_through_the_tools(env):  # noqa: F811
     assert err and "delete_post" in text
     text, err = call(c, scene, "get_post", post="post_999999")
     assert err, text
-    # a node's token doesn't post (node_binding.is_node), as through /next
+    # a node's token posts only for an extension it runs (EXT-83: CreatePost's as_extension, which no tool takes)
     text, err = call(c, env["mac"], "create_post", thread=thread, blocks=["From the machine"])
-    assert err and "people and agents" in text
+    assert err and "a node posts only for an extension it runs" in text, text
 
 
 def test_a_read_cards_token_writes_nothing(core):  # noqa: F811

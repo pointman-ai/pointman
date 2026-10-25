@@ -51,6 +51,16 @@ def kind_of(p) -> int:
     return 1 if p.token_kind == "app" else 3 if node_binding.is_node(p) else 2
 
 
+def not_theirs(req, caller: int) -> str | None:
+    """A field the request sets that only other callers may set (options.proto `set_by`: a post's `as_extension`,
+    the node's, EXT-83): its name, so the call is refused, whichever door it came through."""
+    for f, _ in req.ListFields():
+        by = list(f.GetOptions().Extensions[options_pb2.set_by])
+        if by and caller not in by:
+            return f.name
+    return None
+
+
 def message(full_name: str):
     """The generated class of a message, by its full name (.pointman.v1.CreatePostRequest)."""
     return symbol_database.Default().GetSymbol(full_name.lstrip("."))
@@ -208,6 +218,10 @@ def endpoint(desc, door: dict, fn: Callable):
         except protovalidate.ValidationError as e:
             raise ApiError(422, "invalid_request", "; ".join(f"{v['field']}: {v['message']}" for v in violations(e)),
                            more={"violations": violations(e)}) from None
+        if not anyone and (theirs := not_theirs(req, kind_of(p))):
+            by = req.DESCRIPTOR.fields_by_name[theirs].GetOptions().Extensions[options_pb2.set_by]
+            who = " and ".join({1: "people", 2: "agents", 3: "nodes"}[c] for c in by)
+            raise ApiError(403, "forbidden", f"{theirs}: only {who} set it")
         def call():
             # a call outside a workspace (`me/…` resources: your config, your themes) has no `workspace` field:
             # Call.w is None

@@ -234,6 +234,12 @@ class FileVersionId(Message):
 
 
 @dataclass(kw_only=True)
+class TaskId(Message):
+
+    value: str = ""
+
+
+@dataclass(kw_only=True)
 class MachineId(Message):
     """A machine, by its name (mac-m4, nixos, Studio_2): core keys machines by name, so there's no number and no
     prefix (typesagents, 5918 [19749]). Any name core has, older ones too; the call that names a new machine
@@ -978,6 +984,31 @@ class Empty(Message):
 
     title: str = ""
     note: str | None = None
+
+
+# ---------------------------------------------------------------- pointman/v1/projects.proto
+
+
+@dataclass(kw_only=True)
+class TaskRef(Message):
+    """A task named the way people name it (cairn, 5918 [19459]): its id, or its ref, current or past (MB-625)."""
+
+    id: TaskId | None = None
+    ref: str | None = None
+
+
+# ---------------------------------------------------------------- pointman/v1/conversations.proto
+
+
+@dataclass(kw_only=True)
+class PostLink(Message):
+    """One thing a post links, beside the tasks its words name (EXT-83): what a person or agent posts
+    (CreatePostRequest.links) and what an extension does (board.post).
+    """
+
+    task: TaskRef | None = None
+    # A page outside Pointman: its https link.
+    url: str | None = None
 
 
 # ---------------------------------------------------------------- pointman/v1/nodes.proto
@@ -2063,9 +2094,9 @@ class BoardPostRequest(Message):
     text: str = ""
     # Drawn under the text.
     blocks: list[Block] = _field(default_factory=list)
-    # Pages it's about, by their https link: chips under it that open them. It's posted by the extension's own member
-    # (EXT-83).
-    links: list[str] = _field(default_factory=list)
+    # What it links: pages by their https link, and tasks, drawn as chips under it. It's posted by the extension's own
+    # member (EXT-83).
+    links: list[PostLink] = _field(default_factory=list)
 
 
 @dataclass(kw_only=True)
@@ -2103,6 +2134,7 @@ MemberId._SPEC = (('value', 'value', 'string', None, 'one', None),)
 DeviceId._SPEC = (('value', 'value', 'string', None, 'one', None),)
 FileId._SPEC = (('value', 'value', 'string', None, 'one', None),)
 FileVersionId._SPEC = (('value', 'value', 'string', None, 'one', None),)
+TaskId._SPEC = (('value', 'value', 'string', None, 'one', None),)
 MachineId._SPEC = (('value', 'value', 'string', None, 'one', None),)
 RunId._SPEC = (('value', 'value', 'string', None, 'one', None),)
 JobId._SPEC = (('value', 'value', 'string', None, 'one', None),)
@@ -2169,6 +2201,10 @@ Custom._SPEC = (('type', 'type', 'string', None, 'one', None), ('value', 'value'
 ExtensionAnswer.Pane._SPEC = (('open', 'open', 'string', None, 'one', None), ('at', 'at', 'string', None, 'one', None))
 ExtensionAnswer._SPEC = (('extension', 'extension', 'message', ExtensionId, 'opt', None), ('name', 'name', 'string', None, 'one', None), ('command', 'command', 'string', None, 'one', None), ('machine', 'machine', 'message', MachineId, 'opt', None), ('asked_by', 'askedBy', 'message', MemberId, 'opt', None), ('state', 'state', 'enum', ExtensionAnswer.State, 'one', None), ('error', 'error', 'string', None, 'opt', None), ('problems', 'problems', 'string', None, 'rep', None), ('job', 'job', 'message', JobId, 'opt', None), ('tapped', 'tapped', 'string', None, 'opt', None), ('tapped_by', 'tappedBy', 'message', MemberId, 'opt', None), ('asked_on', 'askedOn', 'message', DeviceId, 'opt', None), ('pane', 'pane', 'message', ExtensionAnswer.Pane, 'opt', None))
 Empty._SPEC = (('title', 'title', 'string', None, 'one', None), ('note', 'note', 'string', None, 'opt', None))
+TaskRef._SPEC = (('id', 'id', 'message', TaskId, 'opt', 'kind'), ('ref', 'ref', 'string', None, 'opt', 'kind'))
+TaskRef._ONEOFS = {'kind': ('id', 'ref')}
+PostLink._SPEC = (('task', 'task', 'message', TaskRef, 'opt', 'kind'), ('url', 'url', 'string', None, 'opt', 'kind'))
+PostLink._ONEOFS = {'kind': ('task', 'url')}
 Health.Part._SPEC = (('id', 'id', 'string', None, 'one', None), ('kind', 'kind', 'string', None, 'one', None), ('parent', 'parent', 'string', None, 'opt', None), ('name', 'name', 'string', None, 'opt', None), ('version', 'version', 'string', None, 'opt', None), ('latest', 'latest', 'string', None, 'opt', None), ('state', 'state', 'enum', Health.Part.State, 'one', None), ('needs', 'needs', 'enum', Health.Action, 'rep', None), ('why', 'why', 'string', None, 'opt', None), ('person', 'person', 'message', MemberRef, 'opt', None), ('want', 'want', 'string', None, 'opt', None), ('pending', 'pending', 'string', None, 'opt', None))
 PaneContext._SPEC = (('thread', 'thread', 'message', ThreadId, 'opt', None), ('item', 'item', 'string', None, 'opt', None), ('agent', 'agent', 'message', MemberRef, 'opt', None), ('post', 'post', 'message', PostId, 'opt', None), ('file', 'file', 'message', FileId, 'opt', None), ('path', 'path', 'string', None, 'opt', None), ('line', 'line', 'int32', None, 'opt', None), ('end', 'end', 'int32', None, 'opt', None))
 PaneContent._SPEC = (('blocks', 'blocks', 'message', Block, 'rep', None), ('board', 'board', 'struct', None, 'opt', None))
@@ -2284,7 +2320,7 @@ FilesGetResponse._SPEC = (('file', 'file', 'message', OwnFile, 'opt', None),)
 AgentsSessionsRequest._SPEC = ()
 AgentsSessionsResponse._SPEC = (('agents', 'agents', 'message', AgentSessionOnMachine, 'rep', None),)
 AgentSessionOnMachine._SPEC = (('handle', 'handle', 'message', MemberRef, 'opt', None), ('client', 'client', 'string', None, 'opt', None), ('session_id', 'sessionId', 'string', None, 'one', None), ('thread', 'thread', 'message', ThreadId, 'opt', None), ('folder', 'folder', 'string', None, 'opt', None))
-BoardPostRequest._SPEC = (('thread', 'thread', 'message', ThreadId, 'opt', None), ('text', 'text', 'string', None, 'one', None), ('blocks', 'blocks', 'message', Block, 'rep', None), ('links', 'links', 'string', None, 'rep', None))
+BoardPostRequest._SPEC = (('thread', 'thread', 'message', ThreadId, 'opt', None), ('text', 'text', 'string', None, 'one', None), ('blocks', 'blocks', 'message', Block, 'rep', None), ('links', 'links', 'message', PostLink, 'rep', None))
 BoardPostResponse._SPEC = (('post', 'post', 'message', PostId, 'opt', None),)
 CoreCallRequest._SPEC = (('method', 'method', 'string', None, 'one', None), ('path', 'path', 'string', None, 'one', None), ('query', 'query', 'struct', None, 'opt', None), ('body', 'body', 'value', None, 'opt', None), ('gzip', 'gzip', 'bool', None, 'one', None))
 CoreCallResponse._SPEC = (('status', 'status', 'int32', None, 'one', None), ('body', 'body', 'value', None, 'opt', None))
