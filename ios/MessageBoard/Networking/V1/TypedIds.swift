@@ -46,3 +46,4 @@ extension Components.Schemas.NeedRecordId: TypedId { static let prefix: String? 
 extension Components.Schemas.UploadId: TypedId { static let prefix: String? = "upl" }
 extension Components.Schemas.ThemeId: TypedId { static let prefix: String? = nil }
 extension Components.Schemas.GithubWatchId: TypedId { static let prefix: String? = "ghw" }
+extension Components.Schemas.CallId: TypedId { static let prefix: String? = "call" }
