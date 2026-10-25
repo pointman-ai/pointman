@@ -228,6 +228,7 @@ struct StartCallPicker: View {
                     }
                 }
                 .frame(maxHeight: 300)
+                .fixedSize(horizontal: false, vertical: true)   // its rows' height up to 300, in a sheet too (loupe, [21679])
                 .onChange(of: cursor) { _, i in if rows.indices.contains(i) { proxy.scrollTo(rows[i].id) } }
             }
             footnote
@@ -449,7 +450,9 @@ struct CallButton: View {
             if case .open(let call) = state {
                 Button { model.callPlace?.open() } label: {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Label("\(state.title) · \(call.length(now: context.date))", systemImage: "phone")
+                        // starting: a cold node takes ~40 s to take it (callprobe, 21420 [21698]), and it opens once live
+                        Label(call.phase == .starting ? "Starting…" : "\(state.title) · \(call.length(now: context.date))",
+                              systemImage: "phone")
                             .monospacedDigit()
                             .foregroundStyle(Tone.done)                  // green on the Mac too, whose bordered button takes no tint
                     }
