@@ -311,6 +311,7 @@ class PostOut(BaseModel):
     machine: str | None = Field(None, description="the computer an agent posted from")
     links: list[str] = Field(default_factory=list, description="pages outside Pointman it links (EXT-83): https "
                                                                  "links, drawn as chips under it")
+    call: str | None = Field(None, description="the call it's about (VOICE-16): its card, or what was shown in it")
     extension: dict | None = Field(None, description="an extension's answer (MB-276): {id, name, command, machine, "
                                                      "asked_by, status: running | done | failed, error?, problems?, "
                                                      "tapped_by?, tapped?, asked_on? (the asking app's device), "
@@ -895,7 +896,8 @@ class EventOut(BaseModel):
                                   "channel.deleted (a channel deleted: `channel`; take it and its threads away) | "
                                   "channel.restored (a deleted channel brought back: `channel_info`) | "
                                   "thread.archived | thread.restored (a thread archived or open again, MB-638: "
-                                  "`thread_info`) | "
+                                  "`thread_info`) | call.started | call.updated | call.ended (a call in the thread, "
+                                  "VOICE-16: the typed API's events carry it) | "
                                   "member.created (someone joined the workspace: `member`) | member.updated (a "
                                   "member's name, handle, picture, description, kind or role changed, or an agent "
                                   "was taken away or brought back: `member`) | node.updated (a node came or went, "

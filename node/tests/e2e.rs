@@ -502,7 +502,6 @@ async fn socket_calls_run_side_by_side_and_answer_by_id() {
     let mut c = Client::connect(&node.socket).await;
     let headers = json!({"Authorization": "Bearer session-token", "X-MB-Session": "sess-1", "Cookie": "c",
                          "x-evil": "no", "Accept": "application/json, text/event-stream"});
-    let t = Instant::now();
     c.send(json!({"id": "slow", "headers": headers, "body": rpc(json!(1), "sleep", json!({"ms": 600}))})).await;
     c.send(json!({"id": 2, "headers": headers, "body": rpc(json!(2), "sleep", json!({"ms": 10}))})).await;
     c.send(json!({"id": 3, "headers": headers, "body": rpc(json!(3), "sleep", json!({"ms": 300}))})).await;
@@ -525,9 +524,10 @@ async fn socket_calls_run_side_by_side_and_answer_by_id() {
         );
         order.push(a["id"].clone());
     }
+    // side by side: each answered when its own sleep was over; one at a time, "slow" (sent first) would answer first.
+    // Not a time: with the binary's other tests running, the three took 2 s on mac-m4, side by side all the same
+    // (MB-643).
     assert_eq!(order, [json!(2), json!(3), json!("slow")]);
-    // side by side: the three took about as long as the slowest, not the sum
-    assert!(t.elapsed() < Duration::from_millis(850), "{:?}", t.elapsed());
 
     // a notification: core answers 202 with nothing
     c.send(json!({"id": 4, "headers": {"authorization": "Bearer session-token"},

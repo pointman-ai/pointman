@@ -51,6 +51,8 @@ SETTINGS: tuple[Setting, ...] = (
       default_doc="`~/Library/Application Support/message-board/server` (the image sets `/data`)"),
     S("SECRET", "secret", None, "The key that signs /media and /p links.", "process",
       default_doc="`<data>/secret`, made with 32 random bytes on first start"),
+    S("CALLS_MACHINE", "string", "mac-m4", "The machine whose node hosts a call when neither its start nor its first "
+      "agent names one (docs/dev/calls.md, VOICE-16).", "process"),
     S("OWNER", "string", None, "The board owner's handle.", "process",
       default_doc="the first person who joined, else one named after the OS user on first run"),
     S("WORKSPACE_SLUG", "string", None, "A new core's workspace slug and name, e.g. `acme` for a hosted workspace "
