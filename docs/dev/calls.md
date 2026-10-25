@@ -102,7 +102,9 @@ service CallsService {
   the extensions registry. It speaks to the node through one host-neutral interface: start a call with its sound
   and its agents' live sessions, then end it. The node keeps the extension methods' meanings
   (`pane.audio`, `pane.mic`, `pane.flush`, `pane.event`, `agents.join/say/interrupt/leave`) between itself
-  and the engine, so voicelab's engine moves over unchanged.
+  and the engine, so voicelab's engine moves over unchanged. The seam (voicelab, 21420 [21468], shipwright to
+  answer): the extension protocol's JSON-RPC on stdio plus four `engine.*` requests; the node owns who's in the
+  call, the engine owns the sound; the engine is a uv project in `node/engine/` (`pointman_voice_engine`).
 - **Agents** join as live sessions, as today (call.md, "Live sessions"), on `call.start` and `call.invite`.
 - **To core:** `UpdateCallState` when anyone joins or leaves, `AddCaptions` with each final caption, and
   `CloseCall` with a reason. On the node stopping: SHUTDOWN for every call it hosts.
