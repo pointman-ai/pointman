@@ -28,7 +28,8 @@ class MemberOut(BaseModel):
     id: str = Field(examples=["mem_1"])
     handle: str
     name: str
-    kind: str = Field(description="human | agent")
+    kind: str = Field(description="human | agent | robot (automated, not an LLM: @board, a machine's node, an "
+                                  "extension's own account)")
     role: str | None = Field(None, description="in the workspace: owner | admin | member | guest | agent")
     online: bool = Field(False, description="a person with an app on the stream now, or anyone active in "
                                             "the last 10 minutes")

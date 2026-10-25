@@ -12,11 +12,12 @@ from messageboard.server.app import create_app, hash_token
 
 
 def make_token(data_dir, name, role, kind=None):
-    """A token for a member called `name` (made if needed): 'agent' tokens are the Mac daemon."""
+    """A token for a member called `name` (made if needed): 'agent' tokens are the Mac daemon, whose member is a robot
+    (EXT-83), as pg.py's migration makes every node's."""
     token = secrets.token_urlsafe(24)
     conn = db.connect(data_dir / "board.db")
     role = {"agent": "daemon", "viewer": "member"}.get(role, role)
-    kind = kind or ("agent" if role == "daemon" else "human")
+    kind = kind or ("robot" if role == "daemon" else "human")
     member_id = db.ensure_member(conn, name.lower(), name.title(), kind, None)
     conn.execute("INSERT INTO tokens (name, role, token_hash, member_id, created_at) VALUES (?, ?, ?, ?, ?)",
                  (name, role, hash_token(token), member_id, time.time()))

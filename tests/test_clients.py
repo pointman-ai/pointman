@@ -376,7 +376,8 @@ def test_an_agent_whose_client_isnt_there_is_held_and_the_thread_is_told(monkeyp
 
     monkeypatch.setattr(spawning, "stream_clients", lambda m: {"claude"})
     registered = {a["handle"]: a for a in agents}
-    render = {"handle": "render", "despawned_at": None, "channel_until": None, "machine": "nixos", "last_seen": 1}
+    render = {"handle": "render", "kind": "agent", "despawned_at": None, "channel_until": None, "machine": "nixos",
+              "last_seen": 1}
     assert unheard.reason(render, registered, set(waking.core_woken(agents, kinds)), time.time()) == (
         "no_client", "`@render` runs on Codex CLI, which nixos doesn't have: `pm add codex --nodes nixos` installs it, "
                      "and it hears this then.")
@@ -408,7 +409,8 @@ def test_an_agent_whose_node_installs_its_client_is_woken_and_no_note_says_other
     monkeypatch.setattr(spawning, "stream_kinds", lambda m: {"agent.wake", spawning.CLIENT_INSTALL})
     assert sorted(waking.core_woken(agents, kinds)) == ["render"]
     registered = {a["handle"]: a for a in agents}
-    render = {"handle": "render", "despawned_at": None, "channel_until": None, "machine": "nixos", "last_seen": 1}
+    render = {"handle": "render", "kind": "agent", "despawned_at": None, "channel_until": None, "machine": "nixos",
+              "last_seen": 1}
     assert unheard.reason(render, registered, {"render"}, time.time()) is None
     assert unheard.reason(render, registered, set(), time.time())[0] == "offline"
     monkeypatch.setattr(spawning, "stream_kinds", lambda m: {"agent.wake"})

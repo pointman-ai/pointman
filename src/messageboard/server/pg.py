@@ -2402,13 +2402,24 @@ CREATE OR REPLACE TRIGGER search_outbox_items_delete AFTER DELETE ON items
 CREATE OR REPLACE FUNCTION tokens_kind() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     UPDATE tokens SET kind = CASE WHEN role = 'daemon' THEN 'node'
-                                  WHEN member_id IN (SELECT id FROM members WHERE kind = 'agent') THEN 'agent'
+                                  WHEN member_id IN (SELECT id FROM members WHERE kind IN ('agent', 'robot'))
+                                       THEN 'agent'
                                   ELSE 'app' END
         WHERE id = new.id;
     RETURN NULL;
 END $$;
 CREATE OR REPLACE TRIGGER tokens_kind AFTER INSERT ON tokens
     FOR EACH ROW WHEN (new.kind IS NULL) EXECUTE FUNCTION tokens_kind();
+-- an extension's robot holds no token (EXT-83): what the extension posts comes through the node that runs it
+CREATE OR REPLACE FUNCTION tokens_not_extensions() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM members WHERE id = new.member_id AND extension IS NOT NULL) THEN
+        RAISE EXCEPTION 'an extension''s robot holds no token';
+    END IF;
+    RETURN new;
+END $$;
+CREATE OR REPLACE TRIGGER tokens_not_extensions BEFORE INSERT OR UPDATE OF member_id ON tokens
+    FOR EACH ROW EXECUTE FUNCTION tokens_not_extensions();
 
 -- terminals from the apps (terminals.py, docs/dev/terminals.md, MB-259). A question an agent's pane is
 -- blocked on, as a card in its thread (the post's `question`): a change of state is a question.updated
@@ -2774,7 +2785,7 @@ CREATE OR REPLACE FUNCTION members_join_the_workspace() RETURNS trigger LANGUAGE
 BEGIN
     IF (SELECT COUNT(*) FROM workspaces) = 1 THEN
         INSERT INTO workspace_members (workspace_id, member_id, role, joined_at)
-            VALUES (1, new.id, CASE WHEN new.kind = 'agent' THEN 'agent'
+            VALUES (1, new.id, CASE WHEN new.kind IN ('agent', 'robot') THEN 'agent'
                 WHEN NOT EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = 1
                                  AND role = 'owner') THEN 'owner'
                 ELSE 'member' END, new.created_at)
@@ -3208,6 +3219,11 @@ CREATE TABLE IF NOT EXISTS owned_machines (
 CREATE UNIQUE INDEX IF NOT EXISTS owned_machines_name ON owned_machines(lower(machine));
 CREATE INDEX IF NOT EXISTS owned_machines_member ON owned_machines(member_id);
 CREATE UNIQUE INDEX IF NOT EXISTS owned_machines_token ON owned_machines(token_id) WHERE token_id IS NOT NULL;
+-- robots (EXT-83): core's own @board and @github, and each machine's node (owned_machines.node_id, a node token's:
+-- @mac)
+UPDATE members SET kind = 'robot' WHERE kind = 'agent' AND session_id IS NULL AND spawned_by IS NULL
+    AND (handle IN ('board', 'github') OR id IN (SELECT node_id FROM owned_machines)
+         OR id IN (SELECT member_id FROM tokens WHERE kind = 'node' OR role = 'daemon'));
 DO $$
 DECLARE t text;
 BEGIN

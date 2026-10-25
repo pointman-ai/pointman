@@ -100,7 +100,7 @@ def add(conn, member_id: int, workspace_id: int, asked_by: int, name: str, onlin
         node_id = again["node_id"]
     else:
         node_id = conn.execute("""INSERT INTO members (handle, name, kind, description, created_at)
-                                  VALUES (?, ?, 'agent', ?, ?) RETURNING id""",
+                                  VALUES (?, ?, 'robot', ?, ?) RETURNING id""",
                                (name.lower(), name, about, t)).fetchone()[0]
     conn.execute("""INSERT INTO workspace_members (workspace_id, member_id, role, joined_at) VALUES (?, ?, 'agent', ?)
                     ON CONFLICT DO NOTHING""", (workspace_id, node_id, t))

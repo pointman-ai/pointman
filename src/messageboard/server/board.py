@@ -59,10 +59,11 @@ def member_by_handle(conn, handle: str) -> sqlite3.Row | None:
 
 
 def members(conn) -> list[sqlite3.Row]:
-    """Everyone on the board, less agents that were despawned (their posts still show them)."""
+    """Everyone on the board, less agents that were despawned (their posts still show them): people, agents, then
+    robots."""
     return conn.execute("""SELECT m.*, p.handle AS parent_handle FROM members m
                            LEFT JOIN members p ON p.id = m.parent_id WHERE m.despawned_at IS NULL
-                           ORDER BY m.kind DESC, m.handle""").fetchall()
+                           ORDER BY m.kind = 'robot', m.kind DESC, m.handle""").fetchall()
 
 
 LIVE_SECONDS = 600       # seen this recently: a session is using the board now
@@ -105,7 +106,8 @@ def unlisted(conn) -> set[int]:
 
 def available_members(conn, viewer_id: int, thread_id: int | None = None,
                       channel_id: int | None = None) -> list[dict]:
-    """Everyone but you and the Mac daemon, for choosing whom to @mention, best first by `score`
+    """Everyone but you and robots (EXT-83: @board, the machines' nodes, extensions' own accounts, which hear
+    nothing), for choosing whom to @mention, best first by `score`
     (agentrank.py): having posted in this thread, then in this channel, how much you and everyone mention
     and answer them, how recently they posted, and whether they'd answer now ("working": a woken session
     is on something; "live": used the board in the last few minutes; "wakes": core wakes it when
@@ -142,7 +144,7 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
     hidden = unlisted(conn)
     out = []
     for m in members(conn):
-        if m["id"] == viewer_id or m["id"] in daemons or m["id"] in hidden:
+        if m["id"] == viewer_id or m["id"] in daemons or m["id"] in hidden or m["kind"] == "robot":
             continue
         if m["id"] in working:
             status = "working"

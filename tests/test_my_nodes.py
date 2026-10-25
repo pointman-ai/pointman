@@ -56,14 +56,14 @@ def test_a_device_adds_a_machine_bound_to_its_node_token(core):
     assert out["myMachine"]["machine"] == {"value": "james-mbp"} and out["token"].startswith("mb_")
     assert set(out) == {"token", "myMachine"}
     node = {"Authorization": f"Bearer {out['token']}"}
-    # a node's token (role daemon, kind node) of the machine's own member, bound to it from the start
+    # a node's token (role daemon, kind node) of the machine's own member, a robot (EXT-83), bound to it from the start
     t = rows(core, """SELECT t.id, t.role, t.kind, t.name, m.handle, m.kind AS member_kind, n.machine
                       FROM tokens t JOIN members m ON m.id = t.member_id JOIN node_machines n ON n.token_id = t.id
                       WHERE t.name = 'james-mbp'""")
     assert [(x["role"], x["kind"], x["handle"], x["member_kind"], x["machine"]) for x in t] == \
-        [("daemon", "node", "james-mbp", "agent", "james-mbp")]
+        [("daemon", "node", "james-mbp", "robot", "james-mbp")]
     me = c.get(ME, headers=node).json()["me"]
-    assert me["handle"] == "james-mbp" and me["kind"] == "KIND_AGENT" and me["workspaces"][0]["role"] == "ROLE_AGENT"
+    assert me["handle"] == "james-mbp" and me["kind"] == "KIND_ROBOT" and me["workspaces"][0]["role"] == "ROLE_AGENT"
     # the machine is James's: listed with the app that added it
     app = c.get(ME, headers=james).json()["me"]["app"]["id"]
     listed = c.get(f"{ME}/machines", headers=james).json()["myMachines"]

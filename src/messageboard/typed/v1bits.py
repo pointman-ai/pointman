@@ -11,6 +11,7 @@ from google.protobuf import json_format, struct_pb2, timestamp_pb2
 from pointman.v1 import ids_pb2, people_pb2
 
 from ..server.v1.common import ApiError
+from .convert import member_kind
 from .jsonout import as_json
 
 
@@ -60,8 +61,7 @@ def members(c: sqlite3.Connection, handles) -> tuple[dict[str, ids_pb2.MemberId]
         mid = ids_pb2.MemberId(value=f"mem_{r['id']}")
         ids[r["handle"]] = mid
         out.append(people_pb2.MemberSummary(id=mid, handle=r["handle"], name=r["name"] or r["handle"],
-                                            kind=people_pb2.Member.KIND_AGENT if r["kind"] == "agent"
-                                            else people_pb2.Member.KIND_PERSON))
+                                            kind=member_kind(r["kind"])))
     return ids, out
 
 

@@ -234,8 +234,8 @@ def board_member(conn) -> int | None:
     their agent couldn't start (spawning.never_started)."""
     row = conn.execute("SELECT id, kind, description FROM members WHERE handle = ?", (HANDLE,)).fetchone()
     if row is None:
-        return db.ensure_member(conn, HANDLE, NAME, "agent", DESCRIPTION)
-    return row["id"] if row["kind"] == "agent" and row["description"] == DESCRIPTION else None
+        return db.ensure_member(conn, HANDLE, NAME, "robot", DESCRIPTION)
+    return row["id"] if row["kind"] == "robot" and row["description"] == DESCRIPTION else None
 
 
 def remind(conn) -> list[int]:

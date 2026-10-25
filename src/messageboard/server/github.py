@@ -195,7 +195,7 @@ def render_ci(conn, payload: dict) -> list[Post]:
 # ---------------------------------------------------------------- posting
 
 def member(conn) -> int:
-    return db.ensure_member(conn, HANDLE, "GitHub", "agent", DESCRIPTION)
+    return db.ensure_member(conn, HANDLE, "GitHub", "robot", DESCRIPTION)
 
 
 def _thread(conn, channel_id: int, author: int, p: Post) -> tuple[int | None, bool]:
