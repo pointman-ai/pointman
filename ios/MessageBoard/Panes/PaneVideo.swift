@@ -647,10 +647,12 @@ extension AppModel {
         let sealed = try cipher.sealed(to: machineKey, machine: machine, kind: kind.rawValue)
         let openID = TerminalSigning.openID()
         let target = PaneJSON.any(r.target) as? [String: Any] ?? [:]
-        let payload = if let call = r.call {
-            try TerminalSigning.callOpenPayload(call: call, target: target, machine: machine, ws: ws, sealedKey: sealed, openID: openID)
+        let payload: String
+        if let call = r.call {
+            payload = try TerminalSigning.callOpenPayload(call: call, target: target, machine: machine, ws: ws, sealedKey: sealed, openID: openID)
         } else {
-            try TerminalSigning.paneOpenPayload(ext: r.ext, open: r.open, target: target, machine: machine, ws: ws, sealedKey: sealed, openID: openID)
+            payload = try TerminalSigning.paneOpenPayload(ext: r.ext, open: r.open, target: target, machine: machine, ws: ws,
+                                                          sealedKey: sealed, openID: openID)
         }
         let signed = try TerminalSigning.sign(payload)
         var opened = try await api.openPane(r, adding: API.PaneAdding(machine: machine, sealedKey: sealed, openId: openID, signed: signed))
