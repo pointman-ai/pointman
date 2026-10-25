@@ -171,8 +171,8 @@ class Engine:
             if at in self.data:
                 value = self.value_of(self.data[at])
                 self.took(self.data[at], at, value)
-                got[p.name] = as_text(value, neutral=True, markdown=markdown) if neutral and p.type == "text" \
-                    else value
+                shown_text = neutral and p.type == "text" and (n["kind"], p.name) not in POSTS
+                got[p.name] = as_text(value, neutral=True, markdown=markdown) if shown_text else value
             elif p.name in w:
                 value = w[p.name]
                 if isinstance(value, str) and "{{" in value:
@@ -292,7 +292,8 @@ class Engine:
     def inputs(self, nid: str, kind: str) -> dict:
         """An action's inputs as workflow_runs.perform takes them: text filled in and neutralised, posts as ids."""
         a = self.read(nid)
-        posts = {p: self.post(a.get(p)) for k, p in POSTS if k == kind}
+        typed = {p.name: p.type for p in self.kinds[nid].ins}
+        posts = {p: self.post(a.get(p), typed.get(p) == "post") for k, p in POSTS if k == kind}
         if kind == "post":
             title = a.get("thread") if isinstance(a.get("thread"), str) and posts["thread"] is None else None
             return {"channel": a.get("channel"), "thread": title, "reply_to": posts["reply_to"],
@@ -316,13 +317,15 @@ class Engine:
                     "pane": a.get("pane"), "instructions": a.get("instructions")}
         return {"as": a.get("as") or "done", "why": a.get("why") or ""}
 
-    def post(self, value):
-        """A post-typed value as a post's id (an int, post_12 or 12), or None. A dry run's samples are text."""
+    def post(self, value, typed: bool):
+        """A value naming a post as the post's id, or None: a post output's (an int), or a post-typed input's literal
+        (post_12 or 12); a text input (post.thread, a thread's title) is a post only when a post is wired to it. A dry
+        run's samples are text."""
         if isinstance(value, bool):
             return None
         if isinstance(value, int):
             return value
-        if isinstance(value, str) and (m := re.fullmatch(r"(?:post_)?([1-9][0-9]{0,17})", value)):
+        if typed and isinstance(value, str) and (m := re.fullmatch(r"(?:post_)?([1-9][0-9]{0,17})", value)):
             return int(m.group(1))
         return value if self.dry and isinstance(value, str) and value.startswith("<") else None
 
@@ -422,10 +425,22 @@ def _load(conn, run):
     return row, flow, db.loads(run["event"], {}) or {}
 
 
+def _mine(conn, pid, ws: int) -> int | None:
+    """A post's id when it's a live post in workspace `ws`, else None."""
+    if not isinstance(pid, int):
+        return None
+    got = conn.execute("""SELECT m.id FROM messages m JOIN channels c ON c.id = m.channel_id
+                          WHERE m.id = ? AND c.workspace_id = ? AND m.deleted = 0""", (pid, ws)).fetchone()
+    return got[0] if got else None
+
+
 def _engine(conn, row, flow, run, event) -> Engine:
     def act(nid: str, kind: str, a: dict) -> dict:
         if kind == "needs_you":
             a = {**a, "id": f"workflows/{row['name']}/{run['id']}{a.pop('card')}"}
+        for k in ("reply_to", "at", "thread", "reply_in"):     # posts only of this workspace, as v1's refs were
+            if k in a and not (kind == "post" and k == "thread"):
+                a[k] = _mine(conn, a[k], row["workspace_id"])
         return perform(conn, row, flow, run, nid, kind, a, event)
     return Engine(flow, event, copy.deepcopy(db.loads(run["machine"], None) or start()),
                   copy.deepcopy(db.loads(run["gave"], {}) or {}), act)
@@ -458,9 +473,22 @@ def _finish(conn, run, row, flow, e: Engine) -> None:
     if (missing := e.left_waiting()):
         e.log.append({"id": missing[0].split(".")[0], "kind": "join", "at": db.now(),
                       "did": f"never came: {', '.join(missing)}"})
+    _close(conn, run, e, "done", None)
+
+
+def _close(conn, run, e: Engine, state: str, why: str | None) -> None:
+    """End the run, however it ended: each node that never ran is `skipped`."""
     e.outcomes += e.never_ran()
     _save(conn, run, e)
-    _end(conn, run, "done", None)
+    _end(conn, run, state, why)
+
+
+def _closed(conn, run, row, flow, event, state: str, why: str) -> None:
+    """End the run from what's kept (an action's step thrown away: a limit), with each node that never ran
+    `skipped`."""
+    e = _engine(conn, row, flow, run, event)
+    e.said(e.state["queue"][0][0] if e.state["queue"] else e.trigger, error=why)
+    _close(conn, run, e, state, why)
 
 
 def advance(conn, rid: int) -> int:
@@ -511,7 +539,7 @@ def advance(conn, rid: int) -> int:
                 e = _engine(conn, row, flow, run, event)
                 got = e.step(failing=str(err))
             except Limit as err:
-                _end(conn, run, "failed", str(err))
+                _closed(conn, run, row, flow, event, "failed", str(err))
                 _failed(conn, row, flow, str(err))
                 return taken + 1
             except Exception as err:  # noqa: BLE001 - an action's own failure: tried again, then its failed exit
@@ -533,16 +561,16 @@ def advance(conn, rid: int) -> int:
                 outside = got["outside"]
             else:
                 taken += 1
+                if "stop" in got:
+                    _close(conn, run, e, "failed" if got["stop"] == "failed" else "done", got.get("why"))
+                    return taken
+                if "fail" in got:
+                    _close(conn, run, e, "failed", got["fail"])
+                    _failed(conn, row, flow, got["fail"])
+                    return taken
                 _save(conn, run, e)
                 if "wait" in got:
                     _park(conn, run, got["wait"])
-                elif "stop" in got:
-                    _end(conn, run, "failed" if got["stop"] == "failed" else "done", got.get("why"))
-                    return taken
-                elif "fail" in got:
-                    _end(conn, run, "failed", got["fail"])
-                    _failed(conn, row, flow, got["fail"])
-                    return taken
                 continue
         # a panel: a person's layout saves in a transaction of its own (panes.save_layout), so after this one
         try:
