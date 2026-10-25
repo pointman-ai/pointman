@@ -366,7 +366,7 @@ final class GraphCore: URLProtocol, @unchecked Sendable {
             return ok(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
         }
         if let a = WorkflowGraphStandIn.answer(method, path) { return a }
-        let chain = #"name = \"PR\"\non = true\n\n[trigger]\nkind = \"webhook\"\n\n[[step]]\nid = \"say\"\npost = { channel = \"#x\", text = \"hi\" }\n"#
+        let chain = ##"name = \"PR\"\non = true\n\n[trigger]\nkind = \"webhook\"\n\n[[step]]\nid = \"say\"\npost = { channel = \"#x\", text = \"hi\" }\n"##
         if path.hasSuffix("/workflows/pr-review") {
             return ok(#"{"workflow": {"name": "pr-review", "on": true, "revision": 4, "liveRevision": 4}, "file": {"revision": 4, "text": "\#(chain)"}}"#)
         }
