@@ -1288,6 +1288,33 @@
     },
     "type": "object"
    },
+   "ArchiveThreadRequest": {
+    "properties": {
+     "thread": {
+      "$ref": "#/components/schemas/ThreadId",
+      "description": "The thread."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "thread"
+    ],
+    "type": "object"
+   },
+   "ArchiveThreadResponse": {
+    "description": "What ArchiveThread answers: the thread, archived, with the summaries of what it links.",
+    "properties": {
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     },
+     "thread": {
+      "$ref": "#/components/schemas/Thread"
+     }
+    },
+    "type": "object"
+   },
    "Ask": {
     "properties": {
      "answer": {
@@ -5301,6 +5328,9 @@
       "$ref": "#/components/schemas/ThreadId",
       "description": "The thread it's about, when it's one's."
      },
+     "threadArchived": {
+      "$ref": "#/components/schemas/EventThreadArchived"
+     },
      "threadCreated": {
       "$ref": "#/components/schemas/EventThreadCreated"
      },
@@ -5309,6 +5339,9 @@
      },
      "threadRead": {
       "$ref": "#/components/schemas/EventThreadRead"
+     },
+     "threadRestored": {
+      "$ref": "#/components/schemas/EventThreadRestored"
      },
      "threadStatus": {
       "$ref": "#/components/schemas/EventThreadStatus"
@@ -5814,6 +5847,15 @@
     },
     "type": "object"
    },
+   "EventThreadArchived": {
+    "description": "A thread archived (MB-638): as it is now, with archived_at and archived_by. Nothing changes in it until it's restored.",
+    "properties": {
+     "thread": {
+      "$ref": "#/components/schemas/Thread"
+     }
+    },
+    "type": "object"
+   },
    "EventThreadCreated": {
     "description": "A thread started: its first post, as it is now.",
     "properties": {
@@ -5850,6 +5892,15 @@
      "readThrough": {
       "$ref": "#/components/schemas/PostId",
       "description": "read up to this post"
+     }
+    },
+    "type": "object"
+   },
+   "EventThreadRestored": {
+    "description": "An archived thread restored: as it is now, open again.",
+    "properties": {
+     "thread": {
+      "$ref": "#/components/schemas/Thread"
      }
     },
     "type": "object"
@@ -14908,6 +14959,33 @@
     },
     "type": "object"
    },
+   "RestoreThreadRequest": {
+    "properties": {
+     "thread": {
+      "$ref": "#/components/schemas/ThreadId",
+      "description": "The thread."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "thread"
+    ],
+    "type": "object"
+   },
+   "RestoreThreadResponse": {
+    "description": "What RestoreThread answers: the thread, open again, with the summaries of what it links.",
+    "properties": {
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     },
+     "thread": {
+      "$ref": "#/components/schemas/Thread"
+     }
+    },
+    "type": "object"
+   },
    "RevealSecretRequest": {
     "properties": {
      "secret": {
@@ -17019,6 +17097,15 @@
    },
    "Thread": {
     "properties": {
+     "archivedAt": {
+      "description": "Archived (MB-638): it reads as before, but nothing changes in it, no posts, edits, reactions, link pins or new title, until a person restores it. Unset: open.",
+      "format": "date-time",
+      "type": "string"
+     },
+     "archivedBy": {
+      "$ref": "#/components/schemas/MemberId",
+      "description": "Who archived it."
+     },
      "channel": {
       "$ref": "#/components/schemas/ChannelId"
      },
@@ -31190,6 +31277,15 @@
        "format": "int32",
        "type": "integer"
       }
+     },
+     {
+      "description": "Only archived threads (true) or only open ones (false); unset: both.",
+      "in": "query",
+      "name": "archived",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
      }
     ],
     "responses": {
@@ -31638,6 +31734,104 @@
     "summary": "Mark a thread read, up to a post or all of it.",
     "tags": [
      "ReadStateService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/threads/{thread}:archive": {
+   "post": {
+    "operationId": "archiveThread",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "thread",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ArchiveThreadRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ArchiveThreadResponse"
+        }
+       }
+      },
+      "description": "ArchiveThreadResponse"
+     }
+    },
+    "summary": "Archive a thread (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits, reactions, its link pins, a new title) from anyone, until it's restored; your own pins and read state still work. Its sync pauses. A person's: anyone in the workspace but guests, and in a DM its people.",
+    "tags": [
+     "ThreadService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/threads/{thread}:restore": {
+   "post": {
+    "operationId": "restoreThread",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "thread",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RestoreThreadRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RestoreThreadResponse"
+        }
+       }
+      },
+      "description": "RestoreThreadResponse"
+     }
+    },
+    "summary": "Bring an archived thread back as it was, its sync too. Who may: as for archiving.",
+    "tags": [
+     "ThreadService"
     ]
    }
   },

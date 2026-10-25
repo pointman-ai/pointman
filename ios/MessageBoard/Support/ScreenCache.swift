@@ -73,7 +73,9 @@ extension AppModel {
         let busiest = channels.filter { !$0.isDM && channelCache[$0.id] == nil }.sorted { $0.activity > $1.activity }.prefix(2)
         for c in busiest {
             Task(priority: .utility) {
-                if channelCache[c.id] == nil, let page = try? await api.threads(in: c.id) { channelCache[c.id] = page.threads }
+                if channelCache[c.id] == nil, let page = try? await api.threads(in: c.id, archived: ArchivedLook.current.listed) {
+                    channelCache[c.id] = page.threads                // as its list will ask: the open ones beside a fold (MB-638)
+                }
             }
         }
     }

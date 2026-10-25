@@ -158,7 +158,15 @@ enum V1Models {
                            attachmentCount: Int(t.fileCount ?? 0),
                            sync: t.sync.map { SyncRef(id: $0.id?.number ?? 0, path: $0.path ?? "", paused: $0.paused, threadId: id) },
                            task: linked.task(t.item?.task).map(task),
-                           readThrough: t.readThrough?.number)
+                           readThrough: t.readThrough?.number,
+                           archived: archive(t, linked: linked))
+    }
+
+    /// When a typed thread was archived and by whom (MB-638); nil while it's open.
+    static func archive(_ t: Components.Schemas.Thread, linked: Linked) -> ThreadArchive? {
+        guard let at = BoardV1.seconds(t.archivedAt) else { return nil }
+        let by = linked.member(t.archivedBy).map(member) ?? t.archivedBy?.number.flatMap { Directory.shared.member(id: $0) }
+        return ThreadArchive(at: at, by: by)
     }
 
     /// A typed thread's head and its posts, as the thread screen shows them, with the links pinned to it.
@@ -669,6 +677,7 @@ final class Directory: @unchecked Sendable {
     private var you: String?
 
     func member(_ handle: String) -> Member? { lock.withLock { members[handle] } }
+    func member(id: Int) -> Member? { lock.withLock { members.values.first { $0.id == id } } }
     func channel(_ id: Int) -> Channel? { lock.withLock { channels[id] } }
     /// your handle, once core has said who this app is signed in as
     var me: String? { lock.withLock { you } }
