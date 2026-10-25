@@ -13,7 +13,7 @@ struct PaneView: View {
     private var live: Bool { pane.phase.takesInput && connected }
     private var dim: Bool {
         if case .away = pane.phase { return true }
-        return !connected && pane.phase != .opening && pane.format != .video      // video's frames never go through core
+        return !connected && pane.phase != .opening && !pane.direct              // video's and calls' frames never go through core
     }
 
     var body: some View {
@@ -63,6 +63,9 @@ struct PaneView: View {
         case .video?:
             if let feed = pane.video { PaneVideoView(pane: pane, feed: feed) }         // its frames come to its opener only
             else { ExtensionPane.line("This video was opened on another device.") }
+        case .call?:
+            if let feed = pane.call { PaneCallView(pane: pane, feed: feed) }           // its sound is its opener's only
+            else { ExtensionPane.line("This call was joined on another device.") }
         case nil:
             opening
         }
@@ -88,11 +91,16 @@ struct PaneView: View {
         case .closed(let why):
             return why
         default:
-            if !connected, pane.format != .video { return "Reconnecting…" }
+            if !connected, !pane.direct { return "Reconnecting…" }
             if pane.stale { return "Catching up…" }
             return nil
         }
     }
+}
+
+extension PaneSession {
+    /// its frames go on a direct path only, never through core (video, a call)
+    var direct: Bool { format == .video || format == .call }
 }
 
 /// A pane opened on every machine that runs its extension (`machines = "all"`; EXT-65, James 17979 [18763]: "I would

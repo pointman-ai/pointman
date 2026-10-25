@@ -3717,6 +3717,10 @@ Task { @MainActor in
         await voiceChecks(model: model, nav: nav, main: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "call" {          // just these: KEYS_SMOKE_ONLY=call
+        await callChecks(model: model)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "tracenav" {      // just these: KEYS_SMOKE_ONLY=tracenav
         await traceNavChecks(model: model, main: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -5524,6 +5528,7 @@ Task { @MainActor in
         await workflowsChecks(model: model, nav: nav, window: window)       // workflows by keys (WorkflowKeys.swift, FLOW-4)
         await instructionsChecks(model: model, nav: nav, window: window)    // a pane's instructions (Instructions.swift, FLOW-4)
         await voiceChecks(model: model, nav: nav, main: window)             // an agent's voice picker (VoiceKeys.swift, VOICE-8)
+        await callChecks(model: model)                                      // a call pane's mute, hand and leave (CallKeys.swift, VOICE-10)
         await traceFocusChecks(model: model, nav: nav, window: window)      // a trace's panel keeps its keys (TraceFocus.swift, MB-619)
         await traceNavChecks(model: model, main: window)                    // the trace navigator's keys (TraceNav.swift, EXT-70)
         await controlChecks(model: model, nav: nav, window: window)         // a screen pane controlling its Mac (Control.swift, EXT-60)

@@ -30,6 +30,9 @@ struct DirectKind: Sendable {
                                      attached: "term_attached", info: Data("pointman-term-attach-v1".utf8))
     static let video = DirectKind(route: "video", alpn: Data("pointman/video/1".utf8), attach: "video_attach",
                                   attached: "video_attached", info: Data("pointman-video-attach-v1".utf8))
+    /// a call pane's (docs/dev/call.md, "On the direct paths"): after its attach, sealed frames both ways
+    static let call = DirectKind(route: "call", alpn: Data("pointman/call/1".utf8), attach: "call_attach",
+                                 attached: "call_attached", info: Data("pointman-call-attach-v1".utf8))
 }
 
 /// Which way a terminal's frames go, for its header.
@@ -504,8 +507,8 @@ protocol FrameSocket: TermSocket {
 /// One terminal's bidirectional stream to its node over iroh: the listener's messages, one JSON per line.
 /// The app opens it and writes an empty line first, since the node only sees a stream once something's
 /// written on it, then the node says hello as on the listener. A video pane's stream carries the node's
-/// frames after its attach (FrameSocket).
-final class IrohLink: FrameSocket, RelayAware, IrohUser, @unchecked Sendable {
+/// frames after its attach (FrameSocket); a call pane's, sealed frames both ways (CallSocket).
+final class IrohLink: CallSocket, RelayAware, IrohUser, @unchecked Sendable {
     private let connection: Connection
     private let sending: SendStream
     private let receiving: RecvStream
@@ -570,6 +573,26 @@ final class IrohLink: FrameSocket, RelayAware, IrohUser, @unchecked Sendable {
 
     var pingsItself: Bool { false }
 
+    /// A call's frame up: its length (4 bytes, big-endian), then its bytes; an empty one is the ping.
+    func sendFrame(_ wire: Data) {
+        var framed = Data(capacity: 4 + wire.count)
+        withUnsafeBytes(of: UInt32(wire.count).bigEndian) { framed.append(contentsOf: $0) }
+        framed.append(wire)
+        write(framed)
+    }
+
+    /// A call's frame down, as receiveFrame reads one, but none over a call's 128 KiB (that ends the path).
+    func receiveCallFrame() async throws -> Data {
+        let most = CallFrame.most
+        while buffer.count < 4 { try await read(upTo: most + 4) }
+        let length = buffer.prefix(4).reduce(0) { $0 << 8 | Int($1) }
+        guard length <= most else { throw DirectRefused() }
+        while buffer.count < 4 + length { try await read(upTo: most + 4) }
+        let frame = Data(buffer[buffer.startIndex + 4..<buffer.startIndex + 4 + length])
+        buffer.removeSubrange(buffer.startIndex..<buffer.startIndex + 4 + length)
+        return frame
+    }
+
     /// more of the stream into the buffer; throws when it ended, or past `most` held
     private func read(upTo most: Int) async throws {
         let chunk = try await receiving.read(sizeLimit: 64 << 10)
@@ -592,8 +615,9 @@ final class IrohLink: FrameSocket, RelayAware, IrohUser, @unchecked Sendable {
 
 /// A WebSocket to a node's direct listener: JSON text both ways, the node speaking first. A ping every
 /// 5 s, and a path that hears nothing at all for 15 s (no frame, ack or pong) ends: Wi-Fi can go silent
-/// without a word. A video pane's frames come on it as binary messages (FrameSocket).
-final class DirectSocket: FrameSocket {
+/// without a word. A video pane's frames come on it as binary messages (FrameSocket); a call pane's go both ways
+/// as binary messages (CallSocket).
+final class DirectSocket: CallSocket {
     static var pingEvery: Duration = .seconds(5)
     static var silence: TimeInterval = 15
 
@@ -651,6 +675,21 @@ final class DirectSocket: FrameSocket {
     }
 
     var pingsItself: Bool { true }
+
+    /// A call's frame up: one binary message.
+    func sendFrame(_ wire: Data) {
+        task.send(.data(wire)) { [task] error in
+            if error != nil { task.cancel(with: .goingAway, reason: nil) }
+        }
+    }
+
+    /// A call's frame down; text after the attach is nothing a call's node sends, so the path ends.
+    func receiveCallFrame() async throws -> Data {
+        let message = try await task.receive()
+        heard.now()
+        guard case .data(let data) = message else { throw DirectRefused() }
+        return data
+    }
 
     func close() {
         ping?.cancel()

@@ -276,9 +276,10 @@ final class PaneHub: PaneLink {
         if panes.isEmpty { stopSoon() }
     }
 
-    /// The last slot of a pane went: closed on core in a moment, unless its view is shown again first.
+    /// The last slot of a pane went: closed on core in a moment, unless its view is shown again first. A call's goes at
+    /// once: its panel going is leaving the call, and the mic stops then, not a moment later.
     private func park(_ pane: PaneSession) {
-        guard let r = pane.request, Self.usable(pane) else { retire(pane, why: "its view went"); return }
+        guard let r = pane.request, Self.usable(pane), pane.format != .call else { retire(pane, why: "its view went"); return }
         if let other = parked.removeValue(forKey: r) {
             other.closing.cancel()
             retire(other.pane, why: "parked twice")
@@ -434,8 +435,12 @@ final class PaneHub: PaneLink {
         }
     }
 
-    /// The app went to the background (the iPhone suspends its sockets).
-    func wentAway() { awaySince = Date() }
+    /// The app went to the background (the iPhone suspends its sockets). Not while a call is live: its sound keeps the
+    /// app running (the audio background mode), the stream with it, and opening its pane again would start a new call.
+    func wentAway() {
+        guard !panes.values.contains(where: { $0.format == .call && $0.phase.takesInput }) else { return }
+        awaySince = Date()
+    }
 
     /// Back (the app to the front, the Mac awake): away longer than core holds a pane, so they're opened
     /// again (drawn at once from core's snapshots); a shorter time, each asks for its content again,

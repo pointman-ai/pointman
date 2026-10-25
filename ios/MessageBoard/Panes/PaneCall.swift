@@ -1,0 +1,866 @@
+import CryptoKit
+import Foundation
+import os
+
+// Call panes (docs/dev/call.md; VOICE-10; James, thread 17032 [17048]): sound both ways between this app and the
+// node that runs the call, on a direct path only, as a video pane's frames go. Core opens the pane as a video one,
+// with a fresh key sealed to the machine with kind `call` and the open signed by this device (Panes/PaneVideo.swift);
+// it never hears either way. After `call_attached` every message is a sealed frame, both ways: a binary WebSocket
+// message, or on iroh a 4-byte big-endian length then the bytes, an empty one the ping. Each direction counts its
+// own seq from 0 under the pane's key: 2 the agents' voices down, 3 the mic up, 4 the call's events down (JSON),
+// 5 this app's controls up (JSON). The voices play through a jitter buffer of about 60 ms; the mic is recorded with
+// the system's echo cancelling and goes up as Opus (Panes/CallSound.swift). The view is Panes/PaneCallView.swift.
+// Shared with the Mac.
+
+/// What the node sends and wants (`opened`'s `call`): `down` the agents' voices, `up` the mic, each one Opus packet of
+/// 20 ms a frame.
+struct CallInfo: Equatable, Sendable {
+    struct Sound: Equatable, Sendable {
+        let codec: String
+        let rate: Int
+        let channels: Int
+
+        /// the only rates Opus takes; the node closes an `opus` pane with any other
+        static let opusRates: Set<Int> = [8000, 12000, 16000, 24000, 48000]
+
+        init(codec: String = "opus", rate: Int, channels: Int = 1) {
+            self.codec = codec
+            self.rate = rate
+            self.channels = channels
+        }
+
+        /// nil for one this app can't play or record: v1 is Opus at one of its rates, mono or stereo
+        init?(_ v: Components.Schemas.PaneCtlFrameOpenedAudio?) {
+            guard let v, v.codec == "opus", let rate = v.rate.map(Int.init), Self.opusRates.contains(rate),
+                  let channels = v.channels.map(Int.init), (1...2).contains(channels) else { return nil }
+            self.init(rate: rate, channels: channels)
+        }
+
+        /// samples in one 20 ms packet, each channel
+        var frameCount: Int { rate / 50 }
+    }
+
+    let down: Sound
+    let up: Sound
+
+    init(down: Sound, up: Sound) {
+        self.down = down
+        self.up = up
+    }
+
+    /// nil when `opened` has no `call`, or either way isn't one this app does (stream.proto's PaneCtlFrame.Opened.Call)
+    init?(_ c: Components.Schemas.PaneCtlFrameOpenedCall?) {
+        guard let c, let down = Sound(c.down), let up = Sound(c.up) else { return nil }
+        self.init(down: down, up: up)
+    }
+}
+
+/// A call's frames on the wire (docs/dev/call.md, "On the direct paths"): the nonce (the direction as a big-endian
+/// u32, then the seq as a big-endian u64) ‖ ciphertext ‖ tag, ChaCha20-Poly1305 under the pane's key with no
+/// associated data. A sound frame seals `captured_ms ‖ seq ‖ one Opus packet`; an event or a control seals its JSON.
+enum CallFrame {
+    static let sound: UInt32 = 2
+    static let mic: UInt32 = 3
+    static let event: UInt32 = 4
+    static let control: UInt32 = 5
+    /// a frame bigger than this ends its path
+    static let most = 128 << 10
+    /// libopus's largest packet, down or up
+    static let mostOpus = 4000
+    /// a control's JSON, at most
+    static let mostControl = 4 << 10
+    /// captured_ms, seq
+    static let soundHeader = 8 + 8
+
+    /// A sound frame's inside: when its first sample was captured (Unix ms), its seq, and one Opus packet.
+    struct Sound: Equatable, Sendable {
+        let capturedMs: UInt64
+        let seq: UInt64
+        let opus: Data
+    }
+
+    struct Unreadable: Error {}
+
+    /// Its nonce's direction and seq, read before any crypto: nil for one too short or too long to be a frame.
+    static func place(_ wire: Data) -> (direction: UInt32, seq: UInt64)? {
+        guard wire.count >= 12 + 16, wire.count <= most else { return nil }
+        return (UInt32(VideoFrame.number(wire, at: 0, 4)), VideoFrame.number(wire, at: 4, 8))
+    }
+
+    /// `plain` sealed as it goes on the wire, under the direction's nonce for `seq`.
+    static func seal(_ plain: Data, direction: UInt32, seq: UInt64, key: SymmetricKey) throws -> Data {
+        try ChaChaPoly.seal(plain, using: key, nonce: TermCipher.nonce(direction: direction, seq: seq)).combined
+    }
+
+    /// What a frame of `direction` seals, once its tag checks under its own nonce.
+    static func open(_ wire: Data, direction: UInt32, key: SymmetricKey) throws -> (seq: UInt64, plain: Data) {
+        guard let place = place(wire), place.direction == direction else { throw Unreadable() }
+        return (place.seq, try ChaChaPoly.open(try ChaChaPoly.SealedBox(combined: wire), using: key))
+    }
+
+    /// A sound frame of `direction` (2 down, 3 up), whose inner seq is its nonce's and whose packet is one.
+    static func openSound(_ wire: Data, direction: UInt32 = sound, key: SymmetricKey) throws -> Sound {
+        let (seq, plain) = try open(wire, direction: direction, key: key)
+        guard plain.count > soundHeader, plain.count <= soundHeader + mostOpus, VideoFrame.number(plain, at: 8, 8) == seq else {
+            throw Unreadable()
+        }
+        return Sound(capturedMs: VideoFrame.number(plain, at: 0, 8), seq: seq, opus: Data(plain.dropFirst(soundHeader)))
+    }
+
+    /// A sound frame as it goes: the mic's up (3), or the node's down (2) for tests and stand-ins.
+    static func sealSound(_ s: Sound, direction: UInt32 = mic, key: SymmetricKey) throws -> Data {
+        var plain = Data(capacity: soundHeader + s.opus.count)
+        withUnsafeBytes(of: s.capturedMs.bigEndian) { plain.append(contentsOf: $0) }
+        withUnsafeBytes(of: s.seq.bigEndian) { plain.append(contentsOf: $0) }
+        plain.append(s.opus)
+        return try seal(plain, direction: direction, seq: s.seq, key: key)
+    }
+
+    /// An event (4) or a control (5): a JSON object.
+    static func openJSON(_ wire: Data, direction: UInt32 = event, key: SymmetricKey) throws -> (seq: UInt64, object: [String: Any]) {
+        let (seq, plain) = try open(wire, direction: direction, key: key)
+        guard let object = (try? JSONSerialization.jsonObject(with: plain)) as? [String: Any] else { throw Unreadable() }
+        return (seq, object)
+    }
+
+    /// A JSON object sealed for `direction`, its keys sorted so the same object seals the same.
+    static func sealJSON(_ object: [String: Any], direction: UInt32 = control, seq: UInt64, key: SymmetricKey) throws -> Data {
+        try seal(try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), direction: direction, seq: seq, key: key)
+    }
+}
+
+/// One way's seq, counted from 0 and never used twice: each frame sealed under the pane's key takes the next.
+struct CallSeq {
+    private(set) var next: UInt64 = 0
+
+    mutating func take() -> UInt64 {
+        defer { next += 1 }
+        return next
+    }
+}
+
+// MARK: - what the call says (direction 4)
+
+/// The call as its events tell it (docs/dev/call.md, "Events"): who's in it, who's talking, the captions, what the
+/// agents show, and how it ended. Events have no seq of their own here: each shows as it comes. A kind or a field
+/// this app doesn't know is passed over.
+struct CallRoom: Equatable {
+    enum Role: String, Equatable {
+        case person, agent
+    }
+
+    struct Member: Equatable, Identifiable {
+        let handle: String
+        var role: Role
+        var speaking = false
+        /// a hand up, from the call's `floor` (raised by an agent, or another person); this app's own is CallFeed.hand
+        var hand = false
+
+        var id: String { handle }
+    }
+
+    struct Caption: Equatable, Identifiable {
+        let id: String
+        let handle: String
+        var text: String
+        var final: Bool
+        /// its final came shorter than what was being heard before: the agent was cut off there (a barge-in)
+        var cut = false
+    }
+
+    /// what an agent showed mid-call: one block, replaced by another with its id
+    struct Shown: Equatable, Identifiable {
+        let handle: String?
+        let block: JSONValue
+
+        var id: String { block.object?["id"]?.string ?? "" }
+    }
+
+    struct Ended: Equatable {
+        /// `ended`, `error` or `shutdown`
+        let reason: String
+        /// who ended it for everyone (with `ended`)
+        let by: String?
+    }
+
+    /// in the order they joined
+    private(set) var members: [Member] = []
+    /// in the order each was first heard: the newest last
+    private(set) var captions: [Caption] = []
+    /// the newest last
+    private(set) var shown: [Shown] = []
+    private(set) var ended: Ended?
+
+    /// captions kept, and blocks
+    static let mostCaptions = 200
+    static let mostShown = 20
+
+    /// What an event changes. `flush` is the sound's: it changes nothing here, and its `through` comes back (nil when
+    /// it has none) so the player drops what it holds; every other event gives nil.
+    @discardableResult
+    mutating func take(_ event: [String: Any]) -> Flush? {
+        let handle = (event["handle"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        switch event["kind"] as? String {
+        case "joined":
+            guard let handle else { return nil }
+            let role = (event["role"] as? String).flatMap(Role.init) ?? .person
+            if let i = members.firstIndex(where: { $0.handle == handle }) { members[i].role = role }
+            else { members.append(Member(handle: handle, role: role)) }
+        case "left":
+            guard let handle else { return nil }
+            members.removeAll { $0.handle == handle }
+        case "members":
+            // a replay's first (each path that attaches, voicelab [20416]): the whole list; anyone not in it has left. Who's
+            // talking and whose hand is up come after it, in `speaking` and `floor`
+            guard let list = event["members"] as? [Any] else { return nil }
+            var seen = Set<String>()
+            members = list.compactMap { m -> Member? in
+                guard let m = m as? [String: Any], let h = m["handle"] as? String, !h.isEmpty, seen.insert(h).inserted else { return nil }
+                return Member(handle: h, role: (m["role"] as? String).flatMap(Role.init) ?? .person)
+            }
+        case "speaking":
+            guard let handle, let on = event["on"] as? Bool else { return nil }
+            if let i = members.firstIndex(where: { $0.handle == handle }) { members[i].speaking = on }
+            else if on { members.append(Member(handle: handle, role: .person, speaking: true)) }     // heard before its joined
+        case "caption":
+            guard let handle, let id = event["id"] as? String, !id.isEmpty, let text = event["text"] as? String else { return nil }
+            let final = event["final"] as? Bool ?? false
+            if let i = captions.firstIndex(where: { $0.id == id }) {
+                guard !captions[i].final else { return nil }                 // after its final, nothing more
+                let before = captions[i].text
+                captions[i].text = text
+                captions[i].final = final
+                captions[i].cut = final && Self.cutShort(text, from: before)
+            } else {
+                captions.append(Caption(id: id, handle: handle, text: text, final: final))
+                if captions.count > Self.mostCaptions { captions.removeFirst(captions.count - Self.mostCaptions) }
+            }
+        case "block":
+            guard case .object(let b)? = PaneJSON.value(event["block"]), let id = b["id"]?.string, !id.isEmpty else { return nil }
+            let new = Shown(handle: handle, block: .object(b))
+            if let i = shown.firstIndex(where: { $0.id == id }) { shown[i] = new }
+            else {
+                shown.append(new)
+                if shown.count > Self.mostShown { shown.removeFirst(shown.count - Self.mostShown) }
+            }
+        case "floor":
+            // who has a hand up (the conductor's, VOICE-11): drawn when it says, passed over when it doesn't
+            guard let hands = event["hands"] as? [Any] else { return nil }
+            let up = Set(hands.compactMap { $0 as? String })
+            for i in members.indices { members[i].hand = up.contains(members[i].handle) }
+        case "flush":
+            return Flush(through: (event["through"] as? NSNumber).map { $0.uint64Value })
+        case "ended":
+            ended = Ended(reason: event["reason"] as? String ?? "ended", by: event["by"] as? String)
+            hush()
+        default:
+            break
+        }
+        return nil
+    }
+
+    /// A barge-in: the node dropped the agent's voice through `through` (none: all of it).
+    struct Flush: Equatable {
+        let through: UInt64?
+    }
+
+    /// The final holds less than what was heard before it: the start of it, cut off (voicelab, 17032 [17581]).
+    static func cutShort(_ final: String, from partial: String) -> Bool {
+        let f = final.trimmingCharacters(in: .whitespaces), p = partial.trimmingCharacters(in: .whitespaces)
+        return f.count < p.count && p.hasPrefix(f)
+    }
+
+    /// who's talking now
+    var speaking: [String] { members.filter(\.speaking).map(\.handle) }
+
+    /// Nobody's talking: the call's sound stopped here. Ended, nobody's hand is up either.
+    mutating func hush() {
+        for i in members.indices {
+            members[i].speaking = false
+            if ended != nil { members[i].hand = false }
+        }
+    }
+
+    /// What `ended` says in words: who ended it, or why.
+    static func words(_ e: Ended, me: String?) -> String {
+        switch e.reason {
+        case "error": return "The call ended: something went wrong on its machine."
+        case "shutdown": return "The call ended: its machine stopped it."
+        default:
+            guard let by = e.by else { return "The call ended." }
+            return by == me ? "You ended the call." : "@\(by) ended the call."
+        }
+    }
+}
+
+// MARK: - the voices' jitter buffer
+
+/// The agents' voices, held about 60 ms before they play (docs/dev/call.md, "The app plays"), so a frame that comes a
+/// little late still plays in its place. Packets go in by seq as they're decoded; the player pulls samples as the
+/// sound card wants them. One at or below what has played (or was flushed) is dropped. Run dry, it waits until 60 ms
+/// are held again. More than `most` held (a burst after a stall), the oldest go. A flush (a barge-in) drops what it
+/// holds through that seq. Plain values, so the tests run it without a sound card; the player takes it under a lock.
+struct CallJitter {
+    /// samples a second, and channels (interleaved)
+    let rate: Int
+    let channels: Int
+    /// held before playing starts, and again after it runs dry
+    let target: Int
+    /// held at most; past it the oldest go
+    let most: Int
+
+    private var queue: [(seq: UInt64, samples: [Float])] = []
+    /// the packet playing now, and how far into it
+    private var current: (seq: UInt64, samples: [Float], at: Int)?
+    /// the last seq played, or flushed: nothing at or below it plays
+    private(set) var floor: UInt64?
+    private(set) var playing = false
+    /// samples (each channel's) held, not counting what's left of the current packet
+    private(set) var held = 0
+    /// counts, for the call's line and the tests
+    private(set) var dropped = 0
+    private(set) var underruns = 0
+
+    init(rate: Int, channels: Int = 1, target: Double = 0.06, most: Double = 0.5) {
+        self.rate = rate
+        self.channels = max(1, channels)
+        self.target = Int(Double(rate) * target)
+        self.most = Int(Double(rate) * most)
+    }
+
+    /// A packet's samples (interleaved): false when it was dropped (old, a copy, or empty).
+    @discardableResult
+    mutating func put(_ seq: UInt64, _ samples: [Float]) -> Bool {
+        guard !samples.isEmpty, floor.map({ seq > $0 }) ?? true, current?.seq != seq,
+              !queue.contains(where: { $0.seq == seq }) else {
+            dropped += 1
+            return false
+        }
+        let i = queue.firstIndex { $0.seq > seq } ?? queue.endIndex
+        queue.insert((seq, samples), at: i)
+        held += samples.count / channels
+        while held > most, !queue.isEmpty {                                  // far behind: catch up
+            let old = queue.removeFirst()
+            held -= old.samples.count / channels
+            floor = max(floor ?? 0, old.seq)
+            dropped += 1
+        }
+        return true
+    }
+
+    /// A barge-in: what's held through `through` goes (all of it without one), and anything older still coming.
+    mutating func flush(through: UInt64?) {
+        if let through {
+            floor = max(floor ?? 0, through)
+            if let c = current, c.seq <= through { current = nil }
+            let gone = queue.filter { $0.seq <= through }
+            queue.removeAll { $0.seq <= through }
+            held -= gone.reduce(0) { $0 + $1.samples.count / channels }
+        } else {
+            if let last = queue.last?.seq ?? current?.seq { floor = max(floor ?? 0, last) }
+            queue.removeAll()
+            current = nil
+            held = 0
+        }
+        if current == nil, queue.isEmpty { playing = false }
+    }
+
+    /// `frames` samples of each channel into `out` (interleaved): what's due, else silence while it fills up.
+    mutating func pull(into out: UnsafeMutablePointer<Float>, frames: Int) {
+        var written = 0
+        let want = frames * channels
+        if !playing {
+            guard held >= target, !queue.isEmpty else {
+                out.update(repeating: 0, count: want)
+                return
+            }
+            playing = true
+        }
+        while written < want {
+            if current == nil {
+                guard !queue.isEmpty else {                                  // run dry: silence, and fill up again
+                    playing = false
+                    underruns += 1
+                    break
+                }
+                let next = queue.removeFirst()
+                held -= next.samples.count / channels
+                floor = max(floor ?? 0, next.seq)
+                current = (next.seq, next.samples, 0)
+            }
+            guard let c = current else { break }
+            let n = min(want - written, c.samples.count - c.at)
+            c.samples.withUnsafeBufferPointer { src in
+                (out + written).update(from: src.baseAddress! + c.at, count: n)
+            }
+            written += n
+            current = c.at + n >= c.samples.count ? nil : (c.seq, c.samples, c.at + n)
+        }
+        if written < want { (out + written).update(repeating: 0, count: want - written) }
+    }
+
+    /// For tests: `frames` samples of each channel, as an array.
+    mutating func pull(_ frames: Int) -> [Float] {
+        var out = [Float](repeating: 0, count: frames * channels)
+        out.withUnsafeMutableBufferPointer { pull(into: $0.baseAddress!, frames: frames) }
+        return out
+    }
+}
+
+// MARK: - the call's paths
+
+/// One call pane's sound and events: the path it finds and keeps, the voices it plays, the mic it sends, and what
+/// the call says. One path at a time, as a video pane's: a mic frame is sealed once and sent on every attached path,
+/// which is this one.
+@MainActor @Observable
+final class CallFeed {
+    /// the path, while one's attached
+    private(set) var path: TermPath?
+    /// none attached for `noPathAfter` since it opened or the last one dropped: it says so, and keeps trying
+    private(set) var noPath = false
+    private(set) var info: CallInfo?
+    /// what the call's events have said
+    private(set) var room = CallRoom()
+    /// the mic: off, nothing goes up and no seq is spent
+    private(set) var muted = false
+    /// this person's hand
+    private(set) var hand = false
+    /// the sound couldn't start (no microphone, it was refused, the format): why, in a few words
+    private(set) var soundProblem: String?
+    /// when the first path attached: the call's clock
+    private(set) var since: Date?
+    /// this person's handle, as the call names them (`viewer.person`): a `floor` without it lowers their hand
+    var me: String?
+
+    nonisolated let paneID: String
+    let machine: String
+
+    static var noPathAfter: Duration = .seconds(10)
+    /// an iroh path gets an empty frame this often, and goes after this long unheard
+    static var pingEvery: TimeInterval = 5
+    static var silence: TimeInterval = 15
+    static var ownAddresses: () -> Set<String> = LocalAddresses.mine
+    /// the sound card's side: the real one in the apps, a stand-in in tests and keys-smoke (never the microphone there)
+    static var makeSound: @MainActor (CallInfo, CallSoundEnds) -> CallSoundIO = { info, ends in CallSound(info, ends: ends) }
+
+    @ObservationIgnored private let key: SymmetricKey
+    @ObservationIgnored private let dial: (URL) -> TermSocket
+    @ObservationIgnored private let iroh: @Sendable (String, String?) async throws -> TermSocket
+    @ObservationIgnored private var direct: DirectInfo?
+    @ObservationIgnored private var link: CallSocket?
+    @ObservationIgnored private var reading: Task<Void, Never>?
+    @ObservationIgnored private var watching: Task<Void, Never>?
+    @ObservationIgnored private var attaching: Task<Void, Never>?
+    @ObservationIgnored private var noPathClock: Task<Void, Never>?
+    @ObservationIgnored private var tries = 0
+    @ObservationIgnored private var stopped = false
+    /// the node's voices and events, each taken once by seq, whichever path brings it
+    @ObservationIgnored private let soundGate = VideoSeqGate()
+    @ObservationIgnored private let eventGate = VideoSeqGate()
+    /// this app's two ways up
+    @ObservationIgnored private var micSeq = CallSeq()
+    @ObservationIgnored private var controlSeq = CallSeq()
+    /// mute and hand were said by this person: each path that attaches hears where they are now, so one sent on a path
+    /// that died on the way still arrives
+    @ObservationIgnored private var muteSaid = false
+    @ObservationIgnored private var handSaid = false
+    @ObservationIgnored private var sound: CallSoundIO?
+    @ObservationIgnored private let player = CallPlayerSink()
+
+    init(paneID: String, machine: String, key: SymmetricKey,
+         dial: @escaping (URL) -> TermSocket = { DirectSocket(url: $0, most: CallFrame.most + 64) },
+         iroh: @escaping @Sendable (String, String?) async throws -> TermSocket = { try await IrohPaths.dial(node: $0, relay: $1, .call) }) {
+        self.paneID = paneID
+        self.machine = machine
+        self.key = key
+        self.dial = dial
+        self.iroh = iroh
+    }
+
+    // MARK: from core
+
+    /// `opened`: what the call sends and wants, and where the node can be reached. Sound starts, then the path.
+    func opened(_ opened: Components.Schemas.PaneCtlFrameOpened) {
+        guard !stopped else { return }
+        info = CallInfo(opened.call)
+        direct = DirectInfo(opened.direct)
+        if let info { startSound(info) } else { soundProblem = "This call's sound isn't one this app can play." }
+        startNoPathClock()
+        attachSoon()
+    }
+
+    /// `paneCtl direct`: where the node can be reached now. With no path attached it's tried at once.
+    func reachable(_ said: Components.Schemas.PaneCtlFrameDirect) {
+        guard !stopped, let info = DirectInfo(said.direct) else { return }
+        direct = info
+        guard link == nil else { return }
+        attaching?.cancel()
+        attaching = nil
+        tries = 0
+        attachSoon()
+    }
+
+    /// The pane closed (or this app left): the path, the mic and the voices stop.
+    func stop() {
+        stopped = true
+        attaching?.cancel()
+        noPathClock?.cancel()
+        reading?.cancel()
+        watching?.cancel()
+        link?.close()
+        link = nil
+        path = nil
+        sound?.stop()
+        sound = nil
+        player.jitter = nil
+        room.hush()
+    }
+
+    /// the call ended for everyone: a pane closed after it isn't opened again
+    var ended: Bool { room.ended != nil }
+
+    // MARK: the controls (direction 5)
+
+    /// Mute: no mic goes up and no seq is spent; the node hears `{"kind": "mute", "on"}`.
+    func setMuted(_ on: Bool) {
+        guard on != muted else { return }
+        muted = on
+        muteSaid = true
+        sound?.muted = on
+        sendControl(["kind": "mute", "on": on])
+    }
+
+    /// Raise or lower this person's hand: the node hears `{"kind": "hand", "up"}`.
+    func setHand(_ up: Bool) {
+        guard up != hand else { return }
+        hand = up
+        handSaid = true
+        sendControl(["kind": "hand", "up": up])
+    }
+
+    /// A control, sealed once with the next seq, on the path; with none attached it waits for one (`resay`).
+    private func sendControl(_ object: [String: Any]) {
+        guard !stopped, let link,
+              let wire = try? CallFrame.sealJSON(object, direction: CallFrame.control, seq: controlSeq.take(), key: key) else { return }
+        link.sendFrame(wire)
+    }
+
+    /// A path just attached: where mute and hand are now, if this person ever said (cairn, 17032 [20412]).
+    private func resay() {
+        if muteSaid { sendControl(["kind": "mute", "on": muted]) }
+        if handSaid { sendControl(["kind": "hand", "up": hand]) }
+    }
+
+    // MARK: the mic (direction 3)
+
+    /// One Opus packet from the mic: sealed once with the next seq, sent on the path. Muted, with no path, or after the
+    /// call ended, it goes nowhere and spends no seq.
+    func mic(_ opus: Data, capturedMs: UInt64) {
+        guard !stopped, !muted, room.ended == nil, let link, !opus.isEmpty, opus.count <= CallFrame.mostOpus else { return }
+        let seq = micSeq.take()
+        guard let wire = try? CallFrame.sealSound(CallFrame.Sound(capturedMs: capturedMs, seq: seq, opus: opus), direction: CallFrame.mic, key: key)
+        else { return }
+        link.sendFrame(wire)
+    }
+
+    /// the mic's next seq: how many frames have gone up
+    var micSent: UInt64 { micSeq.next }
+
+    // MARK: the sound card
+
+    private func startSound(_ info: CallInfo) {
+        guard sound == nil else { return }
+        player.jitter = CallJitterBox(rate: info.down.rate, channels: info.down.channels)
+        let ends = CallSoundEnds(player: player, mic: { [weak self] opus, at in
+            Task { @MainActor in self?.mic(opus, capturedMs: at) }
+        }, failed: { [weak self] why in
+            Task { @MainActor in self?.soundProblem = why }
+        })
+        let made = Self.makeSound(info, ends)
+        made.muted = muted
+        sound = made
+        made.start()
+    }
+
+    // MARK: the path
+
+    private func attachSoon(after wait: Duration = .zero) {
+        guard !stopped, attaching == nil, link == nil, let direct else { return }
+        let attachKey = TermAttach.key(key, .call), id = paneID, dial = dial, iroh = iroh, mine = Self.ownAddresses()
+        attaching = Task { [weak self] in
+            if wait > .zero { try? await Task.sleep(for: wait) }
+            guard !Task.isCancelled else { return }
+            let won = await TermAttach.race(direct, id: id, key: attachKey, .call, mine: mine, dial: dial, iroh: iroh)
+            guard let self, !Task.isCancelled else { won?.socket.close(); return }
+            self.attaching = nil
+            if let won, let socket = won.socket as? CallSocket {
+                self.attached(socket, won.path)
+            } else {
+                won?.socket.close()
+                self.tryAgain()
+            }
+        }
+    }
+
+    /// Again after 1, 2 and 4 s, then every 5 s while it's open.
+    private func tryAgain() {
+        tries += 1
+        attachSoon(after: .seconds(min(5, 1 << min(tries - 1, 3))))
+    }
+
+    private func attached(_ socket: CallSocket, _ kind: TermPath) {
+        guard !stopped, link == nil else { socket.close(); return }
+        link = socket
+        path = (socket as? RelayAware).map { $0.relayed ? .relayed : .peer } ?? kind
+        tries = 0
+        noPath = false
+        noPathClock?.cancel()
+        noPathClock = nil
+        if since == nil { since = Date() }
+        resay()                                                          // what was said while no path, or a dying one, had it
+        let heard = VideoHeard(), key = key, soundGate = soundGate, eventGate = eventGate, player = player
+        let taken: @Sendable ([String: Any]) -> Void = { [weak self] event in Task { @MainActor in self?.take(event) } }
+        reading = Task.detached { [weak self] in
+            await Self.read(socket, key: key, soundGate: soundGate, eventGate: eventGate, player: player, heard: heard, event: taken)
+            await self?.lost(socket)
+        }
+        watching = Task { [weak self] in
+            var pinged = Date()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !Task.isCancelled, self.link === socket else { return }
+                if let iroh = socket as? RelayAware {           // iroh may punch through after a relayed start
+                    let now: TermPath = iroh.relayed ? .relayed : .peer
+                    if self.path != now { self.path = now }
+                }
+                guard !socket.pingsItself else { continue }      // a WebSocket pings and finds silence itself
+                if heard.since > Self.silence { self.lost(socket); return }
+                if Date().timeIntervalSince(pinged) >= Self.pingEvery {
+                    socket.sendFrame(Data())                      // iroh's ping: an empty frame, answered with one
+                    pinged = Date()
+                }
+            }
+        }
+    }
+
+    /// One path's frames, off the main thread, until it ends or brings what isn't the node's to send: a frame that
+    /// doesn't open under the key with the direction and seq its nonce gives, a direction that's this app's (3, 5), one
+    /// over 128 KiB, or text. That path goes, not the pane. Voices go to the player as they come; events, each once,
+    /// to the main thread.
+    nonisolated static func read(_ socket: CallSocket, key: SymmetricKey, soundGate: VideoSeqGate, eventGate: VideoSeqGate,
+                                 player: CallPlayerSink, heard: VideoHeard, event: @escaping @Sendable ([String: Any]) -> Void) async {
+        while !Task.isCancelled {
+            guard let wire = try? await socket.receiveCallFrame() else { return }
+            heard.now()
+            if wire.isEmpty { continue }                                  // iroh's answer to a ping
+            guard let (direction, seq) = CallFrame.place(wire) else { return }
+            switch direction {
+            case CallFrame.sound:
+                guard soundGate.fresh(seq) else { continue }              // another path's copy, or late: unopened
+                guard let frame = try? CallFrame.openSound(wire, key: key) else { return }
+                if soundGate.take(frame.seq) { player.take(frame) }
+            case CallFrame.event:
+                guard eventGate.fresh(seq) else { continue }
+                guard let (_, object) = try? CallFrame.openJSON(wire, direction: CallFrame.event, key: key) else { return }
+                guard eventGate.take(seq) else { continue }
+                if object["kind"] as? String == "flush" {                 // the player's at once, not after the main thread
+                    player.flush(through: (object["through"] as? NSNumber).map { $0.uint64Value })
+                }
+                event(object)
+            default:
+                return                                                    // the app's own directions, or none of a call's
+            }
+        }
+    }
+
+    /// An event the path brought, in the order it came. A `floor` says whose hands are up, this person's too: called
+    /// on, theirs comes down.
+    private func take(_ event: [String: Any]) {
+        guard !stopped else { return }
+        room.take(event)
+        if event["kind"] as? String == "floor", let me, let hands = event["hands"] as? [Any] {
+            hand = hands.contains { $0 as? String == me }
+        }
+        if room.ended != nil, let sound {                                 // ended: the mic and voices stop now (cairn, [20412])
+            sound.stop()
+            self.sound = nil
+            player.jitter = nil
+        }
+    }
+
+    /// The path ended, went silent or brought what doesn't open: look for one again.
+    private func lost(_ socket: CallSocket) {
+        guard link === socket else { return }
+        link = nil
+        path = nil
+        room.hush()                                                      // no path, no voice: no face stays lit
+        reading?.cancel()
+        watching?.cancel()
+        socket.close()
+        startNoPathClock()
+        tryAgain()
+    }
+
+    private func startNoPathClock() {
+        guard !stopped, noPathClock == nil, !noPath else { return }
+        let wait = Self.noPathAfter
+        noPathClock = Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            guard let self, !Task.isCancelled else { return }
+            self.noPathClock = nil
+            if self.link == nil { self.noPath = true }
+        }
+    }
+
+    #if DEBUG
+    /// The call as if a node had said it (keys-smoke's checks and renders, the render tests): events taken as if they
+    /// came on a path, and a path shown as attached. Never from a node, and no sound card.
+    func stage(_ events: [[String: Any]], info: CallInfo = CallInfo(down: .init(rate: 48000), up: .init(rate: 16000)), since: Date = Date()) {
+        noPathClock?.cancel()
+        noPathClock = nil
+        noPath = false
+        self.info = info
+        path = .home
+        self.since = since
+        for e in events { room.take(e) }
+    }
+    #endif
+
+    // MARK: words
+
+    /// Its header: how long it's been going and how the path's going.
+    func line(now: Date = Date()) -> String {
+        if let ended = room.ended { return CallRoom.words(ended, me: nil) }
+        guard let path else {
+            return noPath ? ["No direct path to \(machine)", IrohPaths.home.problem].compactMap { $0 }.joined(separator: " · ") : "connecting…"
+        }
+        var parts: [String] = []
+        if let since { parts.append(Self.clock(now.timeIntervalSince(since))) }
+        parts.append(path == .relayed ? "via relay" : "direct")
+        return parts.joined(separator: " · ")
+    }
+
+    /// "0:42", "12:05", "1:02:09"
+    static func clock(_ seconds: TimeInterval) -> String {
+        let s = max(0, Int(seconds))
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+/// The voices' jitter buffer behind a lock: the reader puts packets in from its thread, the sound card pulls from its
+/// own, and a flush comes from the reader too.
+final class CallJitterBox: Sendable {
+    private let state: OSAllocatedUnfairLock<CallJitter>
+    let rate: Int
+    let channels: Int
+
+    init(rate: Int, channels: Int) {
+        state = OSAllocatedUnfairLock(initialState: CallJitter(rate: rate, channels: channels))
+        self.rate = rate
+        self.channels = max(1, channels)
+    }
+
+    func put(_ seq: UInt64, _ samples: [Float]) { state.withLock { _ = $0.put(seq, samples) } }
+
+    func flush(through: UInt64?) { state.withLock { $0.flush(through: through) } }
+
+    /// on the sound card's thread: no allocation, one short lock
+    func pull(into out: UnsafeMutablePointer<Float>, frames: Int) {
+        state.withLockUnchecked { $0.pull(into: out, frames: frames) }
+    }
+
+    var snapshot: CallJitter { state.withLock { $0 } }
+}
+
+/// Where the reader hands the voices: decoded off the reader's thread, then into the jitter buffer by seq.
+final class CallPlayerSink: @unchecked Sendable {
+    private let lock = NSLock()
+    private var box: CallJitterBox?
+    private var decoder: OpusDecoder?
+    private let queue = DispatchQueue(label: "ai.aurelio.messageboard.call.decode", qos: .userInteractive)
+
+    var jitter: CallJitterBox? {
+        get { lock.withLock { box } }
+        set { lock.withLock { box = newValue; decoder = nil } }
+    }
+
+    /// a voice packet, in seq order: decoded on its own queue, then held to play
+    func take(_ frame: CallFrame.Sound) {
+        queue.async { [self] in
+            guard let box = jitter else { return }
+            let dec = lock.withLock { () -> OpusDecoder? in
+                if decoder == nil { decoder = OpusDecoder(rate: box.rate, channels: box.channels) }
+                return decoder
+            }
+            guard let samples = dec?.decode(frame.opus) else { return }
+            box.put(frame.seq, samples)
+        }
+    }
+
+    /// A barge-in: on the decode queue too, so a packet decoding now can't land after the flush.
+    func flush(through: UInt64?) {
+        queue.async { [self] in jitter?.flush(through: through) }
+    }
+
+    /// waits for what's decoding (tests)
+    func settle() { queue.sync {} }
+}
+
+/// What the sound card hands back to the call: the player to pull the voices from, the mic's packets, and a failure.
+struct CallSoundEnds: Sendable {
+    let player: CallPlayerSink
+    /// one Opus packet of `up`, and when its first sample was captured (Unix ms)
+    let mic: @Sendable (Data, UInt64) -> Void
+    let failed: @Sendable (String) -> Void
+}
+
+/// The sound card's side of a call: the real one (CallSound), or a stand-in.
+@MainActor
+protocol CallSoundIO: AnyObject {
+    var muted: Bool { get set }
+    func start()
+    func stop()
+}
+
+/// A path a call's frames go on once attached: binary both ways (docs/dev/call.md, "On the direct paths").
+protocol CallSocket: FrameSocket {
+    /// one sealed frame, or an empty one (iroh's ping)
+    func sendFrame(_ wire: Data)
+    /// the next frame; throws when the path ends, or when it brings text
+    func receiveCallFrame() async throws -> Data
+}
+
+/// A call opens only when this device asked for one in this run (loupe, 17032 [20398]): the Call menu or `/voice …` sent
+/// from here, a voice post's button tapped here, or Join on a call panel. A call panel that comes back with a layout (a
+/// cold launch, a layout that arrives late, another device's shared one) asked for nothing, so it opens no call and no
+/// mic: it says so and offers Join (CallNotJoinedView). An ask is taken by the one open it lets through, or goes after
+/// two minutes (a command whose answer opened nothing).
+@MainActor
+enum CallAsk {
+    static var window: TimeInterval = 120
+    private static var at: Date?
+    /// the panels whose call was refused: a view of one drawn again (a tab switched back, a panel moved) doesn't take a
+    /// later ask meant for another; only its Join does
+    static var refused: Set<UUID> = []
+
+    static func arm(now: Date = Date()) { at = now }
+
+    /// true once, for an ask within the window; the ask is gone after either way
+    static func take(now: Date = Date()) -> Bool {
+        defer { at = nil }
+        guard let at else { return false }
+        return now.timeIntervalSince(at) <= window
+    }
+}
+
+/// A call pane's open refused because nobody on this device asked for a call.
+struct CallNotJoined: LocalizedError {
+    var errorDescription: String? { "Not joined on this device: start or join the call here to open it." }
+}
+
+extension AppModel {
+    /// A call pane (docs/dev/call.md, "Opening one: exactly as a video pane"): its key sealed with kind `call`.
+    func openCallPane(_ r: PaneRequest, api: API) async throws -> PaneOpened {
+        try await openDirectPane(r, api: api, kind: .call)
+    }
+}

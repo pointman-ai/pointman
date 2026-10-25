@@ -17,8 +17,9 @@
 #   - anywhere (most actions): its first key takes ctrl, opt or cmd, or is f1 to f12, so it never takes
 #     what you type. Later keys of a sequence can be any.
 #   - in one place: list.* (the thread list), needs.* (Needs you's selected row), post.* (a selected post),
-#     pinned.* (Pinned's selected row), sidebar.* (the sidebar) and files.* (a file open full size) are taken only
-#     while that place has the focus, never while you type, so they can be a key on its own: "j", "shift+/" (?).
+#     pinned.* (Pinned's selected row), sidebar.* (the sidebar), files.* (a file open full size) and call.* (a call's
+#     panel) are taken only while that place has the focus, never while you type, so they can be a key on its own:
+#     "j", "shift+/" (?).
 #   - not in a terminal: a terminal keeps every key without cmd (ctrl+w, ctrl+c, ctrl+h are the shell's
 #     and Neovim's there), as in Ghostty; ⌘ keys still work, and so do keys you set yourself, as Ghostty's
 #     keybinds do (James, thread 1018 [7106]).
@@ -1288,6 +1289,29 @@ id = "voice.close"
 name = "Close the Picker"
 keys = ["escape"]
 doc = "Close it without picking"
+on = ["mac"]
+
+# In a call (call.*): a call pane's keys while its panel has the focus (VOICE-10)
+
+[[action]]
+id = "call.mute"
+name = "Mute or Unmute"
+keys = ["m"]
+doc = "Turn your microphone off in the call, or on again: muted, nothing of yours goes to it"
+on = ["mac"]
+
+[[action]]
+id = "call.hand"
+name = "Raise or Lower Your Hand"
+keys = ["h"]
+doc = "Ask for a turn to speak, or take the ask back"
+on = ["mac"]
+
+[[action]]
+id = "call.leave"
+name = "Leave the Call"
+keys = ["shift+cmd+h"]
+doc = "Leave the call: your microphone stops and its panel closes"
 on = ["mac"]
 
 [[action]]
