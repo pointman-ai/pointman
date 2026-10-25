@@ -260,4 +260,5 @@ def test_a_structs_whole_numbers_read_as_the_json_has_them():
     job = jobs_pb2.Job(kind="rota.status")
     job.params.extension.update({"frames": 2, "scale": 0.5, "list": [1, 2.5]})
     said = text.view(jobs_service_pb2.GetJobResponse(job=job))
-    assert '"frames":2,' in said and '"scale":0.5' in said and '"list":[1,2.5]' in said, said
+    js = said.split("extension: ", 1)[1]                    # (a Struct's keys come in any order)
+    assert re.search(r'"frames":2[,}]', js) and '"scale":0.5' in js and '"list":[1,2.5]' in js, said
