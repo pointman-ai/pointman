@@ -21,7 +21,7 @@ from pathlib import Path
 
 from google.protobuf import json_format
 
-from pointman.v1 import blocks_pb2, calls_pb2, calls_service_pb2 as cs, conversations_pb2, ids_pb2, jobs_pb2
+from pointman.v1 import blocks_pb2, calls_pb2, calls_service_pb2 as cs, ids_pb2, jobs_pb2
 
 from ..env import env
 from ..server import board, node_binding, permissions
@@ -141,10 +141,6 @@ def queue(c, row, kind: str, params, member_id: int | None, by: str | None) -> i
     return c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id, created_at,
                                               updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                      (kind, json.dumps(today), by, member_id, row["machine"], row["workspace_id"], t, t)).fetchone()[0]
-
-
-def handle(c, member_id: int) -> str:
-    return c.execute("SELECT handle FROM members WHERE id = ?", (member_id,)).fetchone()[0]
 
 
 def name_of(c, member_id: int) -> str:
