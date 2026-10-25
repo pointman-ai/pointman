@@ -20,7 +20,8 @@ final class TerminalUITests: XCTestCase {
 
         // a machine this device hasn't sealed to before: its key is checked against the machine's screen first (MB-274)
         if app.buttons["They match: Trust"].waitForExistence(timeout: 15) { app.buttons["They match: Trust"].tap() }
-        XCTAssertTrue(app.buttons["terminal-end"].waitForExistence(timeout: 30), "the terminal opens, with End")
+        // End is in the sheet's ⋯ menu, and on the banner while the sheet is away (MB-265)
+        XCTAssertTrue(app.buttons["terminal-more"].waitForExistence(timeout: 30), "the terminal opens, with its menu")
         XCTAssertTrue(app.buttons["key-tab"].waitForExistence(timeout: 10), "a shell has the keys, so the key bar shows")
         if app.buttons["Continue"].waitForExistence(timeout: 3) { app.buttons["Continue"].tap() }   // the keyboard's first-run tip
         app.typeText("echo typed\n")
@@ -31,9 +32,12 @@ final class TerminalUITests: XCTestCase {
         app.buttons["terminal-hide"].tap()
         XCTAssertTrue(app.buttons["terminal-show"].waitForExistence(timeout: 5), "hidden, it's still open under the banner")
         attach(app, "banner")
+        XCTAssertTrue(app.buttons["terminal-end"].exists, "the banner has End")
         app.buttons["terminal-show"].tap()
-        XCTAssertTrue(app.buttons["terminal-end"].waitForExistence(timeout: 5))
-        app.buttons["terminal-end"].tap()
+        XCTAssertTrue(app.buttons["terminal-more"].waitForExistence(timeout: 5))
+        app.buttons["terminal-more"].tap()
+        XCTAssertTrue(app.buttons["End"].waitForExistence(timeout: 5), "End, in the sheet's menu")
+        app.buttons["End"].tap()
         XCTAssertTrue(app.buttons["terminal-reopen"].waitForExistence(timeout: 10), "closed: Open again")
         attach(app, "closed")
     }
