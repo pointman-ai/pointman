@@ -2982,12 +2982,12 @@ struct TaskSmokeStub: ClientTransport {
     guard let api = model.api else { check("tasks: an API", false); return }
     model.adoptConfig(AppConfig(version: 950, values: [AppConfig.vimKey: .bool(false)]))
     let sent = Locked<[String]>([]), bodies = Locked<[String]>([])
-    // the threads as the typed GetThread answers them (TYPES-11): each post's task in `about`, its summary in Linked
+    // the threads as the typed GetThread answers them (TYPES-11): each post's task in `tasks` (EXT-83), its summary in Linked
     @Sendable func typedPost(_ id: Int, thread: Int, _ text: String, by: Int, task: Int? = nil) -> [String: Any] {
         var p: [String: Any] = ["id": ["value": "post_\(id)"], "thread": ["value": "thr_\(thread)"], "author": ["value": "mem_\(by)"],
                                 "createdAt": ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: 1_792_400_000 + Double(id % 1000) * 60)),
                                 "blocks": [["text": ["markdown": text]]]]
-        if let task { p["about"] = [["task": ["value": "task_\(task)"]]] }
+        if let task { p["tasks"] = [["value": "task_\(task)"]] }
         return p
     }
     let typedLinked: [String: Any] = [
