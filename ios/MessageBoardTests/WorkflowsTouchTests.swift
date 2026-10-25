@@ -164,6 +164,7 @@ final class WorkflowsRenderTests: XCTestCase {
                              row("alert-triage", "Alert triage", "webhook", ago: 40 * 60)].joined(separator: ", ") + "]}")
         }
         if path.hasSuffix("/workflowSchema") { return ok(schema) }
+        if path.contains("/secrets") { return ok(#"{"secrets": []}"#) }
         if path.contains("/workflows/pr-review/events") {
             let closed = pr.replacingOccurrences(of: #""opened""#, with: #""closed""#)
             return ok(#"{"events": [{"id": {"value": "flowevt_2"}, "at": "\#(iso(14 * 60))", "matched": true, "run": {"value": "flowrun_12"}, "event": \#(pr)}, {"id": {"value": "flowevt_1"}, "at": "\#(iso(40 * 60))", "event": \#(closed)}]}"#)
@@ -208,7 +209,8 @@ final class WorkflowsRenderTests: XCTestCase {
         let schema = WorkflowsTests.schemaJSON
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             // the thread and its channel come from the app's cache: their refresh never comes back, rather than a 404
-            if !path.hasSuffix("/me"), !path.contains("/workflow") { try await Task.sleep(for: .seconds(30)) }
+            // (but the vault the editor reads its webhook's address from: its load waits on it)
+            if !path.hasSuffix("/me"), !path.contains("/workflow"), !path.contains("/secrets") { try await Task.sleep(for: .seconds(30)) }
             return Self.answer(method, path, schema: schema)
         })
         WorkflowCalls.wire = Wire(timeout: 5, reads: 5) { $0.protocolClasses = [WorkflowsRenderCore.self] }   // a dry run, a save
