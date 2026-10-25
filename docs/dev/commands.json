@@ -1315,8 +1315,8 @@
     },
     {
       "name": "workflows",
-      "usage": "/workflows list · /workflows get <workflow> [flags] · /workflows save <workflow> --text <text> [flags] · /workflows delete <workflow> · /workflows test <workflow> [flags] · /workflows propose <workflow> --person <member id or handle> · /workflows rekey <workflow>",
-      "summary": "workflows: list, get, save, delete, test, propose, rekey",
+      "usage": "/workflows list · /workflows get <workflow> [flags] · /workflows save <workflow> --text <text> [flags] · /workflows delete <workflow> · /workflows test <workflow> [flags] · /workflows propose <workflow> --person <member id or handle> · /workflows rekey <workflow> · /workflows validate [flags]",
+      "summary": "workflows: list, get, save, delete, test, propose, rekey, validate",
       "verbs": [
         "list",
         "get",
@@ -1324,7 +1324,8 @@
         "delete",
         "test",
         "propose",
-        "rekey"
+        "rekey",
+        "validate"
       ],
       "thread": false,
       "typed": true
@@ -1365,6 +1366,17 @@
       "summary": "workflow-schemas: get",
       "verbs": [
         "get"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "workflow-layouts",
+      "usage": "/workflow-layouts get --workflow <workflow id or ref> · /workflow-layouts update --workflow <workflow id or ref> [flags]",
+      "summary": "workflow-layouts: get, update",
+      "verbs": [
+        "get",
+        "update"
       ],
       "thread": false,
       "typed": true

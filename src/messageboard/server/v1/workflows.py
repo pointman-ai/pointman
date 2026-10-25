@@ -199,7 +199,7 @@ def test_workflow(name: str, body: WorkflowTestIn, w: Workspace = Depends(worksp
 
     row = named(c, w, name) if body.text is None else None
     try:
-        flow = wf.parse(body.text if body.text is not None else row["text"])
+        flow = wf.parse(body.text if body.text is not None else row["text"], sent=body.text is not None)
     except wf.Problems as e:
         raise ApiError(422, "invalid_request", str(e)[:2000], more={"problems": e.problems}) from None
     event = body.event
@@ -209,7 +209,10 @@ def test_workflow(name: str, body: WorkflowTestIn, w: Workspace = Depends(worksp
         event = core_db.loads(last[0], None) if last else None
     if event is None:
         event = workflow_runs.SAMPLES.get(flow.trigger.get("kind"), {"at": iso(core_db.now())})
-    return {"event": event, "steps": workflow_runs.dry_run(flow, event)}
+    try:
+        return {"event": event, "steps": workflow_runs.dry_run(flow, event)}
+    except wf.NotAChain as e:
+        raise ApiError(409, "conflict", f"Not tried: {e}") from None
 
 
 @router.get("/workspaces/{ws}/workflows/{name}/events", response_model=list[WorkflowEventOut], tags=["workflows"])

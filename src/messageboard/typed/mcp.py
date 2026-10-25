@@ -236,7 +236,8 @@ def said(e: v1_common.ApiError) -> str:
     lines = [e.message]
     for x in more.get("problems") or ():
         where = f"line {x['line']}, column {x.get('column', '?')}" if "line" in x else x.get("at") or "the file"
-        lines.append(f"- {where}: {x.get('message', '')}")
+        code = f" ({x['code']})" if x.get("code") else ""       # a workflow's: its code and how to fix it
+        lines.append(f"- {where}: {x.get('message', '')}{code}" + (f" Fix: {x['fix']}" if x.get("fix") else ""))
     for x in more.get("conflicts") or ():
         lines.append(f"- {x.get('ref')} {x.get('field')}: you wrote {x.get('file')!r}, the board now has "
                      f"{x.get('current')!r} (was {x.get('base')!r})")
