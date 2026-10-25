@@ -195,7 +195,8 @@ extension WorkflowPort {
 
 extension WorkflowGraphRun {
     /// A run's or a dry run's trace; nil when it has none (a chain's run, an older core). A data wire's value is always
-    /// there, null too, which the generated client reads as none: the wire's own `data` says which it was.
+    /// there, null too, which the generated client reads as none; core doesn't mark the run's wire as data, so the canvas,
+    /// which has the graph's wire, reads such an entry on a data wire as null.
     init?(wires: [Components.Schemas.WorkflowGraphWireValue]?, nodes: [Components.Schemas.WorkflowGraphNodeOutcome]?) {
         guard wires?.isEmpty == false || nodes?.isEmpty == false else { return nil }
         self.init(wires: (wires ?? []).map { v in
