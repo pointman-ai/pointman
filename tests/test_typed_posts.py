@@ -42,9 +42,9 @@ def test_a_post_through_the_typed_routes(env):  # noqa: F811
     # deleting is a person's: an agent doesn't get it, the person does
     r = c.delete(f"{NEXT}/posts/{post['id']['value']}", headers=scene)
     assert r.status_code == 403 and "people" in r.text
-    # a node posts nothing (node_binding.is_node: a daemon's token too)
+    # a node posts only for an extension it runs (EXT-83; node_binding.is_node: a daemon's token too)
     r = create(c, env["mac"], thr, "From the machine")
-    assert r.status_code == 403 and "people and agents" in r.text
+    assert r.status_code == 403 and "a node posts only for an extension it runs" in r.text, r.text
     assert c.delete(f"{NEXT}/posts/{post['id']['value']}", headers=james).status_code == 200
     assert c.get(f"{NEXT}/posts/{post['id']['value']}", headers=james).status_code == 404
 

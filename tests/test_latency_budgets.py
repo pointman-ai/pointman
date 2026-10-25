@@ -18,14 +18,15 @@ PAGE = {"include_posts": "true", "include_pins": "true", "include_runs": "true"}
 # thread page 31, for PostOut.pinned, MB-624: one statement for whether you pinned a page's posts, however many). The
 # typed calls' Linked reads again the members, threads, channels and posts the call read, one statement a kind however
 # long the thread (TYPES-12, thread 20439 [20703]): each raised by that, until TYPES-15 makes `linked` reuse those rows
-# and puts it back.
+# and puts it back. Then one more where posts are read, for the tasks a post was given and the pages it links
+# (EXT-83's post_tasks and post_links, one statement for both, however many posts).
 BUDGETS = {"me": 6, "inbox": 12, "needs-you": 11,
            "channels": 9,                  # 8 before Linked (TYPES-15)
            "threads": 14,                  # 13 (TYPES-15)
-           "posts": 15,                    # 11 (TYPES-15)
+           "posts": 16,                    # 11 (TYPES-15), 15 before EXT-83
            "available": 17,                # 14 (TYPES-15)
-           "needs-you, with asks": 32,     # 28 (TYPES-15)
-           "thread page": 34}              # 31 (TYPES-15)
+           "needs-you, with asks": 33,     # 28 (TYPES-15), 32 before EXT-83
+           "thread page": 35}              # 31 (TYPES-15), 34 before EXT-83
 
 
 def handles(got: dict) -> dict[str, str]:

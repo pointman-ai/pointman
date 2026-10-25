@@ -215,13 +215,17 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
     questions = questions_out(c, [r["id"] for r in rows if r["kind"] == "question"])
     asked = permissions_out(c, [r["id"] for r in rows if r["kind"] == "permission"])
     found = text_refs.load(c, "post", ids)
-    given: dict[int, list[int]] = {}   # the tasks it was given besides its own (EXT-83), in the order given
-    for r in c.execute(f"SELECT post_id, item_id FROM post_tasks WHERE post_id IN ({marks(ids)}) ORDER BY post_id, at",
-                       ids):
-        given.setdefault(r["post_id"], []).append(r["item_id"])
-    links: dict[int, list[str]] = {}   # the pages outside Pointman it links (EXT-83), in the order given
-    for r in c.execute(f"SELECT post_id, url FROM post_links WHERE post_id IN ({marks(ids)}) ORDER BY post_id, at", ids):
-        links.setdefault(r["post_id"], []).append(r["url"])
+    # the tasks it was given besides its own and the pages outside Pointman it links (EXT-83), each in the order
+    # given: one statement for both, however many posts
+    given: dict[int, list[int]] = {}
+    links: dict[int, list[str]] = {}
+    for r in c.execute(f"""SELECT post_id, item_id, NULL AS url, at FROM post_tasks WHERE post_id IN ({marks(ids)})
+                           UNION ALL SELECT post_id, NULL, url, at FROM post_links WHERE post_id IN ({marks(ids)})
+                           ORDER BY post_id, at""", [*ids, *ids]):
+        if r["url"] is None:
+            given.setdefault(r["post_id"], []).append(r["item_id"])
+        else:
+            links.setdefault(r["post_id"], []).append(r["url"])
     # the items each is about: its own, then those it was given, then those its text names (MB-618), once each
     about = {r["id"]: list(dict.fromkeys(i for i in [r["item_id"], *given.get(r["id"], []),
                                                      *(int(f["target"]) for f in found.get(r["id"], [])
