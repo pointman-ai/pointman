@@ -2,6 +2,10 @@
 
 Kokoro (the voices) comes first, since the voice picker waits on it; then speech to text. Nothing sets
 HF_HOME: what's in ~/.cache/huggingface/hub already counts, so a machine that has them fetches nothing.
+
+Each model is pinned to the revision the engine was tested with (mac-m4's cache, and nixos's bench of 21 Oct
+2026), so a new machine never gets weights nobody has run. On Linux those are PyTorch files, which hold pickled
+code. A new revision is a change here, tested first.
 """
 
 from __future__ import annotations
@@ -25,24 +29,45 @@ class Model:
     allow: list[str]         # the files it needs
     needs: list[str]         # each of these must match a file for it to count as there
     name: str                # what health and the picker call it
+    revision: str            # the repo's commit it's pinned to
+
+
+SILERO = Model("vad", "onnx-community/silero-vad", ["onnx/model.onnx"], ["onnx/model.onnx"], "Silero VAD",
+               "e71cae966052b992a7eca6b17738916ce0eca4ec")
 
 
 def models_here() -> list[Model]:
     if ON_MAC:
         return [
             Model("voices", "mlx-community/Kokoro-82M-bf16", ["config.json", "kokoro-v1_0.safetensors",
-                  "voices/*.safetensors"], ["kokoro-v1_0.safetensors", "voices/af_heart.safetensors"], "Kokoro voices"),
+                  "voices/*.safetensors"], ["kokoro-v1_0.safetensors", "voices/af_heart.safetensors"], "Kokoro voices",
+                  "a71e4d38b236d968966a2002c4c895dbd12b1c3c"),
             Model("listen", "mlx-community/parakeet-tdt-0.6b-v3", ["config.json", "model.safetensors",
-                  "tokenizer.model", "tokenizer.vocab", "vocab.txt"], ["model.safetensors"], "Parakeet"),
-            Model("vad", "onnx-community/silero-vad", ["onnx/model.onnx"], ["onnx/model.onnx"], "Silero VAD"),
+                  "tokenizer.model", "tokenizer.vocab", "vocab.txt"], ["model.safetensors"], "Parakeet",
+                  "ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15"),
+            SILERO,
         ]
     return [
         Model("voices", "hexgrad/Kokoro-82M", ["config.json", "kokoro-v1_0.pth", "voices/*.pt"],
-              ["kokoro-v1_0.pth", "voices/af_heart.pt"], "Kokoro voices"),
+              ["kokoro-v1_0.pth", "voices/af_heart.pt"], "Kokoro voices", "f3ff3571791e39611d31c381e3a41a3af07b4987"),
         Model("listen", "mobiuslabsgmbh/faster-whisper-large-v3-turbo", ["*.json", "*.txt", "model.bin"],
-              ["model.bin"], "Whisper turbo"),
-    Model("vad", "onnx-community/silero-vad", ["onnx/model.onnx"], ["onnx/model.onnx"], "Silero VAD"),
+              ["model.bin"], "Whisper turbo", "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf"),
+        SILERO,
     ]
+
+
+def model(key: str) -> Model:
+    return next(m for m in models_here() if m.key == key)
+
+
+def folder(m: Model) -> Path:
+    """Its pinned snapshot's folder: from the cache, or fetched now."""
+    found = local_snapshot(m)
+    if found is not None:
+        return found
+    from huggingface_hub import snapshot_download
+
+    return Path(snapshot_download(m.repo, revision=m.revision, allow_patterns=m.allow))
 
 
 def _wanted(path: str, allow: list[str]) -> bool:
@@ -55,7 +80,8 @@ def local_snapshot(model: Model) -> Path | None:
     from huggingface_hub.errors import LocalEntryNotFoundError
 
     try:
-        folder = Path(snapshot_download(model.repo, allow_patterns=model.allow, local_files_only=True))
+        folder = Path(snapshot_download(model.repo, revision=model.revision, allow_patterns=model.allow,
+                                        local_files_only=True))
     except (LocalEntryNotFoundError, OSError):
         return None
     for pattern in model.needs:
@@ -128,7 +154,7 @@ class Models:
             from huggingface_hub import HfApi, hf_hub_download, try_to_load_from_cache
             from huggingface_hub.constants import HF_HUB_CACHE
 
-            info = HfApi().model_info(f.model.repo, files_metadata=True)
+            info = HfApi().model_info(f.model.repo, revision=f.model.revision, files_metadata=True)
             files = [(s.rfilename, s.size or 0) for s in info.siblings if _wanted(s.rfilename, f.model.allow)]
             f.total_bytes = sum(size for _, size in files)
             f._blobs = Path(HF_HUB_CACHE) / f"models--{f.model.repo.replace('/', '--')}" / "blobs"

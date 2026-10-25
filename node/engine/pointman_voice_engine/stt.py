@@ -11,7 +11,7 @@ import time
 
 import numpy as np
 
-from . import gpu
+from . import gpu, models
 from .models import ON_MAC
 
 _model = None
@@ -30,16 +30,15 @@ def _load() -> None:
         if ON_MAC:
             from parakeet_mlx import from_pretrained
 
-            _model = from_pretrained("mlx-community/parakeet-tdt-0.6b-v3")
+            _model = from_pretrained(str(models.folder(models.model("listen"))))   # the pinned revision
         else:
             from faster_whisper import WhisperModel
 
+            path = str(models.folder(models.model("listen")))
             try:
-                _model = WhisperModel("mobiuslabsgmbh/faster-whisper-large-v3-turbo", device="cuda",
-                                      compute_type="float16")
+                _model = WhisperModel(path, device="cuda", compute_type="float16")
             except Exception:  # noqa: BLE001 - no GPU: the CPU, slower
-                _model = WhisperModel("mobiuslabsgmbh/faster-whisper-large-v3-turbo", device="cpu",
-                                      compute_type="int8")
+                _model = WhisperModel(path, device="cpu", compute_type="int8")
 
 
 def transcribe(pcm: np.ndarray) -> tuple[str, float]:
