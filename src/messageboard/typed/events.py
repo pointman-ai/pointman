@@ -182,6 +182,12 @@ class Events:
 
     channel_restored = channel_updated
 
+    def thread_archived(self, o, body, subject):
+        if o.thread_info is not None:
+            body.thread.CopyFrom(convert.threads_pb(self.c, [o.thread_info])[0])
+
+    thread_restored = thread_archived
+
     def member_created(self, o, body, subject):
         from .workspaces import members
 

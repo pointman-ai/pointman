@@ -62,6 +62,7 @@ def run(conn, actor_id: int, text: str, *, thread_id: int | None) -> int | None:
         raise board.BoardError("pins belong to a thread: post /pin in the thread")
     root = board.message(conn, thread_id)
     root_id = root["thread_id"] or root["id"]
+    board.writable(conn, root_id)
     action, target, title = parsed
     if action == "pin":
         title = title or default_title(target)

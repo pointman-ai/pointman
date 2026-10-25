@@ -208,6 +208,24 @@ def test_channels_made_renamed_deleted_and_restored(env):  # noqa: F811
     assert not of(since(c, editor, theirs), "channelUpdated")
 
 
+def test_threads_archived_and_restored(env):  # noqa: F811
+    """MB-638: thread.archived and thread.restored, each with the thread as it is then, to those who see its channel."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    gen = f"ch_{channel_id(c, james, 'general')}"
+    thr = ok(c.post(f"{NEXT}/threads", headers=james, json={"channel": {"value": gen}, "title": "Done with", "blocks": [
+        {"text": {"markdown": "Archive it after"}}]}), 201)["thread"]["id"]["value"]
+    start = cursor(c, scene)
+    ok(c.post(f"{NEXT}/threads/{thr}:archive", headers=james))
+    page = since(c, scene, start)
+    [gone] = of(page, "threadArchived")
+    assert (gone["channel"]["value"], gone["thread"]["value"]) == (gen, thr)
+    assert gone["threadArchived"]["thread"]["id"]["value"] == thr and gone["threadArchived"]["thread"]["archivedAt"]
+    assert gone["threadArchived"]["thread"]["archivedBy"]["value"] in {m["id"]["value"] for m in page["linked"]["members"]}
+    ok(c.post(f"{NEXT}/threads/{thr}:restore", headers=james))
+    [back] = of(since(c, scene, page["next"]), "threadRestored")
+    assert back["threadRestored"]["thread"]["id"]["value"] == thr and "archivedAt" not in back["threadRestored"]["thread"]
+
+
 def test_members_joining_and_changing(env):  # noqa: F811
     import time
 
@@ -317,5 +335,5 @@ def test_every_kind_is_read_back_by_a_test():
 
     text = "".join(p.read_text() for p in Path(__file__).parent.glob("test_typed_events*.py"))
     names = [f.json_name for f in Event.DESCRIPTOR.oneofs_by_name["payload"].fields]
-    assert len(names) == 40
+    assert len(names) == 42
     assert [n for n in names if f'"{n}"' not in text] == []

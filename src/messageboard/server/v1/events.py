@@ -23,7 +23,7 @@ from .. import needs as needs_records
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, workspace
 from .conversations import (actor, follows_out, list_channels, needs_you_items, posts_out, present_out, side_out,
-                            status_out)
+                            status_out, threads_out)
 from .models import EventCounts, EventOut, EventPage, PaneControl, ThemesVersion, TodayUpdated
 from .needs import record_out
 
@@ -35,6 +35,7 @@ POSTS = {"thread.created", "post.created", "post.edited", "reaction.changed", "q
 COUNTED = {"thread.created", "post.created", "post.deleted", "thread.read"}       # they change your badges
 MEMBERS = ("member.created", "member.updated")
 CHANNELS = ("channel.updated", "channel.deleted", "channel.restored")
+THREADS = ("thread.archived", "thread.restored")
 PROJECTS = ("project.updated", "project.archived", "project.restored")
 TODAY_BITS = {"rings": 1, "needs_you": 2, "todos": 4, "done": 8, "pinned": 16}   # a today.updated's subject
 
@@ -114,6 +115,11 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
     jobs = jobs_by_id(c, list({r["subject"] for r in rows if r["kind"] == "job.updated"}))
     present = {t: present_out(c, ctx, t) for t in {r["subject"] for r in rows if r["kind"] == "thread.present"}}
     status = {t: status_out(c, ctx, t) for t in {r["subject"] for r in rows if r["kind"] == "thread.status"}}
+    # thread.archived and thread.restored: each thread as the reader's list has it now
+    archived = list({r["subject"] for r in rows if r["kind"] in THREADS})
+    thread_infos = {decode("thread", t.id): t for t in threads_out(c, ctx, member_id, c.execute(
+        f"SELECT * FROM messages WHERE id IN ({','.join('?' * len(archived))})", archived).fetchall())} \
+        if archived else {}
     from .items import items_by_id, moves_by_id
 
     moves = moves_by_id(c, list({r["subject"] for r in rows if r["kind"] == "item.moved"}))
@@ -220,7 +226,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
         counts = EventCounts(unread=badges[ch][0], mentions=badges[ch][1], inbox=inbox,
                              needs_you=waiting.get(r["workspace_id"], 0)) if ch in badges else None
         run = runs.get(r["subject"]) if r["kind"] == "run.updated" else None
-        if r["kind"] in ("thread.read", "thread.present", "thread.status"):
+        if r["kind"] in ("thread.read", "thread.present", "thread.status", *THREADS):
             thread = r["subject"]
         elif r["kind"] == "run.updated":
             thread = decode("thread", run.thread) if run and run.thread else None
@@ -235,7 +241,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
         out.append(EventOut(cursor=encode("event", r["id"]), type=r["kind"], at=iso(r["at"]),
                             workspace=encode("workspace", r["workspace_id"]), channel=encode("channel", r["channel_id"]),
                             thread=encode("thread", thread), post=post,
-                            post_id=None if r["kind"] in ("thread.read", "thread.present", "thread.status",
+                            post_id=None if r["kind"] in ("thread.read", "thread.present", "thread.status", *THREADS,
                                                           "run.updated", "agent.updated", "job.updated",
                                                           "work.updated", "layout.updated", "config.updated",
                                                           "themes.updated", *PROJECTS, *CHANNELS,
@@ -265,6 +271,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                             projects=projects.get(r["workspace_id"]) if r["kind"] in PROJECTS else None,
                             channel_info=channels.get((r["workspace_id"], r["subject"]))
                             if r["kind"] in ("channel.updated", "channel.restored") else None,
+                            thread_info=thread_infos.get(r["subject"]) if r["kind"] in THREADS else None,
                             member=members.get((r["workspace_id"], r["subject"])) if r["kind"] in MEMBERS else None,
                             node=nodes.get((r["workspace_id"], r["subject"])) if r["kind"] == "node.updated" else None,
                             extension=extensions.get(r["subject"]) if r["kind"] == "extension.updated" else None,

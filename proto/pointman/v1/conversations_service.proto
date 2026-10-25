@@ -65,8 +65,8 @@ service ThreadService {
   // Rename a thread: whoever started it, or the workspace's owners and admins.
   rpc UpdateThread(UpdateThreadRequest) returns (UpdateThreadResponse);
   // Archive a thread (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits,
-  // reactions, pins, a new title) from anyone, until it's restored. Its sync pauses. A person's: anyone in the
-  // workspace but guests, and in a DM its people.
+  // reactions, its link pins, a new title) from anyone, until it's restored; your own pins and read state still
+  // work. Its sync pauses. A person's: anyone in the workspace but guests, and in a DM its people.
   rpc ArchiveThread(ArchiveThreadRequest) returns (ArchiveThreadResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }

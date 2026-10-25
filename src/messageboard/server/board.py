@@ -603,6 +603,7 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
         if root is None or root["channel_id"] != channel_id:
             raise BoardError(f"message {thread_id} isn't in this channel")
         thread_id = root["thread_id"] or root["id"]   # replying to a reply joins the same thread
+        writable(conn, thread_id)
         reply_to, side_of, also_in_thread = replies.place(conn, thread_id, reply_to, side_of, side, also_in_thread)
     elif reply_to is not None or side_of is not None or side or also_in_thread:
         raise replies.Misplaced("a new thread's first post answers nothing: reply_to and side_of are for a post in one")
@@ -781,10 +782,53 @@ def profile_stats(conn, member_id: int, viewer_id: int) -> dict:
             "channels": [{"id": t["id"], "name": t["name"], "posts": t["n"]} for t in top]}
 
 
+def writable(conn, thread_id: int) -> None:
+    """Refuse any change in an archived thread (MB-638), from anyone and through any door: a 409 naming who archived it.
+    thread_id is its first post's. It's an ApiError, not a BoardError, so the places that make a BoardError a 400
+    pass it on as it is."""
+    row = conn.execute("SELECT m.archived_at, a.handle FROM messages m LEFT JOIN members a ON a.id = m.archived_by "
+                       "WHERE m.id = ?", (thread_id,)).fetchone()
+    if row is not None and row[0] is not None:
+        from .v1.common import ApiError   # (it imports this module)
+        by = f" by @{row[1]}" if row[1] else ""
+        raise ApiError(409, "conflict", f"this thread was archived{by}: nothing can be posted or changed in it until "
+                                        "a person restores it", more={"field": "thread"})
+
+
+def archive_thread(conn, thread_id: int, member_id: int) -> bool:
+    """Archive a thread (MB-638): it stays listed and readable, and writable() refuses every change in it until it's
+    restored. Its sync pauses. False if it was archived already."""
+    root = message(conn, thread_id)
+    if root["thread_id"] is not None:
+        raise BoardError("a thread is archived by its first post")
+    if not conn.execute("UPDATE messages SET archived_at = ?, archived_by = ? WHERE id = ? AND archived_at IS NULL",
+                        (db.now(), member_id, root["id"])).rowcount:
+        return False
+    conn.execute("UPDATE syncs SET paused = 1, paused_by_archive = true WHERE thread_id = ? AND paused = 0",
+                 (root["id"],))
+    _audit(conn, member_id, "thread.archive", root, {})
+    return True
+
+
+def restore_thread(conn, thread_id: int, member_id: int) -> bool:
+    """An archived thread open again, as it was: the sync its archiving paused resumes. False if it wasn't archived."""
+    root = message(conn, thread_id)
+    if root["thread_id"] is not None:
+        raise BoardError("a thread is restored by its first post")
+    if not conn.execute("UPDATE messages SET archived_at = NULL, archived_by = NULL WHERE id = ? "
+                        "AND archived_at IS NOT NULL", (root["id"],)).rowcount:
+        return False
+    conn.execute("UPDATE syncs SET paused = 0, paused_by_archive = false WHERE thread_id = ? AND paused_by_archive",
+                 (root["id"],))
+    _audit(conn, member_id, "thread.restore", root, {})
+    return True
+
+
 def rename_thread(conn, thread_id: int, member_id: int, title: str, *, admin: bool = False) -> None:
     root = message(conn, thread_id)
     if root["thread_id"] is not None:
         raise BoardError("only a thread's first post has a title")
+    writable(conn, root["id"])
     if root["author_id"] != member_id and not admin:
         raise BoardError("only whoever started a thread can rename it")
     title = " ".join((title or "").split())[:200]
@@ -828,6 +872,7 @@ def edit(conn, message_id: int, member_id: int, body: str, *, admin: bool = Fals
     m = message(conn, message_id)
     if m["author_id"] != member_id and not admin:
         raise BoardError("you can only edit your own messages")
+    writable(conn, m["thread_id"] or m["id"])
     if not blocks:
         from ..typed import blockrows   # (it imports this module)
         blockrows.reworded(conn, message_id, body)
@@ -905,6 +950,7 @@ def delete(conn, message_id: int, member_id: int, *, admin: bool = False) -> Non
     m = message(conn, message_id)
     if m["author_id"] != member_id and not admin:
         raise BoardError("you can only delete your own messages")
+    writable(conn, m["thread_id"] or m["id"])
     _audit(conn, member_id, "post.delete", m, {"was": m["body"], "author": m["author_id"]})
     conn.execute("UPDATE messages SET deleted = 1, body = '', edited_at = ? WHERE id = ?", (db.now(), message_id))
     conn.execute("DELETE FROM message_attachments WHERE message_id = ?", (message_id,))
@@ -935,7 +981,8 @@ def toggle_reaction(conn, message_id: int, member_id: int, emoji: str) -> bool:
     emoji = emoji.strip()
     if not emoji or len(emoji) > 16:
         raise BoardError("pick one emoji")
-    message(conn, message_id)
+    m = message(conn, message_id)
+    writable(conn, m["thread_id"] or m["id"])
     if conn.execute("DELETE FROM reactions WHERE message_id = ? AND member_id = ? AND emoji = ?",
                     (message_id, member_id, emoji)).rowcount:
         return False
