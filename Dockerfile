@@ -15,6 +15,10 @@ COPY node ./node
 RUN cd node && cargo chef prepare --recipe-path /build/recipe.json
 
 FROM chef AS pointman
+# its codegen over the runner's 4 cores, not node/Cargo.toml's one unit: the pointman crate alone took 15 of the image's
+# 17 min (boardsmith, thread 2800 [21390]); a few % slower for a daemon, which nobody notices. Set before the cook, as
+# the dependencies' fingerprints hold the profile. The Mac's node and every other build keep the profile as it is
+ENV CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 # every dependency built in a layer of its own, so a release that changes keys, settings, themes or node's code
 # finds it in the cache and builds only the pointman crate (MB-640: 33 min on Actions' 4 cores, rebuilding all 570)
 COPY crates ./crates
