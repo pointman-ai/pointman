@@ -33841,6 +33841,10 @@ internal enum Operations {
                 ///
                 /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/GET/query/limit`.
                 internal var limit: Swift.Int32?
+                /// Only archived threads (true) or only open ones (false); unset: both.
+                ///
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/GET/query/archived`.
+                internal var archived: Swift.Bool?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
@@ -33848,16 +33852,19 @@ internal enum Operations {
                 ///   - project: The project whose threads to list: its id or key (MB).
                 ///   - after: The page after this one: the `next` of the last.
                 ///   - limit: How many at most.
+                ///   - archived: Only archived threads (true) or only open ones (false); unset: both.
                 internal init(
                     channel: Swift.String? = nil,
                     project: Swift.String? = nil,
                     after: Swift.String? = nil,
-                    limit: Swift.Int32? = nil
+                    limit: Swift.Int32? = nil,
+                    archived: Swift.Bool? = nil
                 ) {
                     self.channel = channel
                     self.project = project
                     self.after = after
                     self.limit = limit
+                    self.archived = archived
                 }
             }
             internal var query: Operations.ListThreads.Input.Query
@@ -35226,6 +35233,294 @@ internal enum Operations {
             /// - Throws: An error if `self` is not `.ok`.
             /// - SeeAlso: `.ok`.
             internal var ok: Operations.UpdateThreadReadState.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Archive a thread (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits, reactions, pins, a new title) from anyone, until it's restored. Its sync pauses. A person's: anyone in the workspace but guests, and in a DM its people.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/threads/{thread}:archive`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}:archive/post(archiveThread)`.
+    internal enum ArchiveThread {
+        internal static let id: Swift.String = "archiveThread"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}:archive/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}:archive/POST/path/workspace`.
+                internal var workspace: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}:archive/POST/path/thread`.
+                internal var thread: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                ///   - thread:
+                internal init(
+                    workspace: Swift.String,
+                    thread: Swift.String
+                ) {
+                    self.workspace = workspace
+                    self.thread = thread
+                }
+            }
+            internal var path: Operations.ArchiveThread.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}:archive/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ArchiveThread.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ArchiveThread.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ArchiveThread.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}:archive/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}:archive/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.ArchiveThreadRequest)
+            }
+            internal var body: Operations.ArchiveThread.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.ArchiveThread.Input.Path,
+                headers: Operations.ArchiveThread.Input.Headers = .init(),
+                body: Operations.ArchiveThread.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}:archive/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}:archive/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.ArchiveThreadResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.ArchiveThreadResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ArchiveThread.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ArchiveThread.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// ArchiveThreadResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}:archive/post(archiveThread)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.ArchiveThread.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.ArchiveThread.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Bring an archived thread back as it was, its sync too. Who may: as for archiving.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/threads/{thread}:restore`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}:restore/post(restoreThread)`.
+    internal enum RestoreThread {
+        internal static let id: Swift.String = "restoreThread"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}:restore/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}:restore/POST/path/workspace`.
+                internal var workspace: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}:restore/POST/path/thread`.
+                internal var thread: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                ///   - thread:
+                internal init(
+                    workspace: Swift.String,
+                    thread: Swift.String
+                ) {
+                    self.workspace = workspace
+                    self.thread = thread
+                }
+            }
+            internal var path: Operations.RestoreThread.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}:restore/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.RestoreThread.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.RestoreThread.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.RestoreThread.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}:restore/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}:restore/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.RestoreThreadRequest)
+            }
+            internal var body: Operations.RestoreThread.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.RestoreThread.Input.Path,
+                headers: Operations.RestoreThread.Input.Headers = .init(),
+                body: Operations.RestoreThread.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}:restore/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/threads/{thread}:restore/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.RestoreThreadResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.RestoreThreadResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.RestoreThread.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.RestoreThread.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// RestoreThreadResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/threads/{thread}:restore/post(restoreThread)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.RestoreThread.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.RestoreThread.Output.Ok {
                 get throws {
                     switch self {
                     case let .ok(response):
