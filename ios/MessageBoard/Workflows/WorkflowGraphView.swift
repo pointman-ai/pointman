@@ -570,12 +570,19 @@ struct WorkflowGraphPanel: View {
     /// it takes the keys as it shows (⌥⌘G brought it back)
     var keysOnShow = false
     @FocusState private var focused: Bool
+    #if os(iOS)
+    /// a phone's width (or an iPad's narrow window): the details go under the canvas
+    @Environment(\.horizontalSizeClass) private var width
+    private var side: Bool { beside && width != .compact }
+    #else
+    private var side: Bool { beside }
+    #endif
 
     var body: some View {
         let layout = WorkflowGraphLayout.make(graph, kinds: kinds, saved: saved)
         VStack(alignment: .leading, spacing: Space.s) {
             WorkflowGraphBar(graph: graph, kinds: kinds, run: run, state: state)
-            if beside {
+            if side {
                 HStack(alignment: .top, spacing: Space.m) {
                     canvas(layout)
                     if let node = shownNode { details(node).frame(width: 280) }
