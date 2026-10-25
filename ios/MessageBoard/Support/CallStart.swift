@@ -68,7 +68,7 @@ protocol CallPlace: AnyObject {
     var speaking: Set<String> { get }
     /// your mute and hand in mine
     var muted: Bool { get }
-    var hand: Bool { get }
+    var handUp: Bool { get }
     /// StartCall with these agents (member numbers), then the call opens here
     func start(thread: Int, agents: [Int]) async throws
     /// JoinCall, then the call opens here

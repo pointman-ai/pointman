@@ -206,9 +206,10 @@ struct CallCard: View {
 
 // MARK: - the call bar
 
-/// The call you're in, as you browse: the iPhone's tab bar accessory, the foot of the iPad's and the Mac's sidebar.
+/// The call you're in, as you browse: the iPhone's tab bar accessory, the foot of the iPad's and the Mac's sidebar, and
+/// a pill in the Mac's toolbar while ⌘B hides the sidebar.
 struct CallBar: View {
-    enum Place { case sidebar, accessory }
+    enum Place { case sidebar, accessory, pill }
 
     @Environment(AppModel.self) private var model
     let place: Place
@@ -221,6 +222,7 @@ struct CallBar: View {
             switch place {
             case .sidebar: sidebar(call, calls)
             case .accessory: accessory(call, calls)
+            case .pill: pill(call, calls)
             }
         }
     }
@@ -290,6 +292,28 @@ struct CallBar: View {
         .accessibilityIdentifier("call-bar")
     }
 
+    /// the Mac's toolbar, with the sidebar hidden: its faces and time (a click opens it), then leave
+    private func pill(_ call: CallLook, _ calls: any CallPlace) -> some View {
+        HStack(spacing: Space.xs) {
+            Button { calls.open() } label: {
+                HStack(spacing: Space.xs) {
+                    CallFaceRow(faces: call.members, speaking: calls.speaking, size: 18, most: 3)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text(call.length(now: context.date)).font(.callout.monospacedDigit())
+                    }
+                }
+            }
+            .help(help("Open the call", "go.call"))
+            .accessibilityIdentifier("call-bar-open")
+            Button { Task { await calls.leave() } } label: { Image(systemName: "phone.down.fill") }
+                .foregroundStyle(Tone.needsYou)
+                .help(help("Leave the call", "thread.start_call"))
+                .accessibilityLabel("Leave")
+                .accessibilityIdentifier("call-bar-leave")
+        }
+        .accessibilityIdentifier("call-bar")
+    }
+
     /// mute, hand and leave; the sidebar's in a row of four with Open
     private func controls(_ calls: any CallPlace, large: Bool) -> some View {
         HStack(spacing: Space.s) {
@@ -297,8 +321,8 @@ struct CallBar: View {
                 Task { await calls.mute(!calls.muted) }
             }
             if large {
-                control(calls.hand ? "Lower Hand" : "Raise Hand", "hand.raised.fill", on: calls.hand, id: "call-bar-hand") {
-                    Task { await calls.hand(!calls.hand) }
+                control(calls.handUp ? "Lower Hand" : "Raise Hand", "hand.raised.fill", on: calls.handUp, id: "call-bar-hand") {
+                    Task { await calls.hand(!calls.handUp) }
                 }
             }
             Button(role: .destructive) { Task { await calls.leave() } } label: {

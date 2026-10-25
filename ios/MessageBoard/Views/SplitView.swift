@@ -13,6 +13,7 @@ struct SplitView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $visibility) {
             BoardSidebar()
+                .callBarFoot()                        // the call you're in, as you browse (VOICE-16, CallCard.swift)
                 .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)
         } content: {
             middle
