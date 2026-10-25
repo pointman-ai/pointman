@@ -48,6 +48,8 @@ struct BoardEvent {
     /// pin.added: the pin, as your Pinned list shows it (MB-624)
     var pin: PostPin?
     var paneControl: PaneControl?
+    /// call.started, call.updated, call.ended: the call as it is now (VOICE-16)
+    var call: CallState?
 
     /// A channel's badge and your inbox's, as core counts them after the event.
     struct Counts: Equatable {

@@ -1,0 +1,413 @@
+import Foundation
+
+// Calls, built in (docs/dev/calls.md; VOICE-16; James, #pm-voice 21260 [21414], [21443]): core keeps each call, its
+// members and its end, and the node that hosts it carries the sound on the direct paths as before (call.md). The apps
+// start one from any thread, join it from its card or the call bar, and keep it going as you browse. CallStore holds
+// what this app knows: the live call in each thread, the one this device is in, and each call's members as the Call
+// and the `call.*` events say. Shared with the Mac.
+//
+// The model is written against calls.md's shapes behind one small protocol (CallsAPI), so the views can be built on
+// it before the generated client: BoardV1+Calls.swift is the typed client's side of it.
+
+/// A call as the apps keep it (calls.proto's Call), in plain values.
+struct CallState: Equatable, Identifiable, Sendable {
+    /// Starting until its node takes it (ended with `error` if none does in 30 s), then live, then ended.
+    enum Phase: String, Equatable, Sendable {
+        case starting, live, ended
+    }
+
+    /// Why it ended: someone ended it for everyone, no person was left, its node couldn't host it, its node stopped.
+    enum EndReason: String, Equatable, Sendable {
+        case ended, empty, error, shutdown
+    }
+
+    /// Who's in it now, as its node reports them (calls.proto's CallMember): a person once a device of theirs has
+    /// attached its call pane, an agent once its live session has joined.
+    struct Member: Equatable, Identifiable, Sendable {
+        /// `mem_N`
+        let member: String
+        var agent: Bool
+        var joinedAt: Date?
+        var muted: Bool
+        var hand: Bool
+
+        var id: String { member }
+
+        init(member: String, agent: Bool = false, joinedAt: Date? = nil, muted: Bool = false, hand: Bool = false) {
+            self.member = member
+            self.agent = agent
+            self.joinedAt = joinedAt
+            self.muted = muted
+            self.hand = hand
+        }
+    }
+
+    /// `call_N`
+    let id: String
+    let thread: Int
+    /// the node that hosts it
+    var machine: String
+    var state: Phase
+    var startedBy: String?
+    var startedAt: Date?
+    var endedAt: Date?
+    var endReason: EndReason?
+    /// who ended it for everyone (with `ended`)
+    var endedBy: String?
+    /// who's in it now; empty once it has ended
+    var members: [Member]
+    /// everyone who was ever in it, people and agents, in the order they first joined (`mem_N`): an ended card's
+    var joined: [String]
+    /// the agents asked in, joined yet or not (`mem_N`)
+    var agents: [String]
+    /// its card in the thread: live while the call is, then with its transcript
+    var post: Int?
+
+    init(id: String, thread: Int, machine: String, state: Phase = .live, startedBy: String? = nil, startedAt: Date? = nil,
+         endedAt: Date? = nil, endReason: EndReason? = nil, endedBy: String? = nil, members: [Member] = [],
+         joined: [String] = [], agents: [String] = [], post: Int? = nil) {
+        self.id = id
+        self.thread = thread
+        self.machine = machine
+        self.state = state
+        self.startedBy = startedBy
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+        self.endReason = endReason
+        self.endedBy = endedBy
+        self.members = members
+        self.joined = joined
+        self.agents = agents
+        self.post = post
+    }
+
+    /// not ended: starting or live
+    var live: Bool { state != .ended }
+
+    func member(_ id: String?) -> Member? { id.flatMap { id in members.first { $0.member == id } } }
+
+    /// the people in it now, then the agents
+    var peopleIn: [Member] { members.filter { !$0.agent } }
+    var agentsIn: [Member] { members.filter(\.agent) }
+
+    /// how long it went on (or has so far)
+    func length(now: Date = Date()) -> TimeInterval? {
+        startedAt.map { max(0, (endedAt ?? now).timeIntervalSince($0)) }
+    }
+}
+
+/// What CallStore asks of core's CallService: the typed client in the apps (BoardCalls), a stand-in in tests.
+protocol CallsAPI: Sendable {
+    /// StartCall: a call in `thread` with these agents (`mem_N`), on `machine` or core's pick. A thread with a live
+    /// call already throws CallAlreadyLive with it.
+    func start(thread: Int, agents: [String], machine: String?) async throws -> CallState
+    func join(_ call: String) async throws -> CallState
+    func leave(_ call: String) async throws -> CallState
+    /// UpdateCallMember: your own mute and hand; nil leaves one as it is
+    func update(_ call: String, muted: Bool?, hand: Bool?) async throws -> CallState
+    func invite(_ call: String, agents: [String]) async throws -> CallState
+    /// ShowInCall: what's shown (blocks as the app keeps them, the v1 shape) and its words in the thread, answered
+    /// with the post it made there
+    func show(_ call: String, blocks: [JSONValue], text: String?) async throws -> Int
+    /// EndCall: for everyone
+    func end(_ call: String) async throws -> CallState
+    func get(_ call: String) async throws -> CallState
+    func list(thread: Int?, live: Bool?) async throws -> [CallState]
+}
+
+/// StartCall's 409: the thread has a live call already, this one.
+struct CallAlreadyLive: Error, Equatable {
+    let call: CallState
+}
+
+/// A call can't go ahead from here: what to say.
+struct CallProblem: LocalizedError, Equatable {
+    let words: String
+    init(_ words: String) { self.words = words }
+    var errorDescription: String? { words }
+
+    static let noBoard = CallProblem("Sign in to a board to make calls.")
+    static let notInCall = CallProblem("You're not in a call.")
+}
+
+/// The calls this app knows: each thread's live one, the one this device is in, and the ended ones it has seen this
+/// run (for their cards). Kept as core says, from what each call answers and the `call.*` events (calls.md, "Events").
+@MainActor @Observable final class CallStore {
+    /// the live (or starting) call in each thread
+    private(set) var liveByThread: [Int: CallState] = [:]
+    /// calls that ended while this app watched, by id: a card shows how long, who was in, the transcript
+    private(set) var ended: [String: CallState] = [:]
+    /// this device's call: started or joined here, not left, not ended. Its own member comes only once its pane has
+    /// attached (members come from the node), so this is what says you're in it here.
+    private(set) var mine: CallState?
+    /// the handles talking now in this device's call, as its direct path says (CallFeed's `speaking` events)
+    private(set) var speaking: Set<String> = []
+    /// the last thing that didn't go through, in words
+    var failure: String?
+    /// brings this device's call view forward (opening its pane where there's none): the Mac's panels, the iPad's
+    /// tiles, the iPhone's stack set it
+    @ObservationIgnored var opener: ((CallState) -> Void)?
+    /// who's signed in (`mem_N`): their own member's mute and hand
+    @ObservationIgnored var me: String?
+    /// core's side; nil before a board is signed in to
+    @ObservationIgnored var api: CallsAPI?
+    /// the calls this device started or joined in this run: only these open a call pane here. A call panel a saved
+    /// layout brings back joins nothing by itself, so no mic goes on unasked (loupe, 17032 [20398]); its Join does.
+    @ObservationIgnored private(set) var joinedHere: Set<String> = []
+    /// the calls asked of core by id (load), so a thread's old cards ask once each
+    @ObservationIgnored private var asked: Set<String> = []
+
+    init(api: CallsAPI? = nil, me: String? = nil) {
+        self.api = api
+        self.me = me
+    }
+
+    // MARK: what's known
+
+    /// The live (or starting) call in a thread, if there is one.
+    func live(thread: Int) -> CallState? { liveByThread[thread] }
+
+    /// A call by id, live or ended, as last heard.
+    func call(_ id: String) -> CallState? {
+        if mine?.id == id { return mine }
+        return liveByThread.values.first { $0.id == id } ?? ended[id]
+    }
+
+    /// A call by id for its card, live or ended: as last heard, else from core (GetCall) once a run. Nil when core
+    /// can't say; asked again next time.
+    func load(_ id: String) async -> CallState? {
+        if let known = call(id) { return known }
+        guard api != nil, !asked.contains(id) else { return nil }
+        asked.insert(id)
+        do { return try await refresh(id) } catch {
+            asked.remove(id)
+            return nil
+        }
+    }
+
+    /// this person's own member in this device's call, once its pane has attached
+    var myMember: CallState.Member? { mine?.member(me) }
+
+    /// Whether this device may open the call's pane now: it started or joined the call here, and its node has taken
+    /// it (core refuses a pane for a call that isn't live).
+    func mayOpen(_ call: String) -> Bool { joinedHere.contains(call) && self.call(call)?.state == .live }
+
+    // MARK: acts
+
+    /// StartCall, then the call is this device's: once its node takes it, it's joined (JoinCall: core opens a call's
+    /// pane only for someone who joined, shipwright [21504]) and its pane opens. A thread with a live call already
+    /// (409) joins that one instead; in a call elsewhere, that one's left once this one has started.
+    @discardableResult
+    func start(thread: Int, agents: [String], machine: String? = nil) async throws -> CallState {
+        let api = try needAPI()
+        if let mine, mine.thread == thread {
+            open()
+            return mine
+        }
+        let started: CallState
+        do {
+            started = try await api.start(thread: thread, agents: agents, machine: machine)
+        } catch let already as CallAlreadyLive {
+            take(already.call)
+            return try await join(already.call.id)
+        }
+        if let mine, mine.id != started.id { await leave() }
+        take(started)
+        joined(started)
+        guard started.state == .live else { return started }        // starting: joined once it's live (take)
+        return try await joinStarted(started.id)
+    }
+
+    /// JoinCall: core checks the call is live and that you can see its thread; then it's this device's call, and its
+    /// pane opens here. In another, that one's left once this one has said yes.
+    @discardableResult
+    func join(_ call: String) async throws -> CallState {
+        if let mine, mine.id == call {
+            open()
+            return mine
+        }
+        let joined = try await needAPI().join(call)
+        if let mine, mine.id != call { await leave() }
+        take(joined)
+        self.joined(joined)
+        open()
+        return joined
+    }
+
+    /// JoinCall for the call this device started, once it's live, then its pane opens. Refused, it isn't this
+    /// device's after all.
+    @discardableResult
+    private func joinStarted(_ call: String) async throws -> CallState {
+        do {
+            let joined = try await needAPI().join(call)
+            guard mine?.id == call else { return joined }                // left meanwhile
+            take(joined)
+            open()
+            return joined
+        } catch {
+            if mine?.id == call { letGo(call) }
+            throw error
+        }
+    }
+
+    /// This device's call view, forward (its pane opened where there's none), once its node has taken the call.
+    func open() {
+        guard let mine, mine.state == .live else { return }
+        opener?(mine)
+    }
+
+    /// LeaveCall. The call goes from here at once whatever core answers: leaving never waits on the network.
+    func leave() async {
+        guard let mine else { return }
+        letGo(mine.id)
+        guard let api else { return }
+        do { take(try await api.leave(mine.id)) } catch { failure = LoadFailure.line("Couldn't leave the call", error) }
+    }
+
+    /// This device's call pane was let go from the other side: you switched to another device ("Switch here"), or
+    /// left from one. The call isn't this device's any more, and nothing's asked of core: you may still be in it.
+    func dropped(_ call: String) {
+        guard mine?.id == call else { return }
+        letGo(call)
+    }
+
+    /// Your mute, here at once and then on core (UpdateCallMember), so every device and the host know. The direct
+    /// path hears it too (CallFeed.setMuted).
+    func mute(_ on: Bool) async { await updateMe(muted: on, hand: nil) }
+
+    /// Your hand, the same way.
+    func hand(_ up: Bool) async { await updateMe(muted: nil, hand: up) }
+
+    /// Who's talking now in this device's call, as its direct path last said (the call view hands it on).
+    func heard(speaking handles: [String]) {
+        let now = Set(handles)
+        if now != speaking { speaking = now }
+    }
+
+    private func updateMe(muted: Bool?, hand: Bool?) async {
+        guard var call = mine else { return }
+        let before = call
+        if let i = call.members.firstIndex(where: { $0.member == me }) {   // not attached yet: core's answer says
+            if let muted { call.members[i].muted = muted }
+            if let hand { call.members[i].hand = hand }
+            put(call)
+        }
+        guard let api else { return }
+        do { take(try await api.update(call.id, muted: muted, hand: hand)) } catch {
+            if self.mine?.id == before.id { put(before) }               // core said no: back as it was
+            failure = LoadFailure.line("Couldn't change that in the call", error)
+        }
+    }
+
+    /// InviteToCall: agents into this device's call.
+    func invite(_ agents: [String]) async throws {
+        guard let mine else { throw CallProblem.notInCall }
+        take(try await needAPI().invite(mine.id, agents: agents))
+    }
+
+    /// ShowInCall: blocks shown in this device's call, under your face, and posted in its thread with their words
+    /// (core writes a line naming you when there are none); answered with that post.
+    @discardableResult
+    func show(_ blocks: [JSONValue], text: String? = nil) async throws -> Int {
+        guard let mine else { throw CallProblem.notInCall }
+        return try await needAPI().show(mine.id, blocks: blocks, text: text)
+    }
+
+    /// EndCall: for everyone.
+    func endForEveryone() async throws {
+        guard let mine else { throw CallProblem.notInCall }
+        take(try await needAPI().end(mine.id))
+    }
+
+    /// GetCall: one call as core has it now (an ended call's card, from before this run).
+    @discardableResult
+    func refresh(_ call: String) async throws -> CallState {
+        let got = try await needAPI().get(call)
+        take(got)
+        return got
+    }
+
+    /// ListCalls: a thread's live call as core has it (a thread opened before any event about it came).
+    func refresh(thread: Int) async {
+        guard let api else { return }
+        do {
+            let calls = try await api.list(thread: thread, live: true)
+            if let call = calls.first(where: \.live) { take(call) } else if let gone = liveByThread[thread] {
+                liveByThread[thread] = nil                               // it ended while no event reached here
+                ended[gone.id] = gone
+            }
+        } catch {
+            failure = LoadFailure.line("Couldn't load the thread's call", error)
+        }
+    }
+
+    // MARK: what core says
+
+    /// A Call as core has it now: an answer, or a `call.started`, `call.updated` or `call.ended` event's (each
+    /// carries the Call). Live, it's its thread's; ended, it moves to `ended`, and this device's goes. The call this
+    /// device started is joined once its node takes it.
+    func take(_ call: CallState) {
+        if call.live {
+            liveByThread[call.thread] = call
+            ended[call.id] = nil
+        } else {
+            if liveByThread[call.thread]?.id == call.id { liveByThread[call.thread] = nil }
+            ended[call.id] = call
+        }
+        guard let was = mine, was.id == call.id else { return }
+        if call.live {
+            mine = call
+            if was.state == .starting, call.state == .live {
+                Task {
+                    do { try await joinStarted(call.id) } catch {
+                        failure = LoadFailure.line("Couldn't join the call", error)
+                    }
+                }
+            }
+        } else {
+            letGo(call.id)
+            if was.state == .starting, call.endReason == .error { failure = "The call didn't start: no machine took it." }
+        }
+    }
+
+    /// An event of the EventsService's stream: `call.started`, `call.updated`, `call.ended`; anything else isn't one.
+    func apply(_ kind: String, _ call: CallState?) {
+        guard kind.hasPrefix("call."), let call else { return }
+        take(call)
+    }
+
+    /// Another board signed in to: nothing of the last one's stays.
+    func reset(api: CallsAPI?, me: String?) {
+        self.api = api
+        self.me = me
+        liveByThread = [:]
+        ended = [:]
+        mine = nil
+        speaking = []
+        joinedHere = []
+        asked = []
+        failure = nil
+    }
+
+    private func joined(_ call: CallState) {
+        mine = call
+        joinedHere.insert(call.id)
+    }
+
+    private func letGo(_ call: String) {
+        mine = nil
+        speaking = []
+        joinedHere.remove(call)
+    }
+
+    /// this device's call changed here: in `mine` and its thread's
+    private func put(_ call: CallState) {
+        mine = call
+        if call.live { liveByThread[call.thread] = call }
+    }
+
+    private func needAPI() throws -> CallsAPI {
+        guard let api else { throw CallProblem.noBoard }
+        return api
+    }
+}
