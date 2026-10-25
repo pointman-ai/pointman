@@ -3,7 +3,8 @@ import SwiftUI
 // The Workflows page (FLOW-4; MB-596's mock, screen 1): the workspace's workflows as rows, each with its name, its
 // trigger, On or Off, "draft waiting" when an agent's draft waits beside the revision that runs, and its last run.
 // Make a workflow, switch one on or off (on shows every step first, as core's card does), test it, see its log or
-// delete it. The Mac's sidebar item and the iPad's (the middle column), the iPhone's tab; the editor is WorkflowSheet.
+// delete it. A panel on the Mac, a tile on the iPad and a card on the iPhone (FLOW-6), and the iPhone's tab; the editor
+// is WorkflowSheet.
 //
 // On the Mac it's the keyboard's (James, 5179 [5994]): keys.toml's workflows.* while the list has the keys (j/k, l or
 // Return to open, Space on/off, N to make one, T to test, R for the log, d d to delete, / to search). On the iPad and
@@ -16,8 +17,11 @@ struct WorkflowsList: View {
     let open: (String, WorkflowEditor.Page) -> Void
     /// make a new one
     let make: () -> Void
-    /// the keys go to the list as it shows, and each time this changes (the Mac's ⇧⌘E, Return on its sidebar row)
+    /// the keys go to the list each time this changes (the Mac's ⇧⌘E, its sidebar row): not as it shows, so a panel
+    /// the layout brings back leaves them where they were
     var focusAsk = 0
+    /// the iPad's tile, which has no bar for the + button: Make a workflow in the list's own top
+    var makesHere = false
 
     /// the row the keys are on, by name
     @State private var highlighted: String?
@@ -40,7 +44,6 @@ struct WorkflowsList: View {
         .task { await list.load(model.api) }
         .onReceive(NotificationCenter.default.publisher(for: AppActivity.becameActive)) { _ in Task { await list.load(model.api) } }
         #if os(macOS)
-        .onAppear { focus = .list }
         .onChange(of: focusAsk) { _, _ in focus = .list }
         #endif
         .alert(deleting.map { "Delete \(Workflows.name($0.title))?" } ?? "", isPresented: Binding(
@@ -77,6 +80,13 @@ struct WorkflowsList: View {
                 .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("workflows-make")
                 .help(Keys.shared.hint("Make a workflow", "workflows.new"))
+                #else
+                if makesHere {
+                    Button(action: make) { Image(systemName: "plus") }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityLabel("Make a workflow")
+                        .accessibilityIdentifier("workflows-make")
+                }
                 #endif
                 TextField("Search workflows", text: $list.search)
                     .textFieldStyle(.roundedBorder)

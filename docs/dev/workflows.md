@@ -131,8 +131,10 @@ show the last 50 per workflow, and a run's log step by step.
 The Mac, iPad and iPhone apps' Workflows (FLOW-4, from MB-596's mock) are one set of shared views
 (ios/MessageBoard/Workflows/) over the API above:
 
-- **The list:** a sidebar item to add (`workflows` in app.sidebar.items), the middle column on the Mac and the iPad,
-  a tab on the iPhone. Each row has its name, its trigger, On or Off, "draft waiting" when `live_revision` isn't
+- **The list:** a sidebar item, by default before Board (`workflows` in app.sidebar.items), and a panel: beside the
+  thread on the Mac (⇧⌘E), a tile on the iPad, a card on the iPhone and a tab there too (FLOW-6). The layout keeps it
+  as an inbox pane's list, `{kind: inbox, list: workflows}`, and an agent opens it with `open_pane(list="workflows")`.
+  Each row has its name, its trigger, On or Off, "draft waiting" when `live_revision` isn't
   `revision`, and its last run. Switching one on from it shows every step first.
 - **The editor,** one sheet with Make, Test and Log. Make is "When this happens" (a webhook's address and secret go
   straight into the vault, as `WORKFLOW_<NAME>_URL` and `_SECRET`, never on screen), "Filter" (click a recent event's

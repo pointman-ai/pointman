@@ -701,7 +701,7 @@ final class SidebarCore: @unchecked Sendable {
 }
 
 /// 13b. the sidebar's items (app.sidebar.items; James, thread 9921 [12920], [12928]), in sidebarChecks' window with its
-/// group spark (c3, c4) and Projects folded: by default Today, Needs you, Extensions, Pinned and Board, nothing else; Board folds
+/// group spark (c3, c4) and Projects folded: by default Today, Needs you, Extensions, Pinned, Workflows and Board, nothing else; Board folds
 /// with its groups, channels and direct messages; an order of your own reorders and leaves the rest out. J walks the
 /// rows as drawn (a heading takes the keys and leaves what's open), and the sidebar's table has as many rows.
 @MainActor func sidebarItemsChecks(_ model: AppModel, _ nav: Navigator, _ window: NSWindow, _ core: SidebarCore) async {
@@ -742,19 +742,19 @@ final class SidebarCore: @unchecked Sendable {
         await settle(0.8)
     }
 
-    // none set: Today, Needs you, Extensions, Pinned (MB-624), then Board's heading, spark's, its c3 c4, c5, the subheading
-    // (no stop) and the DM; J on Needs you, Extensions and Pinned opens no panel
+    // none set: Today, Needs you, Extensions, Pinned (MB-624), Workflows (FLOW-6), then Board's heading, spark's, its c3 c4,
+    // c5, the subheading (no stop) and the DM; J on Needs you, Extensions, Pinned and Workflows opens no panel
     await items(nil)
     let panelsBefore = nav.panels.count
-    let byDefault = await walk(10)
+    let byDefault = await walk(11)
     let defaultRows = tableRows()
-    check("by default the sidebar shows Today, Needs you, Extensions, Pinned and Board, without Inbox, Telemetry, Machines or Projects; J opens no panel",
-          byDefault == ["today@0", "today@1", "today@2", "today@3", "today@4", "today@5", "c3@6", "c4@7", "c5@8", "c6@10", "c6@10"]
-          && defaultRows == 11 && SidebarLayout(model.config).shown == SidebarLayout.defaultItems && nav.panels.count == panelsBefore,
+    check("by default the sidebar shows Today, Needs you, Extensions, Pinned, Workflows and Board, without Inbox, Telemetry, Machines or Projects; J opens no panel",
+          byDefault == ["today@0", "today@1", "today@2", "today@3", "today@4", "today@5", "today@6", "c3@7", "c4@8", "c5@9", "c6@11", "c6@11"]
+          && defaultRows == 12 && SidebarLayout(model.config).shown == SidebarLayout.defaultItems && nav.panels.count == panelsBefore,
           "gg then J: \(byDefault), \(defaultRows) rows, shown \(SidebarLayout(model.config).shown), panels \(panelsBefore) → \(nav.panels.count)")
 
-    // Board's heading (gg, then J J J J): F folds it, groups, channels and DMs and all, and F unfolds it
-    _ = await walk(4)
+    // Board's heading (gg, then J five times): F folds it, groups, channels and DMs and all, and F unfolds it
+    _ = await walk(5)
     await press("f", window: window, gap: 0.8)
     let boardFolded = model.sidebarLayout.isFolded(.board), foldedRows = tableRows()
     await press("shift+g", window: window, gap: 0.3)
@@ -762,7 +762,7 @@ final class SidebarCore: @unchecked Sendable {
     await press("f", window: window, gap: 0.8)
     let unfoldedRows = tableRows()
     check("Board folds to its heading alone (its groups, channels and direct messages under it), and unfolds",
-          boardFolded && foldedRows == 5 && lastFolded == "today" && !model.sidebarLayout.isFolded(.board) && unfoldedRows == 11
+          boardFolded && foldedRows == 6 && lastFolded == "today" && !model.sidebarLayout.isFolded(.board) && unfoldedRows == 12
           && (core.settings[SidebarLayout.foldedKey] as? [String]).map { !$0.contains("board") } == true,
           "folded \(boardFolded), \(foldedRows) rows, G → \(lastFolded), then \(unfoldedRows) rows, core has \(String(describing: core.settings[SidebarLayout.foldedKey]))")
 

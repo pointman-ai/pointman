@@ -2,20 +2,48 @@ import SwiftUI
 import XCTest
 @testable import MessageBoard
 
-/// Workflows on the iPad and the iPhone (FLOW-4, MB-596's mock): the tab and the sidebar's row, and the iPhone's pages,
-/// where Next and ‹ go from each.
+/// Workflows on the iPad and the iPhone (FLOW-4, MB-596's mock): the tab and the sidebar's row, its tile and card
+/// (FLOW-6), and the iPhone's pages, where Next and ‹ go from each.
 @MainActor
 final class WorkflowsTouchTests: XCTestCase {
-    /// Workflows is a tab on the iPhone and a row on the iPad whose list is in the middle column, not a tile.
-    func testItsATabAndARowWithTheListInTheMiddle() {
+    /// Workflows is a tab on the iPhone, and a row on the iPad that opens its tile, as Pinned's does (FLOW-6: "workflows
+    /// should exist as a panel type", 21252 [21273]), not a list in the middle column.
+    func testItsATabAndARowThatOpensItsTile() {
         XCTAssertEqual(Tab(SidebarLayout.Item.workflows), .workflows)
         XCTAssertEqual(Tab.workflows.name, "Workflows")
         XCTAssertEqual(Tab.workflows.symbol, "arrow.triangle.branch")
-        XCTAssertEqual(SidebarPick(Tab.workflows), .workflows, "a row picked, its list in the middle column")
-        XCTAssertEqual(SidebarPick.workflows.tab, .workflows)
-        XCTAssertEqual(BoardSidebar.item(for: .workflows), .workflows)
+        XCTAssertNil(SidebarPick(Tab.workflows), "no pick: its row opens a tile")
+        XCTAssertNil(BoardSidebar.pick(for: .workflows))
         XCTAssertEqual(AppModel().badge(.workflows), 0)
         XCTAssertEqual(AppModel.noPaths[.workflows], [], "a stack of its own")
+        XCTAssertEqual(PanelList.workflows.title, "Workflows")
+        XCTAssertEqual(PanelList.workflows.symbol, Tab.workflows.symbol, "the tile's mark is the tab's")
+    }
+
+    /// The iPad's sidebar row, a ring or a key: its tile, in front, or the one there is brought forward; the middle
+    /// column keeps what it had. As the layout keeps it, an inbox pane's list, which an agent's open_pane(list=) opens.
+    func testTheIPadOpensItsTile() throws {
+        let model = AppModel()
+        let kept = try XCTUnwrap(UserDefaults(suiteName: "workflows-tile"))
+        kept.removePersistentDomain(forName: "workflows-tile")
+        let tiles = TouchTiles(defaults: kept, key: "tiles")
+        tiles.connect(model)
+        model.useColumns(true)
+        model.sidebarPick = .channel(3)
+        let before = tiles.count
+        model.openTile?(.workflows)
+        XCTAssertEqual(tiles.focusedPanel?.content, .list(.workflows), "a Workflows tile, in front")
+        XCTAssertEqual(tiles.focusedPanel?.content?.label, "Workflows", "its tile's title")
+        XCTAssertEqual(tiles.count, before + 1)
+        XCTAssertEqual(model.sidebarPick, .channel(3), "the middle column keeps the channel")
+        model.openTile?(.inbox)
+        model.openTile?(.workflows)
+        XCTAssertEqual(tiles.focusedPanel?.content?.shownList, .workflows)
+        XCTAssertEqual(tiles.count, before + 2, "the one there is, brought forward: no new one")
+        XCTAssertEqual(PanelLayoutBridge.spec(.list(.workflows)).raw, ["kind": .string("inbox"), "list": .string("workflows")])
+        let opened = PaneLayout.Spec(["kind": .string("inbox"), "list": .string("workflows"), "opened_by": .string("loupe")])
+        XCTAssertEqual(PanelLayoutBridge.content(opened)?.shownList, .workflows, "an agent's, as it opened it")
+        kept.removePersistentDomain(forName: "workflows-tile")
     }
 
     /// Past five, iOS's More holds it: it's in the tabs where your sidebar has it.
@@ -210,12 +238,43 @@ final class WorkflowsRenderTests: XCTestCase {
             try? API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
                 "id": i + 1, "name": name, "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": name]))
         }
-        model.config = AppConfig(values: [SidebarLayout.itemsKey: .array(["today", "needs_you", "workflows", "extensions", "board"].map(JSONValue.string))])
+        model.config = AppConfig(values: [:])           // the default sidebar: Workflows before Board (FLOW-6)
         model.columns = columns
         return model
     }
 
     private var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone" }
+
+    static let threadID = 21258
+
+    /// The thread the iPad's Workflows tile goes beside, in #message-board, from the app's cache.
+    private static func thread(in model: AppModel) {
+        let now = Date().timeIntervalSince1970
+        func decode<T: Decodable>(_ type: T.Type, _ json: [String: Any]) -> T? {
+            try? API.decoder.decode(T.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let james: [String: Any] = ["id": 9, "handle": "james", "name": "James", "kind": "human"]
+        let loupe: [String: Any] = ["id": 4, "handle": "loupe", "name": "Loupe", "kind": "agent"]
+        model.me = decode(Member.self, james)
+        model.members = [james, loupe].compactMap { decode(Member.self, $0) }
+        Directory.shared.learn(members: model.members)
+        func post(_ id: Int, _ who: [String: Any], _ body: String, ago: Double) -> Message? {
+            var m: [String: Any] = ["id": id, "channel_id": 3, "thread_id": threadID, "author": who, "body": body, "kind": "message",
+                                    "meta": [:], "created_at": now - ago, "deleted": false, "reply_count": 0, "attachments": [],
+                                    "attachment_count": 0, "reactions": [], "mentions": []]
+            if id == threadID { m["thread_id"] = nil }
+            return decode(Message.self, m)
+        }
+        guard let thread = decode(ForumThread.self, ["id": threadID, "channel_id": 3, "title": "Workflow Builders", "author": james,
+                                                     "created_at": now - 7200, "kind": "thread", "last_post_at": now - 60, "reply_count": 2,
+                                                     "unread": 0, "mentions": 0, "preview": "", "attachments": [], "attachment_count": 0])
+        else { return }
+        model.threadCache[threadID] = ThreadDetail(thread: thread, posts: [
+            post(threadID, james, "Development of the workflow builder interface", ago: 7200),
+            post(21273, james, "workflows should exist as a panel type, and it be possible to add as a sidebar item", ago: 3600),
+            post(21276, loupe, "Workflows opens beside the thread now: a panel on the Mac, a tile on the iPad, a card on the iPhone.", ago: 60),
+        ].compactMap { $0 })
+    }
 
     private func shoot(_ name: String, in dir: URL, wait: Double = 2.5, _ screen: @escaping () -> AnyView) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -267,19 +326,22 @@ final class WorkflowsRenderTests: XCTestCase {
         try await shoot("log", in: dir, pages("pr-review", start: .log))
     }
 
-    /// The iPad: Workflows picked in the sidebar with its list in the middle column, then a workflow's sheet over it on
-    /// Make, a draft's diff, and the Log.
-    func testRenderTheIPadsColumnsAndSheet() async throws {
+    /// The iPad: a thread in its tile with Workflows' tile beside it (FLOW-6), opened from the sidebar's row, then a
+    /// workflow's sheet over them on Make, a draft's diff, and the Log.
+    func testRenderTheIPadsTileAndSheet() async throws {
         let dir = try renderDir()
-        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's columns") }
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's tiles") }
         func columns(sheet: (name: String, page: WorkflowEditor.Page)? = nil) -> () -> AnyView {
             {
                 let model = self.model(columns: true)
-                model.sidebarPick = .workflows
+                model.sidebarPick = .channel(3)
+                Self.thread(in: model)
                 let kept = UserDefaults(suiteName: "workflow-tiles")!
                 kept.removePersistentDomain(forName: "workflow-tiles")
                 let tiles = TouchTiles(defaults: kept, key: "tiles")
                 tiles.connect(model)
+                tiles.show(thread: Self.threadID)
+                model.openTile?(.workflows)
                 let editor = sheet.map { s in
                     let e = WorkflowEditor(name: s.name)
                     e.page = s.page

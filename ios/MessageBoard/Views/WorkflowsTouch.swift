@@ -2,19 +2,23 @@ import SwiftUI
 
 // Workflows on the iPad and the iPhone (FLOW-4; MB-596's mock, docs/dev/workflows.md). The list and the editor's parts
 // are the apps' own (Workflows/, shared with the Mac); this is how the touch apps show them. On the iPad, Workflows is a
-// sidebar row with its list in the middle column, and a workflow opens in one sheet with Make · Test · Log. On the
-// iPhone (and an iPad window too narrow for columns) it's a tab, in More past five, and a workflow opens as pages, since
-// one sheet won't fit: Source → Filter → Do this under the three-part bar, then Test; its Log on its own.
+// sidebar row that opens its tile (FLOW-6), and a workflow opens in one sheet with Make · Test · Log. On the iPhone (and
+// an iPad window too narrow for columns) it's a tab, in More past five, and a card in the panes' stack, and a workflow
+// opens as pages, since one sheet won't fit: Source → Filter → Do this under the three-part bar, then Test; its Log on
+// its own.
 
-/// The Workflows list and what it opens: in the iPad's middle column, the iPhone's tab, or its sheet over the tabs.
+/// The Workflows list and what it opens: in the iPad's tile, the iPhone's tab or card, or its sheet over the tabs.
 struct WorkflowsPage: View {
     @Environment(AppModel.self) private var model
+    /// in a tile or a card (TileContent): the iPad's tile has no bar, so its list has the + itself
+    var inTile = false
     @State private var list = WorkflowList()
     /// the workflow open now: in the sheet on the iPad, as pages on the iPhone
     @State private var open: OpenWorkflow?
 
     var body: some View {
-        WorkflowsList(list: list, open: { name, page in show(WorkflowEditor(name: name), page) }, make: make)
+        WorkflowsList(list: list, open: { name, page in show(WorkflowEditor(name: name), page) }, make: make,
+                      makesHere: inTile && model.columns)
             .navigationTitle("Workflows")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

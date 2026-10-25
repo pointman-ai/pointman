@@ -29,18 +29,17 @@ enum Route: Hashable {
 }
 
 #if os(iOS)
-/// What the iPad's sidebar has picked: the list in its middle column (SplitView.swift), Today, Projects, Workflows or a
-/// channel's threads. Needs you, Inbox, Machines and Extensions open as tiles instead (James, thread 5179 [12954]:
-/// openTile).
+/// What the iPad's sidebar has picked: the list in its middle column (SplitView.swift), Today, Projects or a channel's
+/// threads. Needs you, Inbox, Machines, Extensions, Pinned and Workflows open as tiles instead (James, thread 5179
+/// [12954]: openTile; FLOW-6).
 enum SidebarPick: Hashable {
-    case today, projects, workflows, channel(Int)
+    case today, projects, channel(Int)
 
     /// the iPhone's tab for it: a channel's is the Board
     var tab: Tab {
         switch self {
         case .today: .today
         case .projects: .projects
-        case .workflows: .workflows
         case .channel: .board
         }
     }
@@ -50,8 +49,7 @@ enum SidebarPick: Hashable {
         switch tab {
         case .today: self = .today
         case .projects: self = .projects
-        case .workflows: self = .workflows
-        case .needsYou, .inbox, .extensions, .mac, .board, .pinned: return nil
+        case .needsYou, .inbox, .extensions, .mac, .board, .pinned, .workflows: return nil
         }
     }
 }

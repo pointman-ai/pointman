@@ -272,7 +272,7 @@ extension Sidebar {
     func rows(of item: SidebarLayout.Item) -> [SidebarRow] {
         switch item {
         case .today: return [.item(.today)]
-        case .workflows: return [.item(.workflows)]
+        case .workflows: return [.panel(.list(.workflows))]
         case .needsYou: return [.panel(.list(.needsYou))]
         case .inbox: return [.panel(.list(.inbox))]
         case .extensions: return [.panel(.extensions)]

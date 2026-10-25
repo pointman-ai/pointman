@@ -28,8 +28,9 @@ struct SidebarLayout: Equatable {
         case pinned
     }
 
-    /// Pinned before Board (MB-624: James asked for a Pinned panel, so it's there without a trip to Settings)
-    static let defaultItems: [Item] = [.today, .needsYou, .extensions, .pinned, .board]
+    /// Pinned and Workflows before Board (MB-624: James asked for a Pinned panel, so it's there without a trip to
+    /// Settings; FLOW-6: "a default sidebar item … before board", 21252 [21273])
+    static let defaultItems: [Item] = [.today, .needsYou, .extensions, .pinned, .workflows, .board]
 
     /// The sections that fold.
     enum Section: String, CaseIterable {
