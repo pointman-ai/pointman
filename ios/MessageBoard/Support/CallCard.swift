@@ -62,9 +62,9 @@ struct CallFaceRow: View {
     var body: some View {
         let all = faces.map { ($0, false) } + waiting.filter { h in !faces.contains { $0.handle == h } }.map { (CallLook.Member(handle: $0, agent: true), true) }
         HStack(spacing: -size * 0.22) {
-            ForEach(all.prefix(most), id: \.0.handle) { face, waits in
-                CallFaceDot(handle: face.handle, size: size, speaking: speaking.contains(face.handle), muted: face.muted,
-                            hand: face.hand, waiting: waits)
+            ForEach(all.prefix(most), id: \.0.handle) { pair in
+                CallFaceDot(handle: pair.0.handle, size: size, speaking: speaking.contains(pair.0.handle), muted: pair.0.muted,
+                            hand: pair.0.hand, waiting: pair.1)
             }
             if all.count > most {
                 Text("+\(all.count - most)").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, size * 0.3)

@@ -138,7 +138,7 @@ struct ThreadMenuItems: View {
             }
         }
         if read != nil || !needs.isEmpty { Divider() }
-        CallMenuItem(thread: row.thread, archived: row.archived)  // Start a Call…, Join or Leave (VOICE-16, CallStart.swift)
+        CallMenuItem(thread: row.thread, archived: row.archived == true)  // Start a Call…, Join or Leave (VOICE-16, CallStart.swift)
         ArchiveItem(thread: row.thread, channel: row.channel, archived: row.archived)
         Button {
             ThreadMenuItems.copy(PostActions.thread(row.thread))
