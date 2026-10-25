@@ -870,29 +870,31 @@ extension BoardV1 {
 
     // MARK: pins (MB-624, Support/PostPins.swift)
 
-    /// Your pinned posts, the newest pin first: a page, and its `next` for the one after (nil: that's all).
-    func pins(in ws: String, after: String? = nil, limit: Int? = nil) async throws -> Components.Schemas.PagePostPinOut {
-        switch try await client.listPostPins(path: .init(ws: ws), query: .init(after: after, limit: limit)) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("Core couldn't list your pins.")
+    /// Your pinned posts, the newest pin first (ListPostPins): a page, and its `next` for the one after (nil: that's all).
+    func pins(in ws: String, after: String? = nil, limit: Int? = nil) async throws -> (items: [PostPin], next: String?) {
+        switch try await client.listPostPins(path: .init(workspace: ws), query: .init(after: after, limit: limit.map(Int32.init))) {
+        case .ok(let ok):
+            let page = try ok.body.json
+            let linked = Linked(page.linked)
+            return ((page.postPins ?? []).compactMap { PostPin($0, linked: linked) }, page.page?.next)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     /// Pins a post, with its side thread when `side` (pinned already: only `side` changes); the pin as core has it.
-    func pin(_ post: String, side: Bool, in ws: String) async throws -> Components.Schemas.PostPinOut {
-        switch try await client.pinPost(path: .init(post: post, ws: ws), body: .json(.init(side: side))) {
-        case .ok(let ok): return try ok.body.json
-        case .unprocessableContent: throw Failure.invalid("That isn't a post's id.")
+    func pin(_ post: String, side: Bool, in ws: String) async throws -> PostPin? {
+        switch try await client.pinPost(path: .init(workspace: ws, post: post), body: .json(.init(post: .init(post), side: side))) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            return got.pin.flatMap { PostPin($0, linked: Linked(got.linked)) }
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     /// Unpins it: a 404 of core's own if it wasn't pinned.
     func unpin(_ post: String, in ws: String) async throws {
-        switch try await client.unpinPost(path: .init(post: post, ws: ws)) {
-        case .noContent: return
-        case .unprocessableContent: throw Failure.invalid("That isn't a post's id.")
+        switch try await client.unpinPost(path: .init(workspace: ws, post: post), body: .json(.init(post: .init(post)))) {
+        case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }

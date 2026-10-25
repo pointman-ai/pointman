@@ -20,12 +20,11 @@ struct AudioInfo: Equatable {
         self.channels = channels
     }
 
-    /// nil for none, or for one this app can't play
-    init?(_ video: [String: Any]?) {
-        guard let a = video?["audio"] as? [String: Any], (a["codec"] as? String ?? "aac") == "aac",
-              let rate = (a["rate"] as? NSNumber)?.intValue, (8000...96000).contains(rate),
-              let channels = (a["channels"] as? NSNumber)?.intValue, (1...2).contains(channels) else { return nil }
-        self.init(rate: rate, channels: channels)
+    /// `opened`'s `video.audio`: nil for none, or for one this app can't play
+    init?(_ a: Components.Schemas.PaneCtlFrameOpenedAudio?) {
+        guard let a, (a.codec ?? "aac") == "aac", let rate = a.rate, (8000...96000).contains(rate),
+              let channels = a.channels, (1...2).contains(channels) else { return nil }
+        self.init(rate: Int(rate), channels: Int(channels))
     }
 }
 

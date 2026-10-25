@@ -1643,7 +1643,7 @@ final class TimingsTests: XCTestCase {
         await Timings.flush(api: api, ws: "ws_1", device: "studio", now: true)
         XCTAssertTrue(Timings.items.isEmpty)
         let asked = CoreRoutes.asked.withLock { $0 }
-        XCTAssertEqual(asked.map { "\($0.method) \($0.url)" }, ["POST https://core.test/next/v1/workspaces/ws_1/timings:record"])
+        XCTAssertEqual(asked.map { "\($0.method) \($0.url)" }, ["POST https://core.test\(Typed.path("/timings:record"))"])
         XCTAssertEqual(asked.first?.auth, "Bearer mb_timings")
         guard case .array(let items)? = asked.first?.body?.at("items"), case .object(let one)? = items.first else {
             return XCTFail("its items: \(String(describing: asked.first?.body))")
@@ -2421,7 +2421,7 @@ final class BoardV1Tests: XCTestCase {
             return (200, #"{"apps": [{"id": {"value": "app_12"}, "name": "iPhone", "createdAt": "2026-10-01T02:00:00Z", "lastUsedAt": "2026-10-03T13:50:00.250Z", "current": true, "device": true}, {"id": {"value": "app_3"}, "name": "mb"}]}"#)
         }
         let apps = try await v1.apps()
-        XCTAssertEqual(seen.all, ["GET /next/v1/me/apps?limit=500 Bearer mb_app"])   // /next under the board, then the route
+        XCTAssertEqual(seen.all, ["GET \(Typed.v1("/me/apps"))?limit=500 Bearer mb_app"])   // BoardV1.typed under the board, then the route
         XCTAssertEqual(apps.map(\.id), ["app_12", "app_3"])
         XCTAssertEqual(apps[0].lastUsedAt ?? 0, 1_791_035_400.25, accuracy: 0.01)
         XCTAssertTrue(apps[0].device)
@@ -3642,7 +3642,7 @@ final class ThisMacNodeTokenTests: XCTestCase {
         let (name, token) = try await ThisMacNode.newNode(named: "studio", api: api())
         XCTAssertEqual(name, "studio-3")
         XCTAssertEqual(token, "mb_node_studio-3")
-        XCTAssertEqual(MachineCore.asked.map(\.line), Array(repeating: "POST /next/v1/me/machines", count: 3))
+        XCTAssertEqual(MachineCore.asked.map(\.line), Array(repeating: "POST \(Typed.v1("/me/machines"))", count: 3))
         XCTAssertEqual(MachineCore.asked.map(\.name), ["studio", "studio-2", "studio-3"], "each name as the machine's id")
     }
 

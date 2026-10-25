@@ -57,7 +57,7 @@ import SwiftUI
 
     let sent = Locked<[String]>([]), bodies = Locked<[String]>([])
     let n = text.count
-    /// the whole file (GetFile, in /next's JSON): its path, and the size its machine read
+    /// the whole file (GetFile, in the typed JSON): its path, and the size its machine read
     func whole(_ id: Int, _ path: String) -> String {
         let name = (path as NSString).lastPathComponent
         let rendition = #"{"role": "file", "name": "\#(name)", "mime": "application/x-subrip", "size": "\#(n)", "sha256": "keys-smoke-finder-\#(id)", "url": "/media/keys-smoke-finder-\#(id)/\#(name)"}"#

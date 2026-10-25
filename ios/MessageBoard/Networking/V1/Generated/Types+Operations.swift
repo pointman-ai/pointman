@@ -10360,6 +10360,150 @@ internal enum Operations {
             }
         }
     }
+    /// Move an epic to another project (MB-625), with every task under it: the same ids, new refs, the old ones still opening them.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/epics/{epic}:move`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}:move/post(moveEpic)`.
+    internal enum MoveEpic {
+        internal static let id: Swift.String = "moveEpic"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/epics/{epic}:move/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/epics/{epic}:move/POST/path/workspace`.
+                internal var workspace: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/epics/{epic}:move/POST/path/epic`.
+                internal var epic: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                ///   - epic:
+                internal init(
+                    workspace: Swift.String,
+                    epic: Swift.String
+                ) {
+                    self.workspace = workspace
+                    self.epic = epic
+                }
+            }
+            internal var path: Operations.MoveEpic.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/epics/{epic}:move/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.MoveEpic.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.MoveEpic.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.MoveEpic.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/epics/{epic}:move/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/epics/{epic}:move/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.MoveEpicRequest)
+            }
+            internal var body: Operations.MoveEpic.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.MoveEpic.Input.Path,
+                headers: Operations.MoveEpic.Input.Headers = .init(),
+                body: Operations.MoveEpic.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/epics/{epic}:move/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/epics/{epic}:move/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.MoveEpicResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.MoveEpicResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.MoveEpic.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.MoveEpic.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// MoveEpicResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/epics/{epic}:move/post(moveEpic)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.MoveEpic.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.MoveEpic.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Put a epic just before or after another, in the one manual order boards and backlogs use.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/epics/{epic}:rank`.

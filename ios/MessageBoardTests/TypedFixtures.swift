@@ -5,7 +5,7 @@ import Foundation
 @testable import MessageBoard
 #endif
 
-/// Answers as the typed calls send them (TYPES-11): protobuf's standard JSON, as core's /next writes it. camelCase
+/// Answers as the typed calls send them (TYPES-11): protobuf's standard JSON, as core's typed /v1 writes it. camelCase
 /// keys, each id its own message (`{"value": "post_901"}`), kinds as prefixed enums, times as RFC 3339, and each
 /// answer its resource with `linked`, the summaries of what it names. Tests build their stand-ins' answers from these,
 /// so every test speaks the same JSON.
@@ -82,8 +82,8 @@ enum Typed {
                 "workspaces": [["id": id("ws", ws), "slug": "aurelio", "name": "Aurelio", "role": "ROLE_\(role.uppercased())"]]]]
     }
 
-    /// GetMe's path: `/next/v1/me` until the switch.
-    static let mePath = (BoardV1.typed.isEmpty ? "" : "/" + BoardV1.typed) + "/v1/me"
+    /// GetMe's path: `/v1/me`, under BoardV1.typed.
+    static let mePath = v1("/me")
 
     /// A ListExtensions answer as the app keeps its extensions.
     static func extensions(_ json: String) throws -> [BoardV1.Extension] {
@@ -92,9 +92,14 @@ enum Typed {
 
     static func json(_ object: Any) -> Data { (try? JSONSerialization.data(withJSONObject: object)) ?? Data() }
 
-    /// The path a typed call goes to: `/next/v1/workspaces/ws_1/…` (BoardV1.typed until the switch).
+    /// The path a typed call goes to: `/v1/workspaces/ws_1/…`, under BoardV1.typed.
     static func path(_ rest: String) -> String {
-        (BoardV1.typed.isEmpty ? "" : "/" + BoardV1.typed) + "/v1/workspaces/ws_1" + (rest.hasPrefix("/") ? rest : "/" + rest)
+        v1("/workspaces/ws_1" + (rest.hasPrefix("/") ? rest : "/" + rest))
+    }
+
+    /// Any typed route's path, under BoardV1.typed: `v1("/me/apps")`, `v1("/workspaces/ws_7/mcp-servers")`.
+    static func v1(_ rest: String) -> String {
+        BoardV1.typedPrefix + "/v1" + (rest.hasPrefix("/") ? rest : "/" + rest)
     }
 }
 

@@ -4,19 +4,19 @@ import SwiftUI
 import XCTest
 @testable import MessageBoard
 
-/// Moving a task to another project (MB-627; James, thread 5918 [19407]; core's MB-625): the PATCH each pick sends, with
-/// its revision as If-Match; a stale one's 409 and core's refusals in its words; the card's new ref at once, both boards
-/// following `item.moved`; the old ref still opening it; its own thread kept; and the picker's rows and words.
+/// Moving a task to another project (MB-627; James, thread 5918 [19407]; core's MB-625): the MoveTask each pick sends,
+/// with its revision; a stale one's 409 and core's refusals in its words; the card's new ref at once, both boards following `item.moved`; the old ref still
+/// opening it; its own thread kept; and the picker's rows and words.
 @MainActor
 final class MoveTaskTests: XCTestCase {
     // MARK: the move
 
-    /// Under an epic: `project` and `parent`, If-Match its revision. The card has its ref there at once, MB's board drops
-    /// it and what's under it, VOICE's gains it, and the old refs still find each one.
-    func testMoveSendsProjectAndEpicWithItsRevision() async throws {
+    /// Under an epic: MoveTask with `to`, `epic` and its revision. The card has its ref there at once, MB's board drops it
+    /// and what's under it, VOICE's gains it, and the old refs still find each one.
+    func testMoveSendsTheProjectAndEpicWithItsRevision() async throws {
         let (model, core) = try await board("epic")
         await model.moveTask("item_1", to: "VOICE", under: "VOICE-3")
-        XCTAssertEqual(core.patches(), [#"PATCH /v1/workspaces/ws_1/items/item_1 If-Match 3 {"parent":"VOICE-3","project":"VOICE"}"#])
+        XCTAssertEqual(core.moves(), [#"POST \#(Typed.path("/tasks/task_1:move")) {"epic":{"ref":"VOICE-3"},"revision":3,"task":{"id":{"value":"task_1"}},"to":{"key":"VOICE"}}"#])
         let projects = model.projects
         let it = try XCTUnwrap(projects.items["item_1"])
         XCTAssertEqual(it.ref, "VOICE-7")
@@ -35,17 +35,17 @@ final class MoveTaskTests: XCTestCase {
         }
     }
 
-    /// None: only `project`, so core puts it straight under the project.
+    /// None: only `to`, so core puts it straight under the project.
     func testNoneSendsOnlyTheProject() async throws {
         let (model, core) = try await board("none")
         await model.moveTask("item_2", to: "VOICE", under: nil)
-        XCTAssertEqual(core.patches(), [#"PATCH /v1/workspaces/ws_1/items/item_2 If-Match 1 {"project":"VOICE"}"#])
+        XCTAssertEqual(core.moves(), [#"POST \#(Typed.path("/tasks/task_2:move")) {"revision":1,"task":{"id":{"value":"task_2"}},"to":{"key":"VOICE"}}"#])
         XCTAssertEqual(model.projects.items["item_2"]?.ref, "VOICE-7")
         XCTAssertEqual(model.notice, "MB-2 is now VOICE-7")
     }
 
-    /// Someone changed it since (core's 409): it says so, not in revisions, nothing moves, and its fresh copy is read,
-    /// so trying again sends the new revision and works.
+    /// Someone changed it since (core's 409, `conflict`, its words naming revisions): it says so, not in revisions, nothing
+    /// moves, and its fresh copy is read, so trying again sends the new revision and works.
     func testAStaleRevisionSaysSoAndTryingAgainWorks() async throws {
         let (model, core) = try await board("stale")
         core.bump("item_1")                                       // changed elsewhere: revision 4 in core, 3 here
@@ -55,8 +55,8 @@ final class MoveTaskTests: XCTestCase {
         XCTAssertEqual(model.projects.items["item_1"]?.revision, 4)
         XCTAssertTrue(model.projects.boards["MB"]?.contains("item_1") ?? false)
         await model.moveTask("item_1", to: "VOICE", under: nil)
-        XCTAssertEqual(core.patches(), [#"PATCH /v1/workspaces/ws_1/items/item_1 If-Match 3 {"project":"VOICE"}"#,
-                                        #"PATCH /v1/workspaces/ws_1/items/item_1 If-Match 4 {"project":"VOICE"}"#])
+        XCTAssertEqual(core.moves(), [#"POST \#(Typed.path("/tasks/task_1:move")) {"revision":3,"task":{"id":{"value":"task_1"}},"to":{"key":"VOICE"}}"#,
+                                      #"POST \#(Typed.path("/tasks/task_1:move")) {"revision":4,"task":{"id":{"value":"task_1"}},"to":{"key":"VOICE"}}"#])
         XCTAssertEqual(model.projects.items["item_1"]?.ref, "VOICE-7")
         XCTAssertEqual(model.notice, "MB-1 is now VOICE-7")
     }
@@ -89,8 +89,12 @@ final class MoveTaskTests: XCTestCase {
     /// A move made anywhere: the old board drops it, the new one gains it, and its old ref still finds it.
     func testItemMovedMovesItFromBoardToBoard() async throws {
         let (model, _) = try await board("event")
-        let moved = Self.item(2, ref: "VOICE-8", title: "Watch the relay", project: "VOICE", state: "Todo", category: "todo", rank: "e", revision: 2)
-        model.apply([try Self.event(#"{"type": "item.moved", "cursor": "ev_2", "at": "2026-10-23T11:00:00Z", "workspace": "ws_1", "item": \#(moved), "move": {"id": "move_9", "item": "item_2", "from_state": "Todo", "to_state": "Todo", "from_category": "todo", "to_category": "todo", "by": "shipwright", "reason": "Moved from MB to VOICE", "at": "2026-10-23T11:00:00Z", "from_ref": "MB-2", "to_ref": "VOICE-8"}}"#)])
+        let moved = Self.item(2, ref: "VOICE-8", title: "Watch the relay", project: "VOICE", state: "Todo", category: "todo", rank: "e",
+                              revision: 2, former: ["MB-2"])
+        let toVoice = Typed.move(9, task: 2, from: ("Todo", "todo"), to: ("Todo", "todo"), by: 2, at: "2026-10-23T11:00:00Z",
+                                 extra: ["fromProject": Typed.id("project", 100), "toProject": Typed.id("project", 200), "oldRef": "MB-2",
+                                         "reason": "Moved from MB to VOICE"])
+        model.apply([try Self.event("ev_2", ["task": moved, "move": toVoice], tasks: [Typed.taskSummary(2, "Watch the relay", ref: "VOICE-8")])])
         let projects = model.projects
         XCTAssertFalse(projects.boards["MB"]?.contains("item_2") ?? true)
         XCTAssertTrue(projects.boards["VOICE"]?.contains("item_2") ?? false)
@@ -100,7 +104,8 @@ final class MoveTaskTests: XCTestCase {
 
         // a move between states is a move as before: nothing leaves a board
         let state = Self.item(1, ref: "MB-1", title: "Ship the relay", project: "MB", state: "In review", category: "review", revision: 4)
-        model.apply([try Self.event(#"{"type": "item.moved", "cursor": "ev_3", "at": "2026-10-23T11:01:00Z", "workspace": "ws_1", "item": \#(state), "move": {"id": "move_10", "item": "item_1", "from_state": "In progress", "to_state": "In review", "from_category": "active", "to_category": "review", "at": "2026-10-23T11:01:00Z"}}"#)])
+        let review = Typed.move(10, task: 1, from: ("In progress", "active"), to: ("In review", "review"), by: nil, at: "2026-10-23T11:01:00Z")
+        model.apply([try Self.event("ev_3", ["task": state, "move": review])])
         XCTAssertTrue(projects.boards["MB"]?.contains("item_1") ?? false)
     }
 
@@ -163,7 +168,12 @@ final class MoveTaskTests: XCTestCase {
 
     /// Its card's activity: "james moved it to VOICE", "MB-1 is now VOICE-7", and no Undo (core moves it back instead).
     func testTheMoveInItsActivity() throws {
-        let m = try JSONDecoder().decode(BoardV1.Move.self, from: Data(#"{"id": "move_8", "item": "item_1", "from_state": "In progress", "to_state": "In progress", "from_category": "active", "to_category": "active", "by": "james", "reason": "Moved from MB to VOICE", "at": "2026-10-23T11:00:00Z", "from_ref": "MB-1", "to_ref": "VOICE-7"}"#.utf8))
+        let typed = Typed.move(8, task: 1, from: ("In progress", "active"), to: ("In progress", "active"), by: 1, at: "2026-10-23T11:00:00Z",
+                               extra: ["fromProject": Typed.id("project", 100), "toProject": Typed.id("project", 200), "oldRef": "MB-1",
+                                       "reason": "Moved from MB to VOICE"])
+        let linked = try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(
+            Typed.linkedItems(tasks: [Typed.taskSummary(1, "Ship the relay", "In progress", "active", ref: "VOICE-7")], projects: Self.projects)))
+        let m = try XCTUnwrap(BoardV1.Move(try BoardV1.decode(Components.Schemas.Move.self, from: Typed.json(typed)), linked: Linked(linked)))
         XCTAssertTrue(ProjectItemView.why(m).hasPrefix("MB-1 is now VOICE-7 · "))
         XCTAssertFalse(ProjectItemView.why(m).contains("from In progress"))
         XCTAssertEqual(ProjectItemView.icon(m), "arrow.turn.up.right")
@@ -234,11 +244,32 @@ final class MoveTaskTests: XCTestCase {
         return (model, core)
     }
 
+    /// MB, VOICE and GTM, as Linked carries them.
+    nonisolated static var projects: [[String: Any]] {
+        [Typed.projectSummary(100, key: "MB", title: "Message Board"), Typed.projectSummary(200, key: "VOICE", title: "Voice calls"),
+         Typed.projectSummary(300, key: "GTM", title: "Go to market")]
+    }
+
+    nonisolated static let projectNumbers = ["MB": 100, "VOICE": 200, "GTM": 300]
+
+    /// A task or an epic as GetTask, ListTasks and MoveTask answer it (a level's own message, its shared fields in its
+    /// Work): `parent` an item it's under (a task's `parentTask`, else an epic), its sprint and milestone by their ids,
+    /// its own thread, and the refs it had (`pastRefs`).
     nonisolated static func item(_ n: Int, ref: String, title: String, project: String, level: String = "task", state: String = "In progress",
-                                 category: String = "active", parent: String? = nil, sprint: String? = nil, milestone: String? = nil,
-                                 thread: String? = nil, rank: String = "a", revision: Int = 1) -> String {
-        func q(_ s: String?) -> String { s.map { "\"\($0)\"" } ?? "null" }
-        return #"{"id": "item_\#(n)", "ref": "\#(ref)", "level": "\#(level)", "kind": "\#(level == "epic" ? "epic" : "task")", "title": "\#(title)", "state": "\#(state)", "category": "\#(category)", "project": "\#(project)", "parent": \#(q(parent)), "sprint": \#(q(sprint)), "milestone": \#(q(milestone)), "thread": \#(q(thread)), "rank": "\#(rank)", "ready": true, "revision": \#(revision), "created_at": "2026-10-21T08:00:00Z", "updated_at": "2026-10-21T08:00:00Z"}"#
+                                 category: String = "active", parent: String? = nil, parentLevel: String = "task", sprint: Int? = nil,
+                                 milestone: Int? = nil, thread: Int? = nil, rank: String = "a", revision: Int = 1,
+                                 former: [String] = []) -> [String: Any] {
+        var work: [String: Any] = [:]
+        if let thread { work["thread"] = Typed.id("thr", thread) }
+        var extra: [String: Any] = [:]
+        if let parent, let p = BoardV1.idNumber(parent) { extra[parentLevel == "epic" ? "epic" : "parentTask"] = Typed.id(parentLevel, p) }
+        if let sprint { extra["sprint"] = Typed.id("sprint", sprint) }
+        if let milestone { extra["milestone"] = Typed.id("milestone", milestone) }
+        if !former.isEmpty { extra["pastRefs"] = former }
+        let pn = projectNumbers[project] ?? 1
+        return level == "epic"
+            ? Typed.epic(n, title, state, category, ref: ref, project: pn, rank: rank, work: work, extra: extra)
+            : Typed.task(n, title, state, category, ref: ref, project: pn, rank: rank, revision: revision, work: work, extra: extra)
     }
 
     private static func tiles() -> TouchTiles {
@@ -247,8 +278,9 @@ final class MoveTaskTests: XCTestCase {
         return TouchTiles(defaults: kept, key: "tiles")
     }
 
-    static func event(_ json: String) throws -> BoardV1.Event {
-        try JSONDecoder().decode(BoardV1.Event.self, from: Data(json.utf8))
+    /// An item.moved as AppModel gets it from ListEvents, with the projects (and `tasks`' summaries) linked.
+    static func event(_ cursor: String, _ payload: [String: Any], tasks: [[String: Any]] = []) throws -> BoardEvent {
+        try Typed.boardEvent(Typed.event(cursor, "item.moved", payload), linked: Typed.linkedItems(tasks: tasks, projects: projects))
     }
 }
 
@@ -259,20 +291,20 @@ private struct MyWorkSheetBackdrop: View {
     }
 }
 
-/// The stand-in core's items, changed as core changes them on a move (MB-625), and the PATCHes sent.
+/// The stand-in core's items, changed as core changes them on a move (MB-625), and the MoveTasks sent, on the typed calls.
 final class MoveCore: @unchecked Sendable {
     struct Item { var n: Int; var ref: String; var title: String; var project: String; var level = "task"; var state = "In progress"
-        var category = "active"; var parent: String? = nil; var sprint: String? = nil; var milestone: String? = nil
-        var thread: String? = nil; var rank = "a"; var revision = 1; var former: [String] = [] }
+        var category = "active"; var parent: String? = nil; var sprint: Int? = nil; var milestone: Int? = nil
+        var thread: Int? = nil; var rank = "a"; var revision = 1; var former: [String] = [] }
 
-    private let state = Locked<(items: [Item], next: [String: Int], patches: [String])>(([], [:], []))
+    private let state = Locked<(items: [Item], next: [String: Int], moves: [String])>(([], [:], []))
     let role: String
 
     init(role: String) {
         self.role = role
         state.withLock {
             $0.items = [
-                Item(n: 1, ref: "MB-1", title: "Ship the relay", project: "MB", sprint: "Sprint 4", milestone: "Beta", thread: "thr_868", rank: "a", revision: 3),
+                Item(n: 1, ref: "MB-1", title: "Ship the relay", project: "MB", sprint: 4, milestone: 2, thread: 868, rank: "a", revision: 3),
                 Item(n: 2, ref: "MB-2", title: "Watch the relay", project: "MB", state: "Todo", category: "todo", rank: "b"),
                 Item(n: 5, ref: "MB-5", title: "Relay logs", project: "MB", state: "Todo", category: "todo", parent: "item_1", rank: "c"),
                 Item(n: 6, ref: "MB-6", title: "Relay alerts", project: "MB", state: "Backlog", category: "backlog", parent: "item_5", rank: "d"),
@@ -284,7 +316,8 @@ final class MoveCore: @unchecked Sendable {
         }
     }
 
-    func patches() -> [String] { state.withLock { $0.patches } }
+    /// the MoveTasks sent: "POST …/tasks/task_1:move {body, its keys sorted}"
+    func moves() -> [String] { state.withLock { $0.moves } }
 
     /// changed elsewhere: its revision goes up
     func bump(_ id: String) { state.withLock { s in if let i = s.items.firstIndex(where: { "item_\($0.n)" == id }) { s.items[i].revision += 1 } } }
@@ -311,57 +344,78 @@ final class MoveCore: @unchecked Sendable {
         }
     }
 
-    private func json(_ i: Item) -> String {
-        MoveTaskTests.item(i.n, ref: i.ref, title: i.title, project: i.project, level: i.level, state: i.state, category: i.category,
-                           parent: i.parent, sprint: i.sprint, milestone: i.milestone, thread: i.thread, rank: i.rank, revision: i.revision)
+    private func json(_ i: Item) -> [String: Any] {
+        let parentLevel = state.withLock { s in s.items.first { "item_\($0.n)" == i.parent }?.level } ?? "task"
+        return MoveTaskTests.item(i.n, ref: i.ref, title: i.title, project: i.project, level: i.level, state: i.state, category: i.category,
+                                  parent: i.parent, parentLevel: parentLevel, sprint: i.sprint, milestone: i.milestone, thread: i.thread,
+                                  rank: i.rank, revision: i.revision, former: i.former)
     }
 
-    private func find(_ key: String) -> Item? {
-        state.withLock { s in s.items.first { "item_\($0.n)" == key || $0.ref == key } ?? s.items.first { $0.former.contains(key) } }
+    /// an item by its typed id (`task_1`, `epic_30`), its ref, or a ref it had
+    private func find(_ name: String, level: String) -> Item? {
+        state.withLock { s in
+            let mine = s.items.filter { $0.level == level }
+            return mine.first { "\(level)_\($0.n)" == name || $0.ref == name } ?? mine.first { $0.former.contains(name) }
+        }
     }
 
-    func answer(_ method: String, _ path: String, query: String, ifMatch: String?, body: String) -> (Int, String) {
-        let notFound = (404, #"{"error": {"code": "not_found", "message": "Not Found"}}"#)
-        if path == "/v1/me" {
-            return (200, #"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "\#(role)"}]}"#)
+    private var linked: [String: Any] { Typed.linkedItems(projects: MoveTaskTests.projects) }
+
+    func answer(_ method: String, _ path: String, query: String, body: String) -> (Int, Any) {
+        let notFound = (404, ["error": ["code": "not_found", "message": "Not Found"]])
+        let project = query.split(separator: "&").first { $0.hasPrefix("project=") }.map { String($0.dropFirst("project=".count)) }
+        switch (method, path) {
+        case ("GET", Typed.mePath):
+            return (200, Typed.me(role: role))
+        case ("GET", Typed.path("/projects")):
+            let projects = [(100, "MB", "Message Board", "a"), (200, "VOICE", "Voice calls", "b"), (300, "GTM", "Go to market", "c")]
+            return (200, ["projects": projects.map { Typed.project($0.0, key: $0.1, title: $0.2, rank: $0.3) }])
+        case ("GET", Typed.path("/epics")), ("GET", Typed.path("/tasks")):
+            let level = path.hasSuffix("/epics") ? "epic" : "task"
+            let listed = state.withLock { s in s.items.filter { $0.project == project && $0.level == level } }
+            return (200, [level == "epic" ? "epics" : "tasks": listed.map(json), "linked": linked])
+        case ("GET", Typed.path("/sprints")):
+            return (200, ["sprints": [["id": Typed.id("sprint", 4), "name": "Sprint 4", "team": "apps"]]])
+        case ("GET", Typed.path("/milestones")):
+            return (200, ["milestones": [["id": Typed.id("milestone", 2), "project": Typed.id("project", 100), "slug": "beta", "title": "Beta"]]])
+        case ("GET", Typed.path("/moves")):
+            return (200, ["moves": [Any]()])
+        case ("GET", Typed.path("/posts")):
+            return (200, ["posts": [Any]()])
+        default:
+            break
         }
-        if method == "GET", path == "/v1/workspaces/ws_1/items" {
-            if query.contains("level=project") {
-                let projects = [(100, "MB", "Message Board"), (200, "VOICE", "Voice calls"), (300, "GTM", "Go to market")].map { n, key, title in
-                    #"{"id": "item_\#(n)", "ref": "\#(key)", "level": "project", "kind": "project", "title": "\#(title)", "state": "Active", "category": "active", "rank": "\#(n)", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"}"#
-                }
-                return (200, #"{"items": [\#(projects.joined(separator: ", "))], "next": null}"#)
-            }
-            let key = query.split(separator: "&").first { $0.hasPrefix("project=") }.map { String($0.dropFirst("project=".count)) }
-            let listed = state.withLock { s in s.items.filter { $0.project == key } }
-            return (200, #"{"items": [\#(listed.map(json).joined(separator: ", "))], "next": null}"#)
-        }
-        if path.hasSuffix("/evidence") { return (200, "[]") }
-        if path.hasSuffix("/posts") { return (200, #"{"items": [], "next": null}"#) }
-        let parts = path.split(separator: "/").map(String.init)                // v1 workspaces ws_1 items item_1
-        guard parts.count == 5, parts[3] == "items", let found = find(parts[4]) else { return notFound }
+        let parts = path.dropFirst(Typed.path("").count).split(separator: "/").map(String.init)   // tasks task_1[:move]
+        guard parts.count == 2, ["tasks", "epics"].contains(parts[0]) else { return notFound }
+        let level = parts[0] == "tasks" ? "task" : "epic"
+        let segment = parts[1].split(separator: ":").map(String.init)
+        let name = segment[0], verb: String? = segment.count > 1 ? segment[1] : nil
+        guard let found = find(name, level: level) else { return notFound }
         let id = "item_\(found.n)"
-        switch method {
-        case "GET":
-            return (200, json(found))
-        case "PATCH":
-            state.withLock { $0.patches.append("PATCH \(path) If-Match \(ifMatch ?? "-") \(body)") }
-            if role == "guest" { return (403, #"{"error": {"code": "forbidden", "message": "guests read projects; members and agents change them"}}"#) }
-            if let ifMatch, ifMatch != "\(found.revision)" {
-                return (409, #"{"error": {"code": "conflict", "message": "changed since revision \#(ifMatch): it's at \#(found.revision) (revision \#(found.revision))"}}"#)
-            }
+        switch (method, verb) {
+        case ("GET", nil):
+            return (200, [level: json(found), "linked": linked])
+        case ("POST", "move"?):
+            state.withLock { $0.moves.append("POST \(path) \(body)") }
+            if role == "guest" { return (403, ["error": ["code": "forbidden", "message": "guests read projects; members and agents change them"]]) }
             let o = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] ?? [:]
-            guard let key = o["project"] as? String else { return (400, #"{"error": {"code": "invalid_request", "message": "nothing to change"}}"#) }
-            if key == "GTM" { return (400, #"{"error": {"code": "invalid_request", "message": "GTM is archived: restore it first"}}"#) }
-            move(id, to: key, parent: o["parent"] as? String)
-            return (200, find(id).map(json) ?? "{}")
+            guard let key = (o["to"] as? [String: Any])?["key"] as? String else {
+                return (400, ["error": ["code": "invalid_request", "message": "to: a project"]])
+            }
+            if key == "GTM" { return (400, ["error": ["code": "invalid_request", "message": "GTM is archived: restore it first"]]) }
+            if let sent = o["revision"] as? Int, sent != found.revision {     // as core words it (a local core's, 24 Oct)
+                return (409, ["error": ["code": "conflict",
+                                        "message": "changed since revision \(sent): it's at \(found.revision) (revision \(found.revision))"]])
+            }
+            move(id, to: key, parent: (o["epic"] as? [String: Any])?["ref"] as? String)
+            return (200, ["task": find(name, level: "task").map(json) ?? [:], "linked": linked])
         default:
             return notFound
         }
     }
 }
 
-/// Core's answers from MoveCore: each request's path, query, If-Match and body (one line, its keys sorted).
+/// Core's answers from MoveCore: each request's path, query and body (one line, its keys sorted).
 private struct MoveTransport: ClientTransport {
     let core: MoveCore
 
@@ -377,7 +431,7 @@ private struct MoveTransport: ClientTransport {
         let full = base + (request.path ?? "")
         let path = full.components(separatedBy: "?").first ?? full
         let query = full.contains("?") ? String(full.split(separator: "?", maxSplits: 1)[1]) : ""
-        let (status, text) = core.answer(request.method.rawValue, path, query: query, ifMatch: request.headerFields[.ifMatch], body: sent)
-        return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(text))
+        let (status, answer) = core.answer(request.method.rawValue, path, query: query, body: sent)
+        return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(Typed.json(answer)))
     }
 }

@@ -438,7 +438,7 @@ final class MarketplaceTests: XCTestCase {
             if path.hasSuffix("/me") {
                 return (200, #"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
             }
-            if method == "GET", path == "/next/v1/workspaces/ws_1/extensions" {
+            if method == "GET", path == Typed.path("/extensions") {
                 reads.withLock { $0 += 1 }
                 return (200, "{}")
             }
@@ -493,15 +493,15 @@ final class MarketplaceTests: XCTestCase {
                 return (200, #"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
             }
             switch (method, path) {
-            case ("POST", "/next/v1/workspaces/ws_1/extensions"):
+            case ("POST", Typed.path("/extensions")):
                 return (201, #"{"extension": {"id": {"value": "cam"}, "name": "Camera", "version": "0.1.1"}}"#)
-            case ("POST", "/next/v1/workspaces/ws_1/extensions/cam:install"):
+            case ("POST", Typed.path("/extensions/cam:install")):
                 state.withLock { $0 = $0 == "none" ? "running 0.1.0" : "running 0.1.1" }
                 return (200, #"{"extension": {"value": "cam"}, "scope": {"all": true}, "jobs": [{"machine": {"value": "mac-m4"}, "job": {"value": "job_1"}}]}"#)
-            case ("POST", "/next/v1/workspaces/ws_1/extensions/cam:uninstall"):
+            case ("POST", Typed.path("/extensions/cam:uninstall")):
                 state.withLock { $0 = "off" }
                 return (200, #"{"extension": {"value": "cam"}, "scope": {"all": true}, "jobs": [{"machine": {"value": "mac-m4"}, "job": {"value": "job_1"}}]}"#)
-            case ("GET", "/next/v1/workspaces/ws_1/extensions"):
+            case ("GET", Typed.path("/extensions")):
                 let now = state.withLock { $0 }
                 if now == "none" { return (200, "{}") }
                 let node = now == "off" ? "" : #"{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "state": "running", "version": "\#(now.dropFirst(8))"}"#
@@ -520,21 +520,21 @@ final class MarketplaceTests: XCTestCase {
         XCTAssertEqual(store.outcome["cam"], .init(text: "Installed on every machine", failed: false))
         XCTAssertEqual(Marketplace.standing(cam, in: model.extensions), .installed("0.1.0"))
         let posts = calls.withLock { $0 }.filter { $0.hasPrefix("POST") }
-        XCTAssertEqual(posts, [#"POST /next/v1/workspaces/ws_1/extensions {"repo":"pointman-ai\/pointman-cam"}"#,
-                               #"POST /next/v1/workspaces/ws_1/extensions/cam:install {"extension":{"value":"cam"}}"#], "every machine: none named")
+        XCTAssertEqual(posts, [#"POST \#(Typed.path("/extensions")) {"repo":"pointman-ai\/pointman-cam"}"#,
+                               #"POST \#(Typed.path("/extensions/cam:install")) {"extension":{"value":"cam"}}"#], "every machine: none named")
 
         let newer = try card(version: "0.1.1")
         XCTAssertEqual(Marketplace.standing(newer, in: model.extensions), .update(from: "0.1.0", to: "0.1.1"))
         await store.update(newer, model: model)
         XCTAssertEqual(store.outcome["cam"]?.text, "Updated to 0.1.1")
         XCTAssertEqual(Array(calls.withLock { $0 }.filter { $0.hasPrefix("POST") }.dropFirst(2)),
-                       [#"POST /next/v1/workspaces/ws_1/extensions {"repo":"pointman-ai\/pointman-cam"}"#,
-                        #"POST /next/v1/workspaces/ws_1/extensions/cam:install {"extension":{"value":"cam"},"nodes":[{"value":"mac-m4"}],"want":""}"#])
+                       [#"POST \#(Typed.path("/extensions")) {"repo":"pointman-ai\/pointman-cam"}"#,
+                        #"POST \#(Typed.path("/extensions/cam:install")) {"extension":{"value":"cam"},"nodes":[{"value":"mac-m4"}],"want":""}"#])
 
         await store.remove(newer, model: model, machines: ["mac-m4"])
         XCTAssertEqual(store.outcome["cam"]?.text, "Removed from every machine")
         XCTAssertEqual(calls.withLock { $0 }.filter { $0.hasPrefix("POST") }.last,
-                       #"POST /next/v1/workspaces/ws_1/extensions/cam:uninstall {"extension":{"value":"cam"}}"#)
+                       #"POST \#(Typed.path("/extensions/cam:uninstall")) {"extension":{"value":"cam"}}"#)
     }
 
     /// A community one asks before anything reaches core; confirmed, it goes with `allow_unverified`. One core says is
@@ -551,16 +551,16 @@ final class MarketplaceTests: XCTestCase {
                 return (200, #"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
             }
             switch (method, path) {
-            case ("POST", "/next/v1/workspaces/ws_1/extensions"):
+            case ("POST", Typed.path("/extensions")):
                 guard body.contains(#""allowUnverified":true"#) || added.withLock({ $0 }) else {
                     return (409, #"{"error": {"code": "unverified_publisher", "message": "jdoe isn't a verified publisher", "publisher": "jdoe", "repo": "jdoe/pointman-pomodoro", "tier": "community"}}"#)
                 }
                 added.withLock { $0 = true }
                 return (201, #"{"extension": {"id": {"value": "pomodoro"}, "name": "Pomodoro", "version": "0.3.0"}}"#)
-            case ("POST", "/next/v1/workspaces/ws_1/extensions/pomodoro:install"):
+            case ("POST", Typed.path("/extensions/pomodoro:install")):
                 state.withLock { $0 = "running" }
                 return (200, #"{"extension": {"value": "pomodoro"}, "scope": {"all": true}, "jobs": [{"machine": {"value": "mac-m4"}, "job": {"value": "job_1"}}]}"#)
-            case ("GET", "/next/v1/workspaces/ws_1/extensions"):
+            case ("GET", Typed.path("/extensions")):
                 if state.withLock({ $0 }) == "none" { return (200, "{}") }
                 return (200, #"{"extensions": [{"id": {"value": "pomodoro"}, "name": "Pomodoro", "version": "0.3.0", "state": "STATE_READY", "nodes": [{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "state": "running", "version": "0.3.0"}]}]}"#)
             default:
@@ -583,8 +583,8 @@ final class MarketplaceTests: XCTestCase {
         await store.install(pomodoro, on: .some(["mac-m4"]), model: model, machines: ["mac-m4"], allowUnverified: true)
         XCTAssertNil(store.asking)
         XCTAssertEqual(store.outcome["pomodoro"], .init(text: "Installed on mac-m4", failed: false))
-        XCTAssertEqual(posts(), [#"POST /next/v1/workspaces/ws_1/extensions {"allowUnverified":true,"repo":"pointman-ai\/pointman-pomodoro"}"#,
-                                 #"POST /next/v1/workspaces/ws_1/extensions/pomodoro:install {"extension":{"value":"pomodoro"},"nodes":[{"value":"mac-m4"}]}"#])
+        XCTAssertEqual(posts(), [#"POST \#(Typed.path("/extensions")) {"allowUnverified":true,"repo":"pointman-ai\/pointman-pomodoro"}"#,
+                                 #"POST \#(Typed.path("/extensions/pomodoro:install")) {"extension":{"value":"pomodoro"},"nodes":[{"value":"mac-m4"}]}"#])
 
         // the index said verified, core says community: the same warning, and nothing said as a failure
         let stale = try card("pomodoro", version: "0.3.0", tier: "verified")
@@ -605,8 +605,8 @@ final class MarketplaceTests: XCTestCase {
         let newer = try card("pomodoro", version: "0.4.0", tier: "community")
         await store.update(newer, model: model)
         XCTAssertNil(store.asking)
-        XCTAssertEqual(Array(posts().dropFirst(before)), [#"POST /next/v1/workspaces/ws_1/extensions {"repo":"pointman-ai\/pointman-pomodoro"}"#,
-                                                          #"POST /next/v1/workspaces/ws_1/extensions/pomodoro:install {"extension":{"value":"pomodoro"},"nodes":[{"value":"mac-m4"}],"want":""}"#])
+        XCTAssertEqual(Array(posts().dropFirst(before)), [#"POST \#(Typed.path("/extensions")) {"repo":"pointman-ai\/pointman-pomodoro"}"#,
+                                                          #"POST \#(Typed.path("/extensions/pomodoro:install")) {"extension":{"value":"pomodoro"},"nodes":[{"value":"mac-m4"}],"want":""}"#])
     }
 
     /// Core refusing (a repo outside the workspace's allowed owners): said, and nothing followed.

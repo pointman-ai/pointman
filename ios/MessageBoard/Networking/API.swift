@@ -395,7 +395,7 @@ struct API {
         var all: [PostPin] = [], after: String?
         repeat {
             let page = try await v1.pins(in: ws, after: after, limit: 200)
-            all += page.items.compactMap { PostPin($0) }
+            all += page.items
             after = page.next
         } while after != nil && all.count < most
         return (all, after == nil)
@@ -403,7 +403,7 @@ struct API {
 
     /// Pins a post, alone or with its side thread; the pin as core has it now.
     func pin(_ post: Int, side: Bool) async throws -> PostPin? {
-        PostPin(try await v1.pin("post_\(post)", side: side, in: try await ws()))
+        try await v1.pin("post_\(post)", side: side, in: try await ws())
     }
 
     func unpin(_ post: Int) async throws {
@@ -640,8 +640,7 @@ struct API {
         guard ok, let uid = up.id else { return false }
         // CompleteUpload, as a plain request: core stitches and checks the parts, which can take minutes, longer than
         // the client's transport waits for a write
-        let typed = BoardV1.typed.isEmpty ? "" : "/" + BoardV1.typed
-        var req = request("POST", "\(typed)/v1/workspaces/\(ws)/uploads/\(uid):complete",
+        var req = request("POST", "\(BoardV1.typedPrefix)/v1/workspaces/\(ws)/uploads/\(uid):complete",
                           body: try BoardV1.protoEncoder.encode(Components.Schemas.CompleteUploadRequest(upload: .init(uid))))
         req.timeoutInterval = 600
         let (body, response) = try await API.session.data(for: req)
@@ -863,10 +862,7 @@ struct API {
 
     /// Opens one of an extension's panes (CreatePane): its id, or its snapshot if its node is away.
     func openPane(_ r: PaneRequest, adding: PaneAdding = PaneAdding()) async throws -> PaneOpened {
-        let c = r.context
-        let context = Components.Schemas.PaneContext(agent: c.agent.map { .init(handle: $0) }, file: c.file.map { .init($0) }, item: c.item,
-                                                     post: c.post.map { .init($0) }, thread: c.thread.map { .init($0) })
-        let body = Components.Schemas.CreatePaneRequest(context: context, _extension: r.ext, machine: (adding.machine ?? r.machine).map { .init($0) },
+        let body = Components.Schemas.CreatePaneRequest(context: r.context.typed, _extension: r.ext, machine: (adding.machine ?? r.machine).map { .init($0) },
                                                         open: r.open,
                                                         openId: adding.openId, sealedKey: adding.sealedKey,
                                                         signed: adding.signed.map { .init($0) },

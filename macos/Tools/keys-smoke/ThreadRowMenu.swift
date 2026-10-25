@@ -12,7 +12,7 @@ import SwiftUI
 
 /// The stand-in core for these checks: #board-eng's threads (read once core has had their read), and each act.
 enum ThreadMenuCore {
-    /// "PATCH /next/v1/workspaces/ws_1/threads/thr_1018/readState {"thread":{"value":"thr_1018"}}" (the typed calls, TYPES-11)
+    /// "PATCH /v1/workspaces/ws_1/threads/thr_1018/readState {"thread":{"value":"thr_1018"}}" (the typed calls, TYPES-11)
     static let acts = Locked<[String]>([])
     /// the threads core has had a read of
     static let read = Locked<Set<Int>>([])
@@ -34,7 +34,7 @@ enum ThreadMenuCore {
             }
             return (200, "{}")
         }
-        if method == "GET", path.hasSuffix("/next/v1/workspaces/ws_1/threads") {   // ListThreads in #3 (its query cut off)
+        if method == "GET", path.hasSuffix(TypedJSON.path("/threads")) {   // ListThreads in #3 (its query cut off)
             let done = read.withLock { $0 }
             let now = Date().timeIntervalSince1970
             let items = threads.map { t -> String in
@@ -173,7 +173,7 @@ private struct ThreadMenuTransport: ClientTransport {
     NotificationCenter.default.post(name: .refresh, object: nil)             // core's list again, as its thread.read brings it
     await until { model.channelCache[3]?.first { $0.id == 1018 }?.mentions == 0 }
     check("Mark as Read: the @2 and the badge at once, Undo puts them back, then the thread's read and core's list has it so",
-          atOnce && undone && acts() == [#"PATCH /next/v1/workspaces/ws_1/threads/thr_1018/readState {"thread":{"value":"thr_1018"}}"#] && shown(1018)?.mentions == 0
+          atOnce && undone && acts() == [#"PATCH \#(TypedJSON.path("/threads/thr_1018/readState")) {"thread":{"value":"thr_1018"}}"#] && shown(1018)?.mentions == 0
           && model.channelCache[3]?.first { $0.id == 1018 }?.unread == 0,
           "at once \(atOnce), undone \(undone), \(said())")
     var after: OpenedMenu?
@@ -187,9 +187,9 @@ private struct ThreadMenuTransport: ClientTransport {
     let both = model.needsPending.count == 3 && Set(model.needsPending.map(\.batch)).count == 1 && model.needsYou == 1
     await until { acts().count == 4 && model.needsPending.isEmpty }
     check("⌘⌫ on a selected thread: all of its Needs-you posts and records dismissed together, then each one's call",
-          both && Set(acts().dropFirst()) == [#"POST /next/v1/workspaces/ws_1/needsYou:clear {"post":{"value":"post_9201"},"reason":"REASON_DISMISSED"}"#,
-                                              #"POST /next/v1/workspaces/ws_1/needsYou:clear {"post":{"value":"post_9202"},"reason":"REASON_DISMISSED"}"#,
-                                              #"POST /next/v1/workspaces/ws_1/needRecords:dismiss {"record":{"value":"mac-m4\/sessions\/shipwright\/permission"},"version":"5"}"#],
+          both && Set(acts().dropFirst()) == [#"POST \#(TypedJSON.path("/needsYou:clear")) {"post":{"value":"post_9201"},"reason":"REASON_DISMISSED"}"#,
+                                              #"POST \#(TypedJSON.path("/needsYou:clear")) {"post":{"value":"post_9202"},"reason":"REASON_DISMISSED"}"#,
+                                              #"POST \#(TypedJSON.path("/needRecords:dismiss")) {"record":{"value":"mac-m4\/sessions\/shipwright\/permission"},"version":"5"}"#],
           "together \(both), \(said())")
 
     // 4. ⇧⌘U on the selected Todos (@1): read at once, then its call; ⌘↩ marks its Needs-you post complete
@@ -199,8 +199,8 @@ private struct ThreadMenuTransport: ClientTransport {
     await press("cmd+enter", window: window, gap: 0.2)
     await until { acts().count == 6 && model.readPending.isEmpty && model.needsPending.isEmpty }
     check("⇧⌘U marks the selected thread read at once, then reads it; ⌘↩ marks its Needs-you post complete",
-          todosAtOnce && acts().contains(#"PATCH /next/v1/workspaces/ws_1/threads/thr_7945/readState {"thread":{"value":"thr_7945"}}"#)
-          && acts().contains(#"POST /next/v1/workspaces/ws_1/needsYou:clear {"post":{"value":"post_9203"},"reason":"REASON_COMPLETE"}"#) && model.needsYou == 0,
+          todosAtOnce && acts().contains(#"PATCH \#(TypedJSON.path("/threads/thr_7945/readState")) {"thread":{"value":"thr_7945"}}"#)
+          && acts().contains(#"POST \#(TypedJSON.path("/needsYou:clear")) {"post":{"value":"post_9203"},"reason":"REASON_COMPLETE"}"#) && model.needsYou == 0,
           "at once \(todosAtOnce), \(said())")
     window.orderOut(nil)
 }

@@ -130,7 +130,7 @@ final class ProjectArchiveTests: XCTestCase {
         let older = ConnectedProject(json(#"{"key": "MB", "name": "Message Board", "source": "native"}"#))
         XCTAssertNil(older?.archivedAt)
         XCTAssertEqual(older?.archives, false)
-        // as /next lists them: an archived one has its time, a live one none (standard JSON leaves it out)
+        // as typed /v1 lists them: an archived one has its time, a live one none (standard JSON leaves it out)
         let typed = try XCTUnwrap(ConnectedProject(BoardV1.decode(Components.Schemas.Project.self, from: Typed.json(
             Self.project("MB", "Message Board", archived: "2026-10-21T02:30:00Z")))))
         XCTAssertEqual(typed.archivedAt, Date(timeIntervalSince1970: 1_792_549_800))
@@ -253,7 +253,7 @@ final class ProjectArchiveTests: XCTestCase {
         XCTAssertTrue(third.connectedProjects.canArchive)
     }
 
-    /// A project as /next answers it: archived at a time, or served by an extension.
+    /// A project as typed /v1 answers it: archived at a time, or served by an extension.
     nonisolated static func project(_ key: String, _ title: String, archived: String? = nil, source: [String: Any]? = nil) -> [String: Any] {
         var extra: [String: Any] = [:]
         if let archived { extra["archivedAt"] = archived }

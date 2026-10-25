@@ -76,7 +76,7 @@ struct PaneTraceView: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .transaction(value: trace) { $0.animation = nil }       // a patch's spans land as they are, nothing slides
+        .transaction(value: trace) { $0.animation = nil }       // an edit's spans land as they are, nothing slides
         .accessibilityIdentifier("trace-\(id)")
     }
 
@@ -323,7 +323,7 @@ struct PaneTraceView: View {
         if open.contains(id) { open.remove(id) } else { open.insert(id) }
     }
 
-    /// A span's card, and `open` sent once for it: the extension patches in what it has of its input and output (and
+    /// A span's card, and `open` sent once for it: the extension puts in what it has of its input and output (and
     /// sends nothing it already has).
     func showCard(_ id: String, tree: PaneTrace.Tree) {
         card = id
@@ -961,7 +961,7 @@ private struct TraceLane: View {
 }
 
 /// A span's card: what it is and its state, how long it took, when it started, its cost and tokens, and its input and
-/// output once the extension has patched them in.
+/// output once the extension has put them in.
 private struct TraceCard: View {
     let span: PaneTrace.Span
     let trace: PaneTrace

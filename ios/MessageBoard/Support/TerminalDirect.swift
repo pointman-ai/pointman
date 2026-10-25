@@ -66,17 +66,15 @@ struct DirectInfo: Equatable {
         self.relay = relay
     }
 
-    /// `direct` on an `opened` frame, beside its op or under it: the listener's port and addresses, iroh's ID
-    /// and relay, or both. nil when it has none, a port that isn't one, or neither a port nor iroh.
-    init?(opened frame: [String: Any]) {
-        guard let d: [String: Any] = TermFrame.field(frame, "direct") else { return nil }
-        let port = (d["port"] as? NSNumber)?.intValue
-        if d["port"] != nil, !(1...65535).contains(port ?? 0) { return nil }
-        let iroh = (d["iroh"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    /// Where an `opened` or `direct` control says the node is (stream.proto's DirectPath): the listener's port and
+    /// addresses, iroh's ID and relay, or both. nil when it has none, a port that isn't one, or neither a port nor iroh.
+    init?(_ d: Components.Schemas.DirectPath?) {
+        guard let d else { return nil }
+        let port = d.port.map(Int.init)
+        if let port, !(1...65535).contains(port) { return nil }
+        let iroh = d.iroh.flatMap { $0.isEmpty ? nil : $0 }
         guard port != nil || iroh != nil else { return nil }
-        self.init(port: port,
-                  addrs: ((d["addrs"] as? [Any]) ?? []).compactMap { $0 as? String }.filter { $0.count <= 64 }.prefix(8).map { $0 },
-                  iroh: iroh, relay: d["relay"] as? String)
+        self.init(port: port, addrs: (d.addrs ?? []).filter { $0.count <= 64 }.prefix(8).map { $0 }, iroh: iroh, relay: d.relay)
     }
 
     /// The listener on this machine: the Mac only, since no node listens on a phone, and only when the
@@ -105,6 +103,43 @@ struct DirectInfo: Equatable {
 }
 
 struct DirectRefused: Error {}
+
+/// A terminal's frames as a direct path carries them (docs/dev/terminals.md, "Direct paths"): the path's own JSON lines,
+/// `{"t": "term", "id", "seq", "data"}`, `{"t": "term_ctl", "id", "op", …}` and `term_ack`, which aren't stream.proto's
+/// and stay as they are. A terminal keeps its frames as Frames; they're written as lines only to go on a path.
+enum DirectLine {
+    /// A frame as its path's line: a terminal's bytes, or a control the app sends (resize, keys, close). nil for any
+    /// other, which only core takes.
+    static func line(_ frame: Frame) -> [String: Any]? {
+        if let t = frame.term, let id = t.id?.value, let seq = StreamFrames.number(t.seq) {
+            return ["t": "term", "id": id, "seq": seq, "data": t.data ?? ""]
+        }
+        guard let c = frame.termCtl, let id = c.id?.value else { return nil }
+        var line: [String: Any] = ["t": "term_ctl", "id": id]
+        if let r = c.resize {
+            line["op"] = "resize"
+            line["cols"] = Int(r.cols ?? 0)
+            line["rows"] = Int(r.rows ?? 0)
+        } else if let k = c.keys {
+            line["op"] = "keys"
+            line["on"] = k.on ?? false
+        } else if let x = c.close {
+            line["op"] = "close"
+            line["reason"] = x.reason ?? ""
+        } else {
+            return nil
+        }
+        return line
+    }
+
+    /// A path's `seq` as JSON gives it: an Int, or a Double from JSONSerialization.
+    static func seq(_ line: [String: Any]) -> UInt64? {
+        if let n = line["seq"] as? UInt64 { return n }
+        if let n = line["seq"] as? Int, n >= 0 { return UInt64(n) }
+        if let n = line["seq"] as? Double { return UInt64(exactly: n) }     // 1e20 trapped as UInt64(n) (iobugs)
+        return nil
+    }
+}
 
 /// Attaching on a path: the node's hello with its challenge, this app's challenge and proof, then the
 /// node's proof, which is checked before anything is trusted to the path.
@@ -685,11 +720,11 @@ struct Unacked {
     static let mostFrames = 1024
     static let mostBytes = 1 << 20
 
-    private(set) var frames: [(seq: UInt64, frame: [String: Any], size: Int, at: Date)] = []
+    private(set) var frames: [(seq: UInt64, frame: Frame, size: Int, at: Date)] = []
     private(set) var bytes = 0
 
-    mutating func add(_ seq: UInt64, _ frame: [String: Any], at now: Date = Date()) {
-        let size = (frame["data"] as? String)?.utf8.count ?? 0
+    mutating func add(_ seq: UInt64, _ frame: Frame, at now: Date = Date()) {
+        let size = frame.term?.data?.utf8.count ?? 0
         frames.append((seq, frame, size, now))
         bytes += size
     }
@@ -710,7 +745,7 @@ struct Unacked {
     var oldest: Date? { frames.first?.at }
 
     /// all of them, in order, to send again; none kept
-    mutating func takeAll() -> [[String: Any]] {
+    mutating func takeAll() -> [Frame] {
         defer { frames = []; bytes = 0 }
         return frames.map(\.frame)
     }

@@ -11,19 +11,26 @@ import SwiftUI
 // thread. `KEYS_SMOKE_ONLY=pinned` runs just these; with KEYS_SMOKE_SHOTS set, mac-pinned-thread, mac-pinned-panel and
 // mac-pinned-undo, by day and by night.
 
-/// The stand-in core's pins, and each act asked of it ("PUT /v1/workspaces/ws_1/pins/post_7603 {"side":false}").
+/// The stand-in core's pins, on the typed calls, and each act asked of it
+/// ("POST /v1/workspaces/ws_1/posts/post_7603:pin {"side":false}", "POST …/posts/post_7603:unpin").
 enum PinnedCore {
     static let acts = Locked<[String]>([])
     /// post → side, newest pin last
     static let pins = Locked<[(post: Int, side: Bool)]>([])
 
-    static func pin(_ post: Int, side: Bool, minute: Int = 40) -> String {
-        func ref(_ kind: String, _ id: String, _ label: String, _ url: String) -> String {
-            #"{"kind": "\#(kind)", "id": "\#(id)", "label": "\#(label)", "url": "\#(url)", "state": "open"}"#
-        }
-        let by = post % 2 == 0 ? ref("person", "mem_9", "@james", "pointman://member/james") : ref("agent", "mem_5", "@configurate", "pointman://member/configurate")
-        return #"{"post": \#(ref("post", "post_\(post)", "[\(post)] in Pins", "pointman://thread/7600?post=\(post)")), "thread": \#(ref("thread", "thr_7600", "Pins", "pointman://thread/7600")), "channel": \#(ref("channel", "ch_3", "#c3", "pointman://channel/3")), "side": \#(side), "pinned_at": "2026-10-24T06:\#(String(format: "%02d", minute)):00Z", "author": \#(by), "excerpt": "\#(PinnedCore.text(post))"}"#
+    /// One of core's pins (PostPin): its author James for an even post, Configurate for an odd one.
+    static func pin(_ post: Int, side: Bool, minute: Int = 40) -> [String: Any] {
+        var p: [String: Any] = ["post": TypedJSON.id("post", post), "thread": TypedJSON.id("thr", 7600), "channel": TypedJSON.id("ch", 3),
+                                "pinnedAt": "2026-10-24T06:\(String(format: "%02d", minute)):00Z",
+                                "author": TypedJSON.id("mem", post % 2 == 0 ? 9 : 5), "excerpt": PinnedCore.text(post)]
+        if side { p["side"] = true }
+        return p
     }
+
+    /// what the answers link: James and Configurate, thread 7600 "Pins" in #c3
+    static let linked: [String: Any] = ["members": [TypedJSON.james, TypedJSON.configurate],
+                                        "threads": [TypedJSON.threadSummary(7600, channel: 3, title: "Pins")],
+                                        "channels": [["id": TypedJSON.id("ch", 3), "name": "c3", "kind": "KIND_CHANNEL"]]]
 
     static func text(_ id: Int) -> String { id >= 7700 ? "Reply \(id) in the side thread." : "Post \(id) of the pinned thread." }
 }
@@ -35,47 +42,47 @@ enum PinnedCore {
     @Sendable func at(_ id: Int) -> String {
         ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: 1_792_400_000 + Double(id % 1000) * 60))
     }
-    @Sendable func postOut(_ id: Int) -> String {
-        let side = id >= 7700 ? 7605 : nil
-        let by = id % 2 == 0 ? #"{"id": "mem_9", "handle": "james", "name": "James Briggs", "kind": "human"}"#
-            : #"{"id": "mem_5", "handle": "configurate", "name": "Configurate", "kind": "agent"}"#
-        var extra = side.map { #", "side_of": "post_\#($0)", "reply_to": "post_\#($0)""# } ?? ""
-        if id == 7605 { extra = #", "side": {"count": 2, "last_at": "\#(at(7701))", "last_id": "post_7701", "people": ["configurate"], "unread": 0}"# }
-        return #"{"id": "post_\#(id)", "thread": "thr_7600", "channel": "ch_3", "author": \#(by), "text": "\#(PinnedCore.text(id))", "created_at": "\#(at(id))"\#(extra)}"#
+    // the typed calls' answers: posts by their ids (a side thread's replies answering its root), the root's side thread
+    // in its activity, the people and the thread in Linked
+    @Sendable func post(_ id: Int) -> [String: Any] {
+        TypedJSON.post(id, thread: 7600, by: id % 2 == 0 ? 9 : 5, PinnedCore.text(id), at: at(id), sideOf: id >= 7700 ? 7605 : nil)
     }
-    let head = #"{"id": "thr_7600", "channel": "ch_3", "title": "Pins", "created_at": "\#(at(7600))", "replies": 9, "unread": 0, "last_post_at": "\#(at(7609))", "posts": [\#((7600...7609).map(postOut).joined(separator: ", "))]}"#
+    let rootSide = TypedJSON.side(of: 7605, count: 2, lastAt: at(7701), last: 7701, people: [5])
+    @Sendable func json(_ value: Any) -> Data { TypedJSON.data(value) }
+    let head: [String: Any] = ["thread": ["id": TypedJSON.id("thr", 7600), "channel": TypedJSON.id("ch", 3), "title": "Pins",
+                                          "createdAt": at(7600), "replies": 9, "lastPostAt": at(7609), "startedBy": TypedJSON.id("mem", 9)],
+                               "posts": (7600...7609).map(post), "activity": [rootSide], "linked": PinnedCore.linked]
     BoardV1.answer(api, with: SideLongStub(delay: .zero, sent: Locked([])) { method, path, body in
-        if path.hasSuffix("/me") {
-            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
-        }
-        if path.contains("/pins/post_") {
-            let post = Int(path.split(separator: "_").last ?? "") ?? 0
+        if path.hasSuffix("/me") { return (200, json(TypedJSON.me)) }
+        if method == "POST", path.contains("/posts/post_"), let verb = path.split(separator: ":").last, verb == "pin" || verb == "unpin" {
+            let post = Int(path.split(separator: ":").first?.split(separator: "_").last ?? "") ?? 0
             let side = body?["side"] as? Bool ?? false
-            PinnedCore.acts.withLock { $0.append(method == "PUT" ? "PUT \(path) {\"side\":\(side)}" : "\(method) \(path)") }
-            if method == "DELETE" {
+            PinnedCore.acts.withLock { $0.append(verb == "pin" ? "POST \(path) {\"side\":\(side)}" : "POST \(path)") }
+            if verb == "unpin" {
                 let had = PinnedCore.pins.withLock { pins in
                     defer { pins.removeAll { $0.post == post } }
                     return pins.contains { $0.post == post }
                 }
-                return had ? (204, Data()) : (404, Data(#"{"error": {"code": "not_found", "message": "no such pin of yours"}}"#.utf8))
+                return had ? (200, json([String: Any]())) : (404, Data(#"{"error": {"code": "not_found", "message": "no such pin of yours"}}"#.utf8))
             }
             PinnedCore.pins.withLock { pins in
                 if let i = pins.firstIndex(where: { $0.post == post }) { pins[i].side = side } else { pins.append((post, side)) }
             }
-            return (200, Data(PinnedCore.pin(post, side: side).utf8))
+            return (200, json(["pin": PinnedCore.pin(post, side: side), "linked": PinnedCore.linked]))
         }
-        if method == "GET", path.contains("/pins") {
+        if method == "GET", path.split(separator: "?").first.map(String.init) == TypedJSON.path("/pins") {   // ListPostPins
             let items = PinnedCore.pins.withLock { $0 }.enumerated().reversed()
                 .map { PinnedCore.pin($0.element.post, side: $0.element.side, minute: 10 + $0.offset) }
-            return (200, Data(#"{"items": [\#(items.joined(separator: ", "))], "next": null}"#.utf8))
+            return (200, json(["postPins": Array(items), "linked": PinnedCore.linked]))
         }
-        if method == "GET", path.contains("/threads/thr_7600/posts"), path.contains("side_of=post_7605") {
-            return (200, Data(#"{"items": [\#(postOut(7605)), \#(postOut(7700)), \#(postOut(7701))]}"#.utf8))
+        if method == "GET", path.contains("/posts?"), path.contains("thread=thr_7600"), path.contains("side_of=post_7605") {
+            return (200, json(["posts": [post(7605), post(7700), post(7701)], "activity": [rootSide], "linked": PinnedCore.linked]))
         }
-        if method == "GET", path.contains("/threads/thr_7600/posts") { return (200, Data(#"{"items": []}"#.utf8)) }
-        if method == "GET", path.contains("/threads/thr_7600") { return (200, Data(head.utf8)) }
-        if method == "GET", path.contains("/follows") { return (200, Data("[]".utf8)) }
-        if method == "POST", path.hasSuffix("/read") { return (204, Data()) }
+        if method == "GET", path.contains("/posts?"), path.contains("thread=thr_7600") { return (200, json([String: Any]())) }   // nothing newer
+        if method == "GET", path.contains("/threads/thr_7600/") { return (200, json([String: Any]())) }   // its files, pins, watches: none
+        if method == "GET", path.contains("/threads/thr_7600") { return (200, json(head)) }
+        if method == "GET", path.contains("/follows") { return (200, json([String: Any]())) }
+        if method == "PATCH", path.hasSuffix("/readState") { return (200, json([String: Any]())) }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
     })
     _ = try? await model.workspaceID(BoardV1(api))
@@ -119,7 +126,7 @@ enum PinnedCore {
     await until(6) { field("Post 7609 of") != nil }
     await settle(1.2)
 
-    // 1. ⇧P on a selected post: tinted at once with Undo, then core's PUT {side: false}; its edge, once the selection's
+    // 1. ⇧P on a selected post: tinted at once with Undo, then core's PinPost {side: false}; its edge, once the selection's
     //    moved on, apart from an unpinned one's
     await select(7603)
     await press("shift+p", window: window, gap: 0.3)
@@ -128,31 +135,31 @@ enum PinnedCore {
     await press("j", window: window, gap: 0.4)                      // the selection's bar off it
     await settle(0.6)
     let edge = apart("Post 7603 of", "Post 7602 of")
-    check("pinned: ⇧P on a selected post pins it at once, its edge tinted, with Undo, then PUT {side: false}",
-          atOnce && acts() == [#"PUT /v1/workspaces/ws_1/pins/post_7603 {"side":false}"#] && (edge ?? 0) > 0.3,
+    check("pinned: ⇧P on a selected post pins it at once, its edge tinted, with Undo, then PinPost {side: false}",
+          atOnce && acts() == [#"POST \#(TypedJSON.path("/posts/post_7603:pin")) {"side":false}"#] && (edge ?? 0) > 0.3,
           "\(said()), edge apart \(says(edge))")
     await shots("pinned-thread", window)
 
-    // 2. ⇧P again: unpinned, DELETE; its edge back as its neighbour's
+    // 2. ⇧P again: unpinned, UnpinPost; its edge back as its neighbour's
     await press("k", window: window, gap: 0.3)
     await press("shift+p", window: window, gap: 0.3)
     await until(3) { acts().count == 2 }
     await press("j", window: window, gap: 0.4)
     await settle(0.6)
     let after = apart("Post 7603 of", "Post 7602 of")
-    check("pinned: ⇧P on a pinned post unpins it: DELETE, and its edge is its neighbour's again",
-          kind(7603) == "unpinned" && acts().last == "DELETE /v1/workspaces/ws_1/pins/post_7603" && (after ?? 1) < 0.1,
+    check("pinned: ⇧P on a pinned post unpins it: UnpinPost, and its edge is its neighbour's again",
+          kind(7603) == "unpinned" && acts().last == "POST \(TypedJSON.path("/posts/post_7603:unpin"))" && (after ?? 1) < 0.1,
           "\(said()), edge apart \(says(after))")
 
-    // 3. Undo in the toast: back as it was, core told after the pin (PUT, then DELETE)
+    // 3. Undo in the toast: back as it was, core told after the pin (PinPost, then UnpinPost)
     await press("k", window: window, gap: 0.3)
     await press("shift+p", window: window, gap: 0.3)
     await projectShoot("pinned-undo", window)
     if let u = model.pins.undo { model.undoPin(u) }
     await until(3) { acts().count == 4 }
     check("pinned: Undo unpins it again at once, and core hears the pin first, then the unpin",
-          kind(7603) == "unpinned" && Array(acts().suffix(2)) == [#"PUT /v1/workspaces/ws_1/pins/post_7603 {"side":false}"#,
-                                                                  "DELETE /v1/workspaces/ws_1/pins/post_7603"]
+          kind(7603) == "unpinned" && Array(acts().suffix(2)) == [#"POST \#(TypedJSON.path("/posts/post_7603:pin")) {"side":false}"#,
+                                                                  "POST \(TypedJSON.path("/posts/post_7603:unpin"))"]
           && model.pins.undo == nil, said())
 
     // 4. ⌥⇧P: a post with no side thread says what to press; the side thread's root pins with it
@@ -162,7 +169,7 @@ enum PinnedCore {
     await press("opt+shift+p", window: window, gap: 0.3)
     await until(3) { acts().count == 5 }
     check("pinned: ⌥⇧P pins a side thread's root with its side thread, and on another post says what to press",
-          told && kind(7605) == "side" && acts().last == #"PUT /v1/workspaces/ws_1/pins/post_7605 {"side":true}"#
+          told && kind(7605) == "side" && acts().last == #"POST \#(TypedJSON.path("/posts/post_7605:pin")) {"side":true}"#
           && model.pins.undo?.said == "Pinned with its side thread", said())
 
     // 5. a post's right-click: Unpin on the pinned root, Pin on another
@@ -197,17 +204,17 @@ enum PinnedCore {
     await press("k", window: window, gap: 0.3)                     // the newest, 7606
     await press("delete", window: window, gap: 0.3)
     await until(3) { acts().count == 7 }
-    check("pinned: ⌫ in Pinned unpins the selected one at once, then DELETE",
-          model.pins.list?.map(\.post) == [7605] && acts().last == "DELETE /v1/workspaces/ws_1/pins/post_7606", said())
+    check("pinned: ⌫ in Pinned unpins the selected one at once, then UnpinPost",
+          model.pins.list?.map(\.post) == [7605] && acts().last == "POST \(TypedJSON.path("/posts/post_7606:unpin"))", said())
 
     // 8. another device's pin.added and pin.removed: in the list at once, and out
-    func event(_ type: String, _ post: Int) -> BoardV1.Event {
-        var e: [String: Any] = ["type": type, "at": "2026-10-24T06:50:00Z", "cursor": "ev_\(post)", "workspace": "ws_1",
-                                "post_id": "post_\(post)", "thread": "thr_7600"]
-        if type == "pin.added" { e["pin"] = (try? JSONSerialization.jsonObject(with: Data(PinnedCore.pin(post, side: false, minute: 55).utf8))) ?? [String: Any]() }
-        guard let data = try? JSONSerialization.data(withJSONObject: e),
-              let decoded = try? JSONDecoder().decode(BoardV1.Event.self, from: data) else { stop("pinned: an event wouldn't decode") }
-        return decoded
+    func event(_ type: String, _ post: Int) -> BoardEvent {
+        var payload: [String: Any] = ["post": TypedJSON.id("post", post)]
+        if type == "pin.added" { payload["pin"] = PinnedCore.pin(post, side: false, minute: 55) }
+        guard let e = TypedJSON.event("ev_\(post)", type, payload, channel: 3, thread: 7600, linked: PinnedCore.linked) else {
+            stop("pinned: an event wouldn't decode")
+        }
+        return e
     }
     model.apply([event("pin.added", 7608)])
     await settle(0.6)

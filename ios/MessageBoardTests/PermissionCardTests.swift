@@ -45,7 +45,7 @@ final class PermissionCardTests: XCTestCase {
             let body = (try? JSONSerialization.data(withJSONObject: ["permission": fields, "linked": ["members": members]])) ?? Data()
             return BoardV1(base: URL(string: "https://perm.invalid")!, token: "t-\(UUID().uuidString)",
                            transport: StubTransport { method, path, _ in
-                               XCTAssertEqual("\(method) \(path)", "GET /next/v1/workspaces/ws_1/permissions/perm_12")
+                               XCTAssertEqual("\(method) \(path)", "GET \(Typed.path("/permissions/perm_12"))")
                                return (200, body)
                            })
         }

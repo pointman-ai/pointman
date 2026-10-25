@@ -35,7 +35,7 @@ final class PairingTests: XCTestCase {
         let token = try await Pairing.redeem(code: "abcd1234efgh", name: "Test iPad", at: core)
         XCTAssertEqual(token, "mb_ipad")
         let asked = CoreRoutes.asked.withLock { $0 }
-        XCTAssertEqual(asked.map { "\($0.method) \($0.url)" }, ["POST https://core.test/next/v1/me/apps"])
+        XCTAssertEqual(asked.map { "\($0.method) \($0.url)" }, ["POST https://core.test\(Typed.v1("/me/apps"))"])
         XCTAssertEqual(asked.first?.body, .object(["app": .object(["name": .string("Test iPad")]), "pairingCode": .string("abcd1234efgh")]))
 
         CoreRoutes.start { _, _ in (400, #"{"error": {"code": "invalid_request", "message": "That code has been used."}}"#) }

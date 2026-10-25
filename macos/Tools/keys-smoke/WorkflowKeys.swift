@@ -9,7 +9,7 @@ import SwiftUI
 // `KEYS_SMOKE_ONLY=workflows` runs just these; with KEYS_SMOKE_SHOTS set, each screen by day and by night as
 // mac-workflows-*.png.
 
-/// The stand-in core's raw calls (a save, a dry run, the vault's), which go on WorkflowCalls.wire, in /next's JSON. A
+/// The stand-in core's raw calls (a save, a dry run, the vault's), which go on WorkflowCalls.wire, in the typed JSON. A
 /// save's `ifMatch` is the revision it says it's from.
 final class WorkflowSmoke: URLProtocol, @unchecked Sendable {
     static let asked = Locked<[String]>([])
@@ -141,11 +141,11 @@ enum WorkflowFixtures {
     let hold = Locked(false)
     BoardV1.answer(api, with: StubTransport { method, path, _ in
         hits.withLock { $0.append("\(method) \(path)") }
-        let base = "/next/v1/workspaces/ws_1/workflows"
+        let base = TypedJSON.path("/workflows")
         let route = String(path.split(separator: "?").first ?? "")
         func ok(_ s: String) -> (Int, Data) { (200, Data(s.utf8)) }
         if method == "GET", path == base { return ok(WorkflowFixtures.list) }
-        if method == "GET", path == "/next/v1/workspaces/ws_1/workflowSchema" { return ok(WorkflowFixtures.schema) }
+        if method == "GET", path == TypedJSON.path("/workflowSchema") { return ok(WorkflowFixtures.schema) }
         if method == "GET", route.hasSuffix("/events") {
             return ok(#"{"events": [{"id": {"value": "flowevt_2"}, "at": "2026-10-22T10:58:00Z", "matched": true, "run": {"value": "flowrun_7"}, "event": \#(WorkflowFixtures.github)}, {"id": {"value": "flowevt_1"}, "at": "2026-10-22T10:40:00Z", "event": {"action": "closed", "number": 41}}]}"#)
         }
@@ -172,7 +172,7 @@ enum WorkflowFixtures {
     func asked(_ s: String) -> Int { hits.withLock { $0 }.filter { $0.contains(s) }.count }
     /// a workflow's file asked for (GetWorkflow), not its events or runs
     func file(_ name: String) -> Int {
-        hits.withLock { $0 }.filter { $0.split(separator: "?").first?.hasSuffix("GET /next/v1/workspaces/ws_1/workflows/\(name)") == true }.count
+        hits.withLock { $0 }.filter { $0.split(separator: "?").first?.hasSuffix("GET \(TypedJSON.path("/workflows/\(name)"))") == true }.count
     }
     func raw(_ s: String) -> Int { WorkflowSmoke.asked.withLock { $0 }.filter { $0.contains(s) }.count }
     func saves() -> [(path: String, ifMatch: String?, text: String)] { WorkflowSmoke.saved.withLock { $0 } }
@@ -188,10 +188,10 @@ enum WorkflowFixtures {
 
     // ⇧⌘E: the list in the middle column, read from core, the keys in it
     await press("shift+cmd+e", window: window, gap: 0.8)
-    for _ in 0..<20 where asked("GET /next/v1/workspaces/ws_1/workflows") == 0 { await settle(0.25) }
+    for _ in 0..<20 where asked("GET \(TypedJSON.path("/workflows"))") == 0 { await settle(0.25) }
     await settle(0.8)
     check("⇧⌘E puts Workflows in the middle column, its list read from core", nav.sidebar == .workflows
-          && asked("GET /next/v1/workspaces/ws_1/workflows") >= 1, said())
+          && asked("GET \(TypedJSON.path("/workflows"))") >= 1, said())
     await shots("workflows-list", window)
 
     // j, j and Return: the second row (PR opened → review) in its editor, a sheet, on Make
@@ -284,7 +284,7 @@ enum WorkflowFixtures {
     let askedDelete = window.attachedSheet != nil
     await press("enter", window: window.attachedSheet ?? window, gap: 0.8)
     for _ in 0..<20 where asked("DELETE") == deletesBefore { await settle(0.25) }
-    check("d d asks before deleting a workflow, and Return deletes it", askedDelete && asked("DELETE /next/v1/workspaces/ws_1/workflows/canary") > deletesBefore, said())
+    check("d d asks before deleting a workflow, and Return deletes it", askedDelete && asked("DELETE \(TypedJSON.path("/workflows/canary"))") > deletesBefore, said())
 
     WorkflowCalls.wire = wireBefore
     nav.sidebar = .channel(3)

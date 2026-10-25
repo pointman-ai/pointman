@@ -3,7 +3,7 @@ import XCTest
 @testable import MessageBoard
 
 /// Renders of the Timeline and the Roadmap (MB-533, thread 2141), and the time a frame takes as MB's Timeline
-/// scrolls 300 rows, from a fixture of a board's items as /next serves them ({projects, tasks: {KEY: […]}, epics: {KEY:
+/// scrolls 300 rows, from a fixture of a board's items as typed /v1 serves them ({projects, tasks: {KEY: […]}, epics: {KEY:
 /// […]}, initiatives, sprints, milestones, linked}, each in protobuf's JSON). On the iPad: PFE and MB as they open and
 /// at Quarter, and the Roadmap, day and night (upright: the test host doesn't turn on its side). On the iPhone: the
 /// Schedule. PNGs and the timing go to GANTT_PROOF_DIR, named with GANTT_TAG (before, after); skipped without

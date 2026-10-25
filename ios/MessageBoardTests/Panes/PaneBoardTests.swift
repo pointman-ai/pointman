@@ -11,9 +11,9 @@ import XCTest
 @MainActor
 final class PaneBoardTests: XCTestCase {
     final class Sent: PaneLink {
-        var frames: [[String: Any]] = []
-        func send(_ frame: [String: Any]) { frames.append(frame) }
-        var events: [[String: Any]] { frames.compactMap { $0["event"] as? [String: Any] } }
+        var frames: [Frame] = []
+        func send(_ frame: Frame) { frames.append(frame) }
+        var events: [[String: Any]] { frames.compactMap(PaneFrames.event) }
     }
 
     /// A Linear team's board, as its extension sends it.
@@ -54,22 +54,20 @@ final class PaneBoardTests: XCTestCase {
     /// A live board pane, its content the board.
     func live(_ link: Sent, board: [String: Any] = board()) -> (PaneSession, PaneBoardSource) {
         let pane = PaneSession(PaneOpened(id: "pane_14", extension: "linear", machine: "mac-m4"), link: link)
-        pane.receive(["t": "pane_ctl", "id": "pane_14", "op": "opened", "format": "board", "title": "Spark"])
-        pane.receive(["t": "pane", "id": "pane_14", "seq": 0, "op": "set", "board": board])
+        pane.receive(PaneFrames.opened("pane_14", "board", ["title": "Spark"]))
+        pane.receive(PaneFrames.set("pane_14", seq: 0, board: board))
         return (pane, PaneBoardSource(pane))
     }
 
     private var seq: UInt64 = 1
 
-    /// The node's answer: a patch by item id (panes.md, "Frames"). While PanePatch is still the
-    /// stand-in that applies none (blocks2's lands over it), the node's next `set` carries the same.
-    func answer(_ pane: PaneSession, _ ops: [[String: Any]], else board: [String: Any]) {
-        pane.receive(["t": "pane", "id": "pane_14", "seq": seq, "op": "patch", "patch": ops])
+    /// The node's answer (panes.md, "Frames"): the items it changed, each put whole by its id, as `board` has them.
+    func answer(_ pane: PaneSession, _ changed: [String], from board: [String: Any], file: StaticString = #filePath, line: UInt = #line) {
+        let items = (board["items"] as? [[String: Any]] ?? []).filter { changed.contains($0["id"] as? String ?? "") }
+        XCTAssertEqual(items.count, changed.count, "items to put", file: file, line: line)
+        pane.receive(PaneFrames.edit("pane_14", seq: seq, [["putItems": ["items": items.map { ["board": $0] }]]]))
         seq += 1
-        if pane.stale {
-            pane.receive(["t": "pane", "id": "pane_14", "seq": seq, "op": "set", "board": board])
-            seq += 1
-        }
+        XCTAssertFalse(pane.stale, "the edit applied", file: file, line: line)
     }
 
     func ids(_ source: PaneBoardSource, _ column: ProjectColumn) -> [String] { source.cards(in: column).map(\.id) }
@@ -191,9 +189,7 @@ final class PaneBoardTests: XCTestCase {
         let after = Self.board { items in
             items[3]["state"] = "In QA"; items[3]["category"] = "review"; items[3]["rank"] = "a1"
         }
-        answer(pane, [["op": "replace", "path": "/i/lin_4/state", "value": "In QA"],
-                      ["op": "replace", "path": "/i/lin_4/category", "value": "review"],
-                      ["op": "replace", "path": "/i/lin_4/rank", "value": "a1"]], else: after)
+        answer(pane, ["lin_4"], from: after)
         XCTAssertTrue(source.shownEarly.isEmpty, "the node's answer settles it")
         XCTAssertEqual(ids(source, .review), ["lin_9f2", "lin_4"])
         XCTAssertEqual(source.cards(in: .review).last?.state, "In QA")
@@ -204,7 +200,7 @@ final class PaneBoardTests: XCTestCase {
         let (pane, source) = live(link)
         XCTAssertTrue(source.drop("lin_4", on: .review, before: nil))
         let other = Self.board { items in items[0]["title"] = "Login loops forever" }
-        answer(pane, [["op": "replace", "path": "/i/lin_1/title", "value": "Login loops forever"]], else: other)
+        answer(pane, ["lin_1"], from: other)
         XCTAssertEqual(source.cards(in: .backlog).first?.title, "Login loops forever")
         XCTAssertEqual(Set(ids(source, .review)), ["lin_4", "lin_9f2"], "still waiting on its own answer")
         XCTAssertNotNil(source.shownEarly["lin_4"])
@@ -215,7 +211,7 @@ final class PaneBoardTests: XCTestCase {
         let (pane, source) = live(link)
         XCTAssertTrue(source.drop("lin_4", on: .done, before: nil))
         XCTAssertEqual(Set(ids(source, .done)), ["lin_4", "lin_8"])
-        pane.receive(["t": "pane", "id": "pane_14", "seq": 1, "op": "refused", "input": 0, "reason": "Linear decides when parents close"])
+        pane.receive(PaneFrames.pane("pane_14", seq: 1, "refused", ["reason": "Linear decides when parents close"]))
         XCTAssertEqual(pane.refusal, "Linear decides when parents close")
         XCTAssertEqual(ids(source, .done), ["lin_8"])
         XCTAssertEqual(ids(source, .active), ["lin_4"], "back where it was")
@@ -229,7 +225,7 @@ final class PaneBoardTests: XCTestCase {
         let link = Sent()
         let (pane, source) = live(link)
         XCTAssertTrue(source.drop("lin_4", on: .done, before: nil))
-        pane.receive(["t": "pane", "id": "pane_14", "seq": 1, "op": "refused", "input": 0, "reason": "no"])
+        pane.receive(PaneFrames.pane("pane_14", seq: 1, "refused", ["reason": "no"]))
         XCTAssertTrue(source.drop("lin_1", on: .todo, before: nil), "made before the board drew again")
         XCTAssertEqual(ids(source, .done), ["lin_8"], "the refused one went back")
         XCTAssertTrue(ids(source, .todo).contains("lin_1"))
@@ -243,8 +239,7 @@ final class PaneBoardTests: XCTestCase {
         XCTAssertEqual(link.events[0]["kind"] as? String, "rank")
         XCTAssertEqual(link.events[0]["before"] as? String, "lin_3")
         XCTAssertEqual(ids(source, .todo), ["lin_2", "lin_3"], "at once")
-        answer(pane, [["op": "replace", "path": "/i/lin_2/rank", "value": "a0"]],
-               else: Self.board { items in items[1]["rank"] = "a0" })
+        answer(pane, ["lin_2"], from: Self.board { items in items[1]["rank"] = "a0" })
         XCTAssertTrue(source.shownEarly.isEmpty)
         XCTAssertEqual(ids(source, .todo), ["lin_2", "lin_3"])
     }
@@ -293,7 +288,7 @@ final class PaneBoardTests: XCTestCase {
         let link = Sent()
         let (pane, source) = live(link)
         XCTAssertTrue(source.drop("lin_4", on: .review, before: nil))
-        pane.receive(["t": "pane_ctl", "id": "pane_14", "op": "closed", "reason": "node_gone", "as_of": "2025-10-09T08:53:20Z"])
+        pane.receive(PaneFrames.ctl("pane_14", "closed", ["reason": "node_gone", "asOf": "2025-10-09T08:53:20Z"]))
         XCTAssertFalse(source.takesInput)
         XCTAssertEqual(ids(source, .active), ["lin_4"], "what the node never took goes back")
         XCTAssertEqual(ids(source, .review), ["lin_9f2"], "the board stays, greyed")
@@ -353,8 +348,7 @@ final class PaneBoardTests: XCTestCase {
         }
         let live = try shot("live")
         XCTAssertGreaterThan(inked(live), 200, "the columns and cards are drawn, from the top")
-        pane.receive(["t": "pane_ctl", "id": "pane_14", "op": "closed", "reason": "node_gone",
-                      "as_of": Date().ISO8601Format()])
+        pane.receive(PaneFrames.ctl("pane_14", "closed", ["reason": "node_gone", "asOf": Date().ISO8601Format()]))
         let away = try shot("away")
         XCTAssertNotEqual(live.tiffRepresentation, away.tiffRepresentation, "greyed when its node goes")
     }

@@ -815,7 +815,7 @@ final class KeysTests: XCTestCase {
     }
 }
 
-/// A core on 127.0.0.1 for GetConfig and UpdateConfig (/next's JSON): it keeps each update's body and saves it as it
+/// A core on 127.0.0.1 for GetConfig and UpdateConfig (the typed JSON): it keeps each update's body and saves it as it
 /// comes on the layer it names, sending back only the keys set, as core does (James, thread 649 [7053]), as `device`
 /// ends up with them, each with its file (docs/dev/config.md, "Per device and per group").
 final class ConfigCore: @unchecked Sendable {

@@ -56,7 +56,7 @@ struct PaneTrace: Hashable {
         var tokensOut: Double?
         var tokensCached: Double?
         var state: State
-        /// at most 300 characters each, patched in once its card asks
+        /// at most 300 characters each, put in once its card asks
         var input: String?
         var output: String?
         /// the machine it ran on: an agent's and a run's (Trace 0.1.3), and every span of a merged trace
