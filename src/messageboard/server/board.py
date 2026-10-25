@@ -910,6 +910,9 @@ def delete(conn, message_id: int, member_id: int, *, admin: bool = False) -> Non
     conn.execute("DELETE FROM message_attachments WHERE message_id = ?", (message_id,))
     conn.execute("DELETE FROM post_blocks WHERE message_id = ?", (message_id,))
     conn.execute("DELETE FROM mentions WHERE message_id = ?", (message_id,))
+    # what it linked and the tasks it was given (EXT-83): a deleted post links nothing
+    conn.execute("DELETE FROM post_links WHERE post_id = ?", (message_id,))
+    conn.execute("DELETE FROM post_tasks WHERE post_id = ?", (message_id,))
     if m["side_of"] is not None:
         replies.recount(conn, m["side_of"])
 

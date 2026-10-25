@@ -1739,6 +1739,15 @@ CREATE TABLE IF NOT EXISTS post_tasks (
     PRIMARY KEY (post_id, item_id)
 );
 CREATE INDEX IF NOT EXISTS post_tasks_item ON post_tasks(item_id);
+-- the pages outside Pointman a post links (EXT-83: CreatePost's and board.post's links), https, in the order given;
+-- by url, every post that links a page (shipwright, 6914 [21221])
+CREATE TABLE IF NOT EXISTS post_links (
+    post_id bigint NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    url text NOT NULL,
+    at integer NOT NULL,
+    PRIMARY KEY (post_id, url)
+);
+CREATE INDEX IF NOT EXISTS post_links_url ON post_links(url);
 CREATE INDEX IF NOT EXISTS items_project ON items(workspace_id, project_id, category);
 CREATE INDEX IF NOT EXISTS items_owner ON items(owner_id);
 CREATE INDEX IF NOT EXISTS items_sprint ON items(sprint_id);

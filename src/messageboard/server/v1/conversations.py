@@ -219,6 +219,9 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
     for r in c.execute(f"SELECT post_id, item_id FROM post_tasks WHERE post_id IN ({marks(ids)}) ORDER BY post_id, at",
                        ids):
         given.setdefault(r["post_id"], []).append(r["item_id"])
+    links: dict[int, list[str]] = {}   # the pages outside Pointman it links (EXT-83), in the order given
+    for r in c.execute(f"SELECT post_id, url FROM post_links WHERE post_id IN ({marks(ids)}) ORDER BY post_id, at", ids):
+        links.setdefault(r["post_id"], []).append(r["url"])
     # the items each is about: its own, then those it was given, then those its text names (MB-618), once each
     about = {r["id"]: list(dict.fromkeys(i for i in [r["item_id"], *given.get(r["id"], []),
                                                      *(int(f["target"]) for f in found.get(r["id"], [])
@@ -251,7 +254,7 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
                            mentions=mentions.get(r["id"], []), refs=text_refs_out, decision=decision_out(r),
                            secret_request=secret_requests.out(meta),
                            machine=r["machine"] or (a["machine"] if a["session_id"] else None),
-                           extension=meta.get("extension"), links=meta.get("links") or [],
+                           extension=meta.get("extension"), links=links.get(r["id"], []),
                            question=questions.get(r["id"]), permission=asked.get(r["id"]),
                            spawn=spawn_out(meta) if r["kind"] == "spawn" else None,
                            reply_to=encode("post", r["reply_to"]), side_of=encode("post", r["side_of"]),

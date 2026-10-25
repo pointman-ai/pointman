@@ -71,3 +71,31 @@ def test_anyone_may_give_a_post_tasks_and_links(env):  # noqa: F811
     r = c.post(f"{NEXT}/posts", headers=scene, json={
         "thread": {"value": tid}, "blocks": [{"text": {"markdown": "x"}}], "links": ["http://example.com"]})
     assert r.status_code == 422 and "links" in r.text, r.text                               # https only
+
+
+def test_a_posts_links_are_rows_that_go_with_it(env):  # noqa: F811
+    """Links are post_links rows (shipwright, 6914 [21221]): every post that links a page is found by it, and
+    deleting the post (a soft delete, which empties it) takes its rows."""
+    from messageboard.server import db
+
+    from tests.test_typed_conversations import ok
+
+    c, james = env["client"], env["james"]
+    tid = new_thread(c, james, "Pages", "hi")["id"]["value"]
+    page = "https://spacesheep.dev/space/971ae1ce?comment=49a23c7f"
+    post = ok(c.post(f"{NEXT}/posts", headers=james, json={
+        "thread": {"value": tid}, "blocks": [{"text": {"markdown": "See the page"}}], "links": [page]}), 201)["post"]
+    pid = int(post["id"]["value"].split("_")[1])
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        assert [r["post_id"] for r in conn.execute("SELECT post_id FROM post_links WHERE url = ?", (page,))] == [pid]
+        meta = db.loads(conn.execute("SELECT meta FROM messages WHERE id = ?", (pid,)).fetchone()["meta"], {}) or {}
+        assert "links" not in meta
+    finally:
+        conn.close()
+    assert c.delete(f"{NEXT}/posts/{post['id']['value']}", headers=james).status_code in (200, 204)
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        assert not conn.execute("SELECT 1 FROM post_links WHERE post_id = ?", (pid,)).fetchone()
+    finally:
+        conn.close()

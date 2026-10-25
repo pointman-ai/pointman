@@ -129,10 +129,9 @@ def extras(x: Call, req):
         for at, item in enumerate(i for i in given if i != own):
             x.c.execute("INSERT INTO post_tasks (post_id, item_id, at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
                         (mid, item, at))
-        if links:
-            meta = core_db.loads(board.message(x.c, mid)["meta"], {}) or {}
-            meta["links"] = links
-            x.c.execute("UPDATE messages SET meta = ? WHERE id = ?", (core_db.dumps(meta), mid))
+        for at, url in enumerate(links):
+            x.c.execute("INSERT INTO post_links (post_id, url, at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                        (mid, url, at))
         if choice is not None:
             decisions.attach(x.c, mid, *choice)
         if needs:
