@@ -483,7 +483,7 @@ pub fn checked(edits: &Map<String, Value>, layers: &Layers, on: Option<&str>) ->
 /// Where an action's keys are taken, if only in one place: the thread list, a selected post, the sidebar, a
 /// file open full size (core's keybindings.place).
 pub fn key_place(action_id: &str) -> Option<&str> {
-    const PLACES: [&str; 12] = [
+    const PLACES: [&str; 13] = [
         "list",
         "needs",
         "post",
@@ -492,6 +492,7 @@ pub fn key_place(action_id: &str) -> Option<&str> {
         "extensions",
         "trace",
         "workflows",
+        "graph",
         "instructions",
         "voice",
         "pinned",
@@ -1692,7 +1693,7 @@ pub mod tests {
 
         // the sidebar's items keep the order written: it's the order they're shown in (James, thread 9921 [12920])
         let items = key("app.sidebar.items");
-        assert_eq!(items.default, json!(["today", "needs_you", "extensions", "pinned", "board"]));
+        assert_eq!(items.default, json!(["today", "needs_you", "extensions", "pinned", "workflows", "board"]));
         assert_eq!(check(items, &json!(["board", "today", "board"])).unwrap(), json!(["board", "today"]));
         assert_eq!(check(items, &json!(["channels"])).unwrap_err(),
                    "app.sidebar.items: \"channels\" isn't one of today, needs_you, inbox, extensions, board, projects, usage, machines, workflows, pinned");

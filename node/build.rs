@@ -1,7 +1,8 @@
 //! Builds in every built-in theme (the repo's themes/<id>.toml; docs/dev/themes.md, MB-382) for
 //! `pointman themes` and the node's checks: `BUILTIN`, (id, file) by id, in themes.rs. And the Python
 //! extensions' SDK (src/messageboard/extensions/sdk/*.py; MB-379): `SDK`, (file name, text) by name, which
-//! the node writes out for them (extensions/sdk.rs).
+//! the node writes out for them (extensions/sdk.rs). And the calls' engine (node/engine; VOICE-16): `ENGINE`, which
+//! the node writes out and runs (extensions/engine.rs).
 //! And core's API as Rust types (TYPES-4, docs/dev/types.md): buffa's code for proto/pointman/v1, which types.rs
 //! includes, and the descriptors cli/typed.rs builds commands from.
 
@@ -31,7 +32,41 @@ fn main() {
     let dest = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("builtin_themes.rs");
     std::fs::write(dest, out).unwrap();
     sdk();
+    engine();
     types();
+}
+
+/// The calls' engine (node/engine, VOICE-16; voicelab's): its uv project and package, which the node writes out and
+/// runs for the calls it hosts (extensions/engine.rs), so it's installed and updated with the node. Its tests stay.
+fn engine() {
+    let dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("engine");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let mut names: Vec<String> = ["pyproject.toml", "uv.lock"].map(String::from).to_vec();
+    let package = dir.join("pointman_voice_engine");
+    println!("cargo:rerun-if-changed={}", package.display());
+    let mut modules: Vec<String> = std::fs::read_dir(&package)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|e| e.file_name().to_str().filter(|n| n.ends_with(".py")).map(str::to_string))
+                .map(|n| format!("pointman_voice_engine/{n}"))
+                .collect()
+        })
+        .unwrap_or_default();
+    modules.sort();
+    names.extend(modules);
+    let mut out = String::from(
+        "/// The calls' engine: (path in its folder, its text), its project files first. Empty in a build without it.\n\
+         pub const ENGINE: &[(&str, &str)] = &[\n",
+    );
+    for name in names.iter().filter(|n| dir.join(n).is_file()) {
+        let file = dir.join(name).canonicalize().unwrap();
+        println!("cargo:rerun-if-changed={}", file.display());
+        out.push_str(&format!("    ({name:?}, include_str!({:?})),\n", file.display().to_string()));
+    }
+    out.push_str("];\n");
+    let dest = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("call_engine.rs");
+    std::fs::write(dest, out).unwrap();
 }
 
 fn sdk() {

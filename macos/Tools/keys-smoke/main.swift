@@ -701,7 +701,7 @@ final class SidebarCore: @unchecked Sendable {
 }
 
 /// 13b. the sidebar's items (app.sidebar.items; James, thread 9921 [12920], [12928]), in sidebarChecks' window with its
-/// group spark (c3, c4) and Projects folded: by default Today, Needs you, Extensions, Pinned and Board, nothing else; Board folds
+/// group spark (c3, c4) and Projects folded: by default Today, Needs you, Extensions, Pinned, Workflows and Board, nothing else; Board folds
 /// with its groups, channels and direct messages; an order of your own reorders and leaves the rest out. J walks the
 /// rows as drawn (a heading takes the keys and leaves what's open), and the sidebar's table has as many rows.
 @MainActor func sidebarItemsChecks(_ model: AppModel, _ nav: Navigator, _ window: NSWindow, _ core: SidebarCore) async {
@@ -742,19 +742,19 @@ final class SidebarCore: @unchecked Sendable {
         await settle(0.8)
     }
 
-    // none set: Today, Needs you, Extensions, Pinned (MB-624), then Board's heading, spark's, its c3 c4, c5, the subheading
-    // (no stop) and the DM; J on Needs you, Extensions and Pinned opens no panel
+    // none set: Today, Needs you, Extensions, Pinned (MB-624), Workflows (FLOW-6), then Board's heading, spark's, its c3 c4,
+    // c5, the subheading (no stop) and the DM; J on Needs you, Extensions, Pinned and Workflows opens no panel
     await items(nil)
     let panelsBefore = nav.panels.count
-    let byDefault = await walk(10)
+    let byDefault = await walk(11)
     let defaultRows = tableRows()
-    check("by default the sidebar shows Today, Needs you, Extensions, Pinned and Board, without Inbox, Telemetry, Machines or Projects; J opens no panel",
-          byDefault == ["today@0", "today@1", "today@2", "today@3", "today@4", "today@5", "c3@6", "c4@7", "c5@8", "c6@10", "c6@10"]
-          && defaultRows == 11 && SidebarLayout(model.config).shown == SidebarLayout.defaultItems && nav.panels.count == panelsBefore,
+    check("by default the sidebar shows Today, Needs you, Extensions, Pinned, Workflows and Board, without Inbox, Telemetry, Machines or Projects; J opens no panel",
+          byDefault == ["today@0", "today@1", "today@2", "today@3", "today@4", "today@5", "today@6", "c3@7", "c4@8", "c5@9", "c6@11", "c6@11"]
+          && defaultRows == 12 && SidebarLayout(model.config).shown == SidebarLayout.defaultItems && nav.panels.count == panelsBefore,
           "gg then J: \(byDefault), \(defaultRows) rows, shown \(SidebarLayout(model.config).shown), panels \(panelsBefore) → \(nav.panels.count)")
 
-    // Board's heading (gg, then J J J J): F folds it, groups, channels and DMs and all, and F unfolds it
-    _ = await walk(4)
+    // Board's heading (gg, then J five times): F folds it, groups, channels and DMs and all, and F unfolds it
+    _ = await walk(5)
     await press("f", window: window, gap: 0.8)
     let boardFolded = model.sidebarLayout.isFolded(.board), foldedRows = tableRows()
     await press("shift+g", window: window, gap: 0.3)
@@ -762,7 +762,7 @@ final class SidebarCore: @unchecked Sendable {
     await press("f", window: window, gap: 0.8)
     let unfoldedRows = tableRows()
     check("Board folds to its heading alone (its groups, channels and direct messages under it), and unfolds",
-          boardFolded && foldedRows == 5 && lastFolded == "today" && !model.sidebarLayout.isFolded(.board) && unfoldedRows == 11
+          boardFolded && foldedRows == 6 && lastFolded == "today" && !model.sidebarLayout.isFolded(.board) && unfoldedRows == 12
           && (core.settings[SidebarLayout.foldedKey] as? [String]).map { !$0.contains("board") } == true,
           "folded \(boardFolded), \(foldedRows) rows, G → \(lastFolded), then \(unfoldedRows) rows, core has \(String(describing: core.settings[SidebarLayout.foldedKey]))")
 
@@ -2179,11 +2179,11 @@ final class MarketSmoke: URLProtocol {
           "machines \(machines), then \(said()), window title \(title.debugDescription)")
     model.config = configBefore
 
-    // What goes here? offers the five lists, Inbox's beside it: 8 is Needs you, 9 Machines, "tele" Return Telemetry and
-    // "pinn" Return Pinned (MB-624)
+    // What goes here? offers the six lists, Inbox's beside it: 8 is Needs you, 9 Machines, "tele" Return Telemetry,
+    // "pinn" Return Pinned (MB-624) and "workf" Return Workflows (FLOW-6)
     await onePanel()
     var chosen: [String] = []
-    for keys in [["8"], ["9"], ["t", "e", "l", "e", "enter"], ["p", "i", "n", "n", "enter"]] {
+    for keys in [["8"], ["9"], ["t", "e", "l", "e", "enter"], ["p", "i", "n", "n", "enter"], ["w", "o", "r", "k", "f", "enter"]] {
         nav.panels.open(nil)
         await settle(0.8)
         let asking = nav.panels.focused
@@ -2191,8 +2191,8 @@ final class MarketSmoke: URLProtocol {
         await settle(0.6)
         chosen.append(nav.panels.tree.leaves.first { $0.id == asking }?.content?.label ?? "nothing")
     }
-    check("What goes here? offers Needs you, Machines, Telemetry and Pinned beside Inbox",
-          chosen == ["Needs you", "Machines", "Telemetry", "Pinned"], "\(chosen)")
+    check("What goes here? offers Needs you, Machines, Telemetry, Pinned and Workflows beside Inbox",
+          chosen == ["Needs you", "Machines", "Telemetry", "Pinned", "Workflows"], "\(chosen)")
     await onePanel()
 }
 
@@ -3709,6 +3709,10 @@ Task { @MainActor in
         await workflowsChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "graph" {         // just these: KEYS_SMOKE_ONLY=graph
+        await graphChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "instructions" {  // just these: KEYS_SMOKE_ONLY=instructions
         await instructionsChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -3719,6 +3723,11 @@ Task { @MainActor in
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "call" {          // just these: KEYS_SMOKE_ONLY=call
         await callChecks(model: model)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "calls" {         // just these: KEYS_SMOKE_ONLY=calls (VOICE-16)
+        await callChecks(model: model)
+        await callStartChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "tracenav" {      // just these: KEYS_SMOKE_ONLY=tracenav
@@ -5530,9 +5539,11 @@ Task { @MainActor in
         await sideInPanelChecks(model: model, nav: nav, window: window)     // side threads inside their thread's panel (SideInPanel.swift)
         await traceChecks(model: model, main: window)                       // a trace's keys (Trace.swift, EXT-53)
         await workflowsChecks(model: model, nav: nav, window: window)       // workflows by keys (WorkflowKeys.swift, FLOW-4)
+        await graphChecks(model: model, nav: nav, window: window)           // a workflow's graph by keys (GraphKeys.swift, FLOW-12)
         await instructionsChecks(model: model, nav: nav, window: window)    // a pane's instructions (Instructions.swift, FLOW-4)
         await voiceChecks(model: model, nav: nav, main: window)             // an agent's voice picker (VoiceKeys.swift, VOICE-8)
         await callChecks(model: model)                                      // a call pane's mute, hand and leave (CallKeys.swift, VOICE-10)
+        await callStartChecks(model: model, nav: nav, window: window)       // ⇧⌘H's picker, start, join, leave, ⌥⌘3 (CallStartKeys.swift, VOICE-16)
         await traceFocusChecks(model: model, nav: nav, window: window)      // a trace's panel keeps its keys (TraceFocus.swift, MB-619)
         await traceNavChecks(model: model, main: window)                    // the trace navigator's keys (TraceNav.swift, EXT-70)
         await controlChecks(model: model, nav: nav, window: window)         // a screen pane controlling its Mac (Control.swift, EXT-60)

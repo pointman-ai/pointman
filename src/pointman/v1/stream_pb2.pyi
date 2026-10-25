@@ -104,18 +104,20 @@ class NodeOffer(_message.Message):
     def __init__(self, kinds: _Optional[_Iterable[str]] = ..., extensions: _Optional[_Iterable[_Union[NodeOffer.Extension, _Mapping]]] = ..., clients: _Optional[_Iterable[_Union[NodeOffer.Client, _Mapping]]] = ...) -> None: ...
 
 class NodeHelloFrame(_message.Message):
-    __slots__ = ("protocol", "node", "machine", "version", "offer")
+    __slots__ = ("protocol", "node", "machine", "version", "offer", "calls")
     PROTOCOL_FIELD_NUMBER: _ClassVar[int]
     NODE_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
     OFFER_FIELD_NUMBER: _ClassVar[int]
+    CALLS_FIELD_NUMBER: _ClassVar[int]
     protocol: int
     node: str
     machine: _ids_pb2.MachineId
     version: str
     offer: NodeOffer
-    def __init__(self, protocol: _Optional[int] = ..., node: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., version: _Optional[str] = ..., offer: _Optional[_Union[NodeOffer, _Mapping]] = ...) -> None: ...
+    calls: _containers.RepeatedCompositeFieldContainer[_ids_pb2.CallId]
+    def __init__(self, protocol: _Optional[int] = ..., node: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., version: _Optional[str] = ..., offer: _Optional[_Union[NodeOffer, _Mapping]] = ..., calls: _Optional[_Iterable[_Union[_ids_pb2.CallId, _Mapping]]] = ...) -> None: ...
 
 class AppHelloFrame(_message.Message):
     __slots__ = ("protocol", "app", "version", "after")
@@ -540,20 +542,22 @@ class PaneCtlFrame(_message.Message):
     class Resume(_message.Message):
         __slots__ = ("panes",)
         class Claim(_message.Message):
-            __slots__ = ("id", "extension", "open", "target", "person", "up")
+            __slots__ = ("id", "extension", "open", "target", "person", "up", "call")
             ID_FIELD_NUMBER: _ClassVar[int]
             EXTENSION_FIELD_NUMBER: _ClassVar[int]
             OPEN_FIELD_NUMBER: _ClassVar[int]
             TARGET_FIELD_NUMBER: _ClassVar[int]
             PERSON_FIELD_NUMBER: _ClassVar[int]
             UP_FIELD_NUMBER: _ClassVar[int]
+            CALL_FIELD_NUMBER: _ClassVar[int]
             id: _ids_pb2.PaneId
             extension: _ids_pb2.ExtensionId
             open: str
             target: _struct_pb2.Struct
             person: _people_pb2.MemberRef
             up: int
-            def __init__(self, id: _Optional[_Union[_ids_pb2.PaneId, _Mapping]] = ..., extension: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., open: _Optional[str] = ..., target: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., person: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., up: _Optional[int] = ...) -> None: ...
+            call: _ids_pb2.CallId
+            def __init__(self, id: _Optional[_Union[_ids_pb2.PaneId, _Mapping]] = ..., extension: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., open: _Optional[str] = ..., target: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., person: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., up: _Optional[int] = ..., call: _Optional[_Union[_ids_pb2.CallId, _Mapping]] = ...) -> None: ...
         PANES_FIELD_NUMBER: _ClassVar[int]
         panes: _containers.RepeatedCompositeFieldContainer[PaneCtlFrame.Resume.Claim]
         def __init__(self, panes: _Optional[_Iterable[_Union[PaneCtlFrame.Resume.Claim, _Mapping]]] = ...) -> None: ...

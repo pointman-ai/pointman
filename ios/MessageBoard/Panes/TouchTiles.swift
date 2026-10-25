@@ -308,6 +308,17 @@ final class TouchTiles: TileTree {
         persist()
     }
 
+    /// This device's call (VOICE-16): the tile showing it takes the focus, else a new one beside its thread's tile, or
+    /// where there's room; on the iPhone the stack comes up on it, full screen.
+    func openCall(_ call: CallState) {
+        if let there = tree.leaves.first(where: { $0.content?.pane?.raw["call"]?.string == call.id }) {
+            focus(there.id)
+        } else {
+            open(PanelContent(kind: .pane, pane: .call(call)), from: tree.leaves.first { $0.content?.isThread(call.thread) == true }?.id)
+        }
+        if stacked { stackShown = true }
+    }
+
     // MARK: splitting, closing, moving
 
     /// A tile opened with no side named (⌘D's New Panel, the "+" menu, a page): where PanelPlacement finds it the most room,
@@ -549,8 +560,9 @@ extension TouchTiles {
             case .inbox: self?.openList(.inbox)
             case .mac: self?.openList(.machines)
             case .pinned: self?.openList(.pinned)
+            case .workflows: self?.openList(.workflows)
             case .extensions: self?.openExtensions(nil)
-            case .today, .board, .projects, .workflows: break
+            case .today, .board, .projects: break
             }
         }
         model.showBoard = { [weak self] board in self?.show(board: board) }      // the iPad's Projects (2141 [15646])

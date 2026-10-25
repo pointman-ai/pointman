@@ -59,13 +59,14 @@ final class SidebarLayoutTests: XCTestCase {
     }
 
     /// The items in your order, each once, the ones it doesn't know left out; none: Today alone; unset: Today,
-    /// Needs you, Extensions, Pinned and Board (James, thread 9921 [12920], [12928]; Pinned: MB-624).
+    /// Needs you, Extensions, Pinned, Workflows and Board (James, thread 9921 [12920], [12928]; Pinned: MB-624; Workflows:
+    /// FLOW-6, "a default sidebar item … before board", 21252 [21273]).
     func testItemsInYourOrder() {
         func items(_ list: JSONValue?) -> [Layout.Item] {
             Layout(AppConfig(values: list.map { [Layout.itemsKey: $0] } ?? [:])).items
         }
-        XCTAssertEqual(items(nil), [.today, .needsYou, .extensions, .pinned, .board])
-        XCTAssertEqual(Layout.defaultItems, [.today, .needsYou, .extensions, .pinned, .board])
+        XCTAssertEqual(items(nil), [.today, .needsYou, .extensions, .pinned, .workflows, .board])
+        XCTAssertEqual(Layout.defaultItems, [.today, .needsYou, .extensions, .pinned, .workflows, .board])
         XCTAssertEqual(items(.array(["board", "needs_you", "channels", "board", "machines"].map(JSONValue.string))),
                        [.board, .needsYou, .machines], "channels isn't an item now: Board is")
         XCTAssertEqual(items(.array([])), [], "none set reads as none")
@@ -180,9 +181,9 @@ final class TouchSidebarTests: XCTestCase {
     }
 
     func testTheDefault() {
-        check(nil, rows: [[.today, .needsYou, .extensions, .pinned], [.board]],
-              tabs: [.today, .needsYou, .extensions, .pinned, .board],
-              "nothing set: Today, Needs you, Extensions, Pinned and the Board: five tabs, none in More")
+        check(nil, rows: [[.today, .needsYou, .extensions, .pinned, .workflows], [.board]],
+              tabs: [.today, .needsYou, .extensions, .pinned, .workflows, .board],
+              "nothing set: Today, Needs you, Extensions, Pinned, Workflows and the Board: six tabs, iOS's More holding the last two")
         XCTAssertEqual(layout(nil).touchItems, SidebarLayout.defaultItems)
     }
 
@@ -211,7 +212,8 @@ final class TouchSidebarTests: XCTestCase {
                 XCTAssertEqual(pick.tab, tab, "\(item)'s row is its tab")
                 XCTAssertEqual(BoardSidebar.item(for: pick), item)
             } else {
-                XCTAssertTrue([.board, .needsYou, .inbox, .extensions, .mac, .pinned].contains(tab), "\(item): the Board's channels, or a tile")
+                XCTAssertTrue([.board, .needsYou, .inbox, .extensions, .mac, .pinned, .workflows].contains(tab),
+                              "\(item): the Board's channels, or a tile")
             }
         }
         XCTAssertEqual(SidebarPick.channel(3).tab, .board)
@@ -301,14 +303,14 @@ final class TouchSidebarTests: XCTestCase {
         XCTAssertEqual(model.sidebarPick, .channel(3))
     }
 
-    /// "What goes here?", Show Here and the + menu offer Needs you, Machines and Pinned beside the Inbox (James, thread
-    /// 5179 [12954]; MB-624), not Telemetry, which is the Mac's.
+    /// "What goes here?", Show Here and the + menu offer Needs you, Machines, Pinned and Workflows beside the Inbox (James,
+    /// thread 5179 [12954]; MB-624; FLOW-6), not Telemetry, which is the Mac's.
     func testThePickersOfferTheLists() {
         let lists = TileChooser.contents.compactMap(\.shownList)
-        XCTAssertEqual(lists, [.inbox, .needsYou, .machines, .pinned], "after one another, where the Inbox was")
+        XCTAssertEqual(lists, [.inbox, .needsYou, .machines, .pinned, .workflows], "after one another, where the Inbox was")
         XCTAssertEqual(Set(TileChooser.contents.map(TileChooser.id)).count, TileChooser.contents.count, "each its own row")
-        XCTAssertEqual(TileChooser.contents.map(\.label), ["Thread", "Project", "Inbox", "Needs you", "Machines", "Pinned", "Terminal",
-                                                         PanelKind.accounts.title, "Extensions"])
+        XCTAssertEqual(TileChooser.contents.map(\.label), ["Thread", "Project", "Inbox", "Needs you", "Machines", "Pinned", "Workflows",
+                                                         "Terminal", PanelKind.accounts.title, "Extensions"])
     }
 
     // MARK: renders (TEST_RUNNER_SIDEBAR_PROOF_DIR=<dir>): the real MainTabs in a window, light and dark

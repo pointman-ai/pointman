@@ -2,20 +2,50 @@ import SwiftUI
 import XCTest
 @testable import MessageBoard
 
-/// Workflows on the iPad and the iPhone (FLOW-4, MB-596's mock): the tab and the sidebar's row, and the iPhone's pages,
-/// where Next and ‹ go from each.
+/// Workflows on the iPad and the iPhone (FLOW-4, MB-596's mock): the tab and the sidebar's row, its tile and card
+/// (FLOW-6). The iPhone's pages, read and approve only, are WorkflowGraphTests'.
 @MainActor
 final class WorkflowsTouchTests: XCTestCase {
-    /// Workflows is a tab on the iPhone and a row on the iPad whose list is in the middle column, not a tile.
-    func testItsATabAndARowWithTheListInTheMiddle() {
+    /// Workflows is a tab on the iPhone, and a row on the iPad that opens its tile, as Pinned's does (FLOW-6: "workflows
+    /// should exist as a panel type", 21252 [21273]), not a list in the middle column.
+    func testItsATabAndARowThatOpensItsTile() {
         XCTAssertEqual(Tab(SidebarLayout.Item.workflows), .workflows)
         XCTAssertEqual(Tab.workflows.name, "Workflows")
         XCTAssertEqual(Tab.workflows.symbol, "arrow.triangle.branch")
-        XCTAssertEqual(SidebarPick(Tab.workflows), .workflows, "a row picked, its list in the middle column")
-        XCTAssertEqual(SidebarPick.workflows.tab, .workflows)
-        XCTAssertEqual(BoardSidebar.item(for: .workflows), .workflows)
+        XCTAssertNil(SidebarPick(Tab.workflows), "no pick: its row opens a tile")
+        XCTAssertNil(BoardSidebar.pick(for: .workflows))
         XCTAssertEqual(AppModel().badge(.workflows), 0)
         XCTAssertEqual(AppModel.noPaths[.workflows], [], "a stack of its own")
+        XCTAssertEqual(PanelList.workflows.title, "Workflows")
+        XCTAssertEqual(PanelList.workflows.symbol, Tab.workflows.symbol, "the tile's mark is the tab's")
+    }
+
+    /// The iPad's sidebar row, a ring or a key: its tile, in front, or the one there is brought forward; the middle
+    /// column keeps what it had. As the layout keeps it, an inbox pane's list, which an agent's open_pane(list=) opens.
+    func testTheIPadOpensItsTile() throws {
+        let model = AppModel()
+        let kept = try XCTUnwrap(UserDefaults(suiteName: "workflows-tile"))
+        kept.removePersistentDomain(forName: "workflows-tile")
+        let tiles = TouchTiles(defaults: kept, key: "tiles")
+        tiles.connect(model)
+        model.useColumns(true)
+        model.sidebarPick = .channel(3)
+        tiles.show(thread: 40)                      // a thread in the tiles, as a thread picked in the list goes
+        let before = tiles.count
+        model.openTile?(.workflows)
+        XCTAssertEqual(tiles.focusedPanel?.content, .list(.workflows), "a Workflows tile, in front")
+        XCTAssertEqual(tiles.focusedPanel?.content?.label, "Workflows", "its tile's title")
+        XCTAssertEqual(tiles.count, before + 1, "beside the thread")
+        XCTAssertTrue(tiles.tree.leaves.contains { $0.content?.isThread(40) == true }, "the thread where it was")
+        XCTAssertEqual(model.sidebarPick, .channel(3), "the middle column keeps the channel")
+        model.openTile?(.inbox)
+        model.openTile?(.workflows)
+        XCTAssertEqual(tiles.focusedPanel?.content?.shownList, .workflows)
+        XCTAssertEqual(tiles.count, before + 2, "the one there is, brought forward: no new one")
+        XCTAssertEqual(PanelLayoutBridge.spec(.list(.workflows)).raw, ["kind": .string("inbox"), "list": .string("workflows")])
+        let opened = PaneLayout.Spec(["kind": .string("inbox"), "list": .string("workflows"), "opened_by": .string("loupe")])
+        XCTAssertEqual(PanelLayoutBridge.content(opened)?.shownList, .workflows, "an agent's, as it opened it")
+        kept.removePersistentDomain(forName: "workflows-tile")
     }
 
     /// Past five, iOS's More holds it: it's in the tabs where your sidebar has it.
@@ -27,35 +57,6 @@ final class WorkflowsTouchTests: XCTestCase {
         model.showList(.workflows)
         XCTAssertEqual(model.tab, .workflows)
         XCTAssertNil(model.listSheet)
-    }
-
-    /// Make's pages in order, then Test; ‹ goes back as far as the page it opened on, then closes.
-    func testNextAndBackThroughThePages() {
-        XCTAssertEqual(WorkflowPage.first(.make), .source)
-        XCTAssertEqual(WorkflowPage.first(.test), .test)
-        XCTAssertEqual(WorkflowPage.first(.log), .log)
-
-        var page = WorkflowPage.source, seen = [page]
-        while let next = page.next { page = next; seen.append(page) }
-        XCTAssertEqual(seen, [.source, .filter, .steps, .test], "Next: Source, Filter, Do this, then Test")
-        XCTAssertNil(WorkflowPage.log.next, "the Log stands alone")
-        XCTAssertEqual(WorkflowPage.draft.next, .source, "a draft's diff, then Make's pages")
-
-        XCTAssertEqual(WorkflowPage.filter.back(from: .source), .source)
-        XCTAssertEqual(WorkflowPage.test.back(from: .source), .steps)
-        XCTAssertNil(WorkflowPage.source.back(from: .source), "‹ on the first page closes it")
-        XCTAssertEqual(WorkflowPage.source.back(from: .draft), .draft, "back to the draft it opened on")
-        XCTAssertNil(WorkflowPage.test.back(from: .test), "Test from the list's swipe: ‹ closes it")
-        XCTAssertNil(WorkflowPage.log.back(from: .log))
-        XCTAssertNil(WorkflowPage.log.back(from: .source))
-    }
-
-    /// The three-part bar is Make's pages only, and each page's words are the mock's.
-    func testTheBarAndTheWords() {
-        XCTAssertEqual(WorkflowPage.allCases.compactMap(\.part), [1, 2, 3])
-        XCTAssertNil(WorkflowPage.test.part)
-        XCTAssertEqual(WorkflowPage.steps.title, "Do this")
-        XCTAssertEqual(WorkflowPage.filter.help, "Tap a field to add it.")
     }
 }
 
@@ -148,6 +149,8 @@ final class WorkflowsRenderTests: XCTestCase {
 
     nonisolated private static func answer(_ method: String, _ path: String, schema: String) -> (Int, Data) {
         func ok(_ s: String) -> (Int, Data) { (200, Data(s.utf8)) }
+        // the graph's workflows (FLOW-12): FLOW-8's fixtures, as a core with FLOW-9 answers them
+        if !path.hasSuffix("/workflowSchema"), let a = WorkflowGraphStandIn.answer(method, path) { return a }
         if path.hasSuffix("/me") {
             return ok(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
         }
@@ -157,9 +160,11 @@ final class WorkflowsRenderTests: XCTestCase {
                              row("releases", "Releases at 09:00", "schedule", ago: 3 * 3600),
                              row("payment-failed", "Payment failed", "webhook", run: "failed", ago: 2 * 3600),
                              row("task-review", "Task moved to Review", "event", revision: 5, live: 4, ago: 86_400),
-                             row("digest", "Weekly digest", "schedule", on: false, revision: 2, live: nil, run: nil)].joined(separator: ", ") + "]}")
+                             row("digest", "Weekly digest", "schedule", on: false, revision: 2, live: nil, run: nil),
+                             row("alert-triage", "Alert triage", "webhook", ago: 40 * 60)].joined(separator: ", ") + "]}")
         }
-        if path.hasSuffix("/workflowSchema") { return ok(schema) }
+        if path.hasSuffix("/workflowSchema") { return (200, WorkflowGraphStandIn.schema(schema)) }
+        if path.contains("/secrets") { return ok(#"{"secrets": []}"#) }
         if path.contains("/workflows/pr-review/events") {
             let closed = pr.replacingOccurrences(of: #""opened""#, with: #""closed""#)
             return ok(#"{"events": [{"id": {"value": "flowevt_2"}, "at": "\#(iso(14 * 60))", "matched": true, "run": {"value": "flowrun_12"}, "event": \#(pr)}, {"id": {"value": "flowevt_1"}, "at": "\#(iso(40 * 60))", "event": \#(closed)}]}"#)
@@ -202,7 +207,12 @@ final class WorkflowsRenderTests: XCTestCase {
     private func model(columns: Bool) -> AppModel {
         let api = API(baseURL: URL(string: "https://workflows-render-\(UUID().uuidString).example")!, token: "mb_workflows_renders")
         let schema = WorkflowsTests.schemaJSON
-        BoardV1.answer(api, with: StubTransport { method, path, _ in Self.answer(method, path, schema: schema) })
+        BoardV1.answer(api, with: StubTransport { method, path, _ in
+            // the thread and its channel come from the app's cache: their refresh never comes back, rather than a 404
+            // (but the vault the editor reads its webhook's address from: its load waits on it)
+            if !path.hasSuffix("/me"), !path.contains("/workflow"), !path.contains("/secrets") { try await Task.sleep(for: .seconds(30)) }
+            return Self.answer(method, path, schema: schema)
+        })
         WorkflowCalls.wire = Wire(timeout: 5, reads: 5) { $0.protocolClasses = [WorkflowsRenderCore.self] }   // a dry run, a save
         let model = AppModel(api: api)
         // the Board's channels, so the iPad's sidebar has its rows rather than the stand-in's "can't load"
@@ -210,12 +220,44 @@ final class WorkflowsRenderTests: XCTestCase {
             try? API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
                 "id": i + 1, "name": name, "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": name]))
         }
-        model.config = AppConfig(values: [SidebarLayout.itemsKey: .array(["today", "needs_you", "workflows", "extensions", "board"].map(JSONValue.string))])
+        model.config = AppConfig(values: [:])           // the default sidebar: Workflows before Board (FLOW-6)
         model.columns = columns
         return model
     }
 
     private var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone" }
+
+    static let threadID = 21258
+
+    /// The thread the iPad's Workflows tile goes beside, in #message-board, from the app's cache.
+    private static func thread(in model: AppModel) {
+        let now = Date().timeIntervalSince1970
+        func decode<T: Decodable>(_ type: T.Type, _ json: [String: Any]) -> T? {
+            try? API.decoder.decode(T.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let james: [String: Any] = ["id": 9, "handle": "james", "name": "James", "kind": "human"]
+        let loupe: [String: Any] = ["id": 4, "handle": "loupe", "name": "Loupe", "kind": "agent"]
+        model.me = decode(Member.self, james)
+        model.members = [james, loupe].compactMap { decode(Member.self, $0) }
+        Directory.shared.learn(members: model.members)
+        func post(_ id: Int, _ who: [String: Any], _ body: String, ago: Double) -> Message? {
+            var m: [String: Any] = ["id": id, "channel_id": 3, "thread_id": threadID, "author": who, "body": body, "kind": "message",
+                                    "meta": [:], "created_at": now - ago, "deleted": false, "reply_count": 0, "attachments": [],
+                                    "attachment_count": 0, "reactions": [], "mentions": []]
+            if id == threadID { m["thread_id"] = nil }
+            return decode(Message.self, m)
+        }
+        guard let thread = decode(ForumThread.self, ["id": threadID, "channel_id": 3, "title": "Workflow Builders", "author": james,
+                                                     "created_at": now - 7200, "kind": "thread", "last_post_at": now - 60, "reply_count": 2,
+                                                     "unread": 0, "mentions": 0, "preview": "", "attachments": [], "attachment_count": 0])
+        else { return }
+        model.channelCache[3] = [thread]
+        model.threadCache[threadID] = ThreadDetail(thread: thread, posts: [
+            post(threadID, james, "Development of the workflow builder interface", ago: 7200),
+            post(21273, james, "workflows should exist as a panel type, and it be possible to add as a sidebar item", ago: 3600),
+            post(21276, loupe, "Workflows opens beside the thread now: a panel on the Mac, a tile on the iPad, a card on the iPhone.", ago: 60),
+        ].compactMap { $0 })
+    }
 
     private func shoot(_ name: String, in dir: URL, wait: Double = 2.5, _ screen: @escaping () -> AnyView) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -244,14 +286,15 @@ final class WorkflowsRenderTests: XCTestCase {
         return dir
     }
 
-    /// The iPhone: the list in its tab, each of Make's pages, Test, a draft's diff and the Log.
+    /// The iPhone, read and approve only (FLOW-12): the list in its tab, a workflow's graph, a for-each's run on its graph
+    /// in the Log, an agent's draft with Accept and Reject, and a workflow from a core without graphs (its file).
     func testRenderTheIPhonesPages() async throws {
         let dir = try renderDir()
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's pages") }
-        func pages(_ name: String, start: WorkflowPage, page: WorkflowPage? = nil) -> () -> AnyView {
+        func pages(_ name: String, start: WorkflowPage) -> () -> AnyView {
             {
                 let model = self.model(columns: false)
-                return AnyView(NavigationStack { WorkflowPages(editor: WorkflowEditor(name: name), start: start, page: page, close: {}) }
+                return AnyView(NavigationStack { WorkflowPages(editor: WorkflowEditor(name: name), start: start, close: {}) }
                     .environment(model).lookScheme())
             }
         }
@@ -259,31 +302,64 @@ final class WorkflowsRenderTests: XCTestCase {
             let model = self.model(columns: false)
             return AnyView(NavigationStack { WorkflowsPage() }.environment(model).lookScheme())
         }
-        try await shoot("source", in: dir, pages("pr-review", start: .source))
-        try await shoot("filter", in: dir, pages("pr-review", start: .source, page: .filter))
-        try await shoot("steps", in: dir, pages("pr-review", start: .source, page: .steps))
-        try await shoot("test", in: dir, pages("pr-review", start: .source, page: .test))
-        try await shoot("draft", in: dir, pages("task-review", start: .source))
-        try await shoot("log", in: dir, pages("pr-review", start: .log))
+        try await shoot("graph-branch", in: dir, pages("alert-triage", start: .graph))
+        try await shoot("log-foreach", in: dir, pages("stale-tasks", start: .log))
+        try await shoot("draft", in: dir, pages("task-review", start: .graph))
+        try await shoot("file", in: dir, pages("pr-review", start: .graph))
+        try await graphPanels(in: dir, beside: false)
     }
 
-    /// The iPad: Workflows picked in the sidebar with its list in the middle column, then a workflow's sheet over it on
-    /// Make, a draft's diff, and the Log.
-    func testRenderTheIPadsColumnsAndSheet() async throws {
+    /// The graph on its own, with a node's details: a branch's dry run, a for-each's second time through, and a loop
+    /// core refuses, its problem marked.
+    private func graphPanels(in dir: URL, beside: Bool) async throws {
+        func panel(_ prefix: String, run: Bool, selected: String?, pass: Int? = nil) -> () -> AnyView {
+            {
+                let f = WorkflowGraphStandIn.fixture(prefix)!
+                let state = WorkflowGraphState(selected: selected)
+                state.details = selected != nil
+                state.pass = pass
+                return AnyView(ScrollView {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        Text(f.name).font(.headline)
+                        WorkflowGraphPanel(graph: f.graph, kinds: WorkflowGraphStandIn.kinds, run: run ? f.dryRun : nil, problems: f.problems,
+                                           state: state, beside: beside)
+                    }
+                    .padding(Space.l)
+                }
+                .background { SkyBackground().ignoresSafeArea() }
+                .lookScheme())
+            }
+        }
+        try await shoot("graph-branch-run", in: dir, wait: 1.5, panel("Branch", run: true, selected: "i"))
+        try await shoot("graph-foreach-time2", in: dir, wait: 1.5, panel("Loop", run: true, selected: "n", pass: 2))
+        try await shoot("graph-loop-refused", in: dir, wait: 1.5, panel("A loop back", run: false, selected: "f"))
+    }
+
+    /// The iPad: a thread in its tile with Workflows' tile beside it (FLOW-6), opened from the sidebar's row, then a
+    /// workflow's sheet over them on Make, a draft's diff, and the Log.
+    func testRenderTheIPadsTileAndSheet() async throws {
         let dir = try renderDir()
-        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's columns") }
-        func columns(sheet: (name: String, page: WorkflowEditor.Page)? = nil) -> () -> AnyView {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's tiles") }
+        /// `alone`: the tiles without the sidebar and the list, the room they have with the columns folded away
+        func columns(sheet: (name: String, page: WorkflowEditor.Page)? = nil, alone: Bool = false) -> () -> AnyView {
             {
                 let model = self.model(columns: true)
-                model.sidebarPick = .workflows
+                model.sidebarPick = .channel(3)
+                Self.thread(in: model)
                 let kept = UserDefaults(suiteName: "workflow-tiles")!
                 kept.removePersistentDomain(forName: "workflow-tiles")
                 let tiles = TouchTiles(defaults: kept, key: "tiles")
                 tiles.connect(model)
+                tiles.show(thread: Self.threadID)
+                model.openTile?(.workflows)
                 let editor = sheet.map { s in
                     let e = WorkflowEditor(name: s.name)
                     e.page = s.page
                     return e
+                }
+                if alone {
+                    return AnyView(TilesView().background { SkyBackground().ignoresSafeArea() }
+                        .environment(model).environment(tiles).lookScheme())
                 }
                 return AnyView(SplitView()
                     .sheet(isPresented: .constant(editor != nil)) {
@@ -292,10 +368,16 @@ final class WorkflowsRenderTests: XCTestCase {
                     .environment(model).environment(tiles).lookScheme())
             }
         }
-        try await shoot("list", in: dir, columns())
+        try await shoot("tile", in: dir, wait: 4.0, columns())
+        try await shoot("tiles", in: dir, wait: 4.0, columns(alone: true))
         try await shoot("editor", in: dir, wait: 3.5, columns(sheet: ("pr-review", .make)))
         try await shoot("draft", in: dir, wait: 3.5, columns(sheet: ("task-review", .make)))
         try await shoot("log", in: dir, wait: 3.5, columns(sheet: ("pr-review", .log)))
+        // the graph (FLOW-12): Make on a branch's graph, a for-each's dry run on Test, and its run on the Log
+        try await shoot("editor-graph", in: dir, wait: 3.5, columns(sheet: ("alert-triage", .make)))
+        try await shoot("test-graph", in: dir, wait: 4.0, columns(sheet: ("stale-tasks", .test)))
+        try await shoot("log-graph", in: dir, wait: 3.5, columns(sheet: ("stale-tasks", .log)))
+        try await graphPanels(in: dir, beside: true)
     }
 }
 
@@ -310,7 +392,10 @@ final class WorkflowsRenderCore: URLProtocol, @unchecked Sendable {
         guard let url = request.url else { return }
         var status = 404
         var body = #"{"error": {"code": "not_found", "message": "Not Found"}}"#
-        if request.httpMethod == "POST", url.path.hasSuffix(":test") {
+        if let (s, data) = WorkflowGraphStandIn.answer(request.httpMethod ?? "GET", url.path + (url.query.map { "?" + $0 } ?? "")) {
+            status = s
+            body = String(decoding: data, as: UTF8.self)
+        } else if request.httpMethod == "POST", url.path.hasSuffix(":test") {
             status = 200
             body = #"{"event": {"action": "opened", "number": 42, "pull_request": {"title": "Add the canary webhook", "base": {"ref": "main"}, "draft": false, "user": {"login": "octocat"}}}, "steps": [{"step": "say", "kind": "WORKFLOW_STEP_KIND_POST", "would": "post in #message-board › PR 42: Add the canary webhook: Opened by octocat"}, {"step": "review", "kind": "WORKFLOW_STEP_KIND_WAKE", "would": "wake @shipwright: Review it: https://github.com/acme/app/pull/42, “Add the canary webhook” by octocat."}]}"#
         } else if request.httpMethod == "POST", url.path.hasSuffix(":save") {

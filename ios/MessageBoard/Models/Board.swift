@@ -428,6 +428,8 @@ struct Message: Codable, Hashable, Identifiable {
     var links: [String]? = nil
     /// you pinned it, alone or with its side thread (MB-624, Support/PostPins.swift); nil from a core before pins
     var pinned: PinKind? = nil
+    /// the call it's about (VOICE-16, Support/CallCard.swift), `call_N`: the call's card, or something shown in the call
+    var call: String? = nil
 
     var date: Date { Date(timeIntervalSince1970: createdAt) }
     var isDailies: Bool { kind == "dailies" }

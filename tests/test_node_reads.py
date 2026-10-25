@@ -158,7 +158,7 @@ def test_a_node_writes_nothing_with_any_read(env, written):
     ids = {"workspace": "ws_1", "agent": "scene", "run": f"run_{s['run']}", "channel": s["general"],
            "thread": s["thread"], "post": s["asked"], "file": s["file"], "task": s["task"], "project": "MB",
            "epic": "MB-1", "initiative": "MB-1", "member": "scene", "secret": "OPENAI_API_KEY", "sign_in": "sgn_1",
-           "job": "job_1", "package": "rota", "workflow": "nightly"}
+           "job": "job_1", "package": "rota", "workflow": "nightly", "call": "call_1"}
     queries = {"ThreadService.ListThreads": {"channel": s["general"]}, "PostService.ListPosts": {"thread": s["thread"]},
                "EventService.ListEvents": {"after": "evt_0"}}
     bodies = {"PostService.SearchPosts": {"query": "relight"}, "ThreadService.SearchThreads": {"query": "relight"}}

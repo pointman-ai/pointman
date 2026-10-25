@@ -3344,6 +3344,144 @@ extension Components {
                 case value
             }
         }
+        /// - Remark: Generated from `#/components/schemas/Call`.
+        internal struct Call: Codable, Hashable, Sendable {
+            /// The agents asked in (StartCall, InviteCall), whether or not they've joined yet.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Call/agents`.
+            internal var agents: [Components.Schemas.MemberId]?
+            /// Why it ended, once it has. Every call ends with one (VOICE-15).
+            ///
+            /// - Remark: Generated from `#/components/schemas/Call/endReason`.
+            internal var endReason: Components.Schemas.CallEndReason?
+            /// Unset while it's starting or live.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Call/endedAt`.
+            internal var endedAt: Foundation.Date?
+            /// Who ended it, with END_REASON_ENDED.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Call/endedBy`.
+            internal var endedBy: Components.Schemas.MemberId?
+            /// - Remark: Generated from `#/components/schemas/Call/id`.
+            internal var id: Components.Schemas.CallId?
+            /// Everyone who was ever in it, people and agents, in the order they first joined: what an ended call's card shows.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Call/joined`.
+            internal var joined: [Components.Schemas.MemberId]?
+            /// The machine whose node hosts it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Call/machine`.
+            internal var machine: Components.Schemas.MachineId?
+            /// Who's in it now, only as its node reports them (ReportCall): a person once a device of theirs has attached its call pane, an agent once its live session has joined. Empty once it has ended.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Call/members`.
+            internal var members: [Components.Schemas.CallMember]?
+            /// Its card: a post in its thread, live while the call is, then with its transcript once it has ended.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Call/post`.
+            internal var post: Components.Schemas.PostId?
+            /// - Remark: Generated from `#/components/schemas/Call/startedAt`.
+            internal var startedAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/Call/startedBy`.
+            internal var startedBy: Components.Schemas.MemberId?
+            /// - Remark: Generated from `#/components/schemas/Call/state`.
+            internal var state: Components.Schemas.CallState?
+            /// Its thread: its card is a post there, and only those who can see the thread may join (VOICE-15).
+            ///
+            /// - Remark: Generated from `#/components/schemas/Call/thread`.
+            internal var thread: Components.Schemas.ThreadId?
+            /// Creates a new `Call`.
+            ///
+            /// - Parameters:
+            ///   - agents: The agents asked in (StartCall, InviteCall), whether or not they've joined yet.
+            ///   - endReason: Why it ended, once it has. Every call ends with one (VOICE-15).
+            ///   - endedAt: Unset while it's starting or live.
+            ///   - endedBy: Who ended it, with END_REASON_ENDED.
+            ///   - id:
+            ///   - joined: Everyone who was ever in it, people and agents, in the order they first joined: what an ended call's card shows.
+            ///   - machine: The machine whose node hosts it.
+            ///   - members: Who's in it now, only as its node reports them (ReportCall): a person once a device of theirs has attached its call pane, an agent once its live session has joined. Empty once it has ended.
+            ///   - post: Its card: a post in its thread, live while the call is, then with its transcript once it has ended.
+            ///   - startedAt:
+            ///   - startedBy:
+            ///   - state:
+            ///   - thread: Its thread: its card is a post there, and only those who can see the thread may join (VOICE-15).
+            internal init(
+                agents: [Components.Schemas.MemberId]? = nil,
+                endReason: Components.Schemas.CallEndReason? = nil,
+                endedAt: Foundation.Date? = nil,
+                endedBy: Components.Schemas.MemberId? = nil,
+                id: Components.Schemas.CallId? = nil,
+                joined: [Components.Schemas.MemberId]? = nil,
+                machine: Components.Schemas.MachineId? = nil,
+                members: [Components.Schemas.CallMember]? = nil,
+                post: Components.Schemas.PostId? = nil,
+                startedAt: Foundation.Date? = nil,
+                startedBy: Components.Schemas.MemberId? = nil,
+                state: Components.Schemas.CallState? = nil,
+                thread: Components.Schemas.ThreadId? = nil
+            ) {
+                self.agents = agents
+                self.endReason = endReason
+                self.endedAt = endedAt
+                self.endedBy = endedBy
+                self.id = id
+                self.joined = joined
+                self.machine = machine
+                self.members = members
+                self.post = post
+                self.startedAt = startedAt
+                self.startedBy = startedBy
+                self.state = state
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agents
+                case endReason
+                case endedAt
+                case endedBy
+                case id
+                case joined
+                case machine
+                case members
+                case post
+                case startedAt
+                case startedBy
+                case state
+                case thread
+            }
+        }
+        /// call.end: end a call it hosts for everyone, as a person asked (EndCall).
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallEndParams`.
+        internal struct CallEndParams: Codable, Hashable, Sendable {
+            /// Who ended it, by handle.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallEndParams/by`.
+            internal var by: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CallEndParams/call`.
+            internal var call: Components.Schemas.CallId
+            /// Creates a new `CallEndParams`.
+            ///
+            /// - Parameters:
+            ///   - by: Who ended it, by handle.
+            ///   - call:
+            internal init(
+                by: Swift.String? = nil,
+                call: Components.Schemas.CallId
+            ) {
+                self.by = by
+                self.call = call
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case by
+                case call
+            }
+        }
+        /// Known values: END_REASON_UNSPECIFIED, END_REASON_ENDED, END_REASON_EMPTY, END_REASON_ERROR, END_REASON_SHUTDOWN
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallEndReason`.
+        internal typealias CallEndReason = Swift.String
         /// Any path of core's HTTP API, run inside core as if it came over HTTPS with the stream's token (or the call's own).
         ///
         /// - Remark: Generated from `#/components/schemas/CallFrame`.
@@ -3448,6 +3586,232 @@ extension Components {
                 case value
             }
         }
+        /// A call in a thread (VOICE-16, docs/dev/calls.md): calls' number.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallId`.
+        internal struct CallId: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallId/value`.
+            internal var value: Swift.String?
+            /// Creates a new `CallId`.
+            ///
+            /// - Parameters:
+            ///   - value:
+            internal init(value: Swift.String? = nil) {
+                self.value = value
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case value
+            }
+        }
+        /// call.invite: bring more agents into a call it hosts.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallInviteParams`.
+        internal struct CallInviteParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallInviteParams/agents`.
+            internal var agents: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/CallInviteParams/call`.
+            internal var call: Components.Schemas.CallId
+            /// Creates a new `CallInviteParams`.
+            ///
+            /// - Parameters:
+            ///   - agents:
+            ///   - call:
+            internal init(
+                agents: [Swift.String]? = nil,
+                call: Components.Schemas.CallId
+            ) {
+                self.agents = agents
+                self.call = call
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agents
+                case call
+            }
+        }
+        /// One member of a call now, as its node reports them.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallMember`.
+        internal struct CallMember: Codable, Hashable, Sendable {
+            /// An agent's live session, not a person's device.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallMember/agent`.
+            internal var agent: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/CallMember/hand`.
+            internal var hand: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/CallMember/joinedAt`.
+            internal var joinedAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/CallMember/member`.
+            internal var member: Components.Schemas.MemberId?
+            /// - Remark: Generated from `#/components/schemas/CallMember/muted`.
+            internal var muted: Swift.Bool?
+            /// Creates a new `CallMember`.
+            ///
+            /// - Parameters:
+            ///   - agent: An agent's live session, not a person's device.
+            ///   - hand:
+            ///   - joinedAt:
+            ///   - member:
+            ///   - muted:
+            internal init(
+                agent: Swift.Bool? = nil,
+                hand: Swift.Bool? = nil,
+                joinedAt: Foundation.Date? = nil,
+                member: Components.Schemas.MemberId? = nil,
+                muted: Swift.Bool? = nil
+            ) {
+                self.agent = agent
+                self.hand = hand
+                self.joinedAt = joinedAt
+                self.member = member
+                self.muted = muted
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agent
+                case hand
+                case joinedAt
+                case member
+                case muted
+            }
+        }
+        /// call.member: a person's mute or hand changed, or they left (their panes go).
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallMemberParams`.
+        internal struct CallMemberParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallMemberParams/call`.
+            internal var call: Components.Schemas.CallId
+            /// - Remark: Generated from `#/components/schemas/CallMemberParams/hand`.
+            internal var hand: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/CallMemberParams/left`.
+            internal var left: Swift.Bool?
+            /// Who, by handle.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallMemberParams/member`.
+            internal var member: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CallMemberParams/muted`.
+            internal var muted: Swift.Bool?
+            /// Creates a new `CallMemberParams`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - hand:
+            ///   - left:
+            ///   - member: Who, by handle.
+            ///   - muted:
+            internal init(
+                call: Components.Schemas.CallId,
+                hand: Swift.Bool? = nil,
+                left: Swift.Bool? = nil,
+                member: Swift.String? = nil,
+                muted: Swift.Bool? = nil
+            ) {
+                self.call = call
+                self.hand = hand
+                self.left = left
+                self.member = member
+                self.muted = muted
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case hand
+                case left
+                case member
+                case muted
+            }
+        }
+        /// call.show: show something on every device in the call, under the face of whoever showed it (the `block` event).
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallShowParams`.
+        internal struct CallShowParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallShowParams/blocks`.
+            internal var blocks: [Components.Schemas.Block]?
+            /// Who showed it, by handle.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallShowParams/by`.
+            internal var by: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CallShowParams/call`.
+            internal var call: Components.Schemas.CallId
+            /// The post it made in the call's thread.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallShowParams/post`.
+            internal var post: Components.Schemas.PostId?
+            /// Creates a new `CallShowParams`.
+            ///
+            /// - Parameters:
+            ///   - blocks:
+            ///   - by: Who showed it, by handle.
+            ///   - call:
+            ///   - post: The post it made in the call's thread.
+            internal init(
+                blocks: [Components.Schemas.Block]? = nil,
+                by: Swift.String? = nil,
+                call: Components.Schemas.CallId,
+                post: Components.Schemas.PostId? = nil
+            ) {
+                self.blocks = blocks
+                self.by = by
+                self.call = call
+                self.post = post
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case blocks
+                case by
+                case call
+                case post
+            }
+        }
+        /// call.start: host a call. Its people join through their call panes; its agents as live sessions.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallStartParams`.
+        internal struct CallStartParams: Codable, Hashable, Sendable {
+            /// The agents to bring in, by handle.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallStartParams/agents`.
+            internal var agents: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/CallStartParams/call`.
+            internal var call: Components.Schemas.CallId
+            /// Who started it, by handle.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallStartParams/startedBy`.
+            internal var startedBy: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CallStartParams/thread`.
+            internal var thread: Components.Schemas.ThreadId
+            /// Its workspace: the node's calls about it go there.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallStartParams/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId
+            /// Creates a new `CallStartParams`.
+            ///
+            /// - Parameters:
+            ///   - agents: The agents to bring in, by handle.
+            ///   - call:
+            ///   - startedBy: Who started it, by handle.
+            ///   - thread:
+            ///   - workspace: Its workspace: the node's calls about it go there.
+            internal init(
+                agents: [Swift.String]? = nil,
+                call: Components.Schemas.CallId,
+                startedBy: Swift.String? = nil,
+                thread: Components.Schemas.ThreadId,
+                workspace: Components.Schemas.WorkspaceId
+            ) {
+                self.agents = agents
+                self.call = call
+                self.startedBy = startedBy
+                self.thread = thread
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agents
+                case call
+                case startedBy
+                case thread
+                case workspace
+            }
+        }
+        /// Known values: STATE_UNSPECIFIED, STATE_STARTING, STATE_LIVE, STATE_ENDED
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallState`.
+        internal typealias CallState = Swift.String
         /// - Remark: Generated from `#/components/schemas/CancelFrame`.
         internal struct CancelFrame: Codable, Hashable, Sendable {
             /// The job to stop; the node reports it with PATCH /v1/node/requests/{id}.
@@ -3513,6 +3877,68 @@ extension Components {
                 case linked
             }
         }
+        /// One final caption: who said what, and when. Core keeps them only for the transcript; no sound is kept.
+        ///
+        /// - Remark: Generated from `#/components/schemas/Caption`.
+        internal struct Caption: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/Caption/at`.
+            internal var at: Foundation.Date
+            /// - Remark: Generated from `#/components/schemas/Caption/speaker`.
+            internal var speaker: Components.Schemas.MemberId
+            /// - Remark: Generated from `#/components/schemas/Caption/text`.
+            internal var text: Swift.String?
+            /// Creates a new `Caption`.
+            ///
+            /// - Parameters:
+            ///   - at:
+            ///   - speaker:
+            ///   - text:
+            internal init(
+                at: Foundation.Date,
+                speaker: Components.Schemas.MemberId,
+                text: Swift.String? = nil
+            ) {
+                self.at = at
+                self.speaker = speaker
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case at
+                case speaker
+                case text
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CaptionCallRequest`.
+        internal struct CaptionCallRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CaptionCallRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// - Remark: Generated from `#/components/schemas/CaptionCallRequest/captions`.
+            internal var captions: [Components.Schemas.Caption]
+            /// - Remark: Generated from `#/components/schemas/CaptionCallRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `CaptionCallRequest`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - captions:
+            ///   - workspace:
+            internal init(
+                call: Components.Schemas.CallId,
+                captions: [Components.Schemas.Caption],
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.call = call
+                self.captions = captions
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case captions
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CaptionCallResponse`.
+        internal typealias CaptionCallResponse = OpenAPIRuntime.OpenAPIObjectContainer
         /// Known values: CATEGORY_UNSPECIFIED, CATEGORY_TRIAGE, CATEGORY_BACKLOG, CATEGORY_TODO, CATEGORY_ACTIVE, CATEGORY_REVIEW, CATEGORY_DONE, CATEGORY_DROPPED
         ///
         /// - Remark: Generated from `#/components/schemas/Category`.
@@ -4369,6 +4795,60 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/Client`.
         internal typealias Client = Swift.String
+        /// - Remark: Generated from `#/components/schemas/CloseCallRequest`.
+        internal struct CloseCallRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CloseCallRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// What went wrong, with ERROR, in a line.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CloseCallRequest/detail`.
+            internal var detail: Swift.String?
+            /// EMPTY, ERROR or SHUTDOWN: ENDED is a person's (EndCall).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CloseCallRequest/reason`.
+            internal var reason: Components.Schemas.CallEndReason?
+            /// - Remark: Generated from `#/components/schemas/CloseCallRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `CloseCallRequest`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - detail: What went wrong, with ERROR, in a line.
+            ///   - reason: EMPTY, ERROR or SHUTDOWN: ENDED is a person's (EndCall).
+            ///   - workspace:
+            internal init(
+                call: Components.Schemas.CallId,
+                detail: Swift.String? = nil,
+                reason: Components.Schemas.CallEndReason? = nil,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.call = call
+                self.detail = detail
+                self.reason = reason
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case detail
+                case reason
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CloseCallResponse`.
+        internal struct CloseCallResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CloseCallResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// Creates a new `CloseCallResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            internal init(call: Components.Schemas.Call? = nil) {
+                self.call = call
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/CloseEngagementRequest`.
         internal struct CloseEngagementRequest: Codable, Hashable, Sendable {
             /// How long it was on screen, not counting time in the background.
@@ -6626,11 +7106,15 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/CreatePaneRequest`.
         internal struct CreatePaneRequest: Codable, Hashable, Sendable {
+            /// A call's pane (VOICE-16), in place of an extension and its pane: the node that hosts the call answers it, for a person in it (JoinCall), on that machine. Exactly one of `extension` or `call`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreatePaneRequest/call`.
+            internal var call: Components.Schemas.CallId?
             /// What you're looking at, ids only.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePaneRequest/context`.
             internal var context: Components.Schemas.PaneContext?
-            /// The extension, like linear.
+            /// The extension, like linear. None for a call's pane.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePaneRequest/extension`.
             internal var _extension: Swift.String?
@@ -6638,7 +7122,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePaneRequest/machine`.
             internal var machine: Components.Schemas.MachineId?
-            /// Which of its panes, like board.
+            /// Which of its panes, like board. None for a call's pane.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePaneRequest/open`.
             internal var open: Swift.String?
@@ -6663,16 +7147,18 @@ extension Components {
             /// Creates a new `CreatePaneRequest`.
             ///
             /// - Parameters:
+            ///   - call: A call's pane (VOICE-16), in place of an extension and its pane: the node that hosts the call answers it, for a person in it (JoinCall), on that machine. Exactly one of `extension` or `call`.
             ///   - context: What you're looking at, ids only.
-            ///   - _extension: The extension, like linear.
+            ///   - _extension: The extension, like linear. None for a call's pane.
             ///   - machine: A machine whose node runs the extension unless you say; a video or call pane names its own.
-            ///   - open: Which of its panes, like board.
+            ///   - open: Which of its panes, like board. None for a call's pane.
             ///   - openId: A video or call pane's: a random id the app picks, in its signature.
             ///   - sealedKey: A video or call pane's only: a fresh random 32-byte key, sealed to the machine's key as a terminal's is.
             ///   - signed: A video or call pane's, required: op "pane.open", extension, open, target, open_id and sealed_key_sha256.
             ///   - target: What to show, as the extension takes it (at most 4 KiB): free-form on purpose, the extension's own.
             ///   - workspace:
             internal init(
+                call: Components.Schemas.CallId? = nil,
                 context: Components.Schemas.PaneContext? = nil,
                 _extension: Swift.String? = nil,
                 machine: Components.Schemas.MachineId? = nil,
@@ -6683,6 +7169,7 @@ extension Components {
                 target: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
                 workspace: Components.Schemas.WorkspaceId? = nil
             ) {
+                self.call = call
                 self.context = context
                 self._extension = _extension
                 self.machine = machine
@@ -6694,6 +7181,7 @@ extension Components {
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
+                case call
                 case context
                 case _extension = "extension"
                 case machine
@@ -9311,6 +9799,52 @@ extension Components {
                 case title
             }
         }
+        /// - Remark: Generated from `#/components/schemas/EndCallRequest`.
+        internal struct EndCallRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EndCallRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// - Remark: Generated from `#/components/schemas/EndCallRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `EndCallRequest`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - workspace:
+            internal init(
+                call: Components.Schemas.CallId,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.call = call
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/EndCallResponse`.
+        internal struct EndCallResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EndCallResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// - Remark: Generated from `#/components/schemas/EndCallResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `EndCallResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - linked:
+            internal init(
+                call: Components.Schemas.Call? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.call = call
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case linked
+            }
+        }
         /// A visit (engage.py; thread 9495): a person opened a thread or a task, from somewhere, and stayed a while. What it counts ranks search and suggestions.
         ///
         /// - Remark: Generated from `#/components/schemas/Engagement`.
@@ -9580,6 +10114,12 @@ extension Components {
             internal var approvalCreated: Components.Schemas.EventApprovalCreated?
             /// - Remark: Generated from `#/components/schemas/Event/approvalUpdated`.
             internal var approvalUpdated: Components.Schemas.EventApprovalUpdated?
+            /// - Remark: Generated from `#/components/schemas/Event/callEnded`.
+            internal var callEnded: Components.Schemas.EventCallEnded?
+            /// - Remark: Generated from `#/components/schemas/Event/callStarted`.
+            internal var callStarted: Components.Schemas.EventCallStarted?
+            /// - Remark: Generated from `#/components/schemas/Event/callUpdated`.
+            internal var callUpdated: Components.Schemas.EventCallUpdated?
             /// The channel it happened in, when it's one's: only its viewers (a DM's members) get it.
             ///
             /// - Remark: Generated from `#/components/schemas/Event/channel`.
@@ -9678,6 +10218,9 @@ extension Components {
             ///   - agentUpdated:
             ///   - approvalCreated:
             ///   - approvalUpdated:
+            ///   - callEnded:
+            ///   - callStarted:
+            ///   - callUpdated:
             ///   - channel: The channel it happened in, when it's one's: only its viewers (a DM's members) get it.
             ///   - channelDeleted:
             ///   - channelRestored:
@@ -9726,6 +10269,9 @@ extension Components {
                 agentUpdated: Components.Schemas.EventAgentUpdated? = nil,
                 approvalCreated: Components.Schemas.EventApprovalCreated? = nil,
                 approvalUpdated: Components.Schemas.EventApprovalUpdated? = nil,
+                callEnded: Components.Schemas.EventCallEnded? = nil,
+                callStarted: Components.Schemas.EventCallStarted? = nil,
+                callUpdated: Components.Schemas.EventCallUpdated? = nil,
                 channel: Components.Schemas.ChannelId? = nil,
                 channelDeleted: Components.Schemas.EventChannelDeleted? = nil,
                 channelRestored: Components.Schemas.EventChannelRestored? = nil,
@@ -9774,6 +10320,9 @@ extension Components {
                 self.agentUpdated = agentUpdated
                 self.approvalCreated = approvalCreated
                 self.approvalUpdated = approvalUpdated
+                self.callEnded = callEnded
+                self.callStarted = callStarted
+                self.callUpdated = callUpdated
                 self.channel = channel
                 self.channelDeleted = channelDeleted
                 self.channelRestored = channelRestored
@@ -9823,6 +10372,9 @@ extension Components {
                 case agentUpdated
                 case approvalCreated
                 case approvalUpdated
+                case callEnded
+                case callStarted
+                case callUpdated
                 case channel
                 case channelDeleted
                 case channelRestored
@@ -9918,6 +10470,57 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case approval
+            }
+        }
+        /// A call ended, with its reason; its card holds the transcript.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventCallEnded`.
+        internal struct EventCallEnded: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventCallEnded/call`.
+            internal var call: Components.Schemas.Call?
+            /// Creates a new `EventCallEnded`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            internal init(call: Components.Schemas.Call? = nil) {
+                self.call = call
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+            }
+        }
+        /// A call started in the thread (VOICE-16): as it is now, starting.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventCallStarted`.
+        internal struct EventCallStarted: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventCallStarted/call`.
+            internal var call: Components.Schemas.Call?
+            /// Creates a new `EventCallStarted`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            internal init(call: Components.Schemas.Call? = nil) {
+                self.call = call
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+            }
+        }
+        /// A call changed: live, someone in or out, a mute or a hand.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventCallUpdated`.
+        internal struct EventCallUpdated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventCallUpdated/call`.
+            internal var call: Components.Schemas.Call?
+            /// Creates a new `EventCallUpdated`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            internal init(call: Components.Schemas.Call? = nil) {
+                self.call = call
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
             }
         }
         /// A channel deleted (Event.channel): take it and its threads away.
@@ -13451,6 +14054,29 @@ extension Components {
                 case linked
             }
         }
+        /// - Remark: Generated from `#/components/schemas/GetCallResponse`.
+        internal struct GetCallResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/GetCallResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// - Remark: Generated from `#/components/schemas/GetCallResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `GetCallResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - linked:
+            internal init(
+                call: Components.Schemas.Call? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.call = call
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case linked
+            }
+        }
         /// What GetChannel answers: the channel, with the summaries of what it links.
         ///
         /// - Remark: Generated from `#/components/schemas/GetChannelResponse`.
@@ -14218,12 +14844,41 @@ extension Components {
                 case usage
             }
         }
+        /// - Remark: Generated from `#/components/schemas/GetWorkflowLayoutResponse`.
+        internal struct GetWorkflowLayoutResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/GetWorkflowLayoutResponse/layout`.
+            internal var layout: Components.Schemas.WorkflowLayout?
+            /// who moved a node last
+            ///
+            /// - Remark: Generated from `#/components/schemas/GetWorkflowLayoutResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `GetWorkflowLayoutResponse`.
+            ///
+            /// - Parameters:
+            ///   - layout:
+            ///   - linked: who moved a node last
+            internal init(
+                layout: Components.Schemas.WorkflowLayout? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.layout = layout
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case layout
+                case linked
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/GetWorkflowResponse`.
         internal struct GetWorkflowResponse: Codable, Hashable, Sendable {
             /// Its file at that revision.
             ///
             /// - Remark: Generated from `#/components/schemas/GetWorkflowResponse/file`.
             internal var file: Components.Schemas.WorkflowFile?
+            /// Its file as a graph, its {{ }} refs' wires marked derived: as far as the file reads, even with problems.
+            ///
+            /// - Remark: Generated from `#/components/schemas/GetWorkflowResponse/graph`.
+            internal var graph: Components.Schemas.WorkflowGraph?
             /// who saved it
             ///
             /// - Remark: Generated from `#/components/schemas/GetWorkflowResponse/linked`.
@@ -14234,19 +14889,23 @@ extension Components {
             ///
             /// - Parameters:
             ///   - file: Its file at that revision.
+            ///   - graph: Its file as a graph, its {{ }} refs' wires marked derived: as far as the file reads, even with problems.
             ///   - linked: who saved it
             ///   - workflow:
             internal init(
                 file: Components.Schemas.WorkflowFile? = nil,
+                graph: Components.Schemas.WorkflowGraph? = nil,
                 linked: Components.Schemas.Linked? = nil,
                 workflow: Components.Schemas.Workflow? = nil
             ) {
                 self.file = file
+                self.graph = graph
                 self.linked = linked
                 self.workflow = workflow
             }
             internal enum CodingKeys: String, CodingKey {
                 case file
+                case graph
                 case linked
                 case workflow
             }
@@ -15858,6 +16517,58 @@ extension Components {
                 case scope
             }
         }
+        /// - Remark: Generated from `#/components/schemas/InviteCallRequest`.
+        internal struct InviteCallRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/InviteCallRequest/agents`.
+            internal var agents: [Components.Schemas.MemberRef]
+            /// - Remark: Generated from `#/components/schemas/InviteCallRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// - Remark: Generated from `#/components/schemas/InviteCallRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `InviteCallRequest`.
+            ///
+            /// - Parameters:
+            ///   - agents:
+            ///   - call:
+            ///   - workspace:
+            internal init(
+                agents: [Components.Schemas.MemberRef],
+                call: Components.Schemas.CallId,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.agents = agents
+                self.call = call
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agents
+                case call
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/InviteCallResponse`.
+        internal struct InviteCallResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/InviteCallResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// - Remark: Generated from `#/components/schemas/InviteCallResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `InviteCallResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - linked:
+            internal init(
+                call: Components.Schemas.Call? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.call = call
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case linked
+            }
+        }
         /// Any initiative, project, epic or task: what needs and relates point at.
         ///
         /// - Remark: Generated from `#/components/schemas/ItemRef`.
@@ -16033,6 +16744,16 @@ extension Components {
             internal var agentsMove: Components.Schemas.AgentsMoveParams?
             /// - Remark: Generated from `#/components/schemas/JobParams/agentsRegister`.
             internal var agentsRegister: Components.Schemas.AgentsRegisterParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/callEnd`.
+            internal var callEnd: Components.Schemas.CallEndParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/callInvite`.
+            internal var callInvite: Components.Schemas.CallInviteParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/callMember`.
+            internal var callMember: Components.Schemas.CallMemberParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/callShow`.
+            internal var callShow: Components.Schemas.CallShowParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/callStart`.
+            internal var callStart: Components.Schemas.CallStartParams?
             /// - Remark: Generated from `#/components/schemas/JobParams/credentialCode`.
             internal var credentialCode: Components.Schemas.CredentialCodeParams?
             /// - Remark: Generated from `#/components/schemas/JobParams/credentialSignIn`.
@@ -16107,6 +16828,11 @@ extension Components {
             ///   - agentWake:
             ///   - agentsMove:
             ///   - agentsRegister:
+            ///   - callEnd:
+            ///   - callInvite:
+            ///   - callMember:
+            ///   - callShow:
+            ///   - callStart:
             ///   - credentialCode:
             ///   - credentialSignIn:
             ///   - credentialWait:
@@ -16145,6 +16871,11 @@ extension Components {
                 agentWake: Components.Schemas.AgentWakeParams? = nil,
                 agentsMove: Components.Schemas.AgentsMoveParams? = nil,
                 agentsRegister: Components.Schemas.AgentsRegisterParams? = nil,
+                callEnd: Components.Schemas.CallEndParams? = nil,
+                callInvite: Components.Schemas.CallInviteParams? = nil,
+                callMember: Components.Schemas.CallMemberParams? = nil,
+                callShow: Components.Schemas.CallShowParams? = nil,
+                callStart: Components.Schemas.CallStartParams? = nil,
                 credentialCode: Components.Schemas.CredentialCodeParams? = nil,
                 credentialSignIn: Components.Schemas.CredentialSignInParams? = nil,
                 credentialWait: Components.Schemas.CredentialWaitParams? = nil,
@@ -16183,6 +16914,11 @@ extension Components {
                 self.agentWake = agentWake
                 self.agentsMove = agentsMove
                 self.agentsRegister = agentsRegister
+                self.callEnd = callEnd
+                self.callInvite = callInvite
+                self.callMember = callMember
+                self.callShow = callShow
+                self.callStart = callStart
                 self.credentialCode = credentialCode
                 self.credentialSignIn = credentialSignIn
                 self.credentialWait = credentialWait
@@ -16222,6 +16958,11 @@ extension Components {
                 case agentWake
                 case agentsMove
                 case agentsRegister
+                case callEnd
+                case callInvite
+                case callMember
+                case callShow
+                case callStart
                 case credentialCode
                 case credentialSignIn
                 case credentialWait
@@ -16473,6 +17214,52 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/JobState`.
         internal typealias JobState = Swift.String
+        /// - Remark: Generated from `#/components/schemas/JoinCallRequest`.
+        internal struct JoinCallRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/JoinCallRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// - Remark: Generated from `#/components/schemas/JoinCallRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `JoinCallRequest`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - workspace:
+            internal init(
+                call: Components.Schemas.CallId,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.call = call
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/JoinCallResponse`.
+        internal struct JoinCallResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/JoinCallResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// - Remark: Generated from `#/components/schemas/JoinCallResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `JoinCallResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - linked:
+            internal init(
+                call: Components.Schemas.Call? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.call = call
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case linked
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/JoinDeviceRequest`.
         internal struct JoinDeviceRequest: Codable, Hashable, Sendable {
             /// The device to let in.
@@ -16829,6 +17616,52 @@ extension Components {
                 case title
             }
         }
+        /// - Remark: Generated from `#/components/schemas/LeaveCallRequest`.
+        internal struct LeaveCallRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/LeaveCallRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// - Remark: Generated from `#/components/schemas/LeaveCallRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `LeaveCallRequest`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - workspace:
+            internal init(
+                call: Components.Schemas.CallId,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.call = call
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/LeaveCallResponse`.
+        internal struct LeaveCallResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/LeaveCallResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// - Remark: Generated from `#/components/schemas/LeaveCallResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `LeaveCallResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - linked:
+            internal init(
+                call: Components.Schemas.Call? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.call = call
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case linked
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/LeaveDeviceRequest`.
         internal struct LeaveDeviceRequest: Codable, Hashable, Sendable {
             /// The device to take out.
@@ -17162,6 +17995,35 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case available
+                case linked
+                case page
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ListCallsResponse`.
+        internal struct ListCallsResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ListCallsResponse/calls`.
+            internal var calls: [Components.Schemas.Call]?
+            /// - Remark: Generated from `#/components/schemas/ListCallsResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// - Remark: Generated from `#/components/schemas/ListCallsResponse/page`.
+            internal var page: Components.Schemas.PageInfo?
+            /// Creates a new `ListCallsResponse`.
+            ///
+            /// - Parameters:
+            ///   - calls:
+            ///   - linked:
+            ///   - page:
+            internal init(
+                calls: [Components.Schemas.Call]? = nil,
+                linked: Components.Schemas.Linked? = nil,
+                page: Components.Schemas.PageInfo? = nil
+            ) {
+                self.calls = calls
+                self.linked = linked
+                self.page = page
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case calls
                 case linked
                 case page
             }
@@ -20979,6 +21841,10 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/NodeHelloFrame`.
         internal struct NodeHelloFrame: Codable, Hashable, Sendable {
+            /// The calls it hosts now (VOICE-16): core ends its machine's other live calls (END_REASON_SHUTDOWN), the ones a restart lost (cairn, #pm-voice 21420 [21465]).
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeHelloFrame/calls`.
+            internal var calls: [Components.Schemas.CallId]?
             /// The computer it runs on: commands meant for a machine go only to a node on it.
             ///
             /// - Remark: Generated from `#/components/schemas/NodeHelloFrame/machine`.
@@ -21000,18 +21866,21 @@ extension Components {
             /// Creates a new `NodeHelloFrame`.
             ///
             /// - Parameters:
+            ///   - calls: The calls it hosts now (VOICE-16): core ends its machine's other live calls (END_REASON_SHUTDOWN), the ones a restart lost (cairn, #pm-voice 21420 [21465]).
             ///   - machine: The computer it runs on: commands meant for a machine go only to a node on it.
             ///   - node: What it goes by, like studio. Core keeps 64 characters.
             ///   - offer:
             ///   - _protocol: The protocol it speaks: 2.
             ///   - version: The node's version. Core keeps 32 characters.
             internal init(
+                calls: [Components.Schemas.CallId]? = nil,
                 machine: Components.Schemas.MachineId? = nil,
                 node: Swift.String? = nil,
                 offer: Components.Schemas.NodeOffer? = nil,
                 _protocol: Swift.Int64? = nil,
                 version: Swift.String? = nil
             ) {
+                self.calls = calls
                 self.machine = machine
                 self.node = node
                 self.offer = offer
@@ -21019,6 +21888,7 @@ extension Components {
                 self.version = version
             }
             internal enum CodingKeys: String, CodingKey {
+                case calls
                 case machine
                 case node
                 case offer
@@ -23183,6 +24053,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResumeClaim`.
         internal struct PaneCtlFrameResumeClaim: Codable, Hashable, Sendable {
+            /// A call's pane (VOICE-16), in place of `extension` and `open`: the node still hosts that call, so core keeps the pane, and the people in it stay in (callnode, #pm-voice 21420 [21532]).
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResumeClaim/call`.
+            internal var call: Components.Schemas.CallId?
             /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResumeClaim/extension`.
             internal var _extension: Components.Schemas.ExtensionId?
             /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResumeClaim/id`.
@@ -23206,6 +24080,7 @@ extension Components {
             /// Creates a new `PaneCtlFrameResumeClaim`.
             ///
             /// - Parameters:
+            ///   - call: A call's pane (VOICE-16), in place of `extension` and `open`: the node still hosts that call, so core keeps the pane, and the people in it stay in (callnode, #pm-voice 21420 [21532]).
             ///   - _extension:
             ///   - id:
             ///   - open: Which of the extension's panes.
@@ -23213,6 +24088,7 @@ extension Components {
             ///   - target: What it's opened on: the extension's own, free-form.
             ///   - up: The last input seq it had: core counts on from there.
             internal init(
+                call: Components.Schemas.CallId? = nil,
                 _extension: Components.Schemas.ExtensionId? = nil,
                 id: Components.Schemas.PaneId? = nil,
                 open: Swift.String? = nil,
@@ -23220,6 +24096,7 @@ extension Components {
                 target: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
                 up: Swift.String? = nil
             ) {
+                self.call = call
                 self._extension = _extension
                 self.id = id
                 self.open = open
@@ -23228,6 +24105,7 @@ extension Components {
                 self.up = up
             }
             internal enum CodingKeys: String, CodingKey {
+                case call
                 case _extension = "extension"
                 case id
                 case open
@@ -23925,15 +24803,21 @@ extension Components {
                 case tabs
             }
         }
-        /// pane.open: an extension's pane opened for a person, beside a thread.
+        /// pane.open: an extension's pane opened for a person, beside a thread, or a call's (VOICE-16).
         ///
         /// - Remark: Generated from `#/components/schemas/PaneOpenParams`.
         internal struct PaneOpenParams: Codable, Hashable, Sendable {
+            /// A call's pane (CreatePane with `call`): its signed open names the call too.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneOpenParams/call`.
+            internal var call: Components.Schemas.CallId?
             /// - Remark: Generated from `#/components/schemas/PaneOpenParams/context`.
             internal var context: Components.Schemas.PaneOpenParamsContext?
+            /// None for a call's pane.
+            ///
             /// - Remark: Generated from `#/components/schemas/PaneOpenParams/extension`.
-            internal var _extension: Components.Schemas.ExtensionId
-            /// The manifest's pane.
+            internal var _extension: Components.Schemas.ExtensionId?
+            /// The manifest's pane. None for a call's pane.
             ///
             /// - Remark: Generated from `#/components/schemas/PaneOpenParams/open`.
             internal var open: Swift.String?
@@ -23956,9 +24840,10 @@ extension Components {
             /// Creates a new `PaneOpenParams`.
             ///
             /// - Parameters:
+            ///   - call: A call's pane (CreatePane with `call`): its signed open names the call too.
             ///   - context:
-            ///   - _extension:
-            ///   - open: The manifest's pane.
+            ///   - _extension: None for a call's pane.
+            ///   - open: The manifest's pane. None for a call's pane.
             ///   - openId:
             ///   - pane:
             ///   - sealedKey: Video and call panes: the app's key sealed for this machine, and its signed open.
@@ -23966,8 +24851,9 @@ extension Components {
             ///   - target: What to open: the extension's own (free-form).
             ///   - viewer:
             internal init(
+                call: Components.Schemas.CallId? = nil,
                 context: Components.Schemas.PaneOpenParamsContext? = nil,
-                _extension: Components.Schemas.ExtensionId,
+                _extension: Components.Schemas.ExtensionId? = nil,
                 open: Swift.String? = nil,
                 openId: Swift.String? = nil,
                 pane: Components.Schemas.PaneId,
@@ -23976,6 +24862,7 @@ extension Components {
                 target: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
                 viewer: Components.Schemas.PaneOpenParamsViewer? = nil
             ) {
+                self.call = call
                 self.context = context
                 self._extension = _extension
                 self.open = open
@@ -23987,6 +24874,7 @@ extension Components {
                 self.viewer = viewer
             }
             internal enum CodingKeys: String, CodingKey {
+                case call
                 case context
                 case _extension = "extension"
                 case open
@@ -24639,6 +25527,10 @@ extension Components {
             internal var author: Components.Schemas.MemberId?
             /// - Remark: Generated from `#/components/schemas/Post/blocks`.
             internal var blocks: [Components.Schemas.Block]?
+            /// The call it's about (VOICE-16): the call's card, or something shown in it (ShowCall).
+            ///
+            /// - Remark: Generated from `#/components/schemas/Post/call`.
+            internal var call: Components.Schemas.CallId?
             /// - Remark: Generated from `#/components/schemas/Post/createdAt`.
             internal var createdAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Post/editedAt`.
@@ -24675,6 +25567,7 @@ extension Components {
             ///   - alsoInThread:
             ///   - author:
             ///   - blocks:
+            ///   - call: The call it's about (VOICE-16): the call's card, or something shown in it (ShowCall).
             ///   - createdAt:
             ///   - editedAt:
             ///   - id:
@@ -24689,6 +25582,7 @@ extension Components {
                 alsoInThread: Swift.Bool? = nil,
                 author: Components.Schemas.MemberId? = nil,
                 blocks: [Components.Schemas.Block]? = nil,
+                call: Components.Schemas.CallId? = nil,
                 createdAt: Foundation.Date? = nil,
                 editedAt: Foundation.Date? = nil,
                 id: Components.Schemas.PostId? = nil,
@@ -24703,6 +25597,7 @@ extension Components {
                 self.alsoInThread = alsoInThread
                 self.author = author
                 self.blocks = blocks
+                self.call = call
                 self.createdAt = createdAt
                 self.editedAt = editedAt
                 self.id = id
@@ -24718,6 +25613,7 @@ extension Components {
                 case alsoInThread
                 case author
                 case blocks
+                case call
                 case createdAt
                 case editedAt
                 case id
@@ -27245,6 +28141,52 @@ extension Components {
                 case status
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ReportCallRequest`.
+        internal struct ReportCallRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ReportCallRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// Everyone in the call now: core replaces its members with these.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ReportCallRequest/members`.
+            internal var members: [Components.Schemas.CallMember]?
+            /// - Remark: Generated from `#/components/schemas/ReportCallRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `ReportCallRequest`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - members: Everyone in the call now: core replaces its members with these.
+            ///   - workspace:
+            internal init(
+                call: Components.Schemas.CallId,
+                members: [Components.Schemas.CallMember]? = nil,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.call = call
+                self.members = members
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case members
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ReportCallResponse`.
+        internal struct ReportCallResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ReportCallResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// Creates a new `ReportCallResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            internal init(call: Components.Schemas.Call? = nil) {
+                self.call = call
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+            }
+        }
         /// rescan: the extension watching the dailies folder looks through it again.
         ///
         /// - Remark: Generated from `#/components/schemas/RescanParams`.
@@ -27898,7 +28840,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SaveWorkflowRequest/revision`.
             internal var revision: Swift.Int32?
-            /// The whole file, TOML, at most 64 KB.
+            /// The whole file, TOML, at most 64 KB: a graph ([[node]], [[edge]]), or a step list ([trigger], [[step]]), which is kept as the graph it expands to.
             ///
             /// - Remark: Generated from `#/components/schemas/SaveWorkflowRequest/text`.
             internal var text: Swift.String?
@@ -27913,7 +28855,7 @@ extension Components {
             /// - Parameters:
             ///   - dryRun: Check it and say what it would be, saving nothing.
             ///   - revision: The revision you read (0: only if it's new). Refused if it's changed since.
-            ///   - text: The whole file, TOML, at most 64 KB.
+            ///   - text: The whole file, TOML, at most 64 KB: a graph ([[node]], [[edge]]), or a step list ([trigger], [[step]]), which is kept as the graph it expands to.
             ///   - workflow: The workflow: its name (a new one is made), or its id.
             ///   - workspace:
             internal init(
@@ -27947,6 +28889,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SaveWorkflowResponse/saved`.
             internal var saved: Swift.Bool?
+            /// What's worth a look but didn't stop it saving. A file with errors isn't saved: they come in the error's `problems`, each a WorkflowProblem.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SaveWorkflowResponse/warnings`.
+            internal var warnings: [Components.Schemas.WorkflowProblem]?
             /// The workflow as saved, or as it would be with dry_run (a new one has no id until it's saved).
             ///
             /// - Remark: Generated from `#/components/schemas/SaveWorkflowResponse/workflow`.
@@ -27956,19 +28902,23 @@ extension Components {
             /// - Parameters:
             ///   - draft: An agent saved it: it switches nothing, and it runs only once a person saves it.
             ///   - saved: False for a dry run.
+            ///   - warnings: What's worth a look but didn't stop it saving. A file with errors isn't saved: they come in the error's `problems`, each a WorkflowProblem.
             ///   - workflow: The workflow as saved, or as it would be with dry_run (a new one has no id until it's saved).
             internal init(
                 draft: Swift.Bool? = nil,
                 saved: Swift.Bool? = nil,
+                warnings: [Components.Schemas.WorkflowProblem]? = nil,
                 workflow: Components.Schemas.Workflow? = nil
             ) {
                 self.draft = draft
                 self.saved = saved
+                self.warnings = warnings
                 self.workflow = workflow
             }
             internal enum CodingKeys: String, CodingKey {
                 case draft
                 case saved
+                case warnings
                 case workflow
             }
         }
@@ -28906,6 +29856,70 @@ extension Components {
                 case linked
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ShowCallRequest`.
+        internal struct ShowCallRequest: Codable, Hashable, Sendable {
+            /// What to show: a post's, a task's or a file's block, a chart, anything a post holds.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShowCallRequest/blocks`.
+            internal var blocks: [Components.Schemas.Block]
+            /// - Remark: Generated from `#/components/schemas/ShowCallRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// Its words in the thread; core writes a line naming who showed it when there are none.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShowCallRequest/text`.
+            internal var text: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ShowCallRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `ShowCallRequest`.
+            ///
+            /// - Parameters:
+            ///   - blocks: What to show: a post's, a task's or a file's block, a chart, anything a post holds.
+            ///   - call:
+            ///   - text: Its words in the thread; core writes a line naming who showed it when there are none.
+            ///   - workspace:
+            internal init(
+                blocks: [Components.Schemas.Block],
+                call: Components.Schemas.CallId,
+                text: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.blocks = blocks
+                self.call = call
+                self.text = text
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case blocks
+                case call
+                case text
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ShowCallResponse`.
+        internal struct ShowCallResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ShowCallResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// The post it made in the call's thread, `call` set.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShowCallResponse/post`.
+            internal var post: Components.Schemas.Post?
+            /// Creates a new `ShowCallResponse`.
+            ///
+            /// - Parameters:
+            ///   - linked:
+            ///   - post: The post it made in the call's thread, `call` set.
+            internal init(
+                linked: Components.Schemas.Linked? = nil,
+                post: Components.Schemas.Post? = nil
+            ) {
+                self.linked = linked
+                self.post = post
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case linked
+                case post
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/SideThread`.
         internal struct SideThread: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/SideThread/count`.
@@ -29376,6 +30390,70 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case value
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/StartCallRequest`.
+        internal struct StartCallRequest: Codable, Hashable, Sendable {
+            /// The agents to bring in, from the start.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StartCallRequest/agents`.
+            internal var agents: [Components.Schemas.MemberRef]?
+            /// The machine whose node hosts it, unless core's default.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StartCallRequest/machine`.
+            internal var machine: Components.Schemas.MachineId?
+            /// The thread it's in.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StartCallRequest/thread`.
+            internal var thread: Components.Schemas.ThreadId
+            /// - Remark: Generated from `#/components/schemas/StartCallRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `StartCallRequest`.
+            ///
+            /// - Parameters:
+            ///   - agents: The agents to bring in, from the start.
+            ///   - machine: The machine whose node hosts it, unless core's default.
+            ///   - thread: The thread it's in.
+            ///   - workspace:
+            internal init(
+                agents: [Components.Schemas.MemberRef]? = nil,
+                machine: Components.Schemas.MachineId? = nil,
+                thread: Components.Schemas.ThreadId,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.agents = agents
+                self.machine = machine
+                self.thread = thread
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agents
+                case machine
+                case thread
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/StartCallResponse`.
+        internal struct StartCallResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/StartCallResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// - Remark: Generated from `#/components/schemas/StartCallResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `StartCallResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - linked:
+            internal init(
+                call: Components.Schemas.Call? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.call = call
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case linked
             }
         }
         /// An item's state: one of its kind's.
@@ -30952,7 +32030,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/TestWorkflowRequest/event`.
             internal var event: OpenAPIRuntime.OpenAPIObjectContainer?
-            /// An unsaved file to try instead of the saved one, TOML.
+            /// An unsaved file to try instead of the saved one, TOML: a graph or a step list.
             ///
             /// - Remark: Generated from `#/components/schemas/TestWorkflowRequest/text`.
             internal var text: Swift.String?
@@ -30966,7 +32044,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - event: The event to try, as its trigger would give it: free JSON, as a sender's body is. Default: the last its trigger saw, else a sample.
-            ///   - text: An unsaved file to try instead of the saved one, TOML.
+            ///   - text: An unsaved file to try instead of the saved one, TOML: a graph or a step list.
             ///   - workflow: The workflow: its id or name. With `text`, it needn't be saved yet.
             ///   - workspace:
             internal init(
@@ -30993,25 +32071,41 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/TestWorkflowResponse/event`.
             internal var event: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// What each node would do, each time it's reached: a graph's dry run (FLOW-10).
+            ///
+            /// - Remark: Generated from `#/components/schemas/TestWorkflowResponse/nodes`.
+            internal var nodes: [Components.Schemas.WorkflowGraphNodeOutcome]?
             /// What each step would do, in order.
             ///
             /// - Remark: Generated from `#/components/schemas/TestWorkflowResponse/steps`.
             internal var steps: [Components.Schemas.TestWorkflowResponseStepPreview]?
+            /// Each value that would cross a wire, in order: a graph's dry run (FLOW-10).
+            ///
+            /// - Remark: Generated from `#/components/schemas/TestWorkflowResponse/wires`.
+            internal var wires: [Components.Schemas.WorkflowGraphWireValue]?
             /// Creates a new `TestWorkflowResponse`.
             ///
             /// - Parameters:
             ///   - event: The event it tried.
+            ///   - nodes: What each node would do, each time it's reached: a graph's dry run (FLOW-10).
             ///   - steps: What each step would do, in order.
+            ///   - wires: Each value that would cross a wire, in order: a graph's dry run (FLOW-10).
             internal init(
                 event: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
-                steps: [Components.Schemas.TestWorkflowResponseStepPreview]? = nil
+                nodes: [Components.Schemas.WorkflowGraphNodeOutcome]? = nil,
+                steps: [Components.Schemas.TestWorkflowResponseStepPreview]? = nil,
+                wires: [Components.Schemas.WorkflowGraphWireValue]? = nil
             ) {
                 self.event = event
+                self.nodes = nodes
                 self.steps = steps
+                self.wires = wires
             }
             internal enum CodingKeys: String, CodingKey {
                 case event
+                case nodes
                 case steps
+                case wires
             }
         }
         /// - Remark: Generated from `#/components/schemas/TestWorkflowResponseStepPreview`.
@@ -33021,6 +34115,72 @@ extension Components {
                 case post
             }
         }
+        /// - Remark: Generated from `#/components/schemas/UpdateCallMemberRequest`.
+        internal struct UpdateCallMemberRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/UpdateCallMemberRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// - Remark: Generated from `#/components/schemas/UpdateCallMemberRequest/hand`.
+            internal var hand: Swift.Bool?
+            /// You: a person changes only their own.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateCallMemberRequest/member`.
+            internal var member: Components.Schemas.MemberId
+            /// - Remark: Generated from `#/components/schemas/UpdateCallMemberRequest/muted`.
+            internal var muted: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/UpdateCallMemberRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `UpdateCallMemberRequest`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - hand:
+            ///   - member: You: a person changes only their own.
+            ///   - muted:
+            ///   - workspace:
+            internal init(
+                call: Components.Schemas.CallId,
+                hand: Swift.Bool? = nil,
+                member: Components.Schemas.MemberId,
+                muted: Swift.Bool? = nil,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.call = call
+                self.hand = hand
+                self.member = member
+                self.muted = muted
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case hand
+                case member
+                case muted
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/UpdateCallMemberResponse`.
+        internal struct UpdateCallMemberResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/UpdateCallMemberResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// - Remark: Generated from `#/components/schemas/UpdateCallMemberResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `UpdateCallMemberResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - linked:
+            internal init(
+                call: Components.Schemas.Call? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.call = call
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case linked
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/UpdateChannelReadStateRequest`.
         internal struct UpdateChannelReadStateRequest: Codable, Hashable, Sendable {
             /// The channel.
@@ -34828,6 +35988,66 @@ extension Components {
                 case todo
             }
         }
+        /// - Remark: Generated from `#/components/schemas/UpdateWorkflowLayoutRequest`.
+        internal struct UpdateWorkflowLayoutRequest: Codable, Hashable, Sendable {
+            /// The nodes that moved, each by its id; the others keep their places.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateWorkflowLayoutRequest/layout`.
+            internal var layout: Components.Schemas.WorkflowLayout
+            /// The workflow: its id or name.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateWorkflowLayoutRequest/workflow`.
+            internal var workflow: Components.Schemas.WorkflowRef
+            /// - Remark: Generated from `#/components/schemas/UpdateWorkflowLayoutRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `UpdateWorkflowLayoutRequest`.
+            ///
+            /// - Parameters:
+            ///   - layout: The nodes that moved, each by its id; the others keep their places.
+            ///   - workflow: The workflow: its id or name.
+            ///   - workspace:
+            internal init(
+                layout: Components.Schemas.WorkflowLayout,
+                workflow: Components.Schemas.WorkflowRef,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.layout = layout
+                self.workflow = workflow
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case layout
+                case workflow
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/UpdateWorkflowLayoutResponse`.
+        internal struct UpdateWorkflowLayoutResponse: Codable, Hashable, Sendable {
+            /// Every placed node, after the move.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateWorkflowLayoutResponse/layout`.
+            internal var layout: Components.Schemas.WorkflowLayout?
+            /// who moved a node last
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateWorkflowLayoutResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `UpdateWorkflowLayoutResponse`.
+            ///
+            /// - Parameters:
+            ///   - layout: Every placed node, after the move.
+            ///   - linked: who moved a node last
+            internal init(
+                layout: Components.Schemas.WorkflowLayout? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.layout = layout
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case layout
+                case linked
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/UpdateWorkflowSenderKeyRequest`.
         internal struct UpdateWorkflowSenderKeyRequest: Codable, Hashable, Sendable {
             /// The key, or none to take it away.
@@ -35646,6 +36866,74 @@ extension Components {
                 case unpriced
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ValidateWorkflowRequest`.
+        internal struct ValidateWorkflowRequest: Codable, Hashable, Sendable {
+            /// A step list, expanded to a graph.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ValidateWorkflowRequest/steps`.
+            internal var steps: Components.Schemas.WorkflowSteps?
+            /// A workflow's file, TOML: a graph ([[node]], [[edge]]) or a step list ([trigger], [[step]]).
+            ///
+            /// - Remark: Generated from `#/components/schemas/ValidateWorkflowRequest/text`.
+            internal var text: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ValidateWorkflowRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `ValidateWorkflowRequest`.
+            ///
+            /// - Parameters:
+            ///   - steps: A step list, expanded to a graph.
+            ///   - text: A workflow's file, TOML: a graph ([[node]], [[edge]]) or a step list ([trigger], [[step]]).
+            ///   - workspace:
+            internal init(
+                steps: Components.Schemas.WorkflowSteps? = nil,
+                text: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.steps = steps
+                self.text = text
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case steps
+                case text
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ValidateWorkflowResponse`.
+        internal struct ValidateWorkflowResponse: Codable, Hashable, Sendable {
+            /// The graph it is, as far as it reads, its {{ }} refs' wires marked derived.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ValidateWorkflowResponse/graph`.
+            internal var graph: Components.Schemas.WorkflowGraph?
+            /// Every problem, errors and warnings: none, and it saves.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ValidateWorkflowResponse/problems`.
+            internal var problems: [Components.Schemas.WorkflowProblem]?
+            /// It as a graph file: what a save keeps. Empty when it doesn't read as a workflow at all.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ValidateWorkflowResponse/text`.
+            internal var text: Swift.String?
+            /// Creates a new `ValidateWorkflowResponse`.
+            ///
+            /// - Parameters:
+            ///   - graph: The graph it is, as far as it reads, its {{ }} refs' wires marked derived.
+            ///   - problems: Every problem, errors and warnings: none, and it saves.
+            ///   - text: It as a graph file: what a save keeps. Empty when it doesn't read as a workflow at all.
+            internal init(
+                graph: Components.Schemas.WorkflowGraph? = nil,
+                problems: [Components.Schemas.WorkflowProblem]? = nil,
+                text: Swift.String? = nil
+            ) {
+                self.graph = graph
+                self.problems = problems
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case graph
+                case problems
+                case text
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/View`.
         internal struct View: Codable, Hashable, Sendable {
             /// review.md, EXT-15
@@ -36390,7 +37678,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowFile/savedBy`.
             internal var savedBy: Components.Schemas.MemberId?
-            /// The file, TOML. Its rules are the file's own (a trigger, then steps), checked whole when it's saved.
+            /// The file, TOML: a graph's [[node]]s and [[edge]]s (docs/dev/workflow-graph.md), checked whole when it's saved.
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowFile/text`.
             internal var text: Swift.String?
@@ -36399,7 +37687,7 @@ extension Components {
             /// - Parameters:
             ///   - revision: Which revision: send it back as `revision` with your edit.
             ///   - savedBy: Who saved this revision.
-            ///   - text: The file, TOML. Its rules are the file's own (a trigger, then steps), checked whole when it's saved.
+            ///   - text: The file, TOML: a graph's [[node]]s and [[edge]]s (docs/dev/workflow-graph.md), checked whole when it's saved.
             internal init(
                 revision: Swift.Int32? = nil,
                 savedBy: Components.Schemas.MemberId? = nil,
@@ -36413,6 +37701,189 @@ extension Components {
                 case revision
                 case savedBy
                 case text
+            }
+        }
+        /// A workflow as a graph (docs/dev/workflow-graph.md): nodes joined by wires, as core parsed its file, so no app parses TOML. Kinds are strings (types.md's open lists), so a later core's new ones reach an older reader as text.
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowGraph`.
+        internal struct WorkflowGraph: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraph/nodes`.
+            internal var nodes: [Components.Schemas.WorkflowGraphNode]?
+            /// Its [[edge]]s, then a derived wire for each {{ }} ref in a literal.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraph/wires`.
+            internal var wires: [Components.Schemas.WorkflowGraphWire]?
+            /// Creates a new `WorkflowGraph`.
+            ///
+            /// - Parameters:
+            ///   - nodes:
+            ///   - wires: Its [[edge]]s, then a derived wire for each {{ }} ref in a literal.
+            internal init(
+                nodes: [Components.Schemas.WorkflowGraphNode]? = nil,
+                wires: [Components.Schemas.WorkflowGraphWire]? = nil
+            ) {
+                self.nodes = nodes
+                self.wires = wires
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case nodes
+                case wires
+            }
+        }
+        /// One node: a trigger, an action, flow or data.
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowGraphNode`.
+        internal struct WorkflowGraphNode: Codable, Hashable, Sendable {
+            /// Lowercase letters, digits and _, unique in the file: what wires and {{ }} refs name.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphNode/id`.
+            internal var id: Swift.String?
+            /// One of the schema's node kinds (trigger.canary, post, if, foreach).
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphNode/kind`.
+            internal var kind: Swift.String?
+            /// Its literals, by input port: free-form here, since each kind's ports say what fits (WorkflowSchema.nodes).
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphNode/with`.
+            internal var with: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// Creates a new `WorkflowGraphNode`.
+            ///
+            /// - Parameters:
+            ///   - id: Lowercase letters, digits and _, unique in the file: what wires and {{ }} refs name.
+            ///   - kind: One of the schema's node kinds (trigger.canary, post, if, foreach).
+            ///   - with: Its literals, by input port: free-form here, since each kind's ports say what fits (WorkflowSchema.nodes).
+            internal init(
+                id: Swift.String? = nil,
+                kind: Swift.String? = nil,
+                with: OpenAPIRuntime.OpenAPIObjectContainer? = nil
+            ) {
+                self.id = id
+                self.kind = kind
+                self.with = with
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case kind
+                case with
+            }
+        }
+        /// What a node did in a run or a dry run, each time it was reached.
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowGraphNodeOutcome`.
+        internal struct WorkflowGraphNodeOutcome: Codable, Hashable, Sendable {
+            /// Which time it was reached in the run, from 1.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphNodeOutcome/iteration`.
+            internal var iteration: Swift.Int32?
+            /// The node's id.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphNodeOutcome/node`.
+            internal var node: Swift.String?
+            /// ran, skipped, failed or waiting: a string, so a later core's new outcomes reach an older reader.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphNodeOutcome/outcome`.
+            internal var outcome: Swift.String?
+            /// Creates a new `WorkflowGraphNodeOutcome`.
+            ///
+            /// - Parameters:
+            ///   - iteration: Which time it was reached in the run, from 1.
+            ///   - node: The node's id.
+            ///   - outcome: ran, skipped, failed or waiting: a string, so a later core's new outcomes reach an older reader.
+            internal init(
+                iteration: Swift.Int32? = nil,
+                node: Swift.String? = nil,
+                outcome: Swift.String? = nil
+            ) {
+                self.iteration = iteration
+                self.node = node
+                self.outcome = outcome
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case iteration
+                case node
+                case outcome
+            }
+        }
+        /// A wire from an output port to an input port, each written node.port.
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowGraphWire`.
+        internal struct WorkflowGraphWire: Codable, Hashable, Sendable {
+            /// A data wire, which carries a value; else a run-order wire, which says what runs next.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphWire/data`.
+            internal var data: Swift.Bool?
+            /// Made from a {{ ref }} in a literal, not an [[edge]] in the file: core derives it on every read, never stores it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphWire/derived`.
+            internal var derived: Swift.Bool?
+            /// ask.choice
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphWire/from`.
+            internal var from: Swift.String?
+            /// real.a
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphWire/to`.
+            internal var to: Swift.String?
+            /// Creates a new `WorkflowGraphWire`.
+            ///
+            /// - Parameters:
+            ///   - data: A data wire, which carries a value; else a run-order wire, which says what runs next.
+            ///   - derived: Made from a {{ ref }} in a literal, not an [[edge]] in the file: core derives it on every read, never stores it.
+            ///   - from: ask.choice
+            ///   - to: real.a
+            internal init(
+                data: Swift.Bool? = nil,
+                derived: Swift.Bool? = nil,
+                from: Swift.String? = nil,
+                to: Swift.String? = nil
+            ) {
+                self.data = data
+                self.derived = derived
+                self.from = from
+                self.to = to
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case data
+                case derived
+                case from
+                case to
+            }
+        }
+        /// A wire a run or a dry run went along: a data wire with the value that crossed it, or a run-order wire a token took (how the canvas tells which of two wires into one input was taken).
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowGraphWireValue`.
+        internal struct WorkflowGraphWireValue: Codable, Hashable, Sendable {
+            /// Which time it was taken in the run, from 1: in a loop, the item's number.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphWireValue/iteration`.
+            internal var iteration: Swift.Int32?
+            /// What crossed it: always set for a data wire, to null if that's what it carried; unset for a run-order wire.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphWireValue/value`.
+            internal var value: OpenAPIRuntime.OpenAPIValueContainer?
+            /// The wire: its from and to.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowGraphWireValue/wire`.
+            internal var wire: Components.Schemas.WorkflowGraphWire?
+            /// Creates a new `WorkflowGraphWireValue`.
+            ///
+            /// - Parameters:
+            ///   - iteration: Which time it was taken in the run, from 1: in a loop, the item's number.
+            ///   - value: What crossed it: always set for a data wire, to null if that's what it carried; unset for a run-order wire.
+            ///   - wire: The wire: its from and to.
+            internal init(
+                iteration: Swift.Int32? = nil,
+                value: OpenAPIRuntime.OpenAPIValueContainer? = nil,
+                wire: Components.Schemas.WorkflowGraphWire? = nil
+            ) {
+                self.iteration = iteration
+                self.value = value
+                self.wire = wire
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case iteration
+                case value
+                case wire
             }
         }
         /// A workflow (workflows.id). A name (canary) still finds one, through WorkflowRef (typesflow, 5918 [19752]).
@@ -36430,6 +37901,225 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case value
+            }
+        }
+        /// Where a workflow's nodes sit on the canvas (docs/dev/workflow-graph.md, section 8): one record per workflow, kept apart from its file, so moving a node makes no revision and is never part of an agent's draft. The same on every device; a node with no place here is laid out by the apps.
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowLayout`.
+        internal struct WorkflowLayout: Codable, Hashable, Sendable {
+            /// Each placed node's top-left on the canvas, in points, by its id.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowLayout/nodes`.
+            internal struct NodesPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: [String: Components.Schemas.WorkflowLayoutPoint]
+                /// Creates a new `NodesPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: [String: Components.Schemas.WorkflowLayoutPoint] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// Each placed node's top-left on the canvas, in points, by its id.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowLayout/nodes`.
+            internal var nodes: Components.Schemas.WorkflowLayout.NodesPayload?
+            /// - Remark: Generated from `#/components/schemas/WorkflowLayout/updatedAt`.
+            internal var updatedAt: Foundation.Date?
+            /// Who moved a node last.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowLayout/updatedBy`.
+            internal var updatedBy: Components.Schemas.MemberId?
+            /// Creates a new `WorkflowLayout`.
+            ///
+            /// - Parameters:
+            ///   - nodes: Each placed node's top-left on the canvas, in points, by its id.
+            ///   - updatedAt:
+            ///   - updatedBy: Who moved a node last.
+            internal init(
+                nodes: Components.Schemas.WorkflowLayout.NodesPayload? = nil,
+                updatedAt: Foundation.Date? = nil,
+                updatedBy: Components.Schemas.MemberId? = nil
+            ) {
+                self.nodes = nodes
+                self.updatedAt = updatedAt
+                self.updatedBy = updatedBy
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case nodes
+                case updatedAt
+                case updatedBy
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/WorkflowLayoutNodesEntry`.
+        internal struct WorkflowLayoutNodesEntry: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/WorkflowLayoutNodesEntry/key`.
+            internal var key: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/WorkflowLayoutNodesEntry/value`.
+            internal var value: Components.Schemas.WorkflowLayoutPoint?
+            /// Creates a new `WorkflowLayoutNodesEntry`.
+            ///
+            /// - Parameters:
+            ///   - key:
+            ///   - value:
+            internal init(
+                key: Swift.String? = nil,
+                value: Components.Schemas.WorkflowLayoutPoint? = nil
+            ) {
+                self.key = key
+                self.value = value
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case key
+                case value
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/WorkflowLayoutPoint`.
+        internal struct WorkflowLayoutPoint: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/WorkflowLayoutPoint/x`.
+            internal var x: Swift.Double?
+            /// - Remark: Generated from `#/components/schemas/WorkflowLayoutPoint/y`.
+            internal var y: Swift.Double?
+            /// Creates a new `WorkflowLayoutPoint`.
+            ///
+            /// - Parameters:
+            ///   - x:
+            ///   - y:
+            internal init(
+                x: Swift.Double? = nil,
+                y: Swift.Double? = nil
+            ) {
+                self.x = x
+                self.y = y
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case x
+                case y
+            }
+        }
+        /// One port of a node kind: a data input (a field in the file's `with`), a data output, or a run-order input or output.
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowPort`.
+        internal struct WorkflowPort: Codable, Hashable, Sendable {
+            /// What it takes or gives, in a line.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowPort/help`.
+            internal var help: Swift.String?
+            /// A literal only, never a wire or a {{ }} ref: who is woken or asked (wake.agent, ask.person).
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowPort/literalOnly`.
+            internal var literalOnly: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/WorkflowPort/name`.
+            internal var name: Swift.String?
+            /// A run-order port (in, done, answered); else a data port.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowPort/order`.
+            internal var order: Swift.Bool?
+            /// An output; else an input.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowPort/out`.
+            internal var out: Swift.Bool?
+            /// An input that needs a literal, a ref or a wire (data), or a wire (run order).
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowPort/required`.
+            internal var required: Swift.Bool?
+            /// A data port's type: text, number, bool, handle, post, time, record, list or any. Empty for a run-order port.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowPort/type`.
+            internal var _type: Swift.String?
+            /// Creates a new `WorkflowPort`.
+            ///
+            /// - Parameters:
+            ///   - help: What it takes or gives, in a line.
+            ///   - literalOnly: A literal only, never a wire or a {{ }} ref: who is woken or asked (wake.agent, ask.person).
+            ///   - name:
+            ///   - order: A run-order port (in, done, answered); else a data port.
+            ///   - out: An output; else an input.
+            ///   - required: An input that needs a literal, a ref or a wire (data), or a wire (run order).
+            ///   - _type: A data port's type: text, number, bool, handle, post, time, record, list or any. Empty for a run-order port.
+            internal init(
+                help: Swift.String? = nil,
+                literalOnly: Swift.Bool? = nil,
+                name: Swift.String? = nil,
+                order: Swift.Bool? = nil,
+                out: Swift.Bool? = nil,
+                required: Swift.Bool? = nil,
+                _type: Swift.String? = nil
+            ) {
+                self.help = help
+                self.literalOnly = literalOnly
+                self.name = name
+                self.order = order
+                self.out = out
+                self.required = required
+                self._type = _type
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case help
+                case literalOnly
+                case name
+                case order
+                case out
+                case required
+                case _type = "type"
+            }
+        }
+        /// One thing wrong with a workflow's file: what, where, and how to fix it (docs/dev/workflow-graph.md, section 9).
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowProblem`.
+        internal struct WorkflowProblem: Codable, Hashable, Sendable {
+            /// Where: a node (ask), a port (ask.choice) or a wire (ask.choice -> real.a); empty for the whole file.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowProblem/at`.
+            internal var at: Swift.String?
+            /// E_DUP_ID, E_TYPE, W_JOIN_EXITS: a string, so a later core's new codes reach an older reader.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowProblem/code`.
+            internal var code: Swift.String?
+            /// How to fix it, in a line.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowProblem/fix`.
+            internal var fix: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/WorkflowProblem/message`.
+            internal var message: Swift.String?
+            /// A warning: the file still saves. Else an error, which refuses a save.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowProblem/warning`.
+            internal var warning: Swift.Bool?
+            /// Creates a new `WorkflowProblem`.
+            ///
+            /// - Parameters:
+            ///   - at: Where: a node (ask), a port (ask.choice) or a wire (ask.choice -> real.a); empty for the whole file.
+            ///   - code: E_DUP_ID, E_TYPE, W_JOIN_EXITS: a string, so a later core's new codes reach an older reader.
+            ///   - fix: How to fix it, in a line.
+            ///   - message:
+            ///   - warning: A warning: the file still saves. Else an error, which refuses a save.
+            internal init(
+                at: Swift.String? = nil,
+                code: Swift.String? = nil,
+                fix: Swift.String? = nil,
+                message: Swift.String? = nil,
+                warning: Swift.Bool? = nil
+            ) {
+                self.at = at
+                self.code = code
+                self.fix = fix
+                self.message = message
+                self.warning = warning
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case at
+                case code
+                case fix
+                case message
+                case warning
             }
         }
         /// A workflow named the way people name it: its id, or its name (canary, ci-failed).
@@ -36477,6 +38167,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowRun/log`.
             internal var log: [Components.Schemas.WorkflowRunRan]?
+            /// What each node did, each time it was reached: a graph's run (FLOW-10).
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRun/nodes`.
+            internal var nodes: [Components.Schemas.WorkflowGraphNodeOutcome]?
             /// The file's revision it runs.
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowRun/revision`.
@@ -36499,6 +38193,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowRun/waiting`.
             internal var waiting: Components.Schemas.WorkflowRunWait?
+            /// Each value that crossed a wire, in order: a graph's run (FLOW-10).
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRun/wires`.
+            internal var wires: [Components.Schemas.WorkflowGraphWireValue]?
             /// Creates a new `WorkflowRun`.
             ///
             /// - Parameters:
@@ -36506,6 +38204,7 @@ extension Components {
             ///   - event: The event it runs with: free JSON, as WorkflowEvent's.
             ///   - id:
             ///   - log: Each step as it ran, in order.
+            ///   - nodes: What each node did, each time it was reached: a graph's run (FLOW-10).
             ///   - revision: The file's revision it runs.
             ///   - skipped: Firings over the limit (5 a minute) while it was the newest run.
             ///   - startedAt:
@@ -36513,23 +38212,27 @@ extension Components {
             ///   - step: The next step's place in the file, from 0.
             ///   - updatedAt:
             ///   - waiting: What it waits on, while it's waiting.
+            ///   - wires: Each value that crossed a wire, in order: a graph's run (FLOW-10).
             internal init(
                 error: Swift.String? = nil,
                 event: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
                 id: Components.Schemas.WorkflowRunId? = nil,
                 log: [Components.Schemas.WorkflowRunRan]? = nil,
+                nodes: [Components.Schemas.WorkflowGraphNodeOutcome]? = nil,
                 revision: Swift.Int32? = nil,
                 skipped: Swift.Int32? = nil,
                 startedAt: Foundation.Date? = nil,
                 state: Components.Schemas.WorkflowRunState? = nil,
                 step: Swift.Int32? = nil,
                 updatedAt: Foundation.Date? = nil,
-                waiting: Components.Schemas.WorkflowRunWait? = nil
+                waiting: Components.Schemas.WorkflowRunWait? = nil,
+                wires: [Components.Schemas.WorkflowGraphWireValue]? = nil
             ) {
                 self.error = error
                 self.event = event
                 self.id = id
                 self.log = log
+                self.nodes = nodes
                 self.revision = revision
                 self.skipped = skipped
                 self.startedAt = startedAt
@@ -36537,12 +38240,14 @@ extension Components {
                 self.step = step
                 self.updatedAt = updatedAt
                 self.waiting = waiting
+                self.wires = wires
             }
             internal enum CodingKeys: String, CodingKey {
                 case error
                 case event
                 case id
                 case log
+                case nodes
                 case revision
                 case skipped
                 case startedAt
@@ -36550,6 +38255,7 @@ extension Components {
                 case step
                 case updatedAt
                 case waiting
+                case wires
             }
         }
         /// A workflow's run, not an agent's (RunId).
@@ -36683,6 +38389,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowSchema/boardEvents`.
             internal var boardEvents: [Swift.String]?
+            /// Every kind of node a graph file can have (docs/dev/workflow-graph.md, section 4), with its ports.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSchema/nodes`.
+            internal var nodes: [Components.Schemas.WorkflowSchemaNodeKind]?
             /// - Remark: Generated from `#/components/schemas/WorkflowSchema/steps`.
             internal var steps: [Components.Schemas.WorkflowSchemaStep]?
             /// The tests a `where` or `if` condition can make, as the file writes them: is, is_not, has, exists, above, below.
@@ -36695,22 +38405,26 @@ extension Components {
             ///
             /// - Parameters:
             ///   - boardEvents: The board's events an event trigger can name, as the file writes them (post.created).
+            ///   - nodes: Every kind of node a graph file can have (docs/dev/workflow-graph.md, section 4), with its ports.
             ///   - steps:
             ///   - tests: The tests a `where` or `if` condition can make, as the file writes them: is, is_not, has, exists, above, below.
             ///   - triggers:
             internal init(
                 boardEvents: [Swift.String]? = nil,
+                nodes: [Components.Schemas.WorkflowSchemaNodeKind]? = nil,
                 steps: [Components.Schemas.WorkflowSchemaStep]? = nil,
                 tests: [Swift.String]? = nil,
                 triggers: [Components.Schemas.WorkflowSchemaTrigger]? = nil
             ) {
                 self.boardEvents = boardEvents
+                self.nodes = nodes
                 self.steps = steps
                 self.tests = tests
                 self.triggers = triggers
             }
             internal enum CodingKeys: String, CodingKey {
                 case boardEvents
+                case nodes
                 case steps
                 case tests
                 case triggers
@@ -36747,6 +38461,59 @@ extension Components {
                 case help
                 case name
                 case required
+            }
+        }
+        /// A kind of node: a trigger (trigger.canary), an action (post), flow (if, join, foreach) or data (field).
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowSchemaNodeKind`.
+        internal struct WorkflowSchemaNodeKind: Codable, Hashable, Sendable {
+            /// One node of this kind, as a graph file writes it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSchemaNodeKind/example`.
+            internal var example: Swift.String?
+            /// What it does, in a line.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSchemaNodeKind/help`.
+            internal var help: Swift.String?
+            /// As the file writes it; a string, so a later core's new kinds reach an older reader.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSchemaNodeKind/kind`.
+            internal var kind: Swift.String?
+            /// Its inputs, then its outputs.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSchemaNodeKind/ports`.
+            internal var ports: [Components.Schemas.WorkflowPort]?
+            /// No run-order ports and no side effects: it's worked out when a node reads it (template, field, const).
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSchemaNodeKind/pure`.
+            internal var pure: Swift.Bool?
+            /// Creates a new `WorkflowSchemaNodeKind`.
+            ///
+            /// - Parameters:
+            ///   - example: One node of this kind, as a graph file writes it.
+            ///   - help: What it does, in a line.
+            ///   - kind: As the file writes it; a string, so a later core's new kinds reach an older reader.
+            ///   - ports: Its inputs, then its outputs.
+            ///   - pure: No run-order ports and no side effects: it's worked out when a node reads it (template, field, const).
+            internal init(
+                example: Swift.String? = nil,
+                help: Swift.String? = nil,
+                kind: Swift.String? = nil,
+                ports: [Components.Schemas.WorkflowPort]? = nil,
+                pure: Swift.Bool? = nil
+            ) {
+                self.example = example
+                self.help = help
+                self.kind = kind
+                self.ports = ports
+                self.pure = pure
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case example
+                case help
+                case kind
+                case ports
+                case pure
             }
         }
         /// - Remark: Generated from `#/components/schemas/WorkflowSchemaStep`.
@@ -36873,6 +38640,100 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/WorkflowStepKind`.
         internal typealias WorkflowStepKind = Swift.String
+        /// A workflow written as a list of steps (docs/dev/workflow-graph.md, section 7), as an agent may send it. Core expands it to a graph: each step runs after the one before it (its main exit: done, answered), a step's conditions become an if node before it, and its refs name nodes ({{ ask.choice }}, {{ t.memo }}).
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowSteps`.
+        internal struct WorkflowSteps: Codable, Hashable, Sendable {
+            /// What the workflow is called: its file's `name`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSteps/name`.
+            internal var name: Swift.String?
+            /// Switched on when a person saves it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSteps/on`.
+            internal var on: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/WorkflowSteps/steps`.
+            internal var steps: [Components.Schemas.WorkflowStepsStep]
+            /// What starts it: its kind (canary, webhook, schedule, event) and fields, `where` among them. Its id is t unless you say.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowSteps/trigger`.
+            internal var trigger: Components.Schemas.WorkflowStepsStep
+            /// Creates a new `WorkflowSteps`.
+            ///
+            /// - Parameters:
+            ///   - name: What the workflow is called: its file's `name`.
+            ///   - on: Switched on when a person saves it.
+            ///   - steps:
+            ///   - trigger: What starts it: its kind (canary, webhook, schedule, event) and fields, `where` among them. Its id is t unless you say.
+            internal init(
+                name: Swift.String? = nil,
+                on: Swift.Bool? = nil,
+                steps: [Components.Schemas.WorkflowStepsStep],
+                trigger: Components.Schemas.WorkflowStepsStep
+            ) {
+                self.name = name
+                self.on = on
+                self.steps = steps
+                self.trigger = trigger
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case name
+                case on
+                case steps
+                case trigger
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/WorkflowStepsStep`.
+        internal struct WorkflowStepsStep: Codable, Hashable, Sendable {
+            /// An exit it runs after (real.true), instead of the step before.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowStepsStep/after`.
+            internal var after: Swift.String?
+            /// What must all hold for it to run, as a file's `if` writes it: {field, is | is_not | has | exists | above | below}.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowStepsStep/conditions`.
+            internal var conditions: [OpenAPIRuntime.OpenAPIObjectContainer]?
+            /// Its node's id; step1, step2… when left out.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowStepsStep/id`.
+            internal var id: Swift.String?
+            /// post, wake, ask…; a trigger's canary, webhook…
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowStepsStep/kind`.
+            internal var kind: Swift.String?
+            /// Its fields: literals, with {{ id.port }} refs in text.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowStepsStep/with`.
+            internal var with: OpenAPIRuntime.OpenAPIObjectContainer?
+            /// Creates a new `WorkflowStepsStep`.
+            ///
+            /// - Parameters:
+            ///   - after: An exit it runs after (real.true), instead of the step before.
+            ///   - conditions: What must all hold for it to run, as a file's `if` writes it: {field, is | is_not | has | exists | above | below}.
+            ///   - id: Its node's id; step1, step2… when left out.
+            ///   - kind: post, wake, ask…; a trigger's canary, webhook…
+            ///   - with: Its fields: literals, with {{ id.port }} refs in text.
+            internal init(
+                after: Swift.String? = nil,
+                conditions: [OpenAPIRuntime.OpenAPIObjectContainer]? = nil,
+                id: Swift.String? = nil,
+                kind: Swift.String? = nil,
+                with: OpenAPIRuntime.OpenAPIObjectContainer? = nil
+            ) {
+                self.after = after
+                self.conditions = conditions
+                self.id = id
+                self.kind = kind
+                self.with = with
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case after
+                case conditions
+                case id
+                case kind
+                case with
+            }
+        }
         /// Known values: WORKFLOW_TRIGGER_KIND_UNSPECIFIED, WORKFLOW_TRIGGER_KIND_WEBHOOK, WORKFLOW_TRIGGER_KIND_CANARY, WORKFLOW_TRIGGER_KIND_SCHEDULE, WORKFLOW_TRIGGER_KIND_EVENT
         ///
         /// - Remark: Generated from `#/components/schemas/WorkflowTriggerKind`.

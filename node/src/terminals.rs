@@ -2685,13 +2685,29 @@ impl Terminals {
         let field = |k: &str| params.get(k).cloned().unwrap_or(Value::Null);
         // the target as the app sent it: `{}` when there's none
         let target = Some(field("target")).filter(|t| !t.is_null()).unwrap_or_else(|| json!({}));
-        v.matches(&[
-            ("extension", field("extension")),
-            ("open", field("open")),
-            ("target", target),
-            ("open_id", field("open_id")),
-            ("sealed_key_sha256", json!(signed::sha256_hex(&raw))),
-        ])?;
+        let sha = json!(signed::sha256_hex(&raw));
+        match p.call.as_option() {
+            // a call's pane (VOICE-16; shipwright, 21420 [21519]): `call` in place of `extension` and `open`, which
+            // it hasn't at all, so an extension's signed open never opens a call's
+            Some(call) => {
+                if v.payload.get("extension").is_some() || v.payload.get("open").is_some() {
+                    return Err(format!("what {} signed is an extension's pane, not a call's", v.device.fingerprint));
+                }
+                v.matches(&[
+                    ("call", json!(call.value)),
+                    ("target", target),
+                    ("open_id", field("open_id")),
+                    ("sealed_key_sha256", sha),
+                ])?;
+            }
+            None => v.matches(&[
+                ("extension", field("extension")),
+                ("open", field("open")),
+                ("target", target),
+                ("open_id", field("open_id")),
+                ("sealed_key_sha256", sha),
+            ])?,
+        }
         let machine_key = self.vault.key()?;
         let key = pointman_vault::unseal_terminal_key(sealed, &machine_key, &self.opts.machine, kind)
             .map_err(|e| format!("the pane's key: {e}"))?;

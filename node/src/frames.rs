@@ -408,6 +408,10 @@ fn hello(d: &Obj) -> Option<frame::Kind> {
     if let Some(v) = given(d, "machine") {
         h.machine = id!(MachineId, text(v)?).into();
     }
+    // the calls it hosts (VOICE-16)
+    if let Some(v) = given(d, "calls") {
+        h.calls = v.as_array()?.iter().map(|c| Some(id!(CallId, text(c)?))).collect::<Option<_>>()?;
+    }
     Some(h.into())
 }
 
@@ -817,10 +821,17 @@ pub fn pane_ctl(v: &Value) -> Option<pb::PaneCtlFrame> {
                     Some(v) if !falsy(v) => object(v)?,
                     _ => Struct::default(),
                 };
+                // a hosted call's pane is claimed by its call, with no extension or open (VOICE-16)
+                let call = c.get("call").and_then(Value::as_str).map(str::to_string);
+                let (extension, open) = match &call {
+                    Some(_) => (None, String::new()),
+                    None => (Some(id!(ExtensionId, text(c.get("extension")?)?)), text(c.get("open")?)?),
+                };
                 Some(pc::resume::Claim {
                     id: id!(PaneId, text(c.get("id")?)?).into(),
-                    extension: id!(ExtensionId, text(c.get("extension")?)?).into(),
-                    open: text(c.get("open")?)?,
+                    extension: extension.into(),
+                    open,
+                    call: call.map(|v| id!(CallId, v)).into(),
                     target: target.into(),
                     person: handle(c.get("person")?)?.into(),
                     up: maybe(c, "up", int)?,
@@ -848,6 +859,9 @@ pub fn today(f: &pb::Frame) -> Option<Value> {
             let o = out.as_object_mut()?;
             insert_some(o, "machine", h.machine.as_option().map(|m| m.value.as_str()));
             offer_out(&h.offer, o);
+            if !h.calls.is_empty() {
+                o.insert("calls".into(), h.calls.iter().map(|c| c.value.as_str()).collect::<Vec<_>>().into());
+            }
             out
         }
         K::AppHello(h) => {
@@ -1133,8 +1147,13 @@ fn pane_ctl_out(f: &pb::PaneCtlFrame) -> Option<Value> {
                 .panes
                 .iter()
                 .map(|c| {
-                    let mut claim = json!({"id": c.id.value, "extension": c.extension.value, "open": c.open,
-                                           "target": plain_struct(&c.target), "person": handle_out(&c.person)});
+                    let mut claim = match c.call.as_option() {
+                        // a hosted call's pane, by its call (VOICE-16)
+                        Some(call) => json!({"id": c.id.value, "call": call.value,
+                                             "target": plain_struct(&c.target), "person": handle_out(&c.person)}),
+                        None => json!({"id": c.id.value, "extension": c.extension.value, "open": c.open,
+                                       "target": plain_struct(&c.target), "person": handle_out(&c.person)}),
+                    };
                     if let Some(up) = c.up {
                         claim["up"] = up.into();
                     }
@@ -1222,6 +1241,7 @@ impl From<&Hello<'_>> for pb::NodeHelloFrame {
             machine: id!(MachineId, h.machine.into()).into(),
             version: h.version.into(),
             offer: offer_pb(h.kinds, h.extensions, h.clients).into(),
+            calls: h.calls.iter().take(64).map(|c| id!(CallId, c.clone())).collect(),
             ..Default::default()
         }
     }
@@ -1368,6 +1388,19 @@ mod tests {
         let mut want = c["typed"].clone();
         want["nodeHello"]["version"] = VERSION.into();
         assert_eq!(serde_json::to_value(frame(pb::NodeHelloFrame::from(&hello))).unwrap(), want);
+
+        // the calls it hosts (VOICE-16), both ways
+        let mut hosting = Hello::new("studio", "studio", &offer);
+        hosting.calls = vec!["call_7".into(), "call_9".into()];
+        let f = frame(pb::NodeHelloFrame::from(&hosting));
+        let calls: Vec<&str> = match f.kind.as_ref() {
+            Some(frame::Kind::NodeHello(h)) => h.calls.iter().map(|c| c.value.as_str()).collect(),
+            _ => vec![],
+        };
+        assert_eq!(calls, ["call_7", "call_9"]);
+        let back = today(&f).unwrap();
+        assert_eq!(back["calls"], json!(["call_7", "call_9"]));
+        assert_eq!(serde_json::to_value(typed(&back).unwrap()).unwrap(), serde_json::to_value(&f).unwrap());
 
         let c = case("update.json", "update");
         let offer = offer_of(&c["today"]);

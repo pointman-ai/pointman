@@ -59,6 +59,9 @@ struct MacActions {
         case "thread.mark_channel_read":
             if case .channel = nav.sidebar { return true }
             return false
+        // the call you're in, from anywhere; else the open thread's (VOICE-16)
+        case "thread.start_call": return model.callPlace?.mine != nil || nav.thread != nil
+        case "go.call": return model.callPlace?.mine != nil
         case "thread.archive":                          // the open thread, once it's known whether it's archived (MB-638)
             guard let thread = nav.thread else { return false }
             return model.canArchiveThreads && model.archives.knows(thread) && !model.archives.isGoing(thread)
@@ -131,6 +134,9 @@ struct MacActions {
         case "thread.status": post(.threadCommand, ThreadCommand.status)
         case "thread.mark_channel_read": post(.threadCommand, ThreadCommand.markRead)
         case "thread.archive": post(.threadCommand, ThreadCommand.archive)
+        // one toggle, as Slack's huddle key: leave the call you're in, else join the open thread's, else its picker
+        case "thread.start_call": CallToggle.run(thread: nav.thread, model: model) { post(.threadCommand, ThreadCommand.startCall) }
+        case "go.call": model.callPlace?.open()
         case "view.refresh": Task { await model.refreshBoard(); post(.refresh) }
         case "view.force_reload":
             model.dropKept()                   // the board's screens are made again, and load as at a launch
@@ -154,7 +160,7 @@ struct MacActions {
         case "go.jump": post(.jump)
         case "go.inbox": nav.openList(.inbox)              // a panel (James, thread 5179 [12954])
         case "go.extensions": nav.openExtensions()         // its panel, typing into its search, in the sidebar or not
-        case "go.workflows": nav.openWorkflows()           // the middle column's list, with the keys, in the sidebar or not
+        case "go.workflows": nav.openList(.workflows)      // its panel beside the thread, with the keys (FLOW-6)
         case "go.next_unread": nextUnread(1)
         case "go.previous_unread": nextUnread(-1)
         case "go.search": post(.focusSearch)

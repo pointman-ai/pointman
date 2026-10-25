@@ -84,6 +84,7 @@ enum V1Models {
         m.items = tasks.isEmpty ? nil : tasks
         let links = (p.links ?? []).filter { $0.hasPrefix("https://") && URL(string: $0) != nil }
         m.links = links.isEmpty ? nil : links
+        m.call = p.call?.value.flatMap { $0.isEmpty ? nil : $0 }        // a call's card, or shown in it (VOICE-16)
         if first { m.title = title }
         return m
     }

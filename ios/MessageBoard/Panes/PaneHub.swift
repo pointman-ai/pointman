@@ -26,13 +26,21 @@ import UIKit
 // (StreamRefused: it needs an update) is taken at its word: every pane says why, and nothing tries again.
 
 /// What to open: one of an extension's `[[panes]]` (its manifest id), on what, with what the person is
-/// looking at. `machine` nil lets core pick, the asker's own first.
+/// looking at. `machine` nil lets core pick, the asker's own first. A call's pane (VOICE-16) is no extension's: it
+/// names the call, and its node answers it.
 struct PaneRequest: Hashable {
     var ext: String
     var open: String
     var target: JSONValue
     var machine: String?
     var context = PaneContext()
+    /// a call's pane: `call_N`, with no extension or pane of its
+    var call: String? = nil
+
+    /// A call's pane, on the machine that hosts it.
+    static func call(_ id: String, machine: String?, context: PaneContext = PaneContext()) -> PaneRequest {
+        PaneRequest(ext: "", open: "", target: .object(["call": .string(id)]), machine: machine, context: context, call: id)
+    }
 }
 
 @MainActor @Observable

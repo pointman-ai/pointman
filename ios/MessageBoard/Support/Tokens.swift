@@ -70,6 +70,27 @@ enum Fill {
     static let progress = 0.4
 }
 
+/// A workflow graph's port types (FLOW-12): one hue each, the same on every node, wire and key, by day and by night. The
+/// eight categorical hues in their fixed order (most used first; `bool`, the rarest, takes red), each stepped for the
+/// light and the dark surface, and `any` grey; the key and a node's details say each type in words.
+enum PortHue {
+    static let types = ["text", "number", "record", "list", "handle", "post", "time", "bool", "any"]
+
+    static func of(_ type: String) -> Color {
+        switch type {
+        case "text": .adaptive(light: Sky.hex(0x2A78D6), dark: Sky.hex(0x3987E5))
+        case "number": .adaptive(light: Sky.hex(0xEB6834), dark: Sky.hex(0xD95926))
+        case "record": .adaptive(light: Sky.hex(0x1BAF7A), dark: Sky.hex(0x199E70))
+        case "list": .adaptive(light: Sky.hex(0xEDA100), dark: Sky.hex(0xC98500))
+        case "handle": .adaptive(light: Sky.hex(0xE87BA4), dark: Sky.hex(0xD55181))
+        case "post": .adaptive(light: Sky.hex(0x008300), dark: Sky.hex(0x008300))
+        case "time": .adaptive(light: Sky.hex(0x6250D6), dark: Sky.hex(0x9085E9))
+        case "bool": .adaptive(light: Sky.hex(0xE34948), dark: Sky.hex(0xE66767))
+        default: .secondary
+        }
+    }
+}
+
 /// Pointman's own light (brand v1: James, thread 7991 [8899]; tokens.css in the brand system), for the
 /// mark and the dots made from it (Support/Dots.swift). The brand's, not a theme's, so the mark is the
 /// same in every theme: First Light leads by night, Ember by day.

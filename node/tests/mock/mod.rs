@@ -568,6 +568,18 @@ fn answer(
     let path = &path.strip_prefix("/v1/node/").map_or_else(|| path.to_string(), |rest| format!("/api/{rest}"));
     let method = call["method"].as_str().unwrap_or("");
     let body = &call["body"];
+    // the calls a node hosts (VOICE-16, calls.rs): members' ids by handle (james mem_2, anyone else mem_9), and its
+    // reports, captions and closes taken
+    if let Some(handle) = path.strip_prefix("/v1/workspaces/ws_1/members/").filter(|_| method == "GET") {
+        let id = if handle == "james" { "mem_2" } else { "mem_9" };
+        return Some((Duration::ZERO, 200, json!({"member": {"id": {"value": id}, "handle": handle}})));
+    }
+    if path.starts_with("/v1/workspaces/ws_1/calls/")
+        && method == "POST"
+        && [":report", ":caption", ":close"].iter().any(|v| path.ends_with(v))
+    {
+        return Some((Duration::ZERO, 200, json!({})));
+    }
     if method == "GET" && path == "/api/devices" {
         let devices = vault.lock().unwrap().devices.clone();
         return Some((Duration::ZERO, 200, json!({"ws": "ws_1", "devices": devices})));

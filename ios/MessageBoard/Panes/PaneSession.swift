@@ -357,7 +357,7 @@ final class PaneSession: Identifiable {
     /// Closed by core for a reason that passes (its node or this app away, idle, core restarted): the hub
     /// opens it again in its place. One the node or extension closed itself, or this app did, stays shut.
     var reopens: Bool {
-        if format == .call { return false }                          // a call is joined by asking, never again by itself (CallAsk)
+        if format == .call { return false }                          // a call is joined by asking, never again by itself (CallStore)
         if case .away = phase { return true }
         guard case .closed = phase, let code = closedCode else { return false }
         return Self.passing.contains(code)

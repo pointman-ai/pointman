@@ -359,6 +359,36 @@
       "typed": true
     },
     {
+      "name": "calls",
+      "usage": "/calls start --thread <thread id> [flags] · /calls join <call> · /calls leave <call> · /calls invite <call> --agents <list of member id or handle> · /calls show <call> --blocks <list of Block> [flags] · /calls end <call> · /calls get <call> · /calls list [flags] · /calls report <call> [flags] · /calls caption <call> --captions <list of Caption> · /calls close <call> [flags]",
+      "summary": "calls: start, join, leave, invite, show, end, get, list, report, caption, close",
+      "verbs": [
+        "start",
+        "join",
+        "leave",
+        "invite",
+        "show",
+        "end",
+        "get",
+        "list",
+        "report",
+        "caption",
+        "close"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
+      "name": "call-members",
+      "usage": "/call-members update --call <call id> --member <member id> [flags]",
+      "summary": "call-members: update",
+      "verbs": [
+        "update"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
       "name": "config",
       "usage": "/config get [flags] · /config update [flags]",
       "summary": "config: get, update",

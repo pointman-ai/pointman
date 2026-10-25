@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 210)
+        XCTAssertEqual(keys.actions.count, 229)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -41,7 +41,7 @@ final class KeysTests: XCTestCase {
         XCTAssertEqual(keys.groups(on: "mac").map(\.name),
                        ["New", "Thread", "View", "Today", "Project", "Task", "Terminal", "A Screen Pane", "Go", "Focus", "In the Sidebar",
                         "In the Thread List", "In Needs You", "On a Selected Post", "In Pinned", "A File Open Full Size", "In the Extensions Manager", "In a Trace",
-                        "In Workflows", "A Pane's Instructions", "An Agent's Profile", "In the Voice Picker", "In a Call", "Panels",
+                        "In Workflows", "In a Workflow's Graph", "A Pane's Instructions", "An Agent's Profile", "In the Voice Picker", "In a Call", "Panels",
                         "App"])
         XCTAssertEqual(keys.groups(on: "ipad").map(\.name), ["Panels"])
     }
@@ -159,6 +159,11 @@ final class KeysTests: XCTestCase {
             "workflows.search": ["/"], "workflows.save": ["cmd+enter"], "workflows.run_test": ["ctrl+cmd+enter"],
             "workflows.next_page": ["ctrl+tab"], "workflows.add_step": ["opt+cmd+a"], "workflows.trigger": ["opt+cmd+k"],
             "workflows.as_text": ["opt+cmd+e"], "workflows.switch_file": ["ctrl+cmd+o"],
+            "workflows.graph": ["opt+cmd+g"],
+            "graph.next": ["l", "right"], "graph.previous": ["h", "left"], "graph.down": ["j", "down"], "graph.up": ["k", "up"],
+            "graph.first": ["g>g", "home"], "graph.last": ["shift+g", "end"], "graph.details": ["enter", "space"],
+            "graph.order_wires": ["o"], "graph.data_wires": ["d"], "graph.next_pass": ["]"], "graph.previous_pass": ["["],
+            "graph.all_values": ["v"], "graph.fit": ["f"],
             // a pane's instructions, while its panel has the focus (FLOW-4, the workflows mock): ⌘↩ done, Esc hides them
             "instructions.done": ["cmd+enter"], "instructions.hide": ["escape"],
             // a task's references in a picker (MB-610, thread 2141 [18715]): ⌥⌘L, L for link, beside the task keys' ⌥⌘
@@ -176,8 +181,14 @@ final class KeysTests: XCTestCase {
             "profile.choose_voice": ["opt+cmd+v"],
             "voice.next": ["j", "down"], "voice.previous": ["k", "up"], "voice.play": ["space"], "voice.pick": ["enter"],
             "voice.slower": ["opt+left"], "voice.faster": ["opt+right"], "voice.close": ["escape"],
-            // a call's panel (VOICE-10): M mutes, H raises a hand, ⇧⌘H leaves (as Teams' hang up)
-            "call.mute": ["m"], "call.hand": ["h"], "call.leave": ["shift+cmd+h"],
+            // a call's panel (VOICE-10): M mutes, H raises a hand; Leave has no key of its own, ⇧⌘H leaving from anywhere
+            // (thread.start_call's toggle); ⌥⇧⌘H ends it for everyone, I invites an agent, C shows the selected post in
+            // your call (VOICE-16, loupe 21420 [21512])
+            "call.mute": ["m"], "call.hand": ["h"], "call.leave": [], "call.end": ["opt+shift+cmd+h"], "call.invite": ["i"],
+            "post.show_in_call": ["c"],
+            // calls with no command (VOICE-16, #pm-voice 21420 [21512]): ⇧⌘H starts, joins or leaves, as Slack's huddle key;
+            // ⌥⌘3 opens the call you're in, beside ⌥⌘1 and ⌥⌘2's focus keys
+            "thread.start_call": ["shift+cmd+h"], "go.call": ["opt+cmd+3"],
             // the selected thread read (MB-623, thread 649 [19299]): ⇧⌘U, as Mail's Mark as Read
             "list.mark_read": ["shift+cmd+u"],
             // pinning the selected post (MB-624, thread 649 [19393]): ⇧P, P being taken by its author's profile; ⌥⇧P with

@@ -29,18 +29,17 @@ enum Route: Hashable {
 }
 
 #if os(iOS)
-/// What the iPad's sidebar has picked: the list in its middle column (SplitView.swift), Today, Projects, Workflows or a
-/// channel's threads. Needs you, Inbox, Machines and Extensions open as tiles instead (James, thread 5179 [12954]:
-/// openTile).
+/// What the iPad's sidebar has picked: the list in its middle column (SplitView.swift), Today, Projects or a channel's
+/// threads. Needs you, Inbox, Machines, Extensions, Pinned and Workflows open as tiles instead (James, thread 5179
+/// [12954]: openTile; FLOW-6).
 enum SidebarPick: Hashable {
-    case today, projects, workflows, channel(Int)
+    case today, projects, channel(Int)
 
     /// the iPhone's tab for it: a channel's is the Board
     var tab: Tab {
         switch self {
         case .today: .today
         case .projects: .projects
-        case .workflows: .workflows
         case .channel: .board
         }
     }
@@ -50,8 +49,7 @@ enum SidebarPick: Hashable {
         switch tab {
         case .today: self = .today
         case .projects: self = .projects
-        case .workflows: self = .workflows
-        case .needsYou, .inbox, .extensions, .mac, .board, .pinned: return nil
+        case .needsYou, .inbox, .extensions, .mac, .board, .pinned, .workflows: return nil
         }
     }
 }
@@ -131,7 +129,9 @@ enum AppActivity {
 @MainActor
 @Observable
 final class AppModel {
-    private(set) var api: API?
+    private(set) var api: API? {
+        didSet { calls.api = callsAPI }
+    }
     var deviceName: String = UserDefaults.standard.string(forKey: "deviceName") ?? "iphone"
 
     var tab: Tab = .today
@@ -177,7 +177,9 @@ final class AppModel {
     #endif
 
     // the board
-    var me: Member?
+    var me: Member? {
+        didSet { if me?.id != oldValue?.id { calls.me = me.map { "mem_\($0.id)" } } }
+    }
     var channels: [Channel] = []
     var members: [Member] = []
     @ObservationIgnored private var membersLoaded = Date.distantPast
@@ -216,6 +218,8 @@ final class AppModel {
     let pins = PinStore()
     /// threads archived or unarchived since each list and thread loaded (MB-638, Support/ThreadArchive.swift)
     let archives = ThreadArchives()
+    /// the calls in threads, and this device's (VOICE-16, Support/Calls.swift)
+    let calls = CallStore()
     /// Commands on your machines asking to act as you (Support/Approvals.swift): those pending from GET …/approvals,
     /// then each approval.created and approval.updated. An owner's only
     var approvals: [Approval] = []
@@ -556,8 +560,12 @@ final class AppModel {
         // A window too narrow for them turns them off again (MainTabs.wantsColumns).
         if UIDevice.current.userInterfaceIdiom == .pad { useColumns(true) }
         #endif
+        calls.api = callsAPI                             // the observer above isn't called in init
         restoreFromDisk()
     }
+
+    /// core's CallService on this board, for CallStore
+    private var callsAPI: CallsAPI? { api.map { BoardCalls(v1: BoardV1($0)) } }
 
     /// A model on one board, without pairing (tests and benchmarks): the only way tests reach a board.
     convenience init(api: API) {
@@ -1001,6 +1009,10 @@ final class AppModel {
             // change in place (LiveRuns, LiveThreadState), and reloaded an open channel's list each time
             if let ch = e.channel, Self.listEvents.contains(e.type) {
                 channelRevs[ch] = e.cursor
+            }
+            if e.type.hasPrefix("call.") {                       // call.started, call.updated, call.ended
+                calls.apply(e.type, e.call)
+                continue
             }
             // the channels, members, machines and Needs you as core says they are now, so none is asked
             // for on a timer (core's spec 3, panedev; ionet, thread 7376)
@@ -1607,6 +1619,7 @@ final class AppModel {
         recordDismissMissing = false
         pins.forget()
         archives.forget()
+        calls.reset(api: callsAPI, me: me.map { "mem_\($0.id)" })
         recordsAsked = false
         coreRecords = []
         restoring = true

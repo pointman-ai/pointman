@@ -38,6 +38,7 @@ pub mod local; // EXT-23
 pub mod manifest;
 pub mod mcp;
 pub mod content; // TYPES-9
+pub mod engine; // VOICE-16
 pub mod outputs; // MB-353
 pub mod pane_edits; // TYPES-9
 pub mod panes;
@@ -314,6 +315,8 @@ pub struct Extensions {
     /// the behaviours and agent profiles turned on here, as the offer says them (`installed`, with their version): no
     /// host does, since neither runs a process ([`Extensions::note_behaviour`])
     behaviours: Mutex<BTreeMap<String, Extension>>,
+    /// the calls this node hosts and their engine's host (VOICE-16, [`Extensions::start_calls`])
+    calls: std::sync::OnceLock<(Arc<crate::calls::Hosted>, Arc<Host>)>,
 }
 
 /// What an extension's settings were when it was started: its config.toml as it was read (None when there
@@ -542,7 +545,75 @@ impl Extensions {
             settings_look: Arc::default(),
             moving_settings: AtomicBool::new(false),
             behaviours: Mutex::default(),
+            calls: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Hosts calls from now on (VOICE-16, docs/dev/calls.md "The node"): the engine built into this binary written
+    /// out and run on a host of its own (engine.rs), its call panes answered by the node, its five jobs taken, and
+    /// each hello naming the calls hosted here. A build without the engine hosts none.
+    /// `warm`: start the engine now, so it's ready before anyone calls (a node of its own config); else at the first
+    /// call this node hosts (a test's node).
+    pub fn start_calls(self: &Arc<Self>, warm: bool) {
+        if !engine::built_in() && crate::config::env("CALL_ENGINE").is_none() {
+            warn!("this build has no calls' engine: it hosts no calls");
+            return;
+        }
+        // `$POINTMAN_CALL_ENGINE`: an engine's folder to run in place of the built-in one (tests' stand-in, an engine
+        // being worked on), on `$POINTMAN_CALL_ENGINE_PYTHON` in place of its own environment's
+        let root = match crate::config::env("CALL_ENGINE") {
+            Some(given) => PathBuf::from(given),
+            None => match engine::write(&self.opts.state_dir) {
+                Ok(root) => root,
+                Err(e) => {
+                    warn!(
+                        "the calls' engine wasn't written into {}: {e}; this node hosts no calls",
+                        self.opts.state_dir.display()
+                    );
+                    return;
+                }
+            },
+        };
+        let launch = Launch {
+            node: self.opts.node.clone(),
+            machine: self.opts.machine.clone(),
+            settings: json!({}),
+            config_dir: self.opts.config_dir.join(engine::ID),
+            roots: vec![],
+            env: vec![],
+            python: crate::config::env("CALL_ENGINE_PYTHON").map(PathBuf::from),
+            sdk: None,
+            uv: self.opts.uv.clone(),
+        };
+        let methods: Arc<dyn NodeMethods> = self.clone();
+        let host = Host::new(root, engine::manifest(), &self.ext_state(), launch, methods, None);
+        host.set_engine();
+        let engine = Arc::new(crate::calls::HostEngine::new(host.clone()));
+        if warm {
+            engine.start();
+        }
+        let hosted = crate::calls::Hosted::new(engine, Arc::new(crate::calls::StreamCore(self.stream.clone())));
+        // `$POINTMAN_CALL_MARKS`: a test's folder for them, never the machine's own
+        hosted.mark_calls_in(crate::config::env("CALL_MARKS").map(PathBuf::from).unwrap_or_else(crate::calls::markers_dir));
+        let tap = Arc::downgrade(&hosted);
+        host.tap_calls(Arc::new(move |pane: &str, e: &wire::PaneEventRequest| {
+            if let (Some(h), Some(e)) = (tap.upgrade(), e.event.as_option()) {
+                h.engine_event(pane, &wire::from_struct(e));
+            }
+        }));
+        self.panes.set_hosted(hosted.clone(), host.clone());
+        let ids = Arc::downgrade(&hosted);
+        self.stream.set_hosted_calls(Arc::new(move || ids.upgrade().map(|h| h.ids()).unwrap_or_default()));
+        let _ = self.calls.set((hosted, host.clone()));
+        let when = if warm { "now" } else { "at the first call" };
+        info!("hosting calls: the engine starts from {} {when}", host.root.display());
+    }
+
+    /// The node is stopping: every call it hosts ends SHUTDOWN, core told within `wait` (VOICE-16).
+    pub async fn end_calls(&self, wait: std::time::Duration) {
+        if let Some((hosted, _)) = self.calls.get() {
+            hosted.shutdown(wait).await;
+        }
     }
 
     /// Notified when node health should report again (an extension started, stopped or moved, or its
@@ -640,8 +711,14 @@ impl Extensions {
         if instructions.as_ref().is_some_and(|i| i.len() > MAX_INSTRUCTIONS) {
             return Err(format!("agents.join's instructions are over {} KiB", MAX_INSTRUCTIONS >> 10));
         }
-        let host = self.hosts.lock().unwrap().get(ext).cloned().ok_or_else(|| format!("{ext} isn't running"))?;
+        // the calls' engine joins agents to the calls the node hosts (VOICE-16): they're the node's to list
+        let hosted = self.calls.get().filter(|(_, e)| e.id == ext).map(|(h, e)| (h.clone(), e.clone()));
+        let host = match &hosted {
+            Some((_, engine)) => engine.clone(),
+            None => self.hosts.lock().unwrap().get(ext).cloned().ok_or_else(|| format!("{ext} isn't running"))?,
+        };
         let lives = self.lives.clone();
+        let left_call = hosted.as_ref().map(|(h, _)| Arc::downgrade(h));
         let out: crate::runs::LiveOut = Arc::new(move |note: crate::runs::LiveNote| {
             use crate::runs::LiveNote;
             match note {
@@ -651,6 +728,9 @@ impl Extensions {
                 LiveNote::Left(n) => {
                     if let Some(live) = wire::run_number(&n.live) {
                         lives.lock().unwrap().remove(&live);
+                        if let Some(h) = left_call.as_ref().and_then(|h| h.upgrade()) {
+                            h.agent_left(live);
+                        }
                     }
                     host.notify(&n)
                 }
@@ -677,6 +757,9 @@ impl Extensions {
         };
         let joined = calls.join(join, out).await?;
         if let Some(live) = wire::run_number(&joined.live) {
+            if let Some((h, _)) = &hosted {
+                h.agent_joined(&pane, agent, live);
+            }
             self.lives.lock().unwrap().insert(live, (ext.to_string(), pane));
         }
         Ok(Reply::AgentsJoin(joined))
@@ -1183,6 +1266,9 @@ impl Extensions {
         for host in self.hosts.lock().unwrap().values() {
             host.stop();
         }
+        if let Some((_, engine)) = self.calls.get() {
+            engine.stop();
+        }
         self.mcp_close();
     }
 
@@ -1278,6 +1364,11 @@ impl Extensions {
         }
         self.managing.store(manages, Ordering::Relaxed);
         kinds.extend(Self::kinds_of(&running));
+        if self.calls.get().is_some() {
+            // the calls it hosts (VOICE-16): their jobs, and their panes' opens
+            kinds.extend(crate::calls::KINDS.iter().map(|k| k.to_string()));
+            kinds.push(panes::OPEN_KIND.into());
+        }
         kinds.extend(self.mcp_kinds(&running));
         if self.docs().is_some() {
             kinds.push(docs_publish::KIND.into());
@@ -1312,6 +1403,7 @@ impl Extensions {
         SIGN_IN_KINDS.contains(&kind)
             || install::KINDS.contains(&kind)
             || kind == panes::OPEN_KIND
+            || (crate::calls::is_call_kind(kind) && self.calls.get().is_some())
             || mcp::KINDS.contains(&kind)
             || kind == docs_publish::KIND
             || (kind == splits::JOIN && self.hosts.lock().unwrap().values().any(|h| Self::splittable(h)))
@@ -1587,6 +1679,12 @@ impl Extensions {
         }
         if cmd.kind == panes::OPEN_KIND {
             return self.panes.perform(|ext| self.hosts.lock().unwrap().get(ext).cloned(), cmd).await;
+        }
+        if crate::calls::is_call_kind(&cmd.kind) {
+            return match self.calls.get() {
+                Some((hosted, _)) => hosted.perform(cmd).await,
+                None => Outcome { status: "failed", message: "this node hosts no calls".into(), result: None },
+            };
         }
         if SIGN_IN_KINDS.contains(&cmd.kind.as_str()) {
             let out = match cmd.kind.as_str() {

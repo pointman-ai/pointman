@@ -1039,6 +1039,37 @@ final class SidebarFoldTests: XCTestCase {
         XCTAssertEqual(nav.panels.count, 2)
     }
 
+    /// Workflows is a panel (FLOW-6: "workflows should exist as a panel type", 21252 [21273]), as Pinned is: ⇧⌘E and its
+    /// sidebar row open it beside the thread, the window keeping its columns, with the keys in its list; again brings that
+    /// panel forward. The layout keeps it as an inbox pane's list, which an agent's open_pane(list="workflows") opens.
+    @MainActor func testWorkflowsOpenInAPanelBesideTheThread() {
+        let nav = Navigator()
+        while nav.panels.count > 1, let other = nav.panels.tree.leaves.last { nav.panels.close(other.id) }
+        nav.sidebar = .channel(3)
+        nav.show(thread: 40)
+        nav.panels.show(thread: 40)
+        nav.openList(.workflows)
+        XCTAssertEqual(nav.panels.focusedPanel?.content, .list(.workflows), "a Workflows panel, in front")
+        XCTAssertEqual(nav.panels.count, 2, "beside the thread")
+        XCTAssertEqual(nav.panels.tree.leaves.first?.content, .thread(40), "the thread where it was")
+        XCTAssertEqual(nav.sidebar, .channel(3), "the list beside it as it was")
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.label, "Workflows")
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.symbol, "arrow.triangle.branch")
+        nav.panelListFocus = false
+        nav.enterPanel()
+        XCTAssertTrue(nav.panelListFocus, "the keys go to its list")
+        nav.panelListFocus = false
+        nav.openList(.inbox)
+        XCTAssertEqual(nav.panels.count, 3)
+        nav.openList(.workflows)
+        XCTAssertEqual(nav.panels.focusedPanel?.content?.shownList, .workflows)
+        XCTAssertEqual(nav.panels.count, 3, "open already: that panel")
+        XCTAssertEqual(PanelLayoutBridge.spec(.list(.workflows)).raw, ["kind": .string("inbox"), "list": .string("workflows")])
+        let opened = PaneLayout.Spec(["kind": .string("inbox"), "list": .string("workflows"), "opened_by": .string("loupe")])
+        XCTAssertEqual(PanelLayoutBridge.content(opened)?.shownList, .workflows, "an agent's, as it opened it")
+        XCTAssertTrue(PanelList.allCases.contains(.workflows), "the panels' chooser offers it (PanelChooser lists every list)")
+    }
+
     /// MB-76 in the real window: the middle pane (Inbox) on the theme behind its list. Uses the
     /// paired board, so its render is for checking here, not for sharing.
     @MainActor func testRealPaneOnTheTheme() throws {

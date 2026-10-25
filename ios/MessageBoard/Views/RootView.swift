@@ -29,6 +29,14 @@ struct RootView: View {
             ConfirmPairingView(request: request)
         }
         .switchesWorkspaceFromLinks()                 // pointman://workspace/<name>, once signed in
+        .onAppear {                                   // a call started or joined here: its tile, or the stack's pane
+            model.calls.opener = { [tiles] call in withAnimation(.snappy(duration: 0.2)) { tiles.openCall(call) } }
+        }
+        .onChange(of: model.calls.failure) { _, failure in   // a call that didn't go through says so (VOICE-16)
+            guard let failure else { return }
+            withAnimation { model.notice = failure }
+            model.calls.failure = nil                     // said: the same failure again says so again
+        }
         .overlay(alignment: .top) {
             if let notice = model.notice {
                 Text(notice).font(.footnote.weight(.medium)).multilineTextAlignment(.center)
@@ -98,6 +106,7 @@ struct RootView: View {
         .sheet(item: Binding(get: { model.approvalAsked }, set: { model.approvalAsked = $0 })) { ApprovalSheet(asked: $0) }
         .modifier(ArchiveConfirm())                       // "Archive MB?", from Projects' long-press (MB-537)
         .modifier(TaskCloseAsks())                        // Duplicate of…'s picker, "Delete MB-12?" (MB-576)
+        .modifier(CallStartSheet())                       // Start a Call… from a thread row's menu (VOICE-16)
     }
 
     /// A web page in the app: in a page tile beside the thread on the iPad, over everything on the iPhone.

@@ -184,7 +184,12 @@ pub struct Stream {
     /// The routine calls since the last summary, by route (`POST /v1/node/runs/N`): how many, their total
     /// and longest ms ([`Stream::count`]).
     calls: Mutex<(Instant, CallCounts)>,
+    /// The calls this node hosts, for each hello (VOICE-16, calls.rs).
+    hosted: Mutex<Option<HostedCalls>>,
 }
+
+/// The calls a node hosts now, by id.
+pub type HostedCalls = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 
 enum Ended {
     Shutdown,
@@ -208,7 +213,13 @@ impl Stream {
             term_resume: AtomicU64::new(0),
             calls: Mutex::new((Instant::now(), BTreeMap::new())),
             queued: AtomicUsize::new(0),
+            hosted: Mutex::new(None),
         })
+    }
+
+    /// Each hello names the calls these say this node hosts (VOICE-16): core ends its machine's others.
+    pub fn set_hosted_calls(&self, calls: HostedCalls) {
+        *self.hosted.lock().unwrap() = Some(calls);
     }
 
     pub fn is_up(&self) -> bool {
@@ -521,9 +532,12 @@ impl Stream {
             Ok(Ok(x)) => x,
         };
         let (mut sink, mut source) = ws.split();
+        let hosted = self.hosted.lock().unwrap().clone().map(|f| f()).unwrap_or_default();
         let (hello, said) = {
             let st = self.state.lock().unwrap();
-            (encode(pb::NodeHelloFrame::from(&Hello::new(&link.name, &link.machine, &st.offer))), st.offered)
+            let mut hello = Hello::new(&link.name, &link.machine, &st.offer);
+            hello.calls = hosted;
+            (encode(pb::NodeHelloFrame::from(&hello)), st.offered)
         };
         timeout(CONNECT_TIMEOUT, sink.send(Message::text(hello))).await.context("sending hello")??;
 

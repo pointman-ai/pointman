@@ -6,16 +6,12 @@ import SwiftUI
 // with a `{{ }}` picker from core's schema; in a wake's instructions the fields are labelled "data", since the event
 // goes in as data, never as instructions). Test is a dry run with an event; Log is the last 50 runs, each step by
 // step. An agent's draft shows first, as a diff beside the revision that runs, with Accept; before anything is
-// switched on every step shows, each cut at 200 characters (core's card's words). The iPhone steps through the three
-// parts of Make one at a time (flowtouch's pages), with `workflowPaged` set so they leave out their own headings.
+// switched on every step shows, each cut at 200 characters (core's card's words). With a core that sends the graph
+// (FLOW-9), Make's "Do this" is the graph, read-only, with the step cards a switch away, and Test and the Log show their
+// runs on it (FLOW-12). The iPhone doesn't edit: it reads and approves (WorkflowPages).
 //
-// On the Mac, keys.toml's workflows.*: ⌘↩ saves, ⌃⌘↩ tests, ⌃⇥ the next page, Esc cancels; in an event, j/k and Space
-// add or take out a field. Shared with the Mac.
-
-extension EnvironmentValues {
-    /// the iPhone's paged editor draws each part's heading itself: the parts leave out theirs
-    @Entry var workflowPaged = false
-}
+// On the Mac, keys.toml's workflows.*: ⌘↩ saves, ⌃⌘↩ tests, ⌃⇥ the next page, ⌥⌘G the graph or the steps, Esc
+// cancels; in an event, j/k and Space add or take out a field; on the graph, its graph.*. Shared with the Mac.
 
 struct WorkflowSheet: View {
     @Environment(AppModel.self) private var model
@@ -24,6 +20,8 @@ struct WorkflowSheet: View {
     @State private var loaded = false
     /// a picker the keys opened: a step's kind to add, or the trigger's
     @State private var picking: WorkflowPicking?
+    /// Make's graph or its step cards, on this device (FLOW-12)
+    @AppStorage(WorkflowEditor.makeShowsKey) private var makeShows = WorkflowEditor.MakeShows.graph.rawValue
     #if os(macOS)
     /// the editor's keys while it's up (editorKey), for events in its own window only (`home`)
     @State private var monitor: Any?
@@ -135,7 +133,22 @@ struct WorkflowSheet: View {
         case "workflows.as_text":
             editor.page = .make
             editor.toggleText()
+            if editor.asText { makeShows = WorkflowEditor.MakeShows.steps.rawValue }
         case "workflows.switch_file": editor.setOn(!editor.onShown)
+        case "workflows.graph":
+            // the keys to the graph (Make's, or a run's on Test and the Log); pressed on Make's graph, its step cards
+            // (or its file) instead, and again, back to the graph with the keys
+            guard editor.graph != nil else { return false }
+            let graph = WorkflowEditor.MakeShows.graph.rawValue
+            if editor.page == .make, makeShows == graph, editor.graphHasKeys {
+                makeShows = WorkflowEditor.MakeShows.steps.rawValue
+                editor.graphHasKeys = false
+            } else if editor.page == .make, makeShows != graph {
+                makeShows = graph
+                editor.graphKeysOnShow = true
+            } else {
+                editor.graphAsk += 1
+            }
         default: return false
         }
         return true
@@ -223,12 +236,26 @@ struct WorkflowSheet: View {
 /// Make: the name, then the three parts, or the file as text when the editor can't show it (or the person chose it).
 struct WorkflowMakePage: View {
     @Bindable var editor: WorkflowEditor
+    @AppStorage(WorkflowEditor.makeShowsKey) private var makeShows = WorkflowEditor.MakeShows.graph.rawValue
+
+    /// Make opens on the graph when core sends one (FLOW-12): in place of the step cards, or of the text of a file the
+    /// fields can't show (a graph file); the switch brings those back
+    private var onGraph: Bool { editor.graph != nil && makeShows == WorkflowEditor.MakeShows.graph.rawValue }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             WorkflowNames(editor: editor).padding(Space.l)
             if editor.asText {
-                WorkflowTextEditor(editor: editor).padding(.horizontal, Space.l).padding(.bottom, Space.l)
+                Divider()
+                if onGraph {
+                    WorkflowGraphSection(editor: editor).padding(Space.l)
+                } else {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        if editor.graph != nil { HStack { Spacer(); WorkflowMakeSwitch(other: "File") } }
+                        WorkflowTextEditor(editor: editor)
+                    }
+                    .padding(Space.l)
+                }
             } else {
                 Divider()
                 WorkflowTriggerSection(editor: editor).padding(Space.l)
@@ -236,9 +263,63 @@ struct WorkflowMakePage: View {
                 WorkflowFilterSection(editor: editor).padding(Space.l)
                     .background(Tone.working.opacity(Fill.card))
                 Divider()
-                WorkflowStepsSection(editor: editor).padding(Space.l)
+                if onGraph {
+                    WorkflowGraphSection(editor: editor).padding(Space.l)
+                } else {
+                    WorkflowStepsSection(editor: editor).padding(Space.l)
+                }
             }
             WorkflowProblems(editor: editor).padding(.horizontal, Space.l).padding(.bottom, Space.l)
+        }
+    }
+}
+
+/// Make's Graph | Steps (FLOW-12): the graph, read-only, or today's step cards, which still edit until FLOW-13's graph
+/// does (Graph | File for a file the fields can't show). Kept on each device; ⌥⌘G on the Mac.
+struct WorkflowMakeSwitch: View {
+    @AppStorage(WorkflowEditor.makeShowsKey) private var makeShows = WorkflowEditor.MakeShows.graph.rawValue
+    var other = "Steps"
+
+    var body: some View {
+        Picker("Show", selection: $makeShows) {
+            Text("Graph").tag(WorkflowEditor.MakeShows.graph.rawValue)
+            Text(other).tag(WorkflowEditor.MakeShows.steps.rawValue)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        #if os(macOS)
+        .help(Keys.shared.hint("The graph, or the step cards to edit", "workflows.graph"))
+        #endif
+        .accessibilityIdentifier("workflow-make-shows")
+    }
+}
+
+/// 3 Do this as a graph (FLOW-12): the newest revision as core parsed it, read-only, with the step cards a switch away.
+struct WorkflowGraphSection: View {
+    @Bindable var editor: WorkflowEditor
+    @State private var state = WorkflowGraphState()
+
+    var body: some View {
+        if let graph = editor.graph {
+            VStack(alignment: .leading, spacing: Space.m) {
+                HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+                    WorkflowHeading(number: editor.asText ? 1 : 3, title: editor.asText ? "What it does" : "Do this", detail: "the graph, read-only")
+                    Spacer(minLength: Space.s)
+                    WorkflowMakeSwitch(other: editor.asText ? "File" : "Steps")
+                }
+                if editor.changed, !editor.isNew, let r = editor.revision {
+                    Label("This is revision \(r) as saved: your changes show on it once they're saved.", systemImage: "info.circle")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("workflow-graph-saved")
+                }
+                WorkflowGraphPanel(graph: graph, kinds: editor.kinds, saved: editor.layout, problems: editor.graphProblems,
+                                   state: state, focusAsk: editor.graphAsk, keys: { has in
+                                       editor.graphHasKeys = has
+                                       if has { editor.graphKeysOnShow = false }
+                                   }, keysOnShow: editor.graphKeysOnShow)
+            }
+            .accessibilityIdentifier("workflow-graph")
         }
     }
 }
@@ -246,6 +327,7 @@ struct WorkflowMakePage: View {
 /// Its name, a new one's id, On, and the file as text: above the three parts (the iPhone's first page too).
 struct WorkflowNames: View {
     @Bindable var editor: WorkflowEditor
+    @AppStorage(WorkflowEditor.makeShowsKey) private var makeShows = WorkflowEditor.MakeShows.graph.rawValue
     /// the name has the keys as the sheet opens, on the Mac: typing goes straight into the file
     @FocusState private var nameFocus: Bool
 
@@ -282,7 +364,10 @@ struct WorkflowNames: View {
                         .accessibilityIdentifier("workflow-on")
                 }
                 Spacer()
-                Button(editor.asText ? "Edit the fields" : "Edit the file") { editor.toggleText() }
+                Button(editor.asText ? "Edit the fields" : "Edit the file") {
+                    editor.toggleText()
+                    if editor.asText { makeShows = WorkflowEditor.MakeShows.steps.rawValue }
+                }
                     .buttonStyle(.borderless)
                     .accessibilityIdentifier("workflow-as-text")
             }
@@ -314,24 +399,21 @@ struct LabeledField<Content: View>: View {
     }
 }
 
-/// A part's numbered heading: "1 When this happens  Webhook · GitHub". The iPhone's pages draw their own.
+/// A part's numbered heading: "1 When this happens  Webhook · GitHub".
 struct WorkflowHeading: View {
-    @Environment(\.workflowPaged) private var paged
     let number: Int
     let title: String
     var detail: String = ""
 
     var body: some View {
-        if !paged {
-            HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-                Text("\(number)").font(.callout.weight(.bold)).foregroundStyle(.white)
-                    .frame(width: 24, height: 24).background(Tone.working, in: Circle())
-                Text(title).font(.headline)
-                if !detail.isEmpty { Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
-            }
-            .padding(.bottom, Space.s)
-            .accessibilityAddTraits(.isHeader)
+        HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+            Text("\(number)").font(.callout.weight(.bold)).foregroundStyle(.white)
+                .frame(width: 24, height: 24).background(Tone.working, in: Circle())
+            Text(title).font(.headline)
+            if !detail.isEmpty { Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
         }
+        .padding(.bottom, Space.s)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -724,7 +806,11 @@ struct WorkflowStepsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.m) {
-            WorkflowHeading(number: 3, title: "Do this", detail: "{{ }} fills in from the event")
+            HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+                WorkflowHeading(number: 3, title: "Do this", detail: "{{ }} fills in from the event")
+                Spacer(minLength: Space.s)
+                if editor.graph != nil { WorkflowMakeSwitch() }
+            }
             ForEach(editor.file.steps, id: \.tag) { step in
                 WorkflowStepCard(editor: editor, tag: step.tag)
             }
@@ -974,8 +1060,10 @@ struct WorkflowDraftDiff: View {
     @Environment(AppModel.self) private var model
     @Bindable var editor: WorkflowEditor
     var saved: () -> Void = {}
-    /// "Edit it first": the iPhone's, where the diff is a page of its own (nil: no button)
+    /// "Edit it first": where the diff is a page of its own (nil: no button)
     var edit: (() -> Void)? = nil
+    /// Reject: the iPhone's, which reads and approves (FLOW-12); greyed until core takes it (RejectWorkflow, FLOW-11)
+    var reject: (() -> Void)? = nil
     /// its own Accept; the Mac's and iPad's sheet has it in its foot (⌘↩) instead
     var buttons = true
 
@@ -1020,6 +1108,11 @@ struct WorkflowDraftDiff: View {
             if buttons {
                 HStack {
                     if let edit { Button("Edit it first", action: edit).accessibilityIdentifier("workflow-draft-edit") }
+                    if let reject {
+                        Button("Reject", role: .destructive, action: reject)
+                            .disabled(editor.busy || !WorkflowEditor.rejects)
+                            .accessibilityIdentifier("workflow-reject")
+                    }
                     Spacer()
                     Button(editor.acceptWords) {
                         Task { if await editor.accept(model.api) { saved() } }
@@ -1027,6 +1120,10 @@ struct WorkflowDraftDiff: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(editor.busy)
                     .accessibilityIdentifier("workflow-accept")
+                }
+                if reject != nil, !WorkflowEditor.rejects {
+                    Text("Reject comes with core's next release; until then the draft waits, and the revision that runs stays.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             } else {
                 Text("Accept runs it as you; or change it below, and your save runs that.").font(.callout).foregroundStyle(.secondary)
@@ -1046,6 +1143,7 @@ struct WorkflowTestPage: View {
     @State private var pasting = false
     /// steps shown whole, past their 200 characters
     @State private var whole: Set<Int> = []
+    @State private var graphState = WorkflowGraphState()
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.m) {
@@ -1065,6 +1163,12 @@ struct WorkflowTestPage: View {
             }
             if let run = editor.dryRun {
                 matches(run.event)
+                if let graph = editor.graph, let trace = run.trace {
+                    Text("On the graph").font(.headline)
+                    WorkflowGraphPanel(graph: graph, kinds: editor.kinds, saved: editor.layout, run: trace, problems: editor.graphProblems,
+                                       state: graphState, focusAsk: editor.graphAsk, keys: { editor.graphHasKeys = $0 })
+                        .accessibilityIdentifier("workflow-test-graph")
+                }
                 Text("What each step would do").font(.headline)
                 ForEach(Array(run.steps.enumerated()), id: \.offset) { n, s in
                     VStack(alignment: .leading, spacing: 4) {
@@ -1169,12 +1273,22 @@ struct WorkflowLogPage: View {
     @Environment(AppModel.self) private var model
     @Bindable var editor: WorkflowEditor
     @State private var open: Set<Int> = []
+    /// the run on the graph: picked, else the newest with a trace
+    @State private var picked: Int?
+    @State private var graphState = WorkflowGraphState()
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.m) {
             Text(summary).font(.callout).foregroundStyle(.secondary).accessibilityIdentifier("workflow-log-summary")
             if editor.runs.isEmpty {
                 Text(editor.isNew ? "It hasn't been saved yet." : "No runs yet.").foregroundStyle(.secondary)
+            }
+            if let graph = editor.graph, let shown = editor.traced(picked) {
+                Text("Run \(when(shown.run.startedAt)) on the graph").font(.headline)
+                    .accessibilityIdentifier("workflow-log-graph-title")
+                WorkflowGraphPanel(graph: graph, kinds: editor.kinds, saved: editor.layout, run: shown.trace, state: graphState,
+                                   focusAsk: editor.graphAsk, keys: { editor.graphHasKeys = $0 })
+                    .accessibilityIdentifier("workflow-log-graph")
             }
             ForEach(editor.runs) { run in runCard(run) }
             if editor.unmatched > 0 {
@@ -1203,6 +1317,12 @@ struct WorkflowLogPage: View {
                 if let w = run.waitingOn { Text("· \(w)").font(.callout).foregroundStyle(Tone.warm) }
                 if run.skipped > 0 { Text("· \(run.skipped) skipped over the limit").font(.callout).foregroundStyle(.secondary) }
                 Spacer()
+                if editor.graph != nil, editor.traces[run.id] != nil {
+                    Button("On the graph") { picked = run.id }
+                        .buttonStyle(.borderless).font(.callout)
+                        .disabled(editor.traced(picked)?.run.id == run.id)
+                        .accessibilityIdentifier("workflow-run-\(run.id)-graph")
+                }
                 Button("Test with this event") {
                     editor.testEvent = run.event
                     editor.page = .test
@@ -1321,7 +1441,10 @@ struct WorkflowWindowReader: NSViewRepresentable {
         var into: WorkflowWindow?
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            into?.window = window
+            // only a window it moves into: when SwiftUI hosts the sheet's content a second time, the reader it leaves
+            // behind moves out after the new one moved in, and clearing the window then left the editor's keys going
+            // nowhere for the rest of the sheet's life (FLOW-6). A closed sheet's window is let go (weak) and isn't visible.
+            if let window { into?.window = window }
         }
     }
 }

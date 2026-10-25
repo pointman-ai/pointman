@@ -1,0 +1,1408 @@
+//! Calls, built in (docs/dev/calls.md, "The node"; VOICE-16): the calls this node hosts for core, in place of the voice
+//! extension. Core starts, ends and changes them with five jobs; each person's device opens a call pane for one
+//! (`pane.open` with `call`), which the node answers itself; the calls' engine (extensions/engine.rs, voicelab's) does
+//! the sound; and the node reports who's in, the final captions and the end to core, on the typed API.
+//!
+//! - **Jobs:** `call.start {call, thread, agents, started_by, workspace}` takes the call (the engine readies it; the
+//!   first report makes it live), `call.invite {call, agents}` brings more agents in, `call.show {call, post, blocks,
+//!   by}` shows blocks on every device (the `block` event, under `by`), `call.member {call, member, muted, hand, left}`
+//!   is a person's mute, hand or leaving, and `call.end {call, by}` ends it for everyone.
+//! - **Who's in** is the node's (cairn [21465]): a person once a pane of theirs has attached, an agent once its live
+//!   session has joined (the engine's `agents.join`). A person has one pane in a call: a second device's pane takes
+//!   over and the first closes ("Switch here", [21491]). Agents stay in when the pane they joined on goes; they leave
+//!   when the call ends.
+//! - **The devices** hear the node's events (call.md): `joined` and `left`, `floor`, `block` and `ended`, and on each
+//!   pane's first path (and every path after none) a replay: `members`, each `block` showing, `floor`, then `speaking`
+//!   for anyone talking. Captions and `speaking` are the engine's.
+//! - **To core**, in order, one call at a time: ReportCall with everyone in at each change (the first, with nobody,
+//!   makes the call live), CaptionCall with each final caption once (the engine sends one to every seat), and
+//!   CloseCall with EMPTY when its last person goes or none has come 60 s after the start ([21524]), ERROR when the
+//!   engine can't host it, and SHUTDOWN when the node stops. Members are MemberIds, each handle's looked up once
+//!   (GetMember). The hello names the calls hosted here; core ends the rest.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
+
+use serde_json::{json, Value};
+use tokio::sync::{mpsc, oneshot};
+use tracing::{debug, info, warn};
+
+use crate::call::Call as CallPane;
+use crate::extensions::wire;
+use crate::extensions::BoxFuture;
+use crate::jobparams;
+use crate::jobs::Outcome;
+use crate::proto::Command;
+use crate::types::pointman::v1 as pb;
+use buffa_types::google::protobuf::Timestamp;
+
+/// The jobs core sends a call's node.
+pub const KINDS: [&str; 5] = ["call.start", "call.invite", "call.show", "call.member", "call.end"];
+
+pub fn is_call_kind(kind: &str) -> bool {
+    KINDS.contains(&kind)
+}
+
+/// A call with no person come this long after its start ends EMPTY.
+pub const ALONE: Duration = Duration::from_secs(60);
+/// How long the engine has to answer its requests.
+const ENGINE_WAIT: Duration = Duration::from_secs(30);
+/// Blocks kept for a replay, the newest (each replaces one with its id).
+const SHOWN_KEPT: usize = 32;
+/// A call pane's sound (call.md): the voices down at 24 kHz, the mic up at 16 kHz, Opus, mono.
+pub fn shape() -> Value {
+    json!({"down": {"codec": "opus", "rate": 24000, "channels": 1}, "up": {"codec": "opus", "rate": 16000, "channels": 1}})
+}
+
+/// The engine's side of the seam (node/engine's README): its `engine.*` requests.
+pub trait Engine: Send + Sync {
+    fn ask<'a>(&'a self, method: &'a str, params: Value) -> BoxFuture<'a, Result<Value, String>>;
+}
+
+/// One call of core's typed API, by its method's full name (`CallService.ReportCall`), its request in protobuf's
+/// standard JSON: core's status and its answer.
+pub trait Core: Send + Sync {
+    fn call<'a>(&'a self, method: &'static str, req: Value) -> BoxFuture<'a, Result<(u16, Value), String>>;
+}
+
+/// Closes one of the node's panes, with why (panes.rs's close, which tells the app and core).
+pub type ClosePane = Arc<dyn Fn(&str, &str) + Send + Sync>;
+
+/// The engine on its host (host.rs, engine.rs), kept running once started: with the node, on a node of its own config
+/// ([`HostEngine::start`]), else at the first call it hosts (a test's node never syncs its environment or loads its
+/// models unless it hosts one).
+pub struct HostEngine {
+    host: Arc<crate::extensions::host::Host>,
+    started: std::sync::atomic::AtomicBool,
+}
+
+impl HostEngine {
+    pub fn new(host: Arc<crate::extensions::host::Host>) -> HostEngine {
+        HostEngine { host, started: std::sync::atomic::AtomicBool::new(false) }
+    }
+
+    /// Started now, if it isn't: so its environment is synced and its models loaded before the first call
+    /// (callprobe, 21420 [21656]: a cold engine took 47 s to its voices, and the agent's hello was lost).
+    pub fn start(&self) {
+        if !self.started.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            self.host.start();
+        }
+    }
+}
+
+/// How long a call waits for the engine to start: its first start syncs its environment from uv.lock (minutes, once
+/// a release), and each loads the models (about 6 s on mac-m4).
+const ENGINE_START: Duration = Duration::from_secs(300);
+
+impl Engine for HostEngine {
+    fn ask<'a>(&'a self, method: &'a str, params: Value) -> BoxFuture<'a, Result<Value, String>> {
+        Box::pin(async move {
+            if !self.started.load(std::sync::atomic::Ordering::Relaxed) {
+                info!("the calls' engine starts, for the first call here");
+            }
+            self.start();
+            if !self.host.wait_ready(ENGINE_START).await {
+                let why = self.host.error().unwrap_or_else(|| "starting".into());
+                return Err(format!("the calls' engine isn't running: {why}"));
+            }
+            // engine.start may wait for the models to warm (voicelab, 21420 [21659])
+            let wait = if method == "engine.start" { ENGINE_START } else { ENGINE_WAIT };
+            self.host.raw(method, params, wait).await.map_err(|e| e.message)
+        })
+    }
+}
+
+/// Core over the node's stream: each method's route from its doors (cli/doors.rs), as the CLI's typed calls.
+pub struct StreamCore(pub Arc<crate::stream::Stream>);
+
+impl Core for StreamCore {
+    fn call<'a>(&'a self, method: &'static str, req: Value) -> BoxFuture<'a, Result<(u16, Value), String>> {
+        Box::pin(async move {
+            let d = crate::cli::typed::door_of(method).map_err(|e| format!("{e:#}"))?;
+            let (path, query) = crate::cli::typed::route(d, &req, &[]).map_err(|e| format!("{e:#}"))?;
+            let body = match d.place.as_str() {
+                "body" => Some(serde_json::value::to_raw_value(&req).map_err(|e| e.to_string())?),
+                _ => None,
+            };
+            let reply = self
+                .0
+                .call(&d.http, &format!("{path}{query}"), &Default::default(), &Default::default(), body.as_deref())
+                .await
+                .map_err(|e| e.to_string())?;
+            let out = reply.body.and_then(|b| serde_json::from_str(b.get()).ok()).unwrap_or(Value::Null);
+            Ok((reply.status, out))
+        })
+    }
+}
+
+/// Why a call ended, as the node says it to core and the devices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    /// A person ended it for everyone (call.end): core knows.
+    Ended,
+    Empty,
+    Error,
+    Shutdown,
+}
+
+impl End {
+    fn word(self) -> &'static str {
+        match self {
+            End::Ended => "ended",
+            End::Empty => "empty",
+            End::Error => "error",
+            End::Shutdown => "shutdown",
+        }
+    }
+}
+
+/// What goes to core about one call, in order.
+enum Report {
+    /// Everyone in, as it is when it's sent.
+    State,
+    Caption {
+        speaker: String,
+        text: String,
+        at: SystemTime,
+    },
+    Close {
+        reason: End,
+        detail: Option<String>,
+    },
+}
+
+/// One device's pane in a call.
+struct Seat {
+    person: String,
+    sound: Arc<CallPane>,
+    /// engine.seat has been asked (its first path attached)
+    seated: bool,
+    /// paths attached now
+    viewers: usize,
+    /// another device of the person's took over: its close isn't the person leaving
+    replaced: bool,
+}
+
+/// A person in the call: their pane has attached.
+struct Person {
+    pane: String,
+    joined_at: SystemTime,
+    muted: bool,
+    hand: bool,
+}
+
+struct Agent {
+    live: i64,
+    joined_at: SystemTime,
+}
+
+struct Hosting {
+    thread: u64,
+    workspace: String,
+    seats: HashMap<String, Seat>,
+    people: BTreeMap<String, Person>,
+    agents: BTreeMap<String, Agent>,
+    /// raised hands, in the order they went up
+    hands: Vec<String>,
+    /// the blocks showing, oldest first: (its id, its `block` event)
+    shown: Vec<(String, Value)>,
+    speaking: BTreeSet<String>,
+    /// final captions sent to core, by id
+    captioned: HashSet<String>,
+    /// a person has been in it
+    ever: bool,
+    reports: mpsc::UnboundedSender<Report>,
+    asks: mpsc::UnboundedSender<Ask>,
+}
+
+/// One of a call's requests to the engine. Each goes once the one before it is answered: the engine answers each on
+/// a thread of its own, so only the node can keep a seat before its unseat, and both before the end (cairn [21549]).
+struct Ask {
+    method: &'static str,
+    params: Value,
+    answer: Option<oneshot::Sender<Result<Value, String>>>,
+}
+
+impl Ask {
+    fn told(method: &'static str, params: Value) -> Ask {
+        Ask { method, params, answer: None }
+    }
+}
+
+/// One call's requests to the engine, in order, until the call's gone.
+async fn asker(engine: Arc<dyn Engine>, call: String, mut rx: mpsc::UnboundedReceiver<Ask>) {
+    while let Some(a) = rx.recv().await {
+        let got = engine.ask(a.method, a.params).await;
+        match a.answer {
+            Some(tx) => {
+                let _ = tx.send(got);
+            }
+            None => {
+                if let Err(why) = got {
+                    warn!("call {call}: the engine's {}: {why}", a.method);
+                }
+            }
+        }
+    }
+}
+
+impl Hosting {
+    fn members_event(&self) -> Value {
+        let mut members: Vec<Value> = self.people.keys().map(|h| json!({"handle": h, "role": "person"})).collect();
+        members.extend(self.agents.keys().map(|h| json!({"handle": h, "role": "agent"})));
+        json!({"kind": "members", "members": members})
+    }
+
+    fn floor_event(&self) -> Value {
+        json!({"kind": "floor", "hands": self.hands})
+    }
+
+    /// Every seat's sound, for an event to all of them.
+    fn sounds(&self) -> Vec<Arc<CallPane>> {
+        self.seats.values().map(|s| s.sound.clone()).collect()
+    }
+}
+
+/// The calls hosted here.
+pub struct Hosted {
+    engine: Arc<dyn Engine>,
+    core: Arc<dyn Core>,
+    close_pane: OnceLock<ClosePane>,
+    calls: Mutex<HashMap<String, Hosting>>,
+    /// each pane's call
+    panes: Mutex<HashMap<String, String>>,
+    /// handles' member ids, looked up once
+    ids: Arc<Mutex<HashMap<String, String>>>,
+    alone: Duration,
+    /// where a live call's marker goes, touched while it's hosted, so mac-m4's heavy jobs wait (VOICE-9)
+    markers: OnceLock<std::path::PathBuf>,
+}
+
+/// While a call is hosted here, its marker is touched this often; mac-m4's heavy-job lock (loupe-heavy.sh) starts
+/// nothing new while one is under a minute old, as it did for the voice extension's (VOICE-9).
+const MARK_EVERY: Duration = Duration::from_secs(10);
+
+/// The markers' folder, as the voice extension kept it: `~/.local/state/pointman/voice/calls`.
+pub fn markers_dir() -> std::path::PathBuf {
+    crate::config::home().join(".local/state/pointman/voice/calls")
+}
+
+fn ts(t: SystemTime) -> Timestamp {
+    let d = t.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    Timestamp { seconds: d.as_secs() as i64, nanos: d.subsec_nanos() as i32, ..Default::default() }
+}
+
+fn call_id(id: &str) -> pb::CallId {
+    pb::CallId { value: id.to_string(), ..Default::default() }
+}
+
+fn workspace_id(ws: &str) -> pb::WorkspaceId {
+    pb::WorkspaceId { value: ws.to_string(), ..Default::default() }
+}
+
+fn event(pane: &str, e: &Value) -> wire::PaneEventRequest {
+    wire::PaneEventRequest { pane: wire::pane_id(pane).into(), event: wire::to_struct(e).into(), ..Default::default() }
+}
+
+/// An event to each of these panes, sealed onto its paths (or held for its next, call.rs).
+fn tell(sounds: &[Arc<CallPane>], e: &Value) {
+    for s in sounds {
+        if let Err(why) = s.send_event(&event(&s.id, e)) {
+            debug!("call pane {}: an event not sent: {why}", s.id);
+        }
+    }
+}
+
+fn failed(message: String) -> Outcome {
+    warn!("{message}");
+    Outcome { status: "failed", message, result: None }
+}
+
+fn done(message: String) -> Outcome {
+    Outcome { status: "done", message, result: None }
+}
+
+impl Hosted {
+    pub fn new(engine: Arc<dyn Engine>, core: Arc<dyn Core>) -> Arc<Hosted> {
+        Self::with_alone(engine, core, ALONE)
+    }
+
+    pub fn with_alone(engine: Arc<dyn Engine>, core: Arc<dyn Core>, alone: Duration) -> Arc<Hosted> {
+        Arc::new(Hosted {
+            engine,
+            core,
+            close_pane: OnceLock::new(),
+            calls: Mutex::default(),
+            panes: Mutex::default(),
+            ids: Arc::default(),
+            alone,
+            markers: OnceLock::new(),
+        })
+    }
+
+    /// Each call hosted here keeps a marker in `dir` (VOICE-9): never in a test's.
+    pub fn mark_calls_in(&self, dir: std::path::PathBuf) {
+        let _ = self.markers.set(dir);
+    }
+
+    /// The call's marker, touched while it's hosted here and gone after.
+    fn mark(self: &Arc<Self>, call: &str) {
+        let Some(dir) = self.markers.get().cloned() else { return };
+        let me = Arc::downgrade(self);
+        let call = call.to_string();
+        tokio::spawn(async move {
+            let path = dir.join(&call);
+            let _ = std::fs::create_dir_all(&dir);
+            while me.upgrade().is_some_and(|h| h.calls.lock().unwrap().contains_key(&call)) {
+                if let Err(e) = std::fs::write(&path, b"") {
+                    debug!("call {call}: its marker {}: {e}", path.display());
+                }
+                tokio::time::sleep(MARK_EVERY).await;
+            }
+            let _ = std::fs::remove_file(&path);
+        });
+    }
+
+    /// How the node closes a pane (panes.rs).
+    pub fn on_close_pane(&self, f: ClosePane) {
+        let _ = self.close_pane.set(f);
+    }
+
+    fn close_pane(&self, pane: &str, why: &str) {
+        if let Some(f) = self.close_pane.get() {
+            f(pane, why);
+        }
+    }
+
+    /// The calls hosted here now, for the hello.
+    pub fn ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.calls.lock().unwrap().keys().cloned().collect();
+        ids.sort();
+        ids
+    }
+
+    // ------------------------------------------------------------------ jobs
+
+    pub async fn perform(self: &Arc<Self>, cmd: &Command) -> Outcome {
+        match cmd.kind.as_str() {
+            "call.start" => match jobparams::params::<pb::CallStartParams>(&cmd.params) {
+                Ok(p) => self.start(p).await,
+                Err(why) => failed(format!("call.start refused: {why}")),
+            },
+            "call.invite" => match jobparams::params::<pb::CallInviteParams>(&cmd.params) {
+                Ok(p) => self.invite(p).await,
+                Err(why) => failed(format!("call.invite refused: {why}")),
+            },
+            "call.show" => match jobparams::params::<pb::CallShowParams>(&cmd.params) {
+                Ok(p) => self.show(p),
+                Err(why) => failed(format!("call.show refused: {why}")),
+            },
+            "call.member" => match jobparams::params::<pb::CallMemberParams>(&cmd.params) {
+                Ok(p) => self.member(p),
+                Err(why) => failed(format!("call.member refused: {why}")),
+            },
+            "call.end" => match jobparams::params::<pb::CallEndParams>(&cmd.params) {
+                Ok(p) => self.end_job(p).await,
+                Err(why) => failed(format!("call.end refused: {why}")),
+            },
+            other => failed(format!("{other} isn't a call's job")),
+        }
+    }
+
+    async fn start(self: &Arc<Self>, p: pb::CallStartParams) -> Outcome {
+        let id = p.call.value.clone();
+        let Some(thread) = wire::thread_number(&p.thread).map(|t| t as u64) else {
+            return failed(format!("call.start {id}: no thread"));
+        };
+        let workspace = p.workspace.value.clone();
+        if workspace.is_empty() {
+            return failed(format!("call.start {id}: no workspace"));
+        }
+        let agents: Vec<String> =
+            p.agents.iter().map(|a| a.trim_start_matches('@').to_string()).filter(|a| !a.is_empty()).collect();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let (asks, asked) = mpsc::unbounded_channel();
+        {
+            let mut calls = self.calls.lock().unwrap();
+            if calls.contains_key(&id) {
+                return done(format!("{id} is hosted here already"));
+            }
+            calls.insert(
+                id.clone(),
+                Hosting {
+                    thread,
+                    workspace: workspace.clone(),
+                    seats: HashMap::new(),
+                    people: BTreeMap::new(),
+                    agents: BTreeMap::new(),
+                    hands: vec![],
+                    shown: vec![],
+                    speaking: BTreeSet::new(),
+                    captioned: HashSet::new(),
+                    ever: false,
+                    reports: tx.clone(),
+                    asks: asks.clone(),
+                },
+            );
+        }
+        tokio::spawn(self.clone().reporter(id.clone(), workspace, rx));
+        tokio::spawn(asker(self.engine.clone(), id.clone(), asked));
+        let (answer, answered) = oneshot::channel();
+        let params = json!({"call": id, "thread": format!("thr_{thread}"), "agents": agents});
+        let _ = asks.send(Ask { method: "engine.start", params, answer: Some(answer) });
+        drop(asks);
+        let started = answered.await.unwrap_or_else(|_| Err("the call ended first".into()));
+        if let Err(why) = started {
+            self.end(&id, End::Error, Some(format!("the engine couldn't start it: {why}")), None);
+            return failed(format!("call.start {id}: the engine couldn't start it: {why}"));
+        }
+        let _ = tx.send(Report::State); // live
+        self.mark(&id);
+        let me = self.clone();
+        let alone = self.alone;
+        let waiting = id.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(alone).await;
+            let nobody = me.calls.lock().unwrap().get(&waiting).is_some_and(|c| !c.ever);
+            if nobody {
+                info!("call {waiting}: nobody came in {} s", alone.as_secs());
+                me.end(&waiting, End::Empty, None, None);
+            }
+        });
+        info!(
+            "call {id} hosted here, in thread {thread}, started by {}, with {}",
+            p.started_by,
+            if agents.is_empty() { "no agents".to_string() } else { agents.join(", ") }
+        );
+        done(format!("hosting {id}"))
+    }
+
+    async fn invite(&self, p: pb::CallInviteParams) -> Outcome {
+        let id = p.call.value.clone();
+        let agents: Vec<String> =
+            p.agents.iter().map(|a| a.trim_start_matches('@').to_string()).filter(|a| !a.is_empty()).collect();
+        let (answer, answered) = oneshot::channel();
+        {
+            let calls = self.calls.lock().unwrap();
+            let Some(c) = calls.get(&id) else { return failed(format!("call.invite: {id} isn't hosted here")) };
+            if agents.is_empty() {
+                return done(format!("{id}: nobody to invite"));
+            }
+            let params = json!({"call": id, "agents": agents});
+            let _ = c.asks.send(Ask { method: "engine.invite", params, answer: Some(answer) });
+        }
+        match answered.await.unwrap_or_else(|_| Err("the call ended first".into())) {
+            Ok(_) => done(format!("{id}: inviting {}", agents.join(", "))),
+            Err(why) => failed(format!("call.invite {id}: {why}")),
+        }
+    }
+
+    fn show(&self, p: pb::CallShowParams) -> Outcome {
+        let id = p.call.value.clone();
+        let post = p.post.value.clone();
+        let by = p.by.trim_start_matches('@').to_string();
+        let mut calls = self.calls.lock().unwrap();
+        let Some(c) = calls.get_mut(&id) else { return failed(format!("call.show: {id} isn't hosted here")) };
+        let mut events = vec![];
+        for (i, block) in p.blocks.iter().enumerate() {
+            let mut block = serde_json::to_value(block).unwrap_or_else(|_| json!({}));
+            // the same id replaces it on the devices: a post's block's own, else the post's place for it
+            let bid = match block["id"]["value"].as_str() {
+                Some(b) if !b.is_empty() => b.to_string(),
+                _ => {
+                    let b = format!("{post}.{i}");
+                    block["id"] = json!({"value": b});
+                    b
+                }
+            };
+            let e = json!({"kind": "block", "handle": by, "block": block, "post": post});
+            c.shown.retain(|(b, _)| *b != bid);
+            c.shown.push((bid, e.clone()));
+            events.push(e);
+        }
+        let over = c.shown.len().saturating_sub(SHOWN_KEPT);
+        c.shown.drain(..over);
+        let sounds = c.sounds();
+        drop(calls);
+        for e in &events {
+            tell(&sounds, e);
+        }
+        done(format!("{id}: {} shown by {by}", events.len()))
+    }
+
+    fn member(self: &Arc<Self>, p: pb::CallMemberParams) -> Outcome {
+        let id = p.call.value.clone();
+        let who = p.member.trim_start_matches('@').to_string();
+        if !self.calls.lock().unwrap().contains_key(&id) {
+            return failed(format!("call.member: {id} isn't hosted here"));
+        }
+        if p.left {
+            let panes: Vec<String> = self
+                .calls
+                .lock()
+                .unwrap()
+                .get(&id)
+                .map(|c| c.seats.iter().filter(|(_, s)| s.person == who).map(|(p, _)| p.clone()).collect())
+                .unwrap_or_default();
+            for pane in &panes {
+                self.close_pane(pane, "left");
+            }
+            return done(format!("{id}: {who} left ({} pane(s) closed)", panes.len()));
+        }
+        self.change(&id, &who, p.muted, p.hand);
+        done(format!("{id}: {who}'s mute or hand"))
+    }
+
+    async fn end_job(self: &Arc<Self>, p: pb::CallEndParams) -> Outcome {
+        let id = p.call.value.clone();
+        let by = Some(p.by.trim_start_matches('@').to_string()).filter(|b| !b.is_empty());
+        if !self.calls.lock().unwrap().contains_key(&id) {
+            return done(format!("{id} isn't hosted here (ended already)"));
+        }
+        self.end(&id, End::Ended, None, by.as_deref());
+        done(format!("{id} ended"))
+    }
+
+    /// A person's mute or hand, from core (call.member) or their device (a control): told to everyone when the hand
+    /// changes, and to core when either does.
+    fn change(&self, call: &str, who: &str, muted: Option<bool>, hand: Option<bool>) {
+        let mut calls = self.calls.lock().unwrap();
+        let Some(c) = calls.get_mut(call) else { return };
+        let Some(person) = c.people.get_mut(who) else {
+            debug!("call {call}: a mute or hand for {who}, who isn't in it");
+            return;
+        };
+        let mut changed = false;
+        if let Some(m) = muted.filter(|m| *m != person.muted) {
+            person.muted = m;
+            changed = true;
+        }
+        let mut floor = None;
+        if let Some(h) = hand.filter(|h| *h != person.hand) {
+            person.hand = h;
+            changed = true;
+            c.hands.retain(|x| x != who);
+            if h {
+                c.hands.push(who.to_string());
+            }
+            floor = Some((c.sounds(), c.floor_event()));
+        }
+        if changed {
+            let _ = c.reports.send(Report::State);
+        }
+        drop(calls);
+        if let Some((sounds, e)) = floor {
+            tell(&sounds, &e);
+        }
+    }
+
+    // ------------------------------------------------------------------ panes
+
+    /// A call pane may open here for this person: the call is hosted here. Its thread (the agents join in it).
+    pub fn check_open(&self, call: &str, person: &str) -> Result<u64, String> {
+        if person.is_empty() {
+            return Err("a call's pane opens for a person (viewer.person)".into());
+        }
+        let calls = self.calls.lock().unwrap();
+        let c = calls.get(call).ok_or_else(|| format!("{call} isn't hosted on this machine"))?;
+        Ok(c.thread)
+    }
+
+    /// A call pane opened, its key checked: from now on its events go to `sound`. A person's earlier pane in the
+    /// call closes: this device takes over (they stay in it).
+    pub fn opened(&self, call: &str, pane: &str, person: &str, sound: Arc<CallPane>) -> Result<(), String> {
+        let mut calls = self.calls.lock().unwrap();
+        let c = calls.get_mut(call).ok_or_else(|| format!("{call} isn't hosted on this machine"))?;
+        let earlier: Vec<String> = c
+            .seats
+            .iter()
+            .filter(|(p, s)| s.person == person && *p != pane && !s.replaced)
+            .map(|(p, _)| p.clone())
+            .collect();
+        for p in &earlier {
+            if let Some(s) = c.seats.get_mut(p) {
+                s.replaced = true;
+            }
+        }
+        if let Some(you) = c.people.get_mut(person) {
+            you.pane = pane.to_string();
+        }
+        c.seats.insert(
+            pane.to_string(),
+            Seat { person: person.to_string(), sound, seated: false, viewers: 0, replaced: false },
+        );
+        drop(calls);
+        self.panes.lock().unwrap().insert(pane.to_string(), call.to_string());
+        for p in &earlier {
+            info!("call {call}: {person} moved to pane {pane}; {p} closes");
+            self.close_pane(p, "switched to another device");
+        }
+        Ok(())
+    }
+
+    /// How many paths a call pane has attached now. Its first: the engine seats it and the person's in. Each time
+    /// from none: the replay.
+    pub fn viewers(self: &Arc<Self>, pane: &str, n: usize) {
+        let Some(call) = self.panes.lock().unwrap().get(pane).cloned() else { return };
+        let mut calls = self.calls.lock().unwrap();
+        let Some(c) = calls.get_mut(&call) else { return };
+        let Some(seat) = c.seats.get_mut(pane) else { return };
+        let was = std::mem::replace(&mut seat.viewers, n);
+        if n == 0 || was > 0 {
+            return;
+        }
+        let person = seat.person.clone();
+        let seat_now = !std::mem::replace(&mut seat.seated, true);
+        let sound = seat.sound.clone();
+        let mut joined = false;
+        if !seat.replaced {
+            match c.people.get_mut(&person) {
+                Some(you) => you.pane = pane.to_string(),
+                None => {
+                    c.people.insert(
+                        person.clone(),
+                        Person { pane: pane.to_string(), joined_at: SystemTime::now(), muted: false, hand: false },
+                    );
+                    c.ever = true;
+                    joined = true;
+                    let _ = c.reports.send(Report::State);
+                }
+            }
+        }
+        if seat_now {
+            let params = json!({"call": call, "pane": pane, "person": person});
+            let _ = c.asks.send(Ask::told("engine.seat", params));
+        }
+        let others: Vec<Arc<CallPane>> =
+            c.seats.iter().filter(|(p, _)| p.as_str() != pane).map(|(_, s)| s.sound.clone()).collect();
+        let mut replay = vec![c.members_event()];
+        replay.extend(c.shown.iter().map(|(_, e)| e.clone()));
+        replay.push(c.floor_event());
+        replay.extend(c.speaking.iter().map(|h| json!({"kind": "speaking", "handle": h, "on": true})));
+        drop(calls);
+        if joined {
+            tell(&others, &json!({"kind": "joined", "handle": person, "role": "person"}));
+        }
+        for e in &replay {
+            tell(std::slice::from_ref(&sound), e);
+        }
+    }
+
+    /// A control from a call pane's device (call.md: `{kind: "mute", on}`, `{kind: "hand", up}`): a hand with no
+    /// `up` is lowered (VOICE-15's fourth).
+    pub fn control(&self, pane: &str, e: &Value) {
+        let Some(call) = self.panes.lock().unwrap().get(pane).cloned() else { return };
+        let who = self.calls.lock().unwrap().get(&call).and_then(|c| c.seats.get(pane).map(|s| s.person.clone()));
+        let Some(who) = who else { return };
+        match e["kind"].as_str() {
+            Some("mute") => self.change(&call, &who, Some(e["on"].as_bool().unwrap_or(false)), None),
+            Some("hand") => self.change(&call, &who, None, Some(e["up"].as_bool().unwrap_or(false))),
+            _ => {}
+        }
+    }
+
+    /// A call pane closed, whatever closed it: the engine unseats it, and unless another device took over, its person
+    /// has left. The last person gone ends the call EMPTY.
+    pub fn closed(self: &Arc<Self>, pane: &str, reason: &str) {
+        let Some(call) = self.panes.lock().unwrap().remove(pane) else { return };
+        let mut calls = self.calls.lock().unwrap();
+        let Some(c) = calls.get_mut(&call) else { return };
+        let Some(seat) = c.seats.remove(pane) else { return };
+        let mut left = None;
+        if c.people.get(&seat.person).is_some_and(|p| p.pane == pane) {
+            c.people.remove(&seat.person);
+            if c.hands.contains(&seat.person) {
+                c.hands.retain(|h| *h != seat.person);
+            }
+            left = Some((c.sounds(), seat.person.clone(), c.floor_event()));
+            let _ = c.reports.send(Report::State);
+        }
+        if seat.seated {
+            let _ = c.asks.send(Ask::told("engine.unseat", json!({"call": call, "pane": pane})));
+        }
+        let empty = c.people.is_empty() && c.ever && !c.seats.values().any(|s| !s.replaced);
+        drop(calls);
+        debug!("call {call}: pane {pane} closed ({reason})");
+        if let Some((sounds, who, floor)) = left {
+            info!("call {call}: {who} left");
+            tell(&sounds, &json!({"kind": "left", "handle": who, "role": "person"}));
+            tell(&sounds, &floor);
+        }
+        if empty {
+            info!("call {call}: its last person left");
+            self.end(&call, End::Empty, None, None);
+        }
+    }
+
+    // ------------------------------------------------------------------ agents and the engine
+
+    /// An agent's live session joined, on a hosted call's pane (the engine's `agents.join`).
+    pub fn agent_joined(&self, pane: &str, handle: &str, live: i64) {
+        let Some(call) = self.panes.lock().unwrap().get(pane).cloned() else { return };
+        let mut calls = self.calls.lock().unwrap();
+        let Some(c) = calls.get_mut(&call) else { return };
+        c.agents.insert(handle.to_string(), Agent { live, joined_at: SystemTime::now() });
+        let _ = c.reports.send(Report::State);
+        let sounds = c.sounds();
+        drop(calls);
+        info!("call {call}: @{handle} joined (live {live})");
+        tell(&sounds, &json!({"kind": "joined", "handle": handle, "role": "agent"}));
+    }
+
+    /// An agent's live session left: out of whichever call it was in.
+    pub fn agent_left(&self, live: i64) {
+        let mut calls = self.calls.lock().unwrap();
+        let Some((call, c)) = calls.iter_mut().find(|(_, c)| c.agents.values().any(|a| a.live == live)) else {
+            return;
+        };
+        let Some(handle) = c.agents.iter().find(|(_, a)| a.live == live).map(|(h, _)| h.clone()) else { return };
+        c.agents.remove(&handle);
+        let _ = c.reports.send(Report::State);
+        let (call, sounds) = (call.clone(), c.sounds());
+        drop(calls);
+        info!("call {call}: @{handle} left (live {live})");
+        tell(&sounds, &json!({"kind": "left", "handle": handle, "role": "agent"}));
+    }
+
+    /// One of the engine's events on a hosted call's pane, after its paths: a final caption goes to core once (the
+    /// engine sends it to every seat), and who's speaking is kept for the replay.
+    pub fn engine_event(&self, pane: &str, e: &Value) {
+        let Some(call) = self.panes.lock().unwrap().get(pane).cloned() else { return };
+        let mut calls = self.calls.lock().unwrap();
+        let Some(c) = calls.get_mut(&call) else { return };
+        let handle = e["handle"].as_str().unwrap_or_default().trim_start_matches('@').to_string();
+        match e["kind"].as_str() {
+            Some("speaking") if !handle.is_empty() => {
+                if e["on"].as_bool() == Some(true) {
+                    c.speaking.insert(handle);
+                } else {
+                    c.speaking.remove(&handle);
+                }
+            }
+            Some("caption") if e["final"].as_bool() == Some(true) => {
+                let text = e["text"].as_str().unwrap_or_default().trim();
+                let cid = e["id"].as_str().unwrap_or_default();
+                if text.is_empty() || handle.is_empty() || cid.is_empty() || !c.captioned.insert(cid.to_string()) {
+                    return;
+                }
+                let text: String = text.chars().take(4000).collect();
+                let _ = c.reports.send(Report::Caption { speaker: handle, text, at: SystemTime::now() });
+            }
+            _ => {}
+        }
+    }
+
+    // ------------------------------------------------------------------ the end
+
+    /// Ends a call here: every device hears why (but for EMPTY, which has none), its panes close, the engine ends it
+    /// (its agents leave), and core hears (but for ENDED, core's own).
+    pub fn end(self: &Arc<Self>, call: &str, reason: End, detail: Option<String>, by: Option<&str>) {
+        let Some(c) = self.calls.lock().unwrap().remove(call) else { return };
+        let panes: Vec<String> = c.seats.keys().cloned().collect();
+        {
+            let mut map = self.panes.lock().unwrap();
+            for p in &panes {
+                map.remove(p);
+            }
+        }
+        if reason != End::Empty {
+            let mut e = json!({"kind": "ended", "reason": reason.word()});
+            if let Some(by) = by {
+                e["by"] = json!(by);
+            }
+            tell(&c.sounds(), &e);
+        }
+        if reason != End::Ended {
+            let _ = c.reports.send(Report::Close { reason, detail: detail.clone() });
+        }
+        // the engine ends it after what's asked of it before (its agents leave); its unseats don't follow
+        let _ = c.asks.send(Ask::told("engine.end", json!({"call": call, "reason": reason.word()})));
+        drop(c); // the reporter and the asker end after what's queued
+        for p in &panes {
+            self.close_pane(p, reason.word());
+        }
+        info!("call {call} ended here: {}{}", reason.word(), detail.map(|d| format!(" ({d})")).unwrap_or_default());
+    }
+
+    /// The node is stopping: every call here ends SHUTDOWN, and core hears before it goes (within `wait`).
+    pub async fn shutdown(self: &Arc<Self>, wait: Duration) {
+        let ids = self.ids();
+        if ids.is_empty() {
+            return;
+        }
+        let closes: Vec<_> = ids
+            .iter()
+            .filter_map(|id| {
+                let ws = self.calls.lock().unwrap().get(id).map(|c| c.workspace.clone())?;
+                Some((id.clone(), ws))
+            })
+            .collect();
+        for id in &ids {
+            let Some(c) = self.calls.lock().unwrap().remove(id) else { continue };
+            tell(&c.sounds(), &json!({"kind": "ended", "reason": "shutdown"}));
+            let mut map = self.panes.lock().unwrap();
+            for p in c.seats.keys() {
+                map.remove(p);
+            }
+            drop(map);
+            for p in c.seats.keys() {
+                self.close_pane(p, "shutdown");
+            }
+        }
+        let core = self.core.clone();
+        let sent = tokio::time::timeout(wait, async move {
+            for (id, ws) in closes {
+                let req = close_request(&ws, &id, End::Shutdown, None);
+                match core.call("CallService.CloseCall", req).await {
+                    Ok((s, _)) if s < 300 || s == 409 => info!("call {id}: core told it ended (shutdown)"),
+                    Ok((s, out)) => warn!("call {id}: CloseCall {s}: {out}"),
+                    Err(why) => warn!("call {id}: CloseCall: {why}"),
+                }
+            }
+        })
+        .await;
+        if sent.is_err() {
+            warn!("the node stopped before core heard its calls end; core ends them when it's gone 60 s");
+        }
+    }
+
+    // ------------------------------------------------------------------ to core
+
+    /// One call's reports, in order, until its close (or the call's gone and nothing waits).
+    async fn reporter(self: Arc<Self>, call: String, ws: String, mut rx: mpsc::UnboundedReceiver<Report>) {
+        while let Some(first) = rx.recv().await {
+            // what's waiting too: states taken as one, captions in one CaptionCall (at most 200)
+            let mut batch = vec![first];
+            while let Ok(more) = rx.try_recv() {
+                batch.push(more);
+            }
+            let mut captions = vec![];
+            let mut state = false;
+            for r in batch {
+                match r {
+                    Report::State => state = true,
+                    Report::Caption { speaker, text, at } => captions.push((speaker, text, at)),
+                    Report::Close { reason, detail } => {
+                        self.send_captions(&call, &ws, &mut captions).await;
+                        self.send_close(&call, &ws, reason, detail).await;
+                        return;
+                    }
+                }
+            }
+            self.send_captions(&call, &ws, &mut captions).await;
+            if state {
+                self.send_state(&call, &ws).await;
+            }
+        }
+    }
+
+    async fn send_state(&self, call: &str, ws: &str) {
+        let members: Option<Vec<(String, bool, SystemTime, bool, bool)>> =
+            self.calls.lock().unwrap().get(call).map(|c| {
+                let mut m: Vec<_> =
+                    c.people.iter().map(|(h, p)| (h.clone(), false, p.joined_at, p.muted, p.hand)).collect();
+                m.extend(c.agents.iter().map(|(h, a)| (h.clone(), true, a.joined_at, false, false)));
+                m
+            });
+        let Some(members) = members else { return }; // ended: its close says the rest
+        let mut out = vec![];
+        for (handle, agent, at, muted, hand) in members {
+            match self.member_id(ws, &handle).await {
+                Ok(id) => out.push(pb::CallMember {
+                    member: pb::MemberId { value: id, ..Default::default() }.into(),
+                    agent,
+                    joined_at: ts(at).into(),
+                    muted,
+                    hand,
+                    ..Default::default()
+                }),
+                Err(why) => warn!("call {call}: @{handle} left out of its report: {why}"),
+            }
+        }
+        let n = out.len();
+        let req = pb::ReportCallRequest {
+            workspace: workspace_id(ws).into(),
+            call: call_id(call).into(),
+            members: out,
+            ..Default::default()
+        };
+        match self.core.call("CallService.ReportCall", wire::to_json(&req)).await {
+            Ok((s, _)) if s < 300 => debug!("call {call}: reported, {n} in"),
+            Ok((s, out)) => warn!("call {call}: ReportCall {s}: {out}"),
+            Err(why) => warn!("call {call}: ReportCall: {why}"),
+        }
+    }
+
+    async fn send_captions(&self, call: &str, ws: &str, captions: &mut Vec<(String, String, SystemTime)>) {
+        for chunk in std::mem::take(captions).chunks(200) {
+            let mut out = vec![];
+            for (speaker, text, at) in chunk {
+                match self.member_id(ws, speaker).await {
+                    Ok(id) => out.push(pb::Caption {
+                        speaker: pb::MemberId { value: id, ..Default::default() }.into(),
+                        text: text.clone(),
+                        at: ts(*at).into(),
+                        ..Default::default()
+                    }),
+                    Err(why) => warn!("call {call}: a caption of @{speaker}'s left out: {why}"),
+                }
+            }
+            if out.is_empty() {
+                continue;
+            }
+            let req = pb::CaptionCallRequest {
+                workspace: workspace_id(ws).into(),
+                call: call_id(call).into(),
+                captions: out,
+                ..Default::default()
+            };
+            match self.core.call("CallService.CaptionCall", wire::to_json(&req)).await {
+                Ok((s, _)) if s < 300 => {}
+                Ok((s, out)) => warn!("call {call}: CaptionCall {s}: {out}"),
+                Err(why) => warn!("call {call}: CaptionCall: {why}"),
+            }
+        }
+    }
+
+    async fn send_close(&self, call: &str, ws: &str, reason: End, detail: Option<String>) {
+        let req = close_request(ws, call, reason, detail);
+        match self.core.call("CallService.CloseCall", req).await {
+            // 409: core ended it already
+            Ok((s, _)) if s < 300 || s == 409 => info!("call {call}: core told it ended ({})", reason.word()),
+            Ok((s, out)) => warn!("call {call}: CloseCall {s}: {out}"),
+            Err(why) => warn!("call {call}: CloseCall: {why}"),
+        }
+    }
+
+    /// A handle's member id, looked up once (GetMember).
+    async fn member_id(&self, ws: &str, handle: &str) -> Result<String, String> {
+        if let Some(id) = self.ids.lock().unwrap().get(handle) {
+            return Ok(id.clone());
+        }
+        let req = json!({"workspace": {"value": ws}, "member": {"handle": handle}});
+        let (status, out) = self.core.call("MemberService.GetMember", req).await?;
+        let id = out["member"]["id"]["value"].as_str().filter(|_| status < 300).map(str::to_string);
+        let id = id.ok_or_else(|| format!("GetMember {status}: {out}"))?;
+        self.ids.lock().unwrap().insert(handle.to_string(), id.clone());
+        Ok(id)
+    }
+}
+
+fn close_request(ws: &str, call: &str, reason: End, detail: Option<String>) -> Value {
+    use pb::call::EndReason;
+    let reason = match reason {
+        End::Empty => EndReason::END_REASON_EMPTY,
+        End::Shutdown => EndReason::END_REASON_SHUTDOWN,
+        End::Error | End::Ended => EndReason::END_REASON_ERROR,
+    };
+    let req = pb::CloseCallRequest {
+        workspace: workspace_id(ws).into(),
+        call: call_id(call).into(),
+        reason: reason.into(),
+        detail: detail.map(|d| d.chars().take(300).collect()),
+        ..Default::default()
+    };
+    wire::to_json(&req)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The engine's stand-in: what it was asked, in order; it answers {} (or refuses `fail`'s method).
+    #[derive(Default)]
+    struct Engine0 {
+        asked: Mutex<Vec<(String, Value)>>,
+        fail: Mutex<Option<String>>,
+    }
+
+    impl Engine for Engine0 {
+        fn ask<'a>(&'a self, method: &'a str, params: Value) -> BoxFuture<'a, Result<Value, String>> {
+            Box::pin(async move {
+                self.asked.lock().unwrap().push((method.to_string(), params));
+                match self.fail.lock().unwrap().as_deref() {
+                    Some(m) if m == method => Err("no models".into()),
+                    _ => Ok(json!({})),
+                }
+            })
+        }
+    }
+
+    impl Engine0 {
+        fn methods(&self) -> Vec<String> {
+            self.asked.lock().unwrap().iter().map(|(m, _)| m.clone()).collect()
+        }
+    }
+
+    /// Core's stand-in: each call it took; GetMember answers mem_<n> by handle (james 2, scout 3), the rest {}.
+    #[derive(Default)]
+    struct Core0 {
+        calls: Mutex<Vec<(String, Value)>>,
+    }
+
+    impl Core for Core0 {
+        fn call<'a>(&'a self, method: &'static str, req: Value) -> BoxFuture<'a, Result<(u16, Value), String>> {
+            Box::pin(async move {
+                if method == "MemberService.GetMember" {
+                    let id = match req["member"]["handle"].as_str() {
+                        Some("james") => "mem_2",
+                        Some("scout") => "mem_3",
+                        Some("cairn") => "mem_4",
+                        _ => return Ok((404, json!({"code": "not_found"}))),
+                    };
+                    return Ok((200, json!({"member": {"id": {"value": id}}})));
+                }
+                self.calls.lock().unwrap().push((method.to_string(), req));
+                Ok((200, json!({})))
+            })
+        }
+    }
+
+    impl Core0 {
+        fn of(&self, method: &str) -> Vec<Value> {
+            self.calls.lock().unwrap().iter().filter(|(m, _)| m == method).map(|(_, r)| r.clone()).collect()
+        }
+
+        /// The members of the last ReportCall, by id, with their mute and hand.
+        fn members(&self) -> Vec<(String, bool, bool, bool)> {
+            let last = self.of("CallService.ReportCall").pop().unwrap_or(json!({}));
+            last["members"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|m| {
+                    (
+                        m["member"]["value"].as_str().unwrap().to_string(),
+                        m["agent"].as_bool().unwrap_or(false),
+                        m["muted"].as_bool().unwrap_or(false),
+                        m["hand"].as_bool().unwrap_or(false),
+                    )
+                })
+                .collect()
+        }
+    }
+
+    struct Rig {
+        hosted: Arc<Hosted>,
+        engine: Arc<Engine0>,
+        core: Arc<Core0>,
+        closed: Arc<Mutex<Vec<(String, String)>>>,
+    }
+
+    fn rig(alone: Duration) -> Rig {
+        let (engine, core) = (Arc::new(Engine0::default()), Arc::new(Core0::default()));
+        let hosted = Hosted::with_alone(engine.clone(), core.clone(), alone);
+        let closed: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+        let (c, h) = (closed.clone(), Arc::downgrade(&hosted));
+        // as panes.rs closes one: the hosted calls hear it
+        hosted.on_close_pane(Arc::new(move |pane: &str, why: &str| {
+            c.lock().unwrap().push((pane.to_string(), why.to_string()));
+            if let Some(h) = h.upgrade() {
+                h.closed(pane, why);
+            }
+        }));
+        Rig { hosted, engine, core, closed }
+    }
+
+    fn job(kind: &str, params: Value) -> Command {
+        Command { id: 1, kind: kind.into(), params, machine: None, created_at: None, created_by: None }
+    }
+
+    fn start_job() -> Command {
+        job(
+            "call.start",
+            json!({"call": {"value": "call_7"}, "thread": {"value": "thr_4159"}, "agents": ["@scout"],
+                   "startedBy": "james", "workspace": {"value": "ws_1"}}),
+        )
+    }
+
+    fn pane(id: &str) -> Arc<CallPane> {
+        CallPane::new(id, &[7; 32]).0
+    }
+
+    /// What a pane's device has heard, by kind.
+    fn kinds(p: &CallPane) -> Vec<String> {
+        p.held_for_test().iter().map(|e| e["kind"].as_str().unwrap_or_default().to_string()).collect()
+    }
+
+    /// Waits (a second at most) for the reporter and the engine's tasks to catch up.
+    async fn until(what: &str, f: impl Fn() -> bool) {
+        for _ in 0..200 {
+            if f() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("never: {what}");
+    }
+
+    #[tokio::test]
+    async fn a_call_goes_live_takes_its_people_in_and_ends_empty_when_the_last_goes() {
+        let r = rig(ALONE);
+        let out = r.hosted.perform(&start_job()).await;
+        assert_eq!(out.status, "done", "{}", out.message);
+        assert_eq!(r.hosted.ids(), ["call_7"], "the hello names it");
+        // the engine readies it with its agents, and the first report (nobody in) makes it live
+        assert_eq!(
+            r.engine.asked.lock().unwrap()[0],
+            ("engine.start".into(), json!({"call": "call_7", "thread": "thr_4159", "agents": ["scout"]}))
+        );
+        until("live", || r.core.of("CallService.ReportCall").len() == 1).await;
+        let live = &r.core.of("CallService.ReportCall")[0];
+        assert_eq!(
+            (live["workspace"]["value"].as_str(), live["call"]["value"].as_str()),
+            (Some("ws_1"), Some("call_7"))
+        );
+        assert!(r.core.members().is_empty());
+
+        // a pane opens for someone it doesn't host: refused
+        assert!(r.hosted.check_open("call_8", "james").is_err());
+        assert_eq!(r.hosted.check_open("call_7", "james").unwrap(), 4159, "its agents join in its thread");
+        let p1 = pane("pane_1");
+        r.hosted.opened("call_7", "pane_1", "james", p1.clone()).unwrap();
+        assert!(r.engine.methods().iter().all(|m| m != "engine.seat"), "seated once a path attaches");
+        r.hosted.viewers("pane_1", 1);
+        until("seated", || r.engine.methods().contains(&"engine.seat".to_string())).await;
+        assert_eq!(
+            r.engine.asked.lock().unwrap().last().unwrap().1,
+            json!({"call": "call_7", "pane": "pane_1", "person": "james"})
+        );
+        until("james in", || r.core.members().len() == 1).await;
+        assert_eq!(r.core.members(), [("mem_2".to_string(), false, false, false)]);
+        // the replay: who's in, the floor
+        assert_eq!(kinds(&p1), ["members", "floor"]);
+        assert_eq!(p1.held_for_test()[0]["members"], json!([{"handle": "james", "role": "person"}]));
+
+        // the last person goes: the engine unseats, core hears nobody's in, and the node ends it EMPTY
+        r.hosted.closed("pane_1", "closed");
+        until("closed", || r.core.of("CallService.CloseCall").len() == 1).await;
+        let close = &r.core.of("CallService.CloseCall")[0];
+        assert_eq!(close["reason"], json!("END_REASON_EMPTY"));
+        until("ended", || r.engine.methods().contains(&"engine.end".to_string())).await;
+        assert!(r.engine.methods().contains(&"engine.unseat".to_string()));
+        assert!(r.hosted.ids().is_empty(), "the hello names it no more");
+    }
+
+    #[tokio::test]
+    async fn a_second_device_takes_over_and_the_first_closes() {
+        let r = rig(ALONE);
+        r.hosted.perform(&start_job()).await;
+        let (p1, p2) = (pane("pane_1"), pane("pane_2"));
+        r.hosted.opened("call_7", "pane_1", "james", p1.clone()).unwrap();
+        r.hosted.viewers("pane_1", 1);
+        until("james in", || r.core.members().len() == 1).await;
+        let reports = r.core.of("CallService.ReportCall").len();
+
+        // the iPhone joins too: the Mac's pane closes, and James stays in
+        r.hosted.opened("call_7", "pane_2", "james", p2.clone()).unwrap();
+        assert_eq!(*r.closed.lock().unwrap(), [("pane_1".to_string(), "switched to another device".to_string())]);
+        r.hosted.viewers("pane_2", 1);
+        until("seated twice", || r.engine.methods().iter().filter(|m| *m == "engine.seat").count() == 2).await;
+        until("unseated", || r.engine.methods().contains(&"engine.unseat".to_string())).await;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert!(r.core.of("CallService.CloseCall").is_empty(), "a switch isn't the call emptying");
+        assert_eq!(r.core.members(), [("mem_2".to_string(), false, false, false)]);
+        assert_eq!(r.core.of("CallService.ReportCall").len(), reports, "nobody left or came");
+        assert_eq!(kinds(&p2), ["members", "floor"]);
+        assert!(!kinds(&p1).contains(&"left".to_string()));
+
+        // then the iPhone goes: that's James leaving
+        r.hosted.closed("pane_2", "closed");
+        until("empty", || r.core.of("CallService.CloseCall").len() == 1).await;
+    }
+
+    #[tokio::test]
+    async fn each_job_does_its_part() {
+        let r = rig(ALONE);
+        r.hosted.perform(&start_job()).await;
+        let (p1, p2) = (pane("pane_1"), pane("pane_2"));
+        r.hosted.opened("call_7", "pane_1", "james", p1.clone()).unwrap();
+        r.hosted.viewers("pane_1", 1);
+        r.hosted.opened("call_7", "pane_2", "cairn", p2.clone()).unwrap();
+        r.hosted.viewers("pane_2", 1);
+        until("both in", || r.core.members().len() == 2).await;
+        assert!(kinds(&p1).contains(&"joined".to_string()), "James hears cairn come in");
+
+        // call.invite: the engine brings the agents in
+        let out =
+            r.hosted.perform(&job("call.invite", json!({"call": {"value": "call_7"}, "agents": ["design"]}))).await;
+        assert_eq!(out.status, "done", "{}", out.message);
+        assert_eq!(
+            r.engine.asked.lock().unwrap().last().unwrap(),
+            &("engine.invite".to_string(), json!({"call": "call_7", "agents": ["design"]}))
+        );
+
+        // call.show: every device shows it under whoever showed it
+        let block = json!({"id": {"value": "block_9"}, "text": {"markdown": "the plan"}});
+        let out = r
+            .hosted
+            .perform(&job(
+                "call.show",
+                json!({"call": {"value": "call_7"}, "post": {"value": "post_12"}, "blocks": [block], "by": "cairn"}),
+            ))
+            .await;
+        assert_eq!(out.status, "done", "{}", out.message);
+        for p in [&p1, &p2] {
+            let shown = p.held_for_test().into_iter().find(|e| e["kind"] == "block").expect("shown");
+            assert_eq!(
+                (shown["handle"].as_str(), shown["block"]["id"]["value"].as_str()),
+                (Some("cairn"), Some("block_9"))
+            );
+        }
+
+        // call.member: a hand goes up for everyone, and core hears; a mute too
+        let out = r
+            .hosted
+            .perform(&job("call.member", json!({"call": {"value": "call_7"}, "member": "james", "hand": true})))
+            .await;
+        assert_eq!(out.status, "done", "{}", out.message);
+        assert_eq!(p2.held_for_test().last().unwrap(), &json!({"kind": "floor", "hands": ["james"]}));
+        until("hand up", || r.core.members().iter().any(|m| m.0 == "mem_2" && m.3)).await;
+        // the same from James's device: a mute, and a hand with no `up` is lowered
+        r.hosted.control("pane_1", &json!({"kind": "mute", "on": true}));
+        r.hosted.control("pane_1", &json!({"kind": "hand"}));
+        until("muted, hand down", || r.core.members().iter().any(|m| m.0 == "mem_2" && m.2 && !m.3)).await;
+        assert_eq!(p2.held_for_test().last().unwrap(), &json!({"kind": "floor", "hands": []}));
+
+        // a device joining late hears the replay: who's in, what's shown, the floor, who's speaking
+        r.hosted.engine_event("pane_1", &json!({"kind": "speaking", "handle": "cairn", "on": true}));
+        let p3 = pane("pane_3");
+        r.hosted.opened("call_7", "pane_3", "james", p3.clone()).unwrap();
+        r.hosted.viewers("pane_3", 1);
+        assert_eq!(kinds(&p3), ["members", "block", "floor", "speaking"]);
+
+        // call.member left: their panes go
+        let out = r
+            .hosted
+            .perform(&job("call.member", json!({"call": {"value": "call_7"}, "member": "cairn", "left": true})))
+            .await;
+        assert_eq!(out.status, "done", "{}", out.message);
+        assert!(r.closed.lock().unwrap().contains(&("pane_2".to_string(), "left".to_string())));
+        until("cairn out", || r.core.members().iter().all(|m| m.0 != "mem_4")).await;
+
+        // call.end: everyone hears who ended it, its panes close, the engine ends it; core ended it, so no CloseCall
+        let out = r.hosted.perform(&job("call.end", json!({"call": {"value": "call_7"}, "by": "james"}))).await;
+        assert_eq!(out.status, "done", "{}", out.message);
+        assert_eq!(p3.held_for_test().last().unwrap(), &json!({"kind": "ended", "reason": "ended", "by": "james"}));
+        assert!(r.closed.lock().unwrap().iter().any(|(p, why)| p == "pane_3" && why == "ended"));
+        until("ended", || r.engine.methods().contains(&"engine.end".to_string())).await;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert!(r.core.of("CallService.CloseCall").is_empty());
+        // and a job for a call it no longer hosts
+        let out = r.hosted.perform(&job("call.show", json!({"call": {"value": "call_7"}, "blocks": []}))).await;
+        assert_eq!(out.status, "failed");
+    }
+
+    #[tokio::test]
+    async fn agents_are_members_and_each_final_caption_goes_to_core_once() {
+        let r = rig(ALONE);
+        r.hosted.perform(&start_job()).await;
+        let (p1, p2) = (pane("pane_1"), pane("pane_2"));
+        r.hosted.opened("call_7", "pane_1", "james", p1.clone()).unwrap();
+        r.hosted.viewers("pane_1", 1);
+        r.hosted.opened("call_7", "pane_2", "cairn", p2.clone()).unwrap();
+        r.hosted.viewers("pane_2", 1);
+        // the engine's agents.join on pane_1
+        r.hosted.agent_joined("pane_1", "scout", 41);
+        until("scout in", || r.core.members().iter().any(|m| m.0 == "mem_3" && m.1)).await;
+        assert!(kinds(&p2).contains(&"joined".to_string()));
+        // the engine sends each caption to every seat: core takes it once; partials and empty ones never
+        for p in ["pane_1", "pane_2"] {
+            r.hosted.engine_event(
+                p,
+                &json!({"kind": "caption", "id": "scout-1", "handle": "scout", "text": "Hello both", "final": false}),
+            );
+            r.hosted.engine_event(
+                p,
+                &json!({"kind": "caption", "id": "scout-1", "handle": "scout", "text": "Hello both.", "final": true}),
+            );
+            r.hosted.engine_event(
+                p,
+                &json!({"kind": "caption", "id": "james-2", "handle": "james", "text": " ", "final": true}),
+            );
+        }
+        until("captioned", || !r.core.of("CallService.CaptionCall").is_empty()).await;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        let sent = r.core.of("CallService.CaptionCall");
+        let lines: Vec<(String, String)> = sent
+            .iter()
+            .flat_map(|c| c["captions"].as_array().cloned().unwrap_or_default())
+            .map(|c| (c["speaker"]["value"].as_str().unwrap().into(), c["text"].as_str().unwrap().into()))
+            .collect();
+        assert_eq!(lines, [("mem_3".to_string(), "Hello both.".to_string())]);
+        assert!(sent[0]["captions"][0]["at"].as_str().is_some_and(|t| t.ends_with('Z')), "{}", sent[0]);
+        // the pane it joined on goes (James switches, or leaves): it stays in; its session leaving takes it out
+        r.hosted.closed("pane_1", "closed");
+        until("james out", || r.core.members().iter().all(|m| m.0 != "mem_2")).await;
+        assert!(r.core.members().iter().any(|m| m.0 == "mem_3"), "{:?}", r.core.members());
+        r.hosted.agent_left(41);
+        until("scout out", || r.core.members().iter().all(|m| m.0 != "mem_3")).await;
+        assert!(kinds(&p2).contains(&"left".to_string()));
+    }
+
+    #[tokio::test]
+    async fn a_call_nobody_comes_to_ends_empty_and_one_the_engine_cant_start_ends_error() {
+        let r = rig(Duration::from_millis(50));
+        r.hosted.perform(&start_job()).await;
+        until("empty", || r.core.of("CallService.CloseCall").len() == 1).await;
+        assert_eq!(r.core.of("CallService.CloseCall")[0]["reason"], json!("END_REASON_EMPTY"));
+        assert!(r.hosted.ids().is_empty());
+
+        let r = rig(ALONE);
+        *r.engine.fail.lock().unwrap() = Some("engine.start".into());
+        let out = r.hosted.perform(&start_job()).await;
+        assert_eq!(out.status, "failed");
+        assert!(out.message.contains("no models"), "{}", out.message);
+        until("error", || r.core.of("CallService.CloseCall").len() == 1).await;
+        let close = &r.core.of("CallService.CloseCall")[0];
+        assert_eq!(close["reason"], json!("END_REASON_ERROR"));
+        assert!(close["detail"].as_str().is_some_and(|d| d.contains("no models")), "{close}");
+        assert!(r.core.of("CallService.ReportCall").is_empty(), "never live");
+    }
+
+    #[tokio::test]
+    async fn the_node_stopping_ends_every_call_shutdown() {
+        let r = rig(ALONE);
+        r.hosted.perform(&start_job()).await;
+        let mut second = start_job();
+        second.params["call"] = json!({"value": "call_8"});
+        second.params["thread"] = json!({"value": "thr_12"});
+        r.hosted.perform(&second).await;
+        let p1 = pane("pane_1");
+        r.hosted.opened("call_7", "pane_1", "james", p1.clone()).unwrap();
+        r.hosted.viewers("pane_1", 1);
+        r.hosted.shutdown(Duration::from_secs(1)).await;
+        let closes = r.core.of("CallService.CloseCall");
+        let mut ids: Vec<&str> = closes.iter().map(|c| c["call"]["value"].as_str().unwrap()).collect();
+        ids.sort();
+        assert_eq!(ids, ["call_7", "call_8"]);
+        assert!(closes.iter().all(|c| c["reason"] == "END_REASON_SHUTDOWN"));
+        assert_eq!(p1.held_for_test().last().unwrap(), &json!({"kind": "ended", "reason": "shutdown"}));
+        assert!(r.closed.lock().unwrap().iter().any(|(p, _)| p == "pane_1"));
+        assert!(r.hosted.ids().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_live_call_keeps_its_marker_for_the_heavy_lock() {
+        let dir = std::env::temp_dir().join(format!("mbn-callmarks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let r = rig(ALONE);
+        r.hosted.mark_calls_in(dir.clone());
+        r.hosted.perform(&start_job()).await;
+        until("marked", || dir.join("call_7").exists()).await;
+        r.hosted.perform(&job("call.end", json!({"call": {"value": "call_7"}, "by": "james"}))).await;
+        // gone at its next touch (10 s): not waited for here
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn its_kinds_and_its_panes_sound() {
+        assert!(KINDS.iter().all(|k| is_call_kind(k)) && !is_call_kind("pane.open"));
+        for k in KINDS {
+            assert!(jobparams::built_in(k), "{k} has its message in JobParams");
+        }
+        assert_eq!(shape()["down"]["rate"], 24000);
+        assert_eq!(shape()["up"]["rate"], 16000);
+    }
+}

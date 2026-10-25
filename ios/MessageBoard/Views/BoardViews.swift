@@ -593,6 +593,8 @@ struct ThreadView: View {
     @State private var opening: String?
     @State private var renaming = false
     @State private var newTitle = ""
+    /// the Call button's picker (VOICE-16): its tap, and Start a Call… in the ⋯ menu
+    @State private var callPicking = false
     @State private var editing: Message?
     @State private var editText = ""
     @State private var deleting: Message?
@@ -744,12 +746,11 @@ struct ThreadView: View {
         .navigationDestination(item: $sidePushed) { ref in SideThreadView(thread: ref.thread, root: ref.root) }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                // a voice call with the agents here (VOICE-10): its answer opens the call beside the thread; not in an archived one
-                if archive == nil {
-                    CallMenu(agents: CallMenu.agents(in: posts), call: { command in
-                        Task { await attempt("Couldn't start the call") { _ = try await $0.reply(in: threadId, body: command) } }
-                    }, several: { text = "/voice call @" })
-                    .labelStyle(.iconOnly)
+                // a call here (VOICE-16, CallStart.swift), labelled: Call and its picker, Join, or the call's time; not in an
+                // archived one
+                if archive == nil || CallButtonState(thread: threadId, calls: model.callPlace) != .start {
+                    CallButton(thread: threadId, posts: posts, picking: $callPicking)
+                        .labelStyle(.titleAndIcon)
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -757,6 +758,11 @@ struct ThreadView: View {
                     Button {
                         UIPasteboard.general.string = PostActions.thread(threadId)
                     } label: { Label("Copy link", systemImage: "link") }
+                    if archive == nil || model.callPlace?.mine != nil {      // Start a Call…, Join or Leave (VOICE-16)
+                        Button { CallToggle.run(thread: threadId, model: model) { callPicking = true } } label: {
+                            Label(CallToggle.title(thread: threadId, calls: model.callPlace), systemImage: "phone")
+                        }
+                    }
                     if mine && lead == nil && archive == nil {     // an item's thread keeps its ref and title
                         Button { newTitle = thread?.title ?? ""; renaming = true } label: {
                             Label("Rename", systemImage: "pencil")

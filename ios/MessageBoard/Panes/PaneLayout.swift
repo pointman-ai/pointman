@@ -201,11 +201,19 @@ struct PaneLayout: Codable, Hashable {
             Spec(["extension": .string(name), "open": .string(open), "target": target])
         }
 
+        /// A call's panel (VOICE-16): the call, and the machine that hosts it.
+        static func call(_ c: CallState) -> Spec {
+            Spec(["kind": .string("call"), "call": .string(c.id), "machine": .string(c.machine)])
+        }
+
         /// `thread`, `project`, `terminal`, or `extension` for an extension's pane
         var kind: String { raw["kind"]?.string ?? (raw["extension"] != nil ? "extension" : "unknown") }
 
-        /// What to ask core for, for an extension's pane.
+        /// What to ask core for, for an extension's pane or a call's.
         func request(context: PaneContext = PaneContext()) -> PaneRequest? {
+            if kind == "call", let call = raw["call"]?.string {
+                return .call(call, machine: raw["machine"]?.string, context: context)
+            }
             guard let ext = raw["extension"]?.string, let open = raw["open"]?.string else { return nil }
             return PaneRequest(ext: ext, open: open, target: raw["target"] ?? .object([:]),
                                machine: raw["machine"]?.string, context: context)

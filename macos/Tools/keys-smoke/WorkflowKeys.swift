@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-// Workflows by keys (FLOW-4; James, 5179 [5994]: everything by keyboard): ⇧⌘E puts the list in the middle column with
-// the keys; j/k move and Return opens a workflow's editor, a sheet; what's typed edits its file; ⌃⌘↩ is a dry run on Test,
+// Workflows by keys (FLOW-4; James, 5179 [5994]: everything by keyboard): ⇧⌘E opens the list in a panel beside the thread
+// with the keys (FLOW-6), and again brings that panel forward; j/k move and Return opens a workflow's editor, a sheet; what's typed edits its file; ⌃⌘↩ is a dry run on Test,
 // nothing saved; ⌃⌘O and ⌘↩ show every step first and Return switches it on, saved as you from the revision read;
 // Space on a row that's off asks the same, and Esc leaves it off; an agent's draft opens beside the revision that runs,
 // and ⌘↩ accepts its own text; d d deletes after asking. A stand-in core answers, counting what's asked.
@@ -167,6 +167,8 @@ enum WorkflowFixtures {
     _ = try? await model.workspaceID(BoardV1(api))
     while nav.panels.count > 1, let other = nav.panels.tree.leaves.last { nav.panels.close(other.id) }
     nav.sidebar = .channel(3)
+    nav.show(thread: 100)
+    nav.panels.show(thread: 100)
     window.makeFirstResponder(nil)
     await settle(0.8)
     func asked(_ s: String) -> Int { hits.withLock { $0 }.filter { $0.contains(s) }.count }
@@ -176,8 +178,11 @@ enum WorkflowFixtures {
     }
     func raw(_ s: String) -> Int { WorkflowSmoke.asked.withLock { $0 }.filter { $0.contains(s) }.count }
     func saves() -> [(path: String, ifMatch: String?, text: String)] { WorkflowSmoke.saved.withLock { $0 } }
+    /// the Workflows panel, if one's open
+    func panel() -> Panel? { nav.panels.tree.leaves.first { $0.content?.shownList == .workflows } }
     func said() -> String {
-        "sidebar \(String(describing: nav.sidebar)), sheet \(window.attachedSheet != nil)\(window.attachedSheet?.attachedSheet != nil ? " + its sheet" : ""), "
+        "panels \(nav.panels.tree.leaves.map { $0.content?.label ?? "new" }), in front \(nav.panels.focusedPanel?.content?.label ?? "-"), "
+            + "sidebar \(String(describing: nav.sidebar)), sheet \(window.attachedSheet != nil)\(window.attachedSheet?.attachedSheet != nil ? " + its sheet" : ""), "
             + "asked \(hits.withLock { $0 }.filter { $0.contains("workflows") }.suffix(6)), raw \(WorkflowSmoke.asked.withLock { $0 }.suffix(4)), saves \(saves().map { "\($0.path) If-Match \($0.ifMatch ?? "-")" }), "
             + "last saved \(saves().last.map { $0.text.split(separator: "\n").prefix(2).joined(separator: " / ") } ?? "-")"
     }
@@ -186,13 +191,22 @@ enum WorkflowFixtures {
         await settle(0.6)
     }
 
-    // ⇧⌘E: the list in the middle column, read from core, the keys in it
+    // ⇧⌘E: the list in a panel beside the thread, read from core, the keys in it; the middle column as it was
     await press("shift+cmd+e", window: window, gap: 0.8)
     for _ in 0..<20 where asked("GET \(TypedJSON.path("/workflows"))") == 0 { await settle(0.25) }
     await settle(0.8)
-    check("⇧⌘E puts Workflows in the middle column, its list read from core", nav.sidebar == .workflows
+    check("⇧⌘E opens Workflows in a panel beside the thread, its list read from core, the middle column as it was",
+          nav.panels.count == 2 && nav.panels.tree.leaves.first?.content?.isThread(100) == true
+          && nav.panels.focusedPanel?.content == .list(.workflows) && nav.sidebar == .channel(3)
           && asked("GET \(TypedJSON.path("/workflows"))") >= 1, said())
     await shots("workflows-list", window)
+
+    // the thread in front, then ⇧⌘E again: the panel there is, brought forward with the keys, no second one
+    if let thread = nav.panels.tree.leaves.first { nav.panels.focus(thread.id) }
+    await settle(0.4)
+    await press("shift+cmd+e", window: window, gap: 0.8)
+    check("⇧⌘E again brings that Workflows panel forward, no second one",
+          nav.panels.count == 2 && nav.panels.focusedPanel?.content == .list(.workflows), said())
 
     // j, j and Return: the second row (PR opened → review) in its editor, a sheet, on Make
     await press("j", "j", window: window)
@@ -287,6 +301,7 @@ enum WorkflowFixtures {
     check("d d asks before deleting a workflow, and Return deletes it", askedDelete && asked("DELETE \(TypedJSON.path("/workflows/canary"))") > deletesBefore, said())
 
     WorkflowCalls.wire = wireBefore
+    if let p = panel() { nav.panels.close(p.id) }
     nav.sidebar = .channel(3)
     await settle(0.4)
 }
