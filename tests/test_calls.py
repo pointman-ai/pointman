@@ -16,7 +16,7 @@ from messageboard.server import db
 from messageboard.server.app import create_app
 from messageboard.typed import calls
 from tests.test_server import make_token
-from tests.test_terminals import device, device_key, next_of, sealed_key, sign, stream
+from tests.test_terminals import device, device_key, eventually, next_of, sealed_key, sign, stream
 from tests.test_video_panes import APP
 
 WS = "/v1/workspaces/ws_1"
@@ -278,11 +278,13 @@ def test_core_ends_a_call_no_node_took_and_one_whose_node_is_gone(core):
 
 def test_a_node_back_without_a_call_ends_it(core):
     kept, lost = live(core)["id"]["value"], live(core)["id"]["value"]
+    waiting = start(core, thread(core), machine={"value": "studio"})["id"]["value"]   # its call.start not taken yet
     with stream(core["c"], core["mac"], {**NODE, "calls": [kept]}):
         pass
     got = {x["id"]["value"]: x for x in ok(core["c"].get(f"{WS}/calls", headers=core["james"]))["calls"]}
     assert got[kept]["state"] == "STATE_LIVE"
     assert got[lost]["state"] == "STATE_ENDED" and got[lost]["endReason"] == "END_REASON_SHUTDOWN"
+    assert got[waiting]["state"] == "STATE_STARTING"
     # a node that doesn't host calls (no call.start) says nothing about them
     with stream(core["c"], core["mac"], {**NODE, "kinds": ["pane.open"]}):
         pass
@@ -305,6 +307,8 @@ def test_show_is_for_members_and_posts_in_the_thread(core):
     assert job["params"]["call"] == cid and job["params"]["post"] == shown["id"]["value"] and job["params"]["by"] == "cairn"
     assert job["params"]["blocks"][0]["chart"]["title"] == "Tests"
     mine = ok(c.post(f"{WS}/calls/{cid}:show", headers=core["james"], json={"blocks": [chart], "text": "Look"}))["post"]
+    assert c.post(f"{WS}/calls/{cid}:show", headers=core["james"],
+                  json={"blocks": [chart], "text": "/despawn cairn"}).status_code == 422
     assert mine["blocks"][0]["text"]["markdown"] == "Look"
 
 
@@ -379,3 +383,30 @@ def test_post_call_and_the_list_page(core):
 
 def stamp(t: float) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + f".{int(t % 1 * 1000):03d}Z"
+
+
+def test_a_node_back_claims_its_call_panes_by_their_call(core):
+    """A core restart or a dropped stream mid-call keeps its people in (shipwright [21534]): a node back on the stream
+    claims each call pane by its call, kept while the call is live there and its person still joined."""
+    c = core["c"]
+    relay = c.app.state.ctx.streams.panes
+    with stream(c, core["james"], APP):
+        with stream(c, core["mac"], NODE) as node:
+            call = start(core, thread(core), machine={"value": "studio"})
+            cid = call["id"]["value"]
+            report(core, cid, [])
+            ok(c.post(f"{WS}/calls/{cid}:join", headers=core["james"]))
+            body, asked = call_open(core, cid)
+            pid = ok(c.post(f"{WS}/panes", headers=core["james"],
+                            json={**body, "signed": sign(core["k"], core["fp"], **asked)}), 201)["pane"]["id"]["value"]
+            assert next_of(node, "command")["kind"] == "call.start" and next_of(node, "command")["kind"] == "pane.open"
+        eventually(lambda: relay.live[int(pid[5:])].away is not None)
+        held = {"id": pid, "call": cid, "target": {"call": cid}, "person": "james"}
+        with stream(c, core["mac"], {**NODE, "calls": [cid]}) as node:
+            node.send_json({"t": "pane_ctl", "op": "resume", "panes": [held, {**held, "call": "call_999"}]})
+            assert next_of(node, "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "close", "reason": "not held"}
+            eventually(lambda: relay.live[int(pid[5:])].away is None)
+        ok(c.post(f"{WS}/calls/{cid}:leave", headers=core["james"]))     # left: its pane isn't theirs to keep
+        with stream(c, core["mac"], {**NODE, "calls": [cid]}) as node:
+            node.send_json({"t": "pane_ctl", "op": "resume", "panes": [held]})
+            assert next_of(node, "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "close", "reason": "not held"}

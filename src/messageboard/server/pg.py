@@ -3300,8 +3300,9 @@ CREATE TABLE IF NOT EXISTS call_posts (
     post_id bigint PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
     call_id bigint NOT NULL REFERENCES calls(id) ON DELETE CASCADE
 );
--- call.started when one is made, call.ended when it ends, call.updated on any other change (calls.touch moves
--- updated_at), each in its thread's channel so only those who can see the thread get it (cairn [21502])
+-- call.started when one is made, call.ended when it ends, call.updated on any other change it shows (each moves
+-- updated_at: core's own bookkeeping, its card's and job's ids, doesn't), each in its thread's channel so only those
+-- who can see the thread get it (cairn [21502])
 CREATE OR REPLACE FUNCTION events_call() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'UPDATE' AND old.state = 'ended' THEN
@@ -3315,8 +3316,10 @@ BEGIN
 END $$;
 CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE ON calls
     FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
-CREATE OR REPLACE TRIGGER events_call AFTER INSERT OR UPDATE ON calls
+CREATE OR REPLACE TRIGGER events_call AFTER INSERT ON calls
     FOR EACH ROW EXECUTE FUNCTION events_call();
+CREATE OR REPLACE TRIGGER events_call_changed AFTER UPDATE OF updated_at ON calls
+    FOR EACH ROW WHEN (new.updated_at IS DISTINCT FROM old.updated_at) EXECUTE FUNCTION events_call();
 -- robots (EXT-83): core's own @board and @github, and each machine's node (owned_machines.node_id, a node token's:
 -- @mac)
 UPDATE members SET kind = 'robot' WHERE kind = 'agent' AND session_id IS NULL AND spawned_by IS NULL

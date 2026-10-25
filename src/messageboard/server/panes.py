@@ -968,11 +968,34 @@ class Relay:
             return None
         if claim.get("extension") != p.extension or claim.get("open") != p.pane or claim.get("person") != p.person:
             return None
+        if claim.get("call") is not None and target != {"call": claim["call"]}:   # a call's pane names its call
+            return None
         try:                                  # a group's member (EXT-65) has its machine in its key
             keys = (key_of(p.extension, p.pane, target), key_of(p.extension, p.pane, target, p.machine))
         except (TypeError, ValueError, RecursionError):
             return None
         return p if p.key in keys else None
+
+    def _calls_held(self, node, claims: list) -> set[int]:
+        """The call panes among these claims that stay (VOICE-16, shipwright [21534]): each one's call live on the
+        node's machine, with its person still joined (JoinCall, not left)."""
+        named = [c for c in claims if isinstance(c, dict) and isinstance(c.get("call"), str)
+                 and _id(c.get("id")) is not None and isinstance(c.get("person"), str)]
+        if not named or not node.machine:
+            return set()
+        conn = db.connect(self.db_path)
+        try:
+            out = set()
+            for c in named:
+                n = c["call"].removeprefix("call_")
+                if n.isdigit() and conn.execute(
+                        """SELECT 1 FROM calls k JOIN call_joins j ON j.call_id = k.id JOIN members m ON m.id = j.member_id
+                           WHERE k.id = ? AND k.state = 'live' AND k.machine = ? AND m.handle = ?""",
+                        (int(n), node.machine, c["person"])).fetchone() is not None:
+                    out.add(_id(c["id"]))
+            return out
+        finally:
+            conn.close()
 
     async def resume(self, node, claims) -> None:
         """A node back on the stream names the panes it still has open (`pane_ctl resume`, straight after its
@@ -986,8 +1009,11 @@ class Relay:
         except asyncio.TimeoutError:
             pass
         now = time.monotonic()
+        calls = await asyncio.to_thread(self._calls_held, node, claims[:MAX_CLAIMS])
         for claim in claims[:MAX_CLAIMS]:
             p = self._claimed(node, claim)
+            if p is not None and isinstance(claim, dict) and claim.get("call") is not None and p.id not in calls:
+                p = None
             if p is None:
                 if isinstance(claim, dict) and _id(claim.get("id")) is not None:
                     await node.send({"t": "pane_ctl", "id": claim["id"], "op": "close", "reason": "not held"})

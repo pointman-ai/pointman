@@ -286,7 +286,10 @@ def hello(c, workspace_id: int, machine: str, hosted: list[str], ctx=None) -> in
     keep = {convert.number(h) for h in hosted}
     n = 0
     with core_db.transaction(c):
-        for row in c.execute("SELECT * FROM calls WHERE workspace_id = ? AND machine = ? AND state <> 'ended'",
+        # (not one whose call.start is still waiting for it: it takes that next)
+        for row in c.execute("""SELECT k.* FROM calls k LEFT JOIN requests r ON r.id = k.start_job
+                                WHERE k.workspace_id = ? AND k.machine = ? AND k.state <> 'ended'
+                                  AND (k.state = 'live' OR r.status IS DISTINCT FROM 'queued')""",
                              (workspace_id, machine)).fetchall():
             if row["id"] not in keep:
                 end(c, row, "shutdown", detail=f"{machine}'s node came back without it", ctx=ctx)
@@ -465,6 +468,8 @@ def ShowCall(req: cs.ShowCallRequest, x: Call) -> cs.ShowCallResponse:
                    (row["id"], x.p.member_id)).fetchone() is None:
         raise ApiError(403, "forbidden", "only someone in the call shows things in it")
     words = req.text if req.HasField("text") and req.text.strip() else f"Shown in the call by {name_of(x.c, x.p.member_id)}"
+    if words.lstrip().startswith("/"):
+        raise ApiError(422, "invalid_request", "text: what's shown is words, never a slash command")
     made = CreatePost(posts_service_request(row, words, req.blocks), x)
     mid = convert.number(made.post.id.value)
     with core_db.transaction(x.c):

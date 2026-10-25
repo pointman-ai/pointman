@@ -473,10 +473,13 @@ def _pane_ctl(d: dict) -> Frame | None:
         for c in _list(d.get("panes"), "panes"):
             try:                          # one that isn't a claim is passed over, as core passes it over
                 claim = PaneCtl.Resume.Claim(id=ids_pb2.PaneId(value=_str(c["id"], "panes.id")),
-                                             extension=ids_pb2.ExtensionId(value=_str(c["extension"], "panes.extension")),
-                                             open=_str(c["open"], "panes.open"),
                                              target=_struct(c.get("target") or {}, "panes.target"),
                                              person=_handle(c["person"], "panes.person"))
+                if c.get("call"):   # a call's pane (VOICE-16): its call, in place of an extension and its pane
+                    claim.call.value = _str(c["call"], "panes.call")
+                else:
+                    claim.extension.value = _str(c["extension"], "panes.extension")
+                    claim.open = _str(c["open"], "panes.open")
                 if c.get("up") is not None:
                     claim.up = _int(c["up"], "panes.up")
             except (Bad, KeyError, TypeError, ValueError, AttributeError):
@@ -719,7 +722,8 @@ def _pane_ctl_out(f: S.PaneCtlFrame) -> dict | None:
             if x.HasField("signed") else None
     elif op == "resume":
         out["panes"] = [{"id": c.id.value, "extension": c.extension.value, "open": c.open, "target": as_json(c.target),
-                         "person": c.person.handle, **({"up": c.up} if c.HasField("up") else {})} for c in x.panes]
+                         "person": c.person.handle, **({"call": c.call.value} if c.HasField("call") else {}),
+                         **({"up": c.up} if c.HasField("up") else {})} for c in x.panes]
     return out
 
 
