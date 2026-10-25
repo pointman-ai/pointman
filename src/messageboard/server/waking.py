@@ -537,6 +537,11 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
         with db.transaction(conn):
             if not _claim(conn, m["id"], items):
                 continue            # its channel took one meanwhile: next look
+            if fresh := next((x for x in resident_agents(conn, every=True) if x["handle"] == handle), None):
+                # its settings as they are now, not as this look began: a person's answer that grants it a permission
+                # commits with the post that wakes it for it (MB-639: on a slow machine the wake went out without
+                # it). Where it runs stays the look's, which found its node.
+                a = {**fresh, "machine": a.get("machine")}
             if open_:
                 # its session's open: the posts go in as a new run of it
                 session_id = open_["session_id"] or known or str(uuid.uuid5(NAMESPACE, f"{handle}:{now}"))
