@@ -62,7 +62,7 @@ import httpx
 
 from ..env import env
 from ..extensions import manifest
-from . import audit, db, ext_scope, github_app
+from . import audit, avatars, db, ext_scope, github_app
 
 log = logging.getLogger("messageboard.extension_releases")
 
@@ -74,6 +74,7 @@ COMMIT = re.compile(r"^[0-9a-f]{40}$")
 MAX_TARBALL = 20 << 20                     # what core takes from GitHub for one release
 MAX_BUILD = 50 << 20                       # and for one platform's build of a compiled one
 MAX_FILES, MAX_BYTES = 2000, 50 << 20      # and what it unpacks from it
+MAX_AVATAR = 1 << 20                       # an extension's face, before core makes it a 512 px WebP
 SKIP = ("__pycache__", ".venv", ".git")
 MARKETPLACE = "https://api.pointman.ai"   # the index, unless MB_MARKETPLACE_URL says another
 INDEX_TIMEOUT = 3.0                       # what core waits for it
@@ -171,6 +172,7 @@ class Release:
     # before the release is kept, since that's inside a transaction
     tier: str | None = None
     listed: dict[str, dict | None] | None = None
+    avatar: bytes | None = None   # its robot's face (its manifest's `avatar`, EXT-85), as a 512 px WebP
 
 
 def owner_allowed(owner: str, installed: bool = True) -> bool:
@@ -363,7 +365,8 @@ def fetch(installation: int | None, repo: str, tag: str | None = None) -> Releas
         raise ReleaseError(f"{ext} has no [run], [behavior], [client] or [agent], so there's nothing for a node "
                            "to run")
     packages = _builds(installation, repo, tag, assets, got, files) if got.binary else {"": pack(files)}
-    rel = Release(ext, repo, tag, commit, got.extension.version, files["extension.toml"].decode("utf-8"), packages)
+    rel = Release(ext, repo, tag, commit, got.extension.version, files["extension.toml"].decode("utf-8"), packages,
+                  avatar=_avatar(repo, tag, got, files))
     if got.agent is not None:            # what holding its upgrade (upgrades.py) asks the index, asked now
         rel.tier = publisher_tier(repo)
         rel.listed = {}
@@ -374,6 +377,23 @@ def fetch(installation: int | None, repo: str, tag: str | None = None) -> Releas
                 except IndexDown:
                     rel.listed[dep] = None
     return rel
+
+
+def _avatar(repo: str, tag: str, got: manifest.Manifest, files: dict[str, bytes]) -> bytes | None:
+    """The face its manifest names for its robot (EXT-85), from the repo's files (a compiled one's builds needn't
+    carry it), as a 512 px WebP; a release whose face isn't there, or isn't an image, is refused."""
+    path = got.extension.avatar
+    if path is None:
+        return None
+    data = files.get(path)
+    if data is None:
+        raise ReleaseError(f"{repo} {tag}'s extension.toml names avatar {path}, which isn't in the release")
+    if len(data) > MAX_AVATAR:
+        raise ReleaseError(f"{repo} {tag}'s avatar {path} is over {MAX_AVATAR >> 20} MB")
+    try:
+        return avatars.square(data)
+    except avatars.AvatarError:
+        raise ReleaseError(f"{repo} {tag}'s avatar {path} isn't an image") from None
 
 
 def publisher_tier(repo: str) -> str:
@@ -471,12 +491,13 @@ def keep(conn, workspace_id: int, rel: Release, member_id: int | None, via: str)
                                f"({have[0]['commit_sha'][:7]}), with other files: release it as a new version", 409)
         return False
     t, kept = db.now(), 0
+    face = hashlib.sha256(rel.avatar).hexdigest() if rel.avatar else None
     for platform, (data, sha) in sorted(rel.packages.items()):
         kept += conn.execute("""INSERT INTO extension_releases (workspace_id, ext, repo, tag, commit_sha, version,
-                                    sha256, manifest, package, added_by, created_at, platform)
-                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
+                                    sha256, manifest, package, added_by, created_at, platform, avatar, avatar_sha)
+                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
                              (workspace_id, rel.ext, rel.repo, rel.tag, rel.commit, rel.version, sha, rel.manifest,
-                              data, member_id, t, platform)).rowcount
+                              data, member_id, t, platform, rel.avatar, face)).rowcount
     if not kept:
         return False                # kept a moment ago, by the same release's other delivery
     if member_id is not None:
@@ -562,10 +583,11 @@ def _repo_named(conn, workspace_id: int, ext: str, tag: str | None, taken) -> st
     raise ReleaseError(f"no {' nor '.join(where)}", 404)
 
 
-def on_release(db_path: Path, payload: dict, taken) -> None:
+def on_release(db_path: Path, payload: dict, taken, storage=None) -> None:
     """GitHub's `release` delivery: a release of a pointman-<id> repo (`released`: published, or a prerelease
     made a release; drafts and prereleases aren't) joins the catalogue of each workspace that connected
-    the installation. Runs on its own thread, as it calls GitHub; what goes wrong is logged."""
+    the installation, and its robot takes the face it brings (`storage`, EXT-85). Runs on its own thread, as it
+    calls GitHub; what goes wrong is logged."""
     release = payload.get("release") or {}
     repo = (payload.get("repository") or {}).get("full_name") or ""
     installation = (payload.get("installation") or {}).get("id")
@@ -583,9 +605,11 @@ def on_release(db_path: Path, payload: dict, taken) -> None:
         rel = fetch(installation, repo, release.get("tag_name"))
         for row in spaces:
             with db.transaction(conn):
-                if keep(conn, row["workspace_id"], rel, row["connected_by"], "github"):
-                    log.info("extensions: %s %s (%s) joined workspace %s's catalogue", rel.ext, rel.version, repo,
-                             row["workspace_id"])
+                joined = keep(conn, row["workspace_id"], rel, row["connected_by"], "github")
+            if joined:
+                log.info("extensions: %s %s (%s) joined workspace %s's catalogue", rel.ext, rel.version, repo,
+                         row["workspace_id"])
+                _face(conn, storage, row["workspace_id"], rel)
     except (ReleaseError, github_app.GitHubError) as e:
         log.warning("extensions: %s's release %s wasn't added: %s", repo, release.get("tag_name"), e)
     except Exception:  # noqa: BLE001 - a delivery's thread mustn't die silently
@@ -594,7 +618,15 @@ def on_release(db_path: Path, payload: dict, taken) -> None:
         conn.close()
 
 
-def poll(db_path: Path, taken) -> int:
+def _face(conn, storage, workspace_id: int, rel: Release) -> None:
+    """A release that brings a face gives it to its robot now (EXT-85), outside the transaction that kept it."""
+    if rel.avatar and storage is not None:
+        from . import robots
+
+        robots.face(conn, storage, workspace_id, rel.ext)
+
+
+def poll(db_path: Path, taken, storage=None) -> int:
     """Later releases of the repos core fetched without the App (a public repo, whose owner the workspace hasn't
     installed the App on): GitHub's release deliveries only reach the App's installations, so core asks every
     POLL_SECONDS. The index's card first, which has the newest release, so GitHub is only asked when there's a new
@@ -625,10 +657,12 @@ def poll(db_path: Path, taken) -> int:
                 for w, x in spaces.items():
                     if _version_key(rel.version) > x["newest"]:
                         with db.transaction(conn):
-                            if keep(conn, w, rel, x["by"], "poll"):
-                                joined += 1
-                                log.info("extensions: %s %s (%s) joined workspace %s's catalogue", rel.ext,
-                                         rel.version, repo, w)
+                            kept = keep(conn, w, rel, x["by"], "poll")
+                        if kept:
+                            joined += 1
+                            log.info("extensions: %s %s (%s) joined workspace %s's catalogue", rel.ext,
+                                     rel.version, repo, w)
+                            _face(conn, storage, w, rel)
             except (ReleaseError, github_app.GitHubError) as e:
                 log.warning("extensions: %s's newest release wasn't added: %s", repo, e)
     finally:

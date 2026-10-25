@@ -1481,6 +1481,13 @@ mod tests {
         let mut later = c["typed"].clone();
         later["command"]["priority"] = json!("PRIORITY_HIGH");
         assert_eq!(frame_of(&later), frame_of(&c["typed"]));
+        // an enum value too, with the rest of the frame kept (TYPES-22)
+        let f = read(r#"{"paneCtl":{"id":{"value":"pane_12"},"opened":{"format":"PANE_FORMAT_HOLOGRAM","title":"T","glow":1}}}"#)
+            .expect("it reads");
+        let Some(frame::Kind::PaneCtl(p)) = f.kind else { panic!("a pane_ctl: {f:?}") };
+        let Some(pane_ctl_frame::Op::Opened(o)) = p.op.as_ref() else { panic!("opened: {p:?}") };
+        assert_eq!((o.title.as_str(), o.format.to_i32()), ("T", 0));
+        assert_eq!(p.id.as_option().map(|i| i.value.as_str()), Some("pane_12"));
         // and so is a kind: a Frame with none set, which today() doesn't write
         let tomorrow = frame_of(&json!({"hologram": {"id": "h_1"}}));
         assert_eq!(tomorrow.kind, None);

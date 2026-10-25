@@ -1,0 +1,75 @@
+{
+  "kind": "call.show",
+  "params": {
+    "call": "call_12",
+    "post": "post_21540",
+    "blocks": [
+      {
+        "text": {
+          "markdown": "The release checklist"
+        }
+      },
+      {
+        "chart": {
+          "type": "stat",
+          "title": "Tests",
+          "data": {
+            "columns": [
+              "value"
+            ],
+            "rows": [
+              [
+                1584
+              ]
+            ]
+          },
+          "encoding": {
+            "y": {
+              "field": "value"
+            }
+          }
+        }
+      }
+    ],
+    "by": "cairn"
+  },
+  "typed": {
+    "callShow": {
+      "call": {
+        "value": "call_12"
+      },
+      "post": {
+        "value": "post_21540"
+      },
+      "blocks": [
+        {
+          "text": {
+            "markdown": "The release checklist"
+          }
+        },
+        {
+          "chart": {
+            "type": "TYPE_STAT",
+            "title": "Tests",
+            "data": {
+              "columns": [
+                "value"
+              ],
+              "rows": [
+                [
+                  1584.0
+                ]
+              ]
+            },
+            "encoding": {
+              "y": {
+                "field": "value"
+              }
+            }
+          }
+        }
+      ],
+      "by": "cairn"
+    }
+  }
+}

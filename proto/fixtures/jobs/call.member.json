@@ -1,0 +1,19 @@
+{
+  "kind": "call.member",
+  "params": {
+    "call": "call_12",
+    "member": "james",
+    "muted": true,
+    "hand": false
+  },
+  "typed": {
+    "callMember": {
+      "call": {
+        "value": "call_12"
+      },
+      "member": "james",
+      "muted": true,
+      "hand": false
+    }
+  }
+}

@@ -226,6 +226,32 @@ def test_threads_archived_and_restored(env):  # noqa: F811
     assert back["threadRestored"]["thread"]["id"]["value"] == thr and "archivedAt" not in back["threadRestored"]["thread"]
 
 
+def test_calls_started_updated_and_ended(env):  # noqa: F811
+    """VOICE-16: call.started, call.updated and call.ended, each with the call as it is now, in its thread's channel, so
+    only those who can see the thread get them (cairn [21502])."""
+    c, james, scene, editor, mac = env["client"], env["james"], env["scene"], env["editor"], env["mac"]
+    sql(env, "INSERT INTO node_machines (token_id, machine, bound_at) SELECT id, 'studio', 0 FROM tokens WHERE name = 'mac'")
+    dm = ok(c.post(f"{NEXT}/dms:open", headers=james, json={"members": [{"handle": "@scene"}]}))["channel"]["id"]["value"]
+    thr = new_thread(c, james, "Standup", "Calling now", channel=dm)["id"]["value"]
+    start, theirs = cursor(c, scene), cursor(c, editor)
+    call = ok(c.post(f"{NEXT}/calls:start", headers=james, json={"thread": {"value": thr},
+                                                                  "machine": {"value": "studio"}}))["call"]
+    cid = call["id"]["value"]
+    ok(c.post(f"{NEXT}/calls/{cid}:report", headers=mac, json={"members": []}))
+    ok(c.post(f"{NEXT}/calls/{cid}:end", headers=james))
+    page = since(c, scene, start)
+    [started], [updated], [ended] = of(page, "callStarted"), of(page, "callUpdated"), of(page, "callEnded")
+    assert (started["channel"]["value"], started["thread"]["value"]) == (dm, thr)
+    assert {e[k]["call"]["id"]["value"] for e, k in ((started, "callStarted"), (updated, "callUpdated"),
+                                                      (ended, "callEnded"))} == {cid}
+    assert ended["callEnded"]["call"]["endReason"] == "END_REASON_ENDED" and ended["thread"]["value"] == thr
+    assert [e["id"] for e in page["events"] if {"callStarted", "callUpdated", "callEnded"} & set(e)] == \
+        [started["id"], updated["id"], ended["id"]]
+    # who started and ended it, beside the events; and nothing at all for one who can't see the DM
+    assert str(member_id(env, "james")) in {m["id"]["value"][4:] for m in page["linked"]["members"]}
+    assert not [e for e in since(c, editor, theirs).get("events", []) if {"callStarted", "callUpdated", "callEnded"} & set(e)]
+
+
 def test_members_joining_and_changing(env):  # noqa: F811
     import time
 
@@ -335,5 +361,5 @@ def test_every_kind_is_read_back_by_a_test():
 
     text = "".join(p.read_text() for p in Path(__file__).parent.glob("test_typed_events*.py"))
     names = [f.json_name for f in Event.DESCRIPTOR.oneofs_by_name["payload"].fields]
-    assert len(names) == 42
+    assert len(names) == 45
     assert [n for n in names if f'"{n}"' not in text] == []

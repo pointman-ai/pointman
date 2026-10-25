@@ -7,6 +7,15 @@ real one is the canary alert (MB-595). The apps' screens are loupe's (MB-596), t
 
 This is the spec, MB-600. Nothing here is built yet.
 
+**Since FLOW-9 a workflow's file is a graph** ([workflow-graph.md](workflow-graph.md)): nodes, typed ports and two
+kinds of wire, checked by one function in core (workflow_graph.py) with a code, a place and a fix for each problem.
+The step list below is still taken (SaveWorkflow, ValidateWorkflow's `text` or `steps`) and kept as the graph it
+expands to, so only graph files are stored and core reads nothing else; the canary converted once, in place (its
+revisions, who saved each and the live one unchanged). Until the graph runner (FLOW-10), v1's runner runs a graph that
+is a chain of steps, as a step list expands; another graph saves off or as a draft, but isn't switched on, proposed
+or dry-run (E_NOT_A_CHAIN). GetWorkflow answers the parsed graph (derived wires marked), GetWorkflowSchema each node kind with its
+ports, and where nodes sit on the canvas is a record of its own (GetWorkflowLayout, UpdateWorkflowLayout).
+
 ## A workflow is one file
 
 Each lives in core as a TOML file, kept under revisions as a project's file is (project_files.py): the apps' editor,

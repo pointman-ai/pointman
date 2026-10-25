@@ -123,7 +123,7 @@ post = { channel = "#security", thread = "Waits", text = "Reply to this" }
 id = "w"
 wait = { for = "reply", in = "steps.say.post", from = "james", minutes = 30 }
 [[step]]
-post = { reply_to = "steps.say.post", text = "Got {{ steps.w.post }}, timed out: {{ steps.w.timed_out }}" }
+post = { reply_to = "steps.say.post", text = "Got {{ steps.w.post }}" }
 '''
 
 
@@ -151,8 +151,10 @@ def test_a_wait_for_a_reply_goes_on_when_it_comes_or_when_its_time_runs_out(env)
     workflow_runs.run_ready(conn)
     run = run_of(env, two)
     assert run["state"] == "done" and run["gave"]["w"]["timed_out"] is True
+    # a graph's wait times out by its timed_out exit, which holds no value (docs/dev/workflow-graph.md): a step list
+    # goes on from both exits, as v1 did
     last = conn.execute("SELECT body FROM messages ORDER BY id DESC LIMIT 1").fetchone()[0]
-    assert "timed out: True" in last
+    assert last.startswith("Got ")
 
 
 def test_a_step_that_cant_be_done_fails_the_run_and_ten_switch_it_off(env, monkeypatch):

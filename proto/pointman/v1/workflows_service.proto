@@ -12,6 +12,9 @@
 //   ListWorkflowEvents       GET    /v1/workspaces/{workspace}/workflows/{workflow}/events
 //   ListWorkflowRuns         GET    /v1/workspaces/{workspace}/workflows/{workflow}/runs
 //   GetWorkflowSchema        GET    /v1/workspaces/{workspace}/workflowSchema
+//   ValidateWorkflow         POST   /v1/workspaces/{workspace}/workflows:validate
+//   GetWorkflowLayout        GET    /v1/workspaces/{workspace}/workflows/{workflow}/layout
+//   UpdateWorkflowLayout     PATCH  /v1/workspaces/{workspace}/workflows/{workflow}/layout
 //
 // Webhooks still deliver to /v1/hooks/w/…, the address RekeyWorkflow gives: a sender's body is its own.
 syntax = "proto3";
@@ -87,13 +90,31 @@ service WorkflowService {
     option (pointman.v1.callers) = CALLER_NODE;
   }
 
-  // What a workflow can say, as data: each trigger and step, their fields, and what each gives the steps after it.
+  // What a workflow can say, as data: every kind of node with its ports, their types and an example; and the step
+  // list's triggers and steps, with their fields.
   rpc GetWorkflowSchema(GetWorkflowSchemaRequest) returns (GetWorkflowSchemaResponse) {
     // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
   }
+
+  // Check a workflow's file, or a step list, saving nothing: every problem with where it is and how to fix it, the
+  // graph it is, and it as a graph file. A file with errors won't save; one with only warnings will.
+  rpc ValidateWorkflow(ValidateWorkflowRequest) returns (ValidateWorkflowResponse);
+
+  // Where a workflow's nodes sit on the canvas: the same on every device. A node with no place is laid out by the
+  // apps.
+  rpc GetWorkflowLayout(GetWorkflowLayoutRequest) returns (GetWorkflowLayoutResponse) {
+    // a node reads what an agent reads (MB-549, v1nodes: thread 20439 [20667])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+
+  // Move nodes on a workflow's canvas: send only the ones that moved. It makes no revision and is never a draft, so
+  // a person's move and an agent's are the same.
+  rpc UpdateWorkflowLayout(UpdateWorkflowLayoutRequest) returns (UpdateWorkflowLayoutResponse);
 }
 
 message ListWorkflowsRequest {
@@ -117,13 +138,16 @@ message GetWorkflowResponse {
   // Its file at that revision.
   WorkflowFile file = 2;
   Linked linked = 3;  // who saved it
+  // Its file as a graph, its {{ }} refs' wires marked derived: as far as the file reads, even with problems.
+  WorkflowGraph graph = 4;
 }
 
 message SaveWorkflowRequest {
   WorkspaceId workspace = 1;
   // The workflow: its name (a new one is made), or its id.
   WorkflowRef workflow = 2 [(buf.validate.field).required = true];
-  // The whole file, TOML, at most 64 KB.
+  // The whole file, TOML, at most 64 KB: a graph ([[node]], [[edge]]), or a step list ([trigger], [[step]]), which
+  // is kept as the graph it expands to.
   string text = 3 [(buf.validate.field).string = {min_len: 1, max_bytes: 65536}];
   // The revision you read (0: only if it's new). Refused if it's changed since.
   optional int32 revision = 4 [(buf.validate.field).int32.gte = 0];
@@ -138,6 +162,9 @@ message SaveWorkflowResponse {
   bool draft = 2;
   // False for a dry run.
   bool saved = 3;
+  // What's worth a look but didn't stop it saving. A file with errors isn't saved: they come in the error's
+  // `problems`, each a WorkflowProblem.
+  repeated WorkflowProblem warnings = 4;
 }
 
 message DeleteWorkflowRequest {
@@ -155,7 +182,7 @@ message TestWorkflowRequest {
   // The event to try, as its trigger would give it: free JSON, as a sender's body is. Default: the last its trigger
   // saw, else a sample.
   optional google.protobuf.Struct event = 3;
-  // An unsaved file to try instead of the saved one, TOML.
+  // An unsaved file to try instead of the saved one, TOML: a graph or a step list.
   optional string text = 4 [(buf.validate.field).string.max_bytes = 65536];
 }
 
@@ -164,6 +191,10 @@ message TestWorkflowResponse {
   google.protobuf.Struct event = 1;
   // What each step would do, in order.
   repeated StepPreview steps = 2;
+  // Each value that would cross a wire, in order: a graph's dry run (FLOW-10).
+  repeated WorkflowGraph.WireValue wires = 3;
+  // What each node would do, each time it's reached: a graph's dry run (FLOW-10).
+  repeated WorkflowGraph.NodeOutcome nodes = 4;
 
   message StepPreview {
     // Its id in the file.
@@ -244,4 +275,50 @@ message GetWorkflowSchemaRequest {
 
 message GetWorkflowSchemaResponse {
   WorkflowSchema workflow_schema = 1;
+}
+
+message ValidateWorkflowRequest {
+  WorkspaceId workspace = 1;
+  // What to check.
+  oneof source {
+    option (buf.validate.oneof).required = true;
+    // A workflow's file, TOML: a graph ([[node]], [[edge]]) or a step list ([trigger], [[step]]).
+    string text = 2 [(buf.validate.field).string = {min_len: 1, max_bytes: 65536}];
+    // A step list, expanded to a graph.
+    WorkflowSteps steps = 3;
+  }
+}
+
+message ValidateWorkflowResponse {
+  // Every problem, errors and warnings: none, and it saves.
+  repeated WorkflowProblem problems = 1;
+  // The graph it is, as far as it reads, its {{ }} refs' wires marked derived.
+  WorkflowGraph graph = 2;
+  // It as a graph file: what a save keeps. Empty when it doesn't read as a workflow at all.
+  string text = 3;
+}
+
+message GetWorkflowLayoutRequest {
+  WorkspaceId workspace = 1;
+  // The workflow: its id or name.
+  WorkflowRef workflow = 2 [(buf.validate.field).required = true];
+}
+
+message GetWorkflowLayoutResponse {
+  WorkflowLayout layout = 1;
+  Linked linked = 2;  // who moved a node last
+}
+
+message UpdateWorkflowLayoutRequest {
+  WorkspaceId workspace = 1;
+  // The workflow: its id or name.
+  WorkflowRef workflow = 2 [(buf.validate.field).required = true];
+  // The nodes that moved, each by its id; the others keep their places.
+  WorkflowLayout layout = 3 [(buf.validate.field).required = true];
+}
+
+message UpdateWorkflowLayoutResponse {
+  // Every placed node, after the move.
+  WorkflowLayout layout = 1;
+  Linked linked = 2;  // who moved a node last
 }

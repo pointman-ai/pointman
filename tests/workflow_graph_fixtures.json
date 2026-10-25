@@ -1,0 +1,1622 @@
+[
+ {
+  "name": "Chain: morning check",
+  "graph": {
+   "nodes": [
+    {
+     "id": "t",
+     "kind": "trigger.schedule",
+     "with": {
+      "cron": "0 9 * * 1-5"
+     }
+    },
+    {
+     "id": "p",
+     "kind": "post",
+     "with": {
+      "channel": "#eng",
+      "text": "Daily check at {{ t.at }}"
+     }
+    },
+    {
+     "id": "w",
+     "kind": "wake",
+     "with": {
+      "agent": "triage",
+      "instructions": "Look at open work."
+     }
+    }
+   ],
+   "edges": [
+    [
+     "t.fire",
+     "p.in"
+    ],
+    [
+     "p.done",
+     "w.in"
+    ],
+    [
+     "p.post",
+     "w.thread"
+    ]
+   ]
+  },
+  "errors": [],
+  "warnings": []
+ },
+ {
+  "name": "Branch: alert triage",
+  "graph": {
+   "nodes": [
+    {
+     "id": "t",
+     "kind": "trigger.webhook"
+    },
+    {
+     "id": "sev",
+     "kind": "field",
+     "with": {
+      "path": "severity"
+     }
+    },
+    {
+     "id": "ttl",
+     "kind": "field",
+     "with": {
+      "path": "title"
+     }
+    },
+    {
+     "id": "i",
+     "kind": "if",
+     "with": {
+      "test": "is",
+      "b": "high"
+     }
+    },
+    {
+     "id": "w",
+     "kind": "wake",
+     "with": {
+      "agent": "oncall",
+      "instructions": "Handle this alert."
+     }
+    },
+    {
+     "id": "p",
+     "kind": "post",
+     "with": {
+      "channel": "#alerts",
+      "text": "Alert: {{ ttl.value }}"
+     }
+    }
+   ],
+   "edges": [
+    [
+     "t.fire",
+     "i.in"
+    ],
+    [
+     "t.event",
+     "sev.record"
+    ],
+    [
+     "t.event",
+     "ttl.record"
+    ],
+    [
+     "sev.value",
+     "i.a"
+    ],
+    [
+     "i.true",
+     "w.in"
+    ],
+    [
+     "i.false",
+     "p.in"
+    ]
+   ]
+  },
+  "errors": [],
+  "warnings": []
+ },
+ {
+  "name": "Parallel: two reviewers",
+  "graph": {
+   "nodes": [
+    {
+     "id": "t",
+     "kind": "trigger.event",
+     "with": {
+      "event": "item.created"
+     }
+    },
+    {
+     "id": "r",
+     "kind": "wake",
+     "with": {
+      "agent": "reviewer",
+      "instructions": "Review it."
+     }
+    },
+    {
+     "id": "c",
+     "kind": "wake",
+     "with": {
+      "agent": "security",
+      "instructions": "Check it."
+     }
+    },
+    {
+     "id": "j",
+     "kind": "join"
+    },
+    {
+     "id": "p",
+     "kind": "post",
+     "with": {
+      "channel": "#eng"
+     }
+    }
+   ],
+   "edges": [
+    [
+     "t.fire",
+     "r.in"
+    ],
+    [
+     "t.fire",
+     "c.in"
+    ],
+    [
+     "r.done",
+     "j.a"
+    ],
+    [
+     "c.done",
+     "j.b"
+    ],
+    [
+     "r.run",
+     "j.x"
+    ],
+    [
+     "c.run",
+     "j.y"
+    ],
+    [
+     "j.done",
+     "p.in"
+    ],
+    [
+     "j.merged",
+     "p.text"
+    ]
+   ]
+  },
+  "errors": [],
+  "warnings": []
+ },
+ {
+  "name": "Loop: nudge stale tasks",
+  "graph": {
+   "nodes": [
+    {
+     "id": "t",
+     "kind": "trigger.schedule",
+     "with": {
+      "cron": "0 9 * * 1"
+     }
+    },
+    {
+     "id": "g",
+     "kind": "call"
+    },
+    {
+     "id": "f",
+     "kind": "foreach"
+    },
+    {
+     "id": "n",
+     "kind": "post",
+     "with": {
+      "channel": "#tasks",
+      "text": "Stale: {{ f.item }}"
+     }
+    },
+    {
+     "id": "s",
+     "kind": "post",
+     "with": {
+      "channel": "#tasks",
+      "text": "Nudged {{ f.index }} tasks."
+     }
+    }
+   ],
+   "edges": [
+    [
+     "t.fire",
+     "g.in"
+    ],
+    [
+     "g.done",
+     "f.in"
+    ],
+    [
+     "g.items",
+     "f.list"
+    ],
+    [
+     "f.each",
+     "n.in"
+    ],
+    [
+     "n.done",
+     "f.next"
+    ],
+    [
+     "f.finished",
+     "s.in"
+    ]
+   ]
+  },
+  "errors": [],
+  "warnings": []
+ },
+ {
+  "name": "Wait: approve a deploy",
+  "graph": {
+   "nodes": [
+    {
+     "id": "t",
+     "kind": "trigger.webhook"
+    },
+    {
+     "id": "ttl",
+     "kind": "field",
+     "with": {
+      "path": "version"
+     }
+    },
+    {
+     "id": "a",
+     "kind": "ask",
+     "with": {
+      "person": "james",
+      "text": "Deploy {{ ttl.value }}?",
+      "options": [
+       "Approve",
+       "Reject"
+      ],
+      "minutes": 60
+     }
+    },
+    {
+     "id": "i",
+     "kind": "if",
+     "with": {
+      "test": "is",
+      "b": 1
+     }
+    },
+    {
+     "id": "d",
+     "kind": "post",
+     "with": {
+      "channel": "#deploys",
+      "text": "Approved."
+     }
+    },
+    {
+     "id": "s",
+     "kind": "stop"
+    },
+    {
+     "id": "n",
+     "kind": "needs_you",
+     "with": {
+      "person": "james",
+      "title": "Deploy ask unanswered"
+     }
+    }
+   ],
+   "edges": [
+    [
+     "t.fire",
+     "a.in"
+    ],
+    [
+     "t.event",
+     "ttl.record"
+    ],
+    [
+     "a.answered",
+     "i.in"
+    ],
+    [
+     "a.choice",
+     "i.a"
+    ],
+    [
+     "i.true",
+     "d.in"
+    ],
+    [
+     "i.false",
+     "s.in"
+    ],
+    [
+     "a.timed_out",
+     "n.in"
+    ]
+   ]
+  },
+  "errors": [],
+  "warnings": []
+ },
+ {
+  "name": "Canary (expanded from the step list)",
+  "graph": {
+   "nodes": [
+    {
+     "id": "t",
+     "kind": "trigger.canary"
+    },
+    {
+     "id": "say",
+     "kind": "post",
+     "with": {
+      "channel": "#security",
+      "thread": "Canary",
+      "text": "Decoy {{ t.memo }} used from {{ t.src_ip }}"
+     }
+    },
+    {
+     "id": "ask",
+     "kind": "ask",
+     "with": {
+      "person": "james",
+      "text": "Real or a test?",
+      "options": [
+       "Real",
+       "A test"
+      ]
+     }
+    },
+    {
+     "id": "real",
+     "kind": "if",
+     "with": {
+      "test": "is",
+      "b": 1
+     }
+    },
+    {
+     "id": "rotate",
+     "kind": "needs_you",
+     "with": {
+      "person": "james",
+      "title": "Rotate the keys"
+     }
+    }
+   ],
+   "edges": [
+    [
+     "t.fire",
+     "say.in"
+    ],
+    [
+     "say.done",
+     "ask.in"
+    ],
+    [
+     "ask.choice",
+     "real.a"
+    ],
+    [
+     "ask.answered",
+     "real.in"
+    ],
+    [
+     "real.true",
+     "rotate.in"
+    ]
+   ]
+  },
+  "errors": [],
+  "warnings": []
+ },
+ {
+  "name": "Reads a step that may have been skipped",
+  "graph": {
+   "nodes": [
+    {
+     "id": "t",
+     "kind": "trigger.webhook"
+    },
+    {
+     "id": "sev",
+     "kind": "field",
+     "with": {
+      "path": "severity"
+     }
+    },
+    {
+     "id": "i",
+     "kind": "if",
+     "with": {
+      "test": "is",
+      "b": "high"
+     }
+    },
+    {
+     "id": "c",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p",
+     "kind": "post",
+     "with": {
+      "text": "y"
+     }
+    }
+   ],
+   "edges": [
+    [
+     "t.fire",
+     "i.in"
+    ],
+    [
+     "t.event",
+     "sev.record"
+    ],
+    [
+     "sev.value",
+     "i.a"
+    ],
+    [
+     "i.true",
+     "c.in"
+    ],
+    [
+     "c.done",
+     "p.in"
+    ],
+    [
+     "i.false",
+     "p.in"
+    ],
+    [
+     "c.post",
+     "p.reply_to"
+    ]
+   ]
+  },
+  "errors": [
+   "E_NOT_AVAILABLE"
+  ],
+  "warnings": []
+ },
+ {
+  "name": "Reads a loop's step after it may not have run",
+  "graph": {
+   "nodes": [
+    {
+     "id": "t",
+     "kind": "trigger.schedule",
+     "with": {
+      "cron": "* * * * *"
+     }
+    },
+    {
+     "id": "g",
+     "kind": "call"
+    },
+    {
+     "id": "f",
+     "kind": "foreach"
+    },
+    {
+     "id": "n",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "s",
+     "kind": "post",
+     "with": {
+      "text": "y"
+     }
+    }
+   ],
+   "edges": [
+    [
+     "t.fire",
+     "g.in"
+    ],
+    [
+     "g.done",
+     "f.in"
+    ],
+    [
+     "g.items",
+     "f.list"
+    ],
+    [
+     "f.each",
+     "n.in"
+    ],
+    [
+     "n.done",
+     "f.next"
+    ],
+    [
+     "f.finished",
+     "s.in"
+    ],
+    [
+     "n.post",
+     "s.reply_to"
+    ]
+   ]
+  },
+  "errors": [
+   "E_NOT_AVAILABLE"
+  ],
+  "warnings": []
+ },
+ {
+  "name": "Typo in a port name",
+  "graph": {
+   "nodes": [
+    {
+     "id": "t",
+     "kind": "trigger.canary"
+    },
+    {
+     "id": "p",
+     "kind": "post"
+    }
+   ],
+   "edges": [
+    [
+     "t.fire",
+     "p.in"
+    ],
+    [
+     "t.mems",
+     "p.text"
+    ]
+   ]
+  },
+  "errors": [
+   "E_MISSING_INPUT",
+   "E_UNKNOWN_PORT"
+  ],
+  "warnings": []
+ },
+ {
+  "name": "A record wired into text",
+  "graph": {
+   "nodes": [
+    {
+     "id": "t",
+     "kind": "trigger.webhook"
+    },
+    {
+     "id": "p",
+     "kind": "post"
+    }
+   ],
+   "edges": [
+    [
+     "t.fire",
+     "p.in"
+    ],
+    [
+     "t.event",
+     "p.text"
+    ]
+   ]
+  },
+  "errors": [
+   "E_TYPE"
+  ],
+  "warnings": []
+ },
+ {
+  "name": "A wire into a who-port",
+  "graph": {
+   "nodes": [
+    {
+     "id": "t",
+     "kind": "trigger.webhook"
+    },
+    {
+     "id": "ttl",
+     "kind": "field",
+     "with": {
+      "path": "who"
+     }
+    },
+    {
+     "id": "w",
+     "kind": "wake",
+     "with": {
+      "instructions": "Hi."
+     }
+    }
+   ],
+   "edges": [
+    [
+     "t.fire",
+     "w.in"
+    ],
+    [
+     "t.event",
+     "ttl.record"
+    ],
+    [
+     "ttl.value",
+     "w.agent"
+    ]
+   ]
+  },
+  "errors": [
+   "E_LITERAL_ONLY"
+  ],
+  "warnings": []
+ },
+ {
+  "name": "A {{ }} in a who-field",
+  "graph": {
+   "nodes": [
+    {
+     "id": "t",
+     "kind": "trigger.canary"
+    },
+    {
+     "id": "n",
+     "kind": "needs_you",
+     "with": {
+      "person": "{{ t.memo }}",
+      "title": "Look"
+     }
+    }
+   ],
+   "edges": [
+    [
+     "t.fire",
+     "n.in"
+    ]
+   ]
+  },
+  "errors": [
+   "E_LITERAL_ONLY"
+  ],
+  "warnings": []
+ },
+ {
+  "name": "A step nothing leads to",
+  "graph": {
+   "nodes": [
+    {
+     "id": "t",
+     "kind": "trigger.schedule",
+     "with": {
+      "cron": "* * * * *"
+     }
+    },
+    {
+     "id": "p",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "q",
+     "kind": "post",
+     "with": {
+      "text": "y"
+     }
+    }
+   ],
+   "edges": [
+    [
+     "t.fire",
+     "p.in"
+    ]
+   ]
+  },
+  "errors": [
+   "E_UNREACHABLE",
+   "E_UNWIRED_ORDER"
+  ],
+  "warnings": []
+ },
+ {
+  "name": "Order loops with no foreach",
+  "graph": {
+   "nodes": [
+    {
+     "id": "t",
+     "kind": "trigger.schedule",
+     "with": {
+      "cron": "* * * * *"
+     }
+    },
+    {
+     "id": "p",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "q",
+     "kind": "post",
+     "with": {
+      "text": "y"
+     }
+    }
+   ],
+   "edges": [
+    [
+     "t.fire",
+     "p.in"
+    ],
+    [
+     "p.done",
+     "q.in"
+    ],
+    [
+     "q.done",
+     "p.in"
+    ]
+   ]
+  },
+  "errors": [
+   "E_CYCLE"
+  ],
+  "warnings": []
+ },
+ {
+  "name": "A loop back into in, not next",
+  "graph": {
+   "nodes": [
+    {
+     "id": "t",
+     "kind": "trigger.schedule",
+     "with": {
+      "cron": "* * * * *"
+     }
+    },
+    {
+     "id": "g",
+     "kind": "call"
+    },
+    {
+     "id": "f",
+     "kind": "foreach"
+    },
+    {
+     "id": "n",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    }
+   ],
+   "edges": [
+    [
+     "t.fire",
+     "g.in"
+    ],
+    [
+     "g.done",
+     "f.in"
+    ],
+    [
+     "g.items",
+     "f.list"
+    ],
+    [
+     "f.each",
+     "n.in"
+    ],
+    [
+     "n.done",
+     "f.in"
+    ]
+   ]
+  },
+  "errors": [
+   "E_CYCLE"
+  ],
+  "warnings": []
+ },
+ {
+  "name": "Two wires into one input",
+  "graph": {
+   "nodes": [
+    {
+     "id": "t",
+     "kind": "trigger.canary"
+    },
+    {
+     "id": "p",
+     "kind": "post"
+    }
+   ],
+   "edges": [
+    [
+     "t.fire",
+     "p.in"
+    ],
+    [
+     "t.memo",
+     "p.text"
+    ],
+    [
+     "t.src_ip",
+     "p.text"
+    ]
+   ]
+  },
+  "errors": [
+   "E_FAN_IN"
+  ],
+  "warnings": []
+ },
+ {
+  "name": "An unknown field",
+  "graph": {
+   "nodes": [
+    {
+     "id": "t",
+     "kind": "trigger.schedule",
+     "with": {
+      "cron": "* * * * *"
+     }
+    },
+    {
+     "id": "p",
+     "kind": "post",
+     "with": {
+      "chanel": "#x",
+      "text": "x"
+     }
+    }
+   ],
+   "edges": [
+    [
+     "t.fire",
+     "p.in"
+    ]
+   ]
+  },
+  "errors": [
+   "E_FIELD"
+  ],
+  "warnings": []
+ },
+ {
+  "name": "A literal of the wrong type",
+  "graph": {
+   "nodes": [
+    {
+     "id": "t",
+     "kind": "trigger.schedule",
+     "with": {
+      "cron": "* * * * *"
+     }
+    },
+    {
+     "id": "a",
+     "kind": "ask",
+     "with": {
+      "person": "james",
+      "text": "ok?",
+      "options": [
+       "Y",
+       "N"
+      ],
+      "minutes": "soon"
+     }
+    }
+   ],
+   "edges": [
+    [
+     "t.fire",
+     "a.in"
+    ]
+   ]
+  },
+  "errors": [
+   "E_LITERAL"
+  ],
+  "warnings": []
+ },
+ {
+  "name": "Too many nodes",
+  "graph": {
+   "nodes": [
+    {
+     "id": "t",
+     "kind": "trigger.schedule",
+     "with": {
+      "cron": "* * * * *"
+     }
+    },
+    {
+     "id": "p0",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p1",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p2",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p3",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p4",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p5",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p6",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p7",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p8",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p9",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p10",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p11",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p12",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p13",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p14",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p15",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p16",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p17",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p18",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p19",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p20",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p21",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p22",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p23",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p24",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p25",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p26",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p27",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p28",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p29",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p30",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p31",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p32",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p33",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p34",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p35",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p36",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p37",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p38",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p39",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p40",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p41",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p42",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p43",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p44",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p45",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p46",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p47",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p48",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p49",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "p50",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    }
+   ],
+   "edges": [
+    [
+     "t.fire",
+     "p0.in"
+    ],
+    [
+     "p0.done",
+     "p1.in"
+    ],
+    [
+     "p1.done",
+     "p2.in"
+    ],
+    [
+     "p2.done",
+     "p3.in"
+    ],
+    [
+     "p3.done",
+     "p4.in"
+    ],
+    [
+     "p4.done",
+     "p5.in"
+    ],
+    [
+     "p5.done",
+     "p6.in"
+    ],
+    [
+     "p6.done",
+     "p7.in"
+    ],
+    [
+     "p7.done",
+     "p8.in"
+    ],
+    [
+     "p8.done",
+     "p9.in"
+    ],
+    [
+     "p9.done",
+     "p10.in"
+    ],
+    [
+     "p10.done",
+     "p11.in"
+    ],
+    [
+     "p11.done",
+     "p12.in"
+    ],
+    [
+     "p12.done",
+     "p13.in"
+    ],
+    [
+     "p13.done",
+     "p14.in"
+    ],
+    [
+     "p14.done",
+     "p15.in"
+    ],
+    [
+     "p15.done",
+     "p16.in"
+    ],
+    [
+     "p16.done",
+     "p17.in"
+    ],
+    [
+     "p17.done",
+     "p18.in"
+    ],
+    [
+     "p18.done",
+     "p19.in"
+    ],
+    [
+     "p19.done",
+     "p20.in"
+    ],
+    [
+     "p20.done",
+     "p21.in"
+    ],
+    [
+     "p21.done",
+     "p22.in"
+    ],
+    [
+     "p22.done",
+     "p23.in"
+    ],
+    [
+     "p23.done",
+     "p24.in"
+    ],
+    [
+     "p24.done",
+     "p25.in"
+    ],
+    [
+     "p25.done",
+     "p26.in"
+    ],
+    [
+     "p26.done",
+     "p27.in"
+    ],
+    [
+     "p27.done",
+     "p28.in"
+    ],
+    [
+     "p28.done",
+     "p29.in"
+    ],
+    [
+     "p29.done",
+     "p30.in"
+    ],
+    [
+     "p30.done",
+     "p31.in"
+    ],
+    [
+     "p31.done",
+     "p32.in"
+    ],
+    [
+     "p32.done",
+     "p33.in"
+    ],
+    [
+     "p33.done",
+     "p34.in"
+    ],
+    [
+     "p34.done",
+     "p35.in"
+    ],
+    [
+     "p35.done",
+     "p36.in"
+    ],
+    [
+     "p36.done",
+     "p37.in"
+    ],
+    [
+     "p37.done",
+     "p38.in"
+    ],
+    [
+     "p38.done",
+     "p39.in"
+    ],
+    [
+     "p39.done",
+     "p40.in"
+    ],
+    [
+     "p40.done",
+     "p41.in"
+    ],
+    [
+     "p41.done",
+     "p42.in"
+    ],
+    [
+     "p42.done",
+     "p43.in"
+    ],
+    [
+     "p43.done",
+     "p44.in"
+    ],
+    [
+     "p44.done",
+     "p45.in"
+    ],
+    [
+     "p45.done",
+     "p46.in"
+    ],
+    [
+     "p46.done",
+     "p47.in"
+    ],
+    [
+     "p47.done",
+     "p48.in"
+    ],
+    [
+     "p48.done",
+     "p49.in"
+    ],
+    [
+     "p49.done",
+     "p50.in"
+    ]
+   ]
+  },
+  "errors": [
+   "E_LIMIT"
+  ],
+  "warnings": []
+ },
+ {
+  "name": "A join over both exits of one if",
+  "graph": {
+   "nodes": [
+    {
+     "id": "t",
+     "kind": "trigger.webhook"
+    },
+    {
+     "id": "sev",
+     "kind": "field",
+     "with": {
+      "path": "s"
+     }
+    },
+    {
+     "id": "i",
+     "kind": "if"
+    },
+    {
+     "id": "x",
+     "kind": "post",
+     "with": {
+      "text": "x"
+     }
+    },
+    {
+     "id": "y",
+     "kind": "post",
+     "with": {
+      "text": "y"
+     }
+    },
+    {
+     "id": "j",
+     "kind": "join"
+    },
+    {
+     "id": "p",
+     "kind": "post",
+     "with": {
+      "text": "z"
+     }
+    }
+   ],
+   "edges": [
+    [
+     "t.fire",
+     "i.in"
+    ],
+    [
+     "t.event",
+     "sev.record"
+    ],
+    [
+     "sev.value",
+     "i.a"
+    ],
+    [
+     "i.true",
+     "x.in"
+    ],
+    [
+     "i.false",
+     "y.in"
+    ],
+    [
+     "x.done",
+     "j.a"
+    ],
+    [
+     "y.done",
+     "j.b"
+    ],
+    [
+     "x.post",
+     "j.x"
+    ],
+    [
+     "y.post",
+     "j.y"
+    ],
+    [
+     "j.done",
+     "p.in"
+    ]
+   ]
+  },
+  "errors": [],
+  "warnings": [
+   "W_JOIN_EXITS"
+  ]
+ }
+]

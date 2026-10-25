@@ -41,6 +41,8 @@ def post_pb(q, about: dict[int, ids_pb2.ObjectId] | None = None, rows: list | No
         if o is not None and o.HasField("task"):   # tasks only: an epic or project is in its words' refs
             out.tasks.append(o.task)
     out.links.extend(q.links or [])   # pages outside Pointman (EXT-83)
+    if getattr(q, "call", None):         # a call's card, or what was shown in it (VOICE-16)
+        out.call.value = q.call
     if q.item and about and convert.number(q.item.id) in about:   # its own: carried, or its thread's
         out.item.CopyFrom(about[convert.number(q.item.id)])
     out.blocks.extend(rows or [])
@@ -173,6 +175,8 @@ def CreatePost(req: posts_service_pb2.CreatePostRequest, x: Call) -> posts_servi
                    side_of=req.side_of.value if req.HasField("side_of") else None, side=req.side,
                    also_in_thread=req.also_in_thread, item=item_key(req.task) if req.HasField("task") else None)
     author = robots.extension_robot(x.c, x.w.id, ext) if ext else None   # its own robot (EXT-83)
+    if ext:
+        robots.face(x.c, getattr(x.ctx, "storage", None), x.w.id, ext)    # with its face (EXT-85)
     q = v1_conv.post_reply(req.thread.value, body, x.request, req.request_id if req.HasField("request_id") else None,
                            x.w, x.p, x.c, x.ctx, attachments=attachments, rows=list(req.blocks), then=then,
                            author=author)
