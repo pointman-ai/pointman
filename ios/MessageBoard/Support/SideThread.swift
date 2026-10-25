@@ -378,7 +378,14 @@ struct SideThreadView: View {
             // over its posts, as a thread's title is, and staying put while they scroll, so it's always clear it's a side
             // thread (James, thread 649 [17184])
             .safeAreaInset(edge: .top, spacing: 0) { header }
-            .safeAreaInset(edge: .bottom, spacing: 0) { replyBox(proxy) }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let archive = model.archives.state(of: thread) {     // its thread is archived (MB-638): readable, no replies
+                    ArchivedBar(thread: thread, channel: model.knownThread(thread)?.channel, archive: archive)
+                } else {
+                    replyBox(proxy)
+                }
+            }
+            .environment(\.threadArchived, model.archives.state(of: thread) != nil)
             .onChange(of: posts.last?.id) { _, _ in
                 model.settleOutbox(thread, with: posts.suffix(8))
                 if landing.post == nil { withAnimation { proxy.scrollTo("bottom") } }     // a jump's post stays in view
@@ -722,7 +729,11 @@ struct SideThreadView: View {
     }
 
     private func deliver(_ id: UUID) async {
-        guard let m = await model.deliver(id, in: thread) else { return }
+        guard let m = await model.deliver(id, in: thread) else {
+            // its thread archived meanwhile (MB-638): core's words said, and the reply back in the box for when it's unarchived
+            if let post = model.outbox[thread]?.first(where: { $0.id == id }), post.archived { back(post) }
+            return
+        }
         withAnimation(.easeOut(duration: 0.2)) {
             _ = model.unqueue(id, in: thread)
             if !posts.contains(where: { $0.id == m.id }) { posts.append(m) }
@@ -797,6 +808,10 @@ struct SideThreadView: View {
             return .ignored
         }
         if PinKeys.press(id, m, sideRoot: m.id == root, model: model) { return .handled }      // ⇧P, ⌥⇧P (MB-624)
+        if let archive = model.archives.state(of: thread), ThreadArchiveKeys.changes.contains(id) {   // MB-638
+            model.notice = ThreadArchiveKeys.refused(archive, model)
+            return .handled
+        }
         switch id {
         case "post.next": return select(PostKeys.step(ids, from: selected, by: 1))
         case "post.previous": return select(PostKeys.step(ids, from: selected, by: -1))

@@ -469,14 +469,19 @@ struct CallStartSheet: ViewModifier {
     }
 }
 
-/// A thread row's menu item (ThreadMenuItems): Start a Call…, Join the Call, or Leave the Call.
+/// A thread row's menu item (ThreadMenuItems): Start a Call…, Join the Call, or Leave the Call. An archived thread
+/// starts none (StartCall refuses it, MB-638).
 struct CallMenuItem: View {
     @Environment(AppModel.self) private var model
     let thread: Int
+    var archived = false
 
     var body: some View {
-        Button { CallStartAsks.shared.ask(thread, model: model) } label: {
-            Label(CallToggle.title(thread: thread, calls: model.callPlace), systemImage: "phone")
+        let calls = model.callPlace
+        if !archived || calls?.mine != nil || calls?.live(thread: thread) != nil {
+            Button { CallStartAsks.shared.ask(thread, model: model) } label: {
+                Label(CallToggle.title(thread: thread, calls: calls), systemImage: "phone")
+            }
         }
     }
 }

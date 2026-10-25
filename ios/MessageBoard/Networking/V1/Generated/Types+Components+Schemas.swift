@@ -2341,6 +2341,56 @@ extension Components {
                 case project
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ArchiveThreadRequest`.
+        internal struct ArchiveThreadRequest: Codable, Hashable, Sendable {
+            /// The thread.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ArchiveThreadRequest/thread`.
+            internal var thread: Components.Schemas.ThreadId
+            /// - Remark: Generated from `#/components/schemas/ArchiveThreadRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `ArchiveThreadRequest`.
+            ///
+            /// - Parameters:
+            ///   - thread: The thread.
+            ///   - workspace:
+            internal init(
+                thread: Components.Schemas.ThreadId,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.thread = thread
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case thread
+                case workspace
+            }
+        }
+        /// What ArchiveThread answers: the thread, archived, with the summaries of what it links.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ArchiveThreadResponse`.
+        internal struct ArchiveThreadResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ArchiveThreadResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// - Remark: Generated from `#/components/schemas/ArchiveThreadResponse/thread`.
+            internal var thread: Components.Schemas.Thread?
+            /// Creates a new `ArchiveThreadResponse`.
+            ///
+            /// - Parameters:
+            ///   - linked:
+            ///   - thread:
+            internal init(
+                linked: Components.Schemas.Linked? = nil,
+                thread: Components.Schemas.Thread? = nil
+            ) {
+                self.linked = linked
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case linked
+                case thread
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/Ask`.
         internal struct Ask: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Ask/answer`.
@@ -3294,6 +3344,144 @@ extension Components {
                 case value
             }
         }
+        /// - Remark: Generated from `#/components/schemas/Call`.
+        internal struct Call: Codable, Hashable, Sendable {
+            /// The agents asked in (StartCall, InviteCall), whether or not they've joined yet.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Call/agents`.
+            internal var agents: [Components.Schemas.MemberId]?
+            /// Why it ended, once it has. Every call ends with one (VOICE-15).
+            ///
+            /// - Remark: Generated from `#/components/schemas/Call/endReason`.
+            internal var endReason: Components.Schemas.CallEndReason?
+            /// Unset while it's starting or live.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Call/endedAt`.
+            internal var endedAt: Foundation.Date?
+            /// Who ended it, with END_REASON_ENDED.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Call/endedBy`.
+            internal var endedBy: Components.Schemas.MemberId?
+            /// - Remark: Generated from `#/components/schemas/Call/id`.
+            internal var id: Components.Schemas.CallId?
+            /// Everyone who was ever in it, people and agents, in the order they first joined: what an ended call's card shows.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Call/joined`.
+            internal var joined: [Components.Schemas.MemberId]?
+            /// The machine whose node hosts it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Call/machine`.
+            internal var machine: Components.Schemas.MachineId?
+            /// Who's in it now, only as its node reports them (ReportCall): a person once a device of theirs has attached its call pane, an agent once its live session has joined. Empty once it has ended.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Call/members`.
+            internal var members: [Components.Schemas.CallMember]?
+            /// Its card: a post in its thread, live while the call is, then with its transcript once it has ended.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Call/post`.
+            internal var post: Components.Schemas.PostId?
+            /// - Remark: Generated from `#/components/schemas/Call/startedAt`.
+            internal var startedAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/Call/startedBy`.
+            internal var startedBy: Components.Schemas.MemberId?
+            /// - Remark: Generated from `#/components/schemas/Call/state`.
+            internal var state: Components.Schemas.CallState?
+            /// Its thread: its card is a post there, and only those who can see the thread may join (VOICE-15).
+            ///
+            /// - Remark: Generated from `#/components/schemas/Call/thread`.
+            internal var thread: Components.Schemas.ThreadId?
+            /// Creates a new `Call`.
+            ///
+            /// - Parameters:
+            ///   - agents: The agents asked in (StartCall, InviteCall), whether or not they've joined yet.
+            ///   - endReason: Why it ended, once it has. Every call ends with one (VOICE-15).
+            ///   - endedAt: Unset while it's starting or live.
+            ///   - endedBy: Who ended it, with END_REASON_ENDED.
+            ///   - id:
+            ///   - joined: Everyone who was ever in it, people and agents, in the order they first joined: what an ended call's card shows.
+            ///   - machine: The machine whose node hosts it.
+            ///   - members: Who's in it now, only as its node reports them (ReportCall): a person once a device of theirs has attached its call pane, an agent once its live session has joined. Empty once it has ended.
+            ///   - post: Its card: a post in its thread, live while the call is, then with its transcript once it has ended.
+            ///   - startedAt:
+            ///   - startedBy:
+            ///   - state:
+            ///   - thread: Its thread: its card is a post there, and only those who can see the thread may join (VOICE-15).
+            internal init(
+                agents: [Components.Schemas.MemberId]? = nil,
+                endReason: Components.Schemas.CallEndReason? = nil,
+                endedAt: Foundation.Date? = nil,
+                endedBy: Components.Schemas.MemberId? = nil,
+                id: Components.Schemas.CallId? = nil,
+                joined: [Components.Schemas.MemberId]? = nil,
+                machine: Components.Schemas.MachineId? = nil,
+                members: [Components.Schemas.CallMember]? = nil,
+                post: Components.Schemas.PostId? = nil,
+                startedAt: Foundation.Date? = nil,
+                startedBy: Components.Schemas.MemberId? = nil,
+                state: Components.Schemas.CallState? = nil,
+                thread: Components.Schemas.ThreadId? = nil
+            ) {
+                self.agents = agents
+                self.endReason = endReason
+                self.endedAt = endedAt
+                self.endedBy = endedBy
+                self.id = id
+                self.joined = joined
+                self.machine = machine
+                self.members = members
+                self.post = post
+                self.startedAt = startedAt
+                self.startedBy = startedBy
+                self.state = state
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agents
+                case endReason
+                case endedAt
+                case endedBy
+                case id
+                case joined
+                case machine
+                case members
+                case post
+                case startedAt
+                case startedBy
+                case state
+                case thread
+            }
+        }
+        /// call.end: end a call it hosts for everyone, as a person asked (EndCall).
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallEndParams`.
+        internal struct CallEndParams: Codable, Hashable, Sendable {
+            /// Who ended it, by handle.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallEndParams/by`.
+            internal var by: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CallEndParams/call`.
+            internal var call: Components.Schemas.CallId
+            /// Creates a new `CallEndParams`.
+            ///
+            /// - Parameters:
+            ///   - by: Who ended it, by handle.
+            ///   - call:
+            internal init(
+                by: Swift.String? = nil,
+                call: Components.Schemas.CallId
+            ) {
+                self.by = by
+                self.call = call
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case by
+                case call
+            }
+        }
+        /// Known values: END_REASON_UNSPECIFIED, END_REASON_ENDED, END_REASON_EMPTY, END_REASON_ERROR, END_REASON_SHUTDOWN
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallEndReason`.
+        internal typealias CallEndReason = Swift.String
         /// Any path of core's HTTP API, run inside core as if it came over HTTPS with the stream's token (or the call's own).
         ///
         /// - Remark: Generated from `#/components/schemas/CallFrame`.
@@ -3398,6 +3586,232 @@ extension Components {
                 case value
             }
         }
+        /// A call in a thread (VOICE-16, docs/dev/calls.md): calls' number.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallId`.
+        internal struct CallId: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallId/value`.
+            internal var value: Swift.String?
+            /// Creates a new `CallId`.
+            ///
+            /// - Parameters:
+            ///   - value:
+            internal init(value: Swift.String? = nil) {
+                self.value = value
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case value
+            }
+        }
+        /// call.invite: bring more agents into a call it hosts.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallInviteParams`.
+        internal struct CallInviteParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallInviteParams/agents`.
+            internal var agents: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/CallInviteParams/call`.
+            internal var call: Components.Schemas.CallId
+            /// Creates a new `CallInviteParams`.
+            ///
+            /// - Parameters:
+            ///   - agents:
+            ///   - call:
+            internal init(
+                agents: [Swift.String]? = nil,
+                call: Components.Schemas.CallId
+            ) {
+                self.agents = agents
+                self.call = call
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agents
+                case call
+            }
+        }
+        /// One member of a call now, as its node reports them.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallMember`.
+        internal struct CallMember: Codable, Hashable, Sendable {
+            /// An agent's live session, not a person's device.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallMember/agent`.
+            internal var agent: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/CallMember/hand`.
+            internal var hand: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/CallMember/joinedAt`.
+            internal var joinedAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/CallMember/member`.
+            internal var member: Components.Schemas.MemberId?
+            /// - Remark: Generated from `#/components/schemas/CallMember/muted`.
+            internal var muted: Swift.Bool?
+            /// Creates a new `CallMember`.
+            ///
+            /// - Parameters:
+            ///   - agent: An agent's live session, not a person's device.
+            ///   - hand:
+            ///   - joinedAt:
+            ///   - member:
+            ///   - muted:
+            internal init(
+                agent: Swift.Bool? = nil,
+                hand: Swift.Bool? = nil,
+                joinedAt: Foundation.Date? = nil,
+                member: Components.Schemas.MemberId? = nil,
+                muted: Swift.Bool? = nil
+            ) {
+                self.agent = agent
+                self.hand = hand
+                self.joinedAt = joinedAt
+                self.member = member
+                self.muted = muted
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agent
+                case hand
+                case joinedAt
+                case member
+                case muted
+            }
+        }
+        /// call.member: a person's mute or hand changed, or they left (their panes go).
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallMemberParams`.
+        internal struct CallMemberParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallMemberParams/call`.
+            internal var call: Components.Schemas.CallId
+            /// - Remark: Generated from `#/components/schemas/CallMemberParams/hand`.
+            internal var hand: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/CallMemberParams/left`.
+            internal var left: Swift.Bool?
+            /// Who, by handle.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallMemberParams/member`.
+            internal var member: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CallMemberParams/muted`.
+            internal var muted: Swift.Bool?
+            /// Creates a new `CallMemberParams`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - hand:
+            ///   - left:
+            ///   - member: Who, by handle.
+            ///   - muted:
+            internal init(
+                call: Components.Schemas.CallId,
+                hand: Swift.Bool? = nil,
+                left: Swift.Bool? = nil,
+                member: Swift.String? = nil,
+                muted: Swift.Bool? = nil
+            ) {
+                self.call = call
+                self.hand = hand
+                self.left = left
+                self.member = member
+                self.muted = muted
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case hand
+                case left
+                case member
+                case muted
+            }
+        }
+        /// call.show: show something on every device in the call, under the face of whoever showed it (the `block` event).
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallShowParams`.
+        internal struct CallShowParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallShowParams/blocks`.
+            internal var blocks: [Components.Schemas.Block]?
+            /// Who showed it, by handle.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallShowParams/by`.
+            internal var by: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CallShowParams/call`.
+            internal var call: Components.Schemas.CallId
+            /// The post it made in the call's thread.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallShowParams/post`.
+            internal var post: Components.Schemas.PostId?
+            /// Creates a new `CallShowParams`.
+            ///
+            /// - Parameters:
+            ///   - blocks:
+            ///   - by: Who showed it, by handle.
+            ///   - call:
+            ///   - post: The post it made in the call's thread.
+            internal init(
+                blocks: [Components.Schemas.Block]? = nil,
+                by: Swift.String? = nil,
+                call: Components.Schemas.CallId,
+                post: Components.Schemas.PostId? = nil
+            ) {
+                self.blocks = blocks
+                self.by = by
+                self.call = call
+                self.post = post
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case blocks
+                case by
+                case call
+                case post
+            }
+        }
+        /// call.start: host a call. Its people join through their call panes; its agents as live sessions.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallStartParams`.
+        internal struct CallStartParams: Codable, Hashable, Sendable {
+            /// The agents to bring in, by handle.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallStartParams/agents`.
+            internal var agents: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/CallStartParams/call`.
+            internal var call: Components.Schemas.CallId
+            /// Who started it, by handle.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallStartParams/startedBy`.
+            internal var startedBy: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CallStartParams/thread`.
+            internal var thread: Components.Schemas.ThreadId
+            /// Its workspace: the node's calls about it go there.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallStartParams/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId
+            /// Creates a new `CallStartParams`.
+            ///
+            /// - Parameters:
+            ///   - agents: The agents to bring in, by handle.
+            ///   - call:
+            ///   - startedBy: Who started it, by handle.
+            ///   - thread:
+            ///   - workspace: Its workspace: the node's calls about it go there.
+            internal init(
+                agents: [Swift.String]? = nil,
+                call: Components.Schemas.CallId,
+                startedBy: Swift.String? = nil,
+                thread: Components.Schemas.ThreadId,
+                workspace: Components.Schemas.WorkspaceId
+            ) {
+                self.agents = agents
+                self.call = call
+                self.startedBy = startedBy
+                self.thread = thread
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agents
+                case call
+                case startedBy
+                case thread
+                case workspace
+            }
+        }
+        /// Known values: STATE_UNSPECIFIED, STATE_STARTING, STATE_LIVE, STATE_ENDED
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallState`.
+        internal typealias CallState = Swift.String
         /// - Remark: Generated from `#/components/schemas/CancelFrame`.
         internal struct CancelFrame: Codable, Hashable, Sendable {
             /// The job to stop; the node reports it with PATCH /v1/node/requests/{id}.
@@ -3463,6 +3877,68 @@ extension Components {
                 case linked
             }
         }
+        /// One final caption: who said what, and when. Core keeps them only for the transcript; no sound is kept.
+        ///
+        /// - Remark: Generated from `#/components/schemas/Caption`.
+        internal struct Caption: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/Caption/at`.
+            internal var at: Foundation.Date
+            /// - Remark: Generated from `#/components/schemas/Caption/speaker`.
+            internal var speaker: Components.Schemas.MemberId
+            /// - Remark: Generated from `#/components/schemas/Caption/text`.
+            internal var text: Swift.String?
+            /// Creates a new `Caption`.
+            ///
+            /// - Parameters:
+            ///   - at:
+            ///   - speaker:
+            ///   - text:
+            internal init(
+                at: Foundation.Date,
+                speaker: Components.Schemas.MemberId,
+                text: Swift.String? = nil
+            ) {
+                self.at = at
+                self.speaker = speaker
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case at
+                case speaker
+                case text
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CaptionCallRequest`.
+        internal struct CaptionCallRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CaptionCallRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// - Remark: Generated from `#/components/schemas/CaptionCallRequest/captions`.
+            internal var captions: [Components.Schemas.Caption]
+            /// - Remark: Generated from `#/components/schemas/CaptionCallRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `CaptionCallRequest`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - captions:
+            ///   - workspace:
+            internal init(
+                call: Components.Schemas.CallId,
+                captions: [Components.Schemas.Caption],
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.call = call
+                self.captions = captions
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case captions
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CaptionCallResponse`.
+        internal typealias CaptionCallResponse = OpenAPIRuntime.OpenAPIObjectContainer
         /// Known values: CATEGORY_UNSPECIFIED, CATEGORY_TRIAGE, CATEGORY_BACKLOG, CATEGORY_TODO, CATEGORY_ACTIVE, CATEGORY_REVIEW, CATEGORY_DONE, CATEGORY_DROPPED
         ///
         /// - Remark: Generated from `#/components/schemas/Category`.
@@ -4319,6 +4795,60 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/Client`.
         internal typealias Client = Swift.String
+        /// - Remark: Generated from `#/components/schemas/CloseCallRequest`.
+        internal struct CloseCallRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CloseCallRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// What went wrong, with ERROR, in a line.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CloseCallRequest/detail`.
+            internal var detail: Swift.String?
+            /// EMPTY, ERROR or SHUTDOWN: ENDED is a person's (EndCall).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CloseCallRequest/reason`.
+            internal var reason: Components.Schemas.CallEndReason?
+            /// - Remark: Generated from `#/components/schemas/CloseCallRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `CloseCallRequest`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - detail: What went wrong, with ERROR, in a line.
+            ///   - reason: EMPTY, ERROR or SHUTDOWN: ENDED is a person's (EndCall).
+            ///   - workspace:
+            internal init(
+                call: Components.Schemas.CallId,
+                detail: Swift.String? = nil,
+                reason: Components.Schemas.CallEndReason? = nil,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.call = call
+                self.detail = detail
+                self.reason = reason
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case detail
+                case reason
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CloseCallResponse`.
+        internal struct CloseCallResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CloseCallResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// Creates a new `CloseCallResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            internal init(call: Components.Schemas.Call? = nil) {
+                self.call = call
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/CloseEngagementRequest`.
         internal struct CloseEngagementRequest: Codable, Hashable, Sendable {
             /// How long it was on screen, not counting time in the background.
@@ -6576,11 +7106,15 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/CreatePaneRequest`.
         internal struct CreatePaneRequest: Codable, Hashable, Sendable {
+            /// A call's pane (VOICE-16), in place of an extension and its pane: the node that hosts the call answers it, for a person in it (JoinCall), on that machine. Exactly one of `extension` or `call`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreatePaneRequest/call`.
+            internal var call: Components.Schemas.CallId?
             /// What you're looking at, ids only.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePaneRequest/context`.
             internal var context: Components.Schemas.PaneContext?
-            /// The extension, like linear.
+            /// The extension, like linear. None for a call's pane.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePaneRequest/extension`.
             internal var _extension: Swift.String?
@@ -6588,7 +7122,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePaneRequest/machine`.
             internal var machine: Components.Schemas.MachineId?
-            /// Which of its panes, like board.
+            /// Which of its panes, like board. None for a call's pane.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePaneRequest/open`.
             internal var open: Swift.String?
@@ -6613,16 +7147,18 @@ extension Components {
             /// Creates a new `CreatePaneRequest`.
             ///
             /// - Parameters:
+            ///   - call: A call's pane (VOICE-16), in place of an extension and its pane: the node that hosts the call answers it, for a person in it (JoinCall), on that machine. Exactly one of `extension` or `call`.
             ///   - context: What you're looking at, ids only.
-            ///   - _extension: The extension, like linear.
+            ///   - _extension: The extension, like linear. None for a call's pane.
             ///   - machine: A machine whose node runs the extension unless you say; a video or call pane names its own.
-            ///   - open: Which of its panes, like board.
+            ///   - open: Which of its panes, like board. None for a call's pane.
             ///   - openId: A video or call pane's: a random id the app picks, in its signature.
             ///   - sealedKey: A video or call pane's only: a fresh random 32-byte key, sealed to the machine's key as a terminal's is.
             ///   - signed: A video or call pane's, required: op "pane.open", extension, open, target, open_id and sealed_key_sha256.
             ///   - target: What to show, as the extension takes it (at most 4 KiB): free-form on purpose, the extension's own.
             ///   - workspace:
             internal init(
+                call: Components.Schemas.CallId? = nil,
                 context: Components.Schemas.PaneContext? = nil,
                 _extension: Swift.String? = nil,
                 machine: Components.Schemas.MachineId? = nil,
@@ -6633,6 +7169,7 @@ extension Components {
                 target: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
                 workspace: Components.Schemas.WorkspaceId? = nil
             ) {
+                self.call = call
                 self.context = context
                 self._extension = _extension
                 self.machine = machine
@@ -6644,6 +7181,7 @@ extension Components {
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
+                case call
                 case context
                 case _extension = "extension"
                 case machine
@@ -9261,6 +9799,52 @@ extension Components {
                 case title
             }
         }
+        /// - Remark: Generated from `#/components/schemas/EndCallRequest`.
+        internal struct EndCallRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EndCallRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// - Remark: Generated from `#/components/schemas/EndCallRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `EndCallRequest`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - workspace:
+            internal init(
+                call: Components.Schemas.CallId,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.call = call
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/EndCallResponse`.
+        internal struct EndCallResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EndCallResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// - Remark: Generated from `#/components/schemas/EndCallResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `EndCallResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - linked:
+            internal init(
+                call: Components.Schemas.Call? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.call = call
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case linked
+            }
+        }
         /// A visit (engage.py; thread 9495): a person opened a thread or a task, from somewhere, and stayed a while. What it counts ranks search and suggestions.
         ///
         /// - Remark: Generated from `#/components/schemas/Engagement`.
@@ -9530,6 +10114,12 @@ extension Components {
             internal var approvalCreated: Components.Schemas.EventApprovalCreated?
             /// - Remark: Generated from `#/components/schemas/Event/approvalUpdated`.
             internal var approvalUpdated: Components.Schemas.EventApprovalUpdated?
+            /// - Remark: Generated from `#/components/schemas/Event/callEnded`.
+            internal var callEnded: Components.Schemas.EventCallEnded?
+            /// - Remark: Generated from `#/components/schemas/Event/callStarted`.
+            internal var callStarted: Components.Schemas.EventCallStarted?
+            /// - Remark: Generated from `#/components/schemas/Event/callUpdated`.
+            internal var callUpdated: Components.Schemas.EventCallUpdated?
             /// The channel it happened in, when it's one's: only its viewers (a DM's members) get it.
             ///
             /// - Remark: Generated from `#/components/schemas/Event/channel`.
@@ -9602,12 +10192,16 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Event/thread`.
             internal var thread: Components.Schemas.ThreadId?
+            /// - Remark: Generated from `#/components/schemas/Event/threadArchived`.
+            internal var threadArchived: Components.Schemas.EventThreadArchived?
             /// - Remark: Generated from `#/components/schemas/Event/threadCreated`.
             internal var threadCreated: Components.Schemas.EventThreadCreated?
             /// - Remark: Generated from `#/components/schemas/Event/threadPresent`.
             internal var threadPresent: Components.Schemas.EventThreadPresent?
             /// - Remark: Generated from `#/components/schemas/Event/threadRead`.
             internal var threadRead: Components.Schemas.EventThreadRead?
+            /// - Remark: Generated from `#/components/schemas/Event/threadRestored`.
+            internal var threadRestored: Components.Schemas.EventThreadRestored?
             /// - Remark: Generated from `#/components/schemas/Event/threadStatus`.
             internal var threadStatus: Components.Schemas.EventThreadStatus?
             /// - Remark: Generated from `#/components/schemas/Event/time`.
@@ -9624,6 +10218,9 @@ extension Components {
             ///   - agentUpdated:
             ///   - approvalCreated:
             ///   - approvalUpdated:
+            ///   - callEnded:
+            ///   - callStarted:
+            ///   - callUpdated:
             ///   - channel: The channel it happened in, when it's one's: only its viewers (a DM's members) get it.
             ///   - channelDeleted:
             ///   - channelRestored:
@@ -9658,9 +10255,11 @@ extension Components {
             ///   - sideUpdated:
             ///   - themesUpdated:
             ///   - thread: The thread it's about, when it's one's.
+            ///   - threadArchived:
             ///   - threadCreated:
             ///   - threadPresent:
             ///   - threadRead:
+            ///   - threadRestored:
             ///   - threadStatus:
             ///   - time:
             ///   - todayUpdated:
@@ -9670,6 +10269,9 @@ extension Components {
                 agentUpdated: Components.Schemas.EventAgentUpdated? = nil,
                 approvalCreated: Components.Schemas.EventApprovalCreated? = nil,
                 approvalUpdated: Components.Schemas.EventApprovalUpdated? = nil,
+                callEnded: Components.Schemas.EventCallEnded? = nil,
+                callStarted: Components.Schemas.EventCallStarted? = nil,
+                callUpdated: Components.Schemas.EventCallUpdated? = nil,
                 channel: Components.Schemas.ChannelId? = nil,
                 channelDeleted: Components.Schemas.EventChannelDeleted? = nil,
                 channelRestored: Components.Schemas.EventChannelRestored? = nil,
@@ -9704,9 +10306,11 @@ extension Components {
                 sideUpdated: Components.Schemas.EventSideUpdated? = nil,
                 themesUpdated: Components.Schemas.EventThemesUpdated? = nil,
                 thread: Components.Schemas.ThreadId? = nil,
+                threadArchived: Components.Schemas.EventThreadArchived? = nil,
                 threadCreated: Components.Schemas.EventThreadCreated? = nil,
                 threadPresent: Components.Schemas.EventThreadPresent? = nil,
                 threadRead: Components.Schemas.EventThreadRead? = nil,
+                threadRestored: Components.Schemas.EventThreadRestored? = nil,
                 threadStatus: Components.Schemas.EventThreadStatus? = nil,
                 time: Foundation.Date? = nil,
                 todayUpdated: Components.Schemas.EventTodayUpdated? = nil,
@@ -9716,6 +10320,9 @@ extension Components {
                 self.agentUpdated = agentUpdated
                 self.approvalCreated = approvalCreated
                 self.approvalUpdated = approvalUpdated
+                self.callEnded = callEnded
+                self.callStarted = callStarted
+                self.callUpdated = callUpdated
                 self.channel = channel
                 self.channelDeleted = channelDeleted
                 self.channelRestored = channelRestored
@@ -9750,9 +10357,11 @@ extension Components {
                 self.sideUpdated = sideUpdated
                 self.themesUpdated = themesUpdated
                 self.thread = thread
+                self.threadArchived = threadArchived
                 self.threadCreated = threadCreated
                 self.threadPresent = threadPresent
                 self.threadRead = threadRead
+                self.threadRestored = threadRestored
                 self.threadStatus = threadStatus
                 self.time = time
                 self.todayUpdated = todayUpdated
@@ -9763,6 +10372,9 @@ extension Components {
                 case agentUpdated
                 case approvalCreated
                 case approvalUpdated
+                case callEnded
+                case callStarted
+                case callUpdated
                 case channel
                 case channelDeleted
                 case channelRestored
@@ -9797,9 +10409,11 @@ extension Components {
                 case sideUpdated
                 case themesUpdated
                 case thread
+                case threadArchived
                 case threadCreated
                 case threadPresent
                 case threadRead
+                case threadRestored
                 case threadStatus
                 case time
                 case todayUpdated
@@ -9856,6 +10470,57 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case approval
+            }
+        }
+        /// A call ended, with its reason; its card holds the transcript.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventCallEnded`.
+        internal struct EventCallEnded: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventCallEnded/call`.
+            internal var call: Components.Schemas.Call?
+            /// Creates a new `EventCallEnded`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            internal init(call: Components.Schemas.Call? = nil) {
+                self.call = call
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+            }
+        }
+        /// A call started in the thread (VOICE-16): as it is now, starting.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventCallStarted`.
+        internal struct EventCallStarted: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventCallStarted/call`.
+            internal var call: Components.Schemas.Call?
+            /// Creates a new `EventCallStarted`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            internal init(call: Components.Schemas.Call? = nil) {
+                self.call = call
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+            }
+        }
+        /// A call changed: live, someone in or out, a mute or a hand.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventCallUpdated`.
+        internal struct EventCallUpdated: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventCallUpdated/call`.
+            internal var call: Components.Schemas.Call?
+            /// Creates a new `EventCallUpdated`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            internal init(call: Components.Schemas.Call? = nil) {
+                self.call = call
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
             }
         }
         /// A channel deleted (Event.channel): take it and its threads away.
@@ -10733,6 +11398,23 @@ extension Components {
                 case version
             }
         }
+        /// A thread archived (MB-638): as it is now, with archived_at and archived_by. Nothing changes in it until it's restored.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventThreadArchived`.
+        internal struct EventThreadArchived: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventThreadArchived/thread`.
+            internal var thread: Components.Schemas.Thread?
+            /// Creates a new `EventThreadArchived`.
+            ///
+            /// - Parameters:
+            ///   - thread:
+            internal init(thread: Components.Schemas.Thread? = nil) {
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case thread
+            }
+        }
         /// A thread started: its first post, as it is now.
         ///
         /// - Remark: Generated from `#/components/schemas/EventThreadCreated`.
@@ -10806,6 +11488,23 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case counts
                 case readThrough
+            }
+        }
+        /// An archived thread restored: as it is now, open again.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventThreadRestored`.
+        internal struct EventThreadRestored: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/EventThreadRestored/thread`.
+            internal var thread: Components.Schemas.Thread?
+            /// Creates a new `EventThreadRestored`.
+            ///
+            /// - Parameters:
+            ///   - thread:
+            internal init(thread: Components.Schemas.Thread? = nil) {
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case thread
             }
         }
         /// What's going on in the thread changed: one line per member at work in it now.
@@ -13355,6 +14054,29 @@ extension Components {
                 case linked
             }
         }
+        /// - Remark: Generated from `#/components/schemas/GetCallResponse`.
+        internal struct GetCallResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/GetCallResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// - Remark: Generated from `#/components/schemas/GetCallResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `GetCallResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - linked:
+            internal init(
+                call: Components.Schemas.Call? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.call = call
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case linked
+            }
+        }
         /// What GetChannel answers: the channel, with the summaries of what it links.
         ///
         /// - Remark: Generated from `#/components/schemas/GetChannelResponse`.
@@ -15762,6 +16484,58 @@ extension Components {
                 case scope
             }
         }
+        /// - Remark: Generated from `#/components/schemas/InviteCallRequest`.
+        internal struct InviteCallRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/InviteCallRequest/agents`.
+            internal var agents: [Components.Schemas.MemberRef]
+            /// - Remark: Generated from `#/components/schemas/InviteCallRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// - Remark: Generated from `#/components/schemas/InviteCallRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `InviteCallRequest`.
+            ///
+            /// - Parameters:
+            ///   - agents:
+            ///   - call:
+            ///   - workspace:
+            internal init(
+                agents: [Components.Schemas.MemberRef],
+                call: Components.Schemas.CallId,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.agents = agents
+                self.call = call
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agents
+                case call
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/InviteCallResponse`.
+        internal struct InviteCallResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/InviteCallResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// - Remark: Generated from `#/components/schemas/InviteCallResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `InviteCallResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - linked:
+            internal init(
+                call: Components.Schemas.Call? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.call = call
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case linked
+            }
+        }
         /// Any initiative, project, epic or task: what needs and relates point at.
         ///
         /// - Remark: Generated from `#/components/schemas/ItemRef`.
@@ -15937,6 +16711,16 @@ extension Components {
             internal var agentsMove: Components.Schemas.AgentsMoveParams?
             /// - Remark: Generated from `#/components/schemas/JobParams/agentsRegister`.
             internal var agentsRegister: Components.Schemas.AgentsRegisterParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/callEnd`.
+            internal var callEnd: Components.Schemas.CallEndParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/callInvite`.
+            internal var callInvite: Components.Schemas.CallInviteParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/callMember`.
+            internal var callMember: Components.Schemas.CallMemberParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/callShow`.
+            internal var callShow: Components.Schemas.CallShowParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/callStart`.
+            internal var callStart: Components.Schemas.CallStartParams?
             /// - Remark: Generated from `#/components/schemas/JobParams/credentialCode`.
             internal var credentialCode: Components.Schemas.CredentialCodeParams?
             /// - Remark: Generated from `#/components/schemas/JobParams/credentialSignIn`.
@@ -16011,6 +16795,11 @@ extension Components {
             ///   - agentWake:
             ///   - agentsMove:
             ///   - agentsRegister:
+            ///   - callEnd:
+            ///   - callInvite:
+            ///   - callMember:
+            ///   - callShow:
+            ///   - callStart:
             ///   - credentialCode:
             ///   - credentialSignIn:
             ///   - credentialWait:
@@ -16049,6 +16838,11 @@ extension Components {
                 agentWake: Components.Schemas.AgentWakeParams? = nil,
                 agentsMove: Components.Schemas.AgentsMoveParams? = nil,
                 agentsRegister: Components.Schemas.AgentsRegisterParams? = nil,
+                callEnd: Components.Schemas.CallEndParams? = nil,
+                callInvite: Components.Schemas.CallInviteParams? = nil,
+                callMember: Components.Schemas.CallMemberParams? = nil,
+                callShow: Components.Schemas.CallShowParams? = nil,
+                callStart: Components.Schemas.CallStartParams? = nil,
                 credentialCode: Components.Schemas.CredentialCodeParams? = nil,
                 credentialSignIn: Components.Schemas.CredentialSignInParams? = nil,
                 credentialWait: Components.Schemas.CredentialWaitParams? = nil,
@@ -16087,6 +16881,11 @@ extension Components {
                 self.agentWake = agentWake
                 self.agentsMove = agentsMove
                 self.agentsRegister = agentsRegister
+                self.callEnd = callEnd
+                self.callInvite = callInvite
+                self.callMember = callMember
+                self.callShow = callShow
+                self.callStart = callStart
                 self.credentialCode = credentialCode
                 self.credentialSignIn = credentialSignIn
                 self.credentialWait = credentialWait
@@ -16126,6 +16925,11 @@ extension Components {
                 case agentWake
                 case agentsMove
                 case agentsRegister
+                case callEnd
+                case callInvite
+                case callMember
+                case callShow
+                case callStart
                 case credentialCode
                 case credentialSignIn
                 case credentialWait
@@ -16377,6 +17181,52 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/JobState`.
         internal typealias JobState = Swift.String
+        /// - Remark: Generated from `#/components/schemas/JoinCallRequest`.
+        internal struct JoinCallRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/JoinCallRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// - Remark: Generated from `#/components/schemas/JoinCallRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `JoinCallRequest`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - workspace:
+            internal init(
+                call: Components.Schemas.CallId,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.call = call
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/JoinCallResponse`.
+        internal struct JoinCallResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/JoinCallResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// - Remark: Generated from `#/components/schemas/JoinCallResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `JoinCallResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - linked:
+            internal init(
+                call: Components.Schemas.Call? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.call = call
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case linked
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/JoinDeviceRequest`.
         internal struct JoinDeviceRequest: Codable, Hashable, Sendable {
             /// The device to let in.
@@ -16733,6 +17583,52 @@ extension Components {
                 case title
             }
         }
+        /// - Remark: Generated from `#/components/schemas/LeaveCallRequest`.
+        internal struct LeaveCallRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/LeaveCallRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// - Remark: Generated from `#/components/schemas/LeaveCallRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `LeaveCallRequest`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - workspace:
+            internal init(
+                call: Components.Schemas.CallId,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.call = call
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/LeaveCallResponse`.
+        internal struct LeaveCallResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/LeaveCallResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// - Remark: Generated from `#/components/schemas/LeaveCallResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `LeaveCallResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - linked:
+            internal init(
+                call: Components.Schemas.Call? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.call = call
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case linked
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/LeaveDeviceRequest`.
         internal struct LeaveDeviceRequest: Codable, Hashable, Sendable {
             /// The device to take out.
@@ -17066,6 +17962,35 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case available
+                case linked
+                case page
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ListCallsResponse`.
+        internal struct ListCallsResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ListCallsResponse/calls`.
+            internal var calls: [Components.Schemas.Call]?
+            /// - Remark: Generated from `#/components/schemas/ListCallsResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// - Remark: Generated from `#/components/schemas/ListCallsResponse/page`.
+            internal var page: Components.Schemas.PageInfo?
+            /// Creates a new `ListCallsResponse`.
+            ///
+            /// - Parameters:
+            ///   - calls:
+            ///   - linked:
+            ///   - page:
+            internal init(
+                calls: [Components.Schemas.Call]? = nil,
+                linked: Components.Schemas.Linked? = nil,
+                page: Components.Schemas.PageInfo? = nil
+            ) {
+                self.calls = calls
+                self.linked = linked
+                self.page = page
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case calls
                 case linked
                 case page
             }
@@ -20883,6 +21808,10 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/NodeHelloFrame`.
         internal struct NodeHelloFrame: Codable, Hashable, Sendable {
+            /// The calls it hosts now (VOICE-16): core ends its machine's other live calls (END_REASON_SHUTDOWN), the ones a restart lost (cairn, #pm-voice 21420 [21465]).
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeHelloFrame/calls`.
+            internal var calls: [Components.Schemas.CallId]?
             /// The computer it runs on: commands meant for a machine go only to a node on it.
             ///
             /// - Remark: Generated from `#/components/schemas/NodeHelloFrame/machine`.
@@ -20904,18 +21833,21 @@ extension Components {
             /// Creates a new `NodeHelloFrame`.
             ///
             /// - Parameters:
+            ///   - calls: The calls it hosts now (VOICE-16): core ends its machine's other live calls (END_REASON_SHUTDOWN), the ones a restart lost (cairn, #pm-voice 21420 [21465]).
             ///   - machine: The computer it runs on: commands meant for a machine go only to a node on it.
             ///   - node: What it goes by, like studio. Core keeps 64 characters.
             ///   - offer:
             ///   - _protocol: The protocol it speaks: 2.
             ///   - version: The node's version. Core keeps 32 characters.
             internal init(
+                calls: [Components.Schemas.CallId]? = nil,
                 machine: Components.Schemas.MachineId? = nil,
                 node: Swift.String? = nil,
                 offer: Components.Schemas.NodeOffer? = nil,
                 _protocol: Swift.Int64? = nil,
                 version: Swift.String? = nil
             ) {
+                self.calls = calls
                 self.machine = machine
                 self.node = node
                 self.offer = offer
@@ -20923,6 +21855,7 @@ extension Components {
                 self.version = version
             }
             internal enum CodingKeys: String, CodingKey {
+                case calls
                 case machine
                 case node
                 case offer
@@ -23829,15 +24762,21 @@ extension Components {
                 case tabs
             }
         }
-        /// pane.open: an extension's pane opened for a person, beside a thread.
+        /// pane.open: an extension's pane opened for a person, beside a thread, or a call's (VOICE-16).
         ///
         /// - Remark: Generated from `#/components/schemas/PaneOpenParams`.
         internal struct PaneOpenParams: Codable, Hashable, Sendable {
+            /// A call's pane (CreatePane with `call`): its signed open names the call too.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneOpenParams/call`.
+            internal var call: Components.Schemas.CallId?
             /// - Remark: Generated from `#/components/schemas/PaneOpenParams/context`.
             internal var context: Components.Schemas.PaneOpenParamsContext?
+            /// None for a call's pane.
+            ///
             /// - Remark: Generated from `#/components/schemas/PaneOpenParams/extension`.
-            internal var _extension: Components.Schemas.ExtensionId
-            /// The manifest's pane.
+            internal var _extension: Components.Schemas.ExtensionId?
+            /// The manifest's pane. None for a call's pane.
             ///
             /// - Remark: Generated from `#/components/schemas/PaneOpenParams/open`.
             internal var open: Swift.String?
@@ -23860,9 +24799,10 @@ extension Components {
             /// Creates a new `PaneOpenParams`.
             ///
             /// - Parameters:
+            ///   - call: A call's pane (CreatePane with `call`): its signed open names the call too.
             ///   - context:
-            ///   - _extension:
-            ///   - open: The manifest's pane.
+            ///   - _extension: None for a call's pane.
+            ///   - open: The manifest's pane. None for a call's pane.
             ///   - openId:
             ///   - pane:
             ///   - sealedKey: Video and call panes: the app's key sealed for this machine, and its signed open.
@@ -23870,8 +24810,9 @@ extension Components {
             ///   - target: What to open: the extension's own (free-form).
             ///   - viewer:
             internal init(
+                call: Components.Schemas.CallId? = nil,
                 context: Components.Schemas.PaneOpenParamsContext? = nil,
-                _extension: Components.Schemas.ExtensionId,
+                _extension: Components.Schemas.ExtensionId? = nil,
                 open: Swift.String? = nil,
                 openId: Swift.String? = nil,
                 pane: Components.Schemas.PaneId,
@@ -23880,6 +24821,7 @@ extension Components {
                 target: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
                 viewer: Components.Schemas.PaneOpenParamsViewer? = nil
             ) {
+                self.call = call
                 self.context = context
                 self._extension = _extension
                 self.open = open
@@ -23891,6 +24833,7 @@ extension Components {
                 self.viewer = viewer
             }
             internal enum CodingKeys: String, CodingKey {
+                case call
                 case context
                 case _extension = "extension"
                 case open
@@ -24543,6 +25486,10 @@ extension Components {
             internal var author: Components.Schemas.MemberId?
             /// - Remark: Generated from `#/components/schemas/Post/blocks`.
             internal var blocks: [Components.Schemas.Block]?
+            /// The call it's about (VOICE-16): the call's card, or something shown in it (ShowCall).
+            ///
+            /// - Remark: Generated from `#/components/schemas/Post/call`.
+            internal var call: Components.Schemas.CallId?
             /// - Remark: Generated from `#/components/schemas/Post/createdAt`.
             internal var createdAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Post/editedAt`.
@@ -24579,6 +25526,7 @@ extension Components {
             ///   - alsoInThread:
             ///   - author:
             ///   - blocks:
+            ///   - call: The call it's about (VOICE-16): the call's card, or something shown in it (ShowCall).
             ///   - createdAt:
             ///   - editedAt:
             ///   - id:
@@ -24593,6 +25541,7 @@ extension Components {
                 alsoInThread: Swift.Bool? = nil,
                 author: Components.Schemas.MemberId? = nil,
                 blocks: [Components.Schemas.Block]? = nil,
+                call: Components.Schemas.CallId? = nil,
                 createdAt: Foundation.Date? = nil,
                 editedAt: Foundation.Date? = nil,
                 id: Components.Schemas.PostId? = nil,
@@ -24607,6 +25556,7 @@ extension Components {
                 self.alsoInThread = alsoInThread
                 self.author = author
                 self.blocks = blocks
+                self.call = call
                 self.createdAt = createdAt
                 self.editedAt = editedAt
                 self.id = id
@@ -24622,6 +25572,7 @@ extension Components {
                 case alsoInThread
                 case author
                 case blocks
+                case call
                 case createdAt
                 case editedAt
                 case id
@@ -27149,6 +28100,52 @@ extension Components {
                 case status
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ReportCallRequest`.
+        internal struct ReportCallRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ReportCallRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// Everyone in the call now: core replaces its members with these.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ReportCallRequest/members`.
+            internal var members: [Components.Schemas.CallMember]?
+            /// - Remark: Generated from `#/components/schemas/ReportCallRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `ReportCallRequest`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - members: Everyone in the call now: core replaces its members with these.
+            ///   - workspace:
+            internal init(
+                call: Components.Schemas.CallId,
+                members: [Components.Schemas.CallMember]? = nil,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.call = call
+                self.members = members
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case members
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ReportCallResponse`.
+        internal struct ReportCallResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ReportCallResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// Creates a new `ReportCallResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            internal init(call: Components.Schemas.Call? = nil) {
+                self.call = call
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+            }
+        }
         /// rescan: the extension watching the dailies folder looks through it again.
         ///
         /// - Remark: Generated from `#/components/schemas/RescanParams`.
@@ -27287,6 +28284,56 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case linked
                 case project
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/RestoreThreadRequest`.
+        internal struct RestoreThreadRequest: Codable, Hashable, Sendable {
+            /// The thread.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RestoreThreadRequest/thread`.
+            internal var thread: Components.Schemas.ThreadId
+            /// - Remark: Generated from `#/components/schemas/RestoreThreadRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `RestoreThreadRequest`.
+            ///
+            /// - Parameters:
+            ///   - thread: The thread.
+            ///   - workspace:
+            internal init(
+                thread: Components.Schemas.ThreadId,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.thread = thread
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case thread
+                case workspace
+            }
+        }
+        /// What RestoreThread answers: the thread, open again, with the summaries of what it links.
+        ///
+        /// - Remark: Generated from `#/components/schemas/RestoreThreadResponse`.
+        internal struct RestoreThreadResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RestoreThreadResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// - Remark: Generated from `#/components/schemas/RestoreThreadResponse/thread`.
+            internal var thread: Components.Schemas.Thread?
+            /// Creates a new `RestoreThreadResponse`.
+            ///
+            /// - Parameters:
+            ///   - linked:
+            ///   - thread:
+            internal init(
+                linked: Components.Schemas.Linked? = nil,
+                thread: Components.Schemas.Thread? = nil
+            ) {
+                self.linked = linked
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case linked
+                case thread
             }
         }
         /// - Remark: Generated from `#/components/schemas/RevealSecretRequest`.
@@ -28760,6 +29807,70 @@ extension Components {
                 case linked
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ShowCallRequest`.
+        internal struct ShowCallRequest: Codable, Hashable, Sendable {
+            /// What to show: a post's, a task's or a file's block, a chart, anything a post holds.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShowCallRequest/blocks`.
+            internal var blocks: [Components.Schemas.Block]
+            /// - Remark: Generated from `#/components/schemas/ShowCallRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// Its words in the thread; core writes a line naming who showed it when there are none.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShowCallRequest/text`.
+            internal var text: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ShowCallRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `ShowCallRequest`.
+            ///
+            /// - Parameters:
+            ///   - blocks: What to show: a post's, a task's or a file's block, a chart, anything a post holds.
+            ///   - call:
+            ///   - text: Its words in the thread; core writes a line naming who showed it when there are none.
+            ///   - workspace:
+            internal init(
+                blocks: [Components.Schemas.Block],
+                call: Components.Schemas.CallId,
+                text: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.blocks = blocks
+                self.call = call
+                self.text = text
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case blocks
+                case call
+                case text
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ShowCallResponse`.
+        internal struct ShowCallResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ShowCallResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// The post it made in the call's thread, `call` set.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ShowCallResponse/post`.
+            internal var post: Components.Schemas.Post?
+            /// Creates a new `ShowCallResponse`.
+            ///
+            /// - Parameters:
+            ///   - linked:
+            ///   - post: The post it made in the call's thread, `call` set.
+            internal init(
+                linked: Components.Schemas.Linked? = nil,
+                post: Components.Schemas.Post? = nil
+            ) {
+                self.linked = linked
+                self.post = post
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case linked
+                case post
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/SideThread`.
         internal struct SideThread: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/SideThread/count`.
@@ -29230,6 +30341,70 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case value
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/StartCallRequest`.
+        internal struct StartCallRequest: Codable, Hashable, Sendable {
+            /// The agents to bring in, from the start.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StartCallRequest/agents`.
+            internal var agents: [Components.Schemas.MemberRef]?
+            /// The machine whose node hosts it, unless core's default.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StartCallRequest/machine`.
+            internal var machine: Components.Schemas.MachineId?
+            /// The thread it's in.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StartCallRequest/thread`.
+            internal var thread: Components.Schemas.ThreadId
+            /// - Remark: Generated from `#/components/schemas/StartCallRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `StartCallRequest`.
+            ///
+            /// - Parameters:
+            ///   - agents: The agents to bring in, from the start.
+            ///   - machine: The machine whose node hosts it, unless core's default.
+            ///   - thread: The thread it's in.
+            ///   - workspace:
+            internal init(
+                agents: [Components.Schemas.MemberRef]? = nil,
+                machine: Components.Schemas.MachineId? = nil,
+                thread: Components.Schemas.ThreadId,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.agents = agents
+                self.machine = machine
+                self.thread = thread
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agents
+                case machine
+                case thread
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/StartCallResponse`.
+        internal struct StartCallResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/StartCallResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// - Remark: Generated from `#/components/schemas/StartCallResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `StartCallResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - linked:
+            internal init(
+                call: Components.Schemas.Call? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.call = call
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case linked
             }
         }
         /// An item's state: one of its kind's.
@@ -31093,6 +32268,14 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/Thread`.
         internal struct Thread: Codable, Hashable, Sendable {
+            /// Archived (MB-638): it reads as before, but nothing changes in it, no posts, edits, reactions, link pins or new title, until a person restores it. Unset: open.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Thread/archivedAt`.
+            internal var archivedAt: Foundation.Date?
+            /// Who archived it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Thread/archivedBy`.
+            internal var archivedBy: Components.Schemas.MemberId?
             /// - Remark: Generated from `#/components/schemas/Thread/channel`.
             internal var channel: Components.Schemas.ChannelId?
             /// - Remark: Generated from `#/components/schemas/Thread/createdAt`.
@@ -31144,6 +32327,8 @@ extension Components {
             /// Creates a new `Thread`.
             ///
             /// - Parameters:
+            ///   - archivedAt: Archived (MB-638): it reads as before, but nothing changes in it, no posts, edits, reactions, link pins or new title, until a person restores it. Unset: open.
+            ///   - archivedBy: Who archived it.
             ///   - channel:
             ///   - createdAt:
             ///   - fileCount: files on its first post
@@ -31161,6 +32346,8 @@ extension Components {
             ///   - title:
             ///   - unread: posts from others you haven't read
             internal init(
+                archivedAt: Foundation.Date? = nil,
+                archivedBy: Components.Schemas.MemberId? = nil,
                 channel: Components.Schemas.ChannelId? = nil,
                 createdAt: Foundation.Date? = nil,
                 fileCount: Swift.Int32? = nil,
@@ -31178,6 +32365,8 @@ extension Components {
                 title: Swift.String? = nil,
                 unread: Swift.Int32? = nil
             ) {
+                self.archivedAt = archivedAt
+                self.archivedBy = archivedBy
                 self.channel = channel
                 self.createdAt = createdAt
                 self.fileCount = fileCount
@@ -31196,6 +32385,8 @@ extension Components {
                 self.unread = unread
             }
             internal enum CodingKeys: String, CodingKey {
+                case archivedAt
+                case archivedBy
                 case channel
                 case createdAt
                 case fileCount
@@ -32857,6 +34048,72 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case linked
                 case post
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/UpdateCallMemberRequest`.
+        internal struct UpdateCallMemberRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/UpdateCallMemberRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// - Remark: Generated from `#/components/schemas/UpdateCallMemberRequest/hand`.
+            internal var hand: Swift.Bool?
+            /// You: a person changes only their own.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateCallMemberRequest/member`.
+            internal var member: Components.Schemas.MemberId
+            /// - Remark: Generated from `#/components/schemas/UpdateCallMemberRequest/muted`.
+            internal var muted: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/UpdateCallMemberRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `UpdateCallMemberRequest`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - hand:
+            ///   - member: You: a person changes only their own.
+            ///   - muted:
+            ///   - workspace:
+            internal init(
+                call: Components.Schemas.CallId,
+                hand: Swift.Bool? = nil,
+                member: Components.Schemas.MemberId,
+                muted: Swift.Bool? = nil,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.call = call
+                self.hand = hand
+                self.member = member
+                self.muted = muted
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case hand
+                case member
+                case muted
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/UpdateCallMemberResponse`.
+        internal struct UpdateCallMemberResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/UpdateCallMemberResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// - Remark: Generated from `#/components/schemas/UpdateCallMemberResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `UpdateCallMemberResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - linked:
+            internal init(
+                call: Components.Schemas.Call? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.call = call
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case linked
             }
         }
         /// - Remark: Generated from `#/components/schemas/UpdateChannelReadStateRequest`.

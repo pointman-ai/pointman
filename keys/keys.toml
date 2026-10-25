@@ -135,6 +135,13 @@ doc = "Open the open thread's agents at work, waiting or late, above the reply b
 on = ["mac"]
 
 [[action]]
+id = "thread.archive"
+name = "Archive or Unarchive Thread"
+keys = ["ctrl+cmd+e"]
+doc = "Archive the open thread: it stays readable, but nobody can post, edit or react in it until it's unarchived. On an archived one, unarchive it"
+on = ["mac"]
+
+[[action]]
 id = "thread.mark_channel_read"
 name = "Mark Channel Read"
 keys = []

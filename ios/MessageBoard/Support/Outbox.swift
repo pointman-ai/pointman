@@ -24,13 +24,15 @@ struct OutgoingPost: Identifiable, Equatable {
     var failed: String?
     /// what it answers and the side thread it goes in (Support/Replies.swift); nil, a plain post
     var answer: PostAnswer? = nil
+    /// core refused it because the thread is archived (MB-638): the thread's view puts it back in the reply box
+    var archived = false
 
     /// still uploading some of its files
     @MainActor var uploading: Bool { uploads.contains { $0.result == nil && $0.error == nil } }
 
     static func == (a: OutgoingPost, b: OutgoingPost) -> Bool {
         a.id == b.id && a.body == b.body && a.files == b.files && a.uploads.map(\.id) == b.uploads.map(\.id)
-            && a.failed == b.failed && a.answer == b.answer
+            && a.failed == b.failed && a.answer == b.answer && a.archived == b.archived
     }
 }
 
@@ -91,6 +93,12 @@ extension AppModel {
             return m
         } catch {
             setFailed(LoadFailure(error).message, id, in: thread)
+            if (LoadFailure.cause(of: error) as? BoardV1.Failure)?.archivedThread == true {
+                // archived since it was opened (MB-638): core's words, and the thread shows it at once
+                if let i = outbox[thread]?.firstIndex(where: { $0.id == id }) { outbox[thread]?[i].archived = true }
+                refusedArchived(thread, channel: nil)
+                notice = LoadFailure(error).message
+            }
             return nil
         }
     }

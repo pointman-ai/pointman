@@ -299,3 +299,9 @@ message GithubWatchId {
   option (pointman.v1.id_prefix) = "ghw";
   string value = 1 [(buf.validate.field).string.pattern = "^ghw_[1-9][0-9]*$"];
 }
+
+// A call in a thread (VOICE-16, docs/dev/calls.md): calls' number.
+message CallId {
+  option (pointman.v1.id_prefix) = "call";
+  string value = 1 [(buf.validate.field).string.pattern = "^call_[1-9][0-9]*$"];
+}

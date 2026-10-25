@@ -1,0 +1,208 @@
+// Calls' service (VOICE-16, docs/dev/calls.md). People start, join, leave, mute and end calls; agents in a call show
+// things in it; and only the node that hosts a call (Call.machine's) reports who's in it, its captions and its end.
+// Routes, MCP tools and CLI commands come from each call's name and its resource's address (docs/dev/types.md).
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "pointman/v1/blocks.proto";
+import "pointman/v1/calls.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/conversations.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
+import "pointman/v1/people.proto";
+
+service CallService {
+  // Start a call in a thread you can post in (an archived one refuses), with the agents to bring in. Its node is the
+  // machine you name, else the first agent's, else the workspace's `calls.machine`. One live call a thread: a second
+  // is refused (409) with the live one in `more`. Core posts its card, then asks its node (call.start); it's live
+  // once the node takes it, and ends with END_REASON_ERROR if none does in 30 s.
+  rpc StartCall(StartCallRequest) returns (StartCallResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Join a live call in a thread you can see (VOICE-15), else refused. Core keeps that you joined (until you leave),
+  // and your device then opens the call's pane (CreatePane with `call`); you're in its members once its node says
+  // the pane attached.
+  rpc JoinCall(JoinCallRequest) returns (JoinCallResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Leave a call: its node lets your devices' panes go (call.member, `left`).
+  rpc LeaveCall(LeaveCallRequest) returns (LeaveCallResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Your own mute or hand in a call you're in: every device and its node hear of it (call.member).
+  rpc UpdateCallMember(UpdateCallMemberRequest) returns (UpdateCallMemberResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Bring more agents into a live call you're in (call.invite).
+  rpc InviteCall(InviteCallRequest) returns (InviteCallResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Show something in a live call you're in, a person's or an agent's: posted in its thread with `call` set, and
+  // shown under your face on every device in it (call.show). Only its members.
+  rpc ShowCall(ShowCallRequest) returns (ShowCallResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+  }
+  // End a call for everyone in it (END_REASON_ENDED): someone in it, or whoever started it.
+  rpc EndCall(EndCallRequest) returns (EndCallResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // One call, live or ended, in a thread you can see.
+  rpc GetCall(GetCallRequest) returns (GetCallResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Calls in threads you can see, the newest first: a thread's, or the live ones.
+  rpc ListCalls(ListCallsRequest) returns (ListCallsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Its node's only: who's in the call now, all of them each time (the first report makes a starting call live).
+  rpc ReportCall(ReportCallRequest) returns (ReportCallResponse) {
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Its node's only: final captions, in order, kept for the transcript.
+  rpc CaptionCall(CaptionCallRequest) returns (CaptionCallResponse) {
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Its node's only: the call ended (EMPTY, ERROR or SHUTDOWN). Core puts the transcript on its card: its latest lines,
+  // and all of it as a file on the card when it doesn't fit.
+  rpc CloseCall(CloseCallRequest) returns (CloseCallResponse) {
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+}
+
+message StartCallRequest {
+  WorkspaceId workspace = 1;
+  // The thread it's in.
+  ThreadId thread = 2 [(buf.validate.field).required = true];
+  // The agents to bring in, from the start.
+  repeated MemberRef agents = 3 [(buf.validate.field).repeated.max_items = 8];
+  // The machine whose node hosts it, unless core's default.
+  optional MachineId machine = 4;
+}
+message StartCallResponse {
+  Call call = 1;
+  Linked linked = 2;
+}
+
+message JoinCallRequest {
+  WorkspaceId workspace = 1;
+  CallId call = 2 [(buf.validate.field).required = true];
+}
+message JoinCallResponse {
+  Call call = 1;
+  Linked linked = 2;
+}
+
+message LeaveCallRequest {
+  WorkspaceId workspace = 1;
+  CallId call = 2 [(buf.validate.field).required = true];
+}
+message LeaveCallResponse {
+  Call call = 1;
+  Linked linked = 2;
+}
+
+message UpdateCallMemberRequest {
+  WorkspaceId workspace = 1;
+  CallId call = 2 [(buf.validate.field).required = true];
+  // You: a person changes only their own.
+  MemberId member = 5 [(buf.validate.field).required = true];
+  optional bool muted = 3;
+  optional bool hand = 4;
+}
+message UpdateCallMemberResponse {
+  Call call = 1;
+  Linked linked = 2;
+}
+
+message InviteCallRequest {
+  WorkspaceId workspace = 1;
+  CallId call = 2 [(buf.validate.field).required = true];
+  repeated MemberRef agents = 3 [(buf.validate.field).repeated = {min_items: 1, max_items: 8}];
+}
+message InviteCallResponse {
+  Call call = 1;
+  Linked linked = 2;
+}
+
+message ShowCallRequest {
+  WorkspaceId workspace = 1;
+  CallId call = 2 [(buf.validate.field).required = true];
+  // What to show: a post's, a task's or a file's block, a chart, anything a post holds.
+  repeated Block blocks = 3 [(buf.validate.field).repeated = {min_items: 1, max_items: 8}];
+  // Its words in the thread; core writes a line naming who showed it when there are none.
+  optional string text = 4 [(pointman.v1.text) = TEXT_KIND_MARKDOWN, (buf.validate.field).string.max_len = 4000];
+}
+message ShowCallResponse {
+  // The post it made in the call's thread, `call` set.
+  Post post = 1;
+  Linked linked = 2;
+}
+
+message EndCallRequest {
+  WorkspaceId workspace = 1;
+  CallId call = 2 [(buf.validate.field).required = true];
+}
+message EndCallResponse {
+  Call call = 1;
+  Linked linked = 2;
+}
+
+message GetCallRequest {
+  WorkspaceId workspace = 1;
+  CallId call = 2 [(buf.validate.field).required = true];
+}
+message GetCallResponse {
+  Call call = 1;
+  Linked linked = 2;
+}
+
+message ListCallsRequest {
+  WorkspaceId workspace = 1;
+  // Only this thread's.
+  optional ThreadId thread = 2;
+  // Only live ones (true) or only ended ones (false); unset: both.
+  optional bool live = 3;
+  PageRequest page = 4;
+}
+message ListCallsResponse {
+  repeated Call calls = 1;
+  Linked linked = 2;
+  PageInfo page = 3;
+}
+
+message ReportCallRequest {
+  WorkspaceId workspace = 1;
+  CallId call = 2 [(buf.validate.field).required = true];
+  // Everyone in the call now: core replaces its members with these.
+  repeated CallMember members = 3 [(buf.validate.field).repeated.max_items = 64];
+}
+message ReportCallResponse {
+  Call call = 1;
+}
+
+message CaptionCallRequest {
+  WorkspaceId workspace = 1;
+  CallId call = 2 [(buf.validate.field).required = true];
+  repeated Caption captions = 3 [(buf.validate.field).repeated = {min_items: 1, max_items: 200}];
+}
+message CaptionCallResponse {}
+
+message CloseCallRequest {
+  WorkspaceId workspace = 1;
+  CallId call = 2 [(buf.validate.field).required = true];
+  // EMPTY, ERROR or SHUTDOWN: ENDED is a person's (EndCall).
+  Call.EndReason reason = 3 [(buf.validate.field).enum = {defined_only: true, in: [2, 3, 4]}];
+  // What went wrong, with ERROR, in a line.
+  optional string detail = 4 [(buf.validate.field).string.max_len = 300];
+}
+message CloseCallResponse {
+  Call call = 1;
+}
