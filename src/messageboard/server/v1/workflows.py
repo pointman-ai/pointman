@@ -194,7 +194,8 @@ def put_sender_key(name: str, body: WorkflowSenderKeyIn, request: Request, w: Wo
 def test_workflow(name: str, body: WorkflowTestIn, w: Workspace = Depends(workspace), p=Depends(actor),
                   c: sqlite3.Connection = Depends(conn)) -> dict:
     """A dry run: what each step would do with `event` (else the last event its trigger saw, else a sample), doing
-    none of it. `text` tests an unsaved file instead of the saved one."""
+    none of it, and each wire and node as a run records them. `text` tests an unsaved file instead of the saved
+    one."""
     from .. import workflow_runs
 
     row = named(c, w, name) if body.text is None else None
@@ -209,10 +210,12 @@ def test_workflow(name: str, body: WorkflowTestIn, w: Workspace = Depends(worksp
         event = core_db.loads(last[0], None) if last else None
     if event is None:
         event = workflow_runs.SAMPLES.get(flow.trigger.get("kind"), {"at": iso(core_db.now())})
-    try:
-        return {"event": event, "steps": workflow_runs.dry_run(flow, event)}
-    except wf.NotAChain as e:
-        raise ApiError(409, "conflict", f"Not tried: {e}") from None
+    from .. import workflow_engine
+
+    ran = workflow_engine.dry_run(flow, event)    # each wire and node, as the canvas draws them
+    # (a chain's lines keep v1's wording)
+    return {"event": event, "steps": workflow_runs.dry_run(flow, event) if flow.chain else ran["steps"],
+            "wires": ran["wires"], "nodes": ran["nodes"]}
 
 
 @router.get("/workspaces/{ws}/workflows/{name}/events", response_model=list[WorkflowEventOut], tags=["workflows"])

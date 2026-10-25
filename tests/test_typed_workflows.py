@@ -167,9 +167,9 @@ def test_what_its_trigger_saw_and_its_runs(env, conn):  # noqa: F811
     runs = r.json()["runs"]
     assert [x["id"]["value"] for x in runs] == [f"flowrun_{second}", f"flowrun_{first}"]
     run = runs[0]
-    assert (run["state"], run["step"], run["revision"]) == ("STATE_WAITING", 1, 1)
-    asked = conn.execute("SELECT waiting FROM workflow_runs WHERE id = ?", (second,)).fetchone()[0]
-    assert run["waiting"] == {"step": "ask", "ask": {"value": f"post_{db.loads(asked)['ask']}"}}
+    assert (run["state"], run["step"], run["revision"]) == ("STATE_WAITING", 2, 1)   # 2 node runs: say, ask
+    asked = conn.execute("SELECT ask FROM workflow_waits WHERE run_id = ?", (second,)).fetchone()[0]
+    assert run["waiting"] == {"step": "ask", "ask": {"value": f"post_{asked}"}}
     assert [(e["step"], e["kind"]) for e in run["log"]] == [("say", "WORKFLOW_STEP_KIND_POST"),
                                                              ("ask", "WORKFLOW_STEP_KIND_ASK")]
     assert run["log"][1]["did"].startswith("asked @james in post") and run["log"][0]["at"].endswith("Z")
@@ -189,7 +189,7 @@ def test_what_its_trigger_saw_and_its_runs(env, conn):  # noqa: F811
         rid = wf.saw(conn, wf.get(conn, 1, "reply"), {})
     workflow_runs.run_ready(conn)
     got = c.get(f"{FLOWS}/reply/runs", headers=james).json()
-    said = db.loads(conn.execute("SELECT waiting FROM workflow_runs WHERE id = ?", (rid,)).fetchone()[0])["reply"]
+    said = conn.execute("SELECT reply FROM workflow_waits WHERE run_id = ?", (rid,)).fetchone()[0]
     wait = got["runs"][0]["waiting"]
     assert (wait["step"], wait["reply"]) == ("w", {"value": f"post_{said}"})
     assert wait["from"] == {"value": member_id(conn, "james")}

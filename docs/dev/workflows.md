@@ -11,10 +11,12 @@ This is the spec, MB-600. Nothing here is built yet.
 kinds of wire, checked by one function in core (workflow_graph.py) with a code, a place and a fix for each problem.
 The step list below is still taken (SaveWorkflow, ValidateWorkflow's `text` or `steps`) and kept as the graph it
 expands to, so only graph files are stored and core reads nothing else; the canary converted once, in place (its
-revisions, who saved each and the live one unchanged). Until the graph runner (FLOW-10), v1's runner runs a graph that
-is a chain of steps, as a step list expands; another graph saves off or as a draft, but isn't switched on, proposed
-or dry-run (E_NOT_A_CHAIN). GetWorkflow answers the parsed graph (derived wires marked), GetWorkflowSchema each node kind with its
-ports, and where nodes sit on the canvas is a record of its own (GetWorkflowLayout, UpdateWorkflowLayout).
+revisions, who saved each and the live one unchanged). **Since FLOW-10 every run is the graph runner's**
+(workflow_engine.py, section 6 of the graph doc): tokens on run-order wires, fork, `if`, `join`, `foreach`, waits as
+rows of their own, each wire and node recorded on the run (`wires`, `nodes`), and the dry run on the same engine; any
+valid graph switches on. v1's step runner is gone; runs it had open when core moved over failed, saying why.
+GetWorkflow answers the parsed graph (derived wires marked), GetWorkflowSchema each node kind with its ports, and
+where nodes sit on the canvas is a record of its own (GetWorkflowLayout, UpdateWorkflowLayout).
 
 ## A workflow is one file
 

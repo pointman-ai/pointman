@@ -97,9 +97,16 @@ def workflow_pb(out: WorkflowOut, row=None) -> workflows_pb2.Workflow:
     return w
 
 
-def run_pb(r) -> workflows_pb2.WorkflowRun:
-    """A workflow_runs row as a WorkflowRun: /v1's run_out, its wait and log as messages."""
+def run_pb(r, c=None) -> workflows_pb2.WorkflowRun:
+    """A workflow_runs row as a WorkflowRun: /v1's run_out, its wait and log as messages; a graph's run with its
+    wires and nodes, and the soonest of its parked branches as its wait (`c`, to read them)."""
     q = v1.run_out(r)
+    if not q.waiting and r["machine"] is not None and c is not None and r["state"] == "waiting":
+        w = c.execute("SELECT * FROM workflow_waits WHERE run_id = ? ORDER BY until NULLS LAST, id LIMIT 1",
+                      (r["id"],)).fetchone()
+        if w is not None:
+            q.waiting = {"step": w["node"], "ask": w["ask"], "reply": w["reply"], "from": w["from_member"],
+                         "until": w["until"]}
     run = WorkflowRun(id=ids_pb2.WorkflowRunId(value=f"flowrun_{q.id}"),
                       state=word(WorkflowRun.State, "STATE_", q.state), step=q.step, revision=q.revision,
                       started_at=stamp(q.started_at), updated_at=stamp(q.updated_at), skipped=q.skipped,
@@ -125,6 +132,8 @@ def run_pb(r) -> workflows_pb2.WorkflowRun:
             ran.did = e["did"]
         if e.get("error"):
             ran.error = e["error"]
+    run.wires.extend(wires_pb(core_db.loads(r["wires"], []) or []))
+    run.nodes.extend(outcomes_pb(core_db.loads(r["nodes"], []) or []))
     return run
 
 
@@ -210,7 +219,25 @@ def TestWorkflow(req: svc.TestWorkflowRequest, x: Call) -> svc.TestWorkflowRespo
     got = v1.test_workflow(name_of(x, req.workflow), body, w=x.w, p=x.p, c=x.c)
     return svc.TestWorkflowResponse(event=struct(got["event"]), steps=[
         svc.TestWorkflowResponse.StepPreview(step=s["id"], kind=step_kind(s["kind"]), would=s["would"])
-        for s in got["steps"]])
+        for s in got["steps"]], wires=wires_pb(got["wires"]), nodes=outcomes_pb(got["nodes"]))
+
+
+def wires_pb(wires: list[dict]) -> list:
+    """Each wire a run took, as WireValues: a data wire's value always set (null too), an order wire's unset."""
+    out = []
+    for w in wires:
+        one = workflows_pb2.WorkflowGraph.WireValue(iteration=w["iteration"])
+        setattr(one.wire, "from", w["wire"]["from"])
+        one.wire.to = w["wire"]["to"]
+        if "value" in w:
+            one.value.CopyFrom(json_format.ParseDict(w["value"], struct_pb2.Value()))
+        out.append(one)
+    return out
+
+
+def outcomes_pb(nodes: list[dict]) -> list:
+    return [workflows_pb2.WorkflowGraph.NodeOutcome(node=n["node"], iteration=n["iteration"], outcome=n["outcome"])
+            for n in nodes]
 
 
 def ProposeWorkflow(req: svc.ProposeWorkflowRequest, x: Call) -> svc.ProposeWorkflowResponse:
@@ -268,7 +295,7 @@ def ListWorkflowRuns(req: svc.ListWorkflowRunsRequest, x: Call) -> svc.ListWorkf
     limit, before = page_of(req.page, "flowrun", RUNS_PAGE, RUNS_MOST)
     rows = x.c.execute("SELECT * FROM workflow_runs WHERE workflow_id = ? AND id < ? ORDER BY id DESC LIMIT ?",
                        (row["id"], before or 2 ** 62, limit + 1)).fetchall()
-    out = svc.ListWorkflowRunsResponse(runs=[run_pb(r) for r in rows[:limit]])
+    out = svc.ListWorkflowRunsResponse(runs=[run_pb(r, x.c) for r in rows[:limit]])
     out.linked.CopyFrom(summaries(x, *out.runs))
     if len(rows) > limit:
         out.page.next = out.runs[-1].id.value

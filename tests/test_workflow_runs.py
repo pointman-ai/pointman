@@ -66,6 +66,17 @@ def run_of(env, rid: int) -> dict:
             "waiting": json.loads(row["waiting"]) if row["waiting"] else None}
 
 
+def wait_of(env, rid: int) -> dict:
+    """A run's one parked branch: a graph run's waits are rows of their own (workflow_waits)."""
+    [w] = env["conn"].execute("SELECT * FROM workflow_waits WHERE run_id = ?", (rid,)).fetchall()
+    return dict(w)
+
+
+def took(run: dict, frm: str) -> bool:
+    """Whether the run went along a wire out of `frm` (its recorded wires)."""
+    return any(w["wire"]["from"] == frm for w in json.loads(run["wires"]))
+
+
 def post(env, mid: int) -> dict:
     return dict(env["conn"].execute("SELECT * FROM messages WHERE id = ?", (mid,)).fetchone())
 
@@ -74,9 +85,9 @@ def test_the_canary_workflow_end_to_end(env):
     c, conn = env["c"], env["conn"]
     save(env, "canary", CANARY)
     rid = fire(env, "canary", {"memo": "aws on mac-m4", "src_ip": "203.0.113.7", "token_type": "aws_keys"})
-    assert workflow_runs.run_ready(conn) == 3
+    assert workflow_runs.run_ready(conn) == 4             # the trigger firing, say, check, ask
     run = run_of(env, rid)
-    assert (run["state"], run["step"]) == ("waiting", 2)
+    assert (run["state"], run["step"]) == ("waiting", 3)     # node runs
     said = post(env, run["gave"]["say"]["post"])
     thread = post(env, said["thread_id"]) if said["thread_id"] else said
     assert thread["title"] == "Canary" and "Decoy aws on mac-m4 used from 203.0.113.7" in said["body"]
@@ -88,7 +99,7 @@ def test_the_canary_workflow_end_to_end(env):
     pending = board.pending_wakes(conn)["shipwright"]
     assert any(i["id"] == woke["id"] and i["workflow"] for i in pending)
 
-    ask = run["waiting"]["ask"]
+    ask = wait_of(env, rid)["ask"]
     r = c.post(f"/api/messages/{ask}/answer", json={"choice": 1}, headers=env["james"])
     assert r.status_code == 200, r.text
     assert run_of(env, rid)["state"] == "queued"
@@ -97,7 +108,10 @@ def test_the_canary_workflow_end_to_end(env):
     assert run["state"] == "done" and run["gave"]["ask"]["choice"] == 1 and run["gave"]["ask"]["by"] == "james"
     [record] = needs.for_member(conn, board.member_by_handle(conn, "james")["id"], 1)
     assert record["title"] == "Rotate the keys aws on mac-m4 names"
-    assert [e["id"] for e in run["log"]] == ["say", "check", "ask", "step4"]
+    assert [(e["id"], e["did"].split(" ")[0]) for e in run["log"]] == [
+        ("say", "posted"), ("check", "woke"), ("ask", "asked"), ("ask", "answered"), ("step4", "put")]
+    assert [(n["node"], n["outcome"]) for n in json.loads(run["nodes"])] == [
+        ("t", "ran"), ("say", "ran"), ("check", "ran"), ("ask", "ran"), ("if_step4", "ran"), ("step4", "ran")]
 
 
 def test_an_if_that_doesnt_hold_skips_its_step(env):
@@ -105,10 +119,12 @@ def test_an_if_that_doesnt_hold_skips_its_step(env):
     save(env, "canary", CANARY)
     rid = fire(env, "canary", {"memo": "test token"})
     workflow_runs.run_ready(conn)
-    c.post(f"/api/messages/{run_of(env, rid)['waiting']['ask']}/answer", json={"choice": 2}, headers=env["james"])
+    c.post(f"/api/messages/{wait_of(env, rid)['ask']}/answer", json={"choice": 2}, headers=env["james"])
     workflow_runs.run_ready(conn)
     run = run_of(env, rid)
-    assert run["state"] == "done" and run["log"][-1]["did"] == "skipped: its if didn't hold"
+    assert run["state"] == "done" and run["log"][-1] == {**run["log"][-1], "id": "step4", "did": "skipped: not reached"}
+    assert not took(run, "if_step4.true")          # its false exit leads nowhere: the run ends there
+    assert {"node": "step4", "iteration": 1, "outcome": "skipped"} in json.loads(run["nodes"])
     assert needs.for_member(conn, board.member_by_handle(conn, "james")["id"], 1) == []
 
 
@@ -134,7 +150,7 @@ def test_a_wait_for_a_reply_goes_on_when_it_comes_or_when_its_time_runs_out(env)
     workflow_runs.run_ready(conn)
     run = run_of(env, one)
     asked = run["gave"]["say"]["post"]
-    assert run["state"] == "waiting" and run["waiting"]["reply"] == asked
+    assert run["state"] == "waiting" and wait_of(env, one)["reply"] == asked
     m = post(env, asked)
     with db.transaction(conn):
         reply = board.post(conn, m["channel_id"], board.member_by_handle(conn, "james")["id"], "seen",
@@ -143,14 +159,15 @@ def test_a_wait_for_a_reply_goes_on_when_it_comes_or_when_its_time_runs_out(env)
         assert workflow_runs.replies(conn) == 1
     workflow_runs.run_ready(conn)
     run = run_of(env, one)
-    assert run["state"] == "done" and run["gave"]["w"] == {"timed_out": False, "post": reply}
+    assert run["state"] == "done" and run["gave"]["w"] == {"post": reply} and took(run, "w.done")
 
     two = fire(env, "waits", {})
     workflow_runs.run_ready(conn)
+    conn.execute("UPDATE workflow_waits SET until = ? WHERE run_id = ?", (db.now() - 1, two))
     conn.execute("UPDATE workflow_runs SET resume_at = ? WHERE id = ?", (db.now() - 1, two))
     workflow_runs.run_ready(conn)
     run = run_of(env, two)
-    assert run["state"] == "done" and run["gave"]["w"]["timed_out"] is True
+    assert run["state"] == "done" and run["gave"]["w"] == {"post": None} and took(run, "w.timed_out")
     # a graph's wait times out by its timed_out exit, which holds no value (docs/dev/workflow-graph.md): a step list
     # goes on from both exits, as v1 did
     last = conn.execute("SELECT body FROM messages ORDER BY id DESC LIMIT 1").fetchone()[0]
@@ -285,7 +302,7 @@ def test_an_events_text_never_mentions_anyone(env):
     workflow_runs.run_ready(conn)
     run = run_of(env, rid)
     said, woke = (post(env, run["gave"][k]["post"]) for k in ("say", "check"))
-    asked = post(env, run["waiting"]["ask"])
+    asked = post(env, wait_of(env, rid)["ask"])
     assert board.mentioned_handles(said["body"]) == set(), said["body"]
     assert board.mentioned_handles(woke["body"]) == {"shipwright"}          # the step's own @agent, once
     assert board.mentioned_handles(asked["body"]) == {"james"}               # the ask's own person

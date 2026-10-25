@@ -102,23 +102,6 @@ class Workflow:
     text: str = ""                                       # the graph file it's kept as
 
 
-# a graph that branches, joins or loops: v1's runner runs chains of steps only
-NOT_A_CHAIN = ("it branches, joins or loops: the graph runner runs that, and this core doesn't have it yet (FLOW-10)")
-
-
-class NotAChain(Exception):
-    """A graph v1's runner can't run or dry-run (NOT_A_CHAIN)."""
-
-    def __init__(self):
-        super().__init__(NOT_A_CHAIN)
-
-
-def not_a_chain(what: str) -> Problems:
-    """Switching on (`what`) a graph v1's runner can't run: refused until the graph runner (FLOW-10)."""
-    return Problems([graph.problem("E_NOT_A_CHAIN", "on", f"Not {what}: {NOT_A_CHAIN}.",
-                                   "Keep it off (on = false) or as a draft until then.")])
-
-
 class Problems(Exception):
     """A file that isn't a workflow: every problem, each with its code, where it is, and how to fix it."""
 
@@ -269,8 +252,6 @@ def save(conn, workspace_id: int, name: str, text: str, *, member_id: int, perso
     talked into it, say) can't change or stop it. The person it runs as is told there's a draft (docs/dev/workflows.md;
     patchbay's review, #security 18010 [18471])."""
     w = parse(text, sent=True)
-    if person and w.on and not w.chain:
-        raise not_a_chain("switched on")
     text = w.text
     row = get(conn, workspace_id, name)
     if revision is not None and (row["revision"] if row else 0) != revision:
@@ -494,10 +475,13 @@ def saw(conn, row, event: dict) -> int | None:
             conn.execute("""UPDATE workflow_runs SET skipped = skipped + 1 WHERE id =
                             (SELECT MAX(id) FROM workflow_runs WHERE workflow_id = ?)""", (row["id"],))
         else:
-            run_id = conn.execute("""INSERT INTO workflow_runs (workflow_id, revision, event, state, started_at, updated_at)
-                                     VALUES (?, ?, ?, 'queued', ?, ?) RETURNING id""",
+            from . import workflow_engine
+            machine = db.dumps(workflow_engine.start())
+            run_id = conn.execute("""INSERT INTO workflow_runs (workflow_id, revision, event, state, started_at, updated_at,
+                                                               machine)
+                                     VALUES (?, ?, ?, 'queued', ?, ?, ?) RETURNING id""",
                                   (row["id"], row["live_revision"] or row["revision"], db.dumps(event), now,
-                                   now)).fetchone()[0]
+                                   now, machine)).fetchone()[0]
     conn.execute("INSERT INTO workflow_events (workflow_id, event, matched, run_id, at) VALUES (?, ?, ?, ?, ?)",
                  (row["id"], db.dumps(event), matched, run_id, now))
     conn.execute("""DELETE FROM workflow_events WHERE workflow_id = ? AND (at < ? OR id <= COALESCE(

@@ -217,12 +217,13 @@ def test_the_live_canary_converts_and_dry_runs_as_today():
                                                                         ("say.post", "ask.thread")}
 
 
-def test_a_graph_that_isnt_a_chain_saves_but_v1_doesnt_run_it():
+def test_a_graph_that_isnt_a_chain_dry_runs_by_its_nodes():
     branch = next(f for f in FIXTURES if f["name"] == "Branch: alert triage")["graph"]
     flow = wf.parse(graph.dump("Alerts", True, branch))
     assert not flow.chain and flow.steps == [] and flow.trigger == {"kind": "webhook"}
-    with pytest.raises(wf.NotAChain):
-        workflow_runs.dry_run(flow, {})
+    # what each action it reaches would do (the graph runner's dry run, FLOW-10)
+    assert workflow_runs.dry_run(flow, {"severity": "high"}) == [
+        {"id": "w", "kind": "wake", "would": "wake @oncall: Handle this alert."}]
 
 
 def test_the_stored_canary_converts_in_place(env):  # noqa: F811
@@ -317,17 +318,16 @@ def test_a_save_with_errors_is_refused_and_one_with_warnings_saves(env):  # noqa
     assert len(got["graph"]["nodes"]) == 7 and not any(w.get("derived") for w in got["graph"]["wires"])
     assert {"from": "x.post", "to": "j.x", "data": True} in got["graph"]["wires"]
     assert {"from": "i.true", "to": "x.in"} in got["graph"]["wires"]
-    # a graph v1's runner can't run saves off or as a draft, but isn't switched on or dry-run here: that's the
-    # graph runner's (FLOW-10)
-    r = c.post(f"{FLOWS}/joined:test", headers=james, json={})
-    assert r.status_code == 409 and "FLOW-10" in r.json()["error"]["message"]
+    # any valid graph dry-runs, switches on and is proposed, now the graph runner runs it (FLOW-10)
+    r = c.post(f"{FLOWS}/joined:test", headers=james, json={"event": {"s": "x"}})
+    assert r.status_code == 200 and {"node": "j", "iteration": 1, "outcome": "skipped"} in r.json()["nodes"]
     on = graph.dump("Joined", True, joined)
-    r = c.post(f"{FLOWS}/joined:save", headers=james, json={"text": on})
-    assert r.status_code == 422 and [p["code"] for p in r.json()["error"]["problems"]] == ["E_NOT_A_CHAIN"]
     r = c.post(f"{FLOWS}/joined:save", headers=env["scene"], json={"text": on})
     assert r.status_code == 200 and r.json()["draft"] is True and not r.json()["workflow"].get("on")
     r = c.post(f"{FLOWS}/joined:propose", headers=env["scene"], json={"person": {"handle": "james"}})
-    assert r.status_code == 422 and [p["code"] for p in r.json()["error"]["problems"]] == ["E_NOT_A_CHAIN"]
+    assert r.status_code == 200, r.text
+    r = c.post(f"{FLOWS}/joined:save", headers=james, json={"text": on})
+    assert r.status_code == 200 and r.json()["workflow"]["on"] is True
 
 
 def test_the_schema_has_every_node_kind_with_its_ports(env):  # noqa: F811

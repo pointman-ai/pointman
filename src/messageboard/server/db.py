@@ -249,8 +249,10 @@ def _migrate_data(conn) -> None:
     from . import agentrank
     agentrank.backfill(conn)
     # workflow files kept as step lists, as the graphs they expand to, once (FLOW-9: only graph files are kept)
-    from . import workflows
+    from . import workflow_runs, workflows
     workflows.convert_stored(conn)
+    # runs the step runner had open, failed saying why, once: the graph runner took over (FLOW-10)
+    workflow_runs.close_v1_runs(conn)
 
 
 def reset_id_sequence(conn, table: str) -> None:

@@ -314,7 +314,8 @@ message WorkflowEvent {
   google.protobuf.Struct event = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
-// One run of a workflow: where it is in the file's steps, what it waits on, and each step as it ran.
+// One run of a workflow: how far it is, what it waits on, each action as it ran, and every wire and node as the
+// graph runner took them.
 message WorkflowRun {
   option (google.api.resource) = {
     type: "pointman.ai/WorkflowRun"
@@ -322,7 +323,7 @@ message WorkflowRun {
   };
   WorkflowRunId id = 1 [(google.api.field_behavior) = IDENTIFIER];
   State state = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // The next step's place in the file, from 0.
+  // How many nodes it has run (a node in a loop counts each time).
   int32 step = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The file's revision it runs.
   int32 revision = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -332,9 +333,9 @@ message WorkflowRun {
   optional string error = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Firings over the limit (5 a minute) while it was the newest run.
   int32 skipped = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // What it waits on, while it's waiting.
+  // What it waits on, while it's waiting: the soonest of its parked branches.
   optional Wait waiting = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // Each step as it ran, in order.
+  // Each action as it ran, in order: what it did, why it failed, or that it was never reached.
   repeated Ran log = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The event it runs with: free JSON, as WorkflowEvent's.
   google.protobuf.Struct event = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
