@@ -188,7 +188,7 @@ extension WorkflowNodeKind {
 
 extension WorkflowPort {
     init(_ p: Components.Schemas.WorkflowPort) {
-        self.init(name: p.name ?? "", out: p.out ?? false, order: p.order ?? false, type: p.type ?? "", required: p.required ?? false,
+        self.init(name: p.name ?? "", out: p.out ?? false, order: p.order ?? false, type: p._type ?? "", required: p.required ?? false,
                   literalOnly: p.literalOnly ?? false, help: p.help ?? "")
     }
 }
