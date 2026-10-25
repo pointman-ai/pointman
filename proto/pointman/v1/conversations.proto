@@ -122,7 +122,7 @@ message Post {
   repeated TaskId tasks = 13;
   // Pages outside Pointman it links (EXT-83): chips under it that open them.
   repeated string links = 14;
-  // The call it's about (VOICE-16): the call's card, or something shown in it (ShowInCall).
+  // The call it's about (VOICE-16): the call's card, or something shown in it (ShowCall).
   optional CallId call = 15;
 }
 

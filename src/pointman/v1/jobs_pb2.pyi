@@ -797,7 +797,7 @@ class TerminalDriveResult(_message.Message):
     def __init__(self, text: _Optional[str] = ..., sent: _Optional[int] = ..., matched: _Optional[bool] = ...) -> None: ...
 
 class PaneOpenParams(_message.Message):
-    __slots__ = ("pane", "extension", "open", "target", "context", "viewer", "sealed_key", "open_id", "signed")
+    __slots__ = ("pane", "extension", "open", "target", "context", "viewer", "sealed_key", "open_id", "signed", "call")
     class Context(_message.Message):
         __slots__ = ("thread", "item", "agent", "post", "file", "path", "line", "end")
         THREAD_FIELD_NUMBER: _ClassVar[int]
@@ -833,6 +833,7 @@ class PaneOpenParams(_message.Message):
     SEALED_KEY_FIELD_NUMBER: _ClassVar[int]
     OPEN_ID_FIELD_NUMBER: _ClassVar[int]
     SIGNED_FIELD_NUMBER: _ClassVar[int]
+    CALL_FIELD_NUMBER: _ClassVar[int]
     pane: _ids_pb2.PaneId
     extension: _ids_pb2.ExtensionId
     open: str
@@ -842,7 +843,8 @@ class PaneOpenParams(_message.Message):
     sealed_key: str
     open_id: str
     signed: _signed_pb2.Signed
-    def __init__(self, pane: _Optional[_Union[_ids_pb2.PaneId, _Mapping]] = ..., extension: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., open: _Optional[str] = ..., target: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., context: _Optional[_Union[PaneOpenParams.Context, _Mapping]] = ..., viewer: _Optional[_Union[PaneOpenParams.Viewer, _Mapping]] = ..., sealed_key: _Optional[str] = ..., open_id: _Optional[str] = ..., signed: _Optional[_Union[_signed_pb2.Signed, _Mapping]] = ...) -> None: ...
+    call: _ids_pb2.CallId
+    def __init__(self, pane: _Optional[_Union[_ids_pb2.PaneId, _Mapping]] = ..., extension: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., open: _Optional[str] = ..., target: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., context: _Optional[_Union[PaneOpenParams.Context, _Mapping]] = ..., viewer: _Optional[_Union[PaneOpenParams.Viewer, _Mapping]] = ..., sealed_key: _Optional[str] = ..., open_id: _Optional[str] = ..., signed: _Optional[_Union[_signed_pb2.Signed, _Mapping]] = ..., call: _Optional[_Union[_ids_pb2.CallId, _Mapping]] = ...) -> None: ...
 
 class PaneOpenResult(_message.Message):
     __slots__ = ("seconds", "inputs", "sent", "dropped", "bytes_down", "bytes_up", "sound_dropped")
@@ -1480,16 +1482,18 @@ class FileUploadResult(_message.Message):
     def __init__(self, sha256: _Optional[str] = ..., size: _Optional[int] = ..., seconds: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., relay: _Optional[bool] = ...) -> None: ...
 
 class CallStartParams(_message.Message):
-    __slots__ = ("call", "thread", "agents", "started_by")
+    __slots__ = ("call", "workspace", "thread", "agents", "started_by")
     CALL_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     THREAD_FIELD_NUMBER: _ClassVar[int]
     AGENTS_FIELD_NUMBER: _ClassVar[int]
     STARTED_BY_FIELD_NUMBER: _ClassVar[int]
     call: _ids_pb2.CallId
+    workspace: _ids_pb2.WorkspaceId
     thread: _ids_pb2.ThreadId
     agents: _containers.RepeatedScalarFieldContainer[str]
     started_by: str
-    def __init__(self, call: _Optional[_Union[_ids_pb2.CallId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., agents: _Optional[_Iterable[str]] = ..., started_by: _Optional[str] = ...) -> None: ...
+    def __init__(self, call: _Optional[_Union[_ids_pb2.CallId, _Mapping]] = ..., workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., agents: _Optional[_Iterable[str]] = ..., started_by: _Optional[str] = ...) -> None: ...
 
 class CallInviteParams(_message.Message):
     __slots__ = ("call", "agents")

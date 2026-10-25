@@ -37,12 +37,12 @@ service CallService {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
   // Bring more agents into a live call you're in (call.invite).
-  rpc InviteToCall(InviteToCallRequest) returns (InviteToCallResponse) {
+  rpc InviteCall(InviteCallRequest) returns (InviteCallResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
   // Show something in a live call you're in, a person's or an agent's: posted in its thread with `call` set, and
   // shown under your face on every device in it (call.show). Only its members.
-  rpc ShowInCall(ShowInCallRequest) returns (ShowInCallResponse) {
+  rpc ShowCall(ShowCallRequest) returns (ShowCallResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
   }
@@ -63,11 +63,11 @@ service CallService {
     option (pointman.v1.callers) = CALLER_NODE;
   }
   // Its node's only: who's in the call now, all of them each time (the first report makes a starting call live).
-  rpc UpdateCallState(UpdateCallStateRequest) returns (UpdateCallStateResponse) {
+  rpc ReportCall(ReportCallRequest) returns (ReportCallResponse) {
     option (pointman.v1.callers) = CALLER_NODE;
   }
   // Its node's only: final captions, in order, kept for the transcript.
-  rpc AddCaptions(AddCaptionsRequest) returns (AddCaptionsResponse) {
+  rpc CaptionCall(CaptionCallRequest) returns (CaptionCallResponse) {
     option (pointman.v1.callers) = CALLER_NODE;
   }
   // Its node's only: the call ended (EMPTY, ERROR or SHUTDOWN). Core puts the transcript on its card: its latest lines,
@@ -112,6 +112,8 @@ message LeaveCallResponse {
 message UpdateCallMemberRequest {
   WorkspaceId workspace = 1;
   CallId call = 2 [(buf.validate.field).required = true];
+  // You: a person changes only their own.
+  MemberId member = 5 [(buf.validate.field).required = true];
   optional bool muted = 3;
   optional bool hand = 4;
 }
@@ -120,17 +122,17 @@ message UpdateCallMemberResponse {
   Linked linked = 2;
 }
 
-message InviteToCallRequest {
+message InviteCallRequest {
   WorkspaceId workspace = 1;
   CallId call = 2 [(buf.validate.field).required = true];
   repeated MemberRef agents = 3 [(buf.validate.field).repeated = {min_items: 1, max_items: 8}];
 }
-message InviteToCallResponse {
+message InviteCallResponse {
   Call call = 1;
   Linked linked = 2;
 }
 
-message ShowInCallRequest {
+message ShowCallRequest {
   WorkspaceId workspace = 1;
   CallId call = 2 [(buf.validate.field).required = true];
   // What to show: a post's, a task's or a file's block, a chart, anything a post holds.
@@ -138,7 +140,7 @@ message ShowInCallRequest {
   // Its words in the thread; core writes a line naming who showed it when there are none.
   optional string text = 4 [(pointman.v1.text) = TEXT_KIND_MARKDOWN, (buf.validate.field).string.max_len = 4000];
 }
-message ShowInCallResponse {
+message ShowCallResponse {
   // The post it made in the call's thread, `call` set.
   Post post = 1;
   Linked linked = 2;
@@ -176,22 +178,22 @@ message ListCallsResponse {
   PageInfo page = 3;
 }
 
-message UpdateCallStateRequest {
+message ReportCallRequest {
   WorkspaceId workspace = 1;
   CallId call = 2 [(buf.validate.field).required = true];
   // Everyone in the call now: core replaces its members with these.
   repeated CallMember members = 3 [(buf.validate.field).repeated.max_items = 64];
 }
-message UpdateCallStateResponse {
+message ReportCallResponse {
   Call call = 1;
 }
 
-message AddCaptionsRequest {
+message CaptionCallRequest {
   WorkspaceId workspace = 1;
   CallId call = 2 [(buf.validate.field).required = true];
   repeated Caption captions = 3 [(buf.validate.field).repeated = {min_items: 1, max_items: 200}];
 }
-message AddCaptionsResponse {}
+message CaptionCallResponse {}
 
 message CloseCallRequest {
   WorkspaceId workspace = 1;

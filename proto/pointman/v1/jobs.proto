@@ -534,12 +534,18 @@ message TerminalDriveResult {
   optional bool matched = 3;
 }
 
-// pane.open: an extension's pane opened for a person, beside a thread.
+// pane.open: an extension's pane opened for a person, beside a thread, or a call's (VOICE-16).
 message PaneOpenParams {
+  // an extension's pane, or a call's, which the node that hosts the call answers itself
+  option (buf.validate.message).oneof = {fields: ["extension", "call"], required: true};
   PaneId pane = 1 [(buf.validate.field).required = true];
-  ExtensionId extension = 2 [(buf.validate.field).required = true];
-  // The manifest's pane.
-  string open = 3 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
+  // None for a call's pane.
+  ExtensionId extension = 2;
+  // The manifest's pane. None for a call's pane.
+  string open = 3 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"
+  ];
   // What to open: the extension's own (free-form).
   google.protobuf.Struct target = 4;
   Context context = 5;
@@ -548,6 +554,8 @@ message PaneOpenParams {
   optional string sealed_key = 7;
   optional string open_id = 8;
   optional Signed signed = 9;
+  // A call's pane (CreatePane with `call`): its signed open names the call too.
+  optional CallId call = 10;
 
   // Where it was opened from, as the caller named it.
   message Context {
@@ -994,6 +1002,8 @@ message FileUploadResult {
 // call.start: host a call. Its people join through their call panes; its agents as live sessions.
 message CallStartParams {
   CallId call = 1 [(buf.validate.field).required = true];
+  // Its workspace: the node's calls about it go there.
+  WorkspaceId workspace = 5 [(buf.validate.field).required = true];
   ThreadId thread = 2 [(buf.validate.field).required = true];
   // The agents to bring in, by handle.
   repeated string agents = 3;
