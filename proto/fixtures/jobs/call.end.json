@@ -1,0 +1,15 @@
+{
+  "kind": "call.end",
+  "params": {
+    "call": "call_12",
+    "by": "james"
+  },
+  "typed": {
+    "callEnd": {
+      "call": {
+        "value": "call_12"
+      },
+      "by": "james"
+    }
+  }
+}

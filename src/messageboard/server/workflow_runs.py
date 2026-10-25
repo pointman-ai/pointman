@@ -77,6 +77,10 @@ def advance(conn, rid: int) -> int:
             text = conn.execute("SELECT text FROM workflow_revisions WHERE workflow_id = ? AND revision = ?",
                                 (row["id"], run["revision"])).fetchone()
             flow = wf.parse(text[0] if text else row["text"])
+            if not flow.chain:
+                _end(conn, run, "failed", wf.NOT_A_CHAIN)
+                _failed(conn, row, flow, wf.NOT_A_CHAIN)
+                return taken
             if run["step"] >= len(flow.steps):
                 _end(conn, run, "done", None)
                 return taken
@@ -363,7 +367,10 @@ def ask_on(conn, row, person: dict, by: dict) -> int:
 
     flow = wf.parse(row["text"])
     if not flow.on:
-        raise wf.Problems([{"at": "on", "message": "say on = true in the file to ask for it to be switched on"}])
+        raise wf.Problems([{"code": "E_LITERAL", "at": "on", "message": "say on = true in the file to ask for it to be "
+                            "switched on", "fix": "Save it with on = true first."}])
+    if not flow.chain:
+        raise wf.not_a_chain("proposed")
     me = board_member(conn)
     kind = flow.trigger.get("kind")
     steps = dry_run(flow, SAMPLES.get(kind, {"at": "now"}))
@@ -575,7 +582,10 @@ SAMPLES = {"canary": {"memo": "aws keys on mac-m4", "src_ip": "203.0.113.7", "ti
 
 def dry_run(flow: wf.Workflow, event: dict) -> list[dict]:
     """What each step would do with `event`, doing none of it: its text filled in, a skipped `if`, and from an ask or
-    a wait on, what depends on what happens then."""
+    a wait on, what depends on what happens then. A graph that isn't a chain of steps is the graph runner's
+    (NotAChain)."""
+    if not flow.chain:
+        raise wf.NotAChain()
     out, gave, waits = [], {}, []
     ctx = {"event": event, "steps": gave}
     for step in flow.steps:

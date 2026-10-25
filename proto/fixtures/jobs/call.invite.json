@@ -1,0 +1,19 @@
+{
+  "kind": "call.invite",
+  "params": {
+    "call": "call_12",
+    "agents": [
+      "scene"
+    ]
+  },
+  "typed": {
+    "callInvite": {
+      "call": {
+        "value": "call_12"
+      },
+      "agents": [
+        "scene"
+      ]
+    }
+  }
+}

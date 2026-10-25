@@ -8084,11 +8084,27 @@
     },
     "type": "object"
    },
+   "GetWorkflowLayoutResponse": {
+    "properties": {
+     "layout": {
+      "$ref": "#/components/schemas/WorkflowLayout"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked",
+      "description": "who moved a node last"
+     }
+    },
+    "type": "object"
+   },
    "GetWorkflowResponse": {
     "properties": {
      "file": {
       "$ref": "#/components/schemas/WorkflowFile",
       "description": "Its file at that revision."
+     },
+     "graph": {
+      "$ref": "#/components/schemas/WorkflowGraph",
+      "description": "Its file as a graph, its {{ }} refs' wires marked derived: as far as the file reads, even with problems."
      },
      "linked": {
       "$ref": "#/components/schemas/Linked",
@@ -13165,6 +13181,10 @@
    },
    "PaneCtlFrameResumeClaim": {
     "properties": {
+     "call": {
+      "$ref": "#/components/schemas/CallId",
+      "description": "A call's pane (VOICE-16), in place of `extension` and `open`: the node still hosts that call, so core keeps the pane, and the people in it stay in (callnode, #pm-voice 21420 [21532])."
+     },
      "extension": {
       "$ref": "#/components/schemas/ExtensionId"
      },
@@ -15771,7 +15791,7 @@
       "type": "integer"
      },
      "text": {
-      "description": "The whole file, TOML, at most 64 KB.",
+      "description": "The whole file, TOML, at most 64 KB: a graph ([[node]], [[edge]]), or a step list ([trigger], [[step]]), which is kept as the graph it expands to.",
       "type": "string"
      },
      "workflow": {
@@ -15796,6 +15816,13 @@
      "saved": {
       "description": "False for a dry run.",
       "type": "boolean"
+     },
+     "warnings": {
+      "description": "What's worth a look but didn't stop it saving. A file with errors isn't saved: they come in the error's `problems`, each a WorkflowProblem.",
+      "items": {
+       "$ref": "#/components/schemas/WorkflowProblem"
+      },
+      "type": "array"
      },
      "workflow": {
       "$ref": "#/components/schemas/Workflow",
@@ -17551,7 +17578,7 @@
       "type": "object"
      },
      "text": {
-      "description": "An unsaved file to try instead of the saved one, TOML.",
+      "description": "An unsaved file to try instead of the saved one, TOML: a graph or a step list.",
       "type": "string"
      },
      "workflow": {
@@ -17573,10 +17600,24 @@
       "description": "The event it tried.",
       "type": "object"
      },
+     "nodes": {
+      "description": "What each node would do, each time it's reached: a graph's dry run (FLOW-10).",
+      "items": {
+       "$ref": "#/components/schemas/WorkflowGraphNodeOutcome"
+      },
+      "type": "array"
+     },
      "steps": {
       "description": "What each step would do, in order.",
       "items": {
        "$ref": "#/components/schemas/TestWorkflowResponseStepPreview"
+      },
+      "type": "array"
+     },
+     "wires": {
+      "description": "Each value that would cross a wire, in order: a graph's dry run (FLOW-10).",
+      "items": {
+       "$ref": "#/components/schemas/WorkflowGraphWireValue"
       },
       "type": "array"
      }
@@ -19807,6 +19848,39 @@
     },
     "type": "object"
    },
+   "UpdateWorkflowLayoutRequest": {
+    "properties": {
+     "layout": {
+      "$ref": "#/components/schemas/WorkflowLayout",
+      "description": "The nodes that moved, each by its id; the others keep their places."
+     },
+     "workflow": {
+      "$ref": "#/components/schemas/WorkflowRef",
+      "description": "The workflow: its id or name."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "workflow",
+     "layout"
+    ],
+    "type": "object"
+   },
+   "UpdateWorkflowLayoutResponse": {
+    "properties": {
+     "layout": {
+      "$ref": "#/components/schemas/WorkflowLayout",
+      "description": "Every placed node, after the move."
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked",
+      "description": "who moved a node last"
+     }
+    },
+    "type": "object"
+   },
    "UpdateWorkflowSenderKeyRequest": {
     "properties": {
      "senderKey": {
@@ -20261,6 +20335,42 @@
     },
     "type": "object"
    },
+   "ValidateWorkflowRequest": {
+    "properties": {
+     "steps": {
+      "$ref": "#/components/schemas/WorkflowSteps",
+      "description": "A step list, expanded to a graph."
+     },
+     "text": {
+      "description": "A workflow's file, TOML: a graph ([[node]], [[edge]]) or a step list ([trigger], [[step]]).",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "type": "object"
+   },
+   "ValidateWorkflowResponse": {
+    "properties": {
+     "graph": {
+      "$ref": "#/components/schemas/WorkflowGraph",
+      "description": "The graph it is, as far as it reads, its {{ }} refs' wires marked derived."
+     },
+     "problems": {
+      "description": "Every problem, errors and warnings: none, and it saves.",
+      "items": {
+       "$ref": "#/components/schemas/WorkflowProblem"
+      },
+      "type": "array"
+     },
+     "text": {
+      "description": "It as a graph file: what a save keeps. Empty when it doesn't read as a workflow at all.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "View": {
     "properties": {
      "review": {
@@ -20699,8 +20809,104 @@
       "description": "Who saved this revision."
      },
      "text": {
-      "description": "The file, TOML. Its rules are the file's own (a trigger, then steps), checked whole when it's saved.",
+      "description": "The file, TOML: a graph's [[node]]s and [[edge]]s (docs/dev/workflow-graph.md), checked whole when it's saved.",
       "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "WorkflowGraph": {
+    "description": "A workflow as a graph (docs/dev/workflow-graph.md): nodes joined by wires, as core parsed its file, so no app parses TOML. Kinds are strings (types.md's open lists), so a later core's new ones reach an older reader as text.",
+    "properties": {
+     "nodes": {
+      "items": {
+       "$ref": "#/components/schemas/WorkflowGraphNode"
+      },
+      "type": "array"
+     },
+     "wires": {
+      "description": "Its [[edge]]s, then a derived wire for each {{ }} ref in a literal.",
+      "items": {
+       "$ref": "#/components/schemas/WorkflowGraphWire"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "WorkflowGraphNode": {
+    "description": "One node: a trigger, an action, flow or data.",
+    "properties": {
+     "id": {
+      "description": "Lowercase letters, digits and _, unique in the file: what wires and {{ }} refs name.",
+      "type": "string"
+     },
+     "kind": {
+      "description": "One of the schema's node kinds (trigger.canary, post, if, foreach).",
+      "type": "string"
+     },
+     "with": {
+      "description": "Its literals, by input port: free-form here, since each kind's ports say what fits (WorkflowSchema.nodes).",
+      "type": "object"
+     }
+    },
+    "type": "object"
+   },
+   "WorkflowGraphNodeOutcome": {
+    "description": "What a node did in a run or a dry run, each time it was reached.",
+    "properties": {
+     "iteration": {
+      "description": "Which time it was reached in the run, from 1.",
+      "format": "int32",
+      "type": "integer"
+     },
+     "node": {
+      "description": "The node's id.",
+      "type": "string"
+     },
+     "outcome": {
+      "description": "ran, skipped, failed or waiting: a string, so a later core's new outcomes reach an older reader.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "WorkflowGraphWire": {
+    "description": "A wire from an output port to an input port, each written node.port.",
+    "properties": {
+     "data": {
+      "description": "A data wire, which carries a value; else a run-order wire, which says what runs next.",
+      "type": "boolean"
+     },
+     "derived": {
+      "description": "Made from a {{ ref }} in a literal, not an [[edge]] in the file: core derives it on every read, never stores it.",
+      "type": "boolean"
+     },
+     "from": {
+      "description": "ask.choice",
+      "type": "string"
+     },
+     "to": {
+      "description": "real.a",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "WorkflowGraphWireValue": {
+    "description": "A wire a run or a dry run went along: a data wire with the value that crossed it, or a run-order wire a token took (how the canvas tells which of two wires into one input was taken).",
+    "properties": {
+     "iteration": {
+      "description": "Which time it was taken in the run, from 1: in a loop, the item's number.",
+      "format": "int32",
+      "type": "integer"
+     },
+     "value": {
+      "description": "What crossed it: always set for a data wire, to null if that's what it carried; unset for a run-order wire."
+     },
+     "wire": {
+      "$ref": "#/components/schemas/WorkflowGraphWire",
+      "description": "The wire: its from and to."
      }
     },
     "type": "object"
@@ -20710,6 +20916,107 @@
     "properties": {
      "value": {
       "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "WorkflowLayout": {
+    "description": "Where a workflow's nodes sit on the canvas (docs/dev/workflow-graph.md, section 8): one record per workflow, kept apart from its file, so moving a node makes no revision and is never part of an agent's draft. The same on every device; a node with no place here is laid out by the apps.",
+    "properties": {
+     "nodes": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/WorkflowLayoutPoint"
+      },
+      "description": "Each placed node's top-left on the canvas, in points, by its id.",
+      "type": "object"
+     },
+     "updatedAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "updatedBy": {
+      "$ref": "#/components/schemas/MemberId",
+      "description": "Who moved a node last."
+     }
+    },
+    "type": "object"
+   },
+   "WorkflowLayoutNodesEntry": {
+    "properties": {
+     "key": {
+      "type": "string"
+     },
+     "value": {
+      "$ref": "#/components/schemas/WorkflowLayoutPoint"
+     }
+    },
+    "type": "object"
+   },
+   "WorkflowLayoutPoint": {
+    "properties": {
+     "x": {
+      "type": "number"
+     },
+     "y": {
+      "type": "number"
+     }
+    },
+    "type": "object"
+   },
+   "WorkflowPort": {
+    "description": "One port of a node kind: a data input (a field in the file's `with`), a data output, or a run-order input or output.",
+    "properties": {
+     "help": {
+      "description": "What it takes or gives, in a line.",
+      "type": "string"
+     },
+     "literalOnly": {
+      "description": "A literal only, never a wire or a {{ }} ref: who is woken or asked (wake.agent, ask.person).",
+      "type": "boolean"
+     },
+     "name": {
+      "type": "string"
+     },
+     "order": {
+      "description": "A run-order port (in, done, answered); else a data port.",
+      "type": "boolean"
+     },
+     "out": {
+      "description": "An output; else an input.",
+      "type": "boolean"
+     },
+     "required": {
+      "description": "An input that needs a literal, a ref or a wire (data), or a wire (run order).",
+      "type": "boolean"
+     },
+     "type": {
+      "description": "A data port's type: text, number, bool, handle, post, time, record, list or any. Empty for a run-order port.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "WorkflowProblem": {
+    "description": "One thing wrong with a workflow's file: what, where, and how to fix it (docs/dev/workflow-graph.md, section 9).",
+    "properties": {
+     "at": {
+      "description": "Where: a node (ask), a port (ask.choice) or a wire (ask.choice -> real.a); empty for the whole file.",
+      "type": "string"
+     },
+     "code": {
+      "description": "E_DUP_ID, E_TYPE, W_JOIN_EXITS: a string, so a later core's new codes reach an older reader.",
+      "type": "string"
+     },
+     "fix": {
+      "description": "How to fix it, in a line.",
+      "type": "string"
+     },
+     "message": {
+      "type": "string"
+     },
+     "warning": {
+      "description": "A warning: the file still saves. Else an error, which refuses a save.",
+      "type": "boolean"
      }
     },
     "type": "object"
@@ -20748,6 +21055,13 @@
       },
       "type": "array"
      },
+     "nodes": {
+      "description": "What each node did, each time it was reached: a graph's run (FLOW-10).",
+      "items": {
+       "$ref": "#/components/schemas/WorkflowGraphNodeOutcome"
+      },
+      "type": "array"
+     },
      "revision": {
       "description": "The file's revision it runs.",
       "format": "int32",
@@ -20777,6 +21091,13 @@
      "waiting": {
       "$ref": "#/components/schemas/WorkflowRunWait",
       "description": "What it waits on, while it's waiting."
+     },
+     "wires": {
+      "description": "Each value that crossed a wire, in order: a graph's run (FLOW-10).",
+      "items": {
+       "$ref": "#/components/schemas/WorkflowGraphWireValue"
+      },
+      "type": "array"
      }
     },
     "type": "object"
@@ -20856,6 +21177,13 @@
       },
       "type": "array"
      },
+     "nodes": {
+      "description": "Every kind of node a graph file can have (docs/dev/workflow-graph.md, section 4), with its ports.",
+      "items": {
+       "$ref": "#/components/schemas/WorkflowSchemaNodeKind"
+      },
+      "type": "array"
+     },
      "steps": {
       "items": {
        "$ref": "#/components/schemas/WorkflowSchemaStep"
@@ -20889,6 +21217,35 @@
       "type": "string"
      },
      "required": {
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "WorkflowSchemaNodeKind": {
+    "description": "A kind of node: a trigger (trigger.canary), an action (post), flow (if, join, foreach) or data (field).",
+    "properties": {
+     "example": {
+      "description": "One node of this kind, as a graph file writes it.",
+      "type": "string"
+     },
+     "help": {
+      "description": "What it does, in a line.",
+      "type": "string"
+     },
+     "kind": {
+      "description": "As the file writes it; a string, so a later core's new kinds reach an older reader.",
+      "type": "string"
+     },
+     "ports": {
+      "description": "Its inputs, then its outputs.",
+      "items": {
+       "$ref": "#/components/schemas/WorkflowPort"
+      },
+      "type": "array"
+     },
+     "pure": {
+      "description": "No run-order ports and no side effects: it's worked out when a node reads it (template, field, const).",
       "type": "boolean"
      }
     },
@@ -20967,6 +21324,62 @@
    "WorkflowStepKind": {
     "description": "Known values: WORKFLOW_STEP_KIND_UNSPECIFIED, WORKFLOW_STEP_KIND_POST, WORKFLOW_STEP_KIND_WAKE, WORKFLOW_STEP_KIND_PANEL, WORKFLOW_STEP_KIND_NEEDS_YOU, WORKFLOW_STEP_KIND_ASK, WORKFLOW_STEP_KIND_WAIT, WORKFLOW_STEP_KIND_STOP",
     "type": "string"
+   },
+   "WorkflowSteps": {
+    "description": "A workflow written as a list of steps (docs/dev/workflow-graph.md, section 7), as an agent may send it. Core expands it to a graph: each step runs after the one before it (its main exit: done, answered), a step's conditions become an if node before it, and its refs name nodes ({{ ask.choice }}, {{ t.memo }}).",
+    "properties": {
+     "name": {
+      "description": "What the workflow is called: its file's `name`.",
+      "type": "string"
+     },
+     "on": {
+      "description": "Switched on when a person saves it.",
+      "type": "boolean"
+     },
+     "steps": {
+      "items": {
+       "$ref": "#/components/schemas/WorkflowStepsStep"
+      },
+      "type": "array"
+     },
+     "trigger": {
+      "$ref": "#/components/schemas/WorkflowStepsStep",
+      "description": "What starts it: its kind (canary, webhook, schedule, event) and fields, `where` among them. Its id is t unless you say."
+     }
+    },
+    "required": [
+     "trigger",
+     "steps"
+    ],
+    "type": "object"
+   },
+   "WorkflowStepsStep": {
+    "properties": {
+     "after": {
+      "description": "An exit it runs after (real.true), instead of the step before.",
+      "type": "string"
+     },
+     "conditions": {
+      "description": "What must all hold for it to run, as a file's `if` writes it: {field, is | is_not | has | exists | above | below}.",
+      "items": {
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "id": {
+      "description": "Its node's id; step1, step2… when left out.",
+      "type": "string"
+     },
+     "kind": {
+      "description": "post, wake, ask…; a trigger's canary, webhook…",
+      "type": "string"
+     },
+     "with": {
+      "description": "Its fields: literals, with {{ id.port }} refs in text.",
+      "type": "object"
+     }
+    },
+    "type": "object"
    },
    "WorkflowTriggerKind": {
     "description": "Known values: WORKFLOW_TRIGGER_KIND_UNSPECIFIED, WORKFLOW_TRIGGER_KIND_WEBHOOK, WORKFLOW_TRIGGER_KIND_CANARY, WORKFLOW_TRIGGER_KIND_SCHEDULE, WORKFLOW_TRIGGER_KIND_EVENT",
@@ -33550,7 +33963,7 @@
       "description": "GetWorkflowSchemaResponse"
      }
     },
-    "summary": "What a workflow can say, as data: each trigger and step, their fields, and what each gives the steps after it.",
+    "summary": "What a workflow can say, as data: every kind of node with its ports, their types and an example; and the step list's triggers and steps, with their fields.",
     "tags": [
      "WorkflowService"
     ]
@@ -33726,6 +34139,92 @@
      }
     },
     "summary": "What a workflow's trigger saw lately (a week, the last 50), newest first, matched or not, and the run each started.",
+    "tags": [
+     "WorkflowService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/workflows/{workflow}/layout": {
+   "get": {
+    "operationId": "getWorkflowLayout",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "workflow",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/GetWorkflowLayoutResponse"
+        }
+       }
+      },
+      "description": "GetWorkflowLayoutResponse"
+     }
+    },
+    "summary": "Where a workflow's nodes sit on the canvas: the same on every device. A node with no place is laid out by the apps.",
+    "tags": [
+     "WorkflowService"
+    ]
+   },
+   "patch": {
+    "operationId": "updateWorkflowLayout",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "workflow",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UpdateWorkflowLayoutRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UpdateWorkflowLayoutResponse"
+        }
+       }
+      },
+      "description": "UpdateWorkflowLayoutResponse"
+     }
+    },
+    "summary": "Move nodes on a workflow's canvas: send only the ones that moved. It makes no revision and is never a draft, so a person's move and an agent's are the same.",
     "tags": [
      "WorkflowService"
     ]
@@ -34029,6 +34528,47 @@
      }
     },
     "summary": "A dry run: what each step would do with an event, doing none of it.",
+    "tags": [
+     "WorkflowService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/workflows:validate": {
+   "post": {
+    "operationId": "validateWorkflow",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ValidateWorkflowRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ValidateWorkflowResponse"
+        }
+       }
+      },
+      "description": "ValidateWorkflowResponse"
+     }
+    },
+    "summary": "Check a workflow's file, or a step list, saving nothing: every problem with where it is and how to fix it, the graph it is, and it as a graph file. A file with errors won't save; one with only warnings will.",
     "tags": [
      "WorkflowService"
     ]

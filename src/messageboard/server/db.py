@@ -248,6 +248,9 @@ def _migrate_data(conn) -> None:
     # @ suggestions' edges (agentrank.py) from the posts and mentions already there, once
     from . import agentrank
     agentrank.backfill(conn)
+    # workflow files kept as step lists, as the graphs they expand to, once (FLOW-9: only graph files are kept)
+    from . import workflows
+    workflows.convert_stored(conn)
 
 
 def reset_id_sequence(conn, table: str) -> None:

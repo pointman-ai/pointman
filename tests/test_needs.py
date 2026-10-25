@@ -109,6 +109,19 @@ def test_a_node_reports_its_whole_set(env):  # noqa: F811
     assert mine(env) == [] and changed(env, after) == [[]]
 
 
+def test_a_later_nodes_record_keeps_what_core_knows(env):  # noqa: F811
+    """types.md's rule 4: a kind or a field from a later node is left out and its record kept; a record whose state
+    core doesn't know is left out of the set, and the rest kept."""
+    bind(env)
+    later = {**BUILD, "kind": "payment", "colour": "red"}
+    r = report(env, later, {**SHELL, "state": "paused"})
+    assert r.status_code == 200 and [x["id"] for x in r.json()["refused"]] == [SHELL["id"]], r.text
+    got = mine(env)
+    assert [(x["id"]["value"], x["state"], x["title"], x["action"]) for x in got] == \
+        [(BUILD["id"], "STATE_BLOCKED", "terraform apply", BUILD["action"])]
+    assert "kind" not in got[0] and "colour" not in got[0], got[0]
+
+
 def test_a_terminals_records_are_for_whoever_opened_it(env):  # noqa: F811
     bind(env)
     ana = make_token(env["data"], "ana", "member", "human")
