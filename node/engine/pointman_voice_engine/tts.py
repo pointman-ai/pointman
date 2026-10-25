@@ -63,7 +63,8 @@ def _load() -> None:
 
         _folder()  # in the cache, or VoiceError
         # by repo id, not the snapshot's folder: mlx-audio tells the model's type from its name
-        _model = load_model(next(m for m in models.models_here() if m.key == "voices").repo)
+        m = models.model("voices")
+        _model = load_model(m.repo, revision=m.revision)
     else:
         _model = {}
 

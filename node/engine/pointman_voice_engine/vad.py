@@ -6,7 +6,7 @@ import threading
 
 import numpy as np
 
-REPO, FILE = "onnx-community/silero-vad", "onnx/model.onnx"
+FILE = "onnx/model.onnx"   # in models.py's pinned Silero
 WINDOW = 512          # samples per decision at 16 kHz (32 ms), as Silero takes them
 CONTEXT = 64          # each window goes in after the 64 samples before it, as Silero v5's own wrapper does;
                       # without them its probabilities dip mid-word (0.4 where they're 0.99)
@@ -21,12 +21,13 @@ def _model():
     with _lock:
         if _session is None:
             import onnxruntime as ort
-            from huggingface_hub import hf_hub_download
+            from . import models
 
             opts = ort.SessionOptions()
             opts.intra_op_num_threads = 1
             opts.inter_op_num_threads = 1
-            _session = ort.InferenceSession(hf_hub_download(REPO, FILE), opts, providers=["CPUExecutionProvider"])
+            path = models.folder(models.model("vad")) / FILE        # the pinned revision
+            _session = ort.InferenceSession(str(path), opts, providers=["CPUExecutionProvider"])
     return _session
 
 
