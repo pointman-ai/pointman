@@ -697,6 +697,9 @@ final class CallFeed {
         reading?.cancel()
         watching?.cancel()
         socket.close()
+        // ended, its node lets the path go (with no close frame: callprobe, 21420 [21698]) and core closes the pane:
+        // nothing to attach to again
+        guard room.ended == nil else { return }
         startNoPathClock()
         tryAgain()
     }

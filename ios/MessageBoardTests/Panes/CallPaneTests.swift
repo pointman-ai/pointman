@@ -573,6 +573,12 @@ final class CallPaneTests: XCTestCase {
         XCTAssertTrue(sound.stopped, "ended: the mic and voices stop before the node closes the pane")
         feed.mic(Self.packet, capturedMs: 1)
         XCTAssertTrue(second.frames.count == 1, "and nothing more goes up from it")
+        let dialed = net.dialed.count
+        second.push(Data(count: 27))                                    // its node lets the path go
+        try await waitFor { second.closed && feed.path == nil }
+        try await Task.sleep(for: .seconds(1.5))                         // past the first try again's wait (1 s)
+        XCTAssertEqual(net.dialed.count, dialed, "ended, a path that goes isn't looked for again")
+        XCTAssertFalse(feed.noPath, "nor said to be missing")
         feed.stop()
     }
 
