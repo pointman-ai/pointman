@@ -422,8 +422,9 @@ async fn a_hosted_call_from_start_to_empty() {
     // James's iPhone joins: the Mac's pane closes, and he stays in
     let iphone = App::new(&dir, 41);
     ctl.send(Ctl::Send(iphone.open(&phone, 73, "pane_41", 2))).unwrap();
-    let opened = ctl_frame(&mut core, &node, "pane_41", "opened", 10.0).await;
+    // the Mac's pane closes as the iPhone's is answered, before its `opened`
     let closed = ctl_frame(&mut core, &node, "pane_40", "closed", 10.0).await;
+    let opened = ctl_frame(&mut core, &node, "pane_41", "opened", 10.0).await;
     assert_eq!(closed["reason"], "switched to another device", "{closed}");
     assert!(path.closes(5.0).await, "the Mac's path goes with its pane");
     let port = opened["direct"]["port"].as_u64().expect("a port") as u16;
