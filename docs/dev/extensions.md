@@ -766,6 +766,53 @@ how it's released and installed differs.
   <folder>` takes a clone with the binary built into its `bin/<id>`. tests/test_extension_binary.py builds a tiny real one with the C compiler and takes it from a
   release through `pointman add` to the node starting it.
 
+### Best practice: your own .proto
+
+Recommended, not required (James, thread 21796 [21799], [21816]): an extension can keep its commands' params and
+results and its settings in a proto of its own, the way core keeps its API in proto/. extension.toml stays what the
+node and core read, in the format above; its schemas are made from the proto, so nothing in core or the node
+changes, and an extension with hand-written schemas works as before.
+
+- **Where and what:** `proto/<id>/v1/<id>.proto`, `package <id>.v1;`. Command `<id>.<verb>` (verb in snake case)
+  takes `<Verb>Params` and answers `<Verb>Result`: `youtube.upload` is `UploadParams` and `UploadResult`. The
+  settings are `message Settings`.
+- **The schemas:** `pointman-extension manifest write` (the Rust SDK's `proto` feature) writes each command's
+  `params` and the `[settings]` schema into extension.toml and keeps the rest of the file: a command's `title`,
+  `lane`, `outputs`, `cancellable` stay hand-written. `pointman-extension manifest check` fails while the file
+  says something else, for CI. A field's comment is its `description`; buf.validate's rules are the JSON Schema
+  keywords they match (`min_len`, `max_len`, `pattern`, number ranges, `max_items`, `required`…); an enum is a
+  string, its values' names in lower case without the enum's prefix (`PRIVACY_PUBLIC` is `public`), as
+  settings.proto's are; `(pointman.v1.setting).default` is its `default`; and a message is closed
+  (`additionalProperties = false`). A rule with no keyword is refused, naming the field, so the manifest never
+  says less than the proto.
+- **The types:** in a Rust extension, the SDK's `proto::build()` in build.rs makes buffa's types for the proto,
+  so a handler takes `UploadParams` and returns `UploadResult` (`ext.typed_command`), in the manifest's JSON both
+  ways.
+
+  ```proto
+  message GreetParams {
+    // Who to greet.
+    string name = 1 [(buf.validate.field).required = true, (buf.validate.field).string.max_len = 100];
+  }
+  ```
+
+  becomes
+
+  ```toml
+  [commands.params]
+  type = "object"
+  required = ["name"]
+  additionalProperties = false
+
+  [commands.params.properties.name]
+  type = "string"
+  description = "Who to greet."
+  maxLength = 100
+  ```
+
+[pointman-extension-template](https://github.com/pointman-ai/pointman-extension-template) is set up this way, and
+[pointman-extension](https://github.com/pointman-ai/pointman-extension)'s README has the rest.
+
 ## On the Python node today
 
 The Mac's Python node can run the Resolve extension instead of its built-in bridge, behind a switch,
