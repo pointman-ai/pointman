@@ -134,7 +134,6 @@ struct WorkflowGraphCanvas: View {
                                      problem: problems.contains { !$0.warning && $0.names(node: n.id) },
                                      warned: problems.contains { $0.warning && $0.names(node: n.id) })
                         .layoutValue(key: GraphSpot.self, value: .frame(placed.frame))
-                        .id(n.id)
                         .onTapGesture {
                             state.selected = n.id
                             picked(n.id)
@@ -630,14 +629,25 @@ struct WorkflowGraphPanel: View {
     private func canvas(_ layout: WorkflowGraphLayout) -> some View {
         ScrollViewReader { proxy in
             ScrollView([.horizontal, .vertical]) {
-                WorkflowGraphCanvas(graph: graph, kinds: kinds, layout: layout, run: run, problems: problems, state: state) { _ in
-                    state.details = true
-                    #if os(macOS)
-                    focused = true
-                    #endif
+                ZStack(alignment: .topLeading) {
+                    WorkflowGraphCanvas(graph: graph, kinds: kinds, layout: layout, run: run, problems: problems, state: state) { _ in
+                        state.details = true
+                        #if os(macOS)
+                        focused = true
+                        #endif
+                    }
+                    .scaleEffect(scale, anchor: .topLeading)
+                    .frame(width: layout.size.width * scale, height: layout.size.height * scale, alignment: .topLeading)
+                    // where each node is at this scale, for scrolling to it (a scale moves no frames)
+                    ForEach(layout.order, id: \.self) { id in
+                        if let f = layout.placed[id]?.frame {
+                            Color.clear.frame(width: f.width * scale, height: f.height * scale).id("node-" + id)
+                                .padding(.leading, f.minX * scale).padding(.top, f.minY * scale)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
                 }
-                .scaleEffect(scale, anchor: .topLeading)
-                .frame(width: layout.size.width * scale, height: layout.size.height * scale, alignment: .topLeading)
             }
             .frame(height: min(layout.size.height * scale, maxHeight))
             #if os(iOS)
@@ -659,14 +669,14 @@ struct WorkflowGraphPanel: View {
             #endif
             .onChange(of: state.selected) { _, id in
                 guard let id else { return }
-                withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
+                withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo("node-" + id, anchor: .center) }
             }
             .onChange(of: focusAsk) { _, _ in
                 focused = true
                 if state.selected == nil { state.move(.first, in: layout) }
             }
             .onAppear {
-                if let id = state.selected { Task { @MainActor in proxy.scrollTo(id, anchor: .center) } }
+                if let id = state.selected { Task { @MainActor in proxy.scrollTo("node-" + id, anchor: .center) } }
                 guard keysOnShow else { return }
                 if state.selected == nil { state.move(.first, in: layout) }
                 Task { @MainActor in focused = true }                 // once it's in its window
