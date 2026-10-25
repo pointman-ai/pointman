@@ -5,12 +5,11 @@ import Observation
 import SwiftUI
 
 /// What the sidebar shows as selected, open in the middle column (Inbox, Needs you, Machines, Telemetry and Extensions
-/// open as panels: James, thread 5179 [12954]; a project's board and the Roadmap too: 2141 [15646], [16126]).
+/// open as panels: James, thread 5179 [12954]; a project's board and the Roadmap too: 2141 [15646], [16126]; Pinned
+/// and Workflows too: MB-624, FLOW-6).
 enum SidebarItem: Hashable {
     case today
     case channel(Int)
-    /// the workspace's workflows (docs/dev/workflows.md, FLOW-4)
-    case workflows
 }
 
 /// The main window's parts that say when they have the keys (Navigator.keysIn).
@@ -85,8 +84,6 @@ final class Navigator {
     var listFocus = false
     /// The sidebar should take the keys (⌥⌘1): ↑↓ move through it, Return goes on to the list.
     var sidebarFocus = false
-    /// counts each time the workflows' list is asked to take the keys (go.workflows)
-    var workflowsFocus = 0
     /// The focused panel's list should take the keys (an Inbox panel's: the inbox, Needs you); it sets it back.
     var panelListFocus = false
     /// The focused Extensions panel's search should take the keys (⇧⌘X); it sets it back.
@@ -264,14 +261,6 @@ final class Navigator {
 
     /// The extensions manager's panel (⇧⌘X, Extensions in the sidebar), the one there is or a new one where there's room,
     /// typing into its search.
-    /// The workflows' list in the middle column, the keys in it (⇧⌘E), whether or not the sidebar shows Workflows.
-    func openWorkflows() {
-        showPanels()
-        search = ""
-        sidebar = .workflows
-        workflowsFocus += 1
-    }
-
     func openExtensions() {
         showPanels()
         withAnimation(.snappy(duration: 0.2)) { panels.openExtensions(nil) }
@@ -385,7 +374,7 @@ extension Navigator {
             if let t = content.thread, thread != t { showFocused(thread: t) }     // its views take the keys for nav.thread
             if typing { replyFocus = true } else { postsFocus = true }
         case .terminal: if let id = content.session.flatMap(UUID.init(uuidString:)) { MacTerminalViewCache.focus(id) }
-        case .inbox where [.inbox, .needsYou, .pinned].contains(content.shownList): panelListFocus = true   // the lists with keys
+        case .inbox where [.inbox, .needsYou, .pinned, .workflows].contains(content.shownList): panelListFocus = true   // with keys
         case .project: boardFocus = true                            // its board's cards
         default: break
         }

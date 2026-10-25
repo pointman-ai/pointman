@@ -506,6 +506,7 @@ private struct PanelBody: View {
             case .machines: MachinesListView().paneBackdrop(.sky)
             case .usage: TelemetryView().paneBackdrop(.sky)
             case .pinned: PinnedListView(asked: asked(\.panelListFocus)).paneBackdrop(.sky)
+            case .workflows: MacWorkflows(asked: asked(\.panelListFocus)).paneBackdrop(.sky)    // FLOW-6
             }
         case .extensions?:
             // the extensions manager (James, thread 9921 [12540]), on its page for a link's `listing`; ⇧⌘X types in its search

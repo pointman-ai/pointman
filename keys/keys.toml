@@ -334,7 +334,7 @@ on = ["mac"]
 id = "go.workflows"
 name = "Go to Workflows"
 keys = ["shift+cmd+e"]
-doc = "The workflows' list in the middle column, with the keys, whether or not the sidebar shows Workflows"
+doc = "Open the workflows in a panel, or go to the one open, with the keys, whether or not the sidebar shows Workflows"
 on = ["mac"]
 
 [[action]]

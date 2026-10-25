@@ -1321,7 +1321,10 @@ struct WorkflowWindowReader: NSViewRepresentable {
         var into: WorkflowWindow?
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            into?.window = window
+            // only a window it moves into: when SwiftUI hosts the sheet's content a second time, the reader it leaves
+            // behind moves out after the new one moved in, and clearing the window then left the editor's keys going
+            // nowhere for the rest of the sheet's life (FLOW-6). A closed sheet's window is let go (weak) and isn't visible.
+            if let window { into?.window = window }
         }
     }
 }
