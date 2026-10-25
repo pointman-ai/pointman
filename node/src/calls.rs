@@ -371,7 +371,6 @@ impl Hosted {
         ids
     }
 
-
     // ------------------------------------------------------------------ jobs
 
     pub async fn perform(self: &Arc<Self>, cmd: &Command) -> Outcome {
