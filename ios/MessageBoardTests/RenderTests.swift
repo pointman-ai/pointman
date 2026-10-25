@@ -860,7 +860,7 @@ final class RenderTests: XCTestCase {
 
         let wire = FakeStream(), node = TermCipher(key: key)
         await session.start(socket: { wire }, open: { _ in
-            wire.push(["t": "term_ctl", "id": "term_1", "op": "opened", "cols": cols, "rows": rows])
+            wire.push(TermFrame.control("term_1", .init(opened: .init(cols: Int32(cols), rows: Int32(rows)))))
             return "term_1"
         }, sealedKey: try session.sealedKey(to: TerminalTests.pub))
         for _ in 0..<40 where !session.isLive { try await Task.sleep(for: .milliseconds(50)) }
@@ -868,12 +868,12 @@ final class RenderTests: XCTestCase {
         var seq: UInt64 = 0, at = 0
         while at < bytes.count {
             let end = min(bytes.count, at + 4096)
-            wire.push(["t": "term", "id": "term_1", "seq": seq, "data": try node.seal(bytes.subdata(in: at..<end), seq: seq, direction: 1)])
+            wire.push(TermFrame.term("term_1", seq: seq, data: try node.seal(bytes.subdata(in: at..<end), seq: seq, direction: 1)))
             seq += 1
             at = end
         }
         try await Task.sleep(for: .seconds(2))
-        XCTAssertTrue(wire.sent.contains { $0["t"] as? String == "term" } || env["TERMINAL_PROOF_BYTES"] == nil,
+        XCTAssertTrue(wire.sent.contains { $0.term != nil } || env["TERMINAL_PROOF_BYTES"] == nil,
                       "Ghostty's answers to the program's queries went to the node")
         XCTAssertEqual(terminal.layer.sublayers?.contains { $0.isOpaque }, !TerminalEngine.seeThrough,
                        "Ghostty's layer is opaque only while the terminal is solid")

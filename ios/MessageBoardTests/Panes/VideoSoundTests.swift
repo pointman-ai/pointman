@@ -62,9 +62,14 @@ final class VideoSoundTests: XCTestCase {
         XCTAssertNil(ADTS.packets(Self.adts.dropLast()), "a frame cut short")
         XCTAssertNil(ADTS.packets(Data([0x00]) + Self.adts), "not on a frame's start")
         XCTAssertNil(ADTS.packets(Data()))
-        XCTAssertNil(AudioInfo(["audio": ["codec": "aac", "rate": 4000, "channels": 1]]), "a rate out of range")
-        XCTAssertEqual(AudioInfo(["audio": ["codec": "aac", "rate": 48000, "channels": 2]]), AudioInfo(rate: 48000, channels: 2))
-        XCTAssertNil(AudioInfo(["codec": "mjpeg"]), "no sound")
+        func audio(_ json: [String: Any]) -> Components.Schemas.PaneCtlFrameOpenedAudio? {
+            VideoPaneTests.opened(["video": ["codec": "mjpeg", "audio": json]]).video?.audio
+        }
+        XCTAssertNil(AudioInfo(audio(["codec": "aac", "rate": 4000, "channels": 1])), "a rate out of range")
+        XCTAssertEqual(AudioInfo(audio(["codec": "aac", "rate": 48000, "channels": 2])), AudioInfo(rate: 48000, channels: 2))
+        XCTAssertEqual(AudioInfo(audio(["rate": 48000, "channels": 1])), AudioInfo(rate: 48000, channels: 1), "AAC unless it says")
+        XCTAssertNil(AudioInfo(audio(["codec": "opus", "rate": 48000, "channels": 1])), "one this app can't play")
+        XCTAssertNil(AudioInfo(VideoPaneTests.opened(["video": ["codec": "mjpeg"]]).video?.audio), "no sound")
     }
 
     /// The system's own AAC encoder makes a tone; wrapped in ADTS, it decodes back to a tone of the same length.
@@ -129,9 +134,7 @@ final class VideoSoundTests: XCTestCase {
         let net = FakeVideoNet(key: TermAttach.key(Self.key, .video), pane: "pane_31")
         net.set("192.168.1.20", .attaches())
         let feed = VideoFeed(paneID: "pane_31", machine: "mac-m4", key: Self.key, dial: net.dial, iroh: { try await net.iroh($0, $1) })
-        var opened = VideoPaneTests.opened(addrs: ["192.168.1.20"])
-        opened["video"] = ["codec": "mjpeg", "width": 1280, "height": 720, "fps": 15, "audio": ["codec": "aac", "rate": 48000, "channels": 1]]
-        feed.opened(opened)
+        feed.opened(VideoPaneTests.opened(addrs: ["192.168.1.20"], audio: ["codec": "aac", "rate": 48000, "channels": 1]))
         XCTAssertTrue(feed.hasSound)
         XCTAssertTrue(feed.speaker, "on by default")
         try await waitFor { feed.path != nil }

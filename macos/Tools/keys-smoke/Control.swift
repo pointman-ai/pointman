@@ -14,18 +14,25 @@ import SwiftUI
 // mac-control-on-day and -night, Control refused as mac-control-refused-day, and the banner as mac-controlled-banner.
 
 /// The panes' stream as the hub sends on it: what went, for the checks to read.
-final class ControlSocket: TermSocket {
-    let sent = Locked<[[String: Any]]>([])
-    func send(_ frame: [String: Any]) { sent.withLock { $0.append(frame) } }
-    func receive() async throws -> [String: Any] {
+final class ControlSocket: CoreSocket {
+    let sent = Locked<[Frame]>([])
+    func send(_ frame: Frame) { sent.withLock { $0.append(frame) } }
+    func receive() async throws -> Frame {
         while true { try await Task.sleep(for: .seconds(3600)) }
     }
     func close() {}
 
-    /// the input events sent so far
-    var inputs: [[String: Any]] {
-        sent.withLock { $0 }.filter { $0["t"] as? String == "pane" && $0["op"] as? String == "input" }.compactMap { $0["event"] as? [String: Any] }
-    }
+    /// the input events sent so far, as the node reads them (paneEvent)
+    var inputs: [[String: Any]] { sent.withLock { $0 }.compactMap(paneEvent) }
+}
+
+/// The node's `controlled` for air's screen pane: held for the next hour by James's MacBook Pro, or by nobody, and why.
+func controlled(holding: Bool, reason: String? = nil) -> Frame {
+    let said = holding
+        ? Components.Schemas.PaneCtlFrameControlled(by: .init(device: "James's MacBook Pro", person: .init(handle: "james")),
+                                                    until: Date().addingTimeInterval(3600))
+        : Components.Schemas.PaneCtlFrameControlled(reason: reason)
+    return Frame(paneCtl: .init(controlled: said, id: .init("pane_31")))
 }
 
 /// A desktop to stand in for air's screen: a wallpaper, a menu bar and a window with some text.
@@ -135,8 +142,7 @@ final class ControlSocket: TermSocket {
     check("…and nothing goes to air before the node says it holds it", socket.inputs.isEmpty, "\(socket.inputs)")
 
     // the node holds it: on, and the picture takes the keys
-    model.paneHub?.take(["t": "pane_ctl", "id": "pane_31", "op": "controlled", "until": Date().timeIntervalSince1970 + 3600,
-                         "by": ["person": "james", "device": "James's MacBook Pro"]])
+    model.paneHub?.take(controlled(holding: true))
     await settle(0.6)
     let surface = controlSurface(window.contentView)
     check("the node's `controlled` turns it on: the picture has the keys", control.on && surface != nil && window.firstResponder === surface,
@@ -201,8 +207,7 @@ final class ControlSocket: TermSocket {
     // Esc twice gives them back too
     await press("ctrl+cmd+r", window: window)
     await until(2) { posted.withLock { $0.count } >= 3 }
-    model.paneHub?.take(["t": "pane_ctl", "id": "pane_31", "op": "controlled", "until": Date().timeIntervalSince1970 + 3600,
-                         "by": ["person": "james", "device": "James's MacBook Pro"]])
+    model.paneHub?.take(controlled(holding: true))
     await settle(0.5)
     let wasOn = control.on
     await press("escape", "escape", window: window, gap: 0.1)
@@ -216,7 +221,7 @@ final class ControlSocket: TermSocket {
     await press("ctrl+cmd+r", window: window)
     await until(2) { posted.withLock { $0.count } >= 5 }
     let note = "Pointman's node needs Accessibility to control this Mac: System Settings › Privacy & Security › Accessibility"
-    model.paneHub?.take(["t": "pane_ctl", "id": "pane_31", "op": "controlled", "until": NSNull(), "reason": note])
+    model.paneHub?.take(controlled(holding: false, reason: note))
     await settle(0.6)
     check("when control can't start, the pane says why, naming the setting (mac-control-refused shows it)",
           !control.on && !control.asking && control.problem == note, control.problem ?? "no problem shown")

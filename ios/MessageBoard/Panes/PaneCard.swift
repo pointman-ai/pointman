@@ -2,7 +2,7 @@ import SwiftUI
 
 // A board pane's card in full (James, 5179 [6062]: "our view nonetheless allowing full control of the remote
 // boards"; the inputs are patchbay's, [6065]): opening it sends `open {item}`, and its description, comments
-// and sub-issues fill in as the node's patch lands. Every field is the tool's: a change goes out as
+// and sub-issues fill in as the node's edit lands. Every field is the tool's: a change goes out as
 // `edit {item, fields}`, shows at once, and settles where the tool puts it, or goes back with its reason.
 // A comment is `comment {item, body}`, a new card `create {fields}`. All of it by keyboard, with Linear's
 // own keys where it has them: S state, A owner, P priority, L labels, D date, E estimate, Y sprint, T title,

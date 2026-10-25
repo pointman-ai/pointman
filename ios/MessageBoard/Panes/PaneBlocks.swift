@@ -1,7 +1,7 @@
 import Foundation
 
 // Blocks, version 2 (docs/dev/panes.md, "Blocks, version 2"; MB-342): what a `blocks` pane shows, as
-// its node sent it in a `set` frame and the patches since (PanePatch.swift). Nineteen types, each with
+// its node sent it in a `set` frame and the edits since (PaneEdits.swift). Nineteen types, each with
 // an id unique in the pane; `stack` and `tabs` hold more. A type this app doesn't know is drawn as
 // `empty` with its type. A block that doesn't check is left out, and `problems` say why, so its
 // author sees it. Drawn by PaneBlocksView.swift. Today is drawn with them too (docs/dev/today.md):
@@ -213,10 +213,10 @@ enum PaneTone: String, Hashable {
 }
 
 enum PaneBlocks {
-    /// The blocks in a `set` frame's `blocks` (and as patched since): the list, or the content as core
+    /// The blocks in a `set` frame's `blocks` (and as edited since): the list, or the content as core
     /// keeps it, `{"blocks": …}`; one root block (core's first deploy kept one) is a list of one. Each
     /// that doesn't check is left out and named in `problems` ("files (table): rows[2]: no id"), as is
-    /// a second block with an id already used, since patches find blocks by id.
+    /// a second block with an id already used, since edits find blocks by name.
     static func decode(_ content: JSONValue) -> (blocks: [PaneBlock], problems: [String]) {
         var reading = Reading()
         switch content {

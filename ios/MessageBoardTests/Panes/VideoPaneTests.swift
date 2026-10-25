@@ -234,12 +234,12 @@ final class VideoPaneTests: XCTestCase {
         XCTAssertEqual(pane.format, .video)
         let feed = try XCTUnwrap(pane.video)
         XCTAssertEqual(feed.line, "connecting…")
-        pane.receive(["t": "pane_ctl", "id": "pane_31", "op": "opened", "format": "video", "title": "MacBook Pro Camera",
-                      "video": ["codec": "mjpeg", "width": 1280, "height": 720, "fps": 15]])
+        pane.receive(PaneFrames.opened("pane_31", "video", ["title": "MacBook Pro Camera",
+                                                             "video": ["codec": "mjpeg", "width": 1280, "height": 720, "fps": 15]]))
         XCTAssertEqual(pane.title, "MacBook Pro Camera")
         XCTAssertEqual(feed.info, VideoInfo(width: 1280, height: 720, fps: 15))
         XCTAssertEqual(pane.phase, .live)
-        pane.receive(["t": "pane_ctl", "id": "pane_31", "op": "closed", "reason": "no_viewer"])
+        pane.receive(PaneFrames.ctl("pane_31", "closed", ["reason": "no_viewer"]))
         XCTAssertTrue(pane.reopens, "shown again, it opens again and keeps looking for a path")
 
         let plain = PaneSession(PaneOpened(id: "pane_9", extension: "rota", state: "opening", format: .blocks), link: nil)
@@ -333,16 +333,15 @@ final class VideoPaneTests: XCTestCase {
         VideoFeed.ownAddresses = { [] }
         let net = FakeVideoNet(key: TermAttach.key(Self.key, .video), pane: "pane_31")
         let feed = feed(net)
-        feed.opened(["t": "pane_ctl", "id": "pane_31", "op": "opened", "format": "video",
-                     "video": ["codec": "mjpeg", "width": 640, "height": 360, "fps": 10]])     // no `direct` yet
+        feed.opened(Self.opened(["video": ["codec": "mjpeg", "width": 640, "height": 360, "fps": 10]]))     // no `direct` yet
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertNil(feed.path)
         net.set("iroh:n1", .attaches())
-        feed.reachable(["t": "pane_ctl", "id": "pane_31", "op": "direct", "direct": ["iroh": "n1", "relay": "https://relay.example/"]])
+        feed.reachable(Self.direct(["direct": ["iroh": "n1", "relay": "https://relay.example/"]]))
         try await waitFor { feed.path != nil }
         XCTAssertEqual(feed.path, .relayed)
         XCTAssertTrue(feed.line.hasPrefix("via relay · "), feed.line)
-        feed.reachable(["t": "pane_ctl", "id": "pane_31", "op": "direct", "on": true])            // only `on`: nothing changes
+        feed.reachable(Self.direct(["on": true]))                                                    // only `on`: nothing changes
         XCTAssertEqual(net.dialed.count, 1)
         feed.stop()
     }
@@ -400,9 +399,8 @@ final class VideoPaneTests: XCTestCase {
         defer { node.stop() }
         VideoFeed.ownAddresses = { [] }
         let feed = VideoFeed(paneID: "pane_31", machine: "mac-m4", key: Self.key)
-        feed.opened(["t": "pane_ctl", "id": "pane_31", "op": "opened", "format": "video",
-                     "video": ["codec": "mjpeg", "width": 64, "height": 36, "fps": 15],
-                     "direct": ["port": Int(port), "addrs": ["127.0.0.1"]]])
+        feed.opened(Self.opened(["video": ["codec": "mjpeg", "width": 64, "height": 36, "fps": 15],
+                                 "direct": ["port": Int(port), "addrs": ["127.0.0.1"]]]))
         try await waitFor(seconds: 5) { feed.path != nil }
         XCTAssertEqual(feed.path, .home)
         node.send(try Self.wire(seq: 4, width: 64))
@@ -501,12 +499,26 @@ final class VideoPaneTests: XCTestCase {
         VideoFeed(paneID: "pane_31", machine: "mac-m4", key: Self.key, dial: net.dial, iroh: { try await net.iroh($0, $1) })
     }
 
-    static func opened(addrs: [String], iroh: String? = nil) -> [String: Any] {
+    /// the node's `opened` for a video pane: a test pattern, reached on `addrs` (port 7744) or iroh, with `audio` if any
+    static func opened(addrs: [String], iroh: String? = nil, audio: [String: Any]? = nil) -> Components.Schemas.PaneCtlFrameOpened {
         var direct: [String: Any] = [:]
         if !addrs.isEmpty { direct = ["port": 7744, "addrs": addrs] }
         if let iroh { direct["iroh"] = iroh; direct["relay"] = "https://relay.example/" }
-        return ["t": "pane_ctl", "id": "pane_31", "op": "opened", "format": "video", "title": "Test pattern",
-                "video": ["codec": "mjpeg", "width": 1280, "height": 720, "fps": 15], "direct": direct]
+        var video: [String: Any] = ["codec": "mjpeg", "width": 1280, "height": 720, "fps": 15]
+        if let audio { video["audio"] = audio }
+        var said: [String: Any] = ["title": "Test pattern", "video": video]
+        if !direct.isEmpty { said["direct"] = direct }
+        return opened(said)
+    }
+
+    /// `opened` in video, saying `json` (stream.proto's PaneCtlFrame.Opened)
+    static func opened(_ json: [String: Any]) -> Components.Schemas.PaneCtlFrameOpened {
+        PaneFrames.opened("pane_31", "video", json).paneCtl?.opened ?? .init()
+    }
+
+    /// `direct`, saying `json`
+    static func direct(_ json: [String: Any]) -> Components.Schemas.PaneCtlFrameDirect {
+        PaneFrames.ctl("pane_31", "direct", json).paneCtl?.direct ?? .init()
     }
 
     /// a sealed frame with a real JPEG of that width (16:9)
