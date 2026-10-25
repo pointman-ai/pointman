@@ -47,7 +47,8 @@ class NotYours(HealthError):
 
 
 def clean(parts) -> list[dict]:
-    """A node's report as core keeps it: known fields, short strings, needs from ACTIONS."""
+    """A node's report as core keeps it: known fields, short strings, needs from ACTIONS. A field or an action this
+    core doesn't know (a later node's) is left out and the rest kept (types.md's rule 4)."""
     if not isinstance(parts, list) or len(parts) > MAX_PARTS:
         raise HealthError(f"parts: a list of up to {MAX_PARTS}")
     out, seen = [], set()
@@ -61,9 +62,9 @@ def clean(parts) -> list[dict]:
             raise HealthError(f"part {part['id']} twice")
         seen.add(part["id"])
         needs = p.get("needs") or []
-        if not isinstance(needs, list) or any(n not in ACTIONS for n in needs):
+        if not isinstance(needs, list):
             raise HealthError(f"part {part['id']}: needs is a list of {', '.join(ACTIONS)}")
-        part["needs"] = list(dict.fromkeys(needs))
+        part["needs"] = list(dict.fromkeys(n for n in needs if n in ACTIONS))
         if part.get("for"):
             part["for"] = part["for"].lstrip("@").lower()
         out.append(part)

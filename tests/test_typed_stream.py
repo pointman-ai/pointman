@@ -87,6 +87,14 @@ def test_a_kind_an_op_or_a_field_it_doesnt_know_is_skipped():
     assert T.frame_dict(later)["format"] is None
     driver = T.loads('{"termCtl": {"id": {"value": "term_7"}, "driver": {"agent": {"handle": "scene"}}}}')
     assert T.frame_dict(driver)["mode"] is None
+    # both in one frame from a later node (types.md's rule 4): just those are dropped, the rest kept
+    later = T.loads('{"paneCtl": {"id": {"value": "pane_1"}, "opened": {"format": "PANE_FORMAT_TOMORROW", '
+                    '"title": "Logs", "path": "/x", "glow": 2}, "later": 1}}')
+    assert T.frame_dict(later) == {"t": "pane_ctl", "id": "pane_1", "op": "opened", "format": None, "path": "/x",
+                                   "title": "Logs"}
+    driver = T.loads('{"termCtl": {"id": {"value": "term_7"}, "driver": {"mode": "DRIVER_MODE_FLY", '
+                     '"agent": {"handle": "scene"}, "glow": 1}}}')
+    assert (T.frame_dict(driver)["mode"], T.frame_dict(driver)["handle"]) == (None, "scene")
 
 
 def test_every_kind_and_op_with_nothing_set_reads_without_raising():

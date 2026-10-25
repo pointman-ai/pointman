@@ -314,8 +314,14 @@ pub fn update_body(b: &SocketUpdateBody) -> String {
         .to_string()
 }
 
-/// A line read. A key it doesn't know is left out; a name may be the .proto's or protobuf JSON's.
+/// A line read. A key it doesn't know is left out, and so is an enum value it doesn't know (types.md's rule 4,
+/// TYPES-22); a name may be the .proto's or protobuf JSON's.
 pub fn read<M: Wired>(line: &str) -> Result<M, String> {
+    let open = buffa::json::JsonParseOptions::new().ignore_unknown_enum_values(true);
+    buffa::json::with_json_parse_options(&open, || read_fields(line))
+}
+
+fn read_fields<M: Wired>(line: &str) -> Result<M, String> {
     let raw: Vec<&str> = raw_fields(M::FULL_NAME).collect();
     if raw.is_empty() {
         return serde_json::from_str::<M>(line).map_err(|e| e.to_string());
@@ -410,6 +416,15 @@ mod tests {
         assert_eq!(list_json(r.mcp_records.as_option().unwrap()), json!([{"n": 1}]));
         let r = read::<SocketAgentMoveRequest>(r#"{"handle":"a","sessionId":"d"}"#).unwrap();
         assert_eq!(r.session_id.as_deref(), Some("d"));
+    }
+
+    #[test]
+    fn an_enum_value_it_doesnt_know_is_skipped_and_the_rest_kept() {
+        // no socket message has an enum yet: one from the extension protocol stands in (TYPES-22)
+        use crate::types::pointman::extension::v1::OutputRequest;
+        let r = read::<OutputRequest>(r#"{"path":"a.png","kind":"image","role":"ROLE_FROM_LATER","added_later":1}"#)
+            .unwrap();
+        assert_eq!((r.path.as_str(), r.kind.as_str(), r.role.to_i32()), ("a.png", "image", 0));
     }
 
     #[test]
