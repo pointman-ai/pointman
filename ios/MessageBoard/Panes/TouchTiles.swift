@@ -549,8 +549,9 @@ extension TouchTiles {
             case .inbox: self?.openList(.inbox)
             case .mac: self?.openList(.machines)
             case .pinned: self?.openList(.pinned)
+            case .workflows: self?.openList(.workflows)
             case .extensions: self?.openExtensions(nil)
-            case .today, .board, .projects, .workflows: break
+            case .today, .board, .projects: break
             }
         }
         model.showBoard = { [weak self] board in self?.show(board: board) }      // the iPad's Projects (2141 [15646])
