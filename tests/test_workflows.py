@@ -30,10 +30,15 @@ needs_you = { person = "james", title = "Rotate the keys {{ event.memo }} names"
 """
 
 
-def problems(text: str) -> list[str]:
+def problems(text: str) -> list[tuple[str, str, str]]:
+    """Every problem with `text`, as (code, at, message): codes and places as docs/dev/workflow-graph.md, section 9."""
     with pytest.raises(wf.Problems) as e:
         wf.parse(text)
-    return [f"{p.get('at', '')}: {p['message']}" for p in e.value.problems]
+    return [(p["code"], p["at"], p["message"]) for p in e.value.problems]
+
+
+def has(got: list[tuple[str, str, str]], code: str, at: str, words: str = "") -> bool:
+    return any(c == code and a == at and words in m for c, a, m in got)
 
 
 def test_the_specs_canary_workflow_parses():
@@ -51,70 +56,83 @@ def test_each_trigger_and_its_fields_are_checked():
                     'where = [{ field = "event.to", is = "In review" }]\n' + base).where == [
         {"field": "event.to", "is": "In review"}]
     assert wf.parse('name = "x"\n[trigger]\nkind = "webhook"\nverify = "hmac-sha256"\nheader = "X-Sig"\n' + base)
-    for trigger, says in [
-        ('kind = "extension"', "trigger.kind: an extension's events start workflows in version 2"),
-        ('kind = "email"', "trigger.kind: one of webhook, canary, schedule, event"),
-        ('kind = "schedule"\ncron = "0 25 * * *"', "trigger.cron: hour: '25' isn't 0–23"),
-        ('kind = "schedule"\ncron = "every day"', "trigger.cron: five fields"),
-        ('kind = "schedule"\ncron = "0 8 * * *"\nzone = "Mars/Olympus"', "trigger.zone: an IANA time zone"),
-        ('kind = "event"\nevent = "post.liked"', "trigger.event: one of post.created"),
-        ('kind = "webhook"\nverify = "basic"', "trigger.verify: one of secret-url"),
-        ('kind = "webhook"\nverify = "hmac-sha256"', "trigger.header: hmac-sha256 names the header"),
-        ('kind = "canary"\ncron = "* * * * *"', "trigger.cron: not a canary trigger's field"),
+    # a step list's trigger is node t
+    for trigger, code, at, says in [
+        ('kind = "extension"', "E_UNKNOWN_KIND", "t", "an extension's events start workflows in version 2"),
+        ('kind = "email"', "E_UNKNOWN_KIND", "t", "Unknown kind trigger.email"),
+        ('kind = "schedule"\ncron = "0 25 * * *"', "E_LITERAL", "t.cron", "hour: '25' isn't 0–23"),
+        ('kind = "schedule"\ncron = "every day"', "E_LITERAL", "t.cron", "five fields"),
+        ('kind = "schedule"\ncron = "0 8 * * *"\nzone = "Mars/Olympus"', "E_LITERAL", "t.zone", "IANA time zone"),
+        ('kind = "event"\nevent = "post.liked"', "E_LITERAL", "t.event", "isn't one of the board's events"),
+        ('kind = "webhook"\nverify = "basic"', "E_LITERAL", "t.verify", "isn't a way to sign"),
+        ('kind = "webhook"\nverify = "hmac-sha256"', "E_MISSING_INPUT", "t.header", "hmac-sha256 names the header"),
+        ('kind = "canary"\ncron = "* * * * *"', "E_FIELD", "t.cron", "trigger.canary has no field cron"),
         ('kind = "event"\nevent = "post.created"\nwhere = [{ field = "steps.x.post", is = 1 }]',
-         "trigger.where[1].field: 'steps.x.post': a trigger's conditions read the event only"),
+         "E_LITERAL", "t.where", "'steps.x.post': a trigger's conditions read the event only"),
     ]:
         got = problems(f'name = "x"\n[trigger]\n{trigger}\n{base}')
-        assert any(g.startswith(says) for g in got), f"{trigger}: {got}"
+        assert has(got, code, at, says), f"{trigger}: {got}"
 
 
 def test_each_step_and_its_fields_are_checked():
     head = 'name = "x"\n[trigger]\nkind = "canary"\n'
-    for steps, says in [
-        ('[[step]]\ncall = { machine = "m" }', "step 1 (step1).call: running an extension's command is version 2"),
-        ('[[step]]\npost = { text = "x" }', "step 1 (step1).post: where: a channel"),
-        ('[[step]]\npost = { channel = "security", text = "x" }', "step 1 (step1).post.channel: a channel, like"),
-        ('[[step]]\npost = { channel = "#s" }', "step 1 (step1).post.text: required"),
-        ('[[step]]\npost = { channel = "#s", text = "x", colour = "red" }', "step 1 (step1).post.colour: not a post"),
+    # a post that says only its text saves, as the spec's fixtures do; its run says where it's missing
+    assert wf.parse(head + '[[step]]\npost = { text = "x" }')
+    for steps, code, at, says in [
+        ('[[step]]\ncall = { machine = "m" }', "E_FIELD", "step1.machine", "call has no field machine"),
+        ('[[step]]\npost = { channel = "security", text = "x" }', "E_LITERAL", "step1.channel", "isn't a channel"),
+        ('[[step]]\npost = { channel = "#s" }', "E_MISSING_INPUT", "step1.text", "Required text input text"),
+        ('[[step]]\npost = { channel = "#s", text = "x", colour = "red" }', "E_FIELD", "step1.colour",
+         "post has no field colour"),
         ('[[step]]\npost = { channel = "#s", text = "x" }\nwake = { agent = "a", instructions = "y" }',
-         "step 1 (step1): one kind of step"),
-        ('[[step]]\nid = "Say!"\nstop = {}', "step 1.id: a short id"),
-        ('[[step]]\nid = "a"\nstop = {}\n[[step]]\nid = "a"\nstop = {}', "step 2.id: 'a' is an earlier step's id too"),
-        ('[[step]]\nask = { person = "james", text = "?", options = ["only one"] }',
-         "step 1 (step1).ask.options: 2 to 6 answers"),
-        ('[[step]]\nwait = { for = "time" }', "step 1 (step1).wait.minutes: a wait for time says how long"),
-        ('[[step]]\nwait = { for = "time", minutes = 99999 }', "step 1 (step1).wait.minutes: 1 to 10080"),
-        ('[[step]]\nwait = { for = "reply" }', "step 1 (step1).wait.in: steps.<id>.post"),
-        ('[[step]]\nwait = { for = "dawn", minutes = 5 }', "step 1 (step1).wait.for: reply or time"),
-        ('[[step]]\npanel = { person = "james" }', "step 1 (step1).panel: one of thread, project, page"),
-        ('[[step]]\npanel = { person = "james", page = "http://x" }', "step 1 (step1).panel.page: an https:// link"),
-        ('[[step]]\npanel = { person = "james", extension = "screen" }', "step 1 (step1).panel.pane: which"),
-        ('[[step]]\nstop = { as = "maybe" }', "step 1 (step1).stop.as: done or failed"),
-        ('[[step]]\npost = { channel = "#s", text = "{{ steps.ask.choice }}" }',
-         "step 1 (step1).post.text: 'steps.ask.choice': no earlier step 'ask'"),
+         "E_UNKNOWN_KIND", "step 1", "A step is one kind"),
+        ('[[step]]\nid = "Say!"\nstop = {}', "E_LITERAL", "step 1.id", "lowercase letters, digits and _"),
+        ('[[step]]\nid = "a"\nstop = {}\n[[step]]\nid = "a"\nstop = {}', "E_DUP_ID", "a", "Two nodes share the id a"),
+        ('[[step]]\nask = { person = "james", text = "?", options = ["only one"] }', "E_LITERAL", "step1.options",
+         "1 options"),
+        ('[[step]]\nwait = { for = "time" }', "E_MISSING_INPUT", "step1.minutes", "A wait for time says how long"),
+        ('[[step]]\nwait = { for = "time", minutes = 99999 }', "E_LITERAL", "step1.minutes", "99999 minutes"),
+        ('[[step]]\nwait = { for = "reply" }', "E_MISSING_INPUT", "step1.reply_in", "A wait for a reply"),
+        ('[[step]]\nwait = { for = "dawn", minutes = 5 }', "E_LITERAL", "step1.for", "a reply or a time"),
+        ('[[step]]\npanel = { person = "james" }', "E_MISSING_INPUT", "step1", "a thread, a project, a page"),
+        ('[[step]]\npanel = { person = "james", page = "http://x" }', "E_LITERAL", "step1.page", "https:// link"),
+        ('[[step]]\npanel = { person = "james", extension = "screen" }', "E_MISSING_INPUT", "step1.pane",
+         "Which of the extension's panes"),
+        ('[[step]]\nstop = { as = "maybe" }', "E_LITERAL", "step1.as", "done or failed"),
+        ('[[step]]\npost = { channel = "#s", text = "{{ steps.ask.choice }}" }', "E_UNKNOWN_NODE",
+         "ask.choice -> step1.text", "No node ask"),
         ('[[step]]\nid = "say"\npost = { channel = "#s", text = "x" }\n'
-         '[[step]]\npost = { channel = "#s", text = "{{ steps.say.choice }}" }',
-         "step 2 (step2).post.text: 'steps.say.choice': a post step gives post"),
-        ('[[step]]\npost = { channel = "#s", text = "{{ memo }}" }', "step 1 (step1).post.text: 'memo': event."),
-        ('[[step]]\nif = [{ field = "event.n", above = "ten" }]\nstop = {}', "step 1 (step1).if[1].above: a number"),
-        ('[[step]]\nif = [{ field = "event.n", is = 1, has = 2 }]\nstop = {}', "step 1 (step1).if[1]: {field, and one"),
+         '[[step]]\npost = { channel = "#s", text = "{{ steps.say.choice }}" }', "E_UNKNOWN_PORT",
+         "say.choice -> step2.text", "post has no output choice"),
+        ('[[step]]\npost = { channel = "#s", text = "{{ memo }}" }', "E_UNKNOWN_NODE", "step1.text",
+         "{{ memo }} names no node's port"),
+        ('[[step]]\nif = [{ field = "event.n", above = "ten" }]\nstop = {}', "E_LITERAL", "if_step1.b",
+         "above tests against a number"),
+        ('[[step]]\nif = [{ field = "event.n", is = 1, has = 2 }]\nstop = {}', "E_LITERAL", "step1.if",
+         "{field, and one test"),
         ('[[step]]\nid = "say"\npost = { channel = "#s", text = "x" }\n'
-         '[[step]]\nwake = { agent = "a", instructions = "y", thread = "steps.say.run" }',
-         "step 2 (step2).wake.thread: steps.<an earlier step's id>.post"),
+         '[[step]]\nwake = { agent = "a", instructions = "y", thread = "steps.say.run" }', "E_UNKNOWN_PORT",
+         "say.run", "post has no output run"),
+        ('[[step]]\nid = "w"\nwake = { agent = "a", instructions = "y" }\n'
+         '[[step]]\nask = { person = "james", text = "?", options = ["a", "b"], thread = "steps.w.run" }', "E_TYPE",
+         "w.run -> step2.thread", "A text cannot feed a post"),
     ]:
         got = problems(head + steps)
-        assert any(g.startswith(says) for g in got), f"{steps}: {got}"
+        assert has(got, code, at, says), f"{steps}: {got}"
+    # each problem says how to fix it
+    assert all(p["fix"] for p in pytest.raises(wf.Problems, wf.parse, head + '[[step]]\nstop = { as = "x" }')
+               .value.problems)
 
 
 def test_the_whole_file_is_checked_at_once():
     got = problems('nam = "x"\non = "yes"\n[trigger]\nkind = "email"\n')
-    assert got[:4] == ["nam: not a workflow's field: name, on, trigger and step are", "name: a name, up to 80 characters",
-                       "on: true or false", "trigger.kind: one of webhook, canary, schedule, event"]
-    assert "step: at least one [[step]]" in got
-    assert problems("name = ") == [": Invalid value (at end of document)"]            # TOML's own, with where
-    assert problems('name = "x"\n' + "#" * (wf.MAX_BYTES + 1)) == [": a workflow is at most 64 KB"]
+    assert [(c, a) for c, a, _ in got[:4]] == [("E_FIELD", "nam"), ("E_MISSING_INPUT", "name"), ("E_LITERAL", "on"),
+                                               ("E_MISSING_INPUT", "step")]
+    assert has(got, "E_UNKNOWN_KIND", "t", "Unknown kind trigger.email")
+    assert problems("name = ") == [("E_PARSE", "", "Not TOML: Invalid value (at end of document).")]
+    assert problems('name = "x"\n' + "#" * (wf.MAX_BYTES + 1)) == [("E_PARSE", "", "A workflow is at most 64 KB.")]
     many = "".join(f'[[step]]\nid = "s{n}"\nstop = {{}}\n' for n in range(wf.MAX_STEPS + 1))
-    assert "step: at most 50 steps" in problems('name = "x"\n[trigger]\nkind = "canary"\n' + many)
+    assert has(problems('name = "x"\n[trigger]\nkind = "canary"\n' + many), "E_LIMIT", "", "the limit is 50")
 
 
 def test_cron_fields():

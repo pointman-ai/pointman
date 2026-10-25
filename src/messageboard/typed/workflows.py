@@ -1,8 +1,12 @@
 """workflows_service.proto's WorkflowService in core (TYPES-5): each call is today's /v1 route underneath
 (server/v1/workflows.py), answered as the .proto's messages. A workflow is named by its id (flow_12) or its name
-(canary), which /v1's routes take; runs and events are /v1's rows with their own ids, paged newest first."""
+(canary), which /v1's routes take; runs and events are /v1's rows with their own ids, paged newest first. A file is a
+graph (FLOW-9, docs/dev/workflow-graph.md): GetWorkflow answers it parsed, ValidateWorkflow checks one, and its
+canvas layout is a record of its own."""
 
 from __future__ import annotations
+
+import json
 
 from fastapi import Response
 from google.protobuf import json_format, struct_pb2
@@ -10,6 +14,7 @@ from google.protobuf import json_format, struct_pb2
 from pointman.v1 import ids_pb2, workflows_pb2, workflows_service_pb2 as svc
 
 from ..server import db as core_db
+from ..server import workflow_graph as graph
 from ..server import workflows as wf
 from ..server.v1 import workflows as v1
 from ..server.v1.common import ApiError, encode, iso, not_found
@@ -21,6 +26,7 @@ from .routes import Call
 
 Workflow, WorkflowRun = workflows_pb2.Workflow, workflows_pb2.WorkflowRun
 RUNS_PAGE, RUNS_MOST = 50, 200   # /v1's runs: 50 unless you say, at most 200
+LAYOUT_MOST = 200                # places a layout keeps (a file has at most 50 nodes)
 
 
 def number(value: str, what: str) -> int:
@@ -141,13 +147,32 @@ def ListWorkflows(req: svc.ListWorkflowsRequest, x: Call) -> svc.ListWorkflowsRe
                                                 for r in wf.listed(x.c, x.w.id)])
 
 
+def graph_pb(g: dict) -> workflows_pb2.WorkflowGraph:
+    """A graph as workflow_graph reads it, as a WorkflowGraph: its nodes, then its wires, the derived ones marked."""
+    out = workflows_pb2.WorkflowGraph()
+    for n in g["nodes"]:
+        node = out.nodes.add(id=n["id"], kind=n["kind"])
+        # a TOML date or time isn't JSON: as its text
+        getattr(node, "with").update(json.loads(json.dumps(n.get("with") or {}, default=str)))
+    for w in graph.wires(g):
+        wire = out.wires.add(to=w["to"], data=w["data"], derived=w["derived"])
+        setattr(wire, "from", w["from"])
+    return out
+
+
+def problem_pb(p: dict) -> workflows_pb2.WorkflowProblem:
+    return workflows_pb2.WorkflowProblem(code=p["code"], at=p["at"], message=p["message"], fix=p["fix"],
+                                         warning=bool(p.get("warning")))
+
+
 def GetWorkflow(req: svc.GetWorkflowRequest, x: Call) -> svc.GetWorkflowResponse:
     name = name_of(x, req.workflow)
     f = v1.get_workflow_file(name, Response(), req.revision if req.HasField("revision") else None,
                              w=x.w, p=x.p, c=x.c)
     row = v1.named(x.c, x.w, name)
     out = svc.GetWorkflowResponse(workflow=workflow_pb(v1.workflow_out(x.c, row), row),
-                                  file=workflows_pb2.WorkflowFile(revision=f.revision, text=f.text))
+                                  file=workflows_pb2.WorkflowFile(revision=f.revision, text=f.text),
+                                  graph=graph_pb(graph.read(f.text).graph))
     saver = x.c.execute("SELECT saved_by FROM workflow_revisions WHERE workflow_id = ? AND revision = ?",
                         (row["id"], f.revision)).fetchone()
     if saver and saver[0] is not None:
@@ -170,7 +195,8 @@ def SaveWorkflow(req: svc.SaveWorkflowRequest, x: Call) -> svc.SaveWorkflowRespo
             w.ClearField("live_revision")
         else:
             w.live_revision = saved.live_revision
-    return svc.SaveWorkflowResponse(workflow=w, draft=saved.draft, saved=saved.saved)
+    return svc.SaveWorkflowResponse(workflow=w, draft=saved.draft, saved=saved.saved,
+                                    warnings=[problem_pb(p) for p in graph.read(req.text).warnings])
 
 
 def DeleteWorkflow(req: svc.DeleteWorkflowRequest, x: Call) -> svc.DeleteWorkflowResponse:
@@ -249,6 +275,15 @@ def ListWorkflowRuns(req: svc.ListWorkflowRunsRequest, x: Call) -> svc.ListWorkf
     return out
 
 
+def node_kinds() -> list:
+    """Every kind of node in workflow_graph's catalog, with its ports (inputs, then outputs) and an example."""
+    NodeKind = workflows_pb2.WorkflowSchema.NodeKind
+    return [NodeKind(kind=kind, pure=k.pure, example=graph.example(kind), help=k.help, ports=[
+        workflows_pb2.WorkflowPort(name=p.name, out=p.out, order=p.order, type="" if p.order else p.type,
+                                   required=p.required, literal_only=p.literal_only, help=p.help)
+        for p in (*k.ins, *k.outs)]) for kind, k in graph.CATALOG.items()]
+
+
 def GetWorkflowSchema(req: svc.GetWorkflowSchemaRequest, x: Call) -> svc.GetWorkflowSchemaResponse:
     s = v1.workflow_schema(w=x.w, p=x.p)
     Schema = workflows_pb2.WorkflowSchema
@@ -260,9 +295,62 @@ def GetWorkflowSchema(req: svc.GetWorkflowSchemaRequest, x: Call) -> svc.GetWork
                   for k, t in s["triggers"].items()],
         steps=[Schema.Step(kind=step_kind(k), fields=fields(t["fields"]), gives=t["gives"])
                for k, t in s["steps"].items()],
-        tests=s["tests"], board_events=s["board_events"]))
+        tests=s["tests"], board_events=s["board_events"], nodes=node_kinds()))
+
+
+def ValidateWorkflow(req: svc.ValidateWorkflowRequest, x: Call) -> svc.ValidateWorkflowResponse:
+    # a pure function of what's sent and the catalog: nothing read, nothing saved
+    if req.WhichOneof("source") == "steps":
+        got = graph.read_steps(plain(json_format.MessageToDict(req.steps, preserving_proto_field_name=True)))
+    else:
+        got = graph.read(req.text)
+    return svc.ValidateWorkflowResponse(problems=[problem_pb(p) for p in got.problems], graph=graph_pb(got.graph),
+                                        text=got.text)
+
+
+def layout_pb(x: Call, workflow_id: int) -> workflows_pb2.WorkflowLayout:
+    out = workflows_pb2.WorkflowLayout()
+    row = x.c.execute("SELECT * FROM workflow_layouts WHERE workflow_id = ?", (workflow_id,)).fetchone()
+    if row is None:
+        return out
+    for node, xy in sorted((core_db.loads(row["nodes"], {}) or {}).items()):
+        out.nodes[node].x, out.nodes[node].y = xy["x"], xy["y"]
+    if row["updated_by"] is not None:
+        out.updated_by.value = encode("member", row["updated_by"])
+    out.updated_at.CopyFrom(at(row["updated_at"]))
+    return out
+
+
+def GetWorkflowLayout(req: svc.GetWorkflowLayoutRequest, x: Call) -> svc.GetWorkflowLayoutResponse:
+    row = v1.named(x.c, x.w, name_of(x, req.workflow))
+    out = svc.GetWorkflowLayoutResponse(layout=layout_pb(x, row["id"]))
+    out.linked.CopyFrom(summaries(x, out.layout))
+    return out
+
+
+def UpdateWorkflowLayout(req: svc.UpdateWorkflowLayoutRequest, x: Call) -> svc.UpdateWorkflowLayoutResponse:
+    # no revision and no draft: a person's move and an agent's are the same (docs/dev/workflow-graph.md, section 8)
+    if x.w.role == "guest":
+        raise ApiError(403, "forbidden", "guests read workflows; members and agents move their nodes")
+    row = v1.named(x.c, x.w, name_of(x, req.workflow))
+    moved = {node: {"x": xy.x, "y": xy.y} for node, xy in req.layout.nodes.items()}
+    with core_db.transaction(x.c):
+        kept = x.c.execute("""INSERT INTO workflow_layouts (workflow_id, nodes, updated_by, updated_at)
+                              VALUES (?, ?, ?, ?)
+                              ON CONFLICT (workflow_id) DO UPDATE SET
+                                  nodes = (CAST(workflow_layouts.nodes AS jsonb)
+                                           || CAST(EXCLUDED.nodes AS jsonb))::text,
+                                  updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at
+                              RETURNING nodes""",
+                           (row["id"], core_db.dumps(moved), x.p.member_id, core_db.now())).fetchone()
+        if len(core_db.loads(kept[0], {}) or {}) > LAYOUT_MOST:
+            raise ApiError(422, "invalid_request", f"layout.nodes: a layout keeps at most {LAYOUT_MOST} places")
+    out = svc.UpdateWorkflowLayoutResponse(layout=layout_pb(x, row["id"]))
+    out.linked.CopyFrom(summaries(x, out.layout))
+    return out
 
 
 IMPLS = {f"WorkflowService.{fn.__name__}": fn for fn in (
     ListWorkflows, GetWorkflow, SaveWorkflow, DeleteWorkflow, TestWorkflow, ProposeWorkflow, RekeyWorkflow,
-    UpdateWorkflowSenderKey, ListWorkflowEvents, ListWorkflowRuns, GetWorkflowSchema)}
+    UpdateWorkflowSenderKey, ListWorkflowEvents, ListWorkflowRuns, GetWorkflowSchema, ValidateWorkflow,
+    GetWorkflowLayout, UpdateWorkflowLayout)}

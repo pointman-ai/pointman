@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from messageboard.server import db
+from messageboard.server import workflows as wf
 from messageboard.server.app import create_app
 from tests.test_server import make_token
 from tests.test_workflows import CANARY
@@ -140,7 +141,8 @@ def test_a_guest_cannot_save_delete_or_rotate(env):
 def test_a_file_with_mistakes_is_a_422_listing_them(env):
     r = put(env, "james", "ci", 'name = "x"\n[trigger]\nkind = "email"\n')
     assert r.status_code == 422
-    assert {"at": "trigger.kind", "message": "one of webhook, canary, schedule, event"} in r.json()["error"]["problems"]
+    assert {"code": "E_UNKNOWN_KIND", "at": "t", "message": "Unknown kind trigger.email.",
+            "fix": "Did you mean trigger.event?"} in r.json()["error"]["problems"]
     assert put(env, "james", "Bad Name", CANARY).status_code == 422
     assert env["c"].get(f"{URL}/nope", headers=env["james"]).status_code == 404
     schema = env["c"].get("/v1/workspaces/ws_1/workflowSchema", headers=env["scene"]).json()["workflowSchema"]
@@ -265,14 +267,14 @@ def test_agents_use_workflows_through_mcp(env):
     assert not err and (line(text, "revision"), line(text, "draft")) == ("1", "true") and " on: " not in text, text
     text, err = call(c, scene, "get_workflow", workflow="canary")
     assert line(text, "revision") == "1" and " on: " not in text, text
-    assert textwrap.indent(CANARY.strip(), "    ") in text, text                 # the file, as it was saved
+    assert textwrap.indent(wf.parse(CANARY).text.strip(), "    ") in text, text   # the graph its step list is
     # read back and saved again, at the revision read
     again, err = call(c, scene, "save_workflow", workflow="canary", text=CANARY.replace("Canary fired", "Canary!"),
                       revision=1)
     assert not err and line(again, "revision") == "2", again
     assert '\n    name = "Canary!"\n' in call(c, scene, "get_workflow", workflow="canary")[0]
     text, err = call(c, scene, "save_workflow", workflow="bad", text='name = "x"\n[trigger]\nkind = "email"\n')
-    assert err and "- trigger.kind: one of webhook, canary, schedule, event" in text
+    assert err and "- t: Unknown kind trigger.email. (E_UNKNOWN_KIND) Fix: Did you mean trigger.event?" in text
     text, _ = call(c, scene, "list_workflows")
     assert text == "id: flow_1\nname: canary\ntitle: Canary!\ntrigger: canary\nrevision: 2\n" \
                    f"updated_at: {line(text, 'updated_at')}", text           # off: no on

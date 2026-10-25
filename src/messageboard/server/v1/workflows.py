@@ -174,6 +174,8 @@ def ask_on(name: str, body: WorkflowAskOnIn, w: Workspace = Depends(workspace), 
             mid = workflow_runs.ask_on(c, row, dict(person), dict(board.member(c, p.member_id)))
     except wf.Problems as e:
         raise ApiError(422, "invalid_request", str(e)[:2000], more={"problems": e.problems}) from None
+    except wf.NotAChain as e:
+        raise ApiError(409, "conflict", f"Not proposed: {e}") from None
     return {"post": mid}
 
 
@@ -209,7 +211,10 @@ def test_workflow(name: str, body: WorkflowTestIn, w: Workspace = Depends(worksp
         event = core_db.loads(last[0], None) if last else None
     if event is None:
         event = workflow_runs.SAMPLES.get(flow.trigger.get("kind"), {"at": iso(core_db.now())})
-    return {"event": event, "steps": workflow_runs.dry_run(flow, event)}
+    try:
+        return {"event": event, "steps": workflow_runs.dry_run(flow, event)}
+    except wf.NotAChain as e:
+        raise ApiError(409, "conflict", f"Not tried: {e}") from None
 
 
 @router.get("/workspaces/{ws}/workflows/{name}/events", response_model=list[WorkflowEventOut], tags=["workflows"])
