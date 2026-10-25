@@ -5,8 +5,8 @@
 //! from the .proto files (typed.rs).
 //!
 //! `list` is every setting there is, from the list built in (settings/app.toml, keys/keys.toml), node.toml's and the
-//! extensions' here, each with your value or its default (TYPES-21; James, thread 21282 [21287]): GetConfig gives only
-//! the keys set. Like Ghostty's `+show-config --default --docs`: `--docs` puts what each key does and the values it
+//! extensions' here, each with your value or its default (TYPES-21; James, thread 21282 [21287]): core gives only the
+//! keys set, read as `edit` reads them (`Me`), so no card goes to your device. Like Ghostty's `+show-config --default --docs`: `--docs` puts what each key does and the values it
 //! takes above it (thread 5827 [15122]), `--default` shows the defaults instead of your values, with no core.
 //!
 //! `set` and `unset` are for this machine's own settings, which core doesn't keep: `node.extensions.<id>.<key>`, each
@@ -43,8 +43,8 @@ pub struct ConfigArgs {
 
 #[derive(Subcommand)]
 pub enum ConfigCmd {
-    /// Every setting and its value, yours or its default (your app settings as you, approved on your device, as
-    /// `config get` is); --docs: what each does and the values it takes; --default: the defaults, no core needed
+    /// Every setting and its value, yours or its default; --docs: what each does and the values it takes;
+    /// --default: the defaults, no core needed
     List {
         /// Only those under a path: app, app.panes, node, node.extensions.dailies, or one key (node.keep_awake)
         key: Option<String>,
@@ -54,9 +54,12 @@ pub enum ConfigCmd {
         /// Each key's default instead of your value (Ghostty's --default)
         #[arg(long)]
         default: bool,
-        /// As core has it: GetConfig's answer, in JSON
+        /// As core has it, in JSON
         #[arg(long, conflicts_with_all = ["default", "docs"])]
         json: bool,
+        /// An app token of yours (default $POINTMAN_TOKEN; else this machine's own, as the person who approved it)
+        #[arg(long)]
+        token: Option<String>,
         /// What a group or a device ends up with, each value with the file it comes from: mobile, desktop, a group
         /// of yours (app.toml's [groups]) or a device's name (as in pane addresses)
         #[arg(long, value_name = "DEVICE|GROUP")]
@@ -132,8 +135,9 @@ impl Store for Me {
     }
 }
 
-/// A Config (ConfigService's) as /v1/node/config gives it, which is what appconfig reads: a device's kind without
-/// its prefix (KIND_MOBILE: mobile), and what standard JSON leaves out (a 0, an empty list or map) put back.
+/// A Config (ConfigService's) as /v1/node/config gives it, which is what appconfig reads: each key's file (`sources`)
+/// as `from`, a device's kind without its prefix (KIND_MOBILE: mobile), and what standard JSON leaves out (a 0, an
+/// empty list or map) put back.
 fn as_node(config: &Value) -> Value {
     let or = |k: &str, none: Value| config.get(k).filter(|v| !v.is_null()).cloned().unwrap_or(none);
     let devices: Vec<Value> = config["devices"]
@@ -146,7 +150,7 @@ fn as_node(config: &Value) -> Value {
         })
         .collect();
     json!({"version": config["version"].as_i64().unwrap_or(0), "values": or("values", json!({})),
-           "groups": or("groups", json!([])), "layers": or("layers", json!([])), "devices": devices})
+           "from": or("sources", json!({})), "groups": or("groups", json!([])), "layers": or("layers", json!([])), "devices": devices})
 }
 
 /// Runs one of [`Store`]'s calls here, where nothing else is waiting (`Me`'s calls block).
@@ -237,7 +241,9 @@ pub fn run(a: ConfigArgs) -> Result<()> {
         return local(&a.cmd, id, k);
     }
     match a.cmd {
-        ConfigCmd::List { key, docs, default, json, .. } => list(key.as_deref(), docs, default, json, on.as_deref()),
+        ConfigCmd::List { key, docs, default, json, token, .. } => {
+            list(key.as_deref(), docs, default, json, token.as_deref(), on.as_deref())
+        }
         ConfigCmd::Edit { key: None, token, on } => {
             let on = on.as_deref().map(str::trim).filter(|o| !o.is_empty());
             edit(&connect(token.as_deref())?, on)
@@ -253,9 +259,10 @@ pub fn run(a: ConfigArgs) -> Result<()> {
     }
 }
 
-/// `list` of your app settings (none named, every setting): the list built in, each key with your value (GetConfig's)
-/// or its default, then this machine's; with `default`, the defaults alone, and core isn't asked.
-fn list(key: Option<&str>, docs: bool, default: bool, json: bool, on: Option<&str>) -> Result<()> {
+/// `list` of your app settings (none named, every setting): the list built in, each key with your value (core's, read
+/// as `edit` reads them) or its default, then this machine's; with `default`, the defaults alone, and core isn't
+/// asked.
+fn list(key: Option<&str>, docs: bool, default: bool, json: bool, token: Option<&str>, on: Option<&str>) -> Result<()> {
     if default {
         if on.is_some() {
             bail!("a key's default is the same on every device: list --default takes no --on");
@@ -268,15 +275,15 @@ fn list(key: Option<&str>, docs: bool, default: bool, json: bool, on: Option<&st
     }
     let keys = only(appconfig::all().to_vec(), key);
     if keys.is_empty() && !json {
-        // a path nothing is under says so before your device is asked
+        // a path nothing is under says so before core is asked
         found(String::new(), key)?;
     }
-    let got = get_config(on)?;
+    let cfg = block(connect(token)?.get(on.map(|on| ("on", on)))).map_err(anyhow::Error::msg)?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&got)?);
+        println!("{}", serde_json::to_string_pretty(&cfg)?);
         return Ok(());
     }
-    let app = values(&keys, &got["config"], on.is_some());
+    let app = values(&keys, &cfg, on.is_some());
     print!("{}", if docs { with_notes(&keys, &app) } else { app });
     if key.is_none() && on.is_none() {
         // a node.toml that can't be read says so, and the rest goes on (as an extension's file)
@@ -287,14 +294,6 @@ fn list(key: Option<&str>, docs: bool, default: bool, json: bool, on: Option<&st
         every_local_value(docs);
     }
     Ok(())
-}
-
-/// Your settings as core has them (with `on`, what that group or device ends up with): GetConfig, signed in as
-/// `pointman config get` is, as you, approved on your device.
-fn get_config(on: Option<&str>) -> Result<Value> {
-    const GET: &str = "ConfigService.GetConfig";
-    let core = typed::connect(typed::door_of(GET)?, None, None)?;
-    typed::call(&core, GET, on.map_or_else(|| json!({}), |on| json!({"on": on})))
 }
 
 /// What a list shows, or, for a path nothing is under, an error that says so.
@@ -588,14 +587,14 @@ pub(crate) fn open_in_editor(file: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-/// `list`: each key and its value, those left at their default saying so (a Config's `values` are only the keys
-/// set); with `from` (`--on`), the set ones with the file they come from (its `sources`).
+/// `list`: each key and its value, those left at their default saying so (core's `values` are only the keys set);
+/// with `from` (`--on`), the set ones with the file they come from.
 fn values(keys: &[Key], config: &Value, from: bool) -> String {
     keys.iter()
         .map(|k| {
             let set = config["values"].get(&k.key).filter(|v| !v.is_null());
             let line = format!("{} = {}", k.key, appconfig::toml_value(set.unwrap_or(&k.default)));
-            match (set, config["sources"][&k.key].as_str()) {
+            match (set, config["from"][&k.key].as_str()) {
                 (Some(_), Some(file)) if from => format!("{line}  ({file})\n"),
                 (Some(_), _) => format!("{line}\n"),
                 (None, _) => format!("{line}  (default)\n"),
@@ -693,7 +692,7 @@ mod tests {
     fn shows_values_and_defaults() {
         // a Config's values are only what's set (thread 649 [7053]): the rest are the list's defaults
         let config = json!({"version": 2, "values": {"app.panes.terminal.on_exit": "retry", "app.panes.blocked": ["scene"]},
-                            "sources": {"app.panes.blocked": "app.toml", "app.panes.terminal.on_exit": "app.mobile.toml"}});
+                            "from": {"app.panes.blocked": "app.toml", "app.panes.terminal.on_exit": "app.mobile.toml"}});
         let panes = values(&only(appconfig::all().to_vec(), Some("app.panes")), &config, false);
         assert!(
             panes.starts_with("app.panes.agents = true  (default)\napp.panes.bar = \"hover\"  (default)\napp.panes.blocked = [\"scene\"]\n"),
@@ -746,11 +745,12 @@ mod tests {
     /// A Config in standard JSON, which leaves out a 0 and what's empty, read as /v1/node/config gives it.
     #[test]
     fn a_typed_config_as_the_node_reads_it() {
-        let typed = json!({"version": 4, "values": {"app.panes.bar": "hover"},
+        let typed = json!({"version": 4, "values": {"app.panes.bar": "hover"}, "sources": {"app.panes.bar": "app.toml"},
             "layers": [{"values": {"app.panes.bar": "hover"}}, {"on": "mobile", "values": {"app.panes.bar": "always"}}],
             "groups": [{"name": "work", "devices": ["ipad"]}],
             "devices": [{"name": "ipad", "kind": "KIND_MOBILE"}, {"name": "nixos", "kind": "KIND_DESKTOP"}]});
         let node = as_node(&typed);
+        assert_eq!(node["from"], json!({"app.panes.bar": "app.toml"}), "each key's file, as `from`");
         assert_eq!(node["devices"], json!([{"name": "ipad", "kind": "mobile"}, {"name": "nixos", "kind": "desktop"}]));
         let layers = Layers::of(&node).unwrap();
         assert_eq!(layers.version, 4);
@@ -758,7 +758,7 @@ mod tests {
         assert_eq!(layers.groups, vec![("work".to_string(), vec!["ipad".to_string()])]);
         // nothing set yet: version 0, no values, no layers
         let none = as_node(&json!({}));
-        assert_eq!(none, json!({"version": 0, "values": {}, "groups": [], "layers": [], "devices": []}));
+        assert_eq!(none, json!({"version": 0, "values": {}, "from": {}, "groups": [], "layers": [], "devices": []}));
         assert!(Layers::of(&none).is_ok(), "an empty list isn't an older core's");
     }
 }

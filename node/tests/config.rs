@@ -2,7 +2,6 @@
 //! when it connects and when core says they changed (a `config` frame), and sends what's saved in the
 //! file. HOME and XDG_CONFIG_HOME are a scratch folder, never anyone's real settings.
 
-mod approver;
 mod mock;
 
 use std::sync::{Arc, Mutex};
@@ -274,13 +273,15 @@ fn extension_settings_from_the_command_line() {
     assert!(code != 0 && err.contains("no setting under app.pan: `pointman config list` lists them all"), "{err}");
 }
 
-/// `pointman config list` (TYPES-21; James, thread 21282 [21287]): every app setting, the ones you set from
-/// GetConfig (as you, approved on your device, as `config get` is) and the rest at their defaults, then this
-/// machine's; `--on`, what a device or a group ends up with, each value set with its file. `--default`, and a path
-/// nothing is under, ask no one. HOME is a short scratch folder, for the node's socket.
+/// `pointman config list` (TYPES-21; James, thread 21282 [21287]): every app setting, the ones you set as core has
+/// them and the rest at their defaults, then this machine's; read as `edit` reads them, with this machine's own token
+/// (/v1/node/config), or an app token of yours (`--token`, `$POINTMAN_TOKEN`: ConfigService's GetConfig), never a
+/// card on your device; `--on`, what a device or a group ends up with, each value set with its file. `--default`, and
+/// a path nothing is under, ask no one. HOME and XDG_CONFIG_HOME are the scratch folder.
 #[test]
 fn config_list_shows_every_setting_yours_or_its_default() {
-    let home = approver::short_home();
+    let dir = Scratch::new("config-list");
+    std::fs::create_dir_all(dir.path("home")).unwrap();
     let config = Arc::new(Mutex::new(json!({"version": 2, "values": {"app.panes.blocked": ["loupe", "scene"]},
         "set": ["app.panes.blocked"], "groups": [{"name": "work", "devices": ["macbook-pro-3"]}],
         "layers": [{"on": "mobile", "values": {"app.panes.agents": false}},
@@ -289,27 +290,36 @@ fn config_list_shows_every_setting_yours_or_its_default() {
         "devices": [{"name": "iphone", "kind": "mobile"}, {"name": "macbook-pro-3", "kind": "desktop"}]})));
     let calls: Arc<Mutex<Vec<Value>>> = Arc::default();
     let url = http_core(config.clone(), calls.clone());
-    std::fs::write(home.join("agent.toml"), format!("server = \"{url}\"\ntoken = \"t\"\n")).unwrap();
-    let node = approver::Approver::start(&home, &url, "person");
-    let pointman = |args: &[&str]| {
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
-            .arg("config")
+    std::fs::write(dir.path("agent.toml"), format!("server = \"{url}\"\ntoken = \"t\"\n")).unwrap();
+    let pointman = |args: &[&str], token: Option<&str>| {
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"));
+        c.arg("config")
             .args(args)
             .env_clear()
-            .env("HOME", &home)
-            .env("XDG_CONFIG_HOME", home.join("xdg"))
+            .env("HOME", dir.path("home"))
+            .env("XDG_CONFIG_HOME", dir.path("xdg"))
             .env("PATH", "/usr/bin:/bin")
-            .env("POINTMAN_AGENT_CONFIG", home.join("agent.toml"))
-            .env("POINTMAN_AGENT_STATE", home.join("state"))
-            .output()
-            .unwrap();
+            .env("POINTMAN_AGENT_CONFIG", dir.path("agent.toml"))
+            .env("POINTMAN_AGENT_STATE", dir.path("state"));
+        if let Some(t) = token {
+            c.env("POINTMAN_TOKEN", t);
+        }
+        let out = c.output().unwrap();
         let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
         (out.status.code().unwrap_or(-1), text(&out.stdout), text(&out.stderr))
     };
     let ok = |args: &[&str]| {
-        let (code, out, err) = pointman(args);
+        let (code, out, err) = pointman(args, None);
         assert_eq!(code, 0, "pointman config {args:?}: {out}{err}");
         out
+    };
+    let paths = || -> Vec<String> {
+        calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|c| format!("{} {}", c["method"].as_str().unwrap(), c["path"].as_str().unwrap()))
+            .collect()
     };
 
     // yours and the defaults, then this machine's (node.toml; no extensions here)
@@ -327,45 +337,47 @@ fn config_list_shows_every_setting_yours_or_its_default() {
 
     // --on: what that device or group ends up with, each value set with its file
     let iphone = ok(&["list", "--on", "iphone", "app.panes"]);
-    assert!(
-        iphone.starts_with(
-            "app.panes.agents = false  (app.mobile.toml)\napp.panes.bar = \"hover\"  (default)\n\
-             app.panes.blocked = [\"loupe\", \"scene\"]  (app.toml)\n"
-        ),
-        "{iphone}"
-    );
+    let seen = "app.panes.agents = false  (app.mobile.toml)\napp.panes.bar = \"hover\"  (default)\n\
+                app.panes.blocked = [\"loupe\", \"scene\"]  (app.toml)\n";
+    assert!(iphone.starts_with(seen), "{iphone}");
     assert_eq!(
         ok(&["list", "--on", "macbook-pro-3", "app.panes.bar"]),
         "app.panes.bar = \"always\"  (app.work.toml)\n"
     );
     let json: Value = serde_json::from_str(&ok(&["list", "--json", "--on", "iphone"])).unwrap();
-    assert_eq!(json["config"]["sources"]["app.keys.go.inbox"], json!("app.iphone.toml"), "GetConfig's answer");
+    assert_eq!(json["from"]["app.keys.go.inbox"], json!("app.iphone.toml"), "core's view");
+    // all with this machine's own token, as edit and the node read them: no card on your device
+    let node: Vec<String> = paths();
+    assert_eq!(node.len(), 6, "{node:?}");
+    assert!(node.iter().all(|p| p.starts_with("GET /v1/node/config")), "{node:?}");
+    assert!(node.contains(&"GET /v1/node/config?on=iphone".to_string()), "{node:?}");
 
-    // each a card on your device, as `config get`'s is: the command, and GetConfig its one call
-    let cards = node.cards();
-    assert_eq!(cards.len(), 6, "{cards:?}");
-    assert!(cards[0]["command"].as_str().unwrap().ends_with("config list"), "{cards:?}");
-    assert_eq!(cards[0]["calls"], json!(["GET /v1/me/config"]));
-    assert_eq!(cards[3]["calls"], json!(["GET /v1/me/config?on=iphone"]));
+    // an app token of yours: GetConfig at /v1/me/config, and the same list, files and all
+    let (code, out, err) = pointman(&["list", "--on", "iphone", "app.panes"], Some("person"));
+    assert!(code == 0 && out.starts_with(seen), "{out}{err}");
+    let (code, out, err) = pointman(&["list", "--token", "person", "app.panes"], None);
+    assert!(code == 0 && out.starts_with(panes), "{out}{err}");
+    assert_eq!(paths()[6..], ["GET /v1/me/config?on=iphone", "GET /v1/me/config"]);
 
     // refused: a name that's no group or device (core says so); then, asking no one, --on for this machine's
     // settings or with --default, a path nothing is under, --json with --docs
-    let (code, _, err) = pointman(&["list", "--on", "nope"]);
+    let (code, _, err) = pointman(&["list", "--on", "nope"], None);
     assert!(code != 0 && err.contains("there's no group or device called \"nope\""), "{err}");
-    let (code, _, err) = pointman(&["list", "--on", "mobile", "node.keep_awake"]);
+    let asked = paths().len();
+    let (code, _, err) = pointman(&["list", "--on", "mobile", "node.keep_awake"], None);
     assert!(code != 0 && err.contains("--on is for your app settings"), "{err}");
-    let (code, _, err) = pointman(&["list", "--default", "--on", "mobile"]);
+    let (code, _, err) = pointman(&["list", "--default", "--on", "mobile"], None);
     assert!(code != 0 && err.contains("takes no --on"), "{err}");
-    let (code, out, err) = pointman(&["list", "app.pan"]);
+    let (code, out, err) = pointman(&["list", "app.pan"], None);
     assert!(code != 0 && out.is_empty() && err.contains("no setting under app.pan"), "{out}{err}");
-    let (code, _, err) = pointman(&["list", "--json", "--docs"]);
+    let (code, _, err) = pointman(&["list", "--json", "--docs"], None);
     assert!(code != 0 && err.contains("cannot be used with"), "{err}");
     assert_eq!(ok(&["list", "--default", "panes.blocked"]), "app.panes.blocked = []\n");
-    assert_eq!(node.cards().len(), 7, "only --on nope's");
+    assert_eq!(paths().len(), asked, "{:?}", paths());
 
     // a list reads: nothing sent, no file written
-    assert!(calls.lock().unwrap().iter().all(|c| c["method"] == "GET"), "{:?}", calls.lock().unwrap());
-    assert!(!home.join("xdg/pointman/app.toml").exists());
+    assert!(paths().iter().all(|p| p.starts_with("GET ")), "{:?}", paths());
+    assert!(!dir.path("xdg/pointman/app.toml").exists());
 }
 
 /// ConfigService's GetConfig and UpdateConfig at /v1/me/config, as core answers an app token since the switch
@@ -415,8 +427,8 @@ fn typed_config(c: &Value) -> Value {
     Value::Object(out.as_object().unwrap().clone().into_iter().filter(|(_, v)| given(v)).collect())
 }
 
-/// Core over HTTP, as /v1/node/config answers it (mock::config_answer), /v1/me/config (typed_answer) and /v1/me, on a
-/// port of its own: every call kept.
+/// Core over HTTP, as /v1/node/config answers it (mock::config_answer) and /v1/me/config (typed_answer), on a port
+/// of its own: every call kept.
 fn http_core(config: Arc<Mutex<Value>>, calls: Arc<Mutex<Vec<Value>>>) -> String {
     use std::io::{BufRead, Read, Write};
     let core = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -444,10 +456,6 @@ fn http_core(config: Arc<Mutex<Value>>, calls: Arc<Mutex<Vec<Value>>>) -> String
             calls.lock().unwrap().push(call.clone());
             let (status, reply) = match typed_answer(&call, &config) {
                 Some(answer) => answer,
-                // the node's workspace (MeService.GetMe), which a card on your device is for
-                None if call["method"] == "GET" && call["path"] == "/v1/me" => {
-                    (200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}}))
-                }
                 None => match mock::config_answer(&call, &config) {
                     Some((_, status, reply)) => (status, reply),
                     None => (404, json!({"error": {"message": "not here"}})),

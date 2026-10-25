@@ -807,12 +807,12 @@ Uncommenting a line sets it; taking a line out puts the key back to its default.
 
 - `pointman config list` lists every setting there is and its value, `(default)` beside the ones you haven't set
   (TYPES-21; James, thread 21282 [21287]): your app settings, from the list built into the binary (settings/app.toml
-  and keys/keys.toml), then this machine's `node.*`. Your values are GetConfig's, which has only the keys you set,
-  signed in as `config get` is: as you, approved on your device. `--docs` puts what each key does and the values it
+  and keys/keys.toml), then this machine's `node.*`. Your values are core's, which has only the keys you set, read
+  as `edit` reads them (below), so no card goes to your device. `--docs` puts what each key does and the values it
   takes above it (James, thread 5827 [15122], [15127]), as comments wrapped to 80 columns: the doc, then
   `#   takes:` (an enum's values, a number's range…, each named once) and `#   default:` when yours isn't it.
   `--default` shows the defaults instead of your values, and nothing else, and asks no one; both together is every
-  key documented with its default, as Ghostty's `+show-config --default --docs`. `--json` is GetConfig's answer
+  key documented with its default, as Ghostty's `+show-config --default --docs`. `--json` is core's answer
   as it is.
 - `pointman config list <path>` lists only what's under a path, at any level (James, thread 5827 [6731]): `app`,
   `app.panes.terminal`, `node`, `node.extensions.dailies`, or one key. A path is whole parts of a key (`app.pan`
@@ -830,8 +830,8 @@ Uncommenting a line sets it; taking a line out puts the key back to its default.
 - One key at a time, your app settings are the API's calls (above): `pointman config get` shows them (with
   `--on`, what that device or group ends up with), and `pointman config update --values <key>=<value>` changes
   them, with the version you read.
-- `edit` goes as `--token` or `$POINTMAN_TOKEN` (an app token of yours), else as this machine, for the person who
-  approved its key.
+- `list` and `edit` go as `--token` or `$POINTMAN_TOKEN` (an app token of yours: ConfigService's calls), else as this
+  machine (`GET /v1/node/config`), for the person who approved its key.
 
 Keeping the file in step is a three-way merge (node/src/appconfig.rs): the file, what was last written to
 it (`~/.local/state/message-board/app.toml.synced`), and core. Only the keys changed in the file since it
