@@ -6,16 +6,12 @@ import SwiftUI
 // with a `{{ }}` picker from core's schema; in a wake's instructions the fields are labelled "data", since the event
 // goes in as data, never as instructions). Test is a dry run with an event; Log is the last 50 runs, each step by
 // step. An agent's draft shows first, as a diff beside the revision that runs, with Accept; before anything is
-// switched on every step shows, each cut at 200 characters (core's card's words). The iPhone steps through the three
-// parts of Make one at a time (flowtouch's pages), with `workflowPaged` set so they leave out their own headings.
+// switched on every step shows, each cut at 200 characters (core's card's words). With a core that sends the graph
+// (FLOW-9), Make's "Do this" is the graph, read-only, with the step cards a switch away, and Test and the Log show their
+// runs on it (FLOW-12). The iPhone doesn't edit: it reads and approves (WorkflowPages).
 //
-// On the Mac, keys.toml's workflows.*: ⌘↩ saves, ⌃⌘↩ tests, ⌃⇥ the next page, Esc cancels; in an event, j/k and Space
-// add or take out a field. Shared with the Mac.
-
-extension EnvironmentValues {
-    /// the iPhone's paged editor draws each part's heading itself: the parts leave out theirs
-    @Entry var workflowPaged = false
-}
+// On the Mac, keys.toml's workflows.*: ⌘↩ saves, ⌃⌘↩ tests, ⌃⇥ the next page, ⌥⌘G the graph or the steps, Esc
+// cancels; in an event, j/k and Space add or take out a field; on the graph, its graph.*. Shared with the Mac.
 
 struct WorkflowSheet: View {
     @Environment(AppModel.self) private var model
@@ -380,24 +376,21 @@ struct LabeledField<Content: View>: View {
     }
 }
 
-/// A part's numbered heading: "1 When this happens  Webhook · GitHub". The iPhone's pages draw their own.
+/// A part's numbered heading: "1 When this happens  Webhook · GitHub".
 struct WorkflowHeading: View {
-    @Environment(\.workflowPaged) private var paged
     let number: Int
     let title: String
     var detail: String = ""
 
     var body: some View {
-        if !paged {
-            HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-                Text("\(number)").font(.callout.weight(.bold)).foregroundStyle(.white)
-                    .frame(width: 24, height: 24).background(Tone.working, in: Circle())
-                Text(title).font(.headline)
-                if !detail.isEmpty { Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
-            }
-            .padding(.bottom, Space.s)
-            .accessibilityAddTraits(.isHeader)
+        HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+            Text("\(number)").font(.callout.weight(.bold)).foregroundStyle(.white)
+                .frame(width: 24, height: 24).background(Tone.working, in: Circle())
+            Text(title).font(.headline)
+            if !detail.isEmpty { Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
         }
+        .padding(.bottom, Space.s)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -1044,8 +1037,10 @@ struct WorkflowDraftDiff: View {
     @Environment(AppModel.self) private var model
     @Bindable var editor: WorkflowEditor
     var saved: () -> Void = {}
-    /// "Edit it first": the iPhone's, where the diff is a page of its own (nil: no button)
+    /// "Edit it first": where the diff is a page of its own (nil: no button)
     var edit: (() -> Void)? = nil
+    /// Reject: the iPhone's, which reads and approves (FLOW-12); greyed until core takes it (RejectWorkflow, FLOW-11)
+    var reject: (() -> Void)? = nil
     /// its own Accept; the Mac's and iPad's sheet has it in its foot (⌘↩) instead
     var buttons = true
 
@@ -1090,6 +1085,11 @@ struct WorkflowDraftDiff: View {
             if buttons {
                 HStack {
                     if let edit { Button("Edit it first", action: edit).accessibilityIdentifier("workflow-draft-edit") }
+                    if let reject {
+                        Button("Reject", role: .destructive, action: reject)
+                            .disabled(editor.busy || !WorkflowEditor.rejects)
+                            .accessibilityIdentifier("workflow-reject")
+                    }
                     Spacer()
                     Button(editor.acceptWords) {
                         Task { if await editor.accept(model.api) { saved() } }
@@ -1097,6 +1097,10 @@ struct WorkflowDraftDiff: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(editor.busy)
                     .accessibilityIdentifier("workflow-accept")
+                }
+                if reject != nil, !WorkflowEditor.rejects {
+                    Text("Reject comes with core's next release; until then the draft waits, and the revision that runs stays.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             } else {
                 Text("Accept runs it as you; or change it below, and your save runs that.").font(.callout).foregroundStyle(.secondary)

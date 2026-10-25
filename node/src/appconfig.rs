@@ -483,7 +483,7 @@ pub fn checked(edits: &Map<String, Value>, layers: &Layers, on: Option<&str>) ->
 /// Where an action's keys are taken, if only in one place: the thread list, a selected post, the sidebar, a
 /// file open full size (core's keybindings.place).
 pub fn key_place(action_id: &str) -> Option<&str> {
-    const PLACES: [&str; 12] = [
+    const PLACES: [&str; 13] = [
         "list",
         "needs",
         "post",
@@ -492,6 +492,7 @@ pub fn key_place(action_id: &str) -> Option<&str> {
         "extensions",
         "trace",
         "workflows",
+        "graph",
         "instructions",
         "voice",
         "pinned",

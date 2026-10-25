@@ -184,6 +184,9 @@
 		A2742168DFC0C370AF0063C3 /* PostEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 330772625CDC48E78041A2E5 /* PostEntry.swift */; };
 		A2F8EF082A39A08BAC0FAB04 /* BoardV1+Approvals.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56971CA4144CE8823B95A8CB /* BoardV1+Approvals.swift */; };
 		A31EEA78EA4E33487DE36A6B /* WorkflowSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BFBA0D685F3EC3B93E3BE84 /* WorkflowSheet.swift */; };
+		241A8558237659FBF1639B93 /* WorkflowGraphStandIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CA5A995D60C0A38E6C6ABA2 /* WorkflowGraphStandIn.swift */; };
+		613D526C7F0708253DFA03D3 /* WorkflowGraphView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5572BFCFFA09E25EEAE8D0D9 /* WorkflowGraphView.swift */; };
+		1B3C329D9C9681FE55D99FF4 /* WorkflowGraph.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F02663C5BD723CF8446FF97 /* WorkflowGraph.swift */; };
 		A480B1A55527A997F0166826 /* Throttled.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BC9B4A34D5B999BC55BC6A8 /* Throttled.swift */; };
 		A55A7BF0F6AB109D9ECA12C0 /* TodayStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 385A688596D311EB1AF392AC /* TodayStoreTests.swift */; };
 		A57B70396697EEE618E3B885 /* PaneSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D34FD2D3D54997B0F327F8F1 /* PaneSettings.swift */; };
@@ -392,6 +395,9 @@
 		3B0E80514F987B9878CF5B03 /* Presence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Presence.swift; path = ../ios/MessageBoard/Support/Presence.swift; sourceTree = "<group>"; };
 		3B866A9789247A8F9ECAA12D /* PaneCardRenderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneCardRenderTests.swift; sourceTree = "<group>"; };
 		3BFBA0D685F3EC3B93E3BE84 /* WorkflowSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowSheet.swift; sourceTree = "<group>"; };
+		6CA5A995D60C0A38E6C6ABA2 /* WorkflowGraphStandIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowGraphStandIn.swift; sourceTree = "<group>"; };
+		5572BFCFFA09E25EEAE8D0D9 /* WorkflowGraphView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowGraphView.swift; sourceTree = "<group>"; };
+		4F02663C5BD723CF8446FF97 /* WorkflowGraph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowGraph.swift; sourceTree = "<group>"; };
 		3DA1C680E8980815A9165D98 /* TodayBlocks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayBlocks.swift; sourceTree = "<group>"; };
 		3EC0AA6A2ACE58F46C6AD95C /* PaneBlocksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneBlocksView.swift; sourceTree = "<group>"; };
 		3ECB0D5CE0B71CDF76894407 /* LeftTheSandbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LeftTheSandbox.swift; sourceTree = "<group>"; };
@@ -870,6 +876,9 @@
 			isa = PBXGroup;
 			children = (
 				3BFBA0D685F3EC3B93E3BE84 /* WorkflowSheet.swift */,
+				6CA5A995D60C0A38E6C6ABA2 /* WorkflowGraphStandIn.swift */,
+				5572BFCFFA09E25EEAE8D0D9 /* WorkflowGraphView.swift */,
+				4F02663C5BD723CF8446FF97 /* WorkflowGraph.swift */,
 				8E3BF4542C2D2FB5787887A6 /* WorkflowsList.swift */,
 			);
 			name = Workflows;
@@ -1589,6 +1598,9 @@
 				A691F471F07746DC4CFC1DC3 /* VimKeys.swift in Sources */,
 				5F31753A5AAD39330CF5C008 /* WorkflowEditor.swift in Sources */,
 				A31EEA78EA4E33487DE36A6B /* WorkflowSheet.swift in Sources */,
+				241A8558237659FBF1639B93 /* WorkflowGraphStandIn.swift in Sources */,
+				613D526C7F0708253DFA03D3 /* WorkflowGraphView.swift in Sources */,
+				1B3C329D9C9681FE55D99FF4 /* WorkflowGraph.swift in Sources */,
 				85DF8EC6A4157366A886A347 /* Workflows.swift in Sources */,
 				203E1BEFE9D016DCA8E67F79 /* WorkflowsList.swift in Sources */,
 			);
