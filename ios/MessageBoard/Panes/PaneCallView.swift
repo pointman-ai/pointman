@@ -25,6 +25,7 @@ struct PaneCallView: View {
     #endif
 
     @State private var inviting = false
+    @Environment(\.openURL) private var openURL
 
     private var me: String? { model?.me?.handle }
     private var live: Bool { pane.phase.takesInput && !feed.ended }
@@ -37,7 +38,7 @@ struct PaneCallView: View {
         GeometryReader { geo in
             let wide = geo.size.width >= 640 && !feed.room.shown.isEmpty
             VStack(spacing: 0) {
-                CallStatus(feed: feed, transcribed: callID != nil)
+                CallStatus(feed: feed, transcribed: callID != nil, card: openCard)
                     .padding(.horizontal, Space.l).padding(.top, Space.m)
                 CallFaces(members: faces, me: me, muted: feed.muted && live, hand: feed.hand && live)
                     .padding(.vertical, Space.m)
@@ -110,7 +111,9 @@ struct PaneCallView: View {
 
     /// the line under the captions: why the sound or the path isn't there
     private var note: String? {
-        if let ended = feed.room.ended { return CallRoom.words(ended, me: me) }
+        if let ended = feed.room.ended {                 // by name, as the faces say it (loupe [21612])
+            return CallRoom.words(ended, me: me) { TodayText.member($0, in: model)?.name ?? "@" + $0 }
+        }
         if case .closed(let why) = pane.phase { return why }
         if let problem = feed.soundProblem { return problem }
         if feed.noPath { return feed.line() }
@@ -140,6 +143,12 @@ struct PaneCallView: View {
         if let callID, model?.calls.mine?.id == callID { Task { await model?.calls.leave() } }
     }
 
+    /// The call's card in its thread (its transcript once it has ended), when core has said which post it is.
+    private var openCard: (() -> Void)? {
+        guard let call, let post = call.post, let url = URL(string: PostActions.thread(call.thread, post: post)) else { return nil }
+        return { openURL(url) }
+    }
+
     /// End for All (EndCall): everyone's panes close as the node ends it, this one with them.
     private func endForAll() {
         Task {
@@ -155,6 +164,8 @@ struct PaneCallView: View {
 struct CallStatus: View {
     let feed: CallFeed
     var transcribed = false
+    /// opens the call's card in its thread, where its transcript goes once it has ended
+    var card: (() -> Void)? = nil
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -164,7 +175,18 @@ struct CallStatus: View {
                 Text(feed.room.ended == nil ? feed.line(now: context.date) : "")
                     .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
-                if transcribed {
+                if transcribed, feed.room.ended != nil {      // ended: no dot that says it's recording (loupe [21612])
+                    Button { card?() } label: {
+                        Label("Transcript in the thread", systemImage: "text.bubble").font(.caption.weight(.medium))
+                            .padding(.horizontal, Space.s).padding(.vertical, 3)
+                            .background(Color.secondary.opacity(Fill.chip), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .disabled(card == nil)
+                    .help("Open the call's card in its thread")
+                    .accessibilityIdentifier("call-transcript-link")
+                } else if transcribed {
                     Label {
                         Text("Transcribed").font(.caption.weight(.medium))
                     } icon: {
@@ -177,7 +199,7 @@ struct CallStatus: View {
                 }
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("call-status")
     }
 
@@ -353,11 +375,11 @@ struct CallControls: View {
         // leave and end. Each holds its words on one line, so a row that doesn't fit is never squeezed into letters.
         ViewThatFits(in: .horizontal) {
             HStack(spacing: Space.m) {
-                yours
+                if !ended { yours }                          // ended: only Close (loupe [21612])
                 leaving
             }
             VStack(spacing: Space.s) {
-                HStack(spacing: Space.s) { yours }
+                if !ended { HStack(spacing: Space.s) { yours } }
                 HStack(spacing: Space.m) { leaving }
             }
         }
@@ -513,6 +535,8 @@ struct CallTranscript: View {
     let post: Int
     @Environment(AppModel.self) private var model: AppModel?
     @State private var card: Message?
+    /// asked once at least: a card that didn't come says the transcript's on its way, rather than spinning
+    @State private var asked = false
 
     var body: some View {
         ScrollView {
@@ -520,15 +544,20 @@ struct CallTranscript: View {
                 if let card {
                     if !card.body.isEmpty { Text(LocalizedStringKey(card.body)).font(.body).textSelection(.enabled) }
                     if let components = card.components { PostComponentsView(components: components) }
-                    if card.components == nil { Text("The transcript comes here once it's posted.").font(.callout).foregroundStyle(.secondary) }
-                } else {
-                    ProgressView().frame(maxWidth: .infinity).padding(.top, Space.xl)
+                }
+                if card?.components == nil {
+                    if asked {
+                        Text("The transcript comes here once it's posted.").font(.callout).foregroundStyle(.secondary)
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity).padding(.top, Space.xl)
+                    }
                 }
             }
             .padding(Space.l)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .task(id: "\(post)·\(card?.components == nil ? model?.boardRev ?? 0 : -1)") {
+            defer { asked = true }
             guard let api = model?.api, let got = try? await api.message(post) else { return }
             card = got
         }

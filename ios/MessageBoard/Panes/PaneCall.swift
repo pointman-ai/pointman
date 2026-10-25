@@ -282,13 +282,13 @@ struct CallRoom: Equatable {
     }
 
     /// What `ended` says in words: who ended it, or why.
-    static func words(_ e: Ended, me: String?) -> String {
+    static func words(_ e: Ended, me: String?, name: (String) -> String = { "@" + $0 }) -> String {
         switch e.reason {
         case "error": return "The call ended: something went wrong on its machine."
         case "shutdown": return "The call ended: its machine stopped it."
         default:
             guard let by = e.by else { return "The call ended." }
-            return by == me ? "You ended the call." : "@\(by) ended the call."
+            return by == me ? "You ended the call." : "\(name(by)) ended the call."
         }
     }
 }

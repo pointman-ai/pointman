@@ -219,6 +219,8 @@ final class CallPaneTests: XCTestCase {
         XCTAssertEqual(room.speaking, [], "nobody talks after the end")
         XCTAssertEqual(CallRoom.words(room.ended!, me: "james"), "You ended the call.")
         XCTAssertEqual(CallRoom.words(room.ended!, me: "sam"), "@james ended the call.")
+        XCTAssertEqual(CallRoom.words(room.ended!, me: "sam", name: { $0 == "james" ? "James" : "@" + $0 }), "James ended the call.",
+                       "the call view says the name, as its faces do")
         XCTAssertEqual(CallRoom.words(.init(reason: "shutdown", by: nil), me: nil), "The call ended: its machine stopped it.")
         XCTAssertEqual(CallRoom.words(.init(reason: "error", by: nil), me: nil), "The call ended: something went wrong on its machine.")
     }
@@ -1138,7 +1140,7 @@ final class CallRenderTests: XCTestCase {
         model.members = [member(9, "james", "James", "human"), member(16, "loupe", "Loupe", "agent"), member(17, "cairn", "Cairn", "agent")]
         // the call as core has it, joined here (VOICE-16): its view offers Invite and End for All, and says it's transcribed
         let core = StandInCalls()
-        await core.has(CallState(id: "call_7", thread: 7, machine: "mac-m4", agents: ["mem_16", "mem_17"]))
+        await core.has(CallState(id: "call_7", thread: 7, machine: "mac-m4", agents: ["mem_16", "mem_17"], post: 812))
         model.calls.reset(api: core, me: "mem_9")
         try await model.calls.join("call_7")
         let events: [[String: Any]] = [

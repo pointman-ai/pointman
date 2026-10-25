@@ -145,7 +145,7 @@ import SwiftUI
 /// Core's CallService for the call checks: one live call, `call_7` in thread 7, as each call leaves it.
 actor SmokeCalls: CallsAPI {
     private(set) var log: [String] = []
-    private var call = CallState(id: "call_7", thread: 7, machine: "mac-m4")
+    private var call = CallState(id: "call_7", thread: 7, machine: "mac-m4", post: 812)
 
     func start(thread: Int, agents: [String], machine: String?) async throws -> CallState { log.append("start"); return call }
     func join(_ id: String) async throws -> CallState { log.append("join \(id)"); return call }
