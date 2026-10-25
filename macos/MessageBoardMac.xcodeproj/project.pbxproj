@@ -242,6 +242,7 @@
 		CA64768467F23B41FDD149C1 /* VideoSoundTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 169E28991BE6D1330539C10E /* VideoSoundTests.swift */; };
 		CC6B1813B1B29475F26AFAD9 /* NeedsActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD49298B40318447F143B4D9 /* NeedsActions.swift */; };
 		790619D97535742DC78C9EA0 /* ThreadMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A86961EFBF259E24321F091 /* ThreadMenu.swift */; };
+		44BB0BF4548E9B1B5D681010 /* ThreadArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2351AB6F3DDA26C5CA9B48A2 /* ThreadArchive.swift */; };
 		CCDE6EEE2A44E108FF762BBA /* PaneControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A9B93F2F215AEBD9BD4C035 /* PaneControl.swift */; };
 		CEB68C9FC47C095DB3E877DF /* SettingsPageContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3713367933ACFB9A710C9D3D /* SettingsPageContent.swift */; };
 		CF558C73AFB5712F6DB3243C /* AssetDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 803E2D339061264FD96E817B /* AssetDetailView.swift */; };
@@ -591,6 +592,7 @@
 		D9DEF5FC1A44144FDCE8244B /* Navigator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigator.swift; sourceTree = "<group>"; };
 		DD49298B40318447F143B4D9 /* NeedsActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NeedsActions.swift; path = ../ios/MessageBoard/Support/NeedsActions.swift; sourceTree = "<group>"; };
 		3A86961EFBF259E24321F091 /* ThreadMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ThreadMenu.swift; path = ../ios/MessageBoard/Support/ThreadMenu.swift; sourceTree = "<group>"; };
+		2351AB6F3DDA26C5CA9B48A2 /* ThreadArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ThreadArchive.swift; path = ../ios/MessageBoard/Support/ThreadArchive.swift; sourceTree = "<group>"; };
 		DD7AC50C372D44DE5759A093 /* QuestionCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = QuestionCard.swift; path = ../ios/MessageBoard/Support/QuestionCard.swift; sourceTree = "<group>"; };
 		DE11BBFFDC5C0BC08148937E /* LayoutSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutSyncTests.swift; sourceTree = "<group>"; };
 		E17857428500AA6F137155A5 /* DeviceKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DeviceKey.swift; path = ../ios/MessageBoard/Support/DeviceKey.swift; sourceTree = "<group>"; };
@@ -792,6 +794,7 @@
 				919FBC04C848C5E476C31C82 /* Marble.metal */,
 				DD49298B40318447F143B4D9 /* NeedsActions.swift */,
 				3A86961EFBF259E24321F091 /* ThreadMenu.swift */,
+				2351AB6F3DDA26C5CA9B48A2 /* ThreadArchive.swift */,
 				440423F34A982FF77B3CCAAA /* NeedsYou.swift */,
 				5E73331F4116C7A2A1151B18 /* Nodes.swift */,
 				7F537DB25DEDBFEEA8913B7F /* Outbox.swift */,
@@ -1444,6 +1447,7 @@
 				E4FD481E1FF0A96929863C33 /* Navigator.swift in Sources */,
 				CC6B1813B1B29475F26AFAD9 /* NeedsActions.swift in Sources */,
 				790619D97535742DC78C9EA0 /* ThreadMenu.swift in Sources */,
+				44BB0BF4548E9B1B5D681010 /* ThreadArchive.swift in Sources */,
 				A709B9449053B6323CA894A4 /* NeedsYou.swift in Sources */,
 				AE72DD8ED191DE263B4418CE /* Nodes.swift in Sources */,
 				BD8FC41FA9330DFC02D3328B /* Notifier.swift in Sources */,

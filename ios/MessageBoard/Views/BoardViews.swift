@@ -264,6 +264,14 @@ struct CategoryView: View {
     @State private var failure: LoadFailure?
     @State private var newThread = false
     @State private var onScreen = false
+    /// its archived threads, folded at the bottom (MB-638, Support/ThreadArchive.swift)
+    @State private var fold: ArchivedFold
+
+    init(channelId: Int, focus: Int? = nil) {
+        self.channelId = channelId
+        self.focus = focus
+        _fold = State(initialValue: ArchivedFold(channel: channelId))
+    }
 
     var body: some View {
         List {
@@ -271,16 +279,19 @@ struct CategoryView: View {
                 Section { ChannelHeader(channel: channel).listRowInsets(EdgeInsets()) }
                     .listRowBackground(Color.clear)
             }
-            ForEach(threads) { t in
-                let t = model.shown(t)                            // marked read here: at once (MB-623)
-                RouteLink(route: .thread(t.id), from: .list) { ThreadRow(thread: t) }
-                    .listRowBackground(model.isOpen(.thread(t.id)) ? Tone.highlight.opacity(Fill.chip)
-                                       : t.id == focus ? Tone.highlight.opacity(0.08) : Color.clear)
-                    .threadMenu(ThreadMenuRow(t))                 // Mark as Read, Mark Complete, Dismiss, Copy Link
-                    .onAppear { if t.id == threads.first?.id { Perf.end("channel", "\(threads.count) threads") } }
-            }
+            ForEach(ThreadArchiveRows.open(threads, fold: fold, model)) { t in row(t) }   // marked read, archived since
             if hasMore {
                 MarkLoader().frame(maxWidth: .infinity).task { await loadMore() }
+            }
+            let folded = ArchivedLook.current == .fold ? fold.shown(threads, model) : []
+            if !folded.isEmpty {                                  // archived: at the bottom, closed until opened (MB-638)
+                ArchivedFoldHeader(fold: fold, count: folded.count).listRowBackground(Color.clear)
+                if fold.open {
+                    ForEach(folded) { t in row(t) }
+                    if fold.hasMore {
+                        MarkLoader().frame(maxWidth: .infinity).task { if let api = model.api { await fold.loadMore(api) } }
+                    }
+                }
             }
         }
         .listStyle(.plain)
@@ -329,9 +340,26 @@ struct CategoryView: View {
         // core's events say when its list changes, at most every 3 s while posts come (as on the Mac), and a
         // gap in them when to load it whole: no timer
         .reload(on: model.channelRevs[channelId]) { if onScreen { await load() } }
-        .onChange(of: model.gaps) { _, _ in if onScreen { Task { await load() } } }
+        .task(id: model.archives.revs[channelId]) { await loadFold() }  // archived or unarchived, here or anywhere (MB-638)
+        .onChange(of: model.gaps) { _, _ in if onScreen { Task { await load(); await loadFold() } } }
         .onAppear { if loaded { Task { await load() } }; onScreen = true }
         .onDisappear { onScreen = false }
+    }
+
+    /// A thread's row, above the fold or in it: an archived one dimmed, with its mark (MB-638).
+    private func row(_ t: ForumThread) -> some View {
+        RouteLink(route: .thread(t.id), from: .list) { ThreadRow(thread: t).opacity(t.archived == nil ? 1 : 0.6) }
+            .listRowBackground(model.isOpen(.thread(t.id)) ? Tone.highlight.opacity(Fill.chip)
+                               : t.id == focus ? Tone.highlight.opacity(0.08) : Color.clear)
+            .threadMenu(ThreadMenuRow(t))                 // Mark as Read, Mark Complete, Dismiss, Archive, Copy Link
+            .onAppear { if t.id == threads.first?.id { Perf.end("channel", "\(threads.count) threads") } }
+    }
+
+    /// The fold's first page again (MB-638): with the list, and when one of its threads is archived or unarchived.
+    private func loadFold() async {
+        guard ArchivedLook.current == .fold, let api = model.api else { return }
+        await fold.load(api)
+        model.archives.saw(fold.threads)
     }
 
     /// The first page again, keeping any older pages already loaded.
@@ -341,7 +369,8 @@ struct CategoryView: View {
             // the channel from the board's list, not every channel again to find it (MB-311)
             if let known = model.channels.first(where: { $0.id == channelId }) { channel = known }
             else { channel = try await api.channel(channelId) }
-            let p = try await api.threads(in: channelId)
+            let p = try await api.threads(in: channelId, archived: ArchivedLook.current.listed)
+            model.archives.saw(p.threads)
             let fresh = Set(p.threads.map(\.id))
             let older = threads.filter { !fresh.contains($0.id) && $0.lastPostAt < (p.threads.last?.lastPostAt ?? 0) }
             let merged = p.threads + older
@@ -356,7 +385,8 @@ struct CategoryView: View {
 
     private func loadMore() async {
         guard let api = model.api, let after = nextPage else { return }
-        if let page = try? await api.threads(in: channelId, after: after) {
+        if let page = try? await api.threads(in: channelId, after: after, archived: ArchivedLook.current.listed) {
+            model.archives.saw(page.threads)
             threads += page.threads.filter { t in !threads.contains { $0.id == t.id } }
             hasMore = page.hasMore
             nextPage = page.next
@@ -409,6 +439,7 @@ struct ThreadRow: View {
                         Label("\(thread.attachmentCount)", systemImage: "paperclip").fixedSize()
                             .accessibilityLabel("\(thread.attachmentCount) file\(thread.attachmentCount == 1 ? "" : "s")")
                     }
+                    if thread.archived != nil { ArchivedMark(compact: true) }   // MB-638
                 }
                 Group {
                     if typeSize.isAccessibilitySize {         // the largest sizes: whole pieces, wrapping
@@ -617,10 +648,13 @@ struct ThreadView: View {
     @State private var endShown = false
 
     private var mine: Bool { thread?.author?.id == model.me?.id }
+    /// archived (MB-638): it reads as before, but takes no posts, edits, reactions or new title until it's unarchived
+    private var archive: ThreadArchive? { thread.flatMap { model.archives.state($0) } }
 
     var body: some View {
         ScrollViewReader { proxy in
             livePosts
+            .environment(\.threadArchived, archive != nil)   // its posts without react, reply or edit (MB-638)
             .scrollDismissesKeyboard(.interactively)        // drag the thread down to put the keyboard away (Messages),
             .simultaneousGesture(TapGesture().onEnded {     // or tap it (WhatsApp)
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -678,23 +712,27 @@ struct ThreadView: View {
                             .frame(maxWidth: .infinity)
                             .background(.bar)
                     }
-                    if answer != nil {
-                        AnswerBar(answer: $answer).padding(.horizontal, 12).padding(.top, 8).background(.bar)
-                    }
-                    Composer(text: $text, pending: $pending, placeholder: lead == nil ? "Reply" : "Comment",
-                             mentions: MentionContext(thread: threadId, channel: thread?.channelId), sending: false,
-                             focusTrigger: replyFocus,
-                             onFocus: { withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { StatusPills.shared.fold(threadId) } },
-                             sendsWhileUploading: true) {
-                        var queued: UUID?
-                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { queued = send() }
-                        guard let id = queued else { return }
-                        sent += 1
-                        unland()
-                        Task {
-                            try? await Task.sleep(for: .milliseconds(50))
-                            withAnimation { proxy.scrollTo("bottom") }
-                            await deliver(id)
+                    if let archive, let thread {               // where the reply box was, until it's unarchived (MB-638)
+                        ArchivedBar(thread: threadId, channel: thread.channelId, archive: archive)
+                    } else {
+                        if answer != nil {
+                            AnswerBar(answer: $answer).padding(.horizontal, 12).padding(.top, 8).background(.bar)
+                        }
+                        Composer(text: $text, pending: $pending, placeholder: lead == nil ? "Reply" : "Comment",
+                                 mentions: MentionContext(thread: threadId, channel: thread?.channelId), sending: false,
+                                 focusTrigger: replyFocus,
+                                 onFocus: { withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { StatusPills.shared.fold(threadId) } },
+                                 sendsWhileUploading: true) {
+                            var queued: UUID?
+                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { queued = send() }
+                            guard let id = queued else { return }
+                            sent += 1
+                            unland()
+                            Task {
+                                try? await Task.sleep(for: .milliseconds(50))
+                                withAnimation { proxy.scrollTo("bottom") }
+                                await deliver(id)
+                            }
                         }
                     }
                 }
@@ -706,21 +744,26 @@ struct ThreadView: View {
         .navigationDestination(item: $sidePushed) { ref in SideThreadView(thread: ref.thread, root: ref.root) }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                // a voice call with the agents here (VOICE-10): its answer opens the call beside the thread
-                CallMenu(agents: CallMenu.agents(in: posts), call: { command in
-                    Task { await attempt("Couldn't start the call") { _ = try await $0.reply(in: threadId, body: command) } }
-                }, several: { text = "/voice call @" })
-                .labelStyle(.iconOnly)
+                // a voice call with the agents here (VOICE-10): its answer opens the call beside the thread; not in an archived one
+                if archive == nil {
+                    CallMenu(agents: CallMenu.agents(in: posts), call: { command in
+                        Task { await attempt("Couldn't start the call") { _ = try await $0.reply(in: threadId, body: command) } }
+                    }, several: { text = "/voice call @" })
+                    .labelStyle(.iconOnly)
+                }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
                         UIPasteboard.general.string = PostActions.thread(threadId)
                     } label: { Label("Copy link", systemImage: "link") }
-                    if mine && lead == nil {          // an item's thread keeps its ref and title
+                    if mine && lead == nil && archive == nil {     // an item's thread keeps its ref and title
                         Button { newTitle = thread?.title ?? ""; renaming = true } label: {
                             Label("Rename", systemImage: "pencil")
                         }
+                    }
+                    if let thread, lead == nil {                    // MB-638
+                        ArchiveItem(thread: threadId, channel: thread.channelId, archived: archive != nil)
                     }
                     if let sync = thread?.sync {
                         Button(role: .destructive) { Task { await stopSync(sync) } } label: {
@@ -934,6 +977,7 @@ struct ThreadView: View {
                 }
             }
             .font(.caption).foregroundStyle(.secondary)
+            if archive != nil { ArchivedMark() }       // MB-638
             PinnedLinks(pins: t.pins ?? []) { pin in Task { await unpin(pin) } }
             PresenceRow(present: present)
             if let sync = t.sync {
@@ -988,6 +1032,7 @@ struct ThreadView: View {
                 newCount = t.thread.unread
             }
             if t.thread != thread { thread = t.thread }
+            model.archives.saw([t.thread])
             if page.earlier != earlier { earlier = page.earlier }
             loadedThrough = t.posts.last?.id
             if let post = want.post, want.ask > lookedFor, !page.posts.contains(where: { $0.id == post }) {
@@ -1139,7 +1184,14 @@ struct ThreadView: View {
     }
 
     private func deliver(_ id: UUID) async {
-        guard let m = await model.deliver(id, in: threadId) else { return }
+        guard let m = await model.deliver(id, in: threadId) else {
+            // archived meanwhile (MB-638): core's words said, and the post back in the reply box for when it's unarchived
+            if let post = model.outbox[threadId]?.first(where: { $0.id == id }), post.archived {
+                edit(post)
+                await load()
+            }
+            return
+        }
         withAnimation(.easeOut(duration: 0.2)) {          // the greyed post becomes the board's
             _ = model.unqueue(id, in: threadId)
             if !posts.contains(where: { $0.id == m.id }) { posts.append(m) }

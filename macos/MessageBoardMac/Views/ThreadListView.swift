@@ -16,7 +16,20 @@ struct ThreadListView: View {
     @State private var nextPage: String?
     @State private var loaded = false
     @State private var failure: LoadFailure?
+    /// its archived threads, folded at the bottom (MB-638, Support/ThreadArchive.swift)
+    @State private var fold: ArchivedFold
     @FocusState private var listFocused: Bool
+
+    init(channelId: Int) {
+        self.channelId = channelId
+        _fold = State(initialValue: ArchivedFold(channel: channelId))
+    }
+
+    /// The threads above the fold as they show (marked read here, archived since: MB-623, MB-638), and the fold's.
+    private var rows: [ForumThread] { ThreadArchiveRows.open(threads, fold: fold, model) }
+    private var folded: [ForumThread] { ArchivedLook.current == .fold ? fold.shown(threads, model) : [] }
+    /// what J/K, ⌥↓ and ⌥↑ go through: the rows, then the fold's while it's open
+    private var listed: [ForumThread] { fold.open ? rows + folded : rows }
 
     var body: some View {
         List(selection: Binding(get: { nav.thread }, set: {
@@ -27,22 +40,26 @@ struct ThreadListView: View {
             if let channel, channel.topic != nil || channel.isDM {
                 ChannelHeader(channel: channel)
             }
-            ForEach(threads) { t in
-                let t = model.shown(t)                        // marked read here: at once (MB-623)
-                ThreadRow(thread: t).themedRow(t.id, selection: nav.thread)
-                    .itemProvider { PanelDrag.thread(t.id) }  // onto a panel's edge: it opens beside (Tiles); the list's own drag
-                    .onAppear { if t.id == threads.first?.id { Perf.end("channel", "channel \(channelId): \(threads.count) threads") } }
-                    .threadMenu(ThreadMenuRow(t))             // Mark as Read, Mark Complete, Dismiss, Copy Link
-            }
+            ForEach(rows) { t in row(t) }
             if hasMore {
                 MarkLoader().controlSize(.small).frame(maxWidth: .infinity).task { await loadMore() }
+            }
+            let folded = folded
+            if !folded.isEmpty {                              // archived: at the bottom, closed until opened (MB-638)
+                ArchivedFoldHeader(fold: fold, count: folded.count).padding(.top, 6)
+                if fold.open {
+                    ForEach(folded) { t in row(t) }
+                    if fold.hasMore {
+                        MarkLoader().controlSize(.small).frame(maxWidth: .infinity).task { if let api = model.api { await fold.loadMore(api) } }
+                    }
+                }
             }
         }
         .listStyle(.inset)
         .focused($listFocused)
         .environment(\.listHasKeys, listFocused)
         .onKeyPress(phases: [.down, .repeat]) { press in       // ↑↓ are the list's own
-            let row = threads.first { $0.id == nav.thread }.map { ThreadMenuRow(model.shown($0)) }
+            let row = listed.first { $0.id == nav.thread }.map { ThreadMenuRow($0) }
             return ListKeys.press(press, nav, picked: nav.thread != nil, move: move, row: row, model: model)
         }
         .onChange(of: nav.listFocus, initial: true) { _, back in   // Esc in the reply box, ⌥⌘2
@@ -97,8 +114,9 @@ struct ThreadListView: View {
             if threads.isEmpty, let cached = model.channelCache[channelId] { threads = cached }   // at once
             await load()
         }
+        .task(id: model.archives.revs[channelId]) { await loadFold() }  // archived or unarchived, here or anywhere (MB-638)
         .reload(on: model.channelRevs[channelId]) { await load() }     // at most every 3 s while posts come (MB-311)
-        .onReceive(NotificationCenter.default.publisher(for: .refresh)) { _ in Task { await load() } }
+        .onReceive(NotificationCenter.default.publisher(for: .refresh)) { _ in Task { await load(); await loadFold() } }
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(model.liveUpdates ? 180 : 8))   // a backstop to live events (MB-311)
@@ -121,7 +139,8 @@ struct ThreadListView: View {
             // channel to find one, and did on each reload (MB-311)
             if let known = model.channels.first(where: { $0.id == channelId }) { channel = known }
             else { channel = try await api.channel(channelId) }
-            let p = try await api.threads(in: channelId)
+            let p = try await api.threads(in: channelId, archived: ArchivedLook.current.listed)
+            model.archives.saw(p.threads)
             let fresh = Set(p.threads.map(\.id))
             let older = threads.filter { !fresh.contains($0.id) && $0.lastPostAt < (p.threads.last?.lastPostAt ?? 0) }
             let merged = p.threads + older
@@ -137,7 +156,8 @@ struct ThreadListView: View {
 
     private func loadMore() async {
         guard let api = model.api, let after = nextPage else { return }
-        if let page = try? await api.threads(in: channelId, after: after) {
+        if let page = try? await api.threads(in: channelId, after: after, archived: ArchivedLook.current.listed) {
+            model.archives.saw(page.threads)
             threads += page.threads.filter { t in !threads.contains { $0.id == t.id } }
             hasMore = page.hasMore
             nextPage = page.next
@@ -146,12 +166,29 @@ struct ThreadListView: View {
         }
     }
 
+    /// The fold's first page again (MB-638): with the list, and when one of its threads is archived or unarchived.
+    private func loadFold() async {
+        guard ArchivedLook.current == .fold, let api = model.api else { return }
+        await fold.load(api)
+        model.archives.saw(fold.threads)
+    }
+
+    /// A thread's row, above the fold or in it: an archived one dimmed, with its mark (MB-638).
+    private func row(_ t: ForumThread) -> some View {
+        ThreadRow(thread: t).themedRow(t.id, selection: nav.thread)
+            .opacity(t.archived == nil ? 1 : 0.6)
+            .itemProvider { PanelDrag.thread(t.id) }  // onto a panel's edge: it opens beside (Tiles); the list's own drag
+            .onAppear { if t.id == threads.first?.id { Perf.end("channel", "channel \(channelId): \(threads.count) threads") } }
+            .threadMenu(ThreadMenuRow(t))             // Mark as Read, Mark Complete, Dismiss, Archive, Copy Link
+    }
+
     /// Every thread in it read at once, with Undo, as its sidebar row's Mark Channel Read (MB-623).
     private func markAllRead() async { model.markRead(.channel(channelId)) }
 
     /// J / K, gg / G (and ⌃⌥↓ / ⌃⌥↑ from anywhere): the next thread down the list or up it, or an end.
     private func move(_ m: ListKeys.Move) {
-        if let i = m.index(from: threads.firstIndex { $0.id == nav.thread }, count: threads.count) { listed(threads[i].id) }
+        let listed = listed
+        if let i = m.index(from: listed.firstIndex { $0.id == nav.thread }, count: listed.count) { self.listed(listed[i].id) }
     }
 
     /// A thread opens from the list (the engagement log).
@@ -163,6 +200,7 @@ struct ThreadListView: View {
     /// ⌥↓ / ⌥↑: the next thread down (or up) the list with something new; past the last one, the
     /// next channel with something new.
     private func openUnread(_ step: Int) {
+        let threads = listed
         let here = threads.firstIndex { $0.id == nav.thread }
         let order = step > 0 ? Array(threads[((here ?? -1) + 1)...]) : Array(threads[..<(here ?? 0)].reversed())
         if let t = order.first(where: { $0.unread > 0 }) {
@@ -297,6 +335,7 @@ struct ThreadRow: View {
                     Text("#\(String(thread.id))").monospacedDigit()
                     if thread.replyCount > 0 { Label("\(thread.replyCount)", systemImage: "bubble.left") }
                     if thread.attachmentCount > 0 { Label("\(thread.attachmentCount)", systemImage: "paperclip") }
+                    if thread.archived != nil { ArchivedMark(compact: true) }   // MB-638
                     Spacer(minLength: 0)
                     ThreadBadge(thread: thread)                // its @N opens the mentions (MB-610)
                 }
