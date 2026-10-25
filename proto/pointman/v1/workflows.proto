@@ -69,6 +69,9 @@ message Workflow {
   // Its last run's state; unset before its first.
   optional WorkflowRun.State last_run = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
   optional google.protobuf.Timestamp last_run_at = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // A person turned this revision down (RejectWorkflow): an agent's draft that stays a revision but no longer waits.
+  // A draft waits while `revision` isn't `live_revision` and isn't this.
+  optional int32 rejected_revision = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // A workflow's file at one revision: the TOML it is (docs/dev/workflows.md), kept as written, and who saved it.
@@ -129,7 +132,7 @@ message WorkflowSchema {
     repeated WorkflowPort ports = 2;
     // No run-order ports and no side effects: it's worked out when a node reads it (template, field, const).
     bool pure = 3;
-    // One node of this kind, as a graph file writes it.
+    // A small graph file that uses it, ready to copy: it validates with no problems, and dry-runs.
     string example = 4;
     // What it does, in a line.
     string help = 5;
@@ -200,6 +203,19 @@ message WorkflowPort {
   bool literal_only = 6;
   // What it takes or gives, in a line.
   string help = 7;
+}
+
+// What an agent's draft changes against the revision that runs (docs/dev/workflow-graph.md, section 10): its nodes by
+// id, and its wires as node.port -> node.port, {{ }} refs' wires among them.
+message WorkflowDiff {
+  // The revision it's against: the one that runs.
+  int32 against = 1;
+  repeated string nodes_added = 2;
+  repeated string nodes_removed = 3;
+  // The same id, with another kind or other literals.
+  repeated string nodes_changed = 4;
+  repeated string wires_added = 5;
+  repeated string wires_removed = 6;
 }
 
 // One thing wrong with a workflow's file: what, where, and how to fix it (docs/dev/workflow-graph.md, section 9).

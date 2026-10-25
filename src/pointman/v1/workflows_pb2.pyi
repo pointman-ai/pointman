@@ -57,7 +57,7 @@ class WorkflowRef(_message.Message):
     def __init__(self, id: _Optional[_Union[_ids_pb2.WorkflowId, _Mapping]] = ..., name: _Optional[str] = ...) -> None: ...
 
 class Workflow(_message.Message):
-    __slots__ = ("id", "name", "title", "on", "trigger", "revision", "live_revision", "has_secret", "updated_at", "last_run", "last_run_at")
+    __slots__ = ("id", "name", "title", "on", "trigger", "revision", "live_revision", "has_secret", "updated_at", "last_run", "last_run_at", "rejected_revision")
     ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
@@ -69,6 +69,7 @@ class Workflow(_message.Message):
     UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
     LAST_RUN_FIELD_NUMBER: _ClassVar[int]
     LAST_RUN_AT_FIELD_NUMBER: _ClassVar[int]
+    REJECTED_REVISION_FIELD_NUMBER: _ClassVar[int]
     id: _ids_pb2.WorkflowId
     name: str
     title: str
@@ -80,7 +81,8 @@ class Workflow(_message.Message):
     updated_at: _timestamp_pb2.Timestamp
     last_run: WorkflowRun.State
     last_run_at: _timestamp_pb2.Timestamp
-    def __init__(self, id: _Optional[_Union[_ids_pb2.WorkflowId, _Mapping]] = ..., name: _Optional[str] = ..., title: _Optional[str] = ..., on: _Optional[bool] = ..., trigger: _Optional[_Union[WorkflowTriggerKind, str]] = ..., revision: _Optional[int] = ..., live_revision: _Optional[int] = ..., has_secret: _Optional[bool] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_run: _Optional[_Union[WorkflowRun.State, str]] = ..., last_run_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    rejected_revision: int
+    def __init__(self, id: _Optional[_Union[_ids_pb2.WorkflowId, _Mapping]] = ..., name: _Optional[str] = ..., title: _Optional[str] = ..., on: _Optional[bool] = ..., trigger: _Optional[_Union[WorkflowTriggerKind, str]] = ..., revision: _Optional[int] = ..., live_revision: _Optional[int] = ..., has_secret: _Optional[bool] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_run: _Optional[_Union[WorkflowRun.State, str]] = ..., last_run_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., rejected_revision: _Optional[int] = ...) -> None: ...
 
 class WorkflowFile(_message.Message):
     __slots__ = ("revision", "text", "saved_by")
@@ -207,6 +209,22 @@ class WorkflowPort(_message.Message):
     literal_only: bool
     help: str
     def __init__(self, name: _Optional[str] = ..., out: _Optional[bool] = ..., order: _Optional[bool] = ..., type: _Optional[str] = ..., required: _Optional[bool] = ..., literal_only: _Optional[bool] = ..., help: _Optional[str] = ...) -> None: ...
+
+class WorkflowDiff(_message.Message):
+    __slots__ = ("against", "nodes_added", "nodes_removed", "nodes_changed", "wires_added", "wires_removed")
+    AGAINST_FIELD_NUMBER: _ClassVar[int]
+    NODES_ADDED_FIELD_NUMBER: _ClassVar[int]
+    NODES_REMOVED_FIELD_NUMBER: _ClassVar[int]
+    NODES_CHANGED_FIELD_NUMBER: _ClassVar[int]
+    WIRES_ADDED_FIELD_NUMBER: _ClassVar[int]
+    WIRES_REMOVED_FIELD_NUMBER: _ClassVar[int]
+    against: int
+    nodes_added: _containers.RepeatedScalarFieldContainer[str]
+    nodes_removed: _containers.RepeatedScalarFieldContainer[str]
+    nodes_changed: _containers.RepeatedScalarFieldContainer[str]
+    wires_added: _containers.RepeatedScalarFieldContainer[str]
+    wires_removed: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, against: _Optional[int] = ..., nodes_added: _Optional[_Iterable[str]] = ..., nodes_removed: _Optional[_Iterable[str]] = ..., nodes_changed: _Optional[_Iterable[str]] = ..., wires_added: _Optional[_Iterable[str]] = ..., wires_removed: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class WorkflowProblem(_message.Message):
     __slots__ = ("code", "at", "message", "fix", "warning")

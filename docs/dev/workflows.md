@@ -15,8 +15,13 @@ revisions, who saved each and the live one unchanged). **Since FLOW-10 every run
 (workflow_engine.py, section 6 of the graph doc): tokens on run-order wires, fork, `if`, `join`, `foreach`, waits as
 rows of their own, each wire and node recorded on the run (`wires`, `nodes`), and the dry run on the same engine; any
 valid graph switches on. v1's step runner is gone; runs it had open when core moved over failed, saying why.
-GetWorkflow answers the parsed graph (derived wires marked), GetWorkflowSchema each node kind with its ports, and
-where nodes sit on the canvas is a record of its own (GetWorkflowLayout, UpdateWorkflowLayout).
+GetWorkflow answers the parsed graph (derived wires marked), GetWorkflowSchema each node kind with its ports and a
+small graph file using it that validates and dry-runs, and where nodes sit on the canvas is a record of its own
+(GetWorkflowLayout, UpdateWorkflowLayout). **For agents (FLOW-11):** validate_workflow and save_workflow take a step
+list (`steps`), an old file or a graph; an agent's save is a draft, and it and GetWorkflow answer its `diff` against
+the revision that runs (nodes and wires added, removed, changed); a person turns a draft down with RejectWorkflow
+(`:reject {revision, why}`): it stays a revision but no longer waits (`rejected_revision`), its Needs you card clears,
+and the agent that saved it is told.
 
 ## A workflow is one file
 

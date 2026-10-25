@@ -340,11 +340,10 @@ def test_the_schema_has_every_node_kind_with_its_ports(env):  # noqa: F811
     assert ask["in"]["order"] and ask["in"].get("type", "") == ""
     assert ask["choice"]["out"] and ask["choice"]["type"] == "number" and ask["timed_out"]["order"]
     assert kinds["field"]["pure"] and not kinds["post"].get("pure")
-    for k in kinds.values():      # each example is a node of its kind, that names only its fields
-        node = tomllib.loads(k["example"])["node"][0]
-        assert node["kind"] == k["kind"] and k["help"]
-        fields = {p["name"] for p in k["ports"] if not p.get("out") and not p.get("order")}
-        assert set(node.get("with", {})) <= fields | {"text"}, k["kind"]
+    for k in kinds.values():      # each example is a graph file using its kind, with no problems (FLOW-11)
+        nodes = tomllib.loads(k["example"])["node"]
+        assert k["kind"] in {n["kind"] for n in nodes} and k["help"]
+        assert graph.read(k["example"]).problems == [], k["kind"]
 
 
 def test_the_layout_is_a_record_of_its_own(env):  # noqa: F811

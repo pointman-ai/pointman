@@ -289,6 +289,41 @@ def save(conn, workspace_id: int, name: str, text: str, *, member_id: int, perso
             "warnings": w.warnings}
 
 
+class Rejected(Exception):
+    """A revision that isn't a draft to turn down (409): not the newest, or the one that runs."""
+
+
+def reject(conn, workspace_id: int, name: str, revision: int, *, member_id: int, why: str | None = None) -> dict:
+    """Inside the caller's transaction: a person turns down an agent's draft, the newest revision `revision`. It stays
+    a revision but no longer waits (rejected_revision), the Needs you card about it clears, and the agent that saved it
+    is told in @board's DM with it. Refused (Rejected) when it's not the newest, or it's the one that runs."""
+    from . import board, needs
+    from .thread_status import board_member
+
+    row = get(conn, workspace_id, name)
+    if row is None or row["revision"] != revision:
+        raise Rejected(f"revision {revision} isn't the newest: {row['revision'] if row else 0} is; read it again")
+    if row["enabled"] and row["live_revision"] == revision:
+        raise Rejected(f"revision {revision} is the one that runs, not a draft")
+    saver = conn.execute("""SELECT m.* FROM workflow_revisions r JOIN members m ON m.id = r.saved_by
+                            WHERE r.workflow_id = ? AND r.revision = ?""", (row["id"], revision)).fetchone()
+    if saver is None or saver["kind"] != "agent":
+        raise Rejected(f"revision {revision} is a person's save, not an agent's draft")
+    if row["rejected_revision"] == revision:
+        return {"revision": revision}            # turned down already
+    conn.execute("UPDATE workflows SET rejected_revision = ?, updated_at = ? WHERE id = ?",
+                 (revision, db.now(), row["id"]))
+    needs.clear(conn, workspace_id, f"workflows/{name}/draft", "workflows")
+    quiet = lambda t: str(t).replace("@", "@\u2060")       # noqa: E731 - only the agent is mentioned
+    runs = f"revision {row['live_revision']} still runs" if row["enabled"] and row["live_revision"] else "it's off"
+    me = board_member(conn)
+    board.post(conn, board.dm(conn, [me, saver["id"]]), me,
+               f"@{saver['handle']} {quiet('@' + board.member(conn, member_id)['handle'])} turned down your draft of "
+               f"workflow {name} (revision {revision}); {runs}." + (f" Why: {quiet(why)}" if why else ""),
+               meta={"workflow_rejected": {"workflow": row["id"], "revision": revision}})
+    return {"revision": revision}
+
+
 def convert_stored(conn) -> int:
     """Once, in the release that brings graphs (docs/dev/workflow-graph.md, section 7; FLOW-9): every kept file still
     written as a step list, the newest and each revision, rewritten in place as the graph file it expands to, its

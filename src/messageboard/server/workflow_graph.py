@@ -677,6 +677,21 @@ def wires(graph: dict, catalog: dict[str, Kind] = CATALOG) -> list[dict]:
     return out
 
 
+def diff(old: dict, new: dict, catalog: dict[str, Kind] = CATALOG) -> dict:
+    """What graph `new` changes against `old` (an agent's draft against the revision that runs): its nodes added,
+    removed and changed (the same id, another kind or other literals), and its wires added and removed, each written
+    node.port -> node.port, {{ }} refs' wires among them."""
+    before = {n["id"]: n for n in old.get("nodes") or []}
+    after = {n["id"]: n for n in new.get("nodes") or []}
+    wires_before = {f"{w['from']} -> {w['to']}" for w in wires(old, catalog)}
+    wires_after = {f"{w['from']} -> {w['to']}" for w in wires(new, catalog)}
+    same = lambda a, b: a["kind"] == b["kind"] and (a.get("with") or {}) == (b.get("with") or {})   # noqa: E731
+    return {"nodes_added": [i for i in after if i not in before],
+            "nodes_removed": [i for i in before if i not in after],
+            "nodes_changed": [i for i in after if i in before and not same(before[i], after[i])],
+            "wires_added": sorted(wires_after - wires_before), "wires_removed": sorted(wires_before - wires_after)}
+
+
 # ------------------------------------------------------------------------------------------- reading a file
 
 
@@ -1178,8 +1193,67 @@ def dump(name: str, on: bool, graph: dict) -> str:
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
+def _example(kind: str, catalog: dict[str, Kind]) -> dict:
+    """A small graph that uses `kind` (its node's literals are the catalog's example): what the schema shows."""
+    w = catalog[kind].example
+    canary, say = ("t", "trigger.canary", {}), ("say", "post", {"channel": "#security", "text": "Decoy {{ t.memo }}"})
+    hook, sev = ("t", "trigger.webhook", {}), ("sev", "field", {"path": "severity"})
+    schedule = ("t", "trigger.schedule", {"cron": "0 9 * * 1-5"})
+
+    def g(nodes, edges) -> dict:
+        return {"nodes": [{"id": i, "kind": k, "with": dict(x)} for i, k, x in nodes], "edges": edges}
+    if kind.startswith("trigger."):
+        if kind == "trigger.canary":
+            return g([("t", kind, w), say], [["t.fire", "say.in"]])
+        if kind == "trigger.schedule":
+            return g([("t", kind, w), ("say", "post", {"channel": "#eng", "text": "Morning: {{ t.at }}"})],
+                     [["t.fire", "say.in"]])
+        return g([("t", kind, w), ("title", "field", {"path": "title"}),
+                  ("say", "post", {"channel": "#eng", "text": "Came: {{ title.value }}"})],
+                 [["t.fire", "say.in"], ["t.event", "title.record"]])
+    if kind in ("post", "wake", "panel", "needs_you"):
+        return g([canary, (kind, kind, w)], [["t.fire", f"{kind}.in"]])
+    if kind == "ask":
+        return g([canary, ("ask", kind, w), ("real", "if", {"test": "is", "b": 1}),
+                  ("rotate", "needs_you", {"person": "james", "title": "Rotate the keys"}),
+                  ("nobody", "post", {"channel": "#security", "text": "No answer about {{ t.memo }}"})],
+                 [["t.fire", "ask.in"], ["ask.answered", "real.in"], ["ask.choice", "real.a"],
+                  ["real.true", "rotate.in"], ["ask.timed_out", "nobody.in"]])
+    if kind == "wait":
+        return g([canary, ("wait", kind, w), ("again", "post", {"channel": "#security", "text": "Still {{ t.memo }}"})],
+                 [["t.fire", "wait.in"], ["wait.done", "again.in"]])
+    if kind in ("if", "stop"):
+        return g([hook, sev, ("high", "if", {"test": "is", "b": "high"}),
+                  ("stop", "stop", catalog["stop"].example | {"why": "not high"}),
+                  ("page", "wake", {"agent": "oncall", "instructions": "Handle it."})],
+                 [["t.fire", "high.in"], ["t.event", "sev.record"], ["sev.value", "high.a"], ["high.true", "page.in"],
+                  ["high.false", "stop.in"]])
+    if kind == "join":
+        return g([hook, ("x", "wake", {"agent": "reviewer", "instructions": "Review it."}),
+                  ("y", "wake", {"agent": "security", "instructions": "Check it."}), ("join", kind, w),
+                  ("say", "post", {"channel": "#eng"})],
+                 [["t.fire", "x.in"], ["t.fire", "y.in"], ["x.done", "join.a"], ["y.done", "join.b"],
+                  ["x.post", "join.x"], ["y.post", "join.y"], ["join.done", "say.in"], ["join.merged", "say.text"]])
+    if kind in ("foreach", "const"):
+        return g([schedule, ("tasks", "const", {"value": ["MB-1", "MB-2"], "type": "list"}), ("foreach", "foreach", {}),
+                  ("nudge", "post", {"channel": "#tasks", "text": "{{ foreach.index }}: {{ foreach.item }}"}),
+                  ("done", "post", {"channel": "#tasks", "text": "Nudged them all."})],
+                 [["t.fire", "foreach.in"], ["tasks.value", "foreach.list"], ["foreach.each", "nudge.in"],
+                  ["nudge.done", "foreach.next"], ["foreach.finished", "done.in"]])
+    if kind == "call":
+        return g([schedule, ("call", kind, w), ("foreach", "foreach", {}),
+                  ("nudge", "post", {"channel": "#tasks", "text": "Stale: {{ foreach.item }}"})],
+                 [["t.fire", "call.in"], ["call.done", "foreach.in"], ["call.items", "foreach.list"],
+                  ["foreach.each", "nudge.in"], ["nudge.done", "foreach.next"]])
+    if kind == "field":
+        return g([hook, ("field", kind, w), ("say", "post", {"channel": "#eng", "text": "PR: {{ field.value }}"})],
+                 [["t.fire", "say.in"], ["t.event", "field.record"]])
+    return g([canary, ("template", kind, {"text": "Decoy {memo}, from {ip}"}),
+              ("say", "post", {"channel": "#security"})],
+             [["t.fire", "say.in"], ["t.memo", "template.memo"], ["t.src_ip", "template.ip"],
+              ["template.text", "say.text"]])
+
+
 def example(kind: str, catalog: dict[str, Kind] = CATALOG) -> str:
-    """One node of `kind` as a file writes it: the schema's example."""
-    k = catalog[kind]
-    nid = {"trigger": "t"}.get(kind.split(".")[0], kind.split(".")[-1])
-    return dump("x", False, {"nodes": [{"id": nid, "kind": kind, "with": k.example}], "edges": []}).split("\n\n", 1)[1]
+    """The schema's example for `kind`: a small graph file that uses it, which validates and dry-runs."""
+    return dump(f"Example: {kind}", False, _example(kind, catalog))

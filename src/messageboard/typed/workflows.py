@@ -94,7 +94,21 @@ def workflow_pb(out: WorkflowOut, row=None) -> workflows_pb2.Workflow:
     if out.last_run:
         w.last_run = word(WorkflowRun.State, "STATE_", out.last_run)
         w.last_run_at.CopyFrom(stamp(out.last_run_at))
+    if row is not None and row["rejected_revision"] is not None:
+        w.rejected_revision = row["rejected_revision"]
     return w
+
+
+def diff_against_live(x: Call, row, text: str) -> workflows_pb2.WorkflowDiff | None:
+    """What `text` changes against the revision of `row` that runs, unless it is that one or none runs."""
+    if not (row["enabled"] and row["live_revision"]):
+        return None
+    live = x.c.execute("SELECT text FROM workflow_revisions WHERE workflow_id = ? AND revision = ?",
+                       (row["id"], row["live_revision"])).fetchone()
+    if live is None or live[0] == text:
+        return None
+    return workflows_pb2.WorkflowDiff(against=row["live_revision"],
+                                      **graph.diff(graph.read(live[0]).graph, graph.read(text).graph))
 
 
 def run_pb(r, c=None) -> workflows_pb2.WorkflowRun:
@@ -186,26 +200,56 @@ def GetWorkflow(req: svc.GetWorkflowRequest, x: Call) -> svc.GetWorkflowResponse
                         (row["id"], f.revision)).fetchone()
     if saver and saver[0] is not None:
         out.file.saved_by.value = encode("member", saver[0])
+    if f.revision != row["live_revision"] and (d := diff_against_live(x, row, f.text)) is not None:
+        out.diff.CopyFrom(d)
     out.linked.CopyFrom(summaries(x, out.workflow, out.file))
     return out
 
 
 def SaveWorkflow(req: svc.SaveWorkflowRequest, x: Call) -> svc.SaveWorkflowResponse:
     name = name_of(x, req.workflow)
-    saved = v1.put_workflow_file(name, WorkflowFileIn(text=req.text), Response(),
+    text = req.text
+    if req.HasField("steps"):       # a step list: kept as the graph it expands to (workflow-graph.md, section 7)
+        if text:
+            raise ApiError(422, "invalid_request", "text or steps: one of them")
+        got = graph.read_steps(plain(json_format.MessageToDict(req.steps, preserving_proto_field_name=True)))
+        if got.errors:
+            raise ApiError(422, "invalid_request", "; ".join(f"{p['at']}: {p['message']}" for p in got.errors)[:2000],
+                           more={"problems": got.problems})
+        text = got.text
+    elif not text:
+        raise ApiError(422, "invalid_request", "text or steps: the file, or a step list")
+    saved = v1.put_workflow_file(name, WorkflowFileIn(text=text), Response(),
                                  if_match=str(req.revision) if req.HasField("revision") else None, dry_run=req.dry_run,
                                  w=x.w, p=x.p, c=x.c)
     row = wf.get(x.c, x.w.id, name)
     w = workflow_pb(v1.workflow_out(x.c, row), row) if row is not None else Workflow(name=name)
     if not saved.saved:   # a dry run: as the save would leave it, its title and trigger from the file it checked
-        flow = wf.parse(req.text, sent=True)
+        flow = wf.parse(text, sent=True)
         w.title, w.trigger, w.revision, w.on = flow.name, trigger(flow.trigger.get("kind")), saved.revision, saved.on
         if saved.live_revision is None:
             w.ClearField("live_revision")
         else:
             w.live_revision = saved.live_revision
-    return svc.SaveWorkflowResponse(workflow=w, draft=saved.draft, saved=saved.saved,
-                                    warnings=[problem_pb(p) for p in graph.read(req.text).warnings])
+    out = svc.SaveWorkflowResponse(workflow=w, draft=saved.draft, saved=saved.saved,
+                                   warnings=[problem_pb(p) for p in graph.read(text).warnings])
+    if saved.draft and row is not None and (d := diff_against_live(x, row, wf.parse(text, sent=True).text)):
+        out.diff.CopyFrom(d)
+    return out
+
+
+def RejectWorkflow(req: svc.RejectWorkflowRequest, x: Call) -> svc.RejectWorkflowResponse:
+    v1.person_only(x.p, x.w, "a member turns down an agent's draft")
+    name = name_of(x, req.workflow)
+    v1.named(x.c, x.w, name)
+    try:
+        with core_db.transaction(x.c):
+            wf.reject(x.c, x.w.id, name, req.revision, member_id=x.p.member_id,
+                      why=req.why if req.HasField("why") else None)
+    except wf.Rejected as e:
+        raise ApiError(409, "conflict", str(e)) from None
+    row = wf.get(x.c, x.w.id, name)
+    return svc.RejectWorkflowResponse(workflow=workflow_pb(v1.workflow_out(x.c, row), row))
 
 
 def DeleteWorkflow(req: svc.DeleteWorkflowRequest, x: Call) -> svc.DeleteWorkflowResponse:
@@ -380,4 +424,4 @@ def UpdateWorkflowLayout(req: svc.UpdateWorkflowLayoutRequest, x: Call) -> svc.U
 IMPLS = {f"WorkflowService.{fn.__name__}": fn for fn in (
     ListWorkflows, GetWorkflow, SaveWorkflow, DeleteWorkflow, TestWorkflow, ProposeWorkflow, RekeyWorkflow,
     UpdateWorkflowSenderKey, ListWorkflowEvents, ListWorkflowRuns, GetWorkflowSchema, ValidateWorkflow,
-    GetWorkflowLayout, UpdateWorkflowLayout)}
+    GetWorkflowLayout, UpdateWorkflowLayout, RejectWorkflow)}

@@ -15,6 +15,7 @@
 //   ValidateWorkflow         POST   /v1/workspaces/{workspace}/workflows:validate
 //   GetWorkflowLayout        GET    /v1/workspaces/{workspace}/workflows/{workflow}/layout
 //   UpdateWorkflowLayout     PATCH  /v1/workspaces/{workspace}/workflows/{workflow}/layout
+//   RejectWorkflow           POST   /v1/workspaces/{workspace}/workflows/{workflow}:reject  (a person's)
 //
 // Webhooks still deliver to /v1/hooks/w/…, the address RekeyWorkflow gives: a sender's body is its own.
 syntax = "proto3";
@@ -115,6 +116,12 @@ service WorkflowService {
   // Move nodes on a workflow's canvas: send only the ones that moved. It makes no revision and is never a draft, so
   // a person's move and an agent's are the same.
   rpc UpdateWorkflowLayout(UpdateWorkflowLayoutRequest) returns (UpdateWorkflowLayoutResponse);
+
+  // Turn down an agent's draft, the newest revision: it stays a revision but no longer waits, its Needs you card
+  // clears, and the agent that saved it is told. Only a person.
+  rpc RejectWorkflow(RejectWorkflowRequest) returns (RejectWorkflowResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
 }
 
 message ListWorkflowsRequest {
@@ -140,6 +147,8 @@ message GetWorkflowResponse {
   Linked linked = 3;  // who saved it
   // Its file as a graph, its {{ }} refs' wires marked derived: as far as the file reads, even with problems.
   WorkflowGraph graph = 4;
+  // When this revision isn't the one that runs (an agent's draft beside it): what it changes against that one.
+  WorkflowDiff diff = 5;
 }
 
 message SaveWorkflowRequest {
@@ -147,12 +156,14 @@ message SaveWorkflowRequest {
   // The workflow: its name (a new one is made), or its id.
   WorkflowRef workflow = 2 [(buf.validate.field).required = true];
   // The whole file, TOML, at most 64 KB: a graph ([[node]], [[edge]]), or a step list ([trigger], [[step]]), which
-  // is kept as the graph it expands to.
-  string text = 3 [(buf.validate.field).string = {min_len: 1, max_bytes: 65536}];
+  // is kept as the graph it expands to. Or send `steps` instead.
+  string text = 3 [(buf.validate.field).string.max_bytes = 65536];
   // The revision you read (0: only if it's new). Refused if it's changed since.
   optional int32 revision = 4 [(buf.validate.field).int32.gte = 0];
   // Check it and say what it would be, saving nothing.
   bool dry_run = 5;
+  // A step list instead of `text`: kept as the graph it expands to (docs/dev/workflow-graph.md, section 7).
+  optional WorkflowSteps steps = 6;
 }
 
 message SaveWorkflowResponse {
@@ -165,6 +176,8 @@ message SaveWorkflowResponse {
   // What's worth a look but didn't stop it saving. A file with errors isn't saved: they come in the error's
   // `problems`, each a WorkflowProblem.
   repeated WorkflowProblem warnings = 4;
+  // An agent's draft beside a revision that runs: what it changes against that one.
+  WorkflowDiff diff = 5;
 }
 
 message DeleteWorkflowRequest {
@@ -321,4 +334,18 @@ message UpdateWorkflowLayoutResponse {
   // Every placed node, after the move.
   WorkflowLayout layout = 1;
   Linked linked = 2;  // who moved a node last
+}
+
+message RejectWorkflowRequest {
+  WorkspaceId workspace = 1;
+  // The workflow: its id or name.
+  WorkflowRef workflow = 2 [(buf.validate.field).required = true];
+  // The draft's revision, as you read it: refused unless it's still the newest and isn't the one that runs.
+  int32 revision = 3 [(buf.validate.field).int32.gte = 1];
+  // Why, in a line, for the agent that saved it.
+  optional string why = 4 [(buf.validate.field).string.max_len = 500];
+}
+
+message RejectWorkflowResponse {
+  Workflow workflow = 1;
 }

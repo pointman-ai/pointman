@@ -2005,6 +2005,8 @@ CREATE INDEX IF NOT EXISTS workflow_runs_by ON workflow_runs(workflow_id, id);
 -- a graph's run (docs/dev/workflow-graph.md, section 6; FLOW-10): its machine (tokens, joins, loops, counts; NULL
 -- for a run v1's step runner takes), each wire it took and each node's outcome, as the canvas draws them
 ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS machine text;
+-- the newest revision a person turned down (RejectWorkflow, FLOW-11): an agent's draft that no longer waits
+ALTER TABLE workflows ADD COLUMN IF NOT EXISTS rejected_revision bigint;
 ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS wires text NOT NULL DEFAULT '[]';
 ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS nodes text NOT NULL DEFAULT '[]';
 -- a graph run's parked branches, one row each: an ask's answer, a reply or the clock sends each on
