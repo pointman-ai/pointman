@@ -116,6 +116,30 @@ def test_read_layout_names_the_roadmap(woken):
     assert not err and "w1:t1:p1 (Tab 1, in front): the Roadmap (every project's plan)" in text and "picking" not in text, text
 
 
+def test_an_agent_opens_one_of_the_apps_lists(woken):
+    """The workflows (FLOW-6), your pins, Needs you…: an inbox pane's list, beside the thread; the Inbox has none."""
+    c, james, scene = woken["client"], woken["james"], woken["scene"]
+    thread = f"thr_{woken['root']}"
+    c.patch("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout(T(thread))["windows"]})
+    text, err = call(c, scene, "open_pane", list="workflows")
+    assert not err and "w1:t1:p2" in text, text
+    _, windows = saved(woken)
+    assert windows[0]["tabs"][0]["root"]["split"]["children"][1]["pane"] == {
+        "kind": "inbox", "list": "workflows", "opened_by": "scene"}
+    text, err = call(c, scene, "open_pane", list="Inbox", at="w1:t1:p2", split="v")
+    assert not err and "w1:t1:p3" in text, text
+    _, windows = saved(woken)
+    assert windows[0]["tabs"][0]["root"]["split"]["children"][1]["split"]["children"][1]["pane"] == {
+        "kind": "inbox", "opened_by": "scene"}
+    text, err = call(c, scene, "read_layout")
+    assert not err and "w1:t1:p2 (Tab 1, in front): inbox: workflows · opened by @scene" in text, text
+    assert "w1:t1:p3 (Tab 1, in front): inbox · opened by @scene" in text, text
+    version, _ = saved(woken)
+    text, err = call(c, scene, "open_pane", list="settings")
+    assert err and "list: one of inbox, needs_you, machines, usage, pinned, workflows" in text, text
+    assert saved(woken)[0] == version
+
+
 def test_an_agent_opens_a_web_page_by_its_link(woken):
     """A page an agent made (a Spacesheep page), beside the thread, as the apps' own page pane (thread 6914)."""
     c, james, scene = woken["client"], woken["james"], woken["scene"]

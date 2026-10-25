@@ -459,7 +459,8 @@ def test_a_layout_is_one_per_person_with_a_version_and_an_event_for_their_apps(c
                         {"pane": {"kind": "extensions"}},
                         {"pane": {"kind": "inbox", "list": "machines"}},
                         {"pane": {"kind": "inbox", "list": "needs_you"}},
-                        {"pane": {"kind": "inbox", "list": "pinned"}},                          # MB-624
+                        split("v", {"pane": {"kind": "inbox", "list": "pinned"}},               # MB-624
+                              {"pane": {"kind": "inbox", "list": "workflows"}}),                # FLOW-6 (8 to a split)
                         {"pane": {"kind": "extensions", "listing": "pointman-ai/cam"}}))
     assert c.patch(L, headers=james, json={"version": 2, "windows": mac}).status_code == 200
     page = windows({"pane": {"kind": "page", "url": "javascript:alert(1)"}})
