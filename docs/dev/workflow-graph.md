@@ -39,7 +39,7 @@ Kinds, types and codes are strings, so a later core can add more without breakin
 | anything → `any` | ok |
 | `number`, `bool`, `handle`, `post`, `time` → `text` | ok (converted) |
 | `text` → `list` | ok (a list of one) |
-| `any` → a specific type | needs a helper: a check node |
+| `any` → a specific type | needs a helper: give the `field` an `as` |
 | `list` → `text` | needs a helper: `foreach` |
 | `text` → `number` | needs a helper: parse number |
 | `record` → anything but `any` | needs a helper: `field` |
@@ -102,8 +102,11 @@ Every trigger also has `where: any` (literal only): the v1 conditions on the eve
 | Kind | Fields | Data out |
 |---|---|---|
 | `template` | `text`; a port per `{name}` in it | `text` |
-| `field` | `record*`, `path*` | `value: any` |
+| `field` | `record*`, `path*`, `as` (literal: `text`, `number`, `bool`, `handle`, `post`, `time`, `record`, `list`; default `any`) | `value`, as that type |
+
+`field.as` is the check node of the type table: it types the value it reads. The value must already be that type or convert by section 2 (a number, bool, handle, post or time fits `text`; one text fits `list` as a list of one). Nothing is parsed: `"3"` is not a number. If it does not fit when read, the run fails at the `field` node, naming what came and what it wanted, even where the reader has a `failed` exit (a pure node has none). Same in a dry run. An unknown `as` name is `E_LITERAL`. This is how a webhook's list reaches a `foreach`.
 | `const` | `value*`, `type` (default `text`; `type = "number"`) | `value` |
+
 
 ## 5. Wire rules
 
@@ -242,6 +245,8 @@ Every problem is `{code, at, message, fix, warning}`. `at` is a node, a port (`a
 ## 10. API (FLOW-9)
 
 Draft in the FLOW-9 thread (workflows.proto): `WorkflowGraph` (nodes, wires with `data` and `derived`), `WorkflowPort`, `WorkflowProblem`; the schema gains node kinds with ports, a pure flag, an example and help; `GetWorkflow` also answers the parsed graph, so no app parses TOML; `ValidateWorkflow` takes text or steps and answers problems, the graph and the text as a graph file, never saving; `SaveWorkflow` refuses errors (422) and answers warnings; `TestWorkflow` also answers each wire's value. A run (FLOW-10) carries the same: `WireValue {wire, iteration, value}` (a wire repeats inside a loop; a data wire always has a value, even null, and an order wire a token took has none, so a merge shows which wire was taken) and each node's outcome per iteration (ran, skipped, failed, waiting), so the canvas draws a real run as it draws a dry run. A layout record has its own get and set calls.
+
+Joins and loops are written in the graph file: `validate_workflow` takes graph files, and its codes and fix hints teach an agent the rest. The step list stays the shorthand for chains and branches. An agent never has to place a node (no layout), but may write `[[node]]` and `[[edge]]`.
 
 For agents: schema (every kind with ports, types, example), `validate_workflow`, `save_workflow` (a draft, diffed as added and removed nodes and wires), `test_workflow`, and the step list.
 

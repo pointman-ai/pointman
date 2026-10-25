@@ -71,6 +71,15 @@ def as_text(value, *, neutral: bool, markdown: bool = False) -> str:
     return re.sub(r"([\\`*_\[\]<>|~])", r"\\\1", s) if markdown else s
 
 
+class Unfit(Exception):
+    """A field's value that doesn't fit its `as` when it's read: the run fails at that field node, whatever failed
+    exits the reader has (a pure node has none of its own)."""
+
+    def __init__(self, node: str, why: str):
+        super().__init__(why)
+        self.node = node
+
+
 class Engine:
     """One run's interpreter over `flow`'s graph: `state` (the machine: queue, joins, loops, counts) and `out` (each
     node's latest outputs, as runs' `gave`) change as it goes; `wires`, `nodes` and `log` collect what this step
@@ -145,7 +154,11 @@ class Engine:
             if n["kind"] == "field":
                 value = wf.value_at(ins.get("record"), str(ins.get("path") or "")) \
                     if isinstance(ins.get("record"), (dict, list)) else None
-                got = {"value": value}
+                want = (n.get("with") or {}).get("as")
+                if want in graph.TYPES and (typed := graph.fitted(value, want)) is graph.NOTHING:
+                    self.ran(nid, "failed")
+                    raise Unfit(nid, f"{nid}: {json.dumps(value, ensure_ascii=False)[:200]} isn't a {want}")
+                got = {"value": typed if want in graph.TYPES else value}
             elif n["kind"] == "const":
                 got = {"value": (n.get("with") or {}).get("value")}
             else:                           # template: each {name} filled from its input
@@ -397,7 +410,7 @@ def dry_run(flow: wf.Workflow, event: dict) -> dict:
         except StepError as err:
             e.state["queue"].insert(0, [nid, "in"])
             got = e.step(failing=str(err))
-        except Limit as err:
+        except (Limit, Unfit) as err:
             ended = f"failed: {err}"
             break
         if e.nodes[nid]["kind"] in (*READERS, "wait", "stop") and e.log and e.log[-1]["id"] == nid \
@@ -483,11 +496,13 @@ def _close(conn, run, e: Engine, state: str, why: str | None) -> None:
     _end(conn, run, state, why)
 
 
-def _closed(conn, run, row, flow, event, state: str, why: str) -> None:
-    """End the run from what's kept (an action's step thrown away: a limit), with each node that never ran
-    `skipped`."""
+def _closed(conn, run, row, flow, event, state: str, why: str, node: str | None = None) -> None:
+    """End the run from what's kept (an action's step thrown away: a limit, or a field's value that didn't fit, at
+    `node`), with each node that never ran `skipped`."""
     e = _engine(conn, row, flow, run, event)
-    e.said(e.state["queue"][0][0] if e.state["queue"] else e.trigger, error=why)
+    if node is not None:
+        e.ran(node, "failed")
+    e.said(node or (e.state["queue"][0][0] if e.state["queue"] else e.trigger), error=why)
     _close(conn, run, e, state, why)
 
 
@@ -538,8 +553,8 @@ def advance(conn, rid: int) -> int:
             except StepError as err:
                 e = _engine(conn, row, flow, run, event)
                 got = e.step(failing=str(err))
-            except Limit as err:
-                _closed(conn, run, row, flow, event, "failed", str(err))
+            except (Limit, Unfit) as err:
+                _closed(conn, run, row, flow, event, "failed", str(err), getattr(err, "node", None))
                 _failed(conn, row, flow, str(err))
                 return taken + 1
             except Exception as err:  # noqa: BLE001 - an action's own failure: tried again, then its failed exit

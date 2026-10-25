@@ -18,7 +18,7 @@ from tests.test_workflow_graph import FIXTURES, G
 
 URL = "/v1/workspaces/ws_1/workflows"
 AGENTS = ("shipwright", "triage", "oncall", "reviewer", "security")
-CHANNELS = ("security", "eng", "alerts", "tasks", "deploys")
+CHANNELS = ("security", "eng", "alerts", "tasks", "deploys", "ops")
 
 
 @pytest.fixture
@@ -93,7 +93,8 @@ def time_passes(env, rid: int):
 
 # ------------------------------------------------------------------------------------------- the 20 fixtures
 
-EVENTS = {"trigger.webhook": {"severity": "high", "title": "Disk full", "version": "2.4.1", "s": "x"},
+EVENTS = {"trigger.webhook": {"severity": "high", "title": "Disk full", "version": "2.4.1", "s": "x",
+                               "items": ["disk", "cpu"]},
           "trigger.canary": {"memo": "aws keys", "src_ip": "203.0.113.7"},
           "trigger.schedule": {"at": "2026-10-27T09:00:00+00:00"}, "trigger.event": {"title": "MB-1"}}
 DRY = {   # each that saves, dry-run with EVENTS: each node's outcome in order
@@ -104,6 +105,8 @@ DRY = {   # each that saves, dry-run with EVENTS: each node's outcome in order
                                 ("n", 2, "ran"), ("f", 3, "ran"), ("s", 1, "ran")],
     "Wait: approve a deploy": [("t", 1, "ran"), ("ttl", 1, "ran"), ("a", 1, "ran"), ("i", 1, "ran"), ("d", 1, "ran"),
                                ("s", 1, "skipped"), ("n", 1, "skipped")],
+    "Webhook list into a loop": [("t", 1, "ran"), ("items", 1, "ran"), ("f", 1, "ran"), ("n", 1, "ran"),
+                                 ("f", 2, "ran"), ("n", 2, "ran"), ("f", 3, "ran")],
     "Canary (expanded from the step list)": [("t", 1, "ran"), ("say", 1, "ran"), ("ask", 1, "ran"),
                                              ("real", 1, "ran"), ("rotate", 1, "ran")],
     "A join over both exits of one if": [("t", 1, "ran"), ("sev", 1, "ran"), ("i", 1, "ran"), ("y", 1, "ran"),
@@ -399,3 +402,32 @@ def test_a_post_named_by_hand_must_be_this_workspaces_and_a_title_stays_a_title(
     assert p["title"] == "2026" and p["thread_id"] is None                  # "2026" is a thread's title, not post 2026
     assert q["reply_to"] is None and q["thread_id"] is None                 # no such post here: not a reply
     assert r["reply_to"] == p["id"] and r["thread_id"] == p["id"]           # a post wired in: a reply in its thread
+
+
+def test_a_fields_as_types_what_it_reads_or_fails_the_run_there(env):
+    g = G([T, ("items", "field", {"path": "items", "as": "list"}), ("f", "foreach", {}),
+           ("n", "post", {"channel": "#ops", "text": "Item: {{ f.item }}"}),
+           ("size", "field", {"path": "size", "as": "text"}),
+           ("s", "post", {"channel": "#ops"}), ("oops", "post", {"channel": "#ops", "text": "fell back"})],
+          [["t.fire", "f.in"], ["t.event", "items.record"], ["items.value", "f.list"], ["f.each", "n.in"],
+           ["n.done", "f.next"], ["f.finished", "s.in"], ["t.event", "size.record"], ["size.value", "s.text"],
+           ["s.failed", "oops.in"]])
+    save(env, "typed", g)
+    # a webhook's list reaches the foreach; its numbers are text, as section 2 converts them
+    run = run_of(env, fire(env, "typed", {"items": ["disk", 3], "size": 42}))
+    assert run["state"] == "done", run["error"]
+    assert [b.split("\n")[0] for b in bodies(env, "ops")] == ["Item: disk", "Item: 3", "42"]
+    assert ("items.value -> f.list", 1, ["disk", "3"]) in took(run)
+    # one text is a list of one
+    run = run_of(env, fire(env, "typed", {"items": "only", "size": "big"}))
+    assert run["state"] == "done" and ("items.value -> f.list", 1, ["only"]) in took(run)
+    # what doesn't fit fails the run at the field, though its reader has a failed exit; nothing is parsed
+    run = run_of(env, fire(env, "typed", {"items": {"a": 1}, "size": 1}))
+    assert run["state"] == "failed" and run["error"] == 'items: {"a": 1} isn\'t a list'
+    assert ("items", 1, "failed") in outcomes(run) and ("n", 1, "skipped") in outcomes(run)
+    run = run_of(env, fire(env, "typed", {"items": [], "size": None}))
+    assert run["state"] == "failed" and run["error"] == "size: null isn't a text"
+    assert ("oops", 1, "skipped") in outcomes(run)
+    # the same in a dry run
+    got = env["c"].post(f"{URL}/typed:test", headers=env["james"], json={"event": {"items": 7}}).json()
+    assert {"node": "items", "iteration": 1, "outcome": "failed"} in got["nodes"]

@@ -175,8 +175,11 @@ CATALOG: dict[str, Kind] = {
     "call": Kind((IN, o("done", ORDER), FAILED, o("items", "list", "what it answered")),
                  "Run an extension's command (later)", {}),
     "field": Kind((i("record", "record", "a JSON object", req=True),
-                   i("path", "text", "where in it: a.b.c", req=True), o("value", "any", "what's there")),
-                  "Read one value out of a record", {"path": "pull_request.title"}, pure=True),
+                   i("path", "text", "where in it: a.b.c", req=True),
+                   i("as", "text", "the type it gives: text, number, bool, handle, post, time, record or list (a list of "
+                                   "text); any when left out. A value that doesn't fit fails the run", lit=True),
+                   o("value", "any", "what's there, as `as` says")),
+                  "Read one value out of a record, typed by its `as`", {"path": "pull_request.title"}, pure=True),
     "const": Kind((i("value", "any", "the value", req=True, lit=True),
                    i("type", "text", "its type: " + ", ".join(TYPES) + " (default text)", lit=True),
                    o("value", "any", "the value, as its type")),
@@ -208,6 +211,8 @@ def ports_of(node: dict, catalog: dict[str, Kind] = CATALOG) -> Kind | None:
         t = w.get("type", "text")
         return Kind((*k.ins, o("value", t if t in TYPES else "any", "the value, as its type")), k.help, k.example,
                     pure=True)
+    if node["kind"] == "field" and w.get("as") in TYPES:
+        return Kind((*k.ins, o("value", w["as"], "what's there, as `as` says")), k.help, k.example, pure=True)
     return k
 
 
@@ -247,6 +252,28 @@ def lit_fits(v, t: str) -> bool:
     if t == "list":
         return isinstance(v, list) and all(isinstance(x, str) for x in v)
     return lit_type(v) == t
+
+
+NOTHING = object()
+
+
+def fitted(value, t: str):
+    """`value` as type `t` when it is one, or converts by section 2 (a number, bool, handle, post or time is text; one
+    text is a list of one; a list's numbers and bools are text), else NOTHING. Nothing is parsed: "3" isn't a number."""
+    if t == "any":
+        return value
+    if t == "text":
+        return value if isinstance(value, str) else str(value).lower() if isinstance(value, bool) else \
+            str(value) if isinstance(value, (int, float)) else NOTHING
+    if t == "list":
+        if isinstance(value, str):
+            return [value]
+        if isinstance(value, list) and all(isinstance(x, (str, int, float)) for x in value):
+            return [fitted(x, "text") for x in value]
+        return NOTHING
+    if t == "post" and isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return value if lit_fits(value, t) else NOTHING
 
 
 def _lev(a: str, b: str) -> int:
@@ -641,6 +668,10 @@ def values(listed: list[dict], edges: list, catalog: dict[str, Kind] = CATALOG) 
                 bad("b", f"{test} tests against a number.", "Give b a number.")
             if test == "exists" and "b" in w and not isinstance(b, bool):
                 bad("b", "exists tests against true or false.", "Give b true or false.")
+        elif kind == "field":
+            if "as" in w and w["as"] not in TYPES:
+                bad("as", f"{json.dumps(w['as'], ensure_ascii=False)[:80]} is not a type name.",
+                    f"Use {', '.join(TYPES[:-1])} or any.")
         elif kind == "const":
             t = w.get("type", "text")
             if t not in TYPES:

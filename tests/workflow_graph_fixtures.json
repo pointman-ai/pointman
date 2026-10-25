@@ -357,6 +357,61 @@
   "warnings": []
  },
  {
+  "name": "Webhook list into a loop",
+  "graph": {
+   "nodes": [
+    {
+     "id": "t",
+     "kind": "trigger.webhook"
+    },
+    {
+     "id": "items",
+     "kind": "field",
+     "with": {
+      "path": "items",
+      "as": "list"
+     }
+    },
+    {
+     "id": "f",
+     "kind": "foreach"
+    },
+    {
+     "id": "n",
+     "kind": "post",
+     "with": {
+      "channel": "#ops",
+      "text": "Item: {{ f.item }}"
+     }
+    }
+   ],
+   "edges": [
+    [
+     "t.fire",
+     "f.in"
+    ],
+    [
+     "t.event",
+     "items.record"
+    ],
+    [
+     "items.value",
+     "f.list"
+    ],
+    [
+     "f.each",
+     "n.in"
+    ],
+    [
+     "n.done",
+     "f.next"
+    ]
+   ]
+  },
+  "errors": [],
+  "warnings": []
+ },
+ {
   "name": "Canary (expanded from the step list)",
   "graph": {
    "nodes": [
@@ -942,6 +997,48 @@
   },
   "errors": [
    "E_LITERAL"
+  ],
+  "warnings": []
+ },
+ {
+  "name": "An unknown type name in as",
+  "graph": {
+   "nodes": [
+    {
+     "id": "t",
+     "kind": "trigger.webhook"
+    },
+    {
+     "id": "x",
+     "kind": "field",
+     "with": {
+      "path": "items",
+      "as": "array"
+     }
+    },
+    {
+     "id": "f",
+     "kind": "foreach"
+    }
+   ],
+   "edges": [
+    [
+     "t.fire",
+     "f.in"
+    ],
+    [
+     "t.event",
+     "x.record"
+    ],
+    [
+     "x.value",
+     "f.list"
+    ]
+   ]
+  },
+  "errors": [
+   "E_LITERAL",
+   "E_TYPE"
   ],
   "warnings": []
  },
