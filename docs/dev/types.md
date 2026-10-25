@@ -253,8 +253,15 @@ cover those.
    checks it.
 2. **Never reuse a number.** A removed field's number and name are `reserved`. buf checks it.
 3. **Open lists.** Kinds and ops are strings on the reading side, never closed enums.
-4. **Skip the unknown.** Readers skip an unknown message, op or field. Inputs marked strict (approvals, agent changes,
-   charts, manifests) refuse one, as today.
+4. **Skip the unknown, wherever it's read.** Every reader takes a message holding a field or an enum value it's too old
+   for, drops just that, and keeps the rest: a field naming an enum value it doesn't know reads as unset, and such an
+   item of a list or map is left out (TYPES-22: 0.2.0's CLI couldn't read ListJobs once core's members could be
+   KIND_ROBOT; shipwright, 6914 [21370]). The readers, each with a test that parses a message with an unknown enum
+   value and an unknown field and keeps the rest: the CLI's and the node's typed reads (node/src/cli/typed.rs), the
+   extension protocol (node/src/extensions/wire.rs), the local socket (node/src/socketwire.rs), both SDKs
+   (pointman-extension's, and the Python SDK's pointman_extension_types.py), and core's reads of what a node reports.
+   Refusing an unknown field stays for requests to core and for inputs marked strict (approvals, agent changes, charts,
+   manifests), as today.
 
 ## Steps (TYPES-4 to TYPES-12, approved: James, 5918 [19551])
 
