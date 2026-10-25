@@ -4,9 +4,30 @@ import SwiftUI
 // A workflow's graph by keys (FLOW-12; James is keyboard-only): a workflow opens on Make's graph; ⌥⌘G gives the graph
 // the keys, l/h and j/k move between nodes, gg and G go to the trigger and the last, Return shows a node's ports and
 // values, o and d hide and show each kind of wire; ⌥⌘G on the graph turns Make to the file, and again back. A for-each's
-// dry run on Test steps through its times with [ and ]. The stand-in core answers FLOW-8's fixtures as a core with
-// FLOW-9 would (WorkflowGraphStandIn); what the graph shows is read from WorkflowGraphProbe. `KEYS_SMOKE_ONLY=graph` runs
-// just these; with KEYS_SMOKE_SHOTS set, each screen by day and by night as mac-graph-*.png.
+// dry run on Test steps through its times with [ and ]. The graph opens fitted; moving to a node goes in, and f fits it
+// again. The stand-in core answers FLOW-8's fixtures as a core with FLOW-9 does (WorkflowGraphStandIn); with
+// KEYS_SMOKE_GRAPH_CORE and KEYS_SMOKE_GRAPH_TOKEN, a real core answers every workflow call instead (a scratch one with
+// the fixtures saved: graphview's live.py). What the graph shows is read from WorkflowGraphProbe. `KEYS_SMOKE_ONLY=graph`
+// runs just these; with KEYS_SMOKE_SHOTS set, each screen by day and by night as mac-graph-*.png.
+
+/// The real core the graph set talks to, when it's given one: each workflow call goes there with its token.
+enum GraphLive {
+    static let core = ProcessInfo.processInfo.environment["KEYS_SMOKE_GRAPH_CORE"].flatMap(URL.init(string:))
+    static let token = ProcessInfo.processInfo.environment["KEYS_SMOKE_GRAPH_TOKEN"] ?? ""
+
+    static func forward(_ method: String, _ path: String, body: Data?) async -> (Int, Data) {
+        guard let core, let url = URL(string: core.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + path) else {
+            return (404, Data())
+        }
+        var req = URLRequest(url: url, timeoutInterval: 20)
+        req.httpMethod = method
+        req.httpBody = body
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        guard let (data, response) = try? await URLSession.shared.data(for: req) else { return (502, Data()) }
+        return ((response as? HTTPURLResponse)?.statusCode ?? 0, data)
+    }
+}
 
 /// The stand-in core's plain requests (a dry run), on WorkflowCalls.wire.
 final class GraphSmoke: URLProtocol, @unchecked Sendable {
@@ -21,8 +42,32 @@ final class GraphSmoke: URLProtocol, @unchecked Sendable {
         let method = request.httpMethod ?? "GET"
         let path = url.path + (url.query.map { "?" + $0 } ?? "")
         Self.asked.withLock { $0.append("\(method) \(path)") }
+        if GraphLive.core != nil {
+            var body = request.httpBody
+            if body == nil, let stream = request.httpBodyStream {
+                stream.open()
+                var data = Data(), buffer = [UInt8](repeating: 0, count: 65_536)
+                while stream.hasBytesAvailable {
+                    let n = stream.read(&buffer, maxLength: buffer.count)
+                    if n <= 0 { break }
+                    data.append(buffer, count: n)
+                }
+                stream.close()
+                body = data
+            }
+            let sent = body
+            Task {
+                let (status, data) = await GraphLive.forward(method, path, body: sent)
+                self.finish(url, status, data)
+            }
+            return
+        }
         let (status, data) = WorkflowGraphStandIn.answer(method, path)
             ?? (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+        finish(url, status, data)
+    }
+
+    private func finish(_ url: URL, _ status: Int, _ data: Data) {
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
@@ -37,6 +82,7 @@ final class GraphSmoke: URLProtocol, @unchecked Sendable {
     let hold = Locked(false)
     BoardV1.answer(api, with: StubTransport { method, path, _ in
         hits.withLock { $0.append("\(method) \(path)") }
+        if GraphLive.core != nil, path.contains("/workflow") { return await GraphLive.forward(method, path, body: nil) }
         func ok(_ o: Any) -> (Int, Data) { (200, (try? JSONSerialization.data(withJSONObject: o)) ?? Data()) }
         if method == "GET", path == TypedJSON.path("/workflows") { return ok(["workflows": WorkflowGraphStandIn.rows]) }
         if method == "GET", path == TypedJSON.path("/workflowSchema") { return (200, WorkflowGraphStandIn.schema(WorkflowFixtures.schema)) }
@@ -65,7 +111,7 @@ final class GraphSmoke: URLProtocol, @unchecked Sendable {
     func seen() -> WorkflowGraphProbe.Seen? { WorkflowGraphProbe.seen }
     func said() -> String {
         let s = seen().map { "nodes \($0.nodes), picked \($0.selected ?? "-"), details \($0.details), order \($0.showOrder), data \($0.showData), "
-            + "time \($0.pass.map(String.init) ?? "last") of \($0.passes), traced \($0.traced), keys \($0.keys)" } ?? "no graph drawn"
+            + "time \($0.pass.map(String.init) ?? "last") of \($0.passes), traced \($0.traced), keys \($0.keys), zoomed \($0.zoomed), all \($0.allValues)" } ?? "no graph drawn"
         return s + "; shows \(UserDefaults.standard.string(forKey: WorkflowEditor.makeShowsKey) ?? "-"), sheet \(window.attachedSheet != nil), "
             + "asked \(hits.withLock { $0 }.filter { $0.contains("workflow") }.suffix(5)), raw \(GraphSmoke.asked.withLock { $0 }.suffix(3))"
     }
@@ -78,15 +124,27 @@ final class GraphSmoke: URLProtocol, @unchecked Sendable {
         await settle(0.3)
     }
 
-    // the list in a panel; Return on its first row (Branch: alert triage) opens it on Make, on its graph
+    // the rows in the order the core has them: where the branch and the for-each are
+    var names = WorkflowGraphStandIn.rows.compactMap { $0["name"] as? String }
+    if GraphLive.core != nil {
+        let (_, data) = await GraphLive.forward("GET", TypedJSON.path("/workflows"), body: nil)
+        let rows = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["workflows"] as? [[String: Any]] ?? []
+        names = rows.compactMap { $0["name"] as? String }
+    }
+    let branchRow = names.firstIndex(of: "alert-triage") ?? 0, loopRow = names.firstIndex(of: "stale-tasks") ?? 1
+    check("graph: \(GraphLive.core.map { "a real core at \($0.absoluteString)" } ?? "the stand-in core") lists the branch and the for-each",
+          names.contains("alert-triage") && names.contains("stale-tasks"), "\(names)")
+
+    // the list in a panel; Return on the branch's row (Branch: alert triage) opens it on Make, on its graph, fitted
     await press("shift+cmd+e", window: window, gap: 0.8)
     for _ in 0..<20 where hits.withLock({ $0 }).filter({ $0 == "GET \(TypedJSON.path("/workflows"))" }).isEmpty { await settle(0.25) }
     await settle(0.8)
+    for _ in 0..<branchRow { await press("j", window: window, gap: 0.15) }
     await press("enter", window: window, gap: 0.5)
     await waitSheet(true)
     await until { seen()?.nodes == 6 }
-    check("Return opens a workflow on Make's graph: core's graph read beside its file, with the node kinds and the layout record",
-          window.attachedSheet != nil && seen()?.nodes == 6 && typed("GET " + TypedJSON.path("/workflows/alert-triage")) >= 1
+    check("Return opens a workflow on Make's graph, the whole graph fitted: core's graph read with its file, the node kinds and the layout record",
+          window.attachedSheet != nil && seen()?.nodes == 6 && seen()?.zoomed == false && typed("GET " + TypedJSON.path("/workflows/alert-triage")) >= 1
           && typed("/workflowSchema") >= 1 && typed("/alert-triage/layout") >= 1, said())
     guard let sheet = window.attachedSheet else { return }
     await shots("graph-make", sheet)
@@ -103,8 +161,8 @@ final class GraphSmoke: URLProtocol, @unchecked Sendable {
     let down = seen()?.selected == "ttl"
     await press("k", window: sheet, gap: 0.2)
     await settle(0.3)
-    check("⌥⌘G gives the graph the keys at its trigger; l, l moves along the columns to the if, j and k down and up its column",
-          took && along && down && seen()?.selected == "i", said())
+    check("⌥⌘G gives the graph the keys at its trigger, moved in; l, l moves along the columns to the if, j and k down and up its column",
+          took && along && down && seen()?.selected == "i" && seen()?.zoomed == true, said())
 
     // Return: the node's ports and values; o and d hide and show each kind of wire
     await press("enter", window: sheet, gap: 0.4)
@@ -121,12 +179,19 @@ final class GraphSmoke: URLProtocol, @unchecked Sendable {
     check("Return shows the if's ports and values; o hides the run-order wires, d the data wires, and again shows them",
           details && noOrder && noData && seen()?.showOrder == true && seen()?.showData == true, said())
 
-    // G and gg
+    // G and gg; f fits the whole graph again, and a move goes in
     await press("shift+g", window: sheet, gap: 0.3)
     let last = seen()?.selected == "p"
     await press("g", "g", window: sheet, gap: 0.15)
     await settle(0.3)
-    check("G goes to the last node and g g back to the trigger", last && seen()?.selected == "t", said())
+    let first = seen()?.selected == "t"
+    await press("f", window: sheet, gap: 0.4)
+    let fitted = seen()?.zoomed == false && seen()?.selected == "t"
+    if fitted { await shots("graph-fitted", sheet) }
+    await press("l", window: sheet, gap: 0.4)
+    check("G goes to the last node and g g back to the trigger; f fits the whole graph, keeping the pick, and l goes in again",
+          last && first && fitted && seen()?.zoomed == true && seen()?.selected == "sev", said())
+    await press("h", window: sheet, gap: 0.3)
 
     // ⌥⌘G on the graph turns Make to its file, and again back to the graph with the keys
     await press("opt+cmd+g", window: sheet, gap: 0.8)
@@ -142,7 +207,7 @@ final class GraphSmoke: URLProtocol, @unchecked Sendable {
     // Esc closes it; j and Return on the for-each (Loop: nudge stale tasks); ⌃⌘↩ is its dry run, on Test's graph
     await press("escape", window: sheet, gap: 0.6)
     await waitSheet(false)
-    await press("j", window: window, gap: 0.2)
+    for _ in 0..<abs(loopRow - branchRow) { await press(loopRow > branchRow ? "j" : "k", window: window, gap: 0.15) }
     await press("enter", window: window, gap: 0.5)
     await waitSheet(true)
     await until { seen()?.nodes == 5 }
@@ -150,22 +215,27 @@ final class GraphSmoke: URLProtocol, @unchecked Sendable {
     let testsBefore = raw("/stale-tasks:test")
     await press("ctrl+cmd+enter", window: loop, gap: 0.8)
     await until { raw("/stale-tasks:test") > testsBefore && seen()?.traced == true }
-    check("⌃⌘↩ is the for-each's dry run, drawn on Test's graph with its three times",
-          seen()?.traced == true && seen()?.passes == 3 && seen()?.pass == nil, said())
+    let times = seen()?.passes ?? 0
+    check("⌃⌘↩ is the for-each's dry run, drawn on Test's graph with each of its times (\(times))",
+          seen()?.traced == true && times >= 2 && seen()?.pass == nil, said())
     await shots("graph-test", loop)
 
-    // ⌥⌘G there gives Test's graph the keys; [ and ] step through the loop's times
+    // ⌥⌘G there gives Test's graph the keys; [ and ] step through the loop's times; v shows every wire's value
     await press("opt+cmd+g", window: loop, gap: 0.6)
     await until { seen()?.keys == true }
     await press("[", window: loop, gap: 0.3)
-    let second = seen()?.pass == 2
-    await press("[", "[", window: loop, gap: 0.3)
-    let first = seen()?.pass == 1
+    let before = seen()?.pass == times - 1
+    for _ in 0..<times { await press("[", window: loop, gap: 0.2) }
+    let atFirst = seen()?.pass == 1
     await press("]", window: loop, gap: 0.3)
     await settle(0.3)
-    if seen()?.pass == 2 { await shots("graph-test-time2", loop) }
     check("[ steps back through the loop's times to the first and stops there; ] steps on",
-          second && first && seen()?.pass == 2 && seen()?.keys == true, said())
+          before && atFirst && seen()?.pass == 2 && seen()?.keys == true, said())
+    await press("v", window: loop, gap: 0.4)
+    let all = seen()?.allValues == true
+    if all { await shots("graph-test-time2", loop) }
+    await press("v", window: loop, gap: 0.3)
+    check("v shows every wire's value, and again only the picked node's wires'", all && seen()?.allValues == false, said())
 
     await press("escape", window: loop, gap: 0.6)
     await waitSheet(false)

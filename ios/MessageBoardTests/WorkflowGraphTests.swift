@@ -448,3 +448,84 @@ final class GraphCore: URLProtocol, @unchecked Sendable {
         client?.urlProtocolDidFinishLoading(self)
     }
 }
+
+/// The graph against a real core (FLOW-9 and FLOW-10's), when GRAPH_CORE and GRAPH_TOKEN say where (TEST_RUNNER_… for
+/// the simulator); skipped otherwise. The core has FLOW-8's valid fixtures saved under the stand-in's names, through
+/// ValidateWorkflow and SaveWorkflow, and alert-triage's `p` moved to (600, 300) in its layout record (graphview's
+/// live.py). The editor reads each one's graph, node kinds and layout through the generated client, and a dry run's
+/// trace; nothing here writes.
+@MainActor
+final class WorkflowGraphLiveTests: XCTestCase {
+    private func api() throws -> API {
+        let env = ProcessInfo.processInfo.environment
+        guard let base = env["GRAPH_CORE"].flatMap(URL.init(string:)), let token = env["GRAPH_TOKEN"] else {
+            throw XCTSkip("GRAPH_CORE and GRAPH_TOKEN not set")
+        }
+        return API(baseURL: base, token: token)
+    }
+
+    private static let saved = WorkflowGraphStandIn.workflows.filter { $0.name != "loop-back" }
+
+    /// Each saved workflow opens on core's graph: the fixture's nodes and wires (its `{{ }}`s' derived), every kind's
+    /// ports from the schema, a graph file as text, the layout record's place.
+    func testTheEditorReadsCoresGraphs() async throws {
+        let api = try api()
+        for w in Self.saved {
+            let fixture = try XCTUnwrap(WorkflowGraphStandIn.fixture(w.fixture))
+            let editor = WorkflowEditor(name: w.name)
+            await editor.load(api)
+            XCTAssertNil(editor.message, w.name)
+            let graph = try XCTUnwrap(editor.graph, "\(w.name): no graph from core")
+            XCTAssertEqual(graph.nodes.map(\.id), fixture.graph.nodes.map(\.id), w.name)
+            XCTAssertEqual(graph.nodes.map(\.kind), fixture.graph.nodes.map(\.kind), w.name)
+            XCTAssertEqual(Set(graph.wires), Set(fixture.graph.wires), w.name)
+            for n in graph.nodes { XCTAssertNotNil(editor.kinds[n.kind], "\(w.name): the schema has \(n.kind)") }
+            XCTAssertTrue(editor.asText, "\(w.name): a graph file")
+            let layout = WorkflowGraphLayout.make(graph, kinds: editor.kinds, saved: editor.layout)
+            for wire in graph.wires { XCTAssertNotNil(WorkflowWireRoute(wire, in: layout), "\(w.name): \(wire.key)") }
+        }
+        let triage = WorkflowEditor(name: "alert-triage")
+        await triage.load(api)
+        XCTAssertEqual(triage.layout["p"], CGPoint(x: 600, y: 300), "the layout record")
+        XCTAssertEqual(WorkflowGraphLayout.make(try XCTUnwrap(triage.graph), kinds: triage.kinds, saved: triage.layout).placed["p"]?.frame.origin,
+                       CGPoint(x: 600, y: 300))
+    }
+
+    /// A dry run's trace from core's runner: a for-each's times, a branch's one side, a data wire's null kept as null.
+    func testCoresDryRunsOnTheGraph() async throws {
+        let api = try api()
+        let loop = WorkflowEditor(name: "stale-tasks")
+        await loop.load(api)
+        await loop.test(api)
+        let trace = try XCTUnwrap(loop.dryRun?.trace, loop.message ?? "no trace")
+        let graph = try XCTUnwrap(loop.graph)
+        let item = try XCTUnwrap(graph.wires.first { $0.from == "f.item" && $0.to == "n.text" })
+        XCTAssertGreaterThanOrEqual(trace.passes, 2, "a loop's times")
+        XCTAssertEqual(trace.values(item).count, trace.passes)
+        XCTAssertNotNil(trace.value(item, pass: 1)?.value)
+        XCTAssertEqual(trace.outcome("n", pass: trace.passes), "ran")
+        XCTAssertTrue(trace.carried(try XCTUnwrap(graph.wires.first { $0.from == "n.done" && $0.to == "f.next" })), "the way back")
+        XCTAssertEqual(trace.outcome("s"), "ran")
+
+        let branch = WorkflowEditor(name: "alert-triage")
+        await branch.load(api)
+        await branch.test(api)
+        let bt = try XCTUnwrap(branch.dryRun?.trace)
+        let g = try XCTUnwrap(branch.graph)
+        let yes = try XCTUnwrap(g.wires.first { $0.from == "i.true" }), no = try XCTUnwrap(g.wires.first { $0.from == "i.false" })
+        XCTAssertNotEqual(bt.carried(yes), bt.carried(no), "one side of the if")
+        XCTAssertEqual(bt.outcome(bt.carried(yes) ? "p" : "w"), "skipped")
+        let a = try XCTUnwrap(g.wires.first { $0.to == "i.a" })
+        XCTAssertNotNil(bt.value(a, pass: nil), "the if read its a")
+    }
+
+    /// The list has them, each with its trigger's word.
+    func testTheListHasThem() async throws {
+        let api = try api()
+        let list = WorkflowList()
+        await list.load(api)
+        XCTAssertNil(list.problem)
+        XCTAssertTrue(Set(Self.saved.map(\.name)).isSubset(of: Set(list.rows.map(\.name))), "\(list.rows.map(\.name))")
+        XCTAssertEqual(list.rows.first { $0.name == "alert-triage" }?.trigger, "webhook")
+    }
+}
