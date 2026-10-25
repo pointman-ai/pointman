@@ -432,53 +432,6 @@ struct CallControls: View {
     }
 }
 
-/// A thread's Call button (VOICE-10): the agents who've posted in it, newest first, each one tap from a call. A tap runs
-/// `/voice call @them` in the thread, whose answer opens the call beside it on this device (docs/dev/panes.md, "A
-/// command's answer opens one"). Several, or one who hasn't posted here: the reply box gets `/voice call @`.
-struct CallMenu: View {
-    let agents: [String]
-    let call: (String) -> Void
-    let several: () -> Void
-    @Environment(AppModel.self) private var model: AppModel?
-
-    var body: some View {
-        Menu {
-            ForEach(agents, id: \.self) { handle in
-                Button { call(Self.command([handle])) } label: {
-                    Label("Call \(TodayText.member(handle, in: model)?.name ?? "@" + handle)", systemImage: "phone")
-                }
-            }
-            if agents.count > 1 {
-                Button { call(Self.command(Array(agents.prefix(3)))) } label: {
-                    Label("Call " + agents.prefix(3).map { "@" + $0 }.joined(separator: ", "), systemImage: "phone.badge.plus")
-                }
-            }
-            if !agents.isEmpty { Divider() }
-            Button { several() } label: { Label(agents.isEmpty ? "Call Agents…" : "Call Others…", systemImage: "at") }
-        } label: {
-            Label("Call", systemImage: "phone")
-        }
-        .help("Call agents by voice in this thread")
-        .accessibilityIdentifier("thread-call")
-    }
-
-    /// "/voice call @loupe @cairn"
-    static func command(_ handles: [String]) -> String {
-        (["/voice call"] + handles.map { "@" + $0 }).joined(separator: " ")
-    }
-
-    /// The agents who've posted in these, newest first, each once (at most 6), not the Mac's own.
-    static func agents(in posts: [Message]) -> [String] {
-        var seen: [String] = []
-        for m in posts.reversed() {
-            guard let a = m.author, a.isAgent, a.handle != "mac", !m.deleted, !seen.contains(a.handle) else { continue }
-            seen.append(a.handle)
-            if seen.count == 6 { break }
-        }
-        return seen
-    }
-}
-
 /// A call panel this device didn't start or join: one a layout brought back (a cold launch, a layout that arrives late),
 /// or one opened on a device that shares its panes. No call, no mic, until Join (CallStore.mayOpen).
 struct CallNotJoinedView: View {
