@@ -29,11 +29,10 @@ message Call {
   MemberId started_by = 4;
   google.protobuf.Timestamp started_at = 5;
   google.protobuf.Timestamp ended_at = 6;   // unset while live
-  EndReason end_reason = 7;            // ENDED, ERROR, SHUTDOWN, EMPTY (the last person left)
+  EndReason end_reason = 7;            // ENDED, ERROR, SHUTDOWN, EMPTY (no person left: agents never keep a call on)
   MemberId ended_by = 8;               // with ENDED
   repeated CallMember members = 9;     // who's in now, people and agents
-  PostId post = 10;                    // the call's card in the thread
-  PostId transcript = 11;              // the transcript's post, once it has ended
+  PostId post = 10;                    // the call's card in the thread; it carries the transcript once ended
 }
 
 message CallMember {
@@ -71,15 +70,20 @@ service CallsService {
   StartCall answers 409 with the live one. Core posts the call's card (`Post.call` set), then sends the node a
   `call.start` job. The Call is live once the node takes it.
 - **JoinCall** (cairn, VOICE-15's first rule): refused unless the call is live and the person can see its
-  thread. Core adds the person to `members`. The device then opens its call pane as today (call.md), with
-  `target: {call}`. Core refuses a call pane whose call isn't live, isn't on that machine, or whose person
-  isn't a member.
+  thread. It answers the Call; the device then opens its call pane as today (call.md), with `target: {call}`.
+  Core refuses a call pane whose call isn't live, isn't on that machine, or whose person can't see the thread.
+- **Members come from the node** (cairn [21465]): only `UpdateCallState` changes `members`, when a pane
+  attaches or closes and an agent's session joins or leaves, so nobody is listed whose pane never opened.
+- **No node takes it:** a call whose `call.start` job isn't taken within 30 s ends with ERROR.
 - **Every call ends with a reason** (VOICE-15's second rule): `EndCall` (ENDED, `ended_by`), the node's
-  `CloseCall` (ERROR, SHUTDOWN, EMPTY), or core itself when the node goes offline for 60 s (SHUTDOWN).
+  `CloseCall` (ERROR, SHUTDOWN, EMPTY), or core itself when the node goes offline for 60 s (SHUTDOWN). When a
+  node says hello, core closes any call it hosts that the node no longer reports (SHUTDOWN).
+- **The node-only RPCs** (`UpdateCallState`, `AddCaptions`, `CloseCall`) are refused unless the caller is the
+  node of the call's `machine`.
 - **The transcript:** the node sends each final caption (`AddCaptions`: speaker, text, at). At the end, core
-  posts it in the thread as one post by the call's starter, a list block of `speaker: words` lines, and sets
-  `Call.transcript`. No audio is kept (VOICE-1 decision 5).
-- **ShowInCall** makes a post in the call's thread with `Post.call` set (its blocks as given: a chart, a task's
+  adds it to the call's card (a folded list block of `speaker: words` lines), so nobody's words go out under
+  another's name (cairn [21465]). No audio is kept (VOICE-1 decision 5).
+- **ShowInCall** is refused unless the caller is in the call (a member, person or agent). It makes a post in the call's thread with `Post.call` set (its blocks as given: a chart, a task's
   card, a post's link, a file) and sends the node `call.show {call, post, blocks, by}`. The node passes it to
   every attached device as the `block` event (call.md), `handle` set to `by`. It shows under the face of
   whoever showed it, and it stays in the thread.
@@ -112,11 +116,12 @@ service CallsService {
   - "Start a Call…" in the thread's ⋯ menu and the Mac's Thread menu, with a Mac key;
   - a sheet picks the agents (the thread's own first) and starts. It opens the call on this device.
 - **The call's card in the thread:** live, it shows the faces with a speaking ring and Join or Open. Ended, it
-  shows how long it was, who was in, and the transcript.
+  shows how long it was, who was in, and the transcript, which core adds to the card.
 - **The call bar:** while you're in a call it stays as you browse. On the iPhone and iPad it sits above the
   tab bar or the sidebar's foot; on the Mac, in the window's toolbar. It shows the faces, mute and leave, and a
   tap opens the call.
-- **The call view** (VOICE-10's):
+- **The call view** (VOICE-10's; the node–engine seam is voicelab's [21468], the extension protocol's
+  JSON-RPC on stdio plus `engine.*` requests, the engine a uv project in `node/engine/`):
   - faces with a speaking ring, and live captions;
   - what's shown in the call, under whoever showed it;
   - mute and hand, Leave, and End for everyone;
