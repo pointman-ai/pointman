@@ -338,7 +338,8 @@ final class WorkflowsRenderTests: XCTestCase {
     func testRenderTheIPadsTileAndSheet() async throws {
         let dir = try renderDir()
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's tiles") }
-        func columns(sheet: (name: String, page: WorkflowEditor.Page)? = nil) -> () -> AnyView {
+        /// `alone`: the tiles without the sidebar and the list, the room they have with the columns folded away
+        func columns(sheet: (name: String, page: WorkflowEditor.Page)? = nil, alone: Bool = false) -> () -> AnyView {
             {
                 let model = self.model(columns: true)
                 model.sidebarPick = .channel(3)
@@ -354,6 +355,10 @@ final class WorkflowsRenderTests: XCTestCase {
                     e.page = s.page
                     return e
                 }
+                if alone {
+                    return AnyView(TilesView().background { SkyBackground().ignoresSafeArea() }
+                        .environment(model).environment(tiles).lookScheme())
+                }
                 return AnyView(SplitView()
                     .sheet(isPresented: .constant(editor != nil)) {
                         if let editor { WorkflowSheetShown(editor: editor, close: {}) }
@@ -362,6 +367,7 @@ final class WorkflowsRenderTests: XCTestCase {
             }
         }
         try await shoot("tile", in: dir, wait: 4.0, columns())
+        try await shoot("tiles", in: dir, wait: 4.0, columns(alone: true))
         try await shoot("editor", in: dir, wait: 3.5, columns(sheet: ("pr-review", .make)))
         try await shoot("draft", in: dir, wait: 3.5, columns(sheet: ("task-review", .make)))
         try await shoot("log", in: dir, wait: 3.5, columns(sheet: ("pr-review", .log)))
