@@ -30,11 +30,13 @@ final class WorkflowsTouchTests: XCTestCase {
         tiles.connect(model)
         model.useColumns(true)
         model.sidebarPick = .channel(3)
+        tiles.show(thread: 40)                      // a thread in the tiles, as a thread picked in the list goes
         let before = tiles.count
         model.openTile?(.workflows)
         XCTAssertEqual(tiles.focusedPanel?.content, .list(.workflows), "a Workflows tile, in front")
         XCTAssertEqual(tiles.focusedPanel?.content?.label, "Workflows", "its tile's title")
-        XCTAssertEqual(tiles.count, before + 1)
+        XCTAssertEqual(tiles.count, before + 1, "beside the thread")
+        XCTAssertTrue(tiles.tree.leaves.contains { $0.content?.isThread(40) == true }, "the thread where it was")
         XCTAssertEqual(model.sidebarPick, .channel(3), "the middle column keeps the channel")
         model.openTile?(.inbox)
         model.openTile?(.workflows)
@@ -230,7 +232,11 @@ final class WorkflowsRenderTests: XCTestCase {
     private func model(columns: Bool) -> AppModel {
         let api = API(baseURL: URL(string: "https://workflows-render-\(UUID().uuidString).example")!, token: "mb_workflows_renders")
         let schema = WorkflowsTests.schemaJSON
-        BoardV1.answer(api, with: StubTransport { method, path, _ in Self.answer(method, path, schema: schema) })
+        BoardV1.answer(api, with: StubTransport { method, path, _ in
+            // the thread and its channel come from the app's cache: their refresh never comes back, rather than a 404
+            if !path.hasSuffix("/me"), !path.contains("/workflow") { try await Task.sleep(for: .seconds(30)) }
+            return Self.answer(method, path, schema: schema)
+        })
         WorkflowCalls.wire = Wire(timeout: 5, reads: 5) { $0.protocolClasses = [WorkflowsRenderCore.self] }   // a dry run, a save
         let model = AppModel(api: api)
         // the Board's channels, so the iPad's sidebar has its rows rather than the stand-in's "can't load"
@@ -269,6 +275,7 @@ final class WorkflowsRenderTests: XCTestCase {
                                                      "created_at": now - 7200, "kind": "thread", "last_post_at": now - 60, "reply_count": 2,
                                                      "unread": 0, "mentions": 0, "preview": "", "attachments": [], "attachment_count": 0])
         else { return }
+        model.channelCache[3] = [thread]
         model.threadCache[threadID] = ThreadDetail(thread: thread, posts: [
             post(threadID, james, "Development of the workflow builder interface", ago: 7200),
             post(21273, james, "workflows should exist as a panel type, and it be possible to add as a sidebar item", ago: 3600),
@@ -354,7 +361,7 @@ final class WorkflowsRenderTests: XCTestCase {
                     .environment(model).environment(tiles).lookScheme())
             }
         }
-        try await shoot("list", in: dir, columns())
+        try await shoot("tile", in: dir, wait: 4.0, columns())
         try await shoot("editor", in: dir, wait: 3.5, columns(sheet: ("pr-review", .make)))
         try await shoot("draft", in: dir, wait: 3.5, columns(sheet: ("task-review", .make)))
         try await shoot("log", in: dir, wait: 3.5, columns(sheet: ("pr-review", .log)))
