@@ -1288,6 +1288,33 @@
     },
     "type": "object"
    },
+   "ArchiveThreadRequest": {
+    "properties": {
+     "thread": {
+      "$ref": "#/components/schemas/ThreadId",
+      "description": "The thread."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "thread"
+    ],
+    "type": "object"
+   },
+   "ArchiveThreadResponse": {
+    "description": "What ArchiveThread answers: the thread, archived, with the summaries of what it links.",
+    "properties": {
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     },
+     "thread": {
+      "$ref": "#/components/schemas/Thread"
+     }
+    },
+    "type": "object"
+   },
    "Ask": {
     "properties": {
      "answer": {
@@ -1801,6 +1828,90 @@
     },
     "type": "object"
    },
+   "Call": {
+    "properties": {
+     "agents": {
+      "description": "The agents asked in (StartCall, InviteCall), whether or not they've joined yet.",
+      "items": {
+       "$ref": "#/components/schemas/MemberId"
+      },
+      "type": "array"
+     },
+     "endReason": {
+      "$ref": "#/components/schemas/CallEndReason",
+      "description": "Why it ended, once it has. Every call ends with one (VOICE-15)."
+     },
+     "endedAt": {
+      "description": "Unset while it's starting or live.",
+      "format": "date-time",
+      "type": "string"
+     },
+     "endedBy": {
+      "$ref": "#/components/schemas/MemberId",
+      "description": "Who ended it, with END_REASON_ENDED."
+     },
+     "id": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "joined": {
+      "description": "Everyone who was ever in it, people and agents, in the order they first joined: what an ended call's card shows.",
+      "items": {
+       "$ref": "#/components/schemas/MemberId"
+      },
+      "type": "array"
+     },
+     "machine": {
+      "$ref": "#/components/schemas/MachineId",
+      "description": "The machine whose node hosts it."
+     },
+     "members": {
+      "description": "Who's in it now, only as its node reports them (ReportCall): a person once a device of theirs has attached its call pane, an agent once its live session has joined. Empty once it has ended.",
+      "items": {
+       "$ref": "#/components/schemas/CallMember"
+      },
+      "type": "array"
+     },
+     "post": {
+      "$ref": "#/components/schemas/PostId",
+      "description": "Its card: a post in its thread, live while the call is, then with its transcript once it has ended."
+     },
+     "startedAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "startedBy": {
+      "$ref": "#/components/schemas/MemberId"
+     },
+     "state": {
+      "$ref": "#/components/schemas/CallState"
+     },
+     "thread": {
+      "$ref": "#/components/schemas/ThreadId",
+      "description": "Its thread: its card is a post there, and only those who can see the thread may join (VOICE-15)."
+     }
+    },
+    "type": "object"
+   },
+   "CallEndParams": {
+    "description": "call.end: end a call it hosts for everyone, as a person asked (EndCall).",
+    "properties": {
+     "by": {
+      "description": "Who ended it, by handle.",
+      "type": "string"
+     },
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     }
+    },
+    "required": [
+     "call"
+    ],
+    "type": "object"
+   },
+   "CallEndReason": {
+    "description": "Known values: END_REASON_UNSPECIFIED, END_REASON_ENDED, END_REASON_EMPTY, END_REASON_ERROR, END_REASON_SHUTDOWN",
+    "type": "string"
+   },
    "CallFrame": {
     "description": "Any path of core's HTTP API, run inside core as if it came over HTTPS with the stream's token (or the call's own).",
     "properties": {
@@ -1846,6 +1957,143 @@
     },
     "type": "object"
    },
+   "CallId": {
+    "description": "A call in a thread (VOICE-16, docs/dev/calls.md): calls' number.",
+    "properties": {
+     "value": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "CallInviteParams": {
+    "description": "call.invite: bring more agents into a call it hosts.",
+    "properties": {
+     "agents": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     }
+    },
+    "required": [
+     "call"
+    ],
+    "type": "object"
+   },
+   "CallMember": {
+    "description": "One member of a call now, as its node reports them.",
+    "properties": {
+     "agent": {
+      "description": "An agent's live session, not a person's device.",
+      "type": "boolean"
+     },
+     "hand": {
+      "type": "boolean"
+     },
+     "joinedAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "member": {
+      "$ref": "#/components/schemas/MemberId"
+     },
+     "muted": {
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "CallMemberParams": {
+    "description": "call.member: a person's mute or hand changed, or they left (their panes go).",
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "hand": {
+      "type": "boolean"
+     },
+     "left": {
+      "type": "boolean"
+     },
+     "member": {
+      "description": "Who, by handle.",
+      "type": "string"
+     },
+     "muted": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "call"
+    ],
+    "type": "object"
+   },
+   "CallShowParams": {
+    "description": "call.show: show something on every device in the call, under the face of whoever showed it (the `block` event).",
+    "properties": {
+     "blocks": {
+      "items": {
+       "$ref": "#/components/schemas/Block"
+      },
+      "type": "array"
+     },
+     "by": {
+      "description": "Who showed it, by handle.",
+      "type": "string"
+     },
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "post": {
+      "$ref": "#/components/schemas/PostId",
+      "description": "The post it made in the call's thread."
+     }
+    },
+    "required": [
+     "call"
+    ],
+    "type": "object"
+   },
+   "CallStartParams": {
+    "description": "call.start: host a call. Its people join through their call panes; its agents as live sessions.",
+    "properties": {
+     "agents": {
+      "description": "The agents to bring in, by handle.",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "startedBy": {
+      "description": "Who started it, by handle.",
+      "type": "string"
+     },
+     "thread": {
+      "$ref": "#/components/schemas/ThreadId"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId",
+      "description": "Its workspace: the node's calls about it go there."
+     }
+    },
+    "required": [
+     "call",
+     "workspace",
+     "thread"
+    ],
+    "type": "object"
+   },
+   "CallState": {
+    "description": "Known values: STATE_UNSPECIFIED, STATE_STARTING, STATE_LIVE, STATE_ENDED",
+    "type": "string"
+   },
    "CancelFrame": {
     "properties": {
      "id": {
@@ -1879,6 +2127,51 @@
       "$ref": "#/components/schemas/Linked"
      }
     },
+    "type": "object"
+   },
+   "Caption": {
+    "description": "One final caption: who said what, and when. Core keeps them only for the transcript; no sound is kept.",
+    "properties": {
+     "at": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "speaker": {
+      "$ref": "#/components/schemas/MemberId"
+     },
+     "text": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "speaker",
+     "at"
+    ],
+    "type": "object"
+   },
+   "CaptionCallRequest": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "captions": {
+      "items": {
+       "$ref": "#/components/schemas/Caption"
+      },
+      "type": "array"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "call",
+     "captions"
+    ],
+    "type": "object"
+   },
+   "CaptionCallResponse": {
+    "properties": {},
     "type": "object"
    },
    "Category": {
@@ -2351,6 +2644,36 @@
    "Client": {
     "description": "Known values: CLIENT_UNSPECIFIED, CLIENT_CLAUDE, CLIENT_CODEX",
     "type": "string"
+   },
+   "CloseCallRequest": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "detail": {
+      "description": "What went wrong, with ERROR, in a line.",
+      "type": "string"
+     },
+     "reason": {
+      "$ref": "#/components/schemas/CallEndReason",
+      "description": "EMPTY, ERROR or SHUTDOWN: ENDED is a person's (EndCall)."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "call"
+    ],
+    "type": "object"
+   },
+   "CloseCallResponse": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/Call"
+     }
+    },
+    "type": "object"
    },
    "CloseEngagementRequest": {
     "properties": {
@@ -3551,12 +3874,16 @@
    },
    "CreatePaneRequest": {
     "properties": {
+     "call": {
+      "$ref": "#/components/schemas/CallId",
+      "description": "A call's pane (VOICE-16), in place of an extension and its pane: the node that hosts the call answers it, for a person in it (JoinCall), on that machine. Exactly one of `extension` or `call`."
+     },
      "context": {
       "$ref": "#/components/schemas/PaneContext",
       "description": "What you're looking at, ids only."
      },
      "extension": {
-      "description": "The extension, like linear.",
+      "description": "The extension, like linear. None for a call's pane.",
       "type": "string"
      },
      "machine": {
@@ -3564,7 +3891,7 @@
       "description": "A machine whose node runs the extension unless you say; a video or call pane names its own."
      },
      "open": {
-      "description": "Which of its panes, like board.",
+      "description": "Which of its panes, like board. None for a call's pane.",
       "type": "string"
      },
      "openId": {
@@ -5051,6 +5378,31 @@
     },
     "type": "object"
    },
+   "EndCallRequest": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "call"
+    ],
+    "type": "object"
+   },
+   "EndCallResponse": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/Call"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     }
+    },
+    "type": "object"
+   },
    "Engagement": {
     "description": "A visit (engage.py; thread 9495): a person opened a thread or a task, from somewhere, and stayed a while. What it counts ranks search and suggestions.",
     "properties": {
@@ -5197,6 +5549,15 @@
      "approvalUpdated": {
       "$ref": "#/components/schemas/EventApprovalUpdated"
      },
+     "callEnded": {
+      "$ref": "#/components/schemas/EventCallEnded"
+     },
+     "callStarted": {
+      "$ref": "#/components/schemas/EventCallStarted"
+     },
+     "callUpdated": {
+      "$ref": "#/components/schemas/EventCallUpdated"
+     },
      "channel": {
       "$ref": "#/components/schemas/ChannelId",
       "description": "The channel it happened in, when it's one's: only its viewers (a DM's members) get it."
@@ -5301,6 +5662,9 @@
       "$ref": "#/components/schemas/ThreadId",
       "description": "The thread it's about, when it's one's."
      },
+     "threadArchived": {
+      "$ref": "#/components/schemas/EventThreadArchived"
+     },
      "threadCreated": {
       "$ref": "#/components/schemas/EventThreadCreated"
      },
@@ -5309,6 +5673,9 @@
      },
      "threadRead": {
       "$ref": "#/components/schemas/EventThreadRead"
+     },
+     "threadRestored": {
+      "$ref": "#/components/schemas/EventThreadRestored"
      },
      "threadStatus": {
       "$ref": "#/components/schemas/EventThreadStatus"
@@ -5352,6 +5719,33 @@
     "properties": {
      "approval": {
       "$ref": "#/components/schemas/Approval"
+     }
+    },
+    "type": "object"
+   },
+   "EventCallEnded": {
+    "description": "A call ended, with its reason; its card holds the transcript.",
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/Call"
+     }
+    },
+    "type": "object"
+   },
+   "EventCallStarted": {
+    "description": "A call started in the thread (VOICE-16): as it is now, starting.",
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/Call"
+     }
+    },
+    "type": "object"
+   },
+   "EventCallUpdated": {
+    "description": "A call changed: live, someone in or out, a mute or a hand.",
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/Call"
      }
     },
     "type": "object"
@@ -5814,6 +6208,15 @@
     },
     "type": "object"
    },
+   "EventThreadArchived": {
+    "description": "A thread archived (MB-638): as it is now, with archived_at and archived_by. Nothing changes in it until it's restored.",
+    "properties": {
+     "thread": {
+      "$ref": "#/components/schemas/Thread"
+     }
+    },
+    "type": "object"
+   },
    "EventThreadCreated": {
     "description": "A thread started: its first post, as it is now.",
     "properties": {
@@ -5850,6 +6253,15 @@
      "readThrough": {
       "$ref": "#/components/schemas/PostId",
       "description": "read up to this post"
+     }
+    },
+    "type": "object"
+   },
+   "EventThreadRestored": {
+    "description": "An archived thread restored: as it is now, open again.",
+    "properties": {
+     "thread": {
+      "$ref": "#/components/schemas/Thread"
      }
     },
     "type": "object"
@@ -7257,6 +7669,17 @@
     },
     "type": "object"
    },
+   "GetCallResponse": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/Call"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     }
+    },
+    "type": "object"
+   },
    "GetChannelResponse": {
     "description": "What GetChannel answers: the channel, with the summaries of what it links.",
     "properties": {
@@ -8565,6 +8988,38 @@
     },
     "type": "object"
    },
+   "InviteCallRequest": {
+    "properties": {
+     "agents": {
+      "items": {
+       "$ref": "#/components/schemas/MemberRef"
+      },
+      "type": "array"
+     },
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "call",
+     "agents"
+    ],
+    "type": "object"
+   },
+   "InviteCallResponse": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/Call"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     }
+    },
+    "type": "object"
+   },
    "ItemRef": {
     "description": "Any initiative, project, epic or task: what needs and relates point at.",
     "properties": {
@@ -8664,6 +9119,21 @@
      },
      "agentsRegister": {
       "$ref": "#/components/schemas/AgentsRegisterParams"
+     },
+     "callEnd": {
+      "$ref": "#/components/schemas/CallEndParams"
+     },
+     "callInvite": {
+      "$ref": "#/components/schemas/CallInviteParams"
+     },
+     "callMember": {
+      "$ref": "#/components/schemas/CallMemberParams"
+     },
+     "callShow": {
+      "$ref": "#/components/schemas/CallShowParams"
+     },
+     "callStart": {
+      "$ref": "#/components/schemas/CallStartParams"
      },
      "credentialCode": {
       "$ref": "#/components/schemas/CredentialCodeParams"
@@ -8875,6 +9345,31 @@
     "description": "Known values: STATE_UNSPECIFIED, STATE_QUEUED, STATE_RUNNING, STATE_DONE, STATE_FAILED, STATE_CANCELLED",
     "type": "string"
    },
+   "JoinCallRequest": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "call"
+    ],
+    "type": "object"
+   },
+   "JoinCallResponse": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/Call"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     }
+    },
+    "type": "object"
+   },
    "JoinDeviceRequest": {
     "properties": {
      "device": {
@@ -9067,6 +9562,31 @@
      },
      "title": {
       "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "LeaveCallRequest": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "call"
+    ],
+    "type": "object"
+   },
+   "LeaveCallResponse": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/Call"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
      }
     },
     "type": "object"
@@ -9276,6 +9796,23 @@
      "available": {
       "items": {
        "$ref": "#/components/schemas/Available"
+      },
+      "type": "array"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     },
+     "page": {
+      "$ref": "#/components/schemas/PageInfo"
+     }
+    },
+    "type": "object"
+   },
+   "ListCallsResponse": {
+    "properties": {
+     "calls": {
+      "items": {
+       "$ref": "#/components/schemas/Call"
       },
       "type": "array"
      },
@@ -11421,6 +11958,13 @@
    "NodeHelloFrame": {
     "description": "A node's hello. Its token is a node's (kind `node`); a hello naming a machine its token doesn't speak for is refused (4403).",
     "properties": {
+     "calls": {
+      "description": "The calls it hosts now (VOICE-16): core ends its machine's other live calls (END_REASON_SHUTDOWN), the ones a restart lost (cairn, #pm-voice 21420 [21465]).",
+      "items": {
+       "$ref": "#/components/schemas/CallId"
+      },
+      "type": "array"
+     },
      "machine": {
       "$ref": "#/components/schemas/MachineId",
       "description": "The computer it runs on: commands meant for a machine go only to a node on it."
@@ -13035,16 +13579,21 @@
     "type": "object"
    },
    "PaneOpenParams": {
-    "description": "pane.open: an extension's pane opened for a person, beside a thread.",
+    "description": "pane.open: an extension's pane opened for a person, beside a thread, or a call's (VOICE-16).",
     "properties": {
+     "call": {
+      "$ref": "#/components/schemas/CallId",
+      "description": "A call's pane (CreatePane with `call`): its signed open names the call too."
+     },
      "context": {
       "$ref": "#/components/schemas/PaneOpenParamsContext"
      },
      "extension": {
-      "$ref": "#/components/schemas/ExtensionId"
+      "$ref": "#/components/schemas/ExtensionId",
+      "description": "None for a call's pane."
      },
      "open": {
-      "description": "The manifest's pane.",
+      "description": "The manifest's pane. None for a call's pane.",
       "type": "string"
      },
      "openId": {
@@ -13069,8 +13618,7 @@
      }
     },
     "required": [
-     "pane",
-     "extension"
+     "pane"
     ],
     "type": "object"
    },
@@ -13426,6 +13974,10 @@
        "$ref": "#/components/schemas/Block"
       },
       "type": "array"
+     },
+     "call": {
+      "$ref": "#/components/schemas/CallId",
+      "description": "The call it's about (VOICE-16): the call's card, or something shown in it (ShowCall)."
      },
      "createdAt": {
       "format": "date-time",
@@ -14834,6 +15386,35 @@
     },
     "type": "object"
    },
+   "ReportCallRequest": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "members": {
+      "description": "Everyone in the call now: core replaces its members with these.",
+      "items": {
+       "$ref": "#/components/schemas/CallMember"
+      },
+      "type": "array"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "call"
+    ],
+    "type": "object"
+   },
+   "ReportCallResponse": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/Call"
+     }
+    },
+    "type": "object"
+   },
    "RescanParams": {
     "description": "rescan: the extension watching the dailies folder looks through it again.",
     "properties": {
@@ -14904,6 +15485,33 @@
      },
      "project": {
       "$ref": "#/components/schemas/Project"
+     }
+    },
+    "type": "object"
+   },
+   "RestoreThreadRequest": {
+    "properties": {
+     "thread": {
+      "$ref": "#/components/schemas/ThreadId",
+      "description": "The thread."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "thread"
+    ],
+    "type": "object"
+   },
+   "RestoreThreadResponse": {
+    "description": "What RestoreThread answers: the thread, open again, with the summaries of what it links.",
+    "properties": {
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     },
+     "thread": {
+      "$ref": "#/components/schemas/Thread"
      }
     },
     "type": "object"
@@ -15751,6 +16359,44 @@
     },
     "type": "object"
    },
+   "ShowCallRequest": {
+    "properties": {
+     "blocks": {
+      "description": "What to show: a post's, a task's or a file's block, a chart, anything a post holds.",
+      "items": {
+       "$ref": "#/components/schemas/Block"
+      },
+      "type": "array"
+     },
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "text": {
+      "description": "Its words in the thread; core writes a line naming who showed it when there are none.",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "call",
+     "blocks"
+    ],
+    "type": "object"
+   },
+   "ShowCallResponse": {
+    "properties": {
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     },
+     "post": {
+      "$ref": "#/components/schemas/Post",
+      "description": "The post it made in the call's thread, `call` set."
+     }
+    },
+    "type": "object"
+   },
    "SideThread": {
     "properties": {
      "count": {
@@ -15994,6 +16640,43 @@
     "properties": {
      "value": {
       "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "StartCallRequest": {
+    "properties": {
+     "agents": {
+      "description": "The agents to bring in, from the start.",
+      "items": {
+       "$ref": "#/components/schemas/MemberRef"
+      },
+      "type": "array"
+     },
+     "machine": {
+      "$ref": "#/components/schemas/MachineId",
+      "description": "The machine whose node hosts it, unless core's default."
+     },
+     "thread": {
+      "$ref": "#/components/schemas/ThreadId",
+      "description": "The thread it's in."
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "thread"
+    ],
+    "type": "object"
+   },
+   "StartCallResponse": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/Call"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
      }
     },
     "type": "object"
@@ -17019,6 +17702,15 @@
    },
    "Thread": {
     "properties": {
+     "archivedAt": {
+      "description": "Archived (MB-638): it reads as before, but nothing changes in it, no posts, edits, reactions, link pins or new title, until a person restores it. Unset: open.",
+      "format": "date-time",
+      "type": "string"
+     },
+     "archivedBy": {
+      "$ref": "#/components/schemas/MemberId",
+      "description": "Who archived it."
+     },
      "channel": {
       "$ref": "#/components/schemas/ChannelId"
      },
@@ -17964,6 +18656,42 @@
      },
      "post": {
       "$ref": "#/components/schemas/Post"
+     }
+    },
+    "type": "object"
+   },
+   "UpdateCallMemberRequest": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "hand": {
+      "type": "boolean"
+     },
+     "member": {
+      "$ref": "#/components/schemas/MemberId",
+      "description": "You: a person changes only their own."
+     },
+     "muted": {
+      "type": "boolean"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "call",
+     "member"
+    ],
+    "type": "object"
+   },
+   "UpdateCallMemberResponse": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/Call"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
      }
     },
     "type": "object"
@@ -22393,6 +23121,603 @@
     "summary": "Everyone you could @mention, best first: who's in the thread or channel you name, who you mention and answer, who posted lately, and agents that would answer now.",
     "tags": [
      "AvailableService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/calls": {
+   "get": {
+    "operationId": "listCalls",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Only this thread's.",
+      "in": "query",
+      "name": "thread",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Only live ones (true) or only ended ones (false); unset: both.",
+      "in": "query",
+      "name": "live",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "description": "The page after this one: the `next` of the last.",
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "How many at most.",
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "format": "int32",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ListCallsResponse"
+        }
+       }
+      },
+      "description": "ListCallsResponse"
+     }
+    },
+    "summary": "Calls in threads you can see, the newest first: a thread's, or the live ones.",
+    "tags": [
+     "CallService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/calls/{call}": {
+   "get": {
+    "operationId": "getCall",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "call",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/GetCallResponse"
+        }
+       }
+      },
+      "description": "GetCallResponse"
+     }
+    },
+    "summary": "One call, live or ended, in a thread you can see.",
+    "tags": [
+     "CallService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/calls/{call}/members/{member}": {
+   "patch": {
+    "operationId": "updateCallMember",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "call",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "member",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UpdateCallMemberRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UpdateCallMemberResponse"
+        }
+       }
+      },
+      "description": "UpdateCallMemberResponse"
+     }
+    },
+    "summary": "Your own mute or hand in a call you're in: every device and its node hear of it (call.member).",
+    "tags": [
+     "CallService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/calls/{call}:caption": {
+   "post": {
+    "operationId": "captionCall",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "call",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CaptionCallRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CaptionCallResponse"
+        }
+       }
+      },
+      "description": "CaptionCallResponse"
+     }
+    },
+    "summary": "Its node's only: final captions, in order, kept for the transcript.",
+    "tags": [
+     "CallService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/calls/{call}:close": {
+   "post": {
+    "operationId": "closeCall",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "call",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CloseCallRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CloseCallResponse"
+        }
+       }
+      },
+      "description": "CloseCallResponse"
+     }
+    },
+    "summary": "Its node's only: the call ended (EMPTY, ERROR or SHUTDOWN). Core puts the transcript on its card: its latest lines, and all of it as a file on the card when it doesn't fit.",
+    "tags": [
+     "CallService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/calls/{call}:end": {
+   "post": {
+    "operationId": "endCall",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "call",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/EndCallRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EndCallResponse"
+        }
+       }
+      },
+      "description": "EndCallResponse"
+     }
+    },
+    "summary": "End a call for everyone in it (END_REASON_ENDED): someone in it, or whoever started it.",
+    "tags": [
+     "CallService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/calls/{call}:invite": {
+   "post": {
+    "operationId": "inviteCall",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "call",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/InviteCallRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InviteCallResponse"
+        }
+       }
+      },
+      "description": "InviteCallResponse"
+     }
+    },
+    "summary": "Bring more agents into a live call you're in (call.invite).",
+    "tags": [
+     "CallService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/calls/{call}:join": {
+   "post": {
+    "operationId": "joinCall",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "call",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/JoinCallRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JoinCallResponse"
+        }
+       }
+      },
+      "description": "JoinCallResponse"
+     }
+    },
+    "summary": "Join a live call in a thread you can see (VOICE-15), else refused. Core keeps that you joined (until you leave), and your device then opens the call's pane (CreatePane with `call`); you're in its members once its node says the pane attached.",
+    "tags": [
+     "CallService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/calls/{call}:leave": {
+   "post": {
+    "operationId": "leaveCall",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "call",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LeaveCallRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LeaveCallResponse"
+        }
+       }
+      },
+      "description": "LeaveCallResponse"
+     }
+    },
+    "summary": "Leave a call: its node lets your devices' panes go (call.member, `left`).",
+    "tags": [
+     "CallService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/calls/{call}:report": {
+   "post": {
+    "operationId": "reportCall",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "call",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReportCallRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ReportCallResponse"
+        }
+       }
+      },
+      "description": "ReportCallResponse"
+     }
+    },
+    "summary": "Its node's only: who's in the call now, all of them each time (the first report makes a starting call live).",
+    "tags": [
+     "CallService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/calls/{call}:show": {
+   "post": {
+    "operationId": "showCall",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "call",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ShowCallRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ShowCallResponse"
+        }
+       }
+      },
+      "description": "ShowCallResponse"
+     }
+    },
+    "summary": "Show something in a live call you're in, a person's or an agent's: posted in its thread with `call` set, and shown under your face on every device in it (call.show). Only its members.",
+    "tags": [
+     "CallService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/calls:start": {
+   "post": {
+    "operationId": "startCall",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StartCallRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StartCallResponse"
+        }
+       }
+      },
+      "description": "StartCallResponse"
+     }
+    },
+    "summary": "Start a call in a thread you can post in (an archived one refuses), with the agents to bring in. Its node is the machine you name, else the first agent's, else the workspace's `calls.machine`. One live call a thread: a second is refused (409) with the live one in `more`. Core posts its card, then asks its node (call.start); it's live once the node takes it, and ends with END_REASON_ERROR if none does in 30 s.",
+    "tags": [
+     "CallService"
     ]
    }
   },
@@ -31190,6 +32515,15 @@
        "format": "int32",
        "type": "integer"
       }
+     },
+     {
+      "description": "Only archived threads (true) or only open ones (false); unset: both.",
+      "in": "query",
+      "name": "archived",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
      }
     ],
     "responses": {
@@ -31638,6 +32972,104 @@
     "summary": "Mark a thread read, up to a post or all of it.",
     "tags": [
      "ReadStateService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/threads/{thread}:archive": {
+   "post": {
+    "operationId": "archiveThread",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "thread",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ArchiveThreadRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ArchiveThreadResponse"
+        }
+       }
+      },
+      "description": "ArchiveThreadResponse"
+     }
+    },
+    "summary": "Archive a thread (MB-638): it stays listed and readable, but core refuses every change in it (posts, edits, reactions, its link pins, a new title) from anyone, until it's restored; your own pins and read state still work. Its sync pauses. A person's: anyone in the workspace but guests, and in a DM its people.",
+    "tags": [
+     "ThreadService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/threads/{thread}:restore": {
+   "post": {
+    "operationId": "restoreThread",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "thread",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RestoreThreadRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RestoreThreadResponse"
+        }
+       }
+      },
+      "description": "RestoreThreadResponse"
+     }
+    },
+    "summary": "Bring an archived thread back as it was, its sync too. Who may: as for archiving.",
+    "tags": [
+     "ThreadService"
     ]
    }
   },

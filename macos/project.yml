@@ -132,6 +132,9 @@ targets:
       # a thread row's Mark as Read, Mark Complete and Dismiss, everywhere one shows (MB-623)
       - path: ../ios/MessageBoard/Support/ThreadMenu.swift
         group: Shared
+      # archived threads: the list's fold, the bar where the reply box was, Archive and Unarchive (MB-638)
+      - path: ../ios/MessageBoard/Support/ThreadArchive.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/Tokens.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Dots.swift
@@ -359,6 +362,8 @@ targets:
       - path: ../ios/MessageBoardTests/Panes
       # the typed calls' answers as core writes them, for the shared tests' stand-ins (TYPES-11)
       - path: ../ios/MessageBoardTests/TypedFixtures.swift
+      # archived threads: the typed thread, the lists' asks, Archive and Unarchive, the events (MB-638; shared with the iOS tests)
+      - path: ../ios/MessageBoardTests/ThreadArchiveTests.swift
       # Today's sections, store and look (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/Today
       # theme files: the TOML reader, the schema's checks, the built-ins, yours (shared with the iOS tests)

@@ -198,11 +198,16 @@ struct API {
 
     // MARK: threads and posts
 
-    /// A channel's threads, latest activity first; `after`: the last page's `next`.
-    func threads(in channel: Int, after: String? = nil, limit: Int = 40) async throws -> ThreadPage {
-        let page = try await v1.threads("ch_\(channel)", in: try await ws(), after: after, limit: min(limit, 100))
+    /// A channel's threads, latest activity first; `after`: the last page's `next`. `archived`: only the archived ones
+    /// (true), only the open ones (false), or both (nil; MB-638).
+    func threads(in channel: Int, after: String? = nil, limit: Int = 40, archived: Bool? = nil) async throws -> ThreadPage {
+        let page = try await v1.threads("ch_\(channel)", in: try await ws(), after: after, limit: min(limit, 100), archived: archived)
         return ThreadPage(threads: page.items, hasMore: page.next != nil, next: page.next)
     }
+
+    /// Archives a thread, or brings it back (MB-638): the thread as core has it now.
+    func archiveThread(_ id: Int) async throws -> ForumThread { try await v1.archiveThread("thr_\(id)", in: try await ws()) }
+    func restoreThread(_ id: Int) async throws -> ForumThread { try await v1.restoreThread("thr_\(id)", in: try await ws()) }
 
     /// Your unread posts that @mention you in a channel or one of its threads, oldest first: the ones its @N counts
     /// (MB-611). Nil from a core without them yet (a 404), where the badge works them out itself (MentionWalk.unseen).

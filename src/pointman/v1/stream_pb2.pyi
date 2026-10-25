@@ -104,18 +104,20 @@ class NodeOffer(_message.Message):
     def __init__(self, kinds: _Optional[_Iterable[str]] = ..., extensions: _Optional[_Iterable[_Union[NodeOffer.Extension, _Mapping]]] = ..., clients: _Optional[_Iterable[_Union[NodeOffer.Client, _Mapping]]] = ...) -> None: ...
 
 class NodeHelloFrame(_message.Message):
-    __slots__ = ("protocol", "node", "machine", "version", "offer")
+    __slots__ = ("protocol", "node", "machine", "version", "offer", "calls")
     PROTOCOL_FIELD_NUMBER: _ClassVar[int]
     NODE_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
     OFFER_FIELD_NUMBER: _ClassVar[int]
+    CALLS_FIELD_NUMBER: _ClassVar[int]
     protocol: int
     node: str
     machine: _ids_pb2.MachineId
     version: str
     offer: NodeOffer
-    def __init__(self, protocol: _Optional[int] = ..., node: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., version: _Optional[str] = ..., offer: _Optional[_Union[NodeOffer, _Mapping]] = ...) -> None: ...
+    calls: _containers.RepeatedCompositeFieldContainer[_ids_pb2.CallId]
+    def __init__(self, protocol: _Optional[int] = ..., node: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., version: _Optional[str] = ..., offer: _Optional[_Union[NodeOffer, _Mapping]] = ..., calls: _Optional[_Iterable[_Union[_ids_pb2.CallId, _Mapping]]] = ...) -> None: ...
 
 class AppHelloFrame(_message.Message):
     __slots__ = ("protocol", "app", "version", "after")
