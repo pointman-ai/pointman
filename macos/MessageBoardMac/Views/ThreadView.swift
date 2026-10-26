@@ -261,6 +261,7 @@ struct ThreadView: View {
                     .onKeyPress(phases: .down) { press in postKey(press, proxy) }
                     .accessibilityHidden(true)
             }
+            .refTargets(selectedTitle, selectedRefs, live: postsFocused)    // ⌥⌘L on the selected post (MB-660)
             .onChange(of: nav?.postsFocus) { _, now in
                 // a side thread with the keys, its own panel or the side half of this one: they're its (Support/SideThread.swift)
                 guard now == true, let nav, nav.thread == threadId, nav.panels.focusedSide == nil else { return }
@@ -504,6 +505,18 @@ struct ThreadView: View {
         }
     }
 
+    /// the selected post, as ⌥⌘L names it: "Loupe's post"
+    private var selectedTitle: String {
+        posts.first { $0.id == selected }.map { "\($0.author?.name ?? "Someone")'s post" } ?? ""
+    }
+
+    /// What the selected post names (MB-660): its author and machine, what it answers, its tasks, links, files and side
+    /// thread (RefTargets.post).
+    private var selectedRefs: [RefTarget] {
+        guard let m = posts.first(where: { $0.id == selected }) else { return [] }
+        return RefTargets.post(m)
+    }
+
     /// Pinned above the posts: the title, where the thread is, and who's in it.
     private func titleBar(_ t: ForumThread) -> some View {
         HStack(alignment: .top, spacing: Space.s) {
@@ -518,6 +531,7 @@ struct ThreadView: View {
         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
         .skyEdgeBackground(top: true)
         .overlay(alignment: .bottom) { Divider() }
+        .refTargets(t.title, headerRefs(t), level: .header)         // ⌥⌘L with no post selected (MB-660)
     }
 
     private func titleWords(_ t: ForumThread) -> some View {
@@ -531,7 +545,12 @@ struct ThreadView: View {
             FlowRow(spacing: 6) {
                 let pieces = wherePieces(t)
                 ForEach(Array(pieces.enumerated()), id: \.offset) { i, piece in
-                    Text(i < pieces.count - 1 ? piece + " ·" : piece).monospacedDigit()   // "Thread 2255", not "2.255" (MB-241)
+                    let words = Text(i < pieces.count - 1 ? piece + " ·" : piece).monospacedDigit()   // "Thread 2255", not "2.255" (MB-241)
+                    if i == 0, piece == channelName(t) {          // its channel opens, as a link to it does (MB-660)
+                        RefLink(Ref.channel(t.channelId)) { words }.help("Open #\(piece)")
+                    } else {
+                        words
+                    }
                 }
                 if archive != nil { ArchivedMark() }                   // MB-638
             }
@@ -542,10 +561,28 @@ struct ThreadView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// the channel's name as the where-line has it
+    private func channelName(_ t: ForumThread) -> String { model.channels.first { $0.id == t.channelId }?.title ?? "" }
+
+    /// What the header names, for ⌥⌘L while no post is selected (MB-660): its channel, the agents at work here and their
+    /// runs, who's in it, its pinned links.
+    private func headerRefs(_ t: ForumThread) -> [RefTarget] {
+        var out: [RefTarget] = [.channel(t.channelId, name: "#" + channelName(t))]
+        for run in runs where run.status == "running" || run.status == "waiting" {
+            out.append(RefTarget("\(run.name)'s run", Ref.run(String(run.id)), symbol: "figure.walk.motion"))
+        }
+        out += present.map { .member($0.handle, name: $0.name) }
+        for pin in t.pins ?? [] {
+            if let url = URL(string: pin.url) { out.append(RefTarget(pin.title, url, symbol: "pin")) }
+        }
+        var seen = Set<URL>()
+        return out.filter { seen.insert($0.url).inserted }
+    }
+
     /// board-eng, Thread 2255, 13 replies, 2 files (the channel left out where the panel's strip names it)
     private func wherePieces(_ t: ForumThread) -> [String] {
         var parts: [String] = []
-        if !(inPanel && bar == .always) { parts.append(model.channels.first { $0.id == t.channelId }?.title ?? "") }
+        if !(inPanel && bar == .always) { parts.append(channelName(t)) }
         parts.append("Thread \(String(t.id))")
         parts.append("\(t.replyCount) repl\(t.replyCount == 1 ? "y" : "ies")")
         if t.attachmentCount > 0 { parts.append("\(t.attachmentCount) file\(t.attachmentCount == 1 ? "" : "s")") }

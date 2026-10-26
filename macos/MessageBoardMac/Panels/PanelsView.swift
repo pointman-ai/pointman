@@ -231,6 +231,28 @@ enum PanelTitles {
         return open?.title ?? call ?? content.pane?.raw["extension"]?.string?.capitalized ?? content.kind.title
     }
 
+    /// What the strip's subtitle names, when it names one thing (MB-660): a thread's channel, an agent that opened a
+    /// pane, the machine a pane or terminal is on.
+    @MainActor
+    static func subtitleLink(_ content: PanelContent?, model: AppModel) -> URL? {
+        guard let content else { return nil }
+        switch content.kind {
+        case .thread:
+            guard let t = content.thread, let channel = model.knownThread(t)?.channel else { return nil }
+            return Ref.channel(channel)
+        case .terminal:
+            guard let s = content.session.flatMap({ id in model.terminals.first { $0.id.uuidString == id } }),
+                  case .away = s.phase else { return nil }
+            return Ref.machine(s.target.machine)
+        case .pane:
+            let open = model.paneHub?.panes.values.first { $0.request == content.pane?.request() }
+            if let by = open?.openedBy, by != model.me?.handle { return Ref.member(by) }
+            if open?.video != nil || open?.call != nil { return nil }
+            return open?.machine.map { Ref.machine($0) }
+        default: return nil
+        }
+    }
+
     @MainActor
     static func subtitle(_ content: PanelContent?, model: AppModel) -> String? {
         guard let content else { return nil }
@@ -356,7 +378,13 @@ private struct PanelFrame: View {
             Text(PanelTitles.label(panel.content, model: model)).font(.callout.weight(.semibold)).lineLimit(1)
                 .help("Drag to move this panel")
             if let sub = PanelTitles.subtitle(panel.content, model: model) {
-                Text(sub).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                let words = Text(sub).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                // what it names opens (MB-660): a thread's channel, who opened a pane, the machine it's on
+                if let link = PanelTitles.subtitleLink(panel.content, model: model) {
+                    RefLink(link) { words }.help("Open \(sub)")
+                } else {
+                    words
+                }
             }
             Spacer(minLength: Space.s)
             // its buttons and menu take their own presses: PanelPickup leaves them be

@@ -56,6 +56,9 @@ struct ThreadListView: View {
             }
         }
         .listStyle(.inset)
+        .refTargets(channel.map(ChannelHeader.title) ?? "The channel", channel.map { ChannelHeader.refs($0, me: model.me?.id) } ?? [],
+                    level: .header)                       // the channel's, for ⌥⌘L when no row is selected (MB-660)
+        .environment(\.refScope, .list)
         .focused($listFocused)
         .environment(\.listHasKeys, listFocused)
         .onKeyPress(phases: [.down, .repeat]) { press in       // ↑↓ are the list's own
@@ -176,6 +179,7 @@ struct ThreadListView: View {
     /// A thread's row, above the fold or in it: an archived one dimmed, with its mark (MB-638).
     private func row(_ t: ForumThread) -> some View {
         ThreadRow(thread: t).themedRow(t.id, selection: nav.thread)
+            .refTargets(t.title, ThreadRow.refs(t), live: nav.thread == t.id)   // ⌥⌘L on the selected row (MB-660)
             .opacity(t.archived == nil ? 1 : 0.6)
             .itemProvider { PanelDrag.thread(t.id) }  // onto a panel's edge: it opens beside (Tiles); the list's own drag
             .onAppear { if t.id == threads.first?.id { Perf.end("channel", "channel \(channelId): \(threads.count) threads") } }
@@ -297,14 +301,38 @@ struct ChannelHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if let topic = channel.topic { Text(topic) }
+            // what a topic names opens, as in a post (MB-660): its links, tasks, threads and people
+            if let topic = channel.topic { Text(TextMemo.attributed(topic)) }
             if channel.isDM, let members = channel.members {
-                Text("Just \(members.map(\.name).joined(separator: " and ")).")
+                Text(Self.just(members))
             }
         }
         .font(.callout).foregroundStyle(.secondary)
         .padding(.vertical, 4)
         .selectionDisabled()
+    }
+
+    /// "Just James and Loupe.", each name a link to their profile
+    static func just(_ members: [Member]) -> AttributedString {
+        var out = AttributedString("Just ")
+        for (i, m) in members.enumerated() {
+            if i > 0 { out += AttributedString(" and ") }
+            var name = AttributedString(m.name)
+            name.link = Ref.member(m.handle)
+            out += name
+        }
+        return out + AttributedString(".")
+    }
+
+    /// what the list's header names (⌥⌘L, MB-660): the channel's title
+    static func title(_ channel: Channel) -> String { channel.isDM ? channel.title : "#" + (channel.name ?? channel.title) }
+
+    /// a direct message's people (not you), and what its topic links
+    static func refs(_ channel: Channel, me: Int?) -> [RefTarget] {
+        var out: [RefTarget] = []
+        if channel.isDM { out += (channel.members ?? []).filter { $0.id != me }.map { .member($0.handle, name: $0.name) } }
+        if let topic = channel.topic { out += RefTargets.links(inPost: topic) }
+        return out
     }
 }
 
@@ -314,7 +342,7 @@ struct ThreadRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Avatar(member: face, size: 28)
+            faceLink
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(thread.title)
@@ -341,13 +369,39 @@ struct ThreadRow: View {
                 }
                 .font(.caption).foregroundStyle(.secondary)
             }
-            if let thumb = thread.attachments.first?.thumb {
-                RemoteImage(file: thumb, maxPixel: 240)
-                    .frame(width: 44, height: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            if let first = thread.attachments.first, let thumb = first.thumb {
+                RefLink(Ref.asset(first.asset.id)) {         // the file itself, as its link in a post opens it (MB-660)
+                    RemoteImage(file: thumb, maxPixel: 240)
+                        .frame(width: 44, height: 44)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+                .help(first.asset.title)
             }
         }
         .padding(.vertical, 4)
+    }
+
+    /// The face opens its profile, as a post's does (MB-660); the rest of the row opens the thread.
+    @ViewBuilder private var faceLink: some View {
+        if let face, !face.handle.isEmpty {
+            RefLink(Ref.member(face.handle)) { Avatar(member: face, size: 28) }.help("@\(face.handle)'s profile")
+        } else {
+            Avatar(member: face, size: 28)
+        }
+    }
+
+    /// What a thread's row names, for ⌥⌘L on it (MB-660): the thread, who wrote its last post (or started it), what
+    /// that post links, its first file.
+    static func refs(_ t: ForumThread) -> [RefTarget] {
+        var out: [RefTarget] = [.thread(t.id, title: t.title)]
+        if let last = t.lastPost {
+            out.append(.member(last.author, name: last.authorName))
+            out += RefTargets.links(inPost: last.body)
+        } else if let a = t.author {
+            out.append(.member(a.handle, name: a.name))
+        }
+        if let file = t.attachments.first { out.append(RefTarget(file.asset.title, Ref.asset(file.asset.id), symbol: "doc")) }
+        return out
     }
 
     /// The latest post ("James: looks good"), else how the thread starts, as plain words: a heading's #s and a
@@ -405,8 +459,10 @@ struct InboxListView: View {
                 }
                 ForEach(items) { item in
                     let item = model.shown(item)              // marked read here: at once (MB-623)
-                    InboxRow(item: item, channel: model.channels.first { $0.id == item.message.channelId }?.title ?? "")
+                    let channel = model.channels.first { $0.id == item.message.channelId }?.title ?? ""
+                    InboxRow(item: item, channel: channel)
                         .themedRow(item.id, selection: selection, again: { open(item) })
+                        .refTargets(InboxRow.title(item), InboxRow.refs(item, channel: channel), live: selection == item.id)
                         .threadMenu(ThreadMenuRow(item))      // its thread read; if it's in your Needs you, its acts (MB-616)
                         .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
                         .itemProvider { PanelDrag.thread(item.threadId ?? item.message.threadId ?? item.message.id) }
@@ -906,7 +962,11 @@ struct InboxRow: View {
     var body: some View {
         let m = item.message
         HStack(alignment: .top, spacing: 10) {
-            Avatar(member: m.author, size: 28)
+            if let handle = m.author?.handle, !handle.isEmpty {     // the face opens its profile (MB-660)
+                RefLink(Ref.member(handle)) { Avatar(member: m.author, size: 28) }.help("@\(handle)'s profile")
+            } else {
+                Avatar(member: m.author, size: 28)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     Image(systemName: icon).font(.caption2).foregroundStyle(InboxWhy.tone(item.why))
@@ -939,6 +999,17 @@ struct InboxRow: View {
     }
 
     private var icon: String { InboxWhy.icon(item.why) }
+
+    /// what ⌥⌘L says it's of: "Loupe's post"
+    static func title(_ item: InboxItem) -> String { "\(item.message.author?.name ?? "Someone")'s post" }
+
+    /// What the row names, for ⌥⌘L (MB-660): the post's own references, its thread and its channel.
+    static func refs(_ item: InboxItem, channel: String) -> [RefTarget] {
+        let m = item.message
+        let thread = item.threadId ?? m.threadId ?? m.id
+        return [RefTarget("The post", Ref.post(m.id, thread: thread), symbol: "text.bubble")]
+            + RefTargets.post(m, thread: (thread, item.threadTitle), channel: (m.channelId, channel))
+    }
 
     /// why it's here (Support/Replies.swift), and a side thread's post says so
     private var kind: String {
