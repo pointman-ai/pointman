@@ -511,8 +511,8 @@ final class CallFeed {
     private(set) var since: Date?
     /// this person's handle, as the call names them (`viewer.person`): a `floor` without it lowers their hand
     var me: String?
-    /// the newest picture of each share, by its `no` (call-video.md): someone else's from direction 7, your own
-    /// camera's as it goes up. The stage draws those the call's `share` events name.
+    /// the newest picture of each share, by its `no` (call-video.md): someone else's, from direction 7. The stage draws
+    /// those the call's `share` events name.
     private(set) var frames: [UInt16: CallShareFrame] = [:]
     /// the share drawn large, by id: the newest to start until someone picks another (nextOnStage)
     private(set) var onStage: String?
@@ -687,10 +687,7 @@ final class CallFeed {
         let image = CallShareImage(jpeg: jpeg, width: width, height: height, capturedMs: capturedMs)
         shareWaiting[no] = image
         shareNewest[no] = image
-        if !shareTurns.contains(no) { shareTurns.append(no) }
-        if room.shares.first(where: { $0.no == no })?.kind == .camera {   // your own camera, on your own stage
-            decoder().offer(CallFrame.Share(capturedMs: capturedMs, seq: 0, no: no, width: UInt16(width), height: UInt16(height), jpeg: jpeg))
-        }
+        if !shareTurns.contains(no) { shareTurns.append(no) }             // your own camera shows its live preview, not these
         resendUntilOn()
         sendNextShare()
     }
@@ -1131,7 +1128,7 @@ extension CallSocket {
 struct CallShareFrame {
     let image: CGImage
     let capturedMs: UInt64
-    /// its direction-7 seq; 0 for your own camera's, as it went up
+    /// its direction-7 seq
     let seq: UInt64
     let width: Int
     let height: Int
