@@ -184,8 +184,7 @@ too". One nixos to mac-m4 leg added 78 ms to a reply (callprobe, [22260]), again
   on it. A host with agents on three machines has three connections, each on its own path.
 - **Core:** the session's life stays core's, as now: the call ending sends the agent's node `leave` through core,
   which also closes its stream; a node off the stream ends its sessions as today, direct or not. Core passes `n`,
-  `direct` and `secret` on whole and logs none of them; a `hello` or `ack` reaching it is refused (`left
-  {refused}`), as they're the direct stream's only.
+  `direct` and `secret` on whole and logs none of them.
 - **Old nodes:** a host without VOICE-28 sends no `direct`, so its sessions stay on core; an agent's node without
   it ignores `direct` and `secret` (rule 4: readers skip what they don't know) and never dials.
 

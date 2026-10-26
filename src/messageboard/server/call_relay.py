@@ -17,7 +17,8 @@ the engine orders a session's notifications by their `seq`.
 Direct first (VOICE-28, calls.md "The direct path"): the host's `join` carries its direct path and a secret for the
 session, and once the agent's node has dialed it the session's frames go between the two nodes, not through core.
 Core passes each frame on whole, so `n`, `direct` and `secret` reach the other node as sent, and keeps none of them,
-in memory or in a log. Through core is the fallback, so `hello` and `ack`, the direct stream's own, are refused here."""
+in memory or in a log. Through core is the fallback, so `hello` and `ack`, the direct stream's own, are dropped here
+with a log line: never answered with `left`, which would end a live session for its receiver."""
 
 from __future__ import annotations
 
@@ -98,9 +99,10 @@ class Relay:
         call, agent, op = str(msg.get("call") or ""), str(msg.get("agent") or "").lstrip("@").lower(), msg.get("op")
         if not node.bound or not node.machine or node.workspace_id is None:
             return await self.send(node, left(call, agent, "refused", "only a node bound to its machine relays a call"))
-        if op in DIRECT_OPS:
-            return await self.send(node, left(call, agent, "refused", f"{op} goes on the direct stream only, not "
-                                                                      "through core"))
+        if op in DIRECT_OPS:    # misrouted: dropped, never `left` (it would end the session); no secret in the line
+            log.info("call relay: %s sent %s for @%s in %s through core: dropped, it's the direct stream's only",
+                     node.name, op, agent, call)
+            return
         key = (call, agent)
         if op == "join":
             why, session = await asyncio.to_thread(self.check_join, node, call, agent)
