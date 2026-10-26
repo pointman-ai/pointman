@@ -68,6 +68,24 @@ class Job(_message.Message):
     updated_at: _timestamp_pb2.Timestamp
     def __init__(self, id: _Optional[_Union[_ids_pb2.JobId, _Mapping]] = ..., kind: _Optional[str] = ..., params: _Optional[_Union[JobParams, _Mapping]] = ..., state: _Optional[_Union[Job.State, str]] = ..., progress: _Optional[float] = ..., message: _Optional[str] = ..., result: _Optional[_Union[JobResult, _Mapping]] = ..., file: _Optional[_Union[_ids_pb2.FileId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., requested_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., taken_by: _Optional[_Union[_ids_pb2.NodeId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
+class JobSummary(_message.Message):
+    __slots__ = ("id", "kind", "state", "progress", "message", "machine", "updated_at")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    PROGRESS_FIELD_NUMBER: _ClassVar[int]
+    MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    MACHINE_FIELD_NUMBER: _ClassVar[int]
+    UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
+    id: _ids_pb2.JobId
+    kind: str
+    state: Job.State
+    progress: float
+    message: str
+    machine: _ids_pb2.MachineId
+    updated_at: _timestamp_pb2.Timestamp
+    def __init__(self, id: _Optional[_Union[_ids_pb2.JobId, _Mapping]] = ..., kind: _Optional[str] = ..., state: _Optional[_Union[Job.State, str]] = ..., progress: _Optional[float] = ..., message: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
 class JobParams(_message.Message):
     __slots__ = ("node_ping", "secret_read", "secret_save", "secret_reseal", "secret_reveal", "agent_wake", "agent_prompt", "agent_stop", "terminal_open", "terminal_drive", "session_answer", "permission_add", "permission_list", "spawn", "despawn", "rename_agent", "health_check", "health_fix", "extension_install", "extension_remove", "agents_register", "agents_move", "mcp_changed", "file_offer", "file_fetch", "file_upload", "pane_open", "oauth_start", "oauth_code", "credential_sign_in", "credential_code", "credential_wait", "publish", "rescan", "docs_publish", "render_join", "call_start", "call_invite", "call_show", "call_member", "call_end", "call_share", "call_unshare", "extension")
     NODE_PING_FIELD_NUMBER: _ClassVar[int]

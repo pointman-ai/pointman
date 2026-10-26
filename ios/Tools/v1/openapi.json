@@ -12146,10 +12146,6 @@
       "description": "Goes up each time it changes: give it when you acknowledge or dismiss it.",
       "format": "int64",
       "type": "string"
-     },
-     "workflow": {
-      "$ref": "#/components/schemas/WorkflowId",
-      "description": "The workflow that put it there: a needs_you step's card, a draft waiting, or its failing (MB-657)."
      }
     },
     "type": "object"

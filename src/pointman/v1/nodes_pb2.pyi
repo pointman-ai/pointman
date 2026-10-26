@@ -210,6 +210,20 @@ class Machine(_message.Message):
     devices: _containers.RepeatedScalarFieldContainer[str]
     def __init__(self, name: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., state: _Optional[_Union[Machine.State, str]] = ..., fingerprint: _Optional[str] = ..., approved_fingerprint: _Optional[str] = ..., sent_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., approved_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., approved_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., key: _Optional[str] = ..., devices: _Optional[_Iterable[str]] = ...) -> None: ...
 
+class MachineSummary(_message.Message):
+    __slots__ = ("name", "state", "online", "last_seen_at", "platform")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    ONLINE_FIELD_NUMBER: _ClassVar[int]
+    LAST_SEEN_AT_FIELD_NUMBER: _ClassVar[int]
+    PLATFORM_FIELD_NUMBER: _ClassVar[int]
+    name: _ids_pb2.MachineId
+    state: Machine.State
+    online: bool
+    last_seen_at: _timestamp_pb2.Timestamp
+    platform: str
+    def __init__(self, name: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., state: _Optional[_Union[Machine.State, str]] = ..., online: _Optional[bool] = ..., last_seen_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., platform: _Optional[str] = ...) -> None: ...
+
 class Health(_message.Message):
     __slots__ = ("machine", "reported_at", "stale", "parts", "summary")
     class Action(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):

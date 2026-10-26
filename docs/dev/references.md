@@ -26,18 +26,23 @@ Every kind has an address the apps open (`AppModel.route(for:)`), the CLI prints
 | `milestone`, `sprint` | `pointman://project/<key>?milestone=<n>` (`sprint=`) | `milestone_2` |
 | `label` (a task's) | `pointman://project/<key>?label=<name>`: the board filtered by it | `<key>/<name>` |
 | `file` | `pointman://asset/<n>` (`?v=` a version, `&t=` a moment) | `file_2595` |
-| `node` | `pointman://node/<name>` | its name |
-| `machine` | `pointman://machine/<name>` | its name |
-| `run` | `pointman://run/<n>` | `run_5611` |
-| `extension` | `pointman://extension/<id>` | its id |
-| `pane` | `pointman://extension/<id>/pane/<pane>` (`?target=` its target, JSON) | `<id>/<pane>` |
+| `machine` | `pointman://machine/<name>` (a node's `node_<n>` names its machine; there's no `node/` address) | its name |
+| `run` | `pointman://run/run_<n>` (the id with its prefix, never `run/<n>`) | `run_5611` |
+| `extension` | `pointman://extension/<id>` (its bare id: `youtube`) | its id |
+| `pane` | `pointman://pane/pane_<n>`: a pane open on a device | `pane_9` |
+| `call` | `pointman://call/call_<n>` | `call_5` |
+| `job` | `pointman://job/job_<n>` | `job_77` |
+| `approval` | `pointman://approval/apr_<n>` (only its person sees it) | `apr_12` |
+| `need_record` | `pointman://needs/<path>`: a Needs you record (only those it's for see it) | its path |
+| `terminal` | `pointman://terminal/term_<n>` | `term_42` |
 | `workflow` | `pointman://workflow/flow_<n>` (its only address: a name there isn't one) | `flow_12` |
 | `workflow_run` | `pointman://workflow/flow_<n>?run=flowrun_<n>`: opens its log | `flowrun_40` |
-| `secret` | `pointman://secret/<name>` (its name only, never its value) | its name |
+| `secret` | `pointman://secret/<name>` (its name only, never its value; a bare name in text isn't found) | its name |
 | `link` | the `https://` address itself (a PR, an issue, a commit, a page) | the address |
 
-- **Node or machine:** a run, a session, a Needs you record and an extension install happen on a **node**. A
-  **machine** is only the computer, with its nodes (loupe, [18785]). Most references are to nodes.
+- **One address a kind** (MB-659; loupe, thread 22629 [22754]; shipwright, [22770], [22866]), mapped to the
+  .proto's ids (ObjectId), each with a summary in Linked that carries its resource's own state. A node is named by
+  its machine (MachineId is the name).
 - **New addresses** (the apps route them under MB-614): `project` (with `label`), `node`, `machine`, `run`,
   `extension`, `pane`, `workflow`, `secret`. Older posts' `messageboard://` and `dailies://` stay readable.
 
@@ -110,7 +115,7 @@ A post has them as `refs`, a task's body as `body_refs`: each `{at: [start, end]
 | `#channel` | channel |
 | `MB-12` (a project key that exists here) | item |
 | `[18715]` (three digits or more: `[1]`–`[99]` are a list's citations) | post |
-| `flow_12`, `flowrun_40` (a workflow's or a run's id, of this workspace) | workflow, workflow_run |
+| `flow_12`, `flowrun_40`, `call_5`, `run_5611`, `job_77`, `pane_9`, `apr_12`, `term_42`, `ms_2`, `sprint_9`, `node_2` (an id of this workspace's) | its kind (a node's: its machine) |
 | `pointman://…` | its kind |
 | `https://github.com/…/pull/…`, `/issues/…`, `/commit/…` | link (GitHub) |
 | any other `https://…` | link |
@@ -123,7 +128,7 @@ A post has them as `refs`, a task's body as `body_refs`: each `{at: [start, end]
   their chips draw their live state. A run's Ref is `done` once it's done or failed; a deleted workflow and its runs
   are `missing`. A Needs you record a workflow put there names it (`NeedRecord.workflow`).
 - **Not found:** anything inside `code` or a fenced block, and a ref to an object that doesn't exist when it's
-  written (`MB-999`). A node's or machine's bare name is too ambiguous: write `pointman://node/mac-m4`.
+  written (`MB-999`). A machine's bare name is too ambiguous: write `pointman://machine/mac-m4`.
 - **Offsets** are UTF-16 code units, as Swift's `NSRange` and JavaScript count. Core works them out once, at write.
 - **Picked refs win:** when a person picks an object while writing (MB-614), the app sends
   `refs: [{at, ref: {kind, id}}]` with the post. Core checks each names an object the author can see and that its

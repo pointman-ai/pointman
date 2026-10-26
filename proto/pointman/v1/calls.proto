@@ -61,6 +61,18 @@ message Call {
   }
 }
 
+// What a call's chip draws (MB-659): its thread, its state, who's in it now (or was, once it's ended) and when.
+message CallSummary {
+  CallId id = 1;
+  ThreadId thread = 2;
+  Call.State state = 3;
+  Call.EndReason end_reason = 4;
+  // Who's in it now while it's live; everyone who was, once it's ended (an ended call nobody joined was missed).
+  repeated MemberId members = 5;
+  google.protobuf.Timestamp started_at = 6;
+  optional google.protobuf.Timestamp ended_at = 7;
+}
+
 // One member of a call now, as its node reports them.
 message CallMember {
   option (google.api.resource) = {

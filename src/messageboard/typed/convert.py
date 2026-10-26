@@ -10,17 +10,24 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from google.api import field_behavior_pb2
 from google.protobuf import duration_pb2, timestamp_pb2
 
-from pointman.v1 import (common_pb2, conversations_pb2, files_pb2, ids_pb2, people_pb2, projects_pb2, text_pb2,
-                         workflows_pb2)
+from pointman.v1 import (agents_pb2, approvals_pb2, attention_pb2, calls_pb2, common_pb2, conversations_pb2,
+                         extensions_pb2, files_pb2, ids_pb2, jobs_pb2, nodes_pb2, panes_pb2, people_pb2, projects_pb2,
+                         secrets_pb2, terminals_pb2, text_pb2, workflows_pb2)
 
 from ..server.v1.common import encode
 
 ID_KINDS = {"pointman.v1.MemberId": "member", "pointman.v1.ChannelId": "channel", "pointman.v1.ThreadId": "thread",
             "pointman.v1.PostId": "post", "pointman.v1.FileId": "file", "pointman.v1.TaskId": "item",
             "pointman.v1.EpicId": "item", "pointman.v1.ProjectId": "item", "pointman.v1.WorkflowId": "workflow",
-            "pointman.v1.WorkflowRunId": "workflow_run"}
+            "pointman.v1.WorkflowRunId": "workflow_run", "pointman.v1.InitiativeId": "item",
+            "pointman.v1.MilestoneId": "milestone", "pointman.v1.SprintId": "sprint", "pointman.v1.MachineId": "machine",
+            "pointman.v1.RunId": "run", "pointman.v1.ExtensionId": "extension", "pointman.v1.PaneId": "pane",
+            "pointman.v1.CallId": "call", "pointman.v1.JobId": "job", "pointman.v1.ApprovalId": "approval",
+            "pointman.v1.NeedRecordId": "need_record", "pointman.v1.TerminalId": "terminal",
+            "pointman.v1.SecretName": "secret"}
 WHOLE = {"pointman.v1.Post": "post", "pointman.v1.Thread": "thread", "pointman.v1.Channel": "channel",
          "pointman.v1.Member": "member", "pointman.v1.Workflow": "workflow", "pointman.v1.WorkflowRun": "workflow_run"}
 LEVELS = {"task": ("task", ids_pb2.TaskId, "task"), "epic": ("epic", ids_pb2.EpicId, "epic"),
@@ -187,7 +194,11 @@ OBJECTS = {"person": ("member", ids_pb2.MemberId), "agent": ("member", ids_pb2.M
            "channel": ("channel", ids_pb2.ChannelId), "thread": ("thread", ids_pb2.ThreadId),
            "post": ("post", ids_pb2.PostId), "file": ("file", ids_pb2.FileId), "run": ("run", ids_pb2.RunId),
            "sprint": ("sprint", ids_pb2.SprintId), "machine": ("machine", ids_pb2.MachineId),
-           "workflow": ("workflow", ids_pb2.WorkflowId), "workflow_run": ("workflow_run", ids_pb2.WorkflowRunId)}
+           "workflow": ("workflow", ids_pb2.WorkflowId), "workflow_run": ("workflow_run", ids_pb2.WorkflowRunId),
+           "call": ("call", ids_pb2.CallId), "job": ("job", ids_pb2.JobId), "approval": ("approval", ids_pb2.ApprovalId),
+           "pane": ("pane", ids_pb2.PaneId), "terminal": ("terminal", ids_pb2.TerminalId),
+           "need_record": ("need_record", ids_pb2.NeedRecordId), "extension": ("extension", ids_pb2.ExtensionId),
+           "secret": ("secret", ids_pb2.SecretName)}
 STATES = {"open": text_pb2.TextRef.STATE_OPEN, "done": text_pb2.TextRef.STATE_DONE,
           "missing": text_pb2.TextRef.STATE_MISSING, "no_access": text_pb2.TextRef.STATE_NO_ACCESS}
 
@@ -256,10 +267,33 @@ def items_of(qs) -> list[int]:
 # ---------------------------------------------------------------- Linked
 
 
+_OWN: dict = {}
+
+
+def own(d) -> tuple[str, object] | None:
+    """A resource's own id, its IDENTIFIER field (Job.id, Machine.name, Secret.name), as (kind, field): an answer
+    holding it whole doesn't summarise it again (MB-659; shipwright, 22629 [22866]). Only its own id type's (JobId
+    on a Job): a record keyed by another's id (a Follow by its PostId, an agent's settings by its MemberId) isn't
+    that one, and its summary still comes beside it."""
+    if d.full_name not in _OWN:
+        f = next((f for f in d.fields if field_behavior_pb2.IDENTIFIER
+                  in f.GetOptions().Extensions[field_behavior_pb2.field_behavior]), None)
+        if f is not None and f.message_type is not None and f.message_type.name != d.name + "Id":
+            f = None
+        kind = None if f is None else ID_KINDS.get(f.message_type.full_name) if f.message_type else \
+            {"pointman.v1.Secret": "secret"}.get(d.full_name)
+        _OWN[d.full_name] = (kind, f) if kind else None
+    return _OWN[d.full_name]
+
+
 def walk(m, found: dict, present: dict) -> None:
     kind = WHOLE.get(m.DESCRIPTOR.full_name)
     if kind and m.HasField("id"):
         present[kind].add(m.id.value)
+    if (mine := own(m.DESCRIPTOR)) and mine[0] != "item":    # (an item's summary is sent beside it, as before)
+        value = getattr(m, mine[1].name)
+        if mine[1].message_type is None or m.HasField(mine[1].name):
+            present[mine[0]].add(value if isinstance(value, str) else value.value)
     fields = m.DESCRIPTOR.fields_by_name   # a file at a version (a pinned FileRef, a ThreadFile): that version's summary
     if ("file" in fields and "version" in fields and fields["file"].message_type is not None
             and fields["file"].message_type.full_name == "pointman.v1.FileId" and m.HasField("file")
@@ -374,7 +408,7 @@ def linked(x, *messages) -> common_pb2.Linked:
         for vid in shown:
             out.files.append(file_summary(attached_file(r["id"], r["title"], r["kind"], versions.get(vid))))
     item_ids = sorted({number(i) for i in found["item"]} - {None})
-    for r in c.execute(f"""SELECT id, level, kind, ref, title, state, category FROM items
+    for r in c.execute(f"""SELECT id, level, kind, ref, title, state, category, archived_at FROM items
                            WHERE id IN ({marks(item_ids)}) AND workspace_id = ? ORDER BY id""",
                        (*item_ids, w.id)) if item_ids else []:
         state = projects_pb2.State(kind=r["kind"], name=r["state"],
@@ -384,7 +418,12 @@ def linked(x, *messages) -> common_pb2.Linked:
         elif r["level"] == "epic":
             out.epics.add(id=ids_pb2.EpicId(value=f"epic_{r['id']}"), ref=r["ref"] or "", title=r["title"], state=state)
         elif r["level"] == "project":
-            out.projects.add(id=ids_pb2.ProjectId(value=f"project_{r['id']}"), key=r["ref"] or "", title=r["title"])
+            out.projects.add(id=ids_pb2.ProjectId(value=f"project_{r['id']}"), key=r["ref"] or "", title=r["title"],
+                             archived=r["archived_at"] is not None)
+        elif r["level"] == "initiative":
+            out.initiatives.add(id=ids_pb2.InitiativeId(value=f"init_{r['id']}"), ref=r["ref"] or "", title=r["title"],
+                                state=state)
+    kind_summaries(x, out, found, present)
     workflow_summaries(c, w.id, out, sorted({number(f) for f in found["workflow"] - present["workflow"]} - {None}),
                        sorted({number(r) for r in found["workflow_run"] - present["workflow_run"]} - {None}))
     return out
@@ -420,10 +459,160 @@ def workflow_summaries(c, ws: int, out: common_pb2.Linked, flows: list[int], run
                               state=state_of(Run.State, r["state"]), at=stamp(r["updated_at"]))
 
 
-def state_of(enum, word: str | None) -> int:
+KEY = {"call": "call", "run": "run", "job": "job", "approval": "apr", "pane": "pane", "terminal": "term",
+       "milestone": "ms", "sprint": "sprint"}     # a kind's id prefix in the .proto (ms_2), where its id has a number
+
+
+def kind_summaries(x, out: common_pb2.Linked, found: dict, present: dict) -> None:
+    """refkinds' summaries (MB-659): every one the answer names and doesn't hold whole, that the reader may see, each
+    with its resource's own state; one statement a kind (refkinds.load)."""
+    from ..server import refkinds
+
+    c, w, me = x.c, x.w, x.p.member_id
+    stamp_of = lambda t: stamp(t) if t is not None else None   # noqa: E731
+    for kind in ("milestone", "sprint", "machine", "run", "extension", "pane", "call", "job", "approval",
+                 "need_record", "terminal", "secret"):
+        values = found.get(kind, set()) - present.get(kind, set())
+        keys = {str(number(v)) for v in values if number(v) is not None} if kind in KEY else set(values)
+        rows = refkinds.load(c, w.id, kind, keys, me)
+        rows = {k: r for k, r in sorted(rows.items()) if refkinds.sees(c, kind, r, w.id, me, None)}
+        if not rows:
+            continue
+        add = KIND_SUMMARY[kind]
+        for k, r in rows.items():
+            add(x, out, k, r, stamp_of)
+
+
+def _machine(x, out, k, r, at):
+    """Online as needs.online_machines says: on the stream, or heard in the last OFFLINE seconds (refkinds.load)."""
+    from ..server import db as core_db, needs, vault
+    since = core_db.now() - needs.OFFLINE
+    online = k in needs.streaming() or any(t is not None and t > since for t in (r["last_seen"], r["reported_at"]))
+    s = out.machines.add(name=ids_pb2.MachineId(value=k), online=online,
+                         state=state_of(nodes_pb2.Machine.State, vault.key_status(r)) if r["public_key"] else 0)
+    if r["last_seen"] is not None:
+        s.last_seen_at.CopyFrom(at(r["last_seen"]))
+
+
+def _run(x, out, k, r, at):
+    s = out.runs.add(id=ids_pb2.RunId(value=f"run_{k}"), agent=member(r["member_id"]),
+                     state=state_of(agents_pb2.Run.State, r["status"]), started_at=at(r["started_at"]))
+    if r["thread_id"]:
+        s.thread.value = encode("thread", r["thread_id"])
+    if r["activity"]:
+        s.activity = r["activity"]
+    if r["finished_at"] is not None:
+        s.finished_at.CopyFrom(at(r["finished_at"]))
+
+
+def _extension(x, out, k, r, at):
+    s = out.extensions.add(id=ids_pb2.ExtensionId(value=k), name=r["name"])
+    listed = getattr(x, "_extensions", None)
+    if listed is None and getattr(x, "request", None) is not None:
+        from ..server.v1 import extensions as v1_ext
+        listed = x._extensions = {e.id: e for e in v1_ext.list_workspace_extensions(x.request, w=x.w, p=x.p, c=x.c)}
+    if e := (listed or {}).get(k):
+        s.state = state_of(extensions_pb2.Extension.State, e.state)
+        if getattr(e, "version", None):
+            s.version = e.version
+
+
+def _pane(x, out, k, r, at):
+    out.panes.add(id=ids_pb2.PaneId(value=f"pane_{k}"), extension=ids_pb2.ExtensionId(value=r["extension"]),
+                  open=r["pane"], title=r["title"] or None, machine=ids_pb2.MachineId(value=r["machine"]),
+                  state=panes_pb2.Pane.STATE_CLOSED if r["closed_at"] else panes_pb2.Pane.STATE_OPEN)
+
+
+def _call(x, out, k, r, at):
+    live = r["state"] != "ended"
+    who = x.c.execute("SELECT member_id FROM call_members WHERE call_id = ? ORDER BY joined_at" if live else
+                      "SELECT member_id FROM call_joined WHERE call_id = ? ORDER BY id", (int(k),)).fetchall()
+    s = out.calls.add(id=ids_pb2.CallId(value=f"call_{k}"), thread=ids_pb2.ThreadId(value=encode("thread", r["thread_id"])),
+                      state=state_of(calls_pb2.Call.State, r["state"]), members=[member(m[0]) for m in who],
+                      started_at=at(r["started_at"]))
+    if r["end_reason"]:
+        s.end_reason = state_of(calls_pb2.Call.EndReason, r["end_reason"], "END_REASON_")
+    if r["ended_at"] is not None:
+        s.ended_at.CopyFrom(at(r["ended_at"]))
+
+
+def _job(x, out, k, r, at):
+    s = out.jobs.add(id=ids_pb2.JobId(value=f"job_{k}"), kind=r["kind"], state=state_of(jobs_pb2.Job.State, r["status"]),
+                     updated_at=at(r["updated_at"]))
+    if r["progress"] is not None:
+        s.progress = r["progress"]
+    if r["message"]:
+        s.message = r["message"]
+    if r["machine"]:
+        s.machine.value = r["machine"]
+
+
+def _approval(x, out, k, r, at):
+    from ..server.refkinds import approval_state
+    out.approvals.add(id=ids_pb2.ApprovalId(value=f"apr_{k}"), kind=state_of(approvals_pb2.Approval.Kind, r["kind"],
+                                                                              "KIND_"),
+                      state=state_of(approvals_pb2.Approval.State, approval_state(r)), summary=r["summary"],
+                      person=member(r["person_id"]), expires_at=at(r["expires_at"]))
+
+
+def _need_record(x, out, k, r, at):
+    marks = {t: x.c.execute(f"SELECT version FROM {t} WHERE member_id = ? AND workspace_id = ? AND id = ?",
+                            (x.p.member_id, x.w.id, k)).fetchone() for t in ("needs_seen", "needs_dismissed")}
+    seen_v, gone_v = ((m[0] if m else 0) for m in (marks["needs_seen"], marks["needs_dismissed"]))
+    s = out.need_records.add(id=ids_pb2.NeedRecordId(value=k), state=state_of(attention_pb2.NeedRecord.State, r["state"]),
+                             dismissed=gone_v >= r["version"] or (r["state"] == "done" and seen_v >= r["version"]))
+    if r["title"]:
+        s.title = r["title"]
+    if r["app"]:
+        s.app = r["app"]
+
+
+def _terminal(x, out, k, r, at):
+    s = out.terminals.add(id=ids_pb2.TerminalId(value=f"term_{k}"), machine=ids_pb2.MachineId(value=r["machine"]),
+                          kind=state_of(terminals_pb2.Terminal.Kind, r["kind"], "KIND_"), live=r["closed_at"] is None)
+    if r["agent"]:
+        s.agent.CopyFrom(member(r["agent"]))
+    if r["folder"]:
+        s.folder = r["folder"]
+
+
+def _secret(x, out, k, r, at):
+    from ..server import vault
+    cur = r.get("current") or {}
+    s = out.secrets.add(name=ids_pb2.SecretName(value=k), shared=k in vault.usable(x.c, [k], x.p.member_id),
+                        status=state_of(secrets_pb2.SecretVersion.Status, cur.get("status"), "STATUS_"),
+                        expired=bool(cur.get("expires_at") and cur["expires_at"] < __import__("time").time()))
+    if cur.get("version") is not None:
+        s.version = cur["version"]
+
+
+def _milestone(x, out, k, r, at):
+    from datetime import date
+    s = out.milestones.add(id=ids_pb2.MilestoneId(value=f"ms_{k}"), title=r["title"],
+                           project=ids_pb2.ProjectId(value=f"project_{r['project_id']}"))
+    for f in ("target", "deadline"):
+        if r[f]:
+            d = date.fromisoformat(r[f])
+            getattr(s, f).year, getattr(s, f).month, getattr(s, f).day = d.year, d.month, d.day
+
+
+def _sprint(x, out, k, r, at):
+    from datetime import date
+    s = out.sprints.add(id=ids_pb2.SprintId(value=f"sprint_{k}"), name=r["name"])
+    for f in ("start", "finish"):
+        d = date.fromisoformat(r[f])
+        getattr(s, f).year, getattr(s, f).month, getattr(s, f).day = d.year, d.month, d.day
+
+
+KIND_SUMMARY = {"machine": _machine, "run": _run, "extension": _extension, "pane": _pane, "call": _call, "job": _job,
+                "approval": _approval, "need_record": _need_record, "terminal": _terminal, "secret": _secret,
+                "milestone": _milestone, "sprint": _sprint}
+
+
+def state_of(enum, word: str | None, prefix: str = "STATE_") -> int:
     """A state core keeps as a word (waiting) as its enum's value (STATE_WAITING); unspecified for one it doesn't
     know."""
     try:
-        return enum.Value("STATE_" + (word or "").upper())
+        return enum.Value(prefix + (word or "").upper())
     except ValueError:
         return 0

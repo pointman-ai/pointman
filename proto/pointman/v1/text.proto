@@ -17,8 +17,8 @@ message TextRef {
   int32 end = 3;
   // The text there, as written.
   string written = 4;
-  // What it names; unset when you can't see it, or when its kind has no id type in ObjectId yet (a label, a node, an
-  // extension, a pane, a secret): then only `written` shows.
+  // What it names; unset when you can't see it, or when its kind has no id type in ObjectId (a label): then only
+  // `written` shows. A node is named by its machine (MB-659).
   ObjectId object = 5;
   // Whether what it names is still there for you.
   State state = 6;
