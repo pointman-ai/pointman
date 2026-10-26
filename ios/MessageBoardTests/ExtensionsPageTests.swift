@@ -1,0 +1,366 @@
+import ImageIO
+import SwiftUI
+import UniformTypeIdentifiers
+import XCTest
+#if os(macOS)
+@testable import Message_Board
+#else
+@testable import MessageBoard
+#endif
+
+/// The extensions manager as VS Code's (EXT-89; James, thread 9921 [21896]: "without searching I think it should only
+/// display what you currently have installed, then you search for more"): with nothing searched, only what's installed,
+/// each with its card's icon (its monogram where there's none), version, machines and update, and no marketplace list
+/// asked for; words, a filter or Browse give the marketplace's results in its place; clearing the search brings the
+/// installed list back. Installed ones' cards come from their publishers', matched by id. Shared with the Mac.
+@MainActor
+final class ExtensionsPageTests: XCTestCase {
+    override func setUp() async throws {
+        ExtensionsPageIndex.reset()
+        URLProtocol.registerClass(ExtensionsPageIndex.self)
+    }
+
+    override func tearDown() async throws {
+        URLProtocol.unregisterClass(ExtensionsPageIndex.self)
+        ExtensionsProbe.on = false
+        ExtensionsProbe.seen = nil
+    }
+
+    // MARK: the store
+
+    /// Nothing searched: no list, and nothing asked of the index. Words, a filter or Browse each ask; clearing forgets
+    /// what was found and asks nothing.
+    func testWithNothingSearchedTheIndexIsntAsked() async throws {
+        let store = MarketplaceStore(client: ExtensionsPageIndex.client)
+        XCTAssertFalse(store.isSearching)
+        store.search()
+        store.refresh()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(ExtensionsPageIndex.lists(), [], "the installed list: no marketplace list")
+        XCTAssertNil(store.answered)
+
+        store.query.q = "pane"
+        XCTAssertTrue(store.isSearching)
+        store.search()
+        try await waitFor { store.answered != nil }
+        XCTAssertEqual(store.cards.map(\.id), ["cam", "rota", "screen", "kanji"])
+
+        store.clear()
+        XCTAssertFalse(store.isSearching)
+        XCTAssertEqual(store.query, Marketplace.Query())
+        XCTAssertTrue(store.cards.isEmpty, "the next search doesn't show these first")
+        XCTAssertNil(store.answered)
+
+        store.browse()
+        XCTAssertTrue(store.isSearching)
+        try await waitFor { store.answered == Marketplace.Query() }
+        XCTAssertEqual(store.cards.count, ExtensionsPageIndex.cards.count, "Browse: every card, no words")
+
+        store.clear()
+        store.query.tiers = [.community]
+        XCTAssertTrue(store.isSearching, "a filter asks for the marketplace")
+        store.search()
+        try await waitFor { store.answered?.tiers == [.community] }
+        XCTAssertEqual(store.cards.map(\.id), ["kanji", "pomodoro"])
+        store.query.tiers = []
+        store.query.kind = "client"
+        XCTAssertTrue(store.isSearching)
+        store.query.kind = nil
+        XCTAssertFalse(store.isSearching)
+
+        XCTAssertEqual(ExtensionsPageIndex.lists(), ["/v1/marketplace/extensions?q=pane", "/v1/marketplace/extensions",
+                                                     "/v1/marketplace/extensions?tier=community"])
+    }
+
+    /// Installed ones' cards come from their publishers', once each until a refresh: by id, a client's too, never an MCP
+    /// server made here that shares a card's id; one the index has no icon for draws its monogram.
+    func testInstalledOnesCardsComeFromTheirPublishers() async throws {
+        let list = try Typed.extensions(Self.workspace)
+        let store = MarketplaceStore(client: ExtensionsPageIndex.client)
+        await store.loadOwned(list)
+        XCTAssertEqual(ExtensionsPageIndex.publishers().sorted(), ["/v1/marketplace/publishers/lumen-dev",
+                                                                   "/v1/marketplace/publishers/pointman-ai"])
+        func named(_ id: String) throws -> BoardV1.Extension { try XCTUnwrap(list.first { $0.id == id }) }
+        XCTAssertEqual(store.card(for: try named("cam"))?.icon, "https://extpage.invalid/v1/marketplace/icons/pointman-ai/cam.png")
+        XCTAssertEqual(store.card(for: try named("darksky"))?.path, "lumen-dev/darksky")
+        XCTAssertEqual(store.card(for: try named("codex"))?.kind, "client", "a client's card, by id")
+        XCTAssertNil(store.card(for: try named("linear")), "an MCP server made here isn't the marketplace's Linear")
+        let resolve = try XCTUnwrap(store.card(for: try named("resolve")))
+        XCTAssertNil(resolve.icon, "the index has none: its monogram")
+        XCTAssertEqual(Marketplace.monogram(try named("resolve").name, id: "resolve"), "DR")
+        XCTAssertEqual(Marketplace.monogram("linear", id: "linear"), "L")
+        let rota = try XCTUnwrap(store.card(for: try named("rota")))
+        XCTAssertEqual(Marketplace.standing(rota, in: list), .update(from: "0.12.0", to: "0.13.0"), "an update waits")
+        XCTAssertEqual(store.card("pointman-ai/rota")?.version, "0.13.0", "U on an installed row finds its card")
+
+        await store.loadOwned(list)
+        XCTAssertEqual(ExtensionsPageIndex.publishers().count, 2, "asked once each")
+        store.refresh()
+        await store.loadOwned(list)
+        XCTAssertEqual(ExtensionsPageIndex.publishers().count, 4, "a refresh asks again")
+        XCTAssertEqual(ExtensionsPageIndex.lists(), [], "and no marketplace list, nothing searched")
+
+        XCTAssertEqual(list.compactMap(Marketplace.publisher(of:)).sorted(),
+                       ["jdoe", "lumen-dev", "pointman-ai", "pointman-ai", "pointman-ai", "pointman-ai"], "none for the MCP server")
+    }
+
+    // MARK: the page
+
+    /// On screen: the installed list (no marketplace list asked), each row's icon; typing gives the results in its place,
+    /// each Installed, Update or Install; clearing brings the installed list back; Browse lists the marketplace.
+    func testTheListIsWhatsInstalledUntilYouSearch() async throws {
+        let model = try await workspaceModel()
+        let store = MarketplaceStore(client: ExtensionsPageIndex.client)
+        ExtensionsProbe.on = true
+        let shown = try host(ExtensionsManager(focusWhen: false, store: store), model: model, size: CGSize(width: 420, height: 760))
+        defer { shown.close() }
+        func seen() -> ExtensionsProbe.Seen? { ExtensionsProbe.seen }
+
+        // as Settings orders them: by name, capitals first
+        let installed = ["installed:cam", "installed:codex", "installed:resolve", "installed:darksky", "installed:rota", "installed:linear"]
+        try await waitFor({ seen()?.rows == installed && seen()?.icons["cam"]?.isEmpty == false }, seconds: 5)
+        XCTAssertEqual(seen()?.searching, false)
+        XCTAssertEqual(seen()?.icons, ["cam": "https://extpage.invalid/v1/marketplace/icons/pointman-ai/cam.png",
+                                       "darksky": "https://extpage.invalid/v1/marketplace/icons/lumen-dev/darksky.png",
+                                       "resolve": "", "rota": "https://extpage.invalid/v1/marketplace/icons/pointman-ai/rota.png",
+                                       "codex": "https://extpage.invalid/v1/marketplace/icons/pointman-ai/codex.png", "linear": ""])
+        XCTAssertEqual(ExtensionsPageIndex.lists(), [], "nothing searched: no marketplace list")
+
+        store.query.q = "pane"
+        try await waitFor({ seen()?.rows.first == "market:pointman-ai/cam" }, seconds: 5)
+        XCTAssertEqual(seen()?.rows, ["market:pointman-ai/cam", "market:pointman-ai/rota", "market:pointman-ai/screen", "market:kat-codes/kanji"],
+                       "the results in the list's place, not under it")
+        XCTAssertEqual(seen()?.searching, true)
+        let states = store.cards.map { Marketplace.standing($0, in: model.extensions) }
+        XCTAssertEqual(states, [.installed("0.2.0"), .update(from: "0.12.0", to: "0.13.0"), .available, .available])
+
+        store.clear()
+        try await waitFor({ seen()?.rows == installed }, seconds: 3)
+        XCTAssertEqual(seen()?.searching, false)
+
+        store.browse()
+        try await waitFor({ seen()?.rows.count == ExtensionsPageIndex.cards.count }, seconds: 5)
+        XCTAssertEqual(seen()?.browsing, true)
+        XCTAssertEqual(ExtensionsPageIndex.lists().last, "/v1/marketplace/extensions", "Browse: no words")
+        store.clear()
+        try await waitFor({ seen()?.rows == installed }, seconds: 3)
+    }
+
+    // MARK: renders
+
+    /// The installed list and a search, by day and by night, on this device (iPhone, iPad or the Mac, wide: a page beside
+    /// the list), as PNGs in MARKET_PROOF_DIR (TEST_RUNNER_MARKET_PROOF_DIR on iOS). Skipped without it.
+    func testRenderTheInstalledListAndASearch() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["MARKET_PROOF_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("MARKET_PROOF_DIR not set")
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let model = try await workspaceModel()
+        #if os(macOS)
+        let device = "mac", size = CGSize(width: 1040, height: 700)
+        #else
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone", size = CGSize.zero     // the screen's
+        #endif
+        for dark in [false, true] {
+            for search in ["", "pane"] {
+                let store = MarketplaceStore(client: Marketplace.Client(base: ExtensionsPageIndex.base))
+                store.query.q = search
+                let view = NavigationStack {
+                    ExtensionsManager(focusWhen: false, store: store).navigationTitle("Extensions")
+                    #if os(iOS)
+                        .navigationBarTitleDisplayMode(.inline)
+                    #endif
+                }
+                let shown = try host(view, model: model, size: size, dark: dark)
+                try await Task.sleep(for: .seconds(4))                     // the list, the cards, a page and the icons
+                let name = "\(device)-extpage-\(search.isEmpty ? "installed" : "search")-\(dark ? "night" : "day").png"
+                try shown.png().write(to: dir.appendingPathComponent(name))
+                print("render:", dir.appendingPathComponent(name).path)
+                shown.close()
+            }
+        }
+    }
+
+    // MARK: the workspace
+
+    /// Camera and Rota on both machines (Rota a release behind on one), Dark Sky from another publisher, DaVinci Resolve
+    /// (no icon in the index), Codex CLI (a client), an MCP server named like the marketplace's Linear, and Pomodoro only
+    /// in the catalogue (not installed).
+    static let workspace = """
+    {"extensions": [
+      {"id": {"value": "cam"}, "name": "Camera", "version": "0.2.0", "source": {"repo": "pointman-ai/pointman-cam"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "version": "0.2.0", "state": "running"}, {"node": {"value": "nixos"}, "machine": {"value": "nixos"}, "via": "VIA_STREAM", "version": "0.2.0", "state": "running"}]},
+      {"id": {"value": "rota"}, "name": "Rota", "version": "0.13.0", "source": {"repo": "pointman-ai/pointman-rota"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "version": "0.12.0", "state": "running"}, {"node": {"value": "nixos"}, "machine": {"value": "nixos"}, "via": "VIA_STREAM", "version": "0.13.0", "state": "running"}]},
+      {"id": {"value": "darksky"}, "name": "Dark Sky", "version": "1.2.0", "source": {"repo": "lumen-dev/pointman-darksky"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "version": "1.2.0", "state": "running"}]},
+      {"id": {"value": "resolve"}, "name": "DaVinci Resolve", "version": "0.10.0", "source": {"repo": "pointman-ai/pointman-resolve"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "version": "0.10.0", "state": "running"}]},
+      {"id": {"value": "codex"}, "name": "Codex CLI", "version": "0.2.0", "kind": "KIND_CLIENT", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"value": "nixos"}, "machine": {"value": "nixos"}, "via": "VIA_STREAM", "version": "0.2.0", "state": "installed"}]},
+      {"id": {"value": "linear"}, "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "mcpServer": {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}},
+      {"id": {"value": "pomodoro"}, "name": "Pomodoro", "version": "0.3.0", "source": {"repo": "jdoe/pointman-pomodoro"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE"}]}
+    """
+
+    /// A model whose core answers the workspace above, its two machines online.
+    private func workspaceModel() async throws -> AppModel {
+        let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_extpage_\(UUID().uuidString)")
+        BoardV1.answer(api, with: StubTransport { _, path, _ in
+            if path.hasSuffix("/me") {
+                return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+            }
+            if path.components(separatedBy: "?")[0].hasSuffix("/extensions") { return (200, Data(Self.workspace.utf8)) }
+            return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+        })
+        let model = AppModel(api: api)
+        model.nodes = [NodeInfo(node: "mac-m4", machine: "mac-m4", via: "stream", online: true),
+                       NodeInfo(node: "nixos", machine: "nixos", via: "stream", online: true)]
+        await model.refreshExtensions()
+        XCTAssertEqual(model.extensions?.count, 7)
+        return model
+    }
+
+    // MARK: helpers
+
+    /// A view on screen in a window of its own, by day or by night, until `close()`.
+    private struct Shown {
+        #if os(macOS)
+        let window: NSWindow
+        let host: NSView
+        func png() throws -> Data {
+            host.layoutSubtreeIfNeeded()
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        }
+        func close() { window.orderOut(nil) }
+        #else
+        let window: UIWindow
+        func png() throws -> Data {
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            return try XCTUnwrap(image.pngData())
+        }
+        func close() { window.isHidden = true }
+        #endif
+    }
+
+    private func host(_ view: some View, model: AppModel, size: CGSize, dark: Bool = false) throws -> Shown {
+        let root = view.environment(model).lookScheme()
+        #if os(macOS)
+        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: size.width, height: size.height), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let host = NSHostingView(rootView: root.frame(width: size.width, height: size.height)
+            .background(Color(nsColor: .windowBackgroundColor)))
+        window.contentView = host
+        window.orderFront(nil)
+        return Shown(window: window, host: host)
+        #else
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        window.overrideUserInterfaceStyle = dark ? .dark : .light
+        window.rootViewController = UIHostingController(rootView: root)
+        window.makeKeyAndVisible()
+        return Shown(window: window)
+        #endif
+    }
+
+    private func waitFor(_ ok: @escaping () -> Bool, seconds: Double = 3) async throws {
+        let end = Date().addingTimeInterval(seconds)
+        while !ok() {
+            guard Date() < end else { return XCTFail("timed out") }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+}
+
+/// The stand-in index, in this process (URLSession's protocols, so AsyncImage's icons load too) at
+/// https://extpage.invalid: its cards searched by words in the id, name and summary, by tier and kind; publishers'
+/// cards; a page; and a square of colour for each icon. Every request it's asked, kept.
+final class ExtensionsPageIndex: URLProtocol {
+    static let base = URL(string: "https://extpage.invalid")!
+    static var client: Marketplace.Client { Marketplace.Client(base: base) }
+    nonisolated(unsafe) static var asked: [String] = []
+    static let lock = NSLock()
+
+    static func reset() { lock.withLock { asked = [] } }
+    /// the lists asked for, path and query
+    static func lists() -> [String] { lock.withLock { asked.filter { $0.hasPrefix("/v1/marketplace/extensions") && $0.split(separator: "/").count == 3 } } }
+    static func publishers() -> [String] { lock.withLock { asked.filter { $0.hasPrefix("/v1/marketplace/publishers/") } } }
+
+    /// (publisher, id, name, version, tier, kind, icon?, summary)
+    static let cards: [[String: Any]] = [
+        card("pointman-ai", "cam", "Camera", "0.2.0", "official", "process", true, "Stills, clips and a live pane from any camera this machine can see."),
+        card("pointman-ai", "rota", "Rota", "0.13.0", "official", "process", true, "Claude accounts taken in turns, with a pane of who's resting."),
+        card("pointman-ai", "resolve", "DaVinci Resolve", "0.10.0", "official", "process", false, "Edits in Resolve's timeline, planned and undoable."),
+        card("pointman-ai", "screen", "Screen", "0.4.0", "official", "process", true, "Screenshots and a live pane of this machine's screen."),
+        card("pointman-ai", "codex", "Codex CLI", "0.2.0", "official", "client", true, "OpenAI's coding agent, for agents to run on."),
+        card("pointman-ai", "linear", "Linear", "0.5.0", "official", "process", true, "Linear's issues as boards, and their links as pills."),
+        card("lumen-dev", "darksky", "Dark Sky", "1.2.0", "verified", "process", true, "Tonight's sky where your machines are."),
+        card("kat-codes", "kanji", "Kanji", "0.1.1", "community", "process", true, "A kanji a day, in a pane by your thread."),
+        card("jdoe", "pomodoro", "Pomodoro", "0.3.0", "community", "process", false, "Work in 25 minutes, then rest."),
+    ]
+
+    private static func card(_ publisher: String, _ id: String, _ name: String, _ version: String, _ tier: String, _ kind: String,
+                             _ icon: Bool, _ summary: String) -> [String: Any] {
+        ["id": id, "publisher": publisher, "name": name, "repo": "\(publisher)/pointman-\(id)", "summary": summary, "version": version,
+         "tier": tier, "kind": kind, "kinds": [kind], "platforms": ["macos-arm64", "linux-x86_64"], "stars": id.count,
+         "icon": icon ? "\(base.absoluteString)/v1/marketplace/icons/\(publisher)/\(id).png" : NSNull(),
+         "publisher_name": publisher == "pointman-ai" ? "Pointman" : publisher, "updated_at": "2026-10-20T06:20:00Z",
+         "install": "pointman add \(publisher)/pointman-\(id)"]
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == base.host }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        Self.lock.withLock { Self.asked.append(url.path + (url.query.map { "?" + $0 } ?? "")) }
+        let parts = url.path.split(separator: "/").map(String.init)
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func value(_ name: String) -> String { items.first { $0.name == name }?.value ?? "" }
+        var status = 404, data = Data(#"{"message": "No such extension."}"#.utf8), type = "application/json"
+        func json(_ object: Any) { (status, data) = (200, (try? JSONSerialization.data(withJSONObject: object)) ?? Data()) }
+        if url.path.hasSuffix(".png") {
+            (status, data, type) = (200, Self.square(url.path), "image/png")
+        } else if parts == ["v1", "marketplace", "extensions"] {
+            let words = value("q").lowercased(), tiers = Set(value("tier").split(separator: ",").map(String.init)), kind = value("kind")
+            json(["items": Self.cards.filter { c in
+                (words.isEmpty || "\(c["id"]!) \(c["name"]!) \(c["summary"]!)".lowercased().contains(words))
+                    && (tiers.isEmpty || tiers.contains(c["tier"] as! String)) && (kind.isEmpty || c["kind"] as! String == kind)
+            }, "next": NSNull()])
+        } else if parts.count == 4, parts[2] == "publishers" {
+            json(["publisher": parts[3], "extensions": Self.cards.filter { $0["publisher"] as? String == parts[3] }])
+        } else if parts.count == 5, parts[2] == "extensions",
+                  let c = Self.cards.first(where: { $0["publisher"] as? String == parts[3] && $0["id"] as? String == parts[4] }) {
+            json(c.merging(["readme": "# \(c["name"]!)\n\n\(c["summary"]!)",
+                            "versions": [["version": c["version"]!, "tag": "v\(c["version"]!)", "released_at": "2026-10-20T06:20:00Z",
+                                          "notes": "What's new."]], "license": "MIT"]) { $1 })
+        }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": type])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    /// A 128-point square in a colour of the path's own, with a lighter square inside: an icon to see.
+    private static func square(_ path: String) -> Data {
+        let hue = CGFloat(path.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) % 360 }) / 360
+        let side = 128
+        guard let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return Data() }
+        #if os(macOS)
+        let color = NSColor(hue: hue, saturation: 0.55, brightness: 0.85, alpha: 1).cgColor
+        #else
+        let color = UIColor(hue: hue, saturation: 0.55, brightness: 0.85, alpha: 1).cgColor
+        #endif
+        ctx.setFillColor(color)
+        ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        ctx.setFillColor(CGColor(gray: 1, alpha: 0.4))
+        ctx.fill(CGRect(x: 32, y: 32, width: 64, height: 64))
+        let out = NSMutableData()
+        guard let image = ctx.makeImage(), let dest = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil) else { return Data() }
+        CGImageDestinationAddImage(dest, image, nil)
+        CGImageDestinationFinalize(dest)
+        return out as Data
+    }
+}

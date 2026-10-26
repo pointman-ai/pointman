@@ -298,7 +298,7 @@ struct ExtensionsManager: View {
     #if DEBUG
     private var probeSeen: ExtensionsProbe.Seen {
         ExtensionsProbe.Seen(searching: shop.isSearching, browsing: shop.browsing, rows: rowIDs, highlighted: highlighted,
-                             icons: Dictionary(uniqueKeysWithValues: installedShown.map { ($0.id, shop.card(for: $0)?.icon ?? "") }))
+                             icons: Dictionary(installedShown.map { ($0.id, shop.card(for: $0)?.icon ?? "") }) { a, _ in a })
     }
     #endif
 
@@ -442,7 +442,7 @@ struct ExtensionsManager: View {
         if shop.isSearching {
             line.append("\(k("extensions.install")) Install on \(target.isAll ? "every machine" : ExtensionList.list(target.names))")
             line.append(" (\(k("extensions.machine")) picks) · \(k("extensions.tier")) Tier · \(k("extensions.kind")) Kind · \(k("extensions.sort")) Sort")
-            line.append(" · \(k("extensions.search")) Search · esc Installed")
+            line.append(" · \(k("extensions.search")) Search · ⎋ Installed")
         } else {
             line.append("\(k("extensions.update")) Update · \(k("extensions.browse")) Browse · \(k("extensions.search")) or type to Search")
         }

@@ -324,6 +324,7 @@
 		BE70C5D2D16AEAFC3B90522E /* BoardV1+Events.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A212AF831673B766A18A8A /* BoardV1+Events.swift */; };
 		1DEB839F4ABDB0E3A6AB1EC4 /* TypedFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = C883CE278A1E00812AD881DA /* TypedFixtures.swift */; };
 		D7C5E6862B04FA7BE7EC617A /* ThreadArchiveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70DA2259316C369185F76C4E /* ThreadArchiveTests.swift */; };
+		30A624F5D022C341C88272E1 /* ExtensionsPageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 985F5DEA73D34F131746D863 /* ExtensionsPageTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -654,6 +655,7 @@
 		A0A212AF831673B766A18A8A /* BoardV1+Events.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BoardV1+Events.swift"; sourceTree = "<group>"; };
 		C883CE278A1E00812AD881DA /* TypedFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypedFixtures.swift; sourceTree = "<group>"; };
 		70DA2259316C369185F76C4E /* ThreadArchiveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadArchiveTests.swift; sourceTree = "<group>"; };
+		985F5DEA73D34F131746D863 /* ExtensionsPageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionsPageTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -751,6 +753,7 @@
 				7C63D783D661431F5C7B65AB /* TrustedDevicesTests.swift */,
 				C883CE278A1E00812AD881DA /* TypedFixtures.swift */,
 				70DA2259316C369185F76C4E /* ThreadArchiveTests.swift */,
+				985F5DEA73D34F131746D863 /* ExtensionsPageTests.swift */,
 			);
 			name = MessageBoardTests;
 			path = ../ios/MessageBoardTests;
@@ -1375,6 +1378,7 @@
 				F31510A6C6ECFAC155D02E66 /* TerminalTests.swift in Sources */,
 				1DEB839F4ABDB0E3A6AB1EC4 /* TypedFixtures.swift in Sources */,
 				D7C5E6862B04FA7BE7EC617A /* ThreadArchiveTests.swift in Sources */,
+				30A624F5D022C341C88272E1 /* ExtensionsPageTests.swift in Sources */,
 				D3AEADE78B6A8706947D798B /* ThemeKeysTests.swift in Sources */,
 				1D32EA9B0E003F042A1D4DA4 /* ThreadArchiveMacTests.swift in Sources */,
 				FEFBC4D0D5D8CC1269EA1574 /* WorkflowGraphMacTests.swift in Sources */,

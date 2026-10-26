@@ -344,6 +344,10 @@ final class MarketplaceTests: XCTestCase {
             if parts.count == 5, let d = raw.first(where: { $0["publisher"] as? String == parts[3] && $0["id"] as? String == parts[4] }) {
                 return (try JSONSerialization.data(withJSONObject: d), ok)
             }
+            if parts.count == 4, parts[2] == "publishers" {
+                let cards = raw.filter { $0["publisher"] as? String == parts[3] }
+                return (try JSONSerialization.data(withJSONObject: ["publisher": parts[3], "extensions": cards]), ok)
+            }
             let missing = HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!
             return (Data(#"{"message": "No such extension."}"#.utf8), missing)
         }
@@ -367,9 +371,9 @@ final class MarketplaceTests: XCTestCase {
         XCTAssertEqual(store.details["lumen-dev/darksky"]?.manifest.permissions.secrets, ["darksky.key"])
         await store.detail("nobody/nothing")
         XCTAssertEqual(store.detailFailures["nobody/nothing"], "No such extension.")
-        // a new query starts again from its first page
+        // a new query starts again from its first page: Browse, no filter (with nothing asked, no list: EXT-89)
         store.query.tiers = []
-        store.search()
+        store.browse()
         try await waitFor { store.answered == Marketplace.Query() }
         XCTAssertEqual(store.cards.count, 2)
     }
@@ -421,15 +425,17 @@ final class MarketplaceTests: XCTestCase {
         try await waitFor { !hits.withLock { $0 }.isEmpty && !store.loading }
         XCTAssertEqual(store.cards.count, 4)
         XCTAssertNil(store.failure)
-        // nothing shown yet: a refresh is a search, and says why not
+        // nothing shown yet: a refresh is a search, and says why not (Browse's: nothing asked is no list, EXT-89)
         let empty = MarketplaceStore(client: try index(hits, down: down))
+        empty.browsing = true
         empty.refresh()
         try await waitFor { empty.answered != nil }
         XCTAssertNotNil(empty.failure)
     }
 
-    /// The manager reads the marketplace, its page and the workspace's extensions again each time it shows, and when
-    /// the app comes back to the front with it open; closed, it reads nothing (James, thread 9921 [14478]).
+    /// The manager reads the cards of what's installed, its page and the workspace's extensions again each time it
+    /// shows, and when the app comes back to the front with it open; closed, it reads nothing (James, thread 9921
+    /// [14478]). Nothing searched, it asks for no marketplace list (EXT-89).
     func testTheManagerReadsAgainWhenItShowsAndWhenTheAppComesBack() async throws {
         let hits = Locked<[String]>([])
         let reads = Locked(0)                                           // core's list of the workspace's extensions
@@ -440,14 +446,16 @@ final class MarketplaceTests: XCTestCase {
             }
             if method == "GET", path == Typed.path("/extensions") {
                 reads.withLock { $0 += 1 }
-                return (200, "{}")
+                return (200, #"{"extensions": [{"id": {"value": "darksky"}, "name": "Dark Sky", "version": "1.2.0", "source": {"repo": "lumen-dev/pointman-darksky"}, "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "nodes": [{"node": {"value": "mac-m4"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "version": "1.2.0", "state": "running"}]}]}"#)
             }
             return (404, #"{"error": {"code": "not_found", "message": "Not Found"}}"#)
         })
         let model = AppModel(api: api)
         let store = MarketplaceStore(client: try index(hits))
         func asked(_ path: String) -> Int { hits.withLock { $0.filter { $0 == path }.count } }
-        let list = "/v1/marketplace/extensions", page = "/v1/marketplace/extensions/lumen-dev/darksky"
+        // installed: its publisher's cards (each a release out since); nothing searched: never the list
+        let owned = "/v1/marketplace/publishers/lumen-dev", page = "/v1/marketplace/extensions/lumen-dev/darksky"
+        func lists() -> Int { hits.withLock { $0.filter { $0.hasPrefix("/v1/marketplace/extensions?") || $0 == "/v1/marketplace/extensions" }.count } }
         func core() -> Int { reads.withLock { $0 } }
 
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -460,23 +468,26 @@ final class MarketplaceTests: XCTestCase {
         }
 
         window.rootViewController = manager()
-        try await waitFor({ asked(list) == 1 && asked(page) >= 1 && core() == 1 }, seconds: 5)
-        let pageReads = asked(page)
+        try await waitFor({ asked(owned) >= 1 && asked(page) >= 1 && core() == 1 }, seconds: 5)
+        try await Task.sleep(for: .milliseconds(200))
+        let pageReads = asked(page), ownedReads = asked(owned)
         NotificationCenter.default.post(name: AppActivity.becameActive, object: nil)     // back to the front
-        try await waitFor({ asked(list) == 2 && asked(page) == pageReads + 1 && core() == 2 }, seconds: 5)
+        try await waitFor({ asked(owned) > ownedReads && asked(page) == pageReads + 1 && core() == 2 }, seconds: 5)
 
         window.rootViewController = UIViewController()                  // closed, then shown again
         try await Task.sleep(for: .milliseconds(300))
+        let shownReads = asked(owned)
         window.rootViewController = manager()
-        try await waitFor({ asked(list) == 3 && core() == 3 }, seconds: 5)
+        try await waitFor({ asked(owned) > shownReads && core() == 3 }, seconds: 5)
 
         window.rootViewController = UIViewController()
         try await Task.sleep(for: .milliseconds(300))
-        let before = (asked(list), core())
+        let before = (asked(owned), core())
         NotificationCenter.default.post(name: AppActivity.becameActive, object: nil)
         try await Task.sleep(for: .milliseconds(500))
-        XCTAssertEqual(asked(list), before.0, "closed: the app coming back reads nothing")
+        XCTAssertEqual(asked(owned), before.0, "closed: the app coming back reads nothing")
         XCTAssertEqual(core(), before.1)
+        XCTAssertEqual(lists(), 0, "nothing searched: no marketplace list")
     }
 
     // MARK: installing, through core
@@ -727,6 +738,7 @@ final class MarketplaceTests: XCTestCase {
         let base = URL(string: "https://market.invalid")!
         for scheme in [UIUserInterfaceStyle.light, .dark] {
             let browse = MarketplaceStore(client: Marketplace.Client(base: base))
+            browse.browsing = true                                  // asked for (EXT-89): else the installed list
             try await shoot("browse", NavigationStack { ExtensionsManager(store: browse).navigationTitle("Extensions")
                 .navigationBarTitleDisplayMode(.inline) }, scheme: scheme)
             let page = MarketplaceStore(client: Marketplace.Client(base: base))
@@ -887,6 +899,10 @@ private final class MarketIndex: URLProtocol {
             (status, data) = (200, (try? JSONSerialization.data(withJSONObject: ["items": Array(cards), "next": NSNull()])) ?? Data())
         } else if parts.count == 5, let e = Self.index.first(where: { $0["publisher"] as? String == parts[3] && $0["id"] as? String == parts[4] }) {
             (status, data) = (200, (try? JSONSerialization.data(withJSONObject: e)) ?? Data())
+        } else if parts.count == 4, parts[2] == "publishers" {
+            let cards = Self.index.filter { $0["publisher"] as? String == parts[3] }
+                .map { $0.filter { !["readme", "manifest", "versions", "license", "homepage", "keywords"].contains($0.key) } }
+            (status, data) = (200, (try? JSONSerialization.data(withJSONObject: ["publisher": parts[3], "extensions": cards])) ?? Data())
         }
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": type])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
