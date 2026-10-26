@@ -625,9 +625,11 @@ struct NeedRecord: Codable, Hashable, Identifiable {
         return String(id.dropFirst("core/calls/".count))
     }
 
-    /// "Blocked", "Error", "Done"
+    /// "Blocked", "Error", "Done"; an agent's call waiting for a person is "Call", not blocked (VOICE-29: core raises
+    /// it as blocked, having only blocked, error and done)
     var stateLabel: String {
-        switch state {
+        if call != nil { return "Call" }
+        return switch state {
         case "blocked": "Blocked"
         case "error": "Error"
         case "done": "Done"
@@ -893,6 +895,7 @@ enum Banners {
 
     /// A record's banner: who's blocked on what (or failed) and where, in its own words: "@scene on studio: sign in".
     static func content(for r: NeedRecord) -> (title: String, body: String) {
+        if r.call != nil { return (r.name, r.msg ?? "") }        // "@loupe started a call in “v1”" (VOICE-25)
         let who = (r.agent.map { "@\($0)" } ?? r.app ?? "Pointman") + (r.machine.map { " on \($0)" } ?? "")
         let what = r.kindWords ?? (r.state == "error" ? "failed" : r.stateLabel.lowercased())
         return ("\(who): \(what)", ([r.name] + [r.msg].compactMap { $0 }).joined(separator: " · "))

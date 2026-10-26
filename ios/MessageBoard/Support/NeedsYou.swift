@@ -212,6 +212,7 @@ struct NeedsRecordRow: View {
     private var tint: Color { Self.tint(record) }
 
     static func symbol(_ r: NeedRecord) -> String {
+        if r.call != nil { return "phone.fill" }                 // an agent's call waiting for you (VOICE-29)
         switch r.state {
         case "done": return "checkmark.circle.fill"
         case "error": return "exclamationmark.triangle.fill"
@@ -227,8 +228,10 @@ struct NeedsRecordRow: View {
         }
     }
 
-    /// done is green; blocked and failed are what needs you (red), a decision the warm hand, as a post's is
+    /// done is green; blocked and failed are what needs you (red), a decision the warm hand, as a post's is; an
+    /// agent's call is calm green, as its card's Join (loupe, 21420 [22238]): it waits for you, nothing's wrong
     static func tint(_ r: NeedRecord) -> Color {
+        if r.call != nil { return Tone.done }
         switch r.state {
         case "done": return Tone.done
         case "blocked" where r.kind == "decision": return Tone.warm

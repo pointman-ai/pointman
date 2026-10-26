@@ -247,6 +247,15 @@ final class CallStartTests: XCTestCase {
         XCTAssertEqual(call.call, "call_8")
         XCTAssertEqual(call.button?.label, "Join")
         XCTAssertNil(NeedRecord(id: "mac-m4/sessions/loupe/1", state: "blocked", version: 1, updatedAt: 0).call)
+        // said as a call, calm, not blocked in red: core raises it as blocked, having no other state for it (loupe [22238])
+        XCTAssertEqual(call.stateLabel, "Call")
+        XCTAssertEqual(NeedsRecordRow.symbol(call), "phone.fill")
+        XCTAssertEqual(NeedsRecordRow.tint(call), Tone.done)
+        XCTAssertEqual(Banners.content(for: call).title, "@loupe started a call in “v1”")
+        let blocked = NeedRecord(id: "mac-m4/sessions/loupe/1", state: "blocked", version: 1, updatedAt: 0)
+        XCTAssertEqual(blocked.stateLabel, "Blocked")
+        XCTAssertEqual(NeedsRecordRow.symbol(blocked), "pause.circle.fill")
+        XCTAssertEqual(NeedsRecordRow.tint(blocked), Tone.needsYou)
         XCTAssertNil(NeedRecord(id: "core/calls", state: "blocked", version: 1, updatedAt: 0).call)
     }
 
