@@ -138,7 +138,7 @@ enum WorkflowRefs {
         var out = replace(text, address, skip: skipLinks) { written in
             var s = written
             while let last = s.last, ".,;:!?".contains(last) { s.removeLast() }     // the sentence's, not the link's
-            guard let url = URL(string: s), let link = link(url) else { return nil }
+            guard let url = URL(string: s), let link = WorkflowRefs.link(url) else { return nil }
             let label = link.workflow + (link.run.map { " · run \($0)" } ?? "")
             return (s, "[\(label)](\(s))")
         }
@@ -158,7 +158,7 @@ enum WorkflowRefs {
         return replace(text, address, skip: skipLinks) { written in
             var s = written
             while let last = s.last, ".,;:!?".contains(last) { s.removeLast() }
-            guard let url = URL(string: s), let link = link(url) else { return nil }
+            guard let url = URL(string: s), let link = WorkflowRefs.link(url) else { return nil }
             return (s, link.workflow + (link.run.map { " · run \($0)" } ?? ""))
         }
     }
