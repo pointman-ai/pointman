@@ -71,8 +71,10 @@ final class WorkflowLinksTests: XCTestCase {
         let linked = try BoardV1.decode(Components.Schemas.Linked.self, from: Data(#"""
         {"workflows": [{"id": {"value": "flow_12"}, "name": "canary", "title": "Canary", "on": true, "draft": true,
                         "lastRun": "STATE_FAILED", "lastRunAt": "2026-10-26T14:00:00Z"}],
-         "workflowRuns": [{"id": {"value": "flowrun_3"}, "workflow": {"value": "flow_12"}, "state": "STATE_RUNNING",
-                           "at": "2026-10-26T14:05:00Z"}]}
+         "workflowRuns": [{"id": {"value": "flowrun_3"}, "workflow": {"value": "flow_12"}, "title": "Canary",
+                           "state": "STATE_RUNNING", "at": "2026-10-26T14:05:00Z"},
+                         {"id": {"value": "flowrun_8"}, "workflow": {"value": "flow_20"}, "title": "Nightly digest",
+                          "state": "STATE_WAITING", "at": "2026-10-26T14:06:00Z"}]}
         """#.utf8))
         let l = Linked(linked)
         XCTAssertEqual(l.workflow(.init(value: "flow_12"))?.title, "Canary")
@@ -90,6 +92,21 @@ final class WorkflowLinksTests: XCTestCase {
         XCTAssertEqual(WorkflowStates.shared.look(for: URL(string: "pointman://workflow/flow_12?run=flowrun_3")!)?.lastRun, "running",
                        "a run's link shows that run")
         XCTAssertEqual(WorkflowStates.workflow(ofRun: 3), "flow_12")
+        // a run whose workflow's summary didn't come: its own title and state, neither on nor off (loupe, 22629 [22747])
+        let run = try XCTUnwrap(WorkflowStates.shared.look(for: URL(string: "pointman://workflow/flow_20?run=flowrun_8")!))
+        XCTAssertEqual(run.title, "Nightly digest")
+        XCTAssertEqual(run.lastRun, "waiting")
+        XCTAssertEqual(run.tone, "workflow")
+        XCTAssertFalse(run.saysOff)
+        XCTAssertEqual(run.words, "last run waiting")
+        XCTAssertNil(WorkflowStates.shared.look(for: URL(string: "pointman://workflow/flow_20")!), "the workflow alone: not known")
+    }
+
+    func testATitleElseItsName() throws {
+        let s = try BoardV1.decode(Components.Schemas.WorkflowSummary.self,
+                                   from: Data(#"{"id": {"value": "flow_4"}, "name": "ci-failed", "title": "", "on": false}"#.utf8))
+        XCTAssertEqual(WorkflowLook(s)?.title, "ci-failed")
+        XCTAssertEqual(WorkflowLook(s)?.saysOff, true)
     }
 
     /// An older core: a text's ref with no object, no summaries. The written id still links, and its pill shows it as

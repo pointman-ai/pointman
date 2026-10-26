@@ -75,8 +75,8 @@ extension WorkflowLook {
 
     /// A run's summary alone: its workflow's title and that run's state.
     init(run r: Components.Schemas.WorkflowRunSummary, workflow: String) {
-        self.init(id: workflow, title: Self.shown(r.title, nil, workflow), on: false, runOnly: true,
-                  lastRun: BoardV1.word(r.state, "STATE_"), lastRunAt: BoardV1.seconds(r.at))
+        self.init(id: workflow, title: Self.shown(r.title, nil, workflow), on: false, lastRun: BoardV1.word(r.state, "STATE_"),
+                  lastRunAt: BoardV1.seconds(r.at), runOnly: true)
     }
 
     /// The first of these that isn't empty, as the apps show a name.
