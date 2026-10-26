@@ -84,12 +84,14 @@ struct CallShareImage: Sendable {
 }
 
 /// A picture as a share frame's JPEG (call-video.md, "Size"): its long edge at most 1920 px for a screen and 1280 px for
-/// a camera, and lowered in quality until it fits a frame's 256 KiB, as a dense screen may not at first.
+/// a camera, and lowered in quality until it fits a frame's 256 KiB, as a dense screen may not at first. One that fits at
+/// no quality (noise, a photo of gravel) is made smaller until it does, rather than never sent.
 enum CallShareJPEG {
     static let mostScreen = 1920
     static let mostCamera = 1280
-    /// the qualities tried, best first
+    /// the qualities tried, best first, and the sizes after that, each a share of the most
     static let qualities: [Double] = [0.8, 0.65, 0.5, 0.35, 0.2]
+    static let smaller: [Double] = [0.75, 0.5, 0.35]
 
     /// a size within `most` on its long edge, its shape kept, never bigger than it was
     static func fit(width: Int, height: Int, most: Int) -> (width: Int, height: Int) {
@@ -98,13 +100,20 @@ enum CallShareJPEG {
         return (max(1, Int((Double(width) * scale).rounded())), max(1, Int((Double(height) * scale).rounded())))
     }
 
-    /// `image` scaled within `most`, then JPEG at the best quality that fits: nil when none does
+    /// `image` scaled within `most`, then JPEG at the best quality that fits; still too big at the lowest, smaller
+    /// again at a middling quality. Nil only when nothing does.
     static func encode(_ image: CGImage, most: Int, fits: Int = CallFrame.mostJPEG) -> CallShareImage? {
         let size = fit(width: image.width, height: image.height, most: most)
         guard let scaled = size.width == image.width && size.height == image.height ? image : scale(image, to: size) else { return nil }
         for q in qualities {
             if let jpeg = jpeg(scaled, quality: q), jpeg.count <= fits {
                 return CallShareImage(jpeg: jpeg, width: size.width, height: size.height, capturedMs: nowMs())
+            }
+        }
+        for share in smaller {
+            let less = fit(width: image.width, height: image.height, most: Int(Double(max(size.width, size.height)) * share))
+            if let small = scale(image, to: less), let jpeg = jpeg(small, quality: 0.5), jpeg.count <= fits {
+                return CallShareImage(jpeg: jpeg, width: less.width, height: less.height, capturedMs: nowMs())
             }
         }
         return nil
