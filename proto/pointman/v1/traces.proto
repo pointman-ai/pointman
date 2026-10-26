@@ -36,13 +36,18 @@ message RunEvent {
   bool cut = 10;
   // A tool result or a turn that failed.
   bool error = 11;
-  // A turn's end: its tokens and what it cost.
+  // Tokens: a turn's end has its totals and cost; text, thinking and a tool call have the usage of the model call
+  // they came from (the same on each of that call's events: count it once per `request`). In is new input plus what
+  // it wrote to the cache; cached is what it read back from it.
   optional int64 tokens_in = 12 [(buf.validate.field).int64.gte = 0];
   optional int64 tokens_out = 13 [(buf.validate.field).int64.gte = 0];
   optional int64 tokens_cached = 14 [(buf.validate.field).int64.gte = 0];
   optional double cost_usd = 15 [(buf.validate.field).double.gte = 0];
   // How long it took: a tool call's, from call to result; a turn's, from its prompt.
   optional int64 ms = 16 [(buf.validate.field).int64.gte = 0];
+  // Text, thinking and a tool call: the model call they came from (the client's request id, else its message id), so
+  // a reader groups a call's events and counts its tokens once.
+  optional string request = 17 [(buf.validate.field).string.max_len = 128];
 
   enum Kind {
     KIND_UNSPECIFIED = 0;
