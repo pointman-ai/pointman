@@ -7,6 +7,11 @@
 //!   first report makes it live), `call.invite {call, agents}` brings more agents in, `call.show {call, post, blocks,
 //!   by}` shows blocks on every device (the `block` event, under `by`), `call.member {call, member, muted, hand, left}`
 //!   is a person's mute, hand or leaving, and `call.end {call, by}` ends it for everyone.
+//! - **Shares** (docs/dev/call-video.md, VOICE-33): `call.share {call, share, no, member, kind, title}` takes that
+//!   person's frames for it, from their pane's paths (call.rs), into its store (call_shares.rs) and on to every other
+//!   device, sealed again for each; never to core. Its first frame sends the `share {on}` event to everyone and
+//!   reports it live (ReportCallShare); none within [`SHARE_WITHIN`] reports it ended. `call.unshare {call, share}`,
+//!   or its person leaving, ends it: `share {on: false}`, and its frames go.
 //! - **Who's in** is the node's (cairn [21465]): a person once a pane of theirs has attached, an agent once its live
 //!   session has joined (the engine's `agents.join`). A person has one pane in a call: a second device's pane takes
 //!   over and the first closes ("Switch here", [21491]). Agents stay in when the pane they joined on goes; they leave
@@ -29,8 +34,8 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, info, warn};
 
-use crate::call::Call as CallPane;
-use crate::call_shares::ShareStore;
+use crate::call::{Call as CallPane, Shared};
+use crate::call_shares::{self, Asked, Frame, Put, ShareStore};
 use crate::extensions::wire;
 use crate::extensions::BoxFuture;
 use crate::jobparams;
@@ -40,7 +45,8 @@ use crate::types::pointman::v1 as pb;
 use buffa_types::google::protobuf::Timestamp;
 
 /// The jobs core sends a call's node.
-pub const KINDS: [&str; 5] = ["call.start", "call.invite", "call.show", "call.member", "call.end"];
+pub const KINDS: [&str; 7] =
+    ["call.start", "call.invite", "call.show", "call.member", "call.end", "call.share", "call.unshare"];
 
 pub fn is_call_kind(kind: &str) -> bool {
     KINDS.contains(&kind)
@@ -48,6 +54,8 @@ pub fn is_call_kind(kind: &str) -> bool {
 
 /// A call with no person come this long after its start ends EMPTY.
 pub const ALONE: Duration = Duration::from_secs(60);
+/// A share with no frame this long after its call.share ends (ReportCallShare `ended`: core's NO_FRAMES).
+pub const SHARE_WITHIN: Duration = Duration::from_secs(15);
 /// How long the engine has to answer its requests.
 const ENGINE_WAIT: Duration = Duration::from_secs(30);
 /// Blocks kept for a replay, the newest (each replaces one with its id).
@@ -172,6 +180,11 @@ enum Report {
         reason: End,
         detail: Option<String>,
     },
+    /// A share's first frame came (live, then), or none did in time (ended).
+    Share {
+        share: String,
+        live_at: Option<SystemTime>,
+    },
 }
 
 /// One device's pane in a call.
@@ -281,6 +294,8 @@ pub struct Hosted {
     alone: Duration,
     /// where a live call's marker goes, touched while it's hosted, so mac-m4's heavy jobs wait (VOICE-9)
     markers: OnceLock<std::path::PathBuf>,
+    /// a share's first frame comes within this, or it ends ([`SHARE_WITHIN`]; a test's is shorter)
+    share_within: Mutex<Duration>,
 }
 
 /// While a call is hosted here, its marker is touched this often; mac-m4's heavy-job lock (loupe-heavy.sh) starts
@@ -309,10 +324,21 @@ fn event(pane: &str, e: &Value) -> wire::PaneEventRequest {
     wire::PaneEventRequest { pane: wire::pane_id(pane).into(), event: wire::to_struct(e).into(), ..Default::default() }
 }
 
+/// The `share` event: a share on the stage (its first frame), or off it.
+fn share_event(a: &Asked, on: bool) -> Value {
+    json!({"kind": "share", "id": a.id, "no": a.no, "handle": a.handle, "share": a.kind.word(), "title": a.title,
+           "on": on})
+}
+
 /// An event to each of these panes, sealed onto its paths (or held for its next, call.rs).
 fn tell(sounds: &[Arc<CallPane>], e: &Value) {
     for s in sounds {
-        if let Err(why) = s.send_event(&event(&s.id, e)) {
+        // a share event as its JSON is: through a Struct its `no` would be 7.0 (call.rs, send_as_is)
+        let sent = match e["kind"].as_str() {
+            Some("share") => s.send_as_is(e),
+            _ => s.send_event(&event(&s.id, e)),
+        };
+        if let Err(why) = sent {
             debug!("call pane {}: an event not sent: {why}", s.id);
         }
     }
@@ -342,6 +368,7 @@ impl Hosted {
             ids: Arc::default(),
             alone,
             markers: OnceLock::new(),
+            share_within: Mutex::new(SHARE_WITHIN),
         })
     }
 
@@ -409,6 +436,14 @@ impl Hosted {
             "call.end" => match jobparams::params::<pb::CallEndParams>(&cmd.params) {
                 Ok(p) => self.end_job(p).await,
                 Err(why) => failed(format!("call.end refused: {why}")),
+            },
+            "call.share" => match jobparams::params::<pb::CallShareParams>(&cmd.params) {
+                Ok(p) => self.share(p),
+                Err(why) => failed(format!("call.share refused: {why}")),
+            },
+            "call.unshare" => match jobparams::params::<pb::CallUnshareParams>(&cmd.params) {
+                Ok(p) => self.unshare(p),
+                Err(why) => failed(format!("call.unshare refused: {why}")),
             },
             other => failed(format!("{other} isn't a call's job")),
         }
@@ -575,6 +610,101 @@ impl Hosted {
         done(format!("{id} ended"))
     }
 
+    /// A person shares (StartCallShare): their panes' frames for it are taken from now on. With no frame within
+    /// [`SHARE_WITHIN`], it ends, and core hears.
+    fn share(self: &Arc<Self>, p: pb::CallShareParams) -> Outcome {
+        use pb::call_share::Kind as K;
+        let (id, share) = (p.call.value.clone(), p.share.value.clone());
+        let Some(no) = u16::try_from(p.no).ok().filter(|n| *n > 0) else {
+            return failed(format!("call.share {id}: {share}'s no {} isn't 1..65535", p.no));
+        };
+        let kind = match p.kind.as_known() {
+            Some(K::KIND_CAMERA) => call_shares::Kind::Camera,
+            Some(K::KIND_SCREEN) => call_shares::Kind::Screen,
+            Some(K::KIND_PANE) => call_shares::Kind::Pane,
+            _ => return failed(format!("call.share {id}: {share} has no kind")),
+        };
+        let who = p.member.trim_start_matches('@').to_string();
+        let store = {
+            let calls = self.calls.lock().unwrap();
+            let Some(c) = calls.get(&id) else { return failed(format!("call.share: {id} isn't hosted here")) };
+            c.shares.clone()
+        };
+        if store.about(no).is_some_and(|a| a.id == share) {
+            return done(format!("{id}: {share} is on already"));
+        }
+        if !store.add(&share, no, &who, kind, &p.title) {
+            return failed(format!("call.share {id}: {share} or its no {no} is another share's"));
+        }
+        let (me, call, within) = (Arc::downgrade(self), id.clone(), *self.share_within.lock().unwrap());
+        let waited = share.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(within).await;
+            let Some(me) = me.upgrade() else { return };
+            if store.remove_unlive(&waited).is_none() {
+                return;
+            }
+            info!("call {call}: {waited} had no frame in {} s: ended", within.as_secs());
+            let calls = me.calls.lock().unwrap();
+            if let Some(c) = calls.get(&call) {
+                let _ = c.reports.send(Report::Share { share: waited, live_at: None });
+            }
+        });
+        info!("call {id}: {who} shares {share} (no {no}, {}, {:?})", kind.word(), p.title);
+        done(format!("{id}: {share} waits for its first frame"))
+    }
+
+    /// A share ended (StopCallShare, or core ended it): it's off every device, and its frames go.
+    fn unshare(&self, p: pb::CallUnshareParams) -> Outcome {
+        let (id, share) = (p.call.value.clone(), p.share.value.clone());
+        let calls = self.calls.lock().unwrap();
+        let Some(c) = calls.get(&id) else { return done(format!("{id} isn't hosted here (ended already)")) };
+        let Some(gone) = c.shares.remove(&share) else { return done(format!("{id}: {share} isn't on")) };
+        let sounds = c.sounds();
+        drop(calls);
+        info!("call {id}: {share} ended");
+        off_stage(&sounds, &gone);
+        done(format!("{id}: {share} ended"))
+    }
+
+    /// A share frame up a call pane, from its person's device: kept for the agents, then sent to every other device
+    /// in the call, sealed again for each; never back to the sharer's, never to core. Its first sends everyone the
+    /// `share {on}` event (the sharer's device resends its newest frame until it does) and reports it live. False
+    /// when it isn't one of that person's shares.
+    fn shared(&self, call: &str, pane: &str, person: &str, f: Shared) -> bool {
+        let calls = self.calls.lock().unwrap();
+        let Some(c) = calls.get(call) else { return false };
+        let frame = Frame {
+            at_ms: f.at_ms,
+            captured_ms: f.captured_ms,
+            width: f.width,
+            height: f.height,
+            jpeg: f.jpeg.clone(),
+        };
+        let put = c.shares.put(f.no, person, frame);
+        if put == Put::NotTheirs {
+            return false;
+        }
+        let others: Vec<Arc<CallPane>> =
+            c.seats.iter().filter(|(p, s)| p.as_str() != pane && !s.replaced).map(|(_, s)| s.sound.clone()).collect();
+        let mut on = None;
+        if put == Put::First {
+            if let Some(a) = c.shares.about(f.no) {
+                let _ = c.reports.send(Report::Share { share: a.id.clone(), live_at: Some(SystemTime::now()) });
+                info!("call {call}: {} is live, from {pane}", a.id);
+                on = Some((c.sounds(), share_event(&a, true)));
+            }
+        }
+        drop(calls);
+        if let Some((sounds, e)) = on {
+            tell(&sounds, &e);
+        }
+        for o in &others {
+            o.send_share(&f);
+        }
+        true
+    }
+
     /// A person's mute or hand, from core (call.member) or their device (a control): told to everyone when the hand
     /// changes, and to core when either does.
     fn change(&self, call: &str, who: &str, muted: Option<bool>, hand: Option<bool>) {
@@ -622,7 +752,10 @@ impl Hosted {
 
     /// A call pane opened, its key checked: from now on its events go to `sound`. A person's earlier pane in the
     /// call closes: this device takes over (they stay in it).
-    pub fn opened(&self, call: &str, pane: &str, person: &str, sound: Arc<CallPane>) -> Result<(), String> {
+    pub fn opened(self: &Arc<Self>, call: &str, pane: &str, person: &str, sound: Arc<CallPane>) -> Result<(), String> {
+        let me = Arc::downgrade(self);
+        let (c, p, who) = (call.to_string(), pane.to_string(), person.to_string());
+        sound.share_to(Arc::new(move |f: Shared| me.upgrade().is_some_and(|h| h.shared(&c, &p, &who, f))));
         let mut calls = self.calls.lock().unwrap();
         let c = calls.get_mut(call).ok_or_else(|| format!("{call} isn't hosted on this machine"))?;
         let earlier: Vec<String> = c
@@ -687,7 +820,10 @@ impl Hosted {
         }
         let others: Vec<Arc<CallPane>> =
             c.seats.iter().filter(|(p, _)| p.as_str() != pane).map(|(_, s)| s.sound.clone()).collect();
+        // each live share after who's in, then its newest frame (but the person's own), so the stage isn't blank
+        let shown = c.shares.newest_of_each();
         let mut replay = vec![c.members_event()];
+        replay.extend(shown.iter().map(|(a, _)| share_event(a, true)));
         replay.extend(c.shown.iter().map(|(_, e)| e.clone()));
         replay.push(c.floor_event());
         replay.extend(c.speaking.iter().map(|h| json!({"kind": "speaking", "handle": h, "on": true})));
@@ -697,6 +833,10 @@ impl Hosted {
         }
         for e in &replay {
             tell(std::slice::from_ref(&sound), e);
+        }
+        for (a, f) in shown.into_iter().filter(|(a, _)| a.handle != person) {
+            let (at_ms, captured_ms, width, height, jpeg) = (f.at_ms, f.captured_ms, f.width, f.height, f.jpeg);
+            sound.send_share(&Shared { no: a.no, captured_ms, at_ms, width, height, jpeg });
         }
     }
 
@@ -721,11 +861,14 @@ impl Hosted {
         let Some(c) = calls.get_mut(&call) else { return };
         let Some(seat) = c.seats.remove(pane) else { return };
         let mut left = None;
+        let mut unshared = vec![];
         if c.people.get(&seat.person).is_some_and(|p| p.pane == pane) {
             c.people.remove(&seat.person);
             if c.hands.contains(&seat.person) {
                 c.hands.retain(|h| *h != seat.person);
             }
+            // their shares end with them (core ends them too, from the report)
+            unshared = c.shares.of(&seat.person).iter().filter_map(|s| c.shares.remove(s)).collect();
             left = Some((c.sounds(), seat.person.clone(), c.floor_event()));
             let _ = c.reports.send(Report::State);
         }
@@ -737,6 +880,9 @@ impl Hosted {
         debug!("call {call}: pane {pane} closed ({reason})");
         if let Some((sounds, who, floor)) = left {
             info!("call {call}: {who} left");
+            for gone in &unshared {
+                off_stage(&sounds, gone);
+            }
             tell(&sounds, &json!({"kind": "left", "handle": who, "role": "person"}));
             tell(&sounds, &floor);
         }
@@ -905,12 +1051,17 @@ impl Hosted {
             }
             let mut captions = vec![];
             let mut state = false;
+            let mut shares = vec![];
             for r in batch {
                 match r {
                     Report::State => state = true,
                     Report::Caption { speaker, text, at } => captions.push((speaker, text, at)),
+                    Report::Share { share, live_at } => shares.push((share, live_at)),
                     Report::Close { reason, detail } => {
                         self.send_captions(&call, &ws, &mut captions).await;
+                        for (share, live_at) in std::mem::take(&mut shares) {
+                            self.send_share(&call, &ws, &share, live_at).await;
+                        }
                         self.send_close(&call, &ws, reason, detail).await;
                         return;
                     }
@@ -919,6 +1070,9 @@ impl Hosted {
             self.send_captions(&call, &ws, &mut captions).await;
             if state {
                 self.send_state(&call, &ws).await;
+            }
+            for (share, live_at) in shares {
+                self.send_share(&call, &ws, &share, live_at).await;
             }
         }
     }
@@ -991,6 +1145,25 @@ impl Hosted {
         }
     }
 
+    /// A share live (its first frame's time), or ended with no frame.
+    async fn send_share(&self, call: &str, ws: &str, share: &str, live_at: Option<SystemTime>) {
+        let req = pb::ReportCallShareRequest {
+            workspace: workspace_id(ws).into(),
+            call: call_id(call).into(),
+            share: pb::CallShareId { value: share.to_string(), ..Default::default() }.into(),
+            live_at: live_at.map(ts).into(),
+            ended: live_at.is_none(),
+            ..Default::default()
+        };
+        match self.core.call("CallService.ReportCallShare", wire::to_json(&req)).await {
+            Ok((s, _)) if s < 300 => {
+                debug!("call {call}: {share} reported {}", if req.ended { "ended" } else { "live" })
+            }
+            Ok((s, out)) => warn!("call {call}: ReportCallShare {s}: {out}"),
+            Err(why) => warn!("call {call}: ReportCallShare: {why}"),
+        }
+    }
+
     async fn send_close(&self, call: &str, ws: &str, reason: End, detail: Option<String>) {
         let req = close_request(ws, call, reason, detail);
         match self.core.call("CallService.CloseCall", req).await {
@@ -1015,6 +1188,16 @@ impl Hosted {
     }
 }
 
+/// A share off every device: the `share {on: false}` event (when it was on), and its frames still waiting go.
+fn off_stage(sounds: &[Arc<CallPane>], gone: &Asked) {
+    if gone.live {
+        tell(sounds, &share_event(gone, false));
+    }
+    for s in sounds {
+        s.unshare(gone.no);
+    }
+}
+
 fn close_request(ws: &str, call: &str, reason: End, detail: Option<String>) -> Value {
     use pb::call::EndReason;
     let reason = match reason {
@@ -1035,6 +1218,8 @@ fn close_request(ws: &str, call: &str, reason: End, detail: Option<String>) -> V
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::engine::general_purpose::STANDARD as B64;
+    use base64::Engine as _;
 
     /// The engine's stand-in: what it was asked, in order; it answers {} (or refuses `fail`'s method).
     #[derive(Default)]
@@ -1444,12 +1629,148 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn share_job(share: &str, no: u32, member: &str, kind: &str) -> Command {
+        job(
+            "call.share",
+            json!({"call": {"value": "call_7"}, "share": {"value": share}, "no": no, "member": member, "kind": kind,
+                   "title": "Display 1"}),
+        )
+    }
+
+    /// A device's pane in the call with a path attached, as a device reads it.
+    fn device(r: &Rig, pane_id: &str, person: &str) -> (Arc<CallPane>, crate::call::TestPath) {
+        let p = pane(pane_id);
+        r.hosted.opened("call_7", pane_id, person, p.clone()).unwrap();
+        let path = p.path_for_test();
+        r.hosted.viewers(pane_id, 1);
+        (p, path)
+    }
+
+    fn kinds_of(events: &[Value]) -> Vec<&str> {
+        events.iter().map(|e| e["kind"].as_str().unwrap_or_default()).collect()
+    }
+
+    /// A share's frames go from its person's device to every other device in the call, sealed again for each, never
+    /// back to the sharer's and never to core; each path keeps the newest; its first frame puts it on every stage and
+    /// reports it live; a device that comes late gets it and its newest frame; a frame for someone else's share, or
+    /// for one that has ended, is dropped.
+    #[tokio::test]
+    async fn a_shares_frames_go_to_every_other_device_and_never_to_core() {
+        let r = rig(ALONE);
+        r.hosted.perform(&start_job()).await;
+        let (p1, t1) = device(&r, "pane_1", "james");
+        let (p2, t2) = device(&r, "pane_2", "cairn");
+        t1.events();
+        t2.events();
+        let out = r.hosted.perform(&share_job("share_7", 7, "@james", "KIND_SCREEN")).await;
+        assert_eq!(out.status, "done", "{}", out.message);
+        let out = r.hosted.perform(&share_job("share_7", 7, "james", "KIND_SCREEN")).await;
+        assert_eq!(out.status, "done", "the same again: {}", out.message);
+        assert_eq!(r.hosted.perform(&share_job("share_8", 7, "cairn", "KIND_CAMERA")).await.status, "failed");
+        assert!(r.hosted.shares("call_7").unwrap().live().is_empty(), "not live before its first frame");
+
+        let picture = b"\xff\xd8 a secret picture \xff\xd9";
+        p1.share_up_for_test(0, 7, 1_000, picture).unwrap();
+        // on every stage, the sharer's too (its device stops resending then), and reported live
+        let on = json!({"kind": "share", "id": "share_7", "no": 7, "handle": "james", "share": "screen",
+                        "title": "Display 1", "on": true});
+        assert_eq!(t1.events(), [on.clone()]);
+        assert_eq!(t2.events(), [on.clone()]);
+        assert_eq!(t2.shares(), [(0, 7, picture.to_vec())]);
+        assert!(t1.shares().is_empty(), "never back to the sharer");
+        until("live", || !r.core.of("CallService.ReportCallShare").is_empty()).await;
+        let live = &r.core.of("CallService.ReportCallShare")[0];
+        assert_eq!(live["share"]["value"], "share_7");
+        assert!(live["liveAt"].as_str().is_some_and(|t| t.ends_with('Z')) && live.get("ended").is_none(), "{live}");
+        let store = r.hosted.shares_of_pane("pane_2").unwrap();
+        assert_eq!(store.live().iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), ["share_7"]);
+
+        // newest wins on a path the device hasn't read; the store keeps the newest for agents
+        for seq in 1..4u64 {
+            p1.share_up_for_test(seq, 7, 1_000 + seq * 200, format!("frame {seq}").as_bytes()).unwrap();
+        }
+        assert_eq!(t2.shares(), [(3, 7, b"frame 3".to_vec())]);
+        assert_eq!(&store.newest("share_7").unwrap().jpeg[..], b"frame 3");
+        assert!(t2.events().is_empty(), "one share event, at its first frame");
+
+        // a device that comes late: who's in, the share, the floor, then its newest frame
+        let (_, t3) = device(&r, "pane_3", "scout");
+        t2.events();
+        let late = t3.events();
+        assert_eq!(kinds_of(&late), ["members", "share", "floor"]);
+        assert_eq!(late[1], on);
+        assert_eq!(t3.shares(), [(0, 7, b"frame 3".to_vec())]);
+        // the sharer's own device back from no path: the share, never its own frame
+        r.hosted.viewers("pane_1", 0);
+        r.hosted.viewers("pane_1", 1);
+        assert!(kinds_of(&t1.events()).contains(&"share"));
+        assert!(t1.shares().is_empty());
+
+        // cairn can't send into James's share
+        p2.share_up_for_test(0, 7, 2_000, b"cairn's").unwrap();
+        assert_eq!(p2.shares_dropped().0, 1);
+        assert!(t1.shares().is_empty() && t3.shares().is_empty());
+
+        // it ends: off every stage; frames after it are dropped
+        let unshare = job("call.unshare", json!({"call": {"value": "call_7"}, "share": {"value": "share_7"}}));
+        assert_eq!(r.hosted.perform(&unshare).await.status, "done");
+        let mut off = on.clone();
+        off["on"] = json!(false);
+        assert_eq!(t2.events(), [off.clone()]);
+        assert_eq!(t3.events(), [off]);
+        p1.share_up_for_test(4, 7, 3_000, b"after").unwrap();
+        assert_eq!(p1.shares_dropped().0, 1);
+        assert!(t2.shares().is_empty() && store.live().is_empty());
+
+        // never to core: nothing it was sent holds a frame
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        let sent = serde_json::to_string(&*r.core.calls.lock().unwrap()).unwrap();
+        assert!(!sent.contains("secret picture") && !sent.contains(&B64.encode(picture)) && !sent.contains("frame 3"));
+        let methods: BTreeSet<String> = r.core.calls.lock().unwrap().iter().map(|(m, _)| m.clone()).collect();
+        let want = ["CallService.ReportCall", "CallService.ReportCallShare"].map(String::from);
+        assert_eq!(methods, BTreeSet::from(want));
+    }
+
+    /// A share whose first frame doesn't come in time ends, and core hears; one whose person leaves goes off every
+    /// stage with them; a share that's live is never ended for want of frames (James, 22556 [22723]).
+    #[tokio::test]
+    async fn a_share_ends_with_no_first_frame_in_time_and_when_its_person_leaves() {
+        let r = rig(ALONE);
+        *r.hosted.share_within.lock().unwrap() = Duration::from_millis(100);
+        r.hosted.perform(&start_job()).await;
+        let (p1, _t1) = device(&r, "pane_1", "james");
+        let (p2, t2) = device(&r, "pane_2", "cairn");
+        r.hosted.perform(&share_job("share_8", 8, "cairn", "KIND_CAMERA")).await;
+        r.hosted.perform(&share_job("share_9", 9, "james", "KIND_SCREEN")).await;
+        p1.share_up_for_test(0, 9, 1_000, b"x").unwrap();
+        until("ended", || r.core.of("CallService.ReportCallShare").iter().any(|q| q["ended"] == true)).await;
+        let reports = r.core.of("CallService.ReportCallShare");
+        let ended: Vec<&Value> = reports.iter().filter(|q| q["ended"] == true).collect();
+        assert_eq!(ended.len(), 1);
+        assert_eq!(ended[0]["share"]["value"], "share_8");
+        assert!(ended[0].get("liveAt").is_none(), "{}", ended[0]);
+        p2.share_up_for_test(0, 8, 2_000, b"too late").unwrap();
+        assert_eq!(p2.shares_dropped().0, 1, "it ended");
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let store = r.hosted.shares("call_7").unwrap();
+        assert_eq!(store.live().len(), 1, "a live share stays, frames or not");
+
+        // James leaves: his share goes off the stage before he does, and its frames with it
+        t2.events();
+        r.hosted.closed("pane_1", "closed");
+        let heard = t2.events();
+        assert_eq!(kinds_of(&heard), ["share", "left", "floor"]);
+        assert_eq!((heard[0]["id"].as_str(), heard[0]["on"].as_bool()), (Some("share_9"), Some(false)));
+        assert!(store.live().is_empty());
+    }
+
     #[test]
     fn its_kinds_and_its_panes_sound() {
         assert!(KINDS.iter().all(|k| is_call_kind(k)) && !is_call_kind("pane.open"));
         for k in KINDS {
             assert!(jobparams::built_in(k), "{k} has its message in JobParams");
         }
+        assert!(is_call_kind("call.share") && is_call_kind("call.unshare"));
         assert_eq!(shape()["down"]["rate"], 24000);
         assert_eq!(shape()["up"]["rate"], 16000);
     }
