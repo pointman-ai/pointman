@@ -24,6 +24,12 @@ the revision that runs (nodes and wires added, removed, changed); a person turns
 and the agent that saved it is told. **Since CVE-14 a `call` runs an extension's command** on a machine, as the
 workflow's person, and waits for its answer as a row (below).
 
+**Work an agent repeats is a workflow (MB-667; James, thread 649 [23198]).** A release, a deploy, a check, a report or
+a clean-up that an agent will do again is saved as a workflow, not kept as a script in its scratchpad, so anyone can
+find it in the Workflows panel, see its runs, run it and change it. A step that needs a machine is a `call` to an
+extension's command (CVE-14), whose code lives in that extension's repo. Every woken run's instructions say so
+(wake_prompts.prompt_v4). One-off work stays as it is.
+
 ## A workflow is one file
 
 Each lives in core as a TOML file, kept under revisions as a project's file is (project_files.py): the apps' editor,
