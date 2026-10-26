@@ -174,6 +174,26 @@ def test_the_index_decides_for_repos_outside_the_owners(m):
     assert not any("pointman-spam" in p for p in m.gh.anonymous)
 
 
+def test_a_persons_slash_add_confirms_with_unverified(m):
+    """`/add owner/repo --unverified`, typed by a person, is a confirm, as `pointman add --unverified` and the apps'
+    button are (shipwright, thread 21796 [22007], EXT-88): without it, the warning and how to add it."""
+    def run(args, who=m.james):
+        return m.c.post("/v1/workspaces/ws_1/commands/add:run", headers=who, json={"args": args})     # RunCommand
+    r = run("someone/pointman-notes")
+    assert r.status_code == 409 and error(r)["code"] == "unverified_publisher", r.text
+    assert error(r)["message"] == (
+        "someone/pointman-notes is from someone, an unverified publisher: Pointman hasn't checked who they are or "
+        "reviewed their extensions. It runs on your machines with what its extension.toml asks for. Add it only if "
+        "you trust someone: `/add someone/pointman-notes --unverified`")
+    assert "notes" not in catalogue(m.c, m.james) and m.audit("extension.unverified_added") == []
+    assert run("someone/pointman-notes --unverified", who=m.scene).status_code == 403   # an agent's own token
+    assert "an MCP server has no publisher" in error(run("docs --url https://docs.example/mcp --unverified"))["message"]
+    r = run("someone/pointman-notes --unverified")
+    assert r.status_code == 200, r.text
+    assert r.json()["reply"].startswith("Brought Rota 0.1.0 into the workspace's catalogue.\nAdding **Rota** 0.1.0")
+    assert [target for target, _ in m.audit("extension.unverified_added")] == ["notes"]
+
+
 def test_official_ones_and_the_owners_own(m, monkeypatch):
     # pointman-ai is in MB_EXTENSION_OWNERS: the index isn't asked
     assert m.add("pointman-ai/pointman-rota").status_code == 201

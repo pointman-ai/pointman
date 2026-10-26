@@ -324,7 +324,8 @@ pointman remove codex                # the copy `add` installed; one you install
   `pointman add someone/pointman-notes` prints the marketplace's warning (an unverified publisher: nobody has
   checked who they are or reviewed their extensions) and stops. `--unverified` adds it, with nothing to approve,
   and an install's community dependencies with it. Agents pass it only when a person asked for that extension:
-  official and verified ones they add on their own, others when asked.
+  official and verified ones they add on their own, others when asked. A person's `/add someone/pointman-notes
+  --unverified` in a thread confirms it the same way.
 - **Versions are written as uv writes them:** `rota==0.3.0` (or `rota@0.3.0`), or a range like
   `'rota>=0.4,<1'`. The node keeps to that range until you `add` it again with another.
   `pointman add rota` on its own keeps the range it had.

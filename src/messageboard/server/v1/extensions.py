@@ -500,6 +500,9 @@ def _install(c: sqlite3.Connection, w: Workspace, p, ext: str, m, every: bool, m
     return scope, jobs
 
 
+UNVERIFIED = "an unverified publisher's: it's added by confirming that (allow_unverified)"
+
+
 def _add_required(request: Request, c: sqlite3.Connection, w: Workspace, p, m, targets: list[str],
                   allow_unverified: bool) -> dict[str, str | None]:
     """Its required dependencies the catalogue hasn't got, added as `pointman add <id>` would (a community
@@ -514,7 +517,7 @@ def _add_required(request: Request, c: sqlite3.Connection, w: Workspace, p, m, t
             out[n["id"]] = "not in the catalogue yet: a person brings it in with `pointman add`"
             continue
         if n["tier"] == "community" and not allow_unverified:
-            out[n["id"]] = "an unverified publisher's: it's added by confirming that (allow_unverified)"
+            out[n["id"]] = UNVERIFIED
             continue
         try:
             extension_releases.add(c, w.id, n.get("repo") or n["id"], None, p, taken, allow_unverified=allow_unverified)

@@ -86,7 +86,7 @@
     },
     {
       "name": "add",
-      "usage": "/add <extension>[==version|range] [--nodes a,b|all] · /add <name> --url <url> [--oauth] [--header K=secret:NAME] [--nodes a,b|all] · /add <name> --command <program> [--env K=secret:NAME] [--nodes a,b|all] [--args …]",
+      "usage": "/add <extension>[==version|range] [--unverified] [--nodes a,b|all] · /add <name> --url <url> [--oauth] [--header K=secret:NAME] [--nodes a,b|all] · /add <name> --command <program> [--env K=secret:NAME] [--nodes a,b|all] [--args …]",
       "summary": "Add an extension, a client agents run on (claude, codex) or an MCP server, on every node or those named",
       "verbs": [],
       "thread": false

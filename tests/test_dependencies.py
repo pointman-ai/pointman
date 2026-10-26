@@ -714,6 +714,25 @@ def test_pointman_add_adds_and_installs_the_required_ones(world, monkeypatch):
     assert fetched[-1] == ("someone/pointman-notes", None)
 
 
+def test_the_slash_add_confirms_a_community_dependency_with_unverified(world, monkeypatch):
+    """`/add <ext> --unverified` is a person's confirm, as `pointman add --unverified` is (shipwright, thread 21796
+    [22007], EXT-88): without it the reply says which wasn't added and how it's added."""
+    w = world
+    w.index.list("someone/pointman-notes", "community")
+    fetched = released(monkeypatch, tool("notes"))
+    put_in_catalogue(w.data / "board.db", {"extension.toml": NEEDY.format(deps="notes = {}"), "SKILL.md": "# Do"})
+
+    def run(args):
+        r = w.c.post(f"{V1}/commands/add:run", headers=w.james, json={"args": args})       # RunCommand
+        assert r.status_code == 200, r.text
+        return r.json()["reply"]
+    out = run("needy --nodes studio")
+    assert "- Not added: notes, which it needs, is from a community publisher Pointman hasn't checked: `/add needy " \
+           "--nodes studio --unverified` adds it too" in out and fetched == []
+    out = run("needy --nodes studio --unverified")
+    assert "- Also added: notes, which it needs" in out and fetched == [("someone/pointman-notes", None)]
+
+
 def test_a_profile_entry_says_what_its_agents_are(world):
     """apapps and patchbay, thread 7431 [13379]: `detail.agent` on kind `profile` entries only."""
     r = world.c.get(f"{V1}/extensions", headers=world.james, params={"limit": 200})                    # ListExtensions
