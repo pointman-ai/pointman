@@ -87,9 +87,12 @@ u16 BE  height
 ```
 
 - **Size:** a frame up to 256 KiB (directions 6 and 7 only; the rest stay at 128 KiB). The JPEG's long edge is at
-  most 1920 px for a screen and 1280 px for a camera.
+  most 1920 px for a screen and 1280 px for a camera. A dense screen can be over 256 KiB as one JPEG: the app
+  lowers the quality until it fits.
 - **Rate:** at most 5 frames a second per share. A screen sends a frame only when the picture changes
   (ScreenCaptureKit gives one only then); a camera at a steady rate.
+- **A still screen:** until its `share {on: true}` event comes back, the app resends its newest frame every 1 s,
+  so a first frame that reached the node before core's `call.share` isn't the only one (shipwright, [22581]).
 - **Newest wins,** unlike sound: each path keeps at most one waiting frame per share, and a newer one replaces it.
   Video never holds up sound or events: a path writes events, then sound, then video.
 - **Up (6):** the node takes each seq once, in order, as for the mic. It drops (and counts) a frame whose
@@ -105,7 +108,9 @@ u16 BE  height
 | `share` | `id`, `no`, `handle`, `share`: `camera`, `screen` or `pane`, `title`, `on` (bool) | A share starts (its first frame) or ends | The share on the stage, or takes it off |
 
 A replay ([call.md, Events](call.md#events-direction-4)) sends a `share {on: true}` for each live share after
-`members`. An app that knows `no` draws direction-7 frames under it, and drops frames for a `no` it doesn't know.
+`members`, and then that share's newest frame on direction 7, so a device that joins late doesn't see a blank stage
+until the picture changes. An app that knows `no` draws direction-7 frames under it, and drops frames for a `no` it
+doesn't know.
 
 ### Known answers
 
@@ -127,8 +132,17 @@ and stopped speaking, in captured time). With each `say`, for each live share (t
 most), the node picks the newest frame captured at or before `to_ms`, the frame showing as they finished
 speaking, and sends it if that agent hasn't seen it:
 
-- **Seen** means a 64-bit difference hash (dHash of a 9×8 grey copy) within 4 bits of the last frame of that share
-  sent to that agent. A share it has never seen always goes.
+- **One clock:** the speaker and the sharer can be on different devices whose clocks differ by seconds. The node
+  maps each path's `captured_ms` onto its own clock first (by the smallest arrival-minus-captured it has seen on
+  that path), then compares (shipwright, [22581]).
+
+- **Seen** compares the frame with the last frame of that share sent to that agent. A share it has never seen
+  always goes.
+  - **A screen or a pane:** changed if any 32 px tile of a 1280 px grey copy differs from the same tile by a mean of
+    over 4 grey levels. A small hash calls a screen unchanged when only its text changes (a test failing: 3 bits
+    apart), which is exactly when someone asks about it (voicelab, [22582]).
+  - **A camera:** a 64-bit difference hash (dHash of a 9×8 grey copy), its threshold set from a real camera's noise
+    (VOICE-35), since every camera frame differs a little.
 - **Size:** scaled to a long edge of 1280 px and re-encoded as JPEG quality 75 (about 1,400 image tokens).
   voicelab picks the final size from VOICE-34's measurements.
 - **Cap:** at most one frame per share per agent every 2 s; a turn inside that keeps the agent's last one.
@@ -145,18 +159,34 @@ speaking, and sends it if that agent hasn't seen it:
   A share whose frame isn't sent gets one text line instead: `[James's screen: unchanged since you last saw it]`.
   A share that started or ended since the agent's last turn says so in one line too.
 - **The prompt** (VOICE-34): what these images are, refer to what's visible concretely, say when something is too
-  small to read, and don't describe a picture nobody asked about.
+  small to read (and `look` at a region instead), and don't describe a picture nobody asked about.
+- **`say` isn't held up:** the node answers `agents.say` as soon as the turn is queued, then picks, scales and
+  encodes the frame. The engine's speech-to-text waits on that answer (voicelab, [22582]).
+- **Two agents:** each agent is given what was said since its own last turn, as text before its words (the engine's
+  side, VOICE-34). The per-agent seen rule already sends each frame to each agent once.
+- **Open, decided by VOICE-34's measurements:** every frame stays in the live session's context for the whole call
+  (about 1,400 tokens each at 1280 px), so a long share could push a session into compacting mid-call. voicelab
+  measures it, and if needed this page gains an image budget per call.
 
-**`look`:** an agent in a call can look again mid-answer. The node adds a local MCP server to each live session's
-config (`pointman-call`, served by the node itself, so frames stay off core), with one tool:
+**`look`:** an agent in a call can look again mid-answer. It's a tool on the session's own `pointman` MCP server,
+which its node already serves, listed only while the agent is in a call. The node answers it itself, so frames
+stay off core. (A server of its own wouldn't do: a live session's servers are fixed when it starts. shipwright,
+[22581].)
 
-- `look()` returns the newest frame of each live share, scaled as above with its caption, as MCP image content.
-  At most once every 2 s per agent; no live share answers "nothing is shared".
+- `look(share?, region?)` returns the newest frame of each live share (or the one named), scaled as above with its
+  caption, as MCP image content. With `region` (`{x, y, w, h}`, fractions of the frame from its top left), it's a
+  crop of the newest full-size frame instead, up to 1280 px: at 1280 px a retina 12 pt line is about 11 px tall, so
+  zooming in may be the only way to read small text (voicelab, [22582]). At most once every 2 s per agent; no live
+  share answers "nothing is shared".
 
 **Agents on another machine** (VOICE-23, VOICE-28): the frames chosen for a turn go with that turn's `say` over
 the direct node-to-node stream, as `images` on the relay frame, and `look` asks the call's node over the same
 stream. When there's no direct stream, a turn goes through core as today but without images, with the line
-`[James is sharing their screen, but it can't reach you right now]`. Frames never go through core.
+`[James is sharing their screen, but it can't reach you right now]`.
+
+**Never through core:** no image, `look` or its answer ever goes through core. That includes VOICE-28's resend of
+unacked frames through core after a fallback: the node strips their images first and adds the one line. Core
+drops, and logs, any that reach it.
 
 ## Privacy
 
