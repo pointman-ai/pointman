@@ -145,7 +145,7 @@ struct SpawnCard: View {
                 Text(note).font(.caption).foregroundStyle(info.status == "failed" ? Tone.warm : .secondary)
             }
             if let task {                                    // its refs, @names, posts and links open (MB-660)
-                Text(TextMemo.attributed(task)).font(.caption).textSelection(.enabled)
+                Text(RefText.attributed(task)).font(.caption).textSelection(.enabled)
             }
             if let dir = info.dir {
                 Text(dir).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)

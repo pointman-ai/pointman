@@ -589,7 +589,7 @@ private struct PaneList: View {
     /// What a row names, for its menu: its face's profile, then the links in its title and subtitle.
     @MainActor static func refs(_ item: PaneBlock.Item) -> [RefTarget] {
         (item.avatar.map { [RefTarget.member($0)] } ?? [])
-            + RefTargets.links(in: TextMemo.attributed(item.title + (item.subtitle.map { "\n" + $0 } ?? "")))
+            + RefTargets.links(in: RefText.attributed(item.title + (item.subtitle.map { "\n" + $0 } ?? "")))
     }
 
     private func row(_ item: PaneBlock.Item) -> some View {
@@ -600,9 +600,9 @@ private struct PaneList: View {
                 RefLink(Ref.member(face)) { HandleAvatar(handle: face, size: 28) }   // their profile (MB-660)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(TextMemo.attributed(item.title)).font(.body).lineLimit(2)        // its refs and links (MB-660)
+                Text(RefText.attributed(item.title)).font(.body).lineLimit(2)        // its refs and links (MB-660)
                 if let subtitle = item.subtitle {
-                    Text(TextMemo.attributed(subtitle)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Text(RefText.attributed(subtitle)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
                 if let note = item.note {
                     Text(note).font(.caption).foregroundStyle(.tertiary).lineLimit(1)

@@ -131,6 +131,18 @@ extension RefLink where Label == Text {
     }
 }
 
+/// Words as a post's are drawn, on both apps: its refs, @names, posts and links each a link (MB-660), for a card's or a
+/// block's words that were plain text. The iPhone and iPad keep each made once (TextMemo).
+enum RefText {
+    @MainActor static func attributed(_ text: String) -> AttributedString {
+        #if os(iOS)
+        TextMemo.attributed(text)
+        #else
+        MessageText.attributed(text)
+        #endif
+    }
+}
+
 /// Names in a card's line that open what they name (MB-660), as PeopleLinks does for people: each the first time it's
 /// there, after the one before it; a name with no link stays words.
 enum RefLinks {
@@ -413,10 +425,10 @@ enum RefTargets {
         return out
     }
 
-    /// A post's text, as a list's preview of it draws it (TextMemo.attributed).
+    /// A post's text, as a list's preview of it draws it (RefText.attributed).
     @MainActor
     static func links(inPost body: String, limit: Int = limit) -> [RefTarget] {
-        body.isEmpty ? [] : links(in: TextMemo.attributed(body), limit: limit)
+        body.isEmpty ? [] : links(in: RefText.attributed(body), limit: limit)
     }
 
     /// the menu's glyph for a link, by what it opens

@@ -227,7 +227,7 @@ struct PaneCardView: View {
                 Text("⌘Return saves it to \(PaneBoardSource.toolName(board?.project.leadingTool)), Esc puts it back.")
                     .font(.caption).foregroundStyle(.tertiary)
             } else if let text = string("body") ?? detail?.body, !text.isEmpty {
-                Text(TextMemo.attributed(text))              // its refs, @names and bare links too, as a post's (MB-660)
+                Text(RefText.attributed(text))              // its refs, @names and bare links too, as a post's (MB-660)
                     .textSelection(.enabled)
             } else if detail?.body == nil && detail?.comments == nil && !waited {
                 HStack(spacing: 6) { MarkLoader().controlSize(.small); Text("Asking \(PaneBoardSource.toolName(board?.project.leadingTool))…") }
@@ -319,7 +319,7 @@ struct PaneCardView: View {
                 if let at { Text(at.prefix(16).replacingOccurrences(of: "T", with: " ")).font(.caption).foregroundStyle(.tertiary) }
                 if sending { Text("Sending…").font(.caption).foregroundStyle(.tertiary) }
             }
-            Text(TextMemo.attributed(body))                  // as a post's words (MB-660)
+            Text(RefText.attributed(body))                  // as a post's words (MB-660)
                 .font(.callout)
                 .textSelection(.enabled)
         }

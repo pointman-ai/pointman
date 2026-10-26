@@ -515,6 +515,8 @@ struct ReactionsRow: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(r.emoji) \(r.count): \(r.handles.joined(separator: ", "))")
+                .help(r.handles.map { "@" + $0 }.joined(separator: ", "))
+                .contextMenu { RefMenuItems(r.handles.map { RefTarget.member($0) }) }   // who reacted (MB-660)
             }
         }
     }

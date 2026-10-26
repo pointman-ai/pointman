@@ -402,8 +402,14 @@ struct PostLine: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-            Avatar(member: face, size: 20)
-                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+            Group {
+                if let face {                                // who said it opens their profile (MB-660)
+                    RefLink(Ref.member(face.handle)) { Avatar(member: face, size: 20) }
+                } else {
+                    Avatar(member: face, size: 20)
+                }
+            }
+            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
             words.font(.subheadline).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: Space.s)
             if let at {
@@ -420,7 +426,9 @@ struct PostLine: View {
         guard let colon = title.range(of: ": "), title.distance(from: title.startIndex, to: colon.lowerBound) <= 40 else {
             return Text(title)
         }
-        return Text(title[..<colon.upperBound]).fontWeight(.semibold) + Text(title[colon.upperBound...])
+        let who = String(title[..<colon.upperBound])
+        return Text(face.map { RefLinks.linked(who, [(String(who.dropLast(2)), Ref.member($0.handle))]) } ?? AttributedString(who))
+            .fontWeight(.semibold) + Text(title[colon.upperBound...])
     }
 }
 

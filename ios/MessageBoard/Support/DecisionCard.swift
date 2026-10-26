@@ -63,7 +63,7 @@ struct DecisionCard: View {
                 option(i + 1, label, d, canAnswer: canAnswer)
             }
             if let a = d.answer, a.choice == nil, let text = a.text, a.how != "asked_again" {
-                Text(TextMemo.attributed("“\(text)”")).font(.callout.italic()).padding(.top, 2)   // its refs and links open
+                Text(RefText.attributed("“\(text)”")).font(.callout.italic()).padding(.top, 2)   // its refs and links open
             }
             whereLink(d)
             if canAnswer { yourWords(d) }
@@ -158,7 +158,7 @@ struct DecisionCard: View {
                 .buttonStyle(.plain).clickable()
                 .disabled(sending != nil)
                 .accessibilityLabel("Option \(n): \(label)\(n == d.pick ? ", recommended" : "")")
-                .contextMenu { RefMenuItems(RefTargets.links(in: TextMemo.attributed(label))) }
+                .contextMenu { RefMenuItems(RefTargets.links(in: RefText.attributed(label))) }
         } else {
             optionRow(n, label, d, chosen: chosen, live: false)
                 .opacity(d.answer != nil && !chosen ? 0.4 : d.answer == nil ? 0.75 : 1)
@@ -176,12 +176,12 @@ struct DecisionCard: View {
                 .background(Circle().fill(chosen ? Tone.done : warm ? Self.warm : Color.primary.opacity(0.1)))
             if typeSize.isAccessibilitySize {    // the largest sizes: the tag under the label, not beside it
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(TextMemo.attributed(label)).multilineTextAlignment(.leading)     // its refs and links (MB-660)
+                    Text(RefText.attributed(label)).multilineTextAlignment(.leading)     // its refs and links (MB-660)
                     if warm { recommendedTag }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                Text(TextMemo.attributed(label)).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                Text(RefText.attributed(label)).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                 if warm && sending != n { recommendedTag }
             }
             if sending == n { MarkLoader().controlSize(.small) }
