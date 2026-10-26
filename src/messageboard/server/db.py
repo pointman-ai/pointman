@@ -301,6 +301,7 @@ TOKEN_KIND_OF = """CASE WHEN role = 'daemon' THEN 'node'
 
 
 EVENT_DAYS = 7      # how long the event log keeps what happened (an app away longer reloads)
+IDEMPOTENT_SECONDS = 86400  # an Idempotency-Key's answer is given again for a day (v1 `once`), then goes (MB-652)
 
 
 RUN_ACTIVITY_DAYS = 30
@@ -308,9 +309,10 @@ TIMING_DAYS = 30    # the apps' timings (timings.py), for the latency bench
 
 
 def prune_events(conn, days: float = EVENT_DAYS) -> int:
-    """The event log past `days`, runs' activity history past RUN_ACTIVITY_DAYS, and the apps'
-    timings past TIMING_DAYS."""
+    """The event log past `days`, runs' activity history past RUN_ACTIVITY_DAYS, the apps' timings past
+    TIMING_DAYS, and Idempotency-Key answers past IDEMPOTENT_SECONDS (they hold what was posted: MB-652)."""
     conn.execute("DELETE FROM run_activity WHERE at < ?", (now() - RUN_ACTIVITY_DAYS * 86400,))
+    conn.execute("DELETE FROM idempotency WHERE created_at < ?", (now() - IDEMPOTENT_SECONDS,))
     conn.execute("DELETE FROM app_timings WHERE received_at < ?", (now() - TIMING_DAYS * 86400,))
     return conn.execute("DELETE FROM events WHERE at < ?", (now() - days * 86400,)).rowcount
 

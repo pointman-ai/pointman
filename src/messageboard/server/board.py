@@ -964,6 +964,8 @@ def delete(conn, message_id: int, member_id: int, *, admin: bool = False) -> Non
     # what it linked and the tasks it was given (EXT-83): a deleted post links nothing
     conn.execute("DELETE FROM post_links WHERE post_id = ?", (message_id,))
     conn.execute("DELETE FROM post_tasks WHERE post_id = ?", (message_id,))
+    # the answer an Idempotency-Key kept, with its words (v1 once; MB-652)
+    conn.execute("DELETE FROM idempotency WHERE post_id = ?", (message_id,))
     if m["side_of"] is not None:
         replies.recount(conn, m["side_of"])
 

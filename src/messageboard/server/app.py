@@ -1852,7 +1852,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     app.state.clean_stale_uploads = clean_stale_uploads
 
     def prune_events() -> int:
-        """The event log keeps a week (db.EVENT_DAYS): an app away longer reloads."""
+        """The event log keeps a week (db.EVENT_DAYS): an app away longer reloads. Hourly, with what else
+        db.prune_events keeps for a while (Idempotency-Key answers a day)."""
         conn = db.connect(db_path)
         try:
             return db.prune_events(conn)

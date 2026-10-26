@@ -1032,6 +1032,10 @@ CREATE TABLE IF NOT EXISTS idempotency (
     created_at double precision NOT NULL,
     PRIMARY KEY (member_id, key)
 );
+-- the post an answer holds (v1 once, MB-652): board.delete takes the answer with the post; db.prune_events every
+-- answer past its day
+ALTER TABLE idempotency ADD COLUMN IF NOT EXISTS post_id bigint;
+CREATE INDEX IF NOT EXISTS idempotency_post ON idempotency(post_id) WHERE post_id IS NOT NULL;
 -- bytes a workspace has sent (an upload through /v1 that finished): its files may use them
 CREATE TABLE IF NOT EXISTS workspace_blobs (
     workspace_id bigint NOT NULL,
