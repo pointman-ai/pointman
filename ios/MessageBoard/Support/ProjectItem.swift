@@ -131,6 +131,7 @@ struct ProjectItemView: View {
             fields(item)
             if let rules = item.doneWhen, !rules.isEmpty { doneWhen(item, rules) }
             if !item.needRefs.isEmpty { section("Needs") { list(item.needRefs) } }
+            if !item.relateRefs.isEmpty { section("Related") { list(item.relateRefs, role: "Related") } }   // core's relates (MB-660)
             if !item.linkRefs.isEmpty || Self.canOpenIssue(item) {
                 section("Links and PRs") { linkList(item.linkRefs, openIssue: Self.canOpenIssue(item)) }
             }
@@ -357,8 +358,8 @@ struct ProjectItemView: View {
 
     /// What it needs, each opening its card (MB-610): its state beside it; one that's done looks closed, and one core
     /// hasn't for you, or that isn't yours to see, says so.
-    private func list(_ refs: [ItemRef]) -> some View {
-        let needs = refs.map { refer("Needs", $0) }
+    private func list(_ refs: [ItemRef], role: String = "Needs") -> some View {
+        let needs = refs.map { refer(role, $0) }
         return VStack(spacing: 0) {
             ForEach(Array(needs.enumerated()), id: \.offset) { i, need in
                 opens(need) {
@@ -382,7 +383,7 @@ struct ProjectItemView: View {
                 #endif
                 .accessibilityLabel([need.name, need.title, need.stateWords ?? (need.title == nil ? need.note : nil)].compactMap { $0 }.joined(separator: ", "))
                 .accessibilityHint(need.url == nil ? "" : "Opens it")
-                .accessibilityIdentifier("task-needs-\(need.name)")
+                .accessibilityIdentifier("task-\(role.lowercased())-\(need.name)")
                 .overlay(alignment: .bottom) { if i < needs.count - 1 { Divider().padding(.leading, Space.m) } }
             }
         }
@@ -943,7 +944,7 @@ struct TaskReference: Identifiable, Equatable {
     /// not looked up)
     enum Standing: Equatable { case open, done, missing, noAccess, unknown }
 
-    /// "Needs", "Under", "Duplicate of", "In its words", "Owner", "Doing it", "Reviewer", "Link"
+    /// "Needs", "Related", "Under", "Duplicate of", "In its words", "Owner", "Doing it", "Reviewer", "Link"
     let role: String
     let kind: Kind
     /// "MB-12", "@shipwright", "pointman #42"; for one that's not yours to see, only what was written
@@ -989,7 +990,7 @@ struct TaskReference: Identifiable, Equatable {
 }
 
 enum TaskReferences {
-    /// Everything `item` refers to, in its card's order: Needs, Under, Duplicate of, the tasks its words name, its
+    /// Everything `item` refers to, in its card's order: Needs, Related, Under, Duplicate of, the tasks its words name, its
     /// people, then its links. `find` gives a loaded task by ref or id, `missing` the ones core hasn't for you, and
     /// `name` a member's name by handle.
     static func of(_ item: BoardV1.Item, find: (String) -> BoardV1.Item? = { _ in nil }, missing: Set<String> = [],
@@ -1002,6 +1003,7 @@ enum TaskReferences {
             out.append(t)
         }
         for ref in item.needRefs { add("Needs", ref) }
+        for ref in item.relateRefs { add("Related", ref) }
         if let parent = item.parentRef { add("Under", parent) }
         for ref in item.duplicateRefs.prefix(1) { add("Duplicate of", ref) }
         for ref in TaskRefs.refs(in: item.body ?? "", keys: keys) { add("In its words", ItemRef(ref)) }
