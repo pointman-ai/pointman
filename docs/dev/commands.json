@@ -360,7 +360,7 @@
     },
     {
       "name": "calls",
-      "usage": "/calls start --thread <thread id> [flags] · /calls join <call> · /calls leave <call> · /calls invite <call> --agents <list of member id or handle> · /calls show <call> --blocks <list of Block> [flags] · /calls end <call> · /calls get <call> · /calls list [flags] · /calls report <call> [flags] · /calls caption <call> --captions <list of Caption> · /calls close <call> [flags]",
+      "usage": "/calls start --thread <thread id> [flags] · /calls join <call> · /calls leave <call> · /calls invite <call> --agents <list of member id or handle> [flags] · /calls show <call> --blocks <list of Block> [flags] · /calls end <call> · /calls get <call> · /calls list [flags] · /calls report <call> [flags] · /calls caption <call> --captions <list of Caption> · /calls close <call> [flags]",
       "summary": "calls: start, join, leave, invite, show, end, get, list, report, caption, close",
       "verbs": [
         "start",
