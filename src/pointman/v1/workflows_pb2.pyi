@@ -84,6 +84,38 @@ class Workflow(_message.Message):
     rejected_revision: int
     def __init__(self, id: _Optional[_Union[_ids_pb2.WorkflowId, _Mapping]] = ..., name: _Optional[str] = ..., title: _Optional[str] = ..., on: _Optional[bool] = ..., trigger: _Optional[_Union[WorkflowTriggerKind, str]] = ..., revision: _Optional[int] = ..., live_revision: _Optional[int] = ..., has_secret: _Optional[bool] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_run: _Optional[_Union[WorkflowRun.State, str]] = ..., last_run_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., rejected_revision: _Optional[int] = ...) -> None: ...
 
+class WorkflowSummary(_message.Message):
+    __slots__ = ("id", "name", "title", "on", "draft", "last_run", "last_run_at")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    ON_FIELD_NUMBER: _ClassVar[int]
+    DRAFT_FIELD_NUMBER: _ClassVar[int]
+    LAST_RUN_FIELD_NUMBER: _ClassVar[int]
+    LAST_RUN_AT_FIELD_NUMBER: _ClassVar[int]
+    id: _ids_pb2.WorkflowId
+    name: str
+    title: str
+    on: bool
+    draft: bool
+    last_run: WorkflowRun.State
+    last_run_at: _timestamp_pb2.Timestamp
+    def __init__(self, id: _Optional[_Union[_ids_pb2.WorkflowId, _Mapping]] = ..., name: _Optional[str] = ..., title: _Optional[str] = ..., on: _Optional[bool] = ..., draft: _Optional[bool] = ..., last_run: _Optional[_Union[WorkflowRun.State, str]] = ..., last_run_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class WorkflowRunSummary(_message.Message):
+    __slots__ = ("id", "workflow", "title", "state", "at")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    WORKFLOW_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    AT_FIELD_NUMBER: _ClassVar[int]
+    id: _ids_pb2.WorkflowRunId
+    workflow: _ids_pb2.WorkflowId
+    title: str
+    state: WorkflowRun.State
+    at: _timestamp_pb2.Timestamp
+    def __init__(self, id: _Optional[_Union[_ids_pb2.WorkflowRunId, _Mapping]] = ..., workflow: _Optional[_Union[_ids_pb2.WorkflowId, _Mapping]] = ..., title: _Optional[str] = ..., state: _Optional[_Union[WorkflowRun.State, str]] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
 class WorkflowFile(_message.Message):
     __slots__ = ("revision", "text", "saved_by")
     REVISION_FIELD_NUMBER: _ClassVar[int]
