@@ -394,6 +394,174 @@
      }
     }
    }
+  },
+  {
+   "name": "a say with what's shown (VOICE-30)",
+   "from": "node",
+   "today": {
+    "t": "call_relay",
+    "call": "call_2",
+    "agent": "irohnix",
+    "op": "say",
+    "n": 3,
+    "text": "James: what's wrong with this test?",
+    "shown": [
+     {
+      "caption": "[James's screen, \"Display 1\", as they spoke at 12:03:05]",
+      "jpeg": "/9j/2Q=="
+     },
+     {
+      "caption": "[James's camera: unchanged since you last saw it]"
+     }
+    ]
+   },
+   "typed": {
+    "callRelay": {
+     "call": {
+      "value": "call_2"
+     },
+     "agent": "irohnix",
+     "say": {
+      "text": "James: what's wrong with this test?",
+      "shown": [
+       {
+        "caption": "[James's screen, \"Display 1\", as they spoke at 12:03:05]",
+        "jpeg": "/9j/2Q=="
+       },
+       {
+        "caption": "[James's camera: unchanged since you last saw it]"
+       }
+      ]
+     },
+     "n": "3"
+    }
+   }
+  },
+  {
+   "name": "look at a part of one share",
+   "from": "node",
+   "today": {
+    "t": "call_relay",
+    "call": "call_2",
+    "agent": "irohnix",
+    "op": "look",
+    "n": 4,
+    "id": 4,
+    "share": "share_7",
+    "region": {
+     "x": 0.5,
+     "y": 0.25,
+     "w": 0.5,
+     "h": 0.25
+    }
+   },
+   "typed": {
+    "callRelay": {
+     "call": {
+      "value": "call_2"
+     },
+     "agent": "irohnix",
+     "n": "4",
+     "look": {
+      "id": "4",
+      "share": {
+       "value": "share_7"
+      },
+      "region": {
+       "x": 0.5,
+       "y": 0.25,
+       "w": 0.5,
+       "h": 0.25
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "look at everything shared",
+   "from": "node",
+   "today": {
+    "t": "call_relay",
+    "call": "call_2",
+    "agent": "irohnix",
+    "op": "look",
+    "n": 5,
+    "id": 5
+   },
+   "typed": {
+    "callRelay": {
+     "call": {
+      "value": "call_2"
+     },
+     "agent": "irohnix",
+     "n": "5",
+     "look": {
+      "id": "5"
+     }
+    }
+   }
+  },
+  {
+   "name": "looked",
+   "from": "node",
+   "today": {
+    "t": "call_relay",
+    "call": "call_2",
+    "agent": "irohnix",
+    "op": "looked",
+    "n": 6,
+    "id": 4,
+    "shown": [
+     {
+      "caption": "[James's screen, \"Display 1\", now]",
+      "jpeg": "/9j/2Q=="
+     }
+    ]
+   },
+   "typed": {
+    "callRelay": {
+     "call": {
+      "value": "call_2"
+     },
+     "agent": "irohnix",
+     "n": "6",
+     "looked": {
+      "id": "4",
+      "shown": [
+       {
+        "caption": "[James's screen, \"Display 1\", now]",
+        "jpeg": "/9j/2Q=="
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "looked at nothing",
+   "from": "node",
+   "today": {
+    "t": "call_relay",
+    "call": "call_2",
+    "agent": "irohnix",
+    "op": "looked",
+    "n": 7,
+    "id": 5,
+    "error": "nothing is shared"
+   },
+   "typed": {
+    "callRelay": {
+     "call": {
+      "value": "call_2"
+     },
+     "agent": "irohnix",
+     "n": "7",
+     "looked": {
+      "id": "5",
+      "error": "nothing is shared"
+     }
+    }
+   }
   }
  ]
 }

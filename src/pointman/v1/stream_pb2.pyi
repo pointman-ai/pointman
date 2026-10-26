@@ -596,7 +596,7 @@ class PanesHeldFrame(_message.Message):
     def __init__(self, ids: _Optional[_Iterable[_Union[_ids_pb2.PaneId, _Mapping]]] = ...) -> None: ...
 
 class CallRelayFrame(_message.Message):
-    __slots__ = ("call", "agent", "n", "join", "joined", "say", "interrupt", "leave", "text", "tool", "turn", "left", "hello", "ack")
+    __slots__ = ("call", "agent", "n", "join", "joined", "say", "interrupt", "leave", "text", "tool", "turn", "left", "hello", "ack", "look", "looked")
     class Join(_message.Message):
         __slots__ = ("instructions", "effort", "direct", "secret")
         INSTRUCTIONS_FIELD_NUMBER: _ClassVar[int]
@@ -628,10 +628,48 @@ class CallRelayFrame(_message.Message):
         voice_speed: float
         def __init__(self, live: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., voice: _Optional[str] = ..., voice_speed: _Optional[float] = ...) -> None: ...
     class Say(_message.Message):
-        __slots__ = ("text",)
+        __slots__ = ("text", "shown")
         TEXT_FIELD_NUMBER: _ClassVar[int]
+        SHOWN_FIELD_NUMBER: _ClassVar[int]
         text: str
-        def __init__(self, text: _Optional[str] = ...) -> None: ...
+        shown: _containers.RepeatedCompositeFieldContainer[CallRelayFrame.Shown]
+        def __init__(self, text: _Optional[str] = ..., shown: _Optional[_Iterable[_Union[CallRelayFrame.Shown, _Mapping]]] = ...) -> None: ...
+    class Shown(_message.Message):
+        __slots__ = ("caption", "jpeg")
+        CAPTION_FIELD_NUMBER: _ClassVar[int]
+        JPEG_FIELD_NUMBER: _ClassVar[int]
+        caption: str
+        jpeg: bytes
+        def __init__(self, caption: _Optional[str] = ..., jpeg: _Optional[bytes] = ...) -> None: ...
+    class Look(_message.Message):
+        __slots__ = ("id", "share", "region")
+        ID_FIELD_NUMBER: _ClassVar[int]
+        SHARE_FIELD_NUMBER: _ClassVar[int]
+        REGION_FIELD_NUMBER: _ClassVar[int]
+        id: int
+        share: _ids_pb2.CallShareId
+        region: CallRelayFrame.Region
+        def __init__(self, id: _Optional[int] = ..., share: _Optional[_Union[_ids_pb2.CallShareId, _Mapping]] = ..., region: _Optional[_Union[CallRelayFrame.Region, _Mapping]] = ...) -> None: ...
+    class Region(_message.Message):
+        __slots__ = ("x", "y", "w", "h")
+        X_FIELD_NUMBER: _ClassVar[int]
+        Y_FIELD_NUMBER: _ClassVar[int]
+        W_FIELD_NUMBER: _ClassVar[int]
+        H_FIELD_NUMBER: _ClassVar[int]
+        x: float
+        y: float
+        w: float
+        h: float
+        def __init__(self, x: _Optional[float] = ..., y: _Optional[float] = ..., w: _Optional[float] = ..., h: _Optional[float] = ...) -> None: ...
+    class Looked(_message.Message):
+        __slots__ = ("id", "shown", "error")
+        ID_FIELD_NUMBER: _ClassVar[int]
+        SHOWN_FIELD_NUMBER: _ClassVar[int]
+        ERROR_FIELD_NUMBER: _ClassVar[int]
+        id: int
+        shown: _containers.RepeatedCompositeFieldContainer[CallRelayFrame.Shown]
+        error: str
+        def __init__(self, id: _Optional[int] = ..., shown: _Optional[_Iterable[_Union[CallRelayFrame.Shown, _Mapping]]] = ..., error: _Optional[str] = ...) -> None: ...
     class Interrupt(_message.Message):
         __slots__ = ()
         def __init__(self) -> None: ...
@@ -686,6 +724,8 @@ class CallRelayFrame(_message.Message):
     LEFT_FIELD_NUMBER: _ClassVar[int]
     HELLO_FIELD_NUMBER: _ClassVar[int]
     ACK_FIELD_NUMBER: _ClassVar[int]
+    LOOK_FIELD_NUMBER: _ClassVar[int]
+    LOOKED_FIELD_NUMBER: _ClassVar[int]
     call: _ids_pb2.CallId
     agent: str
     n: int
@@ -700,4 +740,6 @@ class CallRelayFrame(_message.Message):
     left: CallRelayFrame.Left
     hello: CallRelayFrame.Hello
     ack: CallRelayFrame.Ack
-    def __init__(self, call: _Optional[_Union[_ids_pb2.CallId, _Mapping]] = ..., agent: _Optional[str] = ..., n: _Optional[int] = ..., join: _Optional[_Union[CallRelayFrame.Join, _Mapping]] = ..., joined: _Optional[_Union[CallRelayFrame.Joined, _Mapping]] = ..., say: _Optional[_Union[CallRelayFrame.Say, _Mapping]] = ..., interrupt: _Optional[_Union[CallRelayFrame.Interrupt, _Mapping]] = ..., leave: _Optional[_Union[CallRelayFrame.Leave, _Mapping]] = ..., text: _Optional[_Union[CallRelayFrame.Text, _Mapping]] = ..., tool: _Optional[_Union[CallRelayFrame.Tool, _Mapping]] = ..., turn: _Optional[_Union[CallRelayFrame.Turn, _Mapping]] = ..., left: _Optional[_Union[CallRelayFrame.Left, _Mapping]] = ..., hello: _Optional[_Union[CallRelayFrame.Hello, _Mapping]] = ..., ack: _Optional[_Union[CallRelayFrame.Ack, _Mapping]] = ...) -> None: ...
+    look: CallRelayFrame.Look
+    looked: CallRelayFrame.Looked
+    def __init__(self, call: _Optional[_Union[_ids_pb2.CallId, _Mapping]] = ..., agent: _Optional[str] = ..., n: _Optional[int] = ..., join: _Optional[_Union[CallRelayFrame.Join, _Mapping]] = ..., joined: _Optional[_Union[CallRelayFrame.Joined, _Mapping]] = ..., say: _Optional[_Union[CallRelayFrame.Say, _Mapping]] = ..., interrupt: _Optional[_Union[CallRelayFrame.Interrupt, _Mapping]] = ..., leave: _Optional[_Union[CallRelayFrame.Leave, _Mapping]] = ..., text: _Optional[_Union[CallRelayFrame.Text, _Mapping]] = ..., tool: _Optional[_Union[CallRelayFrame.Tool, _Mapping]] = ..., turn: _Optional[_Union[CallRelayFrame.Turn, _Mapping]] = ..., left: _Optional[_Union[CallRelayFrame.Left, _Mapping]] = ..., hello: _Optional[_Union[CallRelayFrame.Hello, _Mapping]] = ..., ack: _Optional[_Union[CallRelayFrame.Ack, _Mapping]] = ..., look: _Optional[_Union[CallRelayFrame.Look, _Mapping]] = ..., looked: _Optional[_Union[CallRelayFrame.Looked, _Mapping]] = ...) -> None: ...
