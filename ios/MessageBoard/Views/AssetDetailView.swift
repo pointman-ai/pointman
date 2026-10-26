@@ -328,10 +328,6 @@ struct AssetDetailView: View {
                     .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
-                .contextMenu {                               // a tap opens the post; who and what it names from here (MB-660)
-                    RefMenuItems((m.author.map { [RefTarget.member($0.handle, name: $0.name)] } ?? [])
-                                 + RefTargets.links(inPost: m.body))
-                }
             }
         }
     }
