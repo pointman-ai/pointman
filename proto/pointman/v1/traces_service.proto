@@ -22,7 +22,8 @@ import "pointman/v1/waterfall.proto";
 
 service TraceService {
   // A run's events in order: what its agent wrote and thought, each tool call and its result, and what it cost.
-  // Whoever can see the run's thread.
+  // Whoever can see the run's thread; the words only for the person whose agent it is and the workspace's owners and
+  // admins (RunEvent.withheld for everyone else).
   rpc ListRunEvents(ListRunEventsRequest) returns (ListRunEventsResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
@@ -38,12 +39,14 @@ service TraceService {
     option (pointman.v1.callers) = CALLER_NODE;
   }
   // A thread's agent work as a waterfall (or one run's): agents, their runs, and each run's model and tool calls,
-  // from every machine.
+  // from every machine. Spans' input and output only for those who may read the runs' words. To follow it live, an
+  // app names it in its stream's `traces_held`.
   rpc GetTrace(GetTraceRequest) returns (GetTraceResponse);
   // The traces list: a row per thread agents worked in, running ones first, then the last days'.
   rpc ListTraces(ListTracesRequest) returns (ListTracesResponse);
-  // Run events whose words match, best first: words and meaning, over the runs you can see. Filters in the query as
-  // in search (from:@agent, in:#channel, before:, after:), and is:<kind> (is:tool_result).
+  // Run events whose words match, best first: words and meaning, over the runs whose words you may read (your
+  // agents', or every run for the workspace's owners and admins). Filters in the query as in search (from:@agent,
+  // in:#channel, before:, after:), and is:<kind> (is:tool_result).
   rpc SearchTraces(SearchTracesRequest) returns (SearchTracesResponse);
 }
 

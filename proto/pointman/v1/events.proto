@@ -240,8 +240,9 @@ message Event {
     Run run = 1;
   }
 
-  // A run's node sent more of its events (MB-669): a live trace adds them. Each event's text is cut to 2 KB here;
-  // ListRunEvents has the 16 KB.
+  // A run's node sent more of its events (MB-669): a live trace adds them. Only to a stream whose `traces_held` names
+  // the run or its thread, never to every device; words as ListRunEvents gives them to that person (withheld or not),
+  // each event's text cut to 2 KB here, where ListRunEvents has 16 KB.
   message RunEvents {
     RunId run = 1;
     repeated RunEvent events = 2;

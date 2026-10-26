@@ -21,7 +21,7 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class Frame(_message.Message):
-    __slots__ = ("node_hello", "app_hello", "node_welcome", "app_welcome", "call", "reply", "command", "cancel", "update", "error", "config", "themes", "event", "gap", "term", "term_ctl", "pane", "pane_ctl", "panes_held", "call_relay")
+    __slots__ = ("node_hello", "app_hello", "node_welcome", "app_welcome", "call", "reply", "command", "cancel", "update", "error", "config", "themes", "event", "gap", "term", "term_ctl", "pane", "pane_ctl", "panes_held", "call_relay", "traces_held")
     NODE_HELLO_FIELD_NUMBER: _ClassVar[int]
     APP_HELLO_FIELD_NUMBER: _ClassVar[int]
     NODE_WELCOME_FIELD_NUMBER: _ClassVar[int]
@@ -42,6 +42,7 @@ class Frame(_message.Message):
     PANE_CTL_FIELD_NUMBER: _ClassVar[int]
     PANES_HELD_FIELD_NUMBER: _ClassVar[int]
     CALL_RELAY_FIELD_NUMBER: _ClassVar[int]
+    TRACES_HELD_FIELD_NUMBER: _ClassVar[int]
     node_hello: NodeHelloFrame
     app_hello: AppHelloFrame
     node_welcome: NodeWelcomeFrame
@@ -62,7 +63,8 @@ class Frame(_message.Message):
     pane_ctl: PaneCtlFrame
     panes_held: PanesHeldFrame
     call_relay: CallRelayFrame
-    def __init__(self, node_hello: _Optional[_Union[NodeHelloFrame, _Mapping]] = ..., app_hello: _Optional[_Union[AppHelloFrame, _Mapping]] = ..., node_welcome: _Optional[_Union[NodeWelcomeFrame, _Mapping]] = ..., app_welcome: _Optional[_Union[AppWelcomeFrame, _Mapping]] = ..., call: _Optional[_Union[CallFrame, _Mapping]] = ..., reply: _Optional[_Union[ReplyFrame, _Mapping]] = ..., command: _Optional[_Union[CommandFrame, _Mapping]] = ..., cancel: _Optional[_Union[CancelFrame, _Mapping]] = ..., update: _Optional[_Union[UpdateFrame, _Mapping]] = ..., error: _Optional[_Union[ErrorFrame, _Mapping]] = ..., config: _Optional[_Union[ConfigFrame, _Mapping]] = ..., themes: _Optional[_Union[ThemesFrame, _Mapping]] = ..., event: _Optional[_Union[EventFrame, _Mapping]] = ..., gap: _Optional[_Union[GapFrame, _Mapping]] = ..., term: _Optional[_Union[TermFrame, _Mapping]] = ..., term_ctl: _Optional[_Union[TermCtlFrame, _Mapping]] = ..., pane: _Optional[_Union[PaneFrame, _Mapping]] = ..., pane_ctl: _Optional[_Union[PaneCtlFrame, _Mapping]] = ..., panes_held: _Optional[_Union[PanesHeldFrame, _Mapping]] = ..., call_relay: _Optional[_Union[CallRelayFrame, _Mapping]] = ...) -> None: ...
+    traces_held: TracesHeldFrame
+    def __init__(self, node_hello: _Optional[_Union[NodeHelloFrame, _Mapping]] = ..., app_hello: _Optional[_Union[AppHelloFrame, _Mapping]] = ..., node_welcome: _Optional[_Union[NodeWelcomeFrame, _Mapping]] = ..., app_welcome: _Optional[_Union[AppWelcomeFrame, _Mapping]] = ..., call: _Optional[_Union[CallFrame, _Mapping]] = ..., reply: _Optional[_Union[ReplyFrame, _Mapping]] = ..., command: _Optional[_Union[CommandFrame, _Mapping]] = ..., cancel: _Optional[_Union[CancelFrame, _Mapping]] = ..., update: _Optional[_Union[UpdateFrame, _Mapping]] = ..., error: _Optional[_Union[ErrorFrame, _Mapping]] = ..., config: _Optional[_Union[ConfigFrame, _Mapping]] = ..., themes: _Optional[_Union[ThemesFrame, _Mapping]] = ..., event: _Optional[_Union[EventFrame, _Mapping]] = ..., gap: _Optional[_Union[GapFrame, _Mapping]] = ..., term: _Optional[_Union[TermFrame, _Mapping]] = ..., term_ctl: _Optional[_Union[TermCtlFrame, _Mapping]] = ..., pane: _Optional[_Union[PaneFrame, _Mapping]] = ..., pane_ctl: _Optional[_Union[PaneCtlFrame, _Mapping]] = ..., panes_held: _Optional[_Union[PanesHeldFrame, _Mapping]] = ..., call_relay: _Optional[_Union[CallRelayFrame, _Mapping]] = ..., traces_held: _Optional[_Union[TracesHeldFrame, _Mapping]] = ...) -> None: ...
 
 class NodeOffer(_message.Message):
     __slots__ = ("kinds", "extensions", "clients")
@@ -594,6 +596,14 @@ class PanesHeldFrame(_message.Message):
     IDS_FIELD_NUMBER: _ClassVar[int]
     ids: _containers.RepeatedCompositeFieldContainer[_ids_pb2.PaneId]
     def __init__(self, ids: _Optional[_Iterable[_Union[_ids_pb2.PaneId, _Mapping]]] = ...) -> None: ...
+
+class TracesHeldFrame(_message.Message):
+    __slots__ = ("runs", "threads")
+    RUNS_FIELD_NUMBER: _ClassVar[int]
+    THREADS_FIELD_NUMBER: _ClassVar[int]
+    runs: _containers.RepeatedCompositeFieldContainer[_ids_pb2.RunId]
+    threads: _containers.RepeatedCompositeFieldContainer[_ids_pb2.ThreadId]
+    def __init__(self, runs: _Optional[_Iterable[_Union[_ids_pb2.RunId, _Mapping]]] = ..., threads: _Optional[_Iterable[_Union[_ids_pb2.ThreadId, _Mapping]]] = ...) -> None: ...
 
 class CallRelayFrame(_message.Message):
     __slots__ = ("call", "agent", "n", "join", "joined", "say", "interrupt", "leave", "text", "tool", "turn", "left", "hello", "ack", "look", "looked")

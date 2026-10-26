@@ -48,6 +48,10 @@ message RunEvent {
   // Text, thinking and a tool call: the model call they came from (the client's request id, else its message id), so
   // a reader groups a call's events and counts its tokens once.
   optional string request = 17 [(buf.validate.field).string.max_len = 128];
+  // Its words are kept from you: `text` is unset. A run's words (its prompt, text, thinking, tool inputs and results)
+  // are for the person whose agent it is and the workspace's owners and admins, since a run in a public thread can
+  // read a DM or a private channel. Everyone else who sees its thread gets the rest: kinds, tools, timings, tokens, cost.
+  bool withheld = 18;
 
   enum Kind {
     KIND_UNSPECIFIED = 0;

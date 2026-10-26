@@ -61,6 +61,8 @@ message Frame {
     PanesHeldFrame panes_held = 19;
     // node ↔ node, through core (and core itself): an agent's live session in a call hosted on another machine.
     CallRelayFrame call_relay = 20;
+    // app → core: the traces it shows now, which Event.run_events then follows.
+    TracesHeldFrame traces_held = 21;
   }
 }
 
@@ -515,6 +517,13 @@ message PaneCtlFrame {
 // The panes an app shows now, once per stream connection: core closes the others its token opened ("app let go").
 message PanesHeldFrame {
   repeated PaneId ids = 1;
+}
+
+// The traces an app shows now (MB-669), sent again whenever that changes: core sends Event.run_events only for these
+// runs and threads' runs, so a run's live words reach just the screens showing its trace. Empty: none.
+message TracesHeldFrame {
+  repeated RunId runs = 1 [(buf.validate.field).repeated.max_items = 50];
+  repeated ThreadId threads = 2 [(buf.validate.field).repeated.max_items = 50];
 }
 
 // An agent's live session in a call hosted on another machine (VOICE-23, docs/dev/calls.md "Agents from other

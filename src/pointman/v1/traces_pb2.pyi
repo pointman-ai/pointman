@@ -17,7 +17,7 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class RunEvent(_message.Message):
-    __slots__ = ("run", "seq", "at", "kind", "model", "tool", "call", "parent_call", "text", "cut", "error", "tokens_in", "tokens_out", "tokens_cached", "cost_usd", "ms", "request")
+    __slots__ = ("run", "seq", "at", "kind", "model", "tool", "call", "parent_call", "text", "cut", "error", "tokens_in", "tokens_out", "tokens_cached", "cost_usd", "ms", "request", "withheld")
     class Kind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         KIND_UNSPECIFIED: _ClassVar[RunEvent.Kind]
@@ -53,6 +53,7 @@ class RunEvent(_message.Message):
     COST_USD_FIELD_NUMBER: _ClassVar[int]
     MS_FIELD_NUMBER: _ClassVar[int]
     REQUEST_FIELD_NUMBER: _ClassVar[int]
+    WITHHELD_FIELD_NUMBER: _ClassVar[int]
     run: _ids_pb2.RunId
     seq: int
     at: _timestamp_pb2.Timestamp
@@ -70,7 +71,8 @@ class RunEvent(_message.Message):
     cost_usd: float
     ms: int
     request: str
-    def __init__(self, run: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., seq: _Optional[int] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., kind: _Optional[_Union[RunEvent.Kind, str]] = ..., model: _Optional[str] = ..., tool: _Optional[str] = ..., call: _Optional[str] = ..., parent_call: _Optional[str] = ..., text: _Optional[str] = ..., cut: _Optional[bool] = ..., error: _Optional[bool] = ..., tokens_in: _Optional[int] = ..., tokens_out: _Optional[int] = ..., tokens_cached: _Optional[int] = ..., cost_usd: _Optional[float] = ..., ms: _Optional[int] = ..., request: _Optional[str] = ...) -> None: ...
+    withheld: bool
+    def __init__(self, run: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., seq: _Optional[int] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., kind: _Optional[_Union[RunEvent.Kind, str]] = ..., model: _Optional[str] = ..., tool: _Optional[str] = ..., call: _Optional[str] = ..., parent_call: _Optional[str] = ..., text: _Optional[str] = ..., cut: _Optional[bool] = ..., error: _Optional[bool] = ..., tokens_in: _Optional[int] = ..., tokens_out: _Optional[int] = ..., tokens_cached: _Optional[int] = ..., cost_usd: _Optional[float] = ..., ms: _Optional[int] = ..., request: _Optional[str] = ..., withheld: _Optional[bool] = ...) -> None: ...
 
 class TracesView(_message.Message):
     __slots__ = ("days", "more", "loading", "items")
