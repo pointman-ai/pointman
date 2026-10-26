@@ -167,7 +167,7 @@ async fn an_agent_on_another_machine_joins_and_talks_through_core() {
     until("join sent", || !core.sent().is_empty()).await;
     assert_eq!(
         core.sent()[0],
-        json!({"t": "call_relay", "call": "call_2", "agent": "irohnix", "op": "join",
+        json!({"t": "call_relay", "call": "call_2", "agent": "irohnix", "op": "join", "n": 1,
                "instructions": "You're in a call in #pm-voice.", "effort": "low"})
     );
     relay
@@ -194,6 +194,9 @@ async fn an_agent_on_another_machine_joins_and_talks_through_core() {
     relay.clone().take(from_core(json!({"op": "left", "seq": 4, "reason": "left"})));
     let ops: Vec<Value> = core.sent().iter().skip(1).map(|f| f["op"].clone()).collect();
     assert_eq!(ops, ["say", "interrupt", "leave"]);
+    // each numbered, from the join's 1 (VOICE-28)
+    let ns: Vec<Value> = core.sent().iter().map(|f| f["n"].clone()).collect();
+    assert_eq!(ns, [1, 2, 3, 4]);
     assert_eq!(core.sent()[1]["text"], "What did the build say?");
     assert_eq!(
         heard.lock().unwrap().clone(),
@@ -378,4 +381,347 @@ async fn a_node_going_away_or_the_stream_dropping_ends_relayed_sessions() {
     // none survives the reconnect: a word for it is for nobody
     relay.clone().take(from_core(json!({"op": "text", "seq": 6, "text": "late"})));
     assert_eq!(heard.lock().unwrap().len(), 2);
+}
+
+// ---------------------------------------------------------------------- the direct path (VOICE-28)
+
+/// Core between test nodes, and the direct path between them in memory. Core takes each node's frames to the other's
+/// in order, as its stream does: a host's to the agent's node, the agent's node's to the call's host. A direct stream
+/// is two forwarders a test can cut, losing what's in them. Both log what they carry.
+#[derive(Default)]
+struct Net {
+    inboxes: Mutex<HashMap<String, mpsc::UnboundedSender<pb::CallRelayFrame>>>,
+    relays: Mutex<HashMap<String, std::sync::Weak<Relay>>>,
+    /// Each agent's node, and each call's.
+    agents: Mutex<HashMap<String, String>>,
+    hosts: Mutex<HashMap<String, String>>,
+    /// What went where: (core or direct, the sending node, the frame as today's object).
+    log: Mutex<Vec<(&'static str, String, Value)>>,
+    forwarders: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+}
+
+impl Net {
+    fn new(agents: &[(&str, &str)], hosts: &[(&str, &str)]) -> Arc<Net> {
+        let net = Arc::new(Net::default());
+        let own = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        *net.agents.lock().unwrap() = own(agents);
+        *net.hosts.lock().unwrap() = own(hosts);
+        net
+    }
+
+    fn note(&self, path: &'static str, from: &str, f: &pb::CallRelayFrame) {
+        self.log.lock().unwrap().push((path, from.into(), crate::frames::call_relay_out(f).unwrap()));
+    }
+
+    /// What went on `path`, as (sending node, op, agent, n).
+    fn went(&self, path: &str) -> Vec<(String, String, String, u64)> {
+        let log = self.log.lock().unwrap();
+        log.iter()
+            .filter(|(p, _, _)| *p == path)
+            .map(|(_, from, v)| {
+                let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+                (from.clone(), s("op"), s("agent"), v["n"].as_u64().unwrap_or(0))
+            })
+            .collect()
+    }
+
+    fn core_frame(&self, op: &str) -> Value {
+        let log = self.log.lock().unwrap();
+        log.iter().find(|(p, _, v)| *p == "core" && v["op"] == op).map(|(_, _, v)| v.clone()).unwrap()
+    }
+
+    /// Every direct stream drops, losing what's in it.
+    fn cut(&self) {
+        for f in self.forwarders.lock().unwrap().drain(..) {
+            f.abort();
+        }
+    }
+
+    /// Whether `agent`'s session is direct: the host has acked its hello.
+    fn direct_for(&self, agent: &str) -> bool {
+        self.went("direct").iter().any(|(_, op, a, _)| op == "ack" && a == agent)
+    }
+}
+
+struct NetWire {
+    net: Arc<Net>,
+    me: String,
+}
+
+impl Wire for NetWire {
+    fn send(&self, f: pb::CallRelayFrame) -> bool {
+        let hosts = matches!(f.op, Some(cr::Op::Join(_) | cr::Op::Say(_) | cr::Op::Interrupt(_) | cr::Op::Leave(_)));
+        let to = if hosts {
+            self.net.agents.lock().unwrap().get(&f.agent).cloned()
+        } else {
+            self.net.hosts.lock().unwrap().get(&f.call.value).cloned()
+        };
+        self.net.note("core", &self.me, &f);
+        let inbox = to.and_then(|to| self.net.inboxes.lock().unwrap().get(&to).cloned());
+        inbox.is_some_and(|i| i.send(f).is_ok())
+    }
+
+    fn is_here<'a>(&'a self, handle: &'a str) -> BoxFuture<'a, Result<bool, String>> {
+        Box::pin(async move { Ok(self.net.agents.lock().unwrap().get(handle) == Some(&self.me)) })
+    }
+}
+
+struct NetDirect {
+    net: Arc<Net>,
+    me: String,
+}
+
+fn forward(
+    net: Arc<Net>,
+    from: String,
+    mut rx: mpsc::UnboundedReceiver<pb::CallRelayFrame>,
+    tx: mpsc::UnboundedSender<pb::CallRelayFrame>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        while let Some(f) = rx.recv().await {
+            net.note("direct", &from, &f);
+            if tx.send(f).is_err() {
+                return;
+            }
+        }
+    })
+}
+
+impl Direct for NetDirect {
+    fn path(&self) -> BoxFuture<'_, Option<pb::DirectPath>> {
+        Box::pin(async move { Some(pb::DirectPath { iroh: Some(self.me.clone()), ..Default::default() }) })
+    }
+
+    fn dial<'a>(&'a self, to: &'a pb::DirectPath) -> BoxFuture<'a, Result<Pipe, String>> {
+        Box::pin(async move {
+            let host = to.iroh.clone().unwrap();
+            let relay = self.net.relays.lock().unwrap().get(&host).and_then(|r| r.upgrade()).ok_or("no such node")?;
+            let (mine, from_me) = mpsc::unbounded_channel();
+            let (theirs, from_them) = mpsc::unbounded_channel();
+            let (to_host, host_in) = mpsc::unbounded_channel();
+            let (to_me, my_in) = mpsc::unbounded_channel();
+            let mut fw = self.net.forwarders.lock().unwrap();
+            fw.push(forward(self.net.clone(), self.me.clone(), from_me, to_host));
+            fw.push(forward(self.net.clone(), host, from_them, to_me));
+            drop(fw);
+            relay.accept(Pipe { tx: theirs, rx: host_in });
+            Ok(Pipe { tx: mine, rx: my_in })
+        })
+    }
+}
+
+/// A node on the net: its relay, taking core's frames in order, with (or without) the direct path.
+fn node(net: &Arc<Net>, name: &str, local: Arc<Local0>, direct: bool) -> Arc<Relay> {
+    let relay = Relay::new(Arc::new(NetWire { net: net.clone(), me: name.into() }), local);
+    if direct {
+        relay.set_direct(Arc::new(NetDirect { net: net.clone(), me: name.into() }));
+    }
+    let (tx, mut rx) = mpsc::unbounded_channel::<pb::CallRelayFrame>();
+    net.inboxes.lock().unwrap().insert(name.into(), tx);
+    net.relays.lock().unwrap().insert(name.into(), Arc::downgrade(&relay));
+    let r = relay.clone();
+    tokio::spawn(async move {
+        while let Some(f) = rx.recv().await {
+            r.clone().take(f);
+        }
+    });
+    relay
+}
+
+fn note_text(live: i64, seq: i64, text: &str) -> LiveNote {
+    LiveNote::Text(AgentsTextRequest { live: wire::run_id(live).into(), seq, text: text.into(), ..Default::default() })
+}
+
+/// The engine's texts, in the order it heard them.
+fn texts(heard: &Heard) -> Vec<(i64, String)> {
+    heard.lock().unwrap().iter().filter(|(k, ..)| k == "text").map(|(_, _, seq, t)| (*seq, t.clone())).collect()
+}
+
+/// A session goes direct once it's joined: the join brings the host's path and a 32-byte secret through core, the
+/// agent's node says hello on a stream to it, the host acks, and from then on the session's words go on the stream,
+/// never through core. hello and ack never go through core.
+#[tokio::test]
+async fn a_session_goes_direct_once_joined() {
+    let net = Net::new(&[("irohnix", "nixos")], &[("call_2", "mac")]);
+    let host = node(&net, "mac", Arc::new(Local0::default()), true);
+    let local = Arc::new(Local0::default());
+    let _agent = node(&net, "nixos", local.clone(), true);
+    let (out, heard) = engine();
+    let joined = host.join(host_join("irohnix"), out).await.unwrap();
+    assert_eq!(joined.live.value, "run_900");
+    let join = net.core_frame("join");
+    assert_eq!((join["n"].clone(), join["direct"].clone()), (json!(1), json!({"iroh": "mac"})));
+    let secret = match crate::frames::call_relay(&join).unwrap().op {
+        Some(cr::Op::Join(j)) => j.secret.clone(),
+        _ => None,
+    };
+    assert_eq!(secret.map(|s| s.len()), Some(32), "a 32-byte secret");
+    assert_eq!(net.core_frame("joined")["n"], 1);
+    until("direct", || net.direct_for("irohnix")).await;
+
+    host.say(900, "And the tests?".into()).await.unwrap();
+    until("said", || local.did().len() == 2).await;
+    assert_eq!(local.did()[1], "say 900 And the tests?");
+    let out = local.out(900);
+    out(note_text(900, 0, "All "));
+    out(note_text(900, 1, "green."));
+    until("heard", || texts(&heard).len() == 2).await;
+    assert_eq!(texts(&heard), [(0i64, "All ".to_string()), (1, "green.".to_string())]);
+
+    let core: Vec<String> = net.went("core").into_iter().map(|(_, op, ..)| op).collect();
+    assert_eq!(core, ["join", "joined"], "only the join and its answer went through core");
+    let direct = net.went("direct");
+    let ops: Vec<&str> = direct.iter().filter(|(_, op, ..)| op != "ack").map(|(_, op, ..)| op.as_str()).collect();
+    assert_eq!(ops, ["hello", "say", "text", "text"]);
+    let numbered: Vec<(String, u64)> =
+        direct.iter().filter(|(_, op, ..)| op != "ack" && op != "hello").map(|(f, _, _, n)| (f.clone(), *n)).collect();
+    let want: Vec<(String, u64)> = vec![("mac".into(), 2), ("nixos".into(), 2), ("nixos".into(), 3)];
+    assert_eq!(numbered, want, "each side counts on");
+}
+
+/// The direct stream drops mid-turn, losing what was in it: each side sends what it hadn't had acked through core and
+/// carries on there, and every word arrives once, in order, on both sides.
+#[tokio::test]
+async fn a_dropped_stream_falls_back_to_core_with_nothing_lost_or_doubled() {
+    let net = Net::new(&[("irohnix", "nixos")], &[("call_2", "mac")]);
+    let host = node(&net, "mac", Arc::new(Local0::default()), true);
+    let local = Arc::new(Local0::default());
+    let _agent = node(&net, "nixos", local.clone(), true);
+    let (out, heard) = engine();
+    host.join(host_join("irohnix"), out).await.unwrap();
+    until("direct", || net.direct_for("irohnix")).await;
+    let say = local.out(900);
+    for seq in 0..5 {
+        say(note_text(900, seq, &format!("w{seq} ")));
+    }
+    host.say(900, "One".into()).await.unwrap();
+    // the stream drops with those still in it
+    net.cut();
+    for seq in 5..10 {
+        say(note_text(900, seq, &format!("w{seq} ")));
+        tokio::task::yield_now().await;
+    }
+    host.say(900, "Two".into()).await.unwrap();
+    until("all heard", || texts(&heard).len() >= 10).await;
+    until("both said", || local.did().len() >= 3).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let want: Vec<(i64, String)> = (0..10).map(|s| (s, format!("w{s} "))).collect();
+    assert_eq!(texts(&heard), want, "each word once, in order");
+    assert_eq!(local.did()[1..], ["say 900 One", "say 900 Two"]);
+    let after: Vec<(String, String)> = net.went("core").into_iter().skip(2).map(|(from, op, ..)| (from, op)).collect();
+    assert!(
+        after.iter().any(|(f, op)| f == "nixos" && op == "text"),
+        "the agent's words went on through core: {after:?}"
+    );
+    assert!(after.iter().any(|(f, op)| f == "mac" && op == "say"), "and the host's: {after:?}");
+}
+
+/// A stream whose hello has the wrong secret, or is for no session here, is closed without an ack, and the session
+/// carries on through core.
+#[tokio::test]
+async fn a_hello_with_the_wrong_secret_is_refused() {
+    let net = Net::new(&[("irohnix", "nixos")], &[("call_2", "mac")]);
+    let host = node(&net, "mac", Arc::new(Local0::default()), true);
+    let local = Arc::new(Local0::default());
+    // this agent's node never dials: the stream below is the only one
+    let _agent = node(&net, "nixos", local.clone(), false);
+    let (out, heard) = engine();
+    host.join(host_join("irohnix"), out).await.unwrap();
+    let key: Key = ("call_2".into(), "irohnix".into());
+    for (who, secret) in [(key.clone(), vec![7u8; 32]), (("call_2".into(), "nobody".into()), vec![7u8; 32])] {
+        let (tx, host_in) = mpsc::unbounded_channel();
+        let (theirs, mut back) = mpsc::unbounded_channel();
+        host.accept(Pipe { tx: theirs, rx: host_in });
+        tx.send(frame(&who, cr::Hello { secret, ..Default::default() })).unwrap();
+        let answer = tokio::time::timeout(Duration::from_secs(1), back.recv()).await.expect("closed at once");
+        assert!(answer.is_none(), "no ack for {who:?}: {answer:?}");
+    }
+    host.say(900, "Still there?".into()).await.unwrap();
+    until("said through core", || local.did().len() == 2).await;
+    local.out(900)(note_text(900, 0, "Yes."));
+    until("heard through core", || texts(&heard).len() == 1).await;
+    assert!(net.went("direct").is_empty());
+}
+
+/// Agents on two machines in one call: each session has its own stream to the host, and each one's words go to its
+/// own engine session, and the host's to its own machine.
+#[tokio::test]
+async fn agents_on_two_machines_go_direct_at_once() {
+    let net = Net::new(&[("irohnix", "nixos"), ("nixbot", "air")], &[("call_2", "mac")]);
+    let host = node(&net, "mac", Arc::new(Local0::default()), true);
+    let nixos = Arc::new(Local0::default());
+    let air = Arc::new(Local0 { next: AtomicI64::new(10), ..Default::default() });
+    let _a = node(&net, "nixos", nixos.clone(), true);
+    let _b = node(&net, "air", air.clone(), true);
+    let ((out_a, heard_a), (out_b, heard_b)) = (engine(), engine());
+    let (a, b) = tokio::join!(host.join(host_join("irohnix"), out_a), host.join(host_join("nixbot"), out_b));
+    assert_eq!((a.unwrap().live.value.clone(), b.unwrap().live.value.clone()), ("run_900".into(), "run_910".into()));
+    until("both direct", || net.direct_for("irohnix") && net.direct_for("nixbot")).await;
+    host.say(900, "To nixos".into()).await.unwrap();
+    host.say(910, "To the Air".into()).await.unwrap();
+    until("each said", || nixos.did().len() == 2 && air.did().len() == 2).await;
+    assert_eq!((nixos.did()[1].as_str(), air.did()[1].as_str()), ("say 900 To nixos", "say 910 To the Air"));
+    nixos.out(900)(note_text(900, 0, "From nixos"));
+    air.out(910)(note_text(910, 0, "From the Air"));
+    until("each heard", || texts(&heard_a).len() == 1 && texts(&heard_b).len() == 1).await;
+    assert_eq!((texts(&heard_a)[0].1.as_str(), texts(&heard_b)[0].1.as_str()), ("From nixos", "From the Air"));
+    let core: Vec<String> = net.went("core").into_iter().map(|(_, op, ..)| op).collect();
+    assert_eq!(core.iter().filter(|op| *op == "say" || *op == "text").count(), 0, "none of it through core: {core:?}");
+}
+
+/// The stream over real iroh endpoints on this machine: the host's ALPN takes an agent's node's connection, frames go
+/// length-prefixed both ways, the session's hello is acked, the host's say comes on it, and a word sent back on it
+/// reaches the engine and is acked.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_direct_stream_works_over_iroh() {
+    use crate::irohpaths::{Iroh, Mode};
+    let net = Net::new(&[("irohnix", "nixos")], &[("call_2", "mac")]);
+    let host = node(&net, "mac", Arc::new(Local0::default()), true);
+    // the agent's node dials by hand below, over iroh
+    let _agent = node(&net, "nixos", Arc::new(Local0::default()), false);
+    let (out, heard) = engine();
+    host.join(host_join("irohnix"), out).await.unwrap();
+    let secret = match crate::frames::call_relay(&net.core_frame("join")).unwrap().op {
+        Some(cr::Op::Join(j)) => j.secret.clone().unwrap(),
+        other => panic!("{other:?}"),
+    };
+    let start = |also: Vec<crate::irohpaths::Also>| async move {
+        let local = Mode::Local(std::net::SocketAddr::from(([127, 0, 0, 1], 0)));
+        let on: Arc<dyn Fn(crate::direct::Wire, String, crate::direct::Conn, crate::direct::Proto) + Send + Sync> =
+            Arc::new(|_, _, _, _| {});
+        Iroh::start(&local, ::iroh::SecretKey::generate(), Arc::default(), on, Arc::new(|| {}), also).await.unwrap()
+    };
+    let h = start(vec![super::iroh::also(Arc::downgrade(&host))]).await;
+    let a = start(vec![]).await;
+    let addr = ::iroh::EndpointAddr::new(h.endpoint.id()).with_ip_addr(h.endpoint.bound_sockets()[0]);
+    let conn = a.endpoint.connect(addr, ALPN).await.unwrap();
+    let (send, recv) = conn.open_bi().await.unwrap();
+    let mut pipe = super::iroh::pipe(send, recv);
+    let key: Key = ("call_2".into(), "irohnix".into());
+    pipe.tx.send(frame(&key, cr::Hello { secret, ..Default::default() })).unwrap();
+    let within = Duration::from_secs(5);
+    let ack = tokio::time::timeout(within, pipe.rx.recv()).await.unwrap().unwrap();
+    assert!(matches!(ack.op, Some(cr::Op::Ack(_))), "{ack:?}");
+
+    host.say(900, "Over iroh?".into()).await.unwrap();
+    let say = tokio::time::timeout(within, pipe.rx.recv()).await.unwrap().unwrap();
+    assert_eq!(
+        crate::frames::call_relay_out(&say).unwrap(),
+        json!({"t": "call_relay", "call": "call_2", "agent": "irohnix", "n": 2, "op": "say", "text": "Over iroh?"})
+    );
+    // the agent's node's joined was its 1, through core: its next goes on the stream
+    let mut text = frame(&key, cr::Text { seq: 0, text: "Yes.".into(), ..Default::default() });
+    text.n = 2;
+    pipe.tx.send(text).unwrap();
+    until("heard over iroh", || texts(&heard).len() == 1).await;
+    assert_eq!(texts(&heard)[0].1, "Yes.");
+    let acked = loop {
+        let f = tokio::time::timeout(within, pipe.rx.recv()).await.unwrap().unwrap();
+        if let Some(cr::Op::Ack(a)) = f.op {
+            if a.n == 2 {
+                break a.n;
+            }
+        }
+    };
+    assert_eq!(acked, 2, "the host acks what it took");
 }
