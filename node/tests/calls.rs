@@ -131,9 +131,20 @@ async fn boot(dir: &Scratch) -> (Mock, Node, UnboundedSender<Ctl>) {
 
 /// The node up on what's set up in `dir`, hosting calls with the engine in `engine`, run by `python`.
 async fn boot_with(dir: &Scratch, engine: &Path, python: &Path) -> (Mock, Node, UnboundedSender<Ctl>) {
-    let mut core = Mock::start(Opts::default()).await;
+    boot_opts(dir, engine, python, Opts::default(), &[]).await
+}
+
+/// The same, with the mock core's `opts` and more arguments for the node.
+async fn boot_opts(
+    dir: &Scratch,
+    engine: &Path,
+    python: &Path,
+    opts: Opts,
+    more: &[&str],
+) -> (Mock, Node, UnboundedSender<Ctl>) {
+    let mut core = Mock::start(opts).await;
     let (config, allow, key) = (dir.path("agent.toml"), dir.path("allow.toml"), dir.path("secret.key"));
-    let args = [
+    let mut args = vec![
         "--extensions",
         "--config",
         config.to_str().unwrap(),
@@ -144,6 +155,7 @@ async fn boot_with(dir: &Scratch, engine: &Path, python: &Path) -> (Mock, Node, 
         "--key-file",
         key.to_str().unwrap(),
     ];
+    args.extend_from_slice(more);
     let (state, marks) = (dir.path("state"), dir.path("marks"));
     let node = Node::start_with_env(
         dir,
@@ -533,4 +545,201 @@ async fn the_real_engine_hosts_a_call() {
     let stopped = node.exited(15.0).await;
     assert!(stopped.success(), "{stopped:?}\n{}", node.log_text());
     assert!(!node.log_text().contains("the engine's engine."), "an engine request failed:\n{}\n{log}", node.log_text());
+}
+
+/// The agent's session for the share test: notes each line it's given in `input`, and answers each turn "Okay.".
+const LISTENER: &str = r#"#!/bin/sh
+here="$(dirname "$0")"
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$here/input"
+  case "$line" in
+    *control_request*)
+      echo '{"type":"control_response","response":{"subtype":"success","request_id":"x","response":{}}}' ;;
+    *)
+      echo '{"type":"system","subtype":"init","session_id":"3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c"}'
+      echo '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Okay."}},"parent_tool_use_id":null}'
+      echo '{"type":"result","is_error":false,"result":"Okay.","total_cost_usd":0.01}' ;;
+  esac
+done
+"#;
+
+/// Speech for the share test, made by the engine's own voice: 16 kHz Opus packets of the words, then of quiet, base64.
+const SPEECH: &str = r#"
+import base64, json, sys
+import av, numpy as np
+from pointman_voice_engine import tts
+tts.load()
+pcm, rate = tts.speak_now(sys.argv[1], "am_michael", 1.0)
+frame = av.AudioFrame.from_ndarray(np.frombuffer(pcm, "<i2").reshape(1, -1), format="s16", layout="mono")
+frame.sample_rate = rate
+down = av.AudioResampler(format="s16", layout="mono", rate=16000)
+pcm16 = np.concatenate([f.to_ndarray().reshape(-1) for f in down.resample(frame) + down.resample(None)])
+def packets(x):
+    enc = av.CodecContext.create("libopus", "w")
+    enc.sample_rate, enc.layout, enc.format, enc.bit_rate = 16000, "mono", "s16", 24000
+    enc.options = {"application": "voip", "frame_duration": "20"}
+    enc.open()
+    out = []
+    for i in range(0, len(x) - 319, 320):
+        f = av.AudioFrame.from_ndarray(x[i:i + 320].reshape(1, -1), format="s16", layout="mono")
+        f.sample_rate = 16000
+        out += [base64.b64encode(bytes(p)).decode() for p in enc.encode(f)]
+    return out
+print(json.dumps({"speech": packets(pcm16), "quiet": packets(np.zeros(16000 * 2, np.int16))}))
+"#;
+
+/// A plain JPEG of one grey level, as a device's screen share.
+fn screen(level: u8) -> Vec<u8> {
+    let (w, h) = (64u16, 40u16);
+    let rgb = vec![level; usize::from(w) * usize::from(h) * 3];
+    let mut out = Vec::new();
+    jpeg_encoder::Encoder::new(&mut out, 90).encode(&rgb, w, h, jpeg_encoder::ColorType::Rgb).unwrap();
+    out
+}
+
+/// A JPEG's mean grey level.
+fn level(jpeg: &[u8]) -> f64 {
+    let mut d = zune_jpeg::JpegDecoder::new(zune_jpeg::zune_core::bytestream::ZCursor::new(jpeg));
+    let px = d.decode().expect("a JPEG");
+    px.iter().map(|&b| f64::from(b)).sum::<f64>() / px.len() as f64
+}
+
+/// The whole path a shared screen takes to an agent (VOICE-30, docs/dev/call-video.md), with the real engine
+/// (`MBN_REAL_ENGINE_PYTHON`, as above) and the node's own live session for the agent (a stand-in `claude`): core
+/// shares James's screen; his device, its clock 5 s behind, sends a white frame, speaks a question, and turns its
+/// screen black 0.4 s after the words end, before his turn's end is heard. The agent's turn is the white frame (the
+/// one showing as he finished), with its caption, then his words; and neither the frame nor the words went to core.
+#[tokio::test]
+#[ignore = "loads the real models: MBN_REAL_ENGINE_PYTHON=<node/engine's .venv/bin/python>"]
+async fn a_shared_screen_reaches_the_agent_as_it_was_when_the_person_finished_speaking() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(python) = std::env::var_os("MBN_REAL_ENGINE_PYTHON") else {
+        panic!("MBN_REAL_ENGINE_PYTHON: node/engine's Python");
+    };
+    let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("engine");
+    let spoken = std::process::Command::new(&python)
+        .args(["-c", SPEECH, "What's wrong with the test on my screen?"])
+        .current_dir(&engine)
+        .output()
+        .unwrap();
+    assert!(spoken.status.success(), "{}", String::from_utf8_lossy(&spoken.stderr));
+    let spoken: Value = serde_json::from_slice(&spoken.stdout).unwrap();
+    let packets = |k: &str| -> Vec<Vec<u8>> {
+        spoken[k].as_array().unwrap().iter().map(|p| B64.decode(p.as_str().unwrap()).unwrap()).collect()
+    };
+    let (speech, quiet) = (packets("speech"), packets("quiet"));
+
+    let dir = Scratch::new("calls-share");
+    let phone = Phone::new(7);
+    setup(&dir, &phone);
+    for d in ["agents", "bin", "scene"] {
+        std::fs::create_dir_all(dir.path(d)).unwrap();
+    }
+    let claude = dir.path("bin/claude");
+    std::fs::write(&claude, LISTENER).unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(dir.path("agents/scene.token"), "scene-token\n").unwrap();
+    std::fs::write(dir.path("claude.json"), "{}").unwrap();
+    let opts = Opts::default();
+    opts.live.lock().unwrap().push_back((
+        201,
+        json!({"run_id": 501, "handle": "scene", "thread": 1, "folder": dir.path("scene").to_string_lossy(),
+               "client": "claude", "model": null, "mcp": "board",
+               "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "resume"},
+               "behaviors": [], "mcp_servers": [], "mcp_records": [], "permissions": [], "profile": null,
+               "notes": null, "missing": [], "voice": "am_michael", "voice_speed": 1.0}),
+    ));
+    let (claude_json, agents) = (dir.path("claude.json"), dir.path("agents"));
+    let more = [
+        "--claude-bin",
+        claude.to_str().unwrap(),
+        "--claude-json",
+        claude_json.to_str().unwrap(),
+        "--agents-dir",
+        agents.to_str().unwrap(),
+    ];
+    let (mut core, mut node, ctl) = boot_opts(&dir, &engine, Path::new(&python), opts, &more).await;
+    let start = json!({"t": "command", "id": 91, "kind": "call.start", "params": {"call": "call_7", "thread": "thr_1",
+                       "agents": ["scene"], "started_by": "james", "workspace": "ws_1"}});
+    ctl.send(Ctl::Send(start)).unwrap();
+    let path = "/v1/node/requests/91";
+    let done = core.seen(0, 180.0, |f| f["path"] == path && f["body"]["status"].is_string()).await;
+    let done = done.unwrap_or_else(|| panic!("call.start never finished:\n{}", node.log_text()))["body"].clone();
+    assert_eq!(done["status"], "done", "{done}\n{}", node.log_text());
+
+    let app = App::new(&dir, 60);
+    ctl.send(Ctl::Send(app.open(&phone, 92, "pane_60", 1))).unwrap();
+    let opened = ctl_frame(&mut core, &node, "pane_60", "opened", 10.0).await;
+    let port = opened["direct"]["port"].as_u64().expect("a port") as u16;
+    let mut p = WsPath::attach(port, &app, "pane_60").await;
+    let input = dir.path("bin/input");
+    let lines = || std::fs::read_to_string(&input).unwrap_or_default().lines().map(String::from).collect::<Vec<_>>();
+    let until = |n: usize, secs: u64| {
+        let lines = &lines;
+        async move {
+            for _ in 0..secs * 10 {
+                if lines().len() >= n {
+                    return true;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            false
+        }
+    };
+    assert!(until(1, 120).await, "the agent was never greeted:\n{}", node.log_text());
+
+    // core shares James's screen; his device's clock is 5 s behind the node's
+    let share = json!({"t": "command", "id": 93, "kind": "call.share", "params": {"call": "call_7", "share": "share_1",
+                       "no": 1, "member": "james", "kind": "screen", "title": "Display 1"}});
+    ctl.send(Ctl::Send(share)).unwrap();
+    assert_eq!(report(&core, 93).await["status"], "done", "{}", node.log_text());
+    let device = || {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 - 5_000
+    };
+    let (white, black) = (screen(250), screen(5));
+    let share_frame = |seq: u64, at: u64, jpeg: &[u8]| {
+        let mut plain = at.to_be_bytes().to_vec();
+        plain.extend_from_slice(&seq.to_be_bytes());
+        plain.extend_from_slice(&1u16.to_be_bytes());
+        plain.extend_from_slice(&64u16.to_be_bytes());
+        plain.extend_from_slice(&40u16.to_be_bytes());
+        plain.extend_from_slice(jpeg);
+        app.seal(6, seq, &plain)
+    };
+    p.send(share_frame(0, device(), &white)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    // the question, paced as a device sends it; 0.4 s into the quiet after it, the screen turns black
+    let t0 = tokio::time::Instant::now();
+    let at0 = device();
+    for (i, packet) in speech.iter().chain(quiet.iter()).enumerate() {
+        if i == speech.len() + 20 {
+            p.send(share_frame(1, device(), &black)).await;
+        }
+        p.send(app.mic(i as u64, at0 + 20 * i as u64, packet)).await;
+        tokio::time::sleep_until(t0 + Duration::from_millis(20 * (i as u64 + 1))).await;
+    }
+    assert!(until(2, 60).await, "the question never reached the agent:\n{}", node.log_text());
+
+    let turn: Value = serde_json::from_str(&lines()[1]).unwrap();
+    let content = turn["message"]["content"].as_array().unwrap_or_else(|| panic!("no frames with it: {turn}"));
+    let caption = content[0]["text"].as_str().unwrap();
+    assert!(caption.contains("james's screen") && caption.contains("\"Display 1\" (share_1)"), "{caption}");
+    assert!(caption.contains("as they spoke at"), "{caption}");
+    assert_eq!(content[1]["type"], "image", "{caption}");
+    let jpeg = B64.decode(content[1]["source"]["data"].as_str().unwrap()).unwrap();
+    let grey = level(&jpeg);
+    assert!(grey > 200.0, "the agent got the screen as it was after the words ({grey:.0}), not as he finished");
+    let words = content.last().unwrap()["text"].as_str().unwrap().to_lowercase();
+    assert!(words.contains("wrong") && words.contains("screen"), "{words}");
+    let engine_log = std::fs::read_to_string(dir.path("state/extensions/calls/extension.log")).unwrap_or_default();
+    // a JPEG in base64 starts "/9j/": none went to core
+    assert!(core.seen(0, 0.5, |f| f.to_string().contains("/9j/")).await.is_none(), "a frame went to core");
+
+    ctl.send(Ctl::Send(json!({"t": "pane_ctl", "id": "pane_60", "op": "close", "reason": "left the call"}))).unwrap();
+    let close = to_core(&core, &node, "close", |_| true).await;
+    assert_eq!(close["reason"], "END_REASON_EMPTY", "{close}");
+    unsafe { libc::kill(node.child.id() as i32, libc::SIGTERM) };
+    let stopped = node.exited(15.0).await;
+    assert!(stopped.success(), "{stopped:?}\n{}\n{engine_log}", node.log_text());
 }
