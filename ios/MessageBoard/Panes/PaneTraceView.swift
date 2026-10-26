@@ -148,6 +148,7 @@ struct PaneTraceView: View {
                 TraceStatePill(live: trace.state == .live)
             }
             .font(.headline)
+            .refTargets(trace.title, trace.refs, level: .header)        // ⌥⌘L: its thread, agents, machines (MB-660)
             TraceStats(trace: trace, now: now)
             HStack(spacing: Space.s) {
                 HStack(spacing: Space.xs) {
@@ -1034,6 +1035,7 @@ private struct TraceCard: View {
         .background(LookSurface(), in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(LookEdge()))
         .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+        .refTargets(span.name, span.refs)                    // ⌥⌘L on the Mac: its run, agent and machine (MB-660)
         .accessibilityIdentifier("trace-card")
     }
 
@@ -1179,6 +1181,7 @@ private struct TraceCompact: View {
         }
         .buttonStyle(.plain).clickable()
         .disabled(trace.thread == nil)
+        .contextMenu { RefMenuItems(trace.refs) }        // its thread, agents and machines (MB-660)
         .accessibilityIdentifier("trace-compact")
     }
 }
@@ -1187,6 +1190,16 @@ private struct TraceCompact: View {
 extension PaneTrace {
     /// its thread's number: `thr_21420` or `21420`
     var threadNumber: Int? { thread.flatMap { Int($0.drop(while: { !$0.isNumber })) } }
+
+    /// what it names, for a menu: its thread, its agents and the machines they're on
+    var refs: [RefTarget] {
+        var out: [RefTarget] = []
+        if let n = threadNumber { out.append(.thread(n, title: title)) }
+        var seen = Set<String>()
+        for s in spans where s.kind == .agent { if let a = s.agent, seen.insert(a).inserted { out.append(.member(a)) } }
+        out += machines.map { RefTarget($0, Ref.machine($0), symbol: RefKind.machine.glyph) }
+        return out
+    }
 
     /// its title, a link to its thread when it has one
     var titleLinked: AttributedString {
@@ -1206,6 +1219,14 @@ extension PaneTrace.Span {
         case .agent, .task: return agent.map { Ref.member($0) }
         case .llm, .tool: return nil
         }
+    }
+
+    /// what its card names, for ⌥⌘L: itself (a run, an agent), then its agent and machine
+    var refs: [RefTarget] {
+        var out: [RefTarget] = []
+        if let link { out.append(RefTarget(name, link, symbol: RefTargets.symbol(link))) }
+        for n in named { if let url = n.url, url != link { out.append(RefTarget(n.name, url, symbol: RefTargets.symbol(url))) } }
+        return out
     }
 
     /// the agent and the machine its kind line names ("Run · @pm-cli · on mac-m4"), each opening its own

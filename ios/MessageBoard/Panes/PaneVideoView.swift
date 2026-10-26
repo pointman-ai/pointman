@@ -43,7 +43,7 @@ struct PaneVideoView: View {
                 if let words = status {
                     VStack(spacing: Space.s) {
                         if feed.image == nil, !feed.noPath { MarkLoader(scheme: .dark) }        // on black
-                        Text(words)
+                        Text(RefLinks.linked(words, [(feed.machine, Ref.machine(feed.machine))]))     // its machine opens (MB-660)
                             .font(.callout).foregroundStyle(.white.opacity(0.85))
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, Space.m).padding(.vertical, Space.xs)

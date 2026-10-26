@@ -8,6 +8,7 @@ import SwiftUI
 
 struct GanttSchedule: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
     let key: String
     let open: (String) -> Void
     @State private var undated = false
@@ -17,7 +18,7 @@ struct GanttSchedule: View {
     var body: some View {
         let today = GanttDay.today
         let sprint = projects.sprint(for: key, on: today)
-        let groups = ScheduleGroup.of(key, projects, today: today)
+        let groups = ScheduleGroup.of(key, projects, today: today, filter: ProjectFilter.asked[key])
         let window = ScheduleGroup.window(groups, today: today)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Space.s) {
@@ -72,6 +73,9 @@ struct GanttSchedule: View {
                 }
                 .buttonStyle(.plain)
                 .contextMenu { if row.item.level == "task" { TaskCloseItems(item: row.item) } }    // MB-576
+                .accessibilityActions {                    // its owner, a link inside the row (MB-660)
+                    if let owner = row.item.ownerHandle { Button("Open \(owner)'s profile") { openURL(Ref.member(owner)) } }
+                }
             }
         }
         .background(LookSurface(), in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
@@ -92,12 +96,13 @@ struct ScheduleGroup: Identifiable {
 
     /// This week (and anything late, and what closed this week), next week, later, and no date yet.
     /// Done before this week: gone from the schedule (the board's Done column has it).
-    @MainActor static func of(_ key: String, _ projects: ProjectsModel, today: Date) -> [ScheduleGroup] {
+    @MainActor static func of(_ key: String, _ projects: ProjectsModel, today: Date, filter: ProjectFilter? = nil) -> [ScheduleGroup] {
         let monday = GanttDay.week(of: today)
         let next = GanttDay.adding(7, to: monday)
         let after = GanttDay.adding(14, to: monday)
         var buckets: [String: [Row]] = [:]
-        for item in (projects.boards[key] ?? []).compactMap({ projects.items[$0] }) where item.level == "task" && item.category != "dropped" {
+        for item in (projects.boards[key] ?? []).compactMap({ projects.items[$0] })
+        where item.level == "task" && item.category != "dropped" && (filter.map { projects.holds(item, $0) } ?? true) {
             let bar = GanttRows.bar(item, projects, today)
             let bucket: String?
             if bar.tone == .done {
@@ -141,8 +146,14 @@ struct ScheduleRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                     .multilineTextAlignment(.leading).lineLimit(2)
-                Text([item.ref, item.ownerHandle].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                HStack(spacing: 0) {                       // the owner opens their profile (MB-660); the ref, the row's tap
+                    if let ref = item.ref { Text(ref) }
+                    if let owner = item.ownerHandle {
+                        if item.ref != nil { Text(" · ") }
+                        RefLink(owner, Ref.member(owner))
+                    }
+                }
+                .font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: Space.s)
             ScheduleStrip(mark: item.scheduled ? bar.mark(today: today) : nil, window: window, today: today)
