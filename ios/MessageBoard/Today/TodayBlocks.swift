@@ -121,6 +121,7 @@ struct PaneCardList: View {
                             Button { swipe(item, a) } label: { Label(a.title, systemImage: TodayText.symbol(a.id)) }
                         }
                     }
+                    Section { RefMenuItems(Self.refs(item)) }     // who asked and what it names: the card's tap opens the post (MB-660)
                 }
                 .modifier(SwipeActions(item: item, actions: actions) { a in
                     if let target { model?.needs(.complete, target) } else { swipe(item, a) }
@@ -130,6 +131,13 @@ struct PaneCardList: View {
             if let limit, shown.count > limit { ShowAll(count: shown.count, all: $all) }
         }
         .onChange(of: refused) { _, r in if r?.block == id { gone = nil } }
+    }
+
+    /// What a card names, for its menu (MB-660): who it's from, then the links in its words.
+    @MainActor
+    static func refs(_ item: PaneBlock.Item) -> [RefTarget] {
+        let who = item.avatar.map { [RefTarget.member($0)] } ?? []
+        return who + RefTargets.links(inPost: [item.title, item.subtitle ?? ""].joined(separator: "\n"))
     }
 
     /// Today's Waiting on you card's post, in your Needs you (with an app to mark it on)

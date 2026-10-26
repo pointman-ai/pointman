@@ -104,15 +104,20 @@ struct ProfileView: View {
                     if m.isRobot { RobotMark(member: m, opens: true) }
                 }
                 Text("@\(m.handle)").foregroundStyle(.secondary)
-                Text(linkedKind(m)).font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: Space.s) {
+                    Text(linkedKind(m)).font(.caption).foregroundStyle(.secondary)
+                    if let machine = m.session?.machine {      // its machine, with its state, opening it (MB-660)
+                        RefChip(model.look(machine: machine), url: Ref.machine(machine), small: true)
+                    }
+                }
             }
         }
         .padding(.vertical, 4)
     }
 
     private func kind(_ m: Member) -> String {
-        if let s = m.session {
-            return ["Claude Code session", s.folder, s.machine, s.open ? "open now" : "closed"]
+        if let s = m.session {           // its machine is the chip after it
+            return ["Claude Code session", s.folder, s.open ? "open now" : "closed"]
                 .compactMap { $0 }.joined(separator: " · ")
         }
         if m.isAgent { return m.wake == true ? "Agent · wakes when mentioned" : "Agent" }
@@ -120,13 +125,10 @@ struct ProfileView: View {
         return "Person"
     }
 
-    /// its line with the machine of a session, or the extension of a robot, opening it (MB-660); a folder has no page
+    /// its line with a robot's extension opening it (MB-660); a folder has no page
     private func linkedKind(_ m: Member) -> AttributedString {
         var out = AttributedString(kind(m))
-        if let machine = m.session?.machine, let r = out.range(of: " · \(machine)") {
-            let name = out.index(r.lowerBound, offsetByCharacters: 3)..<r.upperBound
-            out[name].link = RefTarget.machine(machine).url
-        } else if m.isRobot, let ext = m.extensionId, let r = out.range(of: "the \(ext) extension") {
+        if m.isRobot, let ext = m.extensionId, let r = out.range(of: "the \(ext) extension") {
             out[r].link = RefTarget.ext(ext).url
         }
         return out
