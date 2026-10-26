@@ -197,5 +197,15 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(self.node.sent("agents.leave"))
 
 
+class WarmTests(unittest.TestCase):
+    def test_the_warm_up_says_a_word_in_every_accent_the_calls_voices_use(self):
+        from pointman_voice_engine.live import VOICES
+        from pointman_voice_engine.server import warm_voices
+
+        warm = warm_voices()
+        self.assertEqual(sorted(v[0] for v in warm), sorted({v[0] for v in VOICES}))
+        self.assertTrue(set(warm) <= set(VOICES))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -60,6 +60,16 @@ def _state(v: Any) -> str:
     return "start" if s in ("1", "STATE_START", "START") else "end"
 
 
+def warm_voices() -> list[str]:
+    """One voice for each accent the call's voices use (Kokoro's prefix: a American, b British)."""
+    from .live import VOICES
+
+    firsts: dict[str, str] = {}
+    for v in VOICES:
+        firsts.setdefault(v[0], v)
+    return list(firsts.values())
+
+
 class Wire:
     """The line to the node: writes are whole lines under one lock; a request waits for its answer."""
 
@@ -194,7 +204,8 @@ class Server:
                 stt.load()
                 stt.transcribe(np.zeros(16000, dtype=np.int16))
                 tts.load()
-                tts.speak_now("Hello.", "af_heart", 1.0)
+                for voice in warm_voices():   # each accent loads its own pipeline on first use: ~1.2 s
+                    tts.speak_now("Hello.", voice, 1.0)
                 self.host.log(f"models ready in {time.perf_counter() - t:.1f} s")
             except Exception as e:  # noqa: BLE001 - a call then loads what it needs, and says what's wrong
                 self.host.log(f"warming the models: {type(e).__name__}: {e}")
