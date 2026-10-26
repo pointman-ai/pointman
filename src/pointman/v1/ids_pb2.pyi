@@ -266,7 +266,7 @@ class NeedRecordId(_message.Message):
     def __init__(self, value: _Optional[str] = ...) -> None: ...
 
 class ObjectId(_message.Message):
-    __slots__ = ("workspace", "channel", "thread", "post", "member", "file", "initiative", "project", "epic", "task", "milestone", "sprint", "machine", "run", "url")
+    __slots__ = ("workspace", "channel", "thread", "post", "member", "file", "initiative", "project", "epic", "task", "milestone", "sprint", "machine", "run", "workflow", "workflow_run", "url")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
     THREAD_FIELD_NUMBER: _ClassVar[int]
@@ -281,6 +281,8 @@ class ObjectId(_message.Message):
     SPRINT_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     RUN_FIELD_NUMBER: _ClassVar[int]
+    WORKFLOW_FIELD_NUMBER: _ClassVar[int]
+    WORKFLOW_RUN_FIELD_NUMBER: _ClassVar[int]
     URL_FIELD_NUMBER: _ClassVar[int]
     workspace: WorkspaceId
     channel: ChannelId
@@ -296,8 +298,10 @@ class ObjectId(_message.Message):
     sprint: SprintId
     machine: MachineId
     run: RunId
+    workflow: WorkflowId
+    workflow_run: WorkflowRunId
     url: str
-    def __init__(self, workspace: _Optional[_Union[WorkspaceId, _Mapping]] = ..., channel: _Optional[_Union[ChannelId, _Mapping]] = ..., thread: _Optional[_Union[ThreadId, _Mapping]] = ..., post: _Optional[_Union[PostId, _Mapping]] = ..., member: _Optional[_Union[MemberId, _Mapping]] = ..., file: _Optional[_Union[FileId, _Mapping]] = ..., initiative: _Optional[_Union[InitiativeId, _Mapping]] = ..., project: _Optional[_Union[ProjectId, _Mapping]] = ..., epic: _Optional[_Union[EpicId, _Mapping]] = ..., task: _Optional[_Union[TaskId, _Mapping]] = ..., milestone: _Optional[_Union[MilestoneId, _Mapping]] = ..., sprint: _Optional[_Union[SprintId, _Mapping]] = ..., machine: _Optional[_Union[MachineId, _Mapping]] = ..., run: _Optional[_Union[RunId, _Mapping]] = ..., url: _Optional[str] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[WorkspaceId, _Mapping]] = ..., channel: _Optional[_Union[ChannelId, _Mapping]] = ..., thread: _Optional[_Union[ThreadId, _Mapping]] = ..., post: _Optional[_Union[PostId, _Mapping]] = ..., member: _Optional[_Union[MemberId, _Mapping]] = ..., file: _Optional[_Union[FileId, _Mapping]] = ..., initiative: _Optional[_Union[InitiativeId, _Mapping]] = ..., project: _Optional[_Union[ProjectId, _Mapping]] = ..., epic: _Optional[_Union[EpicId, _Mapping]] = ..., task: _Optional[_Union[TaskId, _Mapping]] = ..., milestone: _Optional[_Union[MilestoneId, _Mapping]] = ..., sprint: _Optional[_Union[SprintId, _Mapping]] = ..., machine: _Optional[_Union[MachineId, _Mapping]] = ..., run: _Optional[_Union[RunId, _Mapping]] = ..., workflow: _Optional[_Union[WorkflowId, _Mapping]] = ..., workflow_run: _Optional[_Union[WorkflowRunId, _Mapping]] = ..., url: _Optional[str] = ...) -> None: ...
 
 class UploadId(_message.Message):
     __slots__ = ("value",)

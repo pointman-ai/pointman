@@ -37,6 +37,14 @@ struct WorkflowsPage: View {
             .onChange(of: open?.id) { was, now in
                 if was != nil, now == nil { Task { await list.load(model.api) } }
             }
+            // a link to a workflow, on the iPad (MB-657): its sheet, on its Log at a run
+            .onChange(of: WorkflowStates.shared.asked, initial: true) { _, ask in
+                guard ask != nil, model.columns else { return }
+                Task {
+                    guard let editor = await WorkflowStates.shared.take(model.api, missing: { model.notice = $0 }) else { return }
+                    show(editor, editor.page)
+                }
+            }
     }
 
     private func make() { show(WorkflowEditor(name: "", isNew: true), .make) }
@@ -203,6 +211,38 @@ struct WorkflowPhoneGraph: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(.background.opacity(0.7), in: RoundedRectangle(cornerRadius: Radius.card))
                 .accessibilityIdentifier("workflow-file")
+        }
+    }
+}
+
+/// A workflow a link opened on the iPhone (Route.workflow, MB-657), over what you were reading as a task's card is: its
+/// pages, on its Log at the run asked for, else its graph.
+struct WorkflowLinkPage: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let workflow: String
+    var run: Int? = nil
+    @State private var editor: WorkflowEditor?
+    @State private var missing = false
+
+    var body: some View {
+        Group {
+            if let editor {
+                WorkflowPages(editor: editor, start: run == nil ? .graph : .log, close: { dismiss() })
+            } else if missing {
+                ContentUnavailableView("That workflow isn't here", systemImage: "arrow.triangle.branch",
+                                       description: Text("It was deleted, or it isn't yours to see."))
+            } else {
+                MarkLoader().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .task(id: workflow) {
+            guard editor == nil else { return }
+            guard let name = await WorkflowStates.shared.name(of: workflow, api: model.api) else { missing = true; return }
+            let made = WorkflowEditor(name: name)
+            made.page = run == nil ? .make : .log
+            made.runShown = run
+            editor = made
         }
     }
 }

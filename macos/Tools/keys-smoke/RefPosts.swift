@@ -8,7 +8,7 @@ import SwiftUI
 // these refer to a specific message but I can't click to go straight to the notified messages"). Against a core of its
 // own: c3 with @2, the two posts in its thread Relay that mention James listed by core (MB-611), a reply quoting one and
 // one about a task. @ on c3's row opens the first mention at its post, @ again the next; on a selected post P opens
-// its author's profile, U goes to the post it answers, T its task. `KEYS_SMOKE_ONLY=refposts` runs just these; with
+// its author's profile, U goes to the post it answers, T its task, W the workflow it links (MB-657). `KEYS_SMOKE_ONLY=refposts` runs just these; with
 // KEYS_SMOKE_SHOTS set, the window with the first mention open is kept as refposts-badge-day.png and -night.png.
 
 @MainActor func refPostsChecks(model: AppModel, nav: Navigator, window: SmokeWindow) async {
@@ -27,13 +27,14 @@ import SwiftUI
     }
     let asked = "@james the relay is up in Singapore: can you look before I switch the board to it?"
     let head: [String: Any] = [
-        "thread": ["id": ["value": "thr_160"], "channel": ["value": "ch_3"], "title": "Relay", "createdAt": "2026-10-23T01:00:00Z", "replies": 4],
+        "thread": ["id": ["value": "thr_160"], "channel": ["value": "ch_3"], "title": "Relay", "createdAt": "2026-10-23T01:00:00Z", "replies": 5],
         "posts": [post(1600, "The relay's plan, for the board's traffic in Asia.", by: 9),
                   post(1601, asked, by: 6),
                   post(1602, "Looking now.", by: 9, extra: ["replyTo": ["value": "post_1601"]]),
                   post(1603, "@james its numbers are in: 38 ms from Singapore, 41 from Tokyo.", by: 6,
                        extra: ["tasks": [["value": "task_12"], ["value": "task_13"]]]),    // and names PFE-13 (MB-618; `tasks` since EXT-83)
-                  post(1604, "Thanks, switching it over.", by: 9)],
+                  post(1604, "Thanks, switching it over.", by: 9),
+                  post(1605, "The canary flow_12 failed again: pointman://workflow/flow_12?run=flowrun_3", by: 6)],   // MB-657
         "activity": [names(1601), names(1603)],
         "linked": ["members": [["id": ["value": "mem_9"], "handle": "james", "name": "James Briggs", "kind": "KIND_PERSON"],
                                ["id": ["value": "mem_6"], "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"]],
@@ -42,7 +43,12 @@ import SwiftUI
                    "tasks": [["id": ["value": "task_12"], "ref": "PFE-12", "title": "Ship the relay",
                               "state": ["name": "In progress", "category": "CATEGORY_ACTIVE"]],
                              ["id": ["value": "task_13"], "ref": "PFE-13", "title": "Relay numbers",
-                              "state": ["name": "Done", "category": "CATEGORY_DONE"]]]]]
+                              "state": ["name": "Done", "category": "CATEGORY_DONE"]]],
+                   // the workflow 1605 names, as core's MB-657 links it
+                   "workflows": [["id": ["value": "flow_12"], "name": "canary", "title": "Canary", "on": true,
+                                  "lastRun": "STATE_FAILED", "lastRunAt": "2026-10-26T14:00:00Z"]],
+                   "workflowRuns": [["id": ["value": "flowrun_3"], "workflow": ["value": "flow_12"], "state": "STATE_FAILED",
+                                     "at": "2026-10-26T14:00:00Z"]]]]
     let json = { (o: [String: Any]) in (try? JSONSerialization.data(withJSONObject: o)) ?? Data() }
     BoardV1.answer(api, with: TaskSmokeStub(sent: sent, bodies: bodies) { method, path in
         if path.hasSuffix("/me") {
@@ -135,6 +141,29 @@ import SwiftUI
     await press("t", window: window)
     for _ in 0..<12 where nav.detailPath.last != .item("PFE-12") { await settle(0.25) }
     check("T on a selected post opens the task its first chip names (of two: MB-618)", nav.detailPath.last == .item("PFE-12"), "path \(nav.detailPath)")
+
+    // W on a post that links a workflow (MB-657): the Workflows panel, its editor on the workflow, as its pill opens it;
+    // on one that links none, it says so
+    nav.detailPath = []
+    nav.cardKeys = false
+    let panelsBefore = nav.panels.count
+    await onPost(5)                                             // 1605: flow_12, and its run 3
+    await press("w", window: window)
+    for _ in 0..<16 where window.attachedSheet == nil { await settle(0.25) }
+    let workflowPanel = nav.panels.tree.leaves.contains { $0.content == .list(.workflows) }
+    let sheet = window.attachedSheet != nil
+    window.attachedSheet.map { window.endSheet($0) }
+    await settle(0.6)
+    if let wf = nav.panels.tree.leaves.first(where: { $0.content == .list(.workflows) }), nav.panels.count > panelsBefore {
+        nav.panels.close(wf.id)
+    }
+    nav.show(thread: 160)
+    await onPost(4)                                             // 1604: no workflow
+    await press("w", window: window, gap: 0.6)
+    check("W on a selected post opens the workflow it links in the Workflows panel, its editor on it, as its pill does; "
+          + "on one that links none, it says so",
+          workflowPanel && sheet && WorkflowStates.shared.asked == nil && model.notice == "That post doesn't link a workflow",
+          "panel \(workflowPanel), sheet \(sheet), ask left \(String(describing: WorkflowStates.shared.asked)), notice \(model.notice ?? "none")")
 
     nav.detailPath = []
     nav.cardKeys = false
