@@ -382,7 +382,7 @@ final class MarketplaceTests: XCTestCase {
         let store = MarketplaceStore(client: Marketplace.Client(base: URL(string: "https://market.invalid")!) { _ in
             throw URLError(.cannotFindHost)
         })
-        store.search()
+        store.browse()                                          // asked for: with nothing asked, no list (EXT-89)
         try await waitFor { store.answered != nil }
         XCTAssertEqual(store.failure, "The marketplace isn't reachable.")
         XCTAssertTrue(store.cards.isEmpty)

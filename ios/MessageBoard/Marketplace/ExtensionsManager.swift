@@ -205,7 +205,8 @@ struct ExtensionsManager: View {
         header(shop.query.words.isEmpty ? "Marketplace" : "Results")
         ForEach(shop.cards) { card in
             MarketplaceCardRow(card: card, standing: Marketplace.standing(card, in: model.extensions),
-                               working: shop.working[card.id] != nil, on: highlighted == "market:\(card.path)")
+                               working: shop.working[card.id] != nil, on: highlighted == "market:\(card.path)",
+                               install: model.canEditAgents ? { install(card) } : nil)
                 .id("market:\(card.path)")
                 .contentShape(Rectangle())
                 .onTapGesture { highlighted = "market:\(card.path)"; show(card.path) }
@@ -345,6 +346,12 @@ struct ExtensionsManager: View {
         } else if let url = URL(string: "pointman://settings/agents#agents.extension.\(e.id)") {
             openURL(url)
         }
+    }
+
+    /// Install from its row, as its page's Install: where the machines picked say, a community one asking first.
+    private func install(_ card: Marketplace.Card) {
+        highlighted = "market:\(card.path)"
+        Task { await shop.install(card, on: target, model: model, machines: machines) }
     }
 
     private func openHighlighted() {
@@ -594,7 +601,7 @@ struct MarketplaceFilters: View {
 // MARK: - rows
 
 /// One extension of the marketplace: its icon, name, publisher and tier, summary, version and stars, and whether
-/// the workspace has it.
+/// the workspace has it: Installed, Update, or Install (a button, for owners and admins), as VS Code's rows say.
 struct MarketplaceCardRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let card: Marketplace.Card
@@ -602,6 +609,8 @@ struct MarketplaceCardRow: View {
     var working = false
     /// the keys are on it
     var on = false
+    /// its Install button's, while it isn't installed (none: no button)
+    var install: (() -> Void)? = nil
 
     static let iconSize: CGFloat = 40
 
@@ -624,7 +633,7 @@ struct MarketplaceCardRow: View {
                     Text("·")
                     Text(card.version).monospacedDigit()
                     Spacer(minLength: Space.xs)
-                    StandingTag(standing: standing, working: working)
+                    StandingTag(standing: standing, working: working, install: install)
                 }
                 .font(.caption).foregroundStyle(.secondary)
                 if !card.summary.isEmpty {
@@ -637,6 +646,9 @@ struct MarketplaceCardRow: View {
         .background(on ? Tone.working.opacity(Fill.chip) : .clear)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+        .accessibilityActions {
+            if standing == .available, !working, let install { Button("Install", action: install) }
+        }
         .accessibilityIdentifier("market-card-\(card.path)")
     }
 }
@@ -683,17 +695,28 @@ struct InstalledExtensionRow: View {
     }
 }
 
-/// Installed, Update or Working, beside a card.
+/// Installed, Update, Install or Working, beside a card.
 struct StandingTag: View {
     let standing: Marketplace.Standing
     var working = false
+    /// Install's action, for one not installed (none: nothing shown)
+    var install: (() -> Void)? = nil
 
     var body: some View {
         if working {
             MarkLoader().controlSize(.mini)
         } else {
             switch standing {
-            case .available: EmptyView()
+            case .available:
+                if let install {
+                    Button(action: install) {
+                        Text("Install").font(.caption2.weight(.semibold)).foregroundStyle(Tone.working)
+                            .padding(.horizontal, Space.xs + 2).padding(.vertical, 2)
+                            .background(Capsule().strokeBorder(Tone.working, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("market-row-install")
+                }
             case .installed: Text("Installed").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
             case .update(_, let to):
                 Text("Update to \(to)").font(.caption2.weight(.semibold)).foregroundStyle(Tone.ink)
