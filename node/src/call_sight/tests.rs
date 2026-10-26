@@ -447,10 +447,13 @@ fn captions_stay_within_300_chars() {
 
 // ------------------------------------------------------------------ say
 
+/// One say as a session took it: its words, and each caption with whether a frame came with it.
+type Said = (String, Vec<(String, bool)>);
+
 /// A live session as the waker has it: what each say brought, and whether frames reach it.
 #[derive(Default)]
 struct Session {
-    said: Mutex<Vec<(String, Vec<(String, bool)>)>>,
+    said: Mutex<Vec<Said>>,
     away: AtomicBool,
 }
 
