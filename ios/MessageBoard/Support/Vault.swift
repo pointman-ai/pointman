@@ -16,24 +16,29 @@ struct VaultSection: View {
                     .settingStop(SettingsItem.vault.id)
             }
             ForEach(items) { item in
-                Button { open = item } label: {
-                    HStack(alignment: .firstTextBaseline) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(item.name).fontWeight(.medium).foregroundStyle(.primary)
-                            Text(VaultText.summary(item)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                        Spacer()
-                        if item.expired {
-                            Text("Expired").font(.caption).foregroundStyle(Tone.warm)
-                        } else if let v = item.version {
-                            Text("v\(v)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                        }
+                let stop = item.id == items.first?.id ? SettingsItem.vault.id : "security.vault.\(item.name)"
+                // the row opens the secret; who has it and where it was last used open themselves (MB-660), so the row
+                // is a tap, not a button around them
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.name).fontWeight(.medium).foregroundStyle(.primary)
+                        RefWords(VaultText.summaryParts(item), stop: stop).font(.caption).foregroundStyle(.secondary)
                     }
-                    .contentShape(Rectangle())
+                    Spacer()
+                    if item.expired {
+                        Text("Expired").font(.caption).foregroundStyle(Tone.warm)
+                    } else if let v = item.version {
+                        Text("v\(v)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
                 }
-                .buttonStyle(.plain).clickable()
-                .settingStop(item.id == items.first?.id ? SettingsItem.vault.id : "security.vault.\(item.name)",
-                             activate: { open = item })
+                .contentShape(Rectangle())
+                .onTapGesture { open = item }
+                .clickable()
+                .accessibilityElement(children: .contain)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { open = item }
+                .contextMenu { RefMenuItems(RefWords.targets(VaultText.summaryParts(item))) }
+                .settingStop(stop, activate: { open = item })
                 .accessibilityIdentifier("vault-\(item.name)")
             }
             if let problem {
@@ -205,6 +210,37 @@ enum VaultText {
             return "\(who) · \(action(last)) \(Fmt.ago(last.at))"
         }
         return who
+    }
+
+    /// `summary` with each person and machine opening it (MB-660); the same words.
+    static func summaryParts(_ item: VaultItem) -> [RefWords.Part] {
+        var out: [RefWords.Part] = []
+        for (i, h) in item.access.enumerated() {
+            if i > 0 { out.append(.words(", ")) }
+            out.append(.ref("@\(h)", Ref.member(h)))
+        }
+        guard let last = item.log.first else { return out }
+        return out + [.words(" · ")] + actionParts(last) + [.words(" \(Fmt.ago(last.at))")]
+    }
+
+    /// `action` with who did it and the machine as links.
+    static func actionParts(_ e: VaultLogEntry) -> [RefWords.Part] {
+        let words = action(e)
+        var refs: [(String, URL)] = []
+        if let by = e.by { refs.append(("@\(by)", Ref.member(by))) }
+        if let m = e.machine { refs.append((m, Ref.machine(m))) }
+        var out: [RefWords.Part] = []
+        var rest = Substring(words)
+        for (label, url) in refs {
+            let key = url.host() == "machine" ? " on " + label : label
+            guard let at = rest.range(of: key) else { continue }
+            let start = url.host() == "machine" ? rest.index(at.lowerBound, offsetBy: 4) : at.lowerBound
+            out.append(.words(String(rest[..<start])))
+            out.append(.ref(label, url))
+            rest = rest[at.upperBound...]
+        }
+        if !rest.isEmpty { out.append(.words(String(rest))) }
+        return out.filter { if case .words(let w) = $0 { !w.isEmpty } else { true } }
     }
 
     static func action(_ e: VaultLogEntry) -> String {

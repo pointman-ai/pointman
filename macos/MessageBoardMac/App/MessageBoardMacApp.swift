@@ -57,7 +57,7 @@ struct MessageBoardMacApp: App {
         .defaultSize(width: 860, height: 720)
 
         Settings {
-            SettingsView().environment(model).lookScheme()
+            SettingsView().environment(model).environment(nav).lookScheme()   // its links open in the main window (MB-660)
         }
     }
 }

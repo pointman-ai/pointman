@@ -12,6 +12,8 @@ struct ThisMacSection: View {
     @State private var checking: NodePin?
     /// the switch's setting on its way to core
     @State private var saving = false
+    /// what this Mac is among your machines once it's set up (agent.toml's name): its row opens it (MB-660)
+    @State private var machine: String?
 
     @MainActor init(node: ThisMacNode = .shared) {
         _node = State(initialValue: node)
@@ -33,7 +35,13 @@ struct ThisMacSection: View {
                 .settingStop(SettingsItem.thisMac.id, activate: { switchTo(!on) })
                 .accessibilityIdentifier("this-mac-node")
             if node.setUpFor == nil && node.status != .needsApproval {
-                LabeledContent("Its name among your machines", value: name)
+                LabeledContent("Its name among your machines", value: name)      // not one yet: nothing to open
+            } else if let machine, !wrongBoard {
+                LabeledContent("Among your machines") {
+                    RefChip(model.look(machine: machine), url: Ref.machine(machine))
+                        .settingRef("agents.this-mac", Ref.machine(machine))
+                }
+                .accessibilityIdentifier("this-mac-machine")
             }
             LabeledContent("Node", value: stateLine)
             if node.status == .needsApproval || node.problemIsLoginItems {
@@ -55,6 +63,7 @@ struct ThisMacSection: View {
             Text(footer)
         }
         .onAppear { node.refresh() }
+        .task(id: node.setUpFor) { machine = ThisMacNode.machine(in: try? String(contentsOf: node.toml, encoding: .utf8)) }
         .confirmationDialog(checkTitle, isPresented: Binding(get: { checking != nil }, set: { if !$0 { checking = nil } })) {
             Button("It Matches: Turn On") { turnOn() }
             Button("Cancel", role: .cancel) { checking = nil }

@@ -3869,5 +3869,142 @@ final class SelectionRefsTests: XCTestCase {
         XCTAssertTrue(urls.contains("pointman://thread/160?post=1601&side=1"), "its side thread: \(urls)")
         XCTAssertEqual(Array(urls.suffix(2)), ["pointman://thread/160", "pointman://channel/3"])
         XCTAssertEqual(Set(urls).count, urls.count, "each once")
+
+// MARK: MB-660 in Settings: what a row names opens it
+
+extension ExtensionsSettingsTests {
+    /// Each machine, agent and account an extension's row names is a link to it (MB-660); its words are as they were.
+    func testARowsNamesOpenWhatTheyName() throws {
+        let ordered = ExtensionList.ordered(try list())
+        XCTAssertEqual(ordered.map { RefWords.text(ExtensionList.placeParts($0)) }, ordered.map(ExtensionList.place))
+        XCTAssertEqual(ordered.map { ExtensionList.problemParts($0).map(RefWords.text) }, ordered.map(ExtensionList.problem))
+        XCTAssertEqual(ordered.map { ExtensionList.signedInParts($0).map(RefWords.text) }, ordered.map(ExtensionList.signedIn))
+        func links(_ parts: [RefWords.Part]?) -> [String] { RefWords.targets(parts ?? []).map(\.url.absoluteString) }
+        XCTAssertEqual(links(ExtensionList.placeParts(ordered[0])), ["pointman://machine/studio", "pointman://machine/nixos"])
+        XCTAssertEqual(links(ExtensionList.problemParts(ordered[0])), ["pointman://machine/nixos"], "where it's failing")
+        XCTAssertEqual(links(ExtensionList.problemParts(ordered[1])), [], "Not connected names nothing")
+        XCTAssertEqual(links(ExtensionList.placeParts(ordered[3])), ["pointman://member/loupe", "pointman://member/cairn"])
+        XCTAssertEqual(links(ExtensionList.signedInParts(ordered[4])), ["pointman://machine/studio"])
+        XCTAssertEqual(RefWords.text(ExtensionList.couldAddParts(["studio", "nixos"])), "Installed on studio, nixos; add it for the agents there?")
+        XCTAssertEqual(GitHub.account("pointman-ai")?.absoluteString, "https://github.com/pointman-ai")
+        let repo = GitHub.repoTargets("pointman-ai/pointman", followedIn: ["ch_5", "ch_9"], names: ["ch_5": "board-eng"])
+        XCTAssertEqual(repo.map(\.title), ["pointman-ai/pointman on GitHub", "#board-eng", "#channel 9"])
+        XCTAssertEqual(repo.map(\.url.absoluteString), ["https://github.com/pointman-ai/pointman", "pointman://channel/5", "pointman://channel/9"])
+    }
+}
+
+extension AgentSettingsTests {
+    /// How it runs: whoever edited it last opens their profile, its machine and profile are what ⌥⌘L lists (MB-660).
+    func testWhoEditedItAndItsMachineOpen() throws {
+        var a = try scene
+        XCTAssertEqual(AgentSettings.targets(a).map(\.url.absoluteString), ["pointman://machine/studio"])
+        a.source = "core"
+        a.updatedBy = "james"
+        a.profile = "pointman-dev"
+        let parts = AgentSettings.sourceParts(a, by: "james")
+        XCTAssertEqual(RefWords.text(parts), AgentSettings.source(a))
+        XCTAssertEqual(RefWords.targets(parts).map(\.url.absoluteString), ["pointman://member/james"])
+        XCTAssertEqual(AgentSettings.targets(a).map(\.url.absoluteString),
+                       ["pointman://machine/studio", "pointman://extension/pointman-dev", "pointman://member/james"])
+    }
+}
+
+@MainActor
+final class SettingRefsTests: XCTestCase {
+    private func links(_ parts: [RefWords.Part]) -> [String] { RefWords.targets(parts).map(\.url.absoluteString) }
+
+    /// An MCP server's row: its secrets by name (a value never in a link), its agents and machines (MB-660).
+    func testAnMcpServersNamesOpenAndNeverAValue() {
+        let linear = McpServer(name: "linear", url: "https://mcp.linear.app/mcp",
+                               headers: ["Authorization": "secret:LINEAR_TOKEN", "X-Team": "eng"], auth: .header,
+                               agents: ["loupe", "cairn"], nodes: .some(["mac-m4"]))
+        XCTAssertEqual(RefWords.text(McpText.authParts(linear)), McpText.auth(linear))
+        XCTAssertEqual(links(McpText.authParts(linear)), ["pointman://secret/LINEAR_TOKEN"], "a typed value stays words")
+        XCTAssertEqual(RefWords.text(McpText.whoParts(linear)), "\(McpText.agents(linear.agents)) · \(McpText.nodes(linear.nodes))")
+        XCTAssertEqual(links(McpText.whoParts(linear)), ["pointman://member/cairn", "pointman://member/loupe", "pointman://machine/mac-m4"])
+        let notion = McpServer(name: "notion", url: "https://mcp.notion.com/mcp", auth: .oauth, agents: [], signedIn: ["mac-m4"])
+        XCTAssertEqual(RefWords.text(McpText.authParts(notion, machines: ["mac-m4", "nixos"])), "Signed in on mac-m4, not nixos")
+        XCTAssertEqual(links(McpText.authParts(notion, machines: ["mac-m4", "nixos"])), ["pointman://machine/mac-m4", "pointman://machine/nixos"])
+        XCTAssertEqual(RefWords.text(McpText.whoParts(notion)), "No agents yet · Every machine")
+        XCTAssertEqual(links(McpText.whoParts(notion)), [])
+        let failing = (text: "Failing on mac-m4: LINEAR_TOKEN isn't sealed to mac-m4 yet", failing: true, machine: "mac-m4")
+        XCTAssertEqual(RefWords.text(McpText.notRunningParts(failing)), failing.text)
+        XCTAssertEqual(links(McpText.notRunningParts(failing)), ["pointman://machine/mac-m4"])
+    }
+
+    /// A vault row's line: who has it, who used it last and where, each opening; the same words (MB-660).
+    func testAVaultRowsPeopleAndMachineOpen() {
+        let run = VaultLogEntry(id: 1, action: "run", version: 2, by: "scene", machine: "studio", detail: nil, at: 0)
+        let item = VaultItem(name: "GRAFANA_KEY", note: nil, kind: "env", keys: nil, createdBy: "james", createdAt: 0, revokedAt: nil,
+                             revokedBy: nil, version: 2, expiresAt: nil, expired: false, access: ["james", "scene"], machines: ["studio"],
+                             versions: [], log: [run])
+        XCTAssertEqual(RefWords.text(VaultText.summaryParts(item)), VaultText.summary(item))
+        XCTAssertEqual(links(VaultText.summaryParts(item)),
+                       ["pointman://member/james", "pointman://member/scene", "pointman://member/scene", "pointman://machine/studio"])
+        let resealed = VaultLogEntry(id: 2, action: "resealed", version: 3, by: nil, machine: "nixos", detail: nil, at: 0)
+        XCTAssertEqual(RefWords.text(VaultText.actionParts(resealed)), VaultText.action(resealed))
+        XCTAssertEqual(links(VaultText.actionParts(resealed)), ["pointman://machine/nixos"])
+    }
+
+    /// A row's links come after it by keys, even one drawn where the row starts; then the next row (SettingStop.swift).
+    func testARowsLinksFollowIt() {
+        let order = SettingStopOrder()
+        order.set("security.machine.nixos", CGPoint(x: 20, y: 200))
+        order.set("security.machine.studio.ref.machine.studio", CGPoint(x: 20, y: 101))     // its chip, at its corner
+        order.set("security.machine.studio", CGPoint(x: 20, y: 100))
+        order.set("security.machine.studio.ref.member.james", CGPoint(x: 60, y: 140))       // a line below
+        XCTAssertEqual(order.ids, ["security.machine.studio", "security.machine.studio.ref.machine.studio",
+                                   "security.machine.studio.ref.member.james", "security.machine.nixos"])
+        XCTAssertEqual(SettingRefs.stop("agents.extension.blender", URL(string: "pointman://machine/nixos")!),
+                       "agents.extension.blender.ref.machine.nixos")
+    }
+
+    /// Drawn on a page: each link in a row's line is a stop after the row's, and Return on one opens its link as a click
+    /// does (the page's openURL), not the row's action (MB-660).
+    func testReturnOnALinkOpensIt() async throws {
+        let order = SettingStopOrder()
+        var current: String? = nil
+        var opened: [URL] = []
+        var rowActed = 0
+        let stops = SettingStops(current: Binding(get: { current }, set: { current = $0 }), order: order, back: {})
+        let parts = ExtensionList.couldAddParts(["studio", "nixos"])
+        let view = Form {
+            VStack(alignment: .leading) {
+                Text("Blender")
+                RefWords(parts, stop: "agents.extension.blender").font(.caption)
+            }
+            .settingStop("agents.extension.blender", activate: { rowActed += 1 })
+            Text("Next").settingStop("agents.extension.comfy")
+        }
+        .formStyle(.grouped)
+        .environment(\.settingStops, stops)
+        .environment(\.openURL, OpenURLAction { opened.append($0); return .handled })
+        .frame(width: 460, height: 300)
+        let host = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 460, height: 300), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        for _ in 0..<40 where order.ids.count < 4 { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(order.ids, ["agents.extension.blender", "agents.extension.blender.ref.machine.studio",
+                                   "agents.extension.blender.ref.machine.nixos", "agents.extension.comfy"])
+        XCTAssertEqual(order.next(after: "agents.extension.blender", by: 1), "agents.extension.blender.ref.machine.studio", "↓ from the row")
+        // Return on a stop is its activate (SettingStopOrder.press; KeyPress has no initializer to post one)
+        order.actions("agents.extension.blender.ref.machine.nixos")?.activate?()
+        XCTAssertEqual(opened.map(\.absoluteString), ["pointman://machine/nixos"])
+        XCTAssertEqual(rowActed, 0, "the link's own, not the row's")
+        order.actions("agents.extension.blender")?.activate?()
+        XCTAssertEqual(rowActed, 1)
+        XCTAssertNil(current)
+    }
+
+    /// The Mac's Settings window: a secret's link and Settings' own land in Settings; the rest open in the main window.
+    func testWhatLandsInSettings() {
+        XCTAssertTrue(SettingsView.landsHere(Ref.secret("GRAFANA_KEY")))
+        XCTAssertTrue(SettingsView.landsHere(SettingsNav.link(.security, item: SettingsItem.vault.id)))
+        XCTAssertFalse(SettingsView.landsHere(Ref.machine("studio")))
+        XCTAssertFalse(SettingsView.landsHere(Ref.member("loupe")))
+        XCTAssertFalse(SettingsView.landsHere(URL(string: "https://github.com/pointman-ai")!))
     }
 }
