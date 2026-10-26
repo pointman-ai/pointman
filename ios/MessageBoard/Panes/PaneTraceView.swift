@@ -1179,6 +1179,7 @@ private struct TraceCompact: View {
         }
         .buttonStyle(.plain).clickable()
         .disabled(trace.thread == nil)
+        .contextMenu { RefMenuItems(trace.refs) }        // its thread, agents and machines (MB-660)
         .accessibilityIdentifier("trace-compact")
     }
 }
@@ -1187,6 +1188,16 @@ private struct TraceCompact: View {
 extension PaneTrace {
     /// its thread's number: `thr_21420` or `21420`
     var threadNumber: Int? { thread.flatMap { Int($0.drop(while: { !$0.isNumber })) } }
+
+    /// what it names, for a menu: its thread, its agents and the machines they're on
+    var refs: [RefTarget] {
+        var out: [RefTarget] = []
+        if let n = threadNumber { out.append(.thread(n, title: title)) }
+        var seen = Set<String>()
+        for s in spans where s.kind == .agent { if let a = s.agent, seen.insert(a).inserted { out.append(.member(a)) } }
+        out += machines.map { RefTarget($0, Ref.machine($0), symbol: RefKind.machine.glyph) }
+        return out
+    }
 
     /// its title, a link to its thread when it has one
     var titleLinked: AttributedString {

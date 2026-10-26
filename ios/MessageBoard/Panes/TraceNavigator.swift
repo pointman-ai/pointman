@@ -241,6 +241,7 @@ struct TraceNavigator: View {
                                     .id(item.id)
                                     .contentShape(Rectangle())
                                     .onTapGesture { selected = item.id; open(item) }
+                                    .contextMenu { RefMenuItems(Self.refs(item)) }    // its thread, agents, machines (MB-660)
                             }
                         }
                         if items.isEmpty && link == nil {
@@ -373,6 +374,15 @@ struct TraceNavigator: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("trace-item-\(item.id)")
+    }
+
+    /// What a trace's row names, for its menu: its thread, then its agents and machines (MB-660).
+    static func refs(_ item: PaneTraceSummaries.Item) -> [RefTarget] {
+        var out: [RefTarget] = []
+        if let t = item.thread { out.append(.thread(t, title: item.title.isEmpty ? nil : item.title)) }
+        out += item.agents.map { RefTarget.member($0) }
+        out += item.machines.map { RefTarget($0, Ref.machine($0), symbol: RefKind.machine.glyph) }
+        return out
     }
 
     private func linkRow(_ link: (thread: Int?, post: Int?)) -> some View {

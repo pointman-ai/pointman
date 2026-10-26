@@ -377,6 +377,15 @@ struct CallStartRow: View {
     /// its own tick (the Mac's); the iPhone's row is a switch's label
     var check = true
 
+    /// what the row names: the agent, and the machine it's on
+    private var refs: [RefTarget] {
+        var out = [RefTarget.member(row.member.handle, name: row.member.name)]
+        if let machine = row.member.machine ?? row.member.session?.machine {
+            out.append(RefTarget(machine, Ref.machine(machine), symbol: RefKind.machine.glyph))
+        }
+        return out
+    }
+
     var body: some View {
         HStack(spacing: Space.s) {
             if check {
@@ -396,6 +405,7 @@ struct CallStartRow: View {
         }
         .padding(.vertical, check ? 5 : 0).padding(.horizontal, check ? Space.s : 0)
         .background(cursor ? Tone.highlight.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: Radius.control))
+        .contextMenu { RefMenuItems(refs) }             // a tap ticks it; the menu opens the agent and its machine (MB-660)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(picked ? .isSelected : [])
         .accessibilityIdentifier(check ? "call-start-\(row.member.handle)" : "")

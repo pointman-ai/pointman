@@ -110,6 +110,7 @@ extension PaneSession {
 /// its name. Each machine's edits keep its part current, and an input goes back to the pane it came from, with that
 /// pane's own ids (loupe [18774]). Shared with the Mac.
 struct PaneGroupView: View {
+    @Environment(AppModel.self) private var model: AppModel?
     let lead: PaneSession
     /// the lead's node is here and the stream is up
     let enabled: Bool
@@ -172,11 +173,8 @@ struct PaneGroupView: View {
                         ForEach(read.indices, id: \.self) { i in                // an away machine's pane has no id
                             let r = read[i]
                             VStack(alignment: .leading, spacing: Space.s) {
-                                if let machine = r.pane.machine {                   // its machine's page (MB-660)
-                                    RefLink(Ref.machine(machine)) {
-                                        Label(machine, systemImage: "desktopcomputer")
-                                            .font(.caption.weight(.semibold)).foregroundStyle(Tone.new)
-                                    }
+                                if let machine = r.pane.machine {                   // its machine, online or not (MB-660)
+                                    RefChip(model?.look(machine: machine) ?? RefLook(.machine, machine), url: Ref.machine(machine), small: true)
                                 } else {
                                     Label("A machine", systemImage: "desktopcomputer")
                                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary)

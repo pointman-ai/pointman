@@ -518,6 +518,7 @@ struct CallInvite: View {
                             .padding(.vertical, 4)
                         }
                         .buttonStyle(.plain)
+                        .contextMenu { RefMenuItems([.member(a.handle, name: a.name)]) }     // a tap invites; this opens (MB-660)
                         .accessibilityIdentifier("call-invite-\(a.handle)")
                     }
                 }
