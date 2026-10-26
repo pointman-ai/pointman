@@ -455,15 +455,17 @@ struct CallControls: View {
     var stopSharing: (() -> Void)? = nil
 
     var body: some View {
-        // one row while it fits (a Mac panel, the iPad); else two, as on the iPhone: your mic, hand and invite, then
-        // leave and end. Each holds its words on one line, so a row that doesn't fit is never squeezed into letters.
+        // one row while it fits (a Mac panel, the iPad); else yours, wrapped onto as many centred rows as they need (your
+        // mic, hand, share and invite: with Stop Sharing too, more than an iPhone's or a narrow panel's row holds), then
+        // leave and end. Each holds its words on one line, so a row that doesn't fit is never squeezed into letters, nor
+        // pushes the call wider than its panel.
         ViewThatFits(in: .horizontal) {
             HStack(spacing: Space.m) {
                 if !ended { yours }                          // ended: only Close (loupe [21612])
                 leaving
             }
             VStack(spacing: Space.s) {
-                if !ended { HStack(spacing: Space.s) { yours } }
+                if !ended { CallControlRows(spacing: Space.s) { yours } }
                 HStack(spacing: Space.m) { leaving }
             }
         }
@@ -565,6 +567,45 @@ struct CallControls: View {
         if let key = Keys.shared.keys(id).first?.symbol { return "\(title) (\(key))" }
         #endif
         return title
+    }
+}
+
+/// Buttons in rows as wide as the room, each row centred, the next one starting where the last ran out.
+struct CallControlRows: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = rows(subviews, width: proposal.width ?? .infinity)
+        let width = rows.map { $0.width }.max() ?? 0
+        let height = rows.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(0, rows.count - 1))
+        return CGSize(width: proposal.width.map { min($0, width) } ?? width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in rows(subviews, width: bounds.width) {
+            var x = bounds.midX - row.width / 2
+            for i in row.items {
+                let size = subviews[i].sizeThatFits(.unspecified)
+                subviews[i].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+
+    /// which subviews go in each row, and its width and height
+    private func rows(_ subviews: Subviews, width: CGFloat) -> [(items: [Int], width: CGFloat, height: CGFloat)] {
+        var rows: [(items: [Int], width: CGFloat, height: CGFloat)] = []
+        for (i, view) in subviews.enumerated() {
+            let size = view.sizeThatFits(.unspecified)
+            if let last = rows.last, !last.items.isEmpty, last.width + spacing + size.width <= width {
+                rows[rows.count - 1] = (last.items + [i], last.width + spacing + size.width, max(last.height, size.height))
+            } else {
+                rows.append(([i], size.width, size.height))
+            }
+        }
+        return rows
     }
 }
 
