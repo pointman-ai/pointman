@@ -1,3 +1,4 @@
+import CoreGraphics
 import CryptoKit
 import Foundation
 import os
@@ -737,7 +738,7 @@ final class CallFeed {
                 guard let self, !Task.isCancelled, !self.stopped else { return }
                 let on = Set(self.room.shares.map(\.no)), now = Date()
                 for (no, image) in self.shareNewest where !on.contains(no) && self.shareWaiting[no] == nil {
-                    if let went = self.shareWent[no], now.timeIntervalSince(went) < Double(every.components.seconds) { continue }
+                    if let went = self.shareWent[no], now.timeIntervalSince(went) < Self.seconds(every) - 0.05 { continue }
                     self.shareWaiting[no] = image
                 }
                 self.sendNextShare()
@@ -747,6 +748,10 @@ final class CallFeed {
                 }
             }
         }
+    }
+
+    nonisolated static func seconds(_ d: Duration) -> Double {
+        Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18
     }
 
     // MARK: the stage
@@ -990,6 +995,11 @@ final class CallFeed {
         path = .home
         self.since = since
         for e in events { room.take(e) }
+    }
+
+    /// A share's picture as if it had come down (renders, keys-smoke's `share` checks).
+    func stageFrame(_ no: UInt16, _ image: CGImage) {
+        frames[no] = CallShareFrame(image: image, capturedMs: CallShareJPEG.nowMs(), seq: 1, width: image.width, height: image.height)
     }
     #endif
 

@@ -176,6 +176,7 @@
 		853FAAB3505C9AD97BA8C3A4 /* BoardV1+Calls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3170AF680FF1EDAFBC625FC5 /* BoardV1+Calls.swift */; };
 		85A8B93F832E7752FF5C8B58 /* McpServerDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = 339C276C716E3FE016FD25B3 /* McpServerDraft.swift */; };
 		87B58C99D700DADE90C00E1A /* CallPaneTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3ECAC8123331FEC5FE1029D /* CallPaneTests.swift */; };
+		FE64A8D676195EFD5A94D63A /* CallShareTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B7B989124494918EFB084AF /* CallShareTests.swift */; };
 		87F32E193B2EDFDBA443FA4D /* TodayStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47167960815C91AC29662AAF /* TodayStoreTests.swift */; };
 		8839F7677367899A2A9F7EA3 /* BoardV1+Board.swift in Sources */ = {isa = PBXBuildFile; fileRef = D50B3419A3B3E8984341A657 /* BoardV1+Board.swift */; };
 		88EB26C577AF0954DAFA9B5A /* NeedsRecordsRaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D69160C8331834904923AB27 /* NeedsRecordsRaceTests.swift */; };
@@ -631,6 +632,7 @@
 		D2B59B977234855B3C006BF4 /* API.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = API.swift; sourceTree = "<group>"; };
 		D3E5FF2FA7805DFB97A7487A /* SignedInApps.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignedInApps.swift; sourceTree = "<group>"; };
 		D3ECAC8123331FEC5FE1029D /* CallPaneTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallPaneTests.swift; sourceTree = "<group>"; };
+		3B7B989124494918EFB084AF /* CallShareTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallShareTests.swift; sourceTree = "<group>"; };
 		D41A2A41E766F3AB66127BFC /* Format.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Format.swift; sourceTree = "<group>"; };
 		D44E242DD1A3FD8592C34FB2 /* PairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingView.swift; sourceTree = "<group>"; };
 		D50B3419A3B3E8984341A657 /* BoardV1+Board.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BoardV1+Board.swift"; sourceTree = "<group>"; };
@@ -1098,6 +1100,7 @@
 			isa = PBXGroup;
 			children = (
 				D3ECAC8123331FEC5FE1029D /* CallPaneTests.swift */,
+				3B7B989124494918EFB084AF /* CallShareTests.swift */,
 				29776AE104B05FA9EBAB8F94 /* CallStoreTests.swift */,
 				4469721DC760A4E8958FE8D9 /* CodeBoxesTests.swift */,
 				39DF7557A271CEC48746A28F /* KeyPickerTests.swift */,
@@ -1630,6 +1633,7 @@
 				40A09658C767E17571640827 /* BrandLogoRenderTests.swift in Sources */,
 				AC963169885DE0AC9B203FE4 /* BrandRenderTests.swift in Sources */,
 				87B58C99D700DADE90C00E1A /* CallPaneTests.swift in Sources */,
+				FE64A8D676195EFD5A94D63A /* CallShareTests.swift in Sources */,
 				5DADB2A87075ECCBA8AAE90B /* CallStartTests.swift in Sources */,
 				469789E4637E258718369F2B /* CallStoreTests.swift in Sources */,
 				47EC1B994C2B999953B710F0 /* CardDeckTests.swift in Sources */,
