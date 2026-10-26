@@ -509,7 +509,7 @@ private struct NativeProjectPane: View {
 
     private func board(open: @escaping (String) -> Void) -> ProjectBoardView {
         guard let home else { return ProjectBoardView(roadmap: open, inPane: true) }
-        return ProjectBoardView(key: home, open: open, inPane: true)
+        return ProjectBoardView(key: home, open: open, inPane: true, cardOpen: card != nil)
     }
 
     var body: some View {
@@ -596,7 +596,7 @@ struct ProjectChooser: View {
 
     /// the connected projects, then Add
     static func rows(_ list: [ConnectedProject]) -> [KeyPick] {
-        list.map { KeyPick(id: $0.key, title: $0.name, detail: $0.ext, mark: .key($0.key), also: $0.key) }
+        list.map { KeyPick(id: $0.key, title: $0.name, detail: $0.ext, mark: .key($0.key), also: $0.key, link: Ref.project($0.key)) }
             + [KeyPick(id: add, title: "Add a project board", mark: .symbol("plus"), action: true)]
     }
 
@@ -700,7 +700,7 @@ struct AddProjectSheet: View {
                     let what = [offer.title, t.kind].compactMap { $0 }.joined(separator: " ")    // "Linear project"
                     out.append(KeyPick(id: "t:\(offer.id):\(t.id)", title: t.name,
                                        detail: busy == t.id ? "Connecting…" : already != nil ? "Connected" : what,
-                                       mark: .key(key), also: key + " " + what))
+                                       mark: .key(key), also: key + " " + what, link: already.map { Ref.project($0.key) }))
                 }
             }
         }

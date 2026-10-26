@@ -352,8 +352,14 @@ struct GanttRow: Identifiable, Equatable {
 enum GanttRows {
     /// A: a project's epics, each with its tasks under it, then the tasks with no epic; then, under the chart,
     /// Not scheduled: what has no days and no work yet (shown when `unscheduled`).
-    static func timeline(_ key: String, in projects: ProjectsModel, today: Date, unscheduled open: Bool = false) -> [GanttRow] {
-        let all = (projects.boards[key] ?? []).compactMap { projects.items[$0] }.sorted { $0.rank < $1.rank }
+    static func timeline(_ key: String, in projects: ProjectsModel, today: Date, unscheduled open: Bool = false,
+                         filter: ProjectFilter? = nil) -> [GanttRow] {
+        var all = (projects.boards[key] ?? []).compactMap { projects.items[$0] }.sorted { $0.rank < $1.rank }
+        if let filter {                     // a milestone's, a sprint's or a label's (MB-660): those, and the epics they're under
+            let held = Set(all.filter { projects.holds($0, filter) }.map(\.id))
+            let over = Set(all.compactMap { held.contains($0.id) ? $0.parentKey : nil })
+            all = all.filter { held.contains($0.id) || ($0.level == "epic" && over.contains($0.id)) }
+        }
         let refs = Dictionary(all.compactMap { i in i.ref.map { ($0, i.id) } }, uniquingKeysWith: { a, _ in a })
         let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let milestones = Dictionary(projects.milestones.filter { $0.project == key }.map { ($0.slug, $0.id) }, uniquingKeysWith: { a, _ in a })

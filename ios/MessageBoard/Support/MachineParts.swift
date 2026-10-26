@@ -564,8 +564,15 @@ struct PartRow: View {
 extension Ref {
     /// pointman://machine/mac-m4: a machine and its node, by name
     static func machine(_ name: String) -> URL { stand("machine", name) }
-    /// pointman://project/MB: a project's board, by key
-    static func project(_ key: String) -> URL { stand("project", key) }
+    /// pointman://project/MB: a project's board, by key; ?milestone=, ?sprint=, ?label=, its board filtered to them
+    static func project(_ key: String, milestone: String? = nil, sprint: String? = nil, label: String? = nil) -> URL {
+        let url = stand("project", key)
+        let q = ProjectFilter(milestone: milestone, sprint: sprint, label: label).query
+        guard !q.isEmpty, var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        c.queryItems = q
+        return c.url ?? url
+    }
+
     /// pointman://run/run_5611
     static func run(_ id: String) -> URL { stand("run", id) }
     /// pointman://extension/youtube: an extension, by its bare id
@@ -586,4 +593,36 @@ extension Ref {
         c.percentEncodedPath = "/" + (id.addingPercentEncoding(withAllowedCharacters: CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? id)
         return c.url ?? URL(string: "pointman://\(kind)")!
     }
+}
+
+// MB-660 part C (refplans): a stand-in for refchip's ProjectFilter (1b17adc0, RefLink.swift), the same fields and store;
+// it goes with the stand-ins above when refchip's head is merged.
+struct ProjectFilter: Hashable, Sendable {
+    var milestone: String? = nil
+    var sprint: String? = nil
+    var label: String? = nil
+
+    var isEmpty: Bool { milestone == nil && sprint == nil && label == nil }
+
+    var query: [URLQueryItem] {
+        [("milestone", milestone), ("sprint", sprint), ("label", label)].compactMap { name, value in
+            value.flatMap { $0.isEmpty ? nil : URLQueryItem(name: name, value: $0) }
+        }
+    }
+
+    @MainActor static var asked: [String: ProjectFilter] {
+        get { ProjectFilterAsks.shared.byKey }
+        set { ProjectFilterAsks.shared.byKey = newValue }
+    }
+
+    init(milestone: String? = nil, sprint: String? = nil, label: String? = nil) {
+        self.milestone = milestone
+        self.sprint = sprint
+        self.label = label
+    }
+}
+
+@MainActor @Observable final class ProjectFilterAsks {
+    static let shared = ProjectFilterAsks()
+    var byKey: [String: ProjectFilter] = [:]
 }

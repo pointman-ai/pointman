@@ -59,6 +59,9 @@ struct GanttChart: View {
 
     private var projects: ProjectsModel { model.projects }
 
+    /// a milestone's, a sprint's or a label's rows only (MB-660: a link to it opened the board); none on the Roadmap
+    private var filter: ProjectFilter? { scope.project.flatMap { ProjectFilter.asked[$0] } }
+
     /// The names column: 28% of a wide chart (up to 300 points), narrower as the chart narrows, and just
     /// the refs on a narrow one (a sideways iPhone, the iPad beside another app).
     private func nameWidth(_ width: CGFloat) -> CGFloat {
@@ -84,7 +87,7 @@ struct GanttChart: View {
                                      viewport: geo.size, nameWidth: nameWidth(geo.size.width), today: today)
             ScrollView([.horizontal, .vertical]) {
                 GanttContent(layout: layout, scroll: scroll, focus: focus, milestones: milestones,
-                             sprints: sprints, open: openRow, toggle: toggle, replan: replan)
+                             sprints: sprints, project: scope.project, open: openRow, toggle: toggle, show: show, replan: replan)
             }
             .scrollPosition($position)
             .defaultScrollAnchor(layout.opening, for: .initialOffset)
@@ -111,6 +114,7 @@ struct GanttChart: View {
     private func made(today: Date) -> Int {
         var h = Hasher()
         h.combine(scope)
+        h.combine(filter)
         h.combine(unscheduled)
         h.combine(unfolded.sorted())
         h.combine(today)
@@ -130,7 +134,7 @@ struct GanttChart: View {
 
     private func rows(today: Date) -> [GanttRow] {
         switch scope {
-        case .project(let key): GanttRows.timeline(key, in: projects, today: today, unscheduled: unscheduled)
+        case .project(let key): GanttRows.timeline(key, in: projects, today: today, unscheduled: unscheduled, filter: filter)
         case .roadmap: GanttRows.roadmap(projects, unfolded: unfolded, today: today)
         }
     }
@@ -153,7 +157,7 @@ struct GanttChart: View {
         projects.milestones.compactMap { m in
             guard let day = GanttDay.day(m.target ?? m.deadline) else { return nil }
             if let key = scope.project, m.project != key { return nil }
-            return GanttMilestone(id: m.id, title: m.title, day: day)
+            return GanttMilestone(id: m.id, title: m.title, day: day, project: m.project)
         }
         .sorted { $0.day < $1.day }
     }
@@ -178,6 +182,14 @@ struct GanttChart: View {
         } else if let id = row.item?.id {
             open(id)
         }
+    }
+
+    /// A milestone or a sprint opened from the header (MB-660): its project shows only what's in it, as a link to it
+    /// opens the board; from the Roadmap, zoomed into that project.
+    private func show(_ key: String, _ filter: ProjectFilter?) {
+        focus.milestone = nil
+        withAnimation(.snappy(duration: 0.25)) { ProjectFilter.asked[key] = filter }
+        if scope == .roadmap { open("project:\(key)") }
     }
 
     /// A project opened onto its epics or folded (the Roadmap), or the Not scheduled list opened or closed.
@@ -398,6 +410,8 @@ struct GanttMilestone: Identifiable, Equatable {
     let id: String
     let title: String
     let day: Date
+    /// its project's key: where its link opens (MB-660)
+    var project: String = ""
 
     /// Its name in full, then shorter (before its brackets, then before its first " · "), for the room there is.
     var names: [String] {
@@ -549,8 +563,12 @@ struct GanttContent: View {
     let focus: GanttFocus
     let milestones: [GanttMilestone]
     let sprints: [BoardV1.Sprint]
+    /// the project the sprints are this one's (nil: the Roadmap)
+    let project: String?
     let open: (GanttRow) -> Void
     let toggle: (GanttRow) -> Void
+    /// a milestone or a sprint opened: its project's board shows only what's in it
+    let show: (String, ProjectFilter?) -> Void
     let replan: (String, ShownReplan.End, Date) -> Void
 
     var body: some View {
@@ -568,7 +586,8 @@ struct GanttContent: View {
                 }
             }
             GanttNames(layout: layout, rows: rows, screen: seen.screen(layout.viewport), focus: focus, open: open, toggle: toggle)
-            GanttAxis(layout: layout, seen: seen, dayWidth: layout.dayWidth, milestones: milestones, sprints: sprints, focus: focus)
+            GanttAxis(layout: layout, seen: seen, dayWidth: layout.dayWidth, milestones: milestones, sprints: sprints, focus: focus,
+                      project: project, show: show)
         }
         .frame(width: layout.contentSize.width, height: layout.contentSize.height, alignment: .topLeading)
     }
@@ -794,6 +813,7 @@ struct GanttTarget: View {
                     .offset(x: hit.minX, y: hit.minY)
                     .onTapGesture { open(row) }
                     .onHover { inside in hover(inside) }
+                    .contextMenu { if row.kind == .project, let key = row.lane { ProjectLinkItems(key: key) } }   // MB-660
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel([row.ref, row.title, row.words].compactMap { $0 }.joined(separator: ", "))
                     .accessibilityIdentifier("gantt-bar-\(row.ref ?? row.id)")
@@ -871,6 +891,10 @@ struct GanttAxis: View, Animatable {
     let milestones: [GanttMilestone]
     let sprints: [BoardV1.Sprint]
     let focus: GanttFocus
+    /// the sprints' project (nil: the Roadmap, which has none)
+    var project: String? = nil
+    /// a milestone or a sprint opened (MB-660)
+    var show: (String, ProjectFilter?) -> Void = { _, _ in }
 
     var animatableData: CGFloat {
         get { dayWidth }
@@ -994,24 +1018,70 @@ struct GanttAxis: View, Animatable {
             .clipped()
             .offset(x: left)
             .allowsHitTesting(false)
-            // each diamond's target: its name on hover or a tap, and for VoiceOver
+            // each sprint band's target, under the diamonds': it opens the sprint, its tasks only (MB-660)
+            if let project {
+                ForEach(sprints) { sp in
+                    if let a = GanttDay.day(sp.start), let b = GanttDay.day(sp.finish) {
+                        let from = max(x(a) + 1, 0), to = min(x(GanttDay.adding(1, to: b)) - 1, width)
+                        if to - from > 4 {
+                            Color.clear
+                                .contentShape(Rectangle())
+                                .frame(width: to - from, height: 18)
+                                .offset(x: left + from, y: Self.plans - 9)
+                                .onTapGesture { show(project, ProjectFilter(sprint: sp.id)) }
+                                #if os(macOS)
+                                .clickable()
+                                .help("\(sp.name): show only its tasks")
+                                #endif
+                                .contextMenu { Self.menu("Sprint \(sp.name)", project, ProjectFilter(sprint: sp.id), show) }
+                                .accessibilityElement()
+                                .accessibilityLabel("Sprint \(sp.name), \(a.formatted(.dateTime.day().month(.wide))) to \(b.formatted(.dateTime.day().month(.wide)))")
+                                .accessibilityHint("Shows only its tasks")
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityAction { show(project, ProjectFilter(sprint: sp.id)) }
+                                .accessibilityIdentifier("gantt-sprint-\(sp.id)")
+                        }
+                    }
+                }
+            }
+            // each diamond's target: its name on hover or a tap; a tap while its name shows (a click, under the pointer)
+            // opens the milestone, its tasks only (MB-660), as its menu and VoiceOver do
             ForEach(seenMilestones) { m in
                 Color.clear
                     .contentShape(Rectangle())
                     .frame(width: 22, height: 24)
                     .offset(x: left + x(m.day) + dw / 2 - 11, y: Self.plans - 12)
-                    .onTapGesture { focus.milestone = focus.milestone == m.id ? nil : m.id }
+                    .onTapGesture {
+                        if focus.milestone == m.id { show(m.project, ProjectFilter(milestone: m.id)) } else { focus.milestone = m.id }
+                    }
                     .onHover { inside in
                         if inside { focus.milestone = m.id } else if focus.milestone == m.id { focus.milestone = nil }
                     }
+                    #if os(macOS)
+                    .clickable()
+                    .help("\(m.title): show only its tasks")
+                    #endif
+                    .contextMenu { Self.menu(m.title, m.project, ProjectFilter(milestone: m.id), show) }
                     .accessibilityElement()
                     .accessibilityLabel("\(m.title), \(m.day.formatted(.dateTime.weekday(.wide).day().month(.wide)))")
+                    .accessibilityHint("Shows only its tasks")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { show(m.project, ProjectFilter(milestone: m.id)) }
                     .accessibilityIdentifier("gantt-milestone-\(m.id)")
             }
         }
         .frame(width: layout.contentSize.width, height: GanttChart.header, alignment: .topLeading)
         .offset(y: screen.minY)
         .zIndex(5)
+    }
+
+    /// A milestone's or a sprint's menu: open it (its project's tasks in it only), or copy its link.
+    @ViewBuilder static func menu(_ name: String, _ key: String, _ filter: ProjectFilter?,
+                                  _ show: @escaping (String, ProjectFilter?) -> Void) -> some View {
+        Button { show(key, filter) } label: { Label("Open \(name)", systemImage: "line.3.horizontal.decrease") }
+        Button {
+            ThreadMenuItems.copy(Ref.project(key, milestone: filter?.milestone, sprint: filter?.sprint).absoluteString)
+        } label: { Label("Copy Link", systemImage: "link") }
     }
 }
 
@@ -1124,6 +1194,7 @@ struct GanttNameRow: View, Equatable {
                 #if os(macOS)
                 .clickable()
                 #endif
+                .contextMenu { if let key = row.lane { ProjectLinkItems(key: key) } }     // its board, its link (MB-660)
                 .accessibilityIdentifier("gantt-lane-\(row.ref ?? row.id)")
             }
             .padding(.leading, Space.xs).padding(.trailing, Space.s)
@@ -1166,6 +1237,18 @@ struct GanttNameRow: View, Equatable {
             .accessibilityIdentifier("gantt-row-\(row.ref ?? row.id)")
             .contextMenu { if row.kind == .task, let item = row.item { TaskCloseItems(item: item) } }   // a task's menu (MB-627)
         }
+    }
+}
+
+/// A project's lane or bar on the Roadmap, where a tap zooms into its Timeline: its menu opens its board, or copies its
+/// link (MB-660).
+struct ProjectLinkItems: View {
+    @Environment(\.openURL) private var openURL
+    let key: String
+
+    var body: some View {
+        Button { openURL(Ref.project(key)) } label: { Label("Open \(key)'s Board", systemImage: "square.grid.3x1.below.line.grid.1x2") }
+        Button { ThreadMenuItems.copy(Ref.project(key).absoluteString) } label: { Label("Copy Link", systemImage: "link") }
     }
 }
 

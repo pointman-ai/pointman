@@ -159,6 +159,7 @@ struct ProjectItemView: View {
             HStack(spacing: Space.s) {
                 KindMark(kind: item.kind)
                 if let ref = item.ref { Text(ref).font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary) }
+                if let key = item.projectKey { project(key) }
             }
             Text(item.title).font(.title2.weight(.bold)).textSelection(.enabled)
             HStack(spacing: Space.s) {
@@ -187,6 +188,25 @@ struct ProjectItemView: View {
         }
     }
 
+    /// The project it's in, which opens its board (MB-660), and says so while it's archived.
+    private func project(_ key: String) -> some View {
+        let name = model.projects.projects.first { $0.ref == key }?.title ?? model.connectedProjects.project(key)?.name ?? key
+        let archived = model.connectedProjects.archivedProject(key) != nil
+        return HStack(spacing: 4) {
+            Text("in").foregroundStyle(.secondary)
+            RefLink(name, Ref.project(key)).lineLimit(1)
+                #if os(macOS)
+                .help("Open \(key)'s board")
+                #endif
+            if archived { Text("· archived").foregroundStyle(.secondary) }
+        }
+        .font(.caption.weight(.semibold))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("In project \(name)\(archived ? ", archived" : "")")
+        .accessibilityAddTraits(.isLink)
+        .accessibilityIdentifier("task-project")
+    }
+
     /// Its ⋯: Move to Project… (MB-627), Close as and Delete… (MB-576), and its ref to copy.
     private func more(_ item: BoardV1.Item) -> some View {
         Menu {
@@ -194,7 +214,10 @@ struct ProjectItemView: View {
             Divider()
             Button("Open a Reference…") { model.askReferences(item.id, inSheet: closeCardSheet != nil) }   // ⌥⌘L on the Mac
                 .disabled(model.references(of: item.id).isEmpty)
-            if let ref = item.ref { Button("Copy \(ref)") { copy(ref) } }
+            if let ref = item.ref {
+                Button("Copy \(ref)") { copy(ref) }
+                Button("Copy Link") { copy(Ref.item(ref).absoluteString) }      // its own ref and title stay plain (MB-660)
+            }
         } label: {
             Image(systemName: "ellipsis").font(.subheadline.weight(.semibold))
                 .frame(width: 36, height: 36)
