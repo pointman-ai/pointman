@@ -743,7 +743,8 @@ mod tests {
             secs(2),
         );
         let part = || watch.part().unwrap();
-        until("connected", secs(10), || part().why == Some(format!("connected to {url}"))).await;
+        // the part comes with the watch's first look, once it has core's list
+        until("connected", secs(10), || watch.part().and_then(|p| p.why) == Some(format!("connected to {url}"))).await;
         assert_eq!(
             (part().id.as_str(), part().state.as_str(), part().parent.as_deref()),
             (RELAY_PART, "ok", Some("node"))
