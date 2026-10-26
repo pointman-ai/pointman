@@ -255,6 +255,145 @@
      }
     }
    }
+  },
+  {
+   "name": "join with its direct path (VOICE-28)",
+   "from": "node",
+   "today": {
+    "t": "call_relay",
+    "call": "call_2",
+    "agent": "irohnix",
+    "op": "join",
+    "n": 1,
+    "effort": "low",
+    "direct": {
+     "port": 7431,
+     "addrs": [
+      "192.168.1.20"
+     ],
+     "iroh": "k3jd8s2l",
+     "relay": "https://euw1-1.relay.iroh.network/"
+    },
+    "secret": "YS0zMi1ieXRlLXNlc3Npb24tc2VjcmV0LWV4YW1wbGU="
+   },
+   "typed": {
+    "callRelay": {
+     "call": {
+      "value": "call_2"
+     },
+     "agent": "irohnix",
+     "join": {
+      "effort": "low",
+      "direct": {
+       "port": 7431,
+       "addrs": [
+        "192.168.1.20"
+       ],
+       "iroh": "k3jd8s2l",
+       "relay": "https://euw1-1.relay.iroh.network/"
+      },
+      "secret": "YS0zMi1ieXRlLXNlc3Npb24tc2VjcmV0LWV4YW1wbGU="
+     },
+     "n": "1"
+    }
+   }
+  },
+  {
+   "name": "a numbered say",
+   "from": "node",
+   "today": {
+    "t": "call_relay",
+    "call": "call_2",
+    "agent": "irohnix",
+    "op": "say",
+    "n": 2,
+    "text": "And the tests?"
+   },
+   "typed": {
+    "callRelay": {
+     "call": {
+      "value": "call_2"
+     },
+     "agent": "irohnix",
+     "say": {
+      "text": "And the tests?"
+     },
+     "n": "2"
+    }
+   }
+  },
+  {
+   "name": "a numbered turn",
+   "from": "node",
+   "today": {
+    "t": "call_relay",
+    "call": "call_2",
+    "agent": "irohnix",
+    "op": "turn",
+    "n": 5,
+    "seq": 9,
+    "text": "All green.",
+    "interrupted": false
+   },
+   "typed": {
+    "callRelay": {
+     "call": {
+      "value": "call_2"
+     },
+     "agent": "irohnix",
+     "turn": {
+      "seq": "9",
+      "text": "All green."
+     },
+     "n": "5"
+    }
+   }
+  },
+  {
+   "name": "hello on a direct stream",
+   "from": "node",
+   "today": {
+    "t": "call_relay",
+    "call": "call_2",
+    "agent": "irohnix",
+    "op": "hello",
+    "n": 1,
+    "secret": "YS0zMi1ieXRlLXNlc3Npb24tc2VjcmV0LWV4YW1wbGU="
+   },
+   "typed": {
+    "callRelay": {
+     "call": {
+      "value": "call_2"
+     },
+     "agent": "irohnix",
+     "n": "1",
+     "hello": {
+      "secret": "YS0zMi1ieXRlLXNlc3Npb24tc2VjcmV0LWV4YW1wbGU="
+     }
+    }
+   }
+  },
+  {
+   "name": "ack on a direct stream",
+   "from": "node",
+   "today": {
+    "t": "call_relay",
+    "call": "call_2",
+    "agent": "irohnix",
+    "op": "ack",
+    "acked": 4
+   },
+   "typed": {
+    "callRelay": {
+     "call": {
+      "value": "call_2"
+     },
+     "agent": "irohnix",
+     "ack": {
+      "n": "4"
+     }
+    }
+   }
   }
  ]
 }

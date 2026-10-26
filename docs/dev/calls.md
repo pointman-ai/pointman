@@ -151,9 +151,37 @@ session on its own node, and only its words travel, as `CallRelayFrame`s (stream
   on another machine; the agent asked into it; its starter able to see the thread. Else 404 or 403, as with a
   pane today. A `pane` and a `call` together are refused. With `call` the body needs no `thread` (the join
   frame has none): the call's own, and one given must be it.
-- **Latency:** the relay adds to each reply once, between the `say` and the first words. callprobe measures it
-  through core; it should stay under about 150 ms. A direct path over iroh is added only if it doesn't.
+- **Latency:** the relay adds to each reply once, between the `say` and the first words. Through core it's two
+  round trips to Nuremberg, about 0.5 s from Bali (callprobe, 21976 [22141]), so the words go direct (below).
 - **The apps:** nothing to group or refuse. The start sheet lists every agent, its machine as a subtitle (loupe).
+
+### The direct path (VOICE-28)
+
+James (21976 [22190]): "prioritize direct node-to-node where possible, but it will need to support multi node
+too". One nixos to mac-m4 leg added 78 ms to a reply (callprobe, [22260]), against about 500 ms through core.
+
+| Step | Who | What |
+|---|---|---|
+| 1 | host node | its `join` carries its own `direct` path (iroh id, addresses, relay) and a new 32-byte `secret` |
+| 2 | core | checks the join as now, and passes both on to the agent's node unchanged; it keeps neither |
+| 3 | agent's node | after `joined` (sent through core), dials the host's iroh id with ALPN `pointman/call-relay/1` and opens one bidirectional stream for the session; its first frame there is `hello {secret}` |
+| 4 | host node | takes the stream for that session only if the secret is that session's, and acks; else closes it |
+| 5 | both | send the session's frames on the stream from then on, each a 4-byte big-endian length, then a binary CallRelayFrame |
+
+- **Who's who:** the agent's node knows it reached the host because iroh's endpoint id is the host's key, from
+  the join core vouched for. The host knows the dialer is the agent's node because only it got the secret.
+- **Every frame counted:** each node numbers its frames in a session (`n`, from 1) on whichever path they go,
+  and keeps each until the other side `ack`s it (on the stream, at least every 200 ms while frames come). A
+  receiver takes each n once and in order, holding one that's ahead until the gap fills.
+- **Falling back:** if the stream isn't up within 3 s of `joined`, or drops mid-call, both sides go on through
+  core and first resend there every frame not yet acked. Nothing is lost, and nothing is taken twice. The agent's
+  node may dial again later; the host takes a new hello for a live session.
+- **Many machines:** the agent's node keeps one iroh connection to each host node, with one stream per session
+  on it. A host with agents on three machines has three connections, each on its own path.
+- **Core:** the session's life stays core's, as now: the call ending sends the agent's node `leave` through core,
+  which also closes its stream; a node off the stream ends its sessions as today, direct or not.
+- **Old nodes:** a host without VOICE-28 sends no `direct`, so its sessions stay on core; an agent's node without
+  it ignores `direct` and `secret` (rule 4: readers skip what they don't know) and never dials.
 
 ## The apps (Mac, iPad, iPhone)
 

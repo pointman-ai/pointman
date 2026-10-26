@@ -491,21 +491,31 @@ def _pane_ctl(d: dict) -> Frame | None:
 
 
 Relay = S.CallRelayFrame
-RELAY_OPS = ("join", "joined", "say", "interrupt", "leave", "text", "tool", "turn", "left")
+RELAY_OPS = ("join", "joined", "say", "interrupt", "leave", "text", "tool", "turn", "left", "hello", "ack")
 
 
 def _call_relay(d: dict) -> Frame | None:
     """An agent's live session in a call hosted on another machine (VOICE-23, docs/dev/calls.md): today's
-    {t: call_relay, call, agent, op, …its fields flat}."""
+    {t: call_relay, call, agent, n, op, …its fields flat}; a secret as base64 (VOICE-28)."""
     op = d.get("op")
     if op not in RELAY_OPS:
         return None
     out = Relay(call=ids_pb2.CallId(value=_str(d["call"], "call")), agent=_str(d["agent"], "agent"))
+    if d.get("n"):
+        out.n = _int(d["n"], "n")
     getattr(out, op).SetInParent()
     if op == "join":
         for k in ("instructions", "effort"):
             if d.get(k) is not None:
                 setattr(out.join, k, _str(d[k], k))
+        if d.get("direct") is not None:
+            out.join.direct.CopyFrom(_direct(d["direct"]))
+        if d.get("secret") is not None:
+            out.join.secret = _bytes(d["secret"], "secret")
+    elif op == "hello":
+        out.hello.secret = _bytes(d["secret"], "secret")
+    elif op == "ack":
+        out.ack.n = _int(d["acked"], "acked")
     elif op == "joined":
         out.joined.live.value = _str(d["live"], "live")
         if d.get("voice") is not None:
@@ -773,9 +783,19 @@ def _call_relay_out(r: S.CallRelayFrame) -> dict | None:
     if op is None:
         return None
     out = {"t": "call_relay", "call": r.call.value, "agent": r.agent, "op": op}
+    if r.n:
+        out["n"] = r.n
     m = getattr(r, op)
     if op == "join":
         out.update({k: getattr(m, k) for k in ("instructions", "effort") if m.HasField(k)})
+        if m.HasField("direct"):
+            out["direct"] = _direct_out(m.direct)
+        if m.HasField("secret"):
+            out["secret"] = _b64(m.secret)
+    elif op == "hello":
+        out["secret"] = _b64(m.secret)
+    elif op == "ack":
+        out["acked"] = m.n
     elif op == "joined":
         out["live"] = m.live.value
         out.update({k: getattr(m, k) for k in ("voice", "voice_speed") if m.HasField(k)})
