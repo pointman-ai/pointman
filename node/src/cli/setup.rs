@@ -556,7 +556,7 @@ pub(crate) const APP_LABEL: &str = "ai.aurelio.pointman.node";
 /// the vault's, wakes, terminals and agents' questions, devices and permissions, then spawning agents,
 /// health checks and extension installs from the apps. `--kinds all` is these, so a build with a new kind
 /// takes it once it runs, with no service file to change (thread 6653 [7761]).
-pub(crate) const NODE_KINDS: [&str; 28] = [
+pub(crate) const NODE_KINDS: [&str; 29] = [
     "node_ping",
     "secret_read",
     "secret_save",
@@ -588,6 +588,8 @@ pub(crate) const NODE_KINDS: [&str; 28] = [
     "file.offer",
     "file.fetch",
     "file.upload",
+    // no job: it tells core this node runs relayed agents' sessions for calls hosted elsewhere (callrelay.rs, VOICE-27)
+    "call.relay",
 ];
 
 /// `--kinds` as given, with `all` as every kind this build takes ([`NODE_KINDS`]).
@@ -2075,6 +2077,7 @@ mod tests {
         let given = expand_kinds(vec!["all".into(), "extra".into()]);
         assert_eq!(given.len(), NODE_KINDS.len() + 1);
         assert!(given.contains(&"terminal.drive".to_string()) && given.last().unwrap() == "extra");
+        assert!(given.contains(&"call.relay".to_string()), "a node says it takes relayed call sessions");
         assert_eq!(expand_kinds(vec!["node_ping".into()]), ["node_ping"]);
         assert_eq!(service_name_in(NODE_PLIST).as_deref(), Some("studio-rust"));
         assert_eq!(service_name_in(NODE_UNIT).as_deref(), Some("nixos-rust"));
