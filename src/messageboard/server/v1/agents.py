@@ -753,7 +753,7 @@ def node_agent_live(handle: str, body: NodeLiveSession, request: Request,
         session = waking.start_session(c, h, waking.session_of(c, h), core_db.now())
         run = waking.create_live_run(c, agent["id"], ch["id"], root, session[0],
                                      "In a call in a DM" if ch["kind"] == "dm" else f"In a call in #{ch['name']}",
-                                     where, person)
+                                     where, person, machine)
         params = waking.wake_params(c, agent["id"], h, a, run, root, session)
     return {**params, "voice": agent["voice"], "voice_speed": agent["voice_speed"]}
 

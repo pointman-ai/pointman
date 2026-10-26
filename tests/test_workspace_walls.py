@@ -1176,3 +1176,90 @@ def test_b_can_have_a_project_keyed_like_as(walls, a_project):
     """Project keys are per workspace (items UNIQUE (workspace_id, ref))."""
     made(walls["c"].post("/v1/workspaces/ws_2/projects", headers=walls["bea"],
                          json={"project": {"key": "ZEB", "work": {"title": "Bravo's own"}}}))
+
+
+# ---------------------------------------------------------------- traces (MB-669)
+#
+# A run's events and its log are its workspace's: only the node of the run's machine sends them, a log is bytes the
+# workspace has, and B reads, searches and follows none of A's.
+
+
+@pytest.fixture
+def a_trace(walls, a_thread):
+    """@axel's run in A's thread, on `alpha-mac`, its events sent by A's node: a tool result names zebracorp."""
+    import time
+
+    from tests.fake_waker import open_run
+
+    for token, machine in (("anode", "alpha-mac"), ("bnode", "bravo-mac")):
+        sql(walls, "INSERT INTO node_machines (token_id, machine, bound_at) SELECT id, ?, ? FROM tokens WHERE name = ?",
+            (machine, time.time(), token))
+    rid = open_run(walls["data"], "axel", a_thread["n"])
+    sql(walls, "UPDATE agent_runs SET machine = 'alpha-mac' WHERE id = ?", (rid,))
+    made(walls["c"].post(f"/v1/workspaces/ws_1/runs/run_{rid}/events:append", headers=walls["anode"], json={
+        "events": [{"seq": 0, "kind": "KIND_TOOL_CALL", "tool": "Read", "call": "tu_1", "text": "{}"},
+                   {"seq": 1, "kind": "KIND_TOOL_RESULT", "call": "tu_1", "text": "zebracorp signs on Friday"}]}))
+    return {"run": f"run_{rid}", "thread": a_thread["thread"]}
+
+
+def uploaded(walls, who: str, ws: int, data: bytes) -> str:
+    """Bytes `who` sends to workspace `ws` (CreateUpload, then through core): their sha256."""
+    import hashlib
+
+    sha = hashlib.sha256(data).hexdigest()
+    up = made(walls["c"].post(f"/v1/workspaces/ws_{ws}/uploads", headers=walls[who],
+                              json={"sha256": sha, "size": len(data)}))["upload"]
+    if up.get("id"):
+        made(walls["c"].put(f"/v1/workspaces/ws_{ws}/uploads/{up['id']['value']}", headers=walls[who],
+                            params={"offset": 0}, content=data))
+    return sha
+
+
+def test_bs_node_cant_send_as_runs_events_or_log(walls, a_trace):
+    c, run = walls["c"], a_trace["run"]
+    event = {"events": [{"seq": 2, "kind": "KIND_TEXT", "text": "bravo was here"}]}
+    for ws in (1, 2):
+        assert refused(c.post(f"/v1/workspaces/ws_{ws}/runs/{run}/events:append", headers=walls["bnode"], json=event))
+    sha = uploaded(walls, "bea", 2, b"bravo's log")
+    assert refused(c.post(f"/v1/workspaces/ws_2/runs/{run}/log:attach", headers=walls["bnode"], json={"sha256": sha}))
+    assert not sql(walls, "SELECT 1 FROM run_events WHERE text LIKE '%bravo%'") and not sql(walls, "SELECT 1 FROM run_logs")
+
+
+def test_as_node_cant_attach_bytes_only_b_has(walls, a_trace):
+    """Blobs are named by sha256 across workspaces: A's node naming B's bytes would attach them to A's run and read
+    them back through it (boardsmith, thread 23172 [23268])."""
+    c, run = walls["c"], a_trace["run"]
+    attach = f"/v1/workspaces/ws_1/runs/{run}/log:attach"
+    bs = uploaded(walls, "bea", 2, b"bravo's secret plans")
+    assert refused(c.post(attach, headers=walls["anode"], json={"sha256": bs}))
+    assert refused(c.post(attach, headers=walls["anode"], json={"sha256": "0" * 64}))      # as for one nobody sent
+    mine = uploaded(walls, "anode", 1, b"alpha's own log")
+    assert c.post(attach, headers=walls["anode"], json={"sha256": mine}).status_code == 200  # (A's own: it can)
+    assert sql(walls, "SELECT blob FROM run_logs") == [{"blob": mine}]
+
+
+def test_b_cant_read_search_or_follow_as_trace(walls, a_trace):
+    c, run, thread = walls["c"], a_trace["run"], a_trace["thread"]
+    for ws in (1, 2):
+        assert refused(c.get(f"/v1/workspaces/ws_{ws}/runs/{run}/events", headers=walls["bea"]))
+        assert refused(c.get(f"/v1/workspaces/ws_{ws}/trace", headers=walls["bea"], params={"run": run}))
+        assert refused(c.get(f"/v1/workspaces/ws_{ws}/trace", headers=walls["bea"], params={"thread": thread}))
+    found = c.post("/v1/workspaces/ws_2/traces:search", headers=walls["bea"], json={"query": "zebracorp"})
+    assert refused(found) or not found.json().get("hits"), found.text[:300]
+    listed = c.get("/v1/workspaces/ws_2/traces", headers=walls["bea"], params={"days": 366})
+    assert refused(listed) or "zebracorp" not in listed.text.lower() and thread not in listed.text, listed.text[:300]
+    assert made(c.post("/v1/workspaces/ws_1/traces:search", headers=walls["ada"], json={"query": "zebracorp"}))["hits"]
+    with opened(c, walls["bea"]) as ws:
+        ws.send_json({"t": "hello", "protocol": 2, "kind": "app", "app": "iPhone", "version": "2.0"})
+        assert ws.receive_json()["t"] == "welcome"
+        ws.send_json({"t": "traces_held", "runs": [run], "threads": [thread]})
+        made(c.post(f"/v1/workspaces/ws_1/runs/{run}/events:append", headers=walls["anode"], json={
+            "events": [{"seq": 2, "kind": "KIND_TEXT", "text": "zebracorp, live"}]}))
+        b_thread = new_thread(walls, "bea", 2, channel(walls, "bravo-talk", 2), "Bravo", "our own work")
+        for _ in range(100):
+            m = ws.receive_json()
+            assert not (m["t"] == "event" and m["type"] == "run.events"), m
+            if m["t"] == "event" and m["type"] == "thread.created" and b_thread in str(m["event"]):
+                break
+        else:
+            raise AssertionError("no thread.created for B's own thread")

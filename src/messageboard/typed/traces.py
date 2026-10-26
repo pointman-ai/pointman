@@ -1,0 +1,558 @@
+"""traces_service.proto's TraceService in core (MB-669; James, thread 23172 [23222], [23223]): every agent run's
+events, sent by the node that ran it as they happen, read as a run's list, a thread's waterfall or the traces list,
+searched, and followed live. Trace was an extension reading one machine's run logs (pointman-trace); its reading is
+server/traces.py now, over every machine's runs.
+
+- **Only the run's node sends:** AppendRunEvents and AttachRunLog take a node token, for a run on that node's machine
+  (agent_runs.machine, set when it was woken; a run from before it has its wake job's).
+- **In order, once each:** a batch follows on from the run's last seq + 1 (else 409, saying which), and a seq core has
+  already keeps its first copy, so a retry is safe. One batch at a time per run (an advisory lock).
+- **Each batch is a run.events event** (run_event_batches names its seqs): Event.run_events, with each text cut to
+  2 KB, only to the streams whose traces_held names the run or its thread (v1/events.read), never a long poll.
+- **Words are kept from most readers:** a run's text (its prompt, what it wrote and thought, tool inputs and results)
+  is for the person whose agent it is (oauth.person_of: up its spawners) and the workspace's owners and admins.
+  Everyone else who sees the run's thread gets the shape: kinds, tools, timings, tokens, cost (RunEvent.withheld).
+- **Searched** by words (the words index, kind trace, filled by pg.SCHEMA's trigger) and meaning (the search service,
+  through trace_outbox), over the runs whose words you may read.
+- **The run's whole log** is a blob in storage (S3), named by its sha256, which the workspace must have."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+
+from pointman.v1 import ids_pb2, traces_pb2, traces_service_pb2 as ts, waterfall_pb2
+from google.protobuf import timestamp_pb2
+
+from ..server import board, node_binding, oauth, search
+from ..server import db as core_db
+from ..server import traces as model
+from ..server.pg import EVENTS_LOCK
+from ..server.v1 import agents as v1_agents
+from ..server.v1.common import ApiError, decode, encode
+from ..server.v1.conversations import thread_row
+from ..server.v1.files import has_bytes
+from . import convert
+from .routes import Call
+
+RE = traces_pb2.RunEvent
+WORDS = {RE.KIND_PROMPT: "prompt", RE.KIND_TEXT: "text", RE.KIND_THINKING: "thinking", RE.KIND_TOOL_CALL: "tool_call",
+         RE.KIND_TOOL_RESULT: "tool_result", RE.KIND_TURN_END: "turn_end", RE.KIND_SYSTEM: "system"}
+KINDS = {v: k for k, v in WORDS.items()}
+LIVE_BYTES = 2048           # of an event's text in Event.run_events (ListRunEvents gives the 16 KB)
+RUN_LOCK = 0x6D6272         # "mbr": one batch at a time per run, with the run's id as the second key
+READERS = ("owner", "admin")   # a workspace's roles that read every run's words
+DAY = 86_400
+LIST_DAYS = 7
+SNIPPET = 600
+COLUMNS = ("run_id", "seq", "at", "kind", "model", "tool", "call", "parent_call", "request", "text", "cut", "error",
+           "tokens_in", "tokens_out", "tokens_cached", "cost_usd", "ms", "thread_id")
+SHAPE = ("seq", "at", "kind", "model", "tool", "call", "parent_call", "request", "cut", "error", "tokens_in",
+         "tokens_out", "tokens_cached", "cost_usd", "ms", "thread_id")
+Span = waterfall_pb2.WaterfallView.Span
+SPAN_KINDS = {"agent": Span.KIND_AGENT, "run": Span.KIND_RUN, "llm": Span.KIND_LLM, "tool": Span.KIND_TOOL,
+              "task": Span.KIND_TASK}
+SPAN_STATES = {"running": Span.STATE_RUNNING, "ok": Span.STATE_OK, "error": Span.STATE_ERROR}
+VIEW_STATES = {"live": waterfall_pb2.WaterfallView.STATE_LIVE, "done": waterfall_pb2.WaterfallView.STATE_DONE}
+RUNNING = ("running", "cancelling")
+IS = re.compile(r"(?<!\S)is:(\S+)", re.I)
+
+
+def stamp_ms(ms: int) -> timestamp_pb2.Timestamp:
+    t = timestamp_pb2.Timestamp()
+    t.FromMilliseconds(int(ms))
+    return t
+
+
+def plain(s: str | None) -> str | None:
+    """Text as Postgres keeps it: no NUL (a tool result's bytes can have one)."""
+    return s.replace("\x00", "") if s else s
+
+
+# ---------------------------------------------------------------- whose runs, and who reads their words
+
+
+def run_in(c, w, run: str):
+    """A run in the workspace, whoever's: its row, with its agent's handle and its channel's workspace, else 404."""
+    try:
+        rid = decode("run", run)
+    except ApiError:
+        rid = None
+    row = c.execute(v1_agents.RUN_SELECT + " WHERE r.id = ? AND c.workspace_id = ?", (rid, w.id)).fetchone() \
+        if rid is not None else None
+    if row is None:
+        raise ApiError(404, "not_found", "no such run")
+    return row
+
+
+def machine_of(c, row) -> str | None:
+    """The machine a run went to: agent_runs.machine, set when it was woken; for a run from before that, its wake
+    job's (kept on the row once found), else its agent's machine now."""
+    if row["machine"]:
+        return row["machine"]
+    got = c.execute("""SELECT machine FROM requests WHERE kind IN ('agent.wake', 'agent.prompt') AND member_id = ?
+                       AND machine IS NOT NULL AND params::jsonb ->> 'run_id' = ? ORDER BY id LIMIT 1""",
+                    (row["member_id"], str(row["id"]))).fetchone()
+    if got is not None:
+        c.execute("UPDATE agent_runs SET machine = ? WHERE id = ? AND machine IS NULL", (got[0], row["id"]))
+        return got[0]
+    now = c.execute("SELECT machine FROM agent_settings WHERE member_id = ?", (row["member_id"],)).fetchone()
+    return now[0] if now else None
+
+
+def nodes_run(x: Call, run: str):
+    """The run, for the node of the machine it runs on: else 403 (another machine's node), or 404 (not in its
+    workspace)."""
+    row = run_in(x.c, x.w, run)
+    mine = node_binding.machine_of(x.c, getattr(x.p, "token_id", None))
+    if mine is None or mine != machine_of(x.c, row):
+        raise ApiError(403, "forbidden", f"run_{row['id']} isn't on this node's machine: only its own node sends it")
+    return row
+
+
+def seen_run(x: Call, run: str):
+    """A run the caller may read: one in a thread they can see, as GetRun has it; a node, its own machine's."""
+    if node_binding.is_node(x.p):
+        return nodes_run(x, run)
+    return v1_agents.run_row(x.c, x.w, x.p, run)
+
+
+class Words:
+    """Whose runs' words a caller may read: every run's for the workspace's owners and admins (and a node, its own
+    machine's, which it sent), else only those of the agents whose person is theirs (an agent reads as its person)."""
+
+    def __init__(self, c, workspace_id: int, p, role: str | None = None):
+        self.c, self.p = c, p
+        if role is None:
+            got = c.execute("SELECT role FROM workspace_members WHERE workspace_id = ? AND member_id = ?",
+                            (workspace_id, p.member_id)).fetchone()
+            role = got[0] if got else None
+        self.all = role in READERS or node_binding.is_node(p)
+        self.me = None if self.all else oauth.person_of(c, p.member_id)
+        self.people: dict[int, int] = {}
+
+    def of(self, agent_id: int) -> bool:
+        if self.all:
+            return True
+        if agent_id not in self.people:
+            self.people[agent_id] = oauth.person_of(self.c, agent_id)
+        return self.people[agent_id] == self.me
+
+    def agents(self, workspace_id: int) -> list[int] | None:
+        """The agents whose words they read: None for all."""
+        if self.all:
+            return None
+        ids = [r[0] for r in self.c.execute("""SELECT m.id FROM members m JOIN workspace_members w ON w.member_id = m.id
+                                               WHERE w.workspace_id = ? AND m.kind = 'agent'""", (workspace_id,))]
+        return [i for i in ids if self.of(i)]
+
+
+def words_for(x: Call) -> Words:
+    return Words(x.c, x.w.id, x.p, getattr(x.w, "role", None))
+
+
+# ---------------------------------------------------------------- events
+
+
+def event_pb(r, words: bool, cut: int | None = None) -> traces_pb2.RunEvent:
+    """A run_events row as a RunEvent: its text only for one who may read it (else `withheld`), cut to `cut` bytes."""
+    out = RE(run=ids_pb2.RunId(value=encode("run", r["run_id"])), seq=r["seq"], at=convert.stamp(r["at"]),
+             kind=KINDS.get(r["kind"], RE.KIND_SYSTEM), cut=bool(r["cut"]), error=bool(r["error"]))
+    for f in ("model", "tool", "call", "parent_call", "request", "tokens_in", "tokens_out", "tokens_cached",
+              "cost_usd", "ms"):
+        if r[f] is not None:
+            setattr(out, f, r[f])
+    if r["text"] is not None:
+        if not words:
+            out.withheld = True
+        elif cut is not None and len(r["text"].encode()) > cut:
+            out.text, out.cut = r["text"].encode()[:cut].decode(errors="ignore"), True
+        else:
+            out.text = r["text"]
+    return out
+
+
+def ListRunEvents(req: ts.ListRunEventsRequest, x: Call) -> ts.ListRunEventsResponse:
+    row = seen_run(x, req.run.value)
+    limit = req.page.limit if req.page.HasField("limit") else 200
+    if not 1 <= limit <= 1000:
+        raise ApiError(422, "invalid_request", "page.limit: from 1 to 1000")
+    after = -1          # page.after: a seq, the events after it (the last page's `next`)
+    if req.page.HasField("after"):
+        if not re.fullmatch(r"-?\d+", req.page.after):
+            raise ApiError(400, "invalid_request", "page.after: a seq (the `next` of the last page), or -1")
+        after = int(req.page.after)
+    kinds = [WORDS[k] for k in req.kinds]
+    rows = x.c.execute(f"""SELECT * FROM run_events WHERE run_id = ? AND seq > ?
+                           {f"AND kind IN ({convert.marks(kinds)})" if kinds else ""}
+                           ORDER BY seq LIMIT ?""", (row["id"], after, *kinds, limit + 1)).fetchall()
+    words = words_for(x).of(row["member_id"])
+    out = ts.ListRunEventsResponse(events=[event_pb(r, words) for r in rows[:limit]])
+    if len(rows) > limit:
+        out.page.next = str(rows[limit - 1]["seq"])
+    return out
+
+
+def AppendRunEvents(req: ts.AppendRunEventsRequest, x: Call) -> ts.AppendRunEventsResponse:
+    row = nodes_run(x, req.run.value)
+    rid = row["id"]
+    events = list(req.events)
+    for n, e in enumerate(events):
+        if e.HasField("run") and e.run.value != req.run.value:
+            raise ApiError(422, "invalid_request", f"events[{n}].run: this batch is {req.run.value}'s")
+        if n and e.seq < events[n - 1].seq:
+            raise ApiError(422, "invalid_request", "events: in seq order")
+    c = x.c
+    with core_db.transaction(c):
+        c.execute("SELECT pg_advisory_xact_lock(?, ?)", (RUN_LOCK, rid)).fetchone()
+        last = c.execute("SELECT MAX(seq) FROM run_events WHERE run_id = ?", (rid,)).fetchone()[0]
+        last = -1 if last is None else last
+        new, at = [], last
+        for e in events:
+            if e.seq <= at:
+                continue                  # one core has (or a repeat in the batch): its first copy stays
+            if e.seq != at + 1:
+                if at == last:
+                    raise ApiError(409, "conflict", f"{req.run.value}'s events go on from seq {last + 1}: core has up "
+                                                    f"to {last}", more={"last": last})
+                raise ApiError(422, "invalid_request", f"events: no gaps (seq {at + 1} is missing)")
+            new.append(e)
+            at = e.seq
+        if new:
+            now = core_db.now()
+            values = []
+            for e in new:
+                tool = plain(e.tool) if e.HasField("tool") else None
+                text = plain(e.text) if e.HasField("text") else None
+                values.append((rid, e.seq, e.at.ToMilliseconds() / 1000 if e.HasField("at") else now, WORDS[e.kind],
+                               plain(e.model) if e.HasField("model") else None, tool,
+                               *(getattr(e, f) if e.HasField(f) else None for f in ("call", "parent_call", "request")),
+                               text, e.cut, e.error,
+                               *(getattr(e, f) if e.HasField(f) else None
+                                 for f in ("tokens_in", "tokens_out", "tokens_cached", "cost_usd", "ms")),
+                               model.thread_named(tool, text) if e.kind == RE.KIND_TOOL_CALL else None))
+            row_marks = "(" + ",".join("?" * len(COLUMNS)) + ")"
+            c.execute(f"INSERT INTO run_events ({', '.join(COLUMNS)}) VALUES {','.join([row_marks] * len(values))}",
+                      [v for vs in values for v in vs])
+            # the live event last, under the event log's lock (the order readers follow): its words were indexed
+            # above, under this run's lock alone, so a backfill's batches don't hold up every post
+            c.execute(f"SELECT pg_advisory_xact_lock({EVENTS_LOCK})").fetchone()
+            eid = c.execute("""INSERT INTO events (at, workspace_id, channel_id, kind, subject)
+                               VALUES (mb_now(), ?, ?, 'run.events', ?) RETURNING id""",
+                            (x.w.id, row["channel_id"], rid)).fetchone()[0]
+            c.execute("INSERT INTO run_event_batches (event_id, run_id, first_seq, last_seq) VALUES (?, ?, ?, ?)",
+                      (eid, rid, new[0].seq, at))
+    return ts.AppendRunEventsResponse(last=at)
+
+
+def AttachRunLog(req: ts.AttachRunLogRequest, x: Call) -> ts.AttachRunLogResponse:
+    row = nodes_run(x, req.run.value)
+    if not has_bytes(x.c, x.w.id, req.sha256):
+        raise ApiError(404, "not_found", "this workspace has no such bytes: send them first (CreateUpload, "
+                                         "CompleteUpload)")
+    size, now = x.c.execute("SELECT size FROM blobs WHERE sha256 = ?", (req.sha256,)).fetchone()[0], core_db.now()
+    with core_db.transaction(x.c):
+        was = x.c.execute("SELECT blob FROM run_logs WHERE run_id = ?", (row["id"],)).fetchone()
+        x.c.execute("""INSERT INTO run_logs (run_id, blob, bytes, attached_at) VALUES (?, ?, ?, ?)
+                       ON CONFLICT (run_id) DO UPDATE SET blob = excluded.blob, bytes = excluded.bytes,
+                       attached_at = excluded.attached_at""", (row["id"], req.sha256, size, now))
+    if was is not None and was[0] != req.sha256 and (gc := getattr(x.ctx, "collect_garbage", None)) is not None:
+        gc(x.c, [was[0]])           # the log it replaced, unless something else has those bytes
+    return ts.AttachRunLogResponse(log=traces_pb2.RunLog(run=req.run, sha256=req.sha256, bytes=size,
+                                                         attached_at=convert.stamp(now)))
+
+
+def live(c, p, event_ids) -> dict[int, tuple[int, list]]:
+    """Each run.events event's run and events (by its event id), as `p` may read them, each text cut to 2 KB: for
+    typed/events.py."""
+    ids = list(event_ids)
+    if not ids:
+        return {}
+    batches = c.execute(f"""SELECT b.event_id, b.run_id, b.first_seq, b.last_seq, r.member_id, k.workspace_id
+                            FROM run_event_batches b JOIN agent_runs r ON r.id = b.run_id
+                            JOIN channels k ON k.id = r.channel_id
+                            WHERE b.event_id IN ({convert.marks(ids)})""", ids).fetchall()
+    out: dict[int, list] = {}
+    readers: dict[int, Words] = {}
+    for b in batches:
+        words = readers.setdefault(b["workspace_id"], Words(c, b["workspace_id"], p)).of(b["member_id"])
+        rows_ = c.execute("SELECT * FROM run_events WHERE run_id = ? AND seq BETWEEN ? AND ? ORDER BY seq",
+                          (b["run_id"], b["first_seq"], b["last_seq"])).fetchall()
+        out[b["event_id"]] = (b["run_id"], [event_pb(r, words, LIVE_BYTES) for r in rows_])
+    return out
+
+
+# ---------------------------------------------------------------- waterfalls
+
+
+def runs_of(c, rows, words: Words, texts: bool = True) -> list[model.Run]:
+    """agent_runs rows as the model's Runs, read from their events: with their words for those who may read them
+    (`texts`: at all), else their shape alone (a tool call's name, and the thread it named, are its own columns)."""
+    if not rows:
+        return []
+    ids = [r["id"] for r in rows]
+    keep = {r["id"]: texts and words.of(r["member_id"]) for r in rows}
+    read = [i for i in ids if keep[i]]
+    text = f"CASE WHEN run_id IN ({convert.marks(read)}) THEN text END" if read else "CAST(NULL AS text)"
+    events: dict[int, list] = {i: [] for i in ids}
+    for e in c.execute(f"""SELECT run_id, {', '.join(SHAPE)}, {text} AS text FROM run_events
+                           WHERE run_id IN ({convert.marks(ids)}) ORDER BY run_id, seq""", (*read, *ids)):
+        events[e["run_id"]].append(e)
+    out = []
+    for r in rows:
+        ended = None if r["status"] in RUNNING else int((r["finished_at"] or r["started_at"]) * 1000)
+        run = model.Run(r["id"], r["handle"], r["thread_id"], int(r["started_at"] * 1000), ended, texts=keep[r["id"]])
+        out.append(run.take(events[r["id"]]).close())
+    return out
+
+
+def spawners(c, handles) -> dict[str, str]:
+    """Each agent's spawner's handle (members.spawned_by), for nesting it under them."""
+    handles = sorted(set(handles))
+    if not handles:
+        return {}
+    return {r[0]: r[1] for r in c.execute(f"""SELECT m.handle, s.handle FROM members m JOIN members s ON s.id = m.spawned_by
+                                              WHERE m.handle IN ({convert.marks(handles)})""", handles)}
+
+
+def titles(c, threads) -> dict[int, str]:
+    threads = sorted({t for t in threads if t})
+    if not threads:
+        return {}
+    return {r[0]: r[1] for r in c.execute(f"SELECT id, title FROM messages WHERE id IN ({convert.marks(threads)})",
+                                          threads) if r[1]}
+
+
+def view_pb(v: dict, ids: dict[str, int]) -> waterfall_pb2.WaterfallView:
+    """server/traces.py's view as a WaterfallView: agents by their ids, where core knows them."""
+    out = waterfall_pb2.WaterfallView(title=v["title"] or "Trace", state=VIEW_STATES[v["state"]],
+                                      started=stamp_ms(v["started"]), compact=v["compact"])
+    for k, n in v["totals"].items():
+        setattr(out.totals, k, n)
+    if v["thread"]:
+        out.thread.value = encode("thread", v["thread"])
+    for s in v["spans"]:
+        span = out.spans.add(id=s["id"], kind=SPAN_KINDS[s["kind"]], name=s["name"], start_ms=s["start_ms"],
+                             state=SPAN_STATES[s["state"]])
+        if s.get("parent") is not None:
+            span.parent = s["parent"]
+        if s.get("end_ms") is not None:
+            span.end_ms = s["end_ms"]
+        for f in ("detail", "model", "service", "cost_usd", "tokens_in", "tokens_out", "tokens_cached"):
+            if s.get(f) not in (None, ""):
+                setattr(span, f, s[f])
+        for f in ("input", "output"):
+            if s.get(f):
+                setattr(span, f, s[f][:model.CUT])
+        if s.get("agent"):
+            if s["agent"] in ids:
+                span.agent.id.value = encode("member", ids[s["agent"]])
+            else:
+                span.agent.handle = s["agent"]
+    return out
+
+
+def GetTrace(req: ts.GetTraceRequest, x: Call) -> ts.GetTraceResponse:
+    c, words = x.c, words_for(x)
+    cond, args = v1_agents.runs_seen(x.w, x.p)
+    if req.HasField("run"):
+        row = seen_run(x, req.run.value)
+        runs = runs_of(c, [row], words)
+        thread = row["thread_id"]
+        title = titles(c, [thread]).get(thread) or f"Run {row['id']}"
+        v = model.Waterfall(title, [t for r in runs for t in r.turns], thread=None, compact=req.compact,
+                            spawner={}).view(texts=True)
+        v["thread"] = thread
+        return ts.GetTraceResponse(trace=traces_pb2.Trace(view=view_pb(v, {row["handle"]: row["member_id"]})))
+    root = thread_row(c, x.w, x.p, req.thread.value)
+    thread = root["id"]
+    rows = c.execute(v1_agents.RUN_SELECT + f""" WHERE {cond} AND (r.thread_id = ? OR r.id IN
+                         (SELECT DISTINCT run_id FROM run_events WHERE thread_id = ?)) ORDER BY r.id""",
+                     (*args, thread, thread)).fetchall()
+    now = core_db.now()
+    until = req.until.ToMilliseconds() / 1000 if req.HasField("until") else None
+    if req.HasField("since"):
+        since = req.since.ToMilliseconds() / 1000
+    else:   # its last day of agent work
+        since = max((now if r["status"] in RUNNING else r["finished_at"] or r["started_at"] for r in rows),
+                    default=now) - DAY
+    rows = [r for r in rows if (r["finished_at"] or now) >= since and (until is None or r["started_at"] <= until)]
+    turns = [t for run in runs_of(c, rows, words) for t in run.turns if thread in t.threads
+             and (t.running_for(thread) or t.last_for(thread) >= since * 1000)
+             and (until is None or t.span(thread)["start_ms"] <= until * 1000)]
+    handles = {r["handle"]: r["member_id"] for r in rows}
+    v = model.Waterfall(root["title"] or f"Thread {thread}", turns, thread=thread, compact=req.compact,
+                        spawner=spawners(c, handles)).view(texts=True)
+    return ts.GetTraceResponse(trace=traces_pb2.Trace(view=view_pb(v, handles)))
+
+
+# ---------------------------------------------------------------- the traces list
+
+
+def summaries(c, rows, words: Words) -> list[tuple[str, str | None, dict]]:
+    """Each run's (handle, machine, its summary by thread), oldest first: a finished run's summed up once and kept
+    (run_summaries), a running one's each time."""
+    if not rows:
+        return []
+    ids = [r["id"] for r in rows]
+    lasts = {r[0]: r[1] for r in c.execute(f"""SELECT run_id, MAX(seq) FROM run_events WHERE run_id IN
+                                               ({convert.marks(ids)}) GROUP BY run_id""", ids)}
+    kept = {r[0]: (r[1], r[2]) for r in c.execute(f"""SELECT run_id, last_seq, summary FROM run_summaries
+                                                      WHERE run_id IN ({convert.marks(ids)})""", ids)}
+    done = {i: json.loads(s) for i, (seq, s) in kept.items() if seq == lasts.get(i, -1)}
+    todo = [r for r in rows if r["id"] not in done or r["status"] in RUNNING]
+    for run in runs_of(c, todo, words, texts=False):
+        got = {str(n): s for n, s in model.summarize(run).items()}
+        done[run.rid] = got
+        row = next(r for r in todo if r["id"] == run.rid)
+        if row["status"] not in RUNNING:
+            c.execute("""INSERT INTO run_summaries (run_id, last_seq, summary) VALUES (?, ?, ?)
+                         ON CONFLICT (run_id) DO UPDATE SET last_seq = excluded.last_seq, summary = excluded.summary""",
+                      (run.rid, lasts.get(run.rid, -1), json.dumps(got, separators=(",", ":"))))
+    return [(r["handle"], r["machine"], {int(n): s for n, s in done.get(r["id"], {}).items()}) for r in rows]
+
+
+def ListTraces(req: ts.ListTracesRequest, x: Call) -> ts.ListTracesResponse:
+    c = x.c
+    days = req.days if req.HasField("days") else LIST_DAYS
+    limit = req.page.limit if req.page.HasField("limit") else 200
+    if not 1 <= limit <= 1000:
+        raise ApiError(422, "invalid_request", "page.limit: from 1 to 1000")
+    start = int(req.page.after) if req.page.HasField("after") and req.page.after.isdigit() else 0
+    now = core_db.now()
+    cond, args = v1_agents.runs_seen(x.w, x.p)
+    rows = c.execute(v1_agents.RUN_SELECT + f" WHERE {cond} AND (r.status IN ('running', 'cancelling') "
+                     "OR COALESCE(r.finished_at, r.started_at) >= ?) ORDER BY r.id",
+                     (*args, now - days * DAY)).fetchall()
+    listed = model.rows(summaries(c, rows, words_for(x)), int(now * 1000), days)
+    # only threads they can see: a run's work in another thread is listed under that thread
+    seen = {r[0] for r in c.execute(f"""SELECT m.id FROM messages m JOIN channels k ON k.id = m.channel_id
+                                        WHERE m.id IN ({convert.marks([r['thread'] for r in listed]) or 'NULL'})
+                                        AND m.thread_id IS NULL AND m.deleted = 0 AND k.workspace_id = ?
+                                        AND k.deleted_at IS NULL AND (k.kind = 'channel' OR k.id IN
+                                            (SELECT channel_id FROM channel_members WHERE member_id = ?))""",
+                                     (*[r["thread"] for r in listed], x.w.id, x.p.member_id))}
+    listed = [r for r in listed if r["thread"] in seen]
+    if req.HasField("agent"):
+        who = c.execute("SELECT handle FROM members WHERE id = ?", (convert.number(req.agent.value),)).fetchone()
+        listed = [r for r in listed if who is not None and who[0] in r["agents"]]
+    named, ids = titles(c, [r["thread"] for r in listed]), {r["handle"]: r["member_id"] for r in rows}
+    page = listed[start:start + limit]
+    out = ts.ListTracesResponse(traces=traces_pb2.TracesView(days=days))
+    for r in page:
+        item = out.traces.items.add(id=str(r["thread"]), thread=ids_pb2.ThreadId(value=encode("thread", r["thread"])),
+                                    title=named.get(r["thread"]) or f"Thread {r['thread']}",
+                                    state=VIEW_STATES[r["state"]], start=stamp_ms(r["start"]))
+        if r["end"] is not None:
+            item.end.CopyFrom(stamp_ms(r["end"]))
+        for h in r["agents"]:
+            if h in ids:
+                item.agents.add().id.value = encode("member", ids[h])
+            else:
+                item.agents.add().handle = h
+        item.machines.extend(ids_pb2.MachineId(value=m) for m in r["machines"])
+        for k, n in r["totals"].items():
+            setattr(item.totals, k, n)
+    if start + limit < len(listed):
+        out.page.next = str(start + limit)
+    return out
+
+
+# ---------------------------------------------------------------- search
+
+
+def snippet(text: str | None, words: list[str]) -> str:
+    """The matching words with a little either side, on one line, at most SNIPPET characters."""
+    text = " ".join((text or "").split())
+    low = text.lower()
+    at = min((i for w in words if len(w) > 1 and (i := low.find(w)) >= 0), default=0)
+    start = max(0, at - SNIPPET // 3)
+    out = text[start:start + SNIPPET - 2]
+    return ("…" if start else "") + out + ("…" if start + len(out) < len(text) else "")
+
+
+def SearchTraces(req: ts.SearchTracesRequest, x: Call) -> ts.SearchTracesResponse:
+    c = x.c
+    limit = req.page.limit if req.page.HasField("limit") else 20
+    if not 1 <= limit <= 100:
+        raise ApiError(422, "invalid_request", "page.limit: from 1 to 100")
+    start = int(req.page.after) if req.page.HasField("after") and req.page.after.isdigit() else 0
+    query = req.query
+    kinds = [k.lower() for k in IS.findall(query)]
+    if bad := [k for k in kinds if k not in KINDS]:
+        raise ApiError(422, "invalid_request", f"is:{bad[0]}: one of {', '.join('is:' + k for k in KINDS)}")
+    text, filters = board.search_filters(IS.sub(" ", query))
+    text = text.strip()
+    if not text:
+        raise ApiError(422, "invalid_request", "query: words to look for, as well as filters")
+    try:
+        dates = board.search_dates(filters)
+    except board.BoardError as e:
+        raise ApiError(422, "invalid_request", str(e)) from None
+    cond, args = v1_agents.runs_seen(x.w, x.p)
+    where, wargs = [cond], list(args)
+    agents = words_for(x).agents(x.w.id)
+    if agents is not None:      # only the runs whose words they may read
+        where.append(f"r.member_id IN ({convert.marks(agents) or 'NULL'})")
+        wargs += agents
+    if kinds:
+        where.append(f"e.kind IN ({convert.marks(kinds)})")
+        wargs += kinds
+    if "from" in filters:
+        where.append("r.member_id = (SELECT id FROM members WHERE handle = ?)")
+        wargs.append(filters["from"].lower())
+    if "in" in filters:
+        where.append("c.id = COALESCE((SELECT id FROM channels WHERE name = ? AND deleted_at IS NULL), "
+                     "(SELECT channel_id FROM channel_names WHERE name = ?))")
+        wargs += [filters["in"].lower()] * 2
+    for key, op in (("before", "<"), ("after", ">=")):
+        if key in dates:
+            where.append(f"e.at {op} ?")
+            wargs.append(dates[key])
+    join = "JOIN run_events e ON e.id = hit.doc_id JOIN agent_runs r ON r.id = e.run_id JOIN channels c ON c.id = r.channel_id"
+    n = start + limit
+    found = [r["id"] for r in c.execute(core_db.words_search("trace", "hit.doc_id AS id", join, " AND ".join(where)),
+                                        (text, *wargs, max(n, search.CANDIDATES)))]
+    rankings = {"words": found}
+    service = getattr(x.ctx, "search_service", None)
+    if service is not None:
+        try:
+            near = [i for kind, i, _ in service.hits(text, ["trace"], [], [x.w.id], search.CANDIDATES,
+                                                     after=dates.get("after"), before=dates.get("before"))
+                    if kind == "trace"]
+        except Exception as e:  # noqa: BLE001 - the service is down or slow: words alone
+            search.log.warning("search: the service didn't answer for traces (%s); words alone", e)
+            near = []
+        if near:
+            ok = {r[0] for r in c.execute(f"""SELECT e.id FROM run_events e JOIN agent_runs r ON r.id = e.run_id
+                                              JOIN channels c ON c.id = r.channel_id
+                                              WHERE e.id IN ({convert.marks(near)}) AND {' AND '.join(where)}""",
+                                          (*near, *wargs))}
+            rankings["meaning"] = [i for i in near if i in ok]
+    score = search.fuse(rankings, search.SEARCH_WEIGHTS)
+    ranked = sorted(score, key=lambda i: -score[i])
+    page = ranked[start:n]
+    rows = {r["id"]: r for r in c.execute(f"""SELECT e.id, e.run_id, e.seq, e.at, e.kind, e.tool, e.text, r.member_id,
+                                                     r.thread_id FROM run_events e JOIN agent_runs r ON r.id = e.run_id
+                                              WHERE e.id IN ({convert.marks(page) or 'NULL'})""", page)}
+    said = [w.lower() for w in re.findall(r"[A-Za-z0-9_-]+", text)]
+    out = ts.SearchTracesResponse()
+    for i in page:
+        r = rows.get(i)
+        if r is None:
+            continue
+        hit = out.hits.add(run=ids_pb2.RunId(value=encode("run", r["run_id"])), seq=r["seq"],
+                           agent=ids_pb2.MemberId(value=encode("member", r["member_id"])), at=convert.stamp(r["at"]),
+                           kind=KINDS.get(r["kind"], RE.KIND_SYSTEM), snippet=snippet(r["text"], said))
+        if r["thread_id"]:
+            hit.thread.value = encode("thread", r["thread_id"])
+        if r["tool"]:
+            hit.tool = r["tool"]
+    if n < len(ranked):
+        out.page.next = str(n)
+    return out
+
+
+IMPLS = {f"TraceService.{fn.__name__}": fn
+         for fn in (ListRunEvents, AppendRunEvents, AttachRunLog, GetTrace, ListTraces, SearchTraces)}

@@ -31,7 +31,7 @@ KINDS = {k.replace(".", "_"): k for k in (
     "extension.updated", "item.created", "item.updated", "item.moved", "project.updated", "project.archived",
     "project.restored", "needs_you.changed", "today.updated", "approval.created", "approval.updated", "layout.updated",
     "pane.controlled", "config.updated", "themes.updated", "device.updated", "thread.archived", "thread.restored",
-    "call.started", "call.updated", "call.ended")}
+    "call.started", "call.updated", "call.ended", "run.events")}
 assert set(KINDS) == PAYLOADS, "every /v1 kind has its payload in events.proto, and no other"
 WITH_POST = ("thread_created", "post_created", "post_edited", "reaction_changed", "question_updated",
              "permission_updated")
@@ -82,6 +82,10 @@ class Events:
         items = [o.item for o in self.outs if o.item is not None]
         self.typed = Typed(self.c, items)
         self.moves = Moves(self.c, [o.move for o in self.outs if o.move is not None])
+        from .traces import live
+
+        # each run.events' run and its events, as this reader may read them (MB-669)
+        self.traced = live(self.c, self.x.p, [convert.number(o.cursor) for o in self.outs if o.type == "run.events"])
         self.projects = {}   # each workspace's projects now, as ListProjects lists them, once per workspace
         for ws in {o.workspace for o in self.outs if o.type.replace(".", "_") in PROJECTS}:
             self.projects[ws] = self.listed(ws, [p.key for o in self.outs if o.workspace == ws for p in o.projects or []])
@@ -196,6 +200,12 @@ class Events:
             body.call.CopyFrom(call)
 
     call_updated = call_ended = call_started
+
+    def run_events(self, o, body, subject):
+        run, events = self.traced.get(convert.number(o.cursor), (subject, []))
+        if run is not None:
+            body.run.value = encode("run", run)
+        body.events.extend(events)
 
     def member_created(self, o, body, subject):
         from .workspaces import members

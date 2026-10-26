@@ -45,6 +45,7 @@ MAX_REPLY = 8 << 20                # an answer bigger than this comes back as 41
 MAX_IN_FLIGHT = 512                # calls one stream may have running at once, so one node can't exhaust core
 APP_IN_FLIGHT = 64                 # an app's: a person's screens, not a machine's sessions
 EVENT_BATCH = 200                  # events read at once for an app
+TRACES_HELD = 50                   # runs, and threads, an app's traces_held names at most (stream.proto)
 FILE_PATHS = ("/media/", "/p/", "/api/blobs/")   # files are fetched over HTTPS, never through the stream
 STREAMS_PER_TOKEN = 8              # one node or app needs one or two; more is a runaway or an attack
 CALL_HEADERS = {"authorization", "x-mb-session", "x-mb-machine", "accept", "content-type",
@@ -98,6 +99,8 @@ class App:
     last_seen: float = field(default_factory=db.now)
     send: Callable[[dict], Awaitable[None]] | None = field(default=None, repr=False)
     token_id: int | None = None         # which app it is: a terminal's frames go only to the app that opened it
+    # the traces it shows now (traces_held, MB-669): run.events go to it only for these runs and threads' runs
+    traces: tuple[list[int], list[int]] = field(default_factory=lambda: ([], []))
 
 
 class Streams:
@@ -238,6 +241,16 @@ def _answer(raw: bytes) -> str | None:
     except ValueError:
         return json.dumps(raw.decode("utf-8", "replace"))
     return raw.decode("utf-8", "replace")
+
+
+def held_traces(f) -> tuple[list[int], list[int]]:
+    """A traces_held frame's runs and threads, as core's numbers: at most TRACES_HELD of each, ids that aren't
+    passed over."""
+    def numbers(ids, prefix: str) -> list[int]:
+        got = [int(n) for i in ids if (n := i.value.removeprefix(prefix + "_")) != i.value and n.isdigit()]
+        return got[:TRACES_HELD]
+
+    return numbers(f.runs, "run"), numbers(f.threads, "thr")
 
 
 def read(text: str):
@@ -752,7 +765,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                                                         (p.member_id,))]
                 if not spaces:
                     return [], v1_events.newest(conn), False
-                return v1_events.read(conn, ws.app.state.ctx, p.member_id, spaces, after, EVENT_BATCH, p.token_id)
+                return v1_events.read(conn, ws.app.state.ctx, p.member_id, spaces, after, EVENT_BATCH, p.token_id,
+                                      traces=app_conn.traces)
             finally:
                 conn.close()
 
@@ -821,6 +835,9 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                         await streams.panes.from_app(app_conn, msg)  # to the node that holds it (panes.py)
                     except Exception:  # noqa: BLE001 - one bad frame mustn't drop the app's stream
                         log.exception("stream: a pane frame from app %s failed", app_conn.name)
+                    continue
+                if f.WhichOneof("kind") == "traces_held":
+                    app_conn.traces = held_traces(f.traces_held)
                     continue
                 if isinstance(msg, dict) and msg.get("t") == "panes_held":
                     try:

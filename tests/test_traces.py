@@ -1,0 +1,399 @@
+"""Traces in core (MB-669; James, thread 23172 [23222], [23223]): TraceService's six calls. A run's node sends its
+events in order, once each; its gzipped log goes to storage; anyone who sees the run's thread reads its shape, and
+only the agent's person and the workspace's owners and admins its words; a thread's waterfall is drawn as
+pointman-trace drew it from the run's log (tests/fixtures/traces, made by its make.py); and the words are searched.
+The live event: test_typed_events_traces.py."""
+
+import gzip
+import hashlib
+import json
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from messageboard.server import db
+from messageboard.server.app import create_app
+from tests.test_server import make_token
+from tests.test_terminals import device
+
+WS = "/v1/workspaces/ws_1"
+FIXTURES = Path(__file__).parent / "fixtures" / "traces"
+EXPECTED = json.loads((FIXTURES / "waterfalls.json").read_text())
+RUN = EXPECTED["run"]["id"]          # 41, as the fixture's span ids have it
+
+
+@pytest.fixture
+def core(tmp_path, monkeypatch):
+    """@james (the owner), @rose (who spawned @scene, an agent on studio) and @lee (a member); studio's node and
+    nixos's; two threads in #general."""
+    monkeypatch.setenv("MB_STORAGE", "local")
+    monkeypatch.setenv("MB_STREAM", "1")
+    with TestClient(create_app(tmp_path)) as c:
+        out = {"c": c, "data": tmp_path, "james": make_token(tmp_path, "james", "admin"),
+               "rose": make_token(tmp_path, "rose", "member"), "lee": make_token(tmp_path, "lee", "member"),
+               "scene": make_token(tmp_path, "scene", "member", "agent"),
+               "mac": make_token(tmp_path, "mac", "agent"), "nixos": make_token(tmp_path, "nixos", "agent")}
+        device(tmp_path, "james")
+        bind(out, "mac", "studio")
+        bind(out, "nixos", "nixos")
+        sql(out, "UPDATE members SET spawned_by = (SELECT id FROM members WHERE handle = 'rose') WHERE handle = 'scene'")
+        out["a"], out["b"] = thread(out, "Setup"), thread(out, "Answers")
+        yield out
+
+
+def sql(core, statement, args=()):
+    conn = db.connect(core["data"] / "board.db")
+    try:
+        rows = conn.execute(statement, args)
+        return [dict(r) for r in rows.fetchall()] if rows.description else []
+    finally:
+        conn.close()
+
+
+def bind(core, token_name, machine):
+    sql(core, "INSERT INTO node_machines (token_id, machine, bound_at) SELECT id, ?, ? FROM tokens WHERE name = ?",
+        (machine, time.time(), token_name))
+
+
+def ok(r, status=200) -> dict:
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def thread(core, title) -> int:
+    general = next(ch["id"]["value"] for ch in ok(core["c"].get(f"{WS}/channels", headers=core["james"]))["channels"]
+                   if ch.get("name") == "general")
+    t = ok(core["c"].post(f"{WS}/threads", headers=core["james"], json={
+        "channel": {"value": general}, "title": title, "blocks": [{"text": {"markdown": "Today's work"}}]}), 201)
+    return int(t["thread"]["id"]["value"][4:])
+
+
+def run(core, rid=RUN, thread=None, machine="studio", status="done", started_ms=None, ended_ms=None) -> str:
+    """@scene's run `rid`, woken in `thread` (the first) on `machine`, as the waker makes it."""
+    started = (started_ms or EXPECTED["run"]["started_ms"]) / 1000
+    ended = (ended_ms or EXPECTED["run"]["ended_ms"]) / 1000 if status != "running" else None
+    sql(core, """INSERT INTO agent_runs (id, member_id, channel_id, thread_id, status, started_at, finished_at, machine)
+                 SELECT ?, m.id, t.channel_id, t.id, ?, ?, ?, ? FROM members m, messages t
+                 WHERE m.handle = 'scene' AND t.id = ?""", (rid, status, started, ended, machine, thread or core["a"]))
+    return f"run_{rid}"
+
+
+def iso(ms: int) -> str:
+    return datetime.fromtimestamp(ms / 1000, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def seq(e: dict) -> str:
+    """An event's seq as its JSON has it (0 left out, as protobuf's JSON leaves out a zero)."""
+    return e.get("seq", "0")
+
+
+def ms_of(stamp: str) -> int:
+    return int(datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp() * 1000)
+
+
+def events_of(threads: dict[int, int]) -> list[dict]:
+    """The fixture's log as its node sends it (MB-669's mapping, tracenode's half): the prompt, each text and tool
+    call with its model call's usage and request, each tool result, each turn's end with its cost (the session's
+    total less the one before). `threads`: the fixture's thread numbers as this core's."""
+    out, total, at = [], 0.0, EXPECTED["run"]["started_ms"]
+
+    def add(kind, **f):
+        out.append({"seq": len(out), "at": iso(at), "kind": f"KIND_{kind}",
+                    **{k: v for k, v in f.items() if v not in (None, False)}})
+
+    add("PROMPT", text=EXPECTED["run"]["prompt"])
+    for line in (FIXTURES / f"run-{RUN}.json").read_text().splitlines():
+        e = json.loads(line)
+        if e.get("timestamp"):
+            at = ms_of(e["timestamp"])
+        if e["type"] == "system":
+            add("SYSTEM")
+        elif e["type"] == "assistant":
+            msg, u = e["message"], e["message"].get("usage") or {}
+            common = {"model": msg.get("model"), "request": e.get("request_id"), "parentCall": e.get("parent_tool_use_id"),
+                      "tokensIn": u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0),
+                      "tokensOut": u.get("output_tokens", 0), "tokensCached": u.get("cache_read_input_tokens", 0)}
+            for b in msg["content"]:
+                if b["type"] == "text":
+                    add("TEXT", text=b["text"], **common)
+                else:
+                    inp = {k: threads.get(v, v) if k == "thread_id" else v for k, v in b["input"].items()}
+                    add("TOOL_CALL", tool=b["name"], call=b["id"], text=json.dumps(inp, ensure_ascii=False), **common)
+        elif e["type"] == "user":
+            for b in e["message"]["content"]:
+                add("TOOL_RESULT", call=b["tool_use_id"], text=b["content"], error=b.get("is_error"),
+                    parentCall=e.get("parent_tool_use_id"))
+        elif e["type"] == "result":
+            cost, total = round(e["total_cost_usd"] - total, 6), e["total_cost_usd"]
+            add("TURN_END", costUsd=cost, ms=e.get("duration_ms"), error=e.get("is_error"))
+    return out
+
+
+def append(core, events, rid=f"run_{RUN}", who="mac", status=200):
+    return ok(core["c"].post(f"{WS}/runs/{rid}/events:append", headers=core[who], json={"events": events}), status)
+
+
+def listed(core, rid=f"run_{RUN}", who="james", **query) -> list[dict]:
+    return ok(core["c"].get(f"{WS}/runs/{rid}/events", headers=core[who], params=query))["events"]
+
+
+def sent(core) -> list[dict]:
+    """The fixture's run, its events sent by studio's node."""
+    run(core)
+    events = events_of({900: core["a"], 901: core["b"]})
+    for n in range(0, len(events), 7):
+        append(core, events[n:n + 7])
+    return events
+
+
+# ---------------------------------------------------------------- appending
+
+
+def test_a_runs_node_appends_its_events_in_order_and_once_each(core):
+    rid = run(core)
+    first = [{"seq": n, "kind": "KIND_TEXT", "text": f"line {n}"} for n in range(3)]
+    assert append(core, first, rid) == {"last": "2"}
+    again = [{"seq": 1, "kind": "KIND_TEXT", "text": "line 1, sent again"}, first[2],
+             {"seq": 3, "kind": "KIND_TEXT", "text": "line 3"}]
+    assert append(core, again, rid) == {"last": "3"}                       # a retry is safe: the first copy stays
+    assert [(seq(e), e["text"]) for e in listed(core, rid)] == [("0", "line 0"), ("1", "line 1"), ("2", "line 2"),
+                                                                 ("3", "line 3")]
+    gap = append(core, [{"seq": 5, "kind": "KIND_TEXT"}], rid, status=409)["error"]
+    assert gap["last"] == 3 and "from seq 4" in gap["message"]              # resume from core's last
+    assert "no gaps" in append(core, [{"seq": 4, "kind": "KIND_TEXT"}, {"seq": 6, "kind": "KIND_TEXT"}], rid,
+                               status=422)["error"]["message"]
+    assert "in seq order" in append(core, [{"seq": 5, "kind": "KIND_TEXT"}, {"seq": 4, "kind": "KIND_TEXT"}], rid,
+                                    status=422)["error"]["message"]
+    assert append(core, [{"seq": 4, "kind": "KIND_TEXT"}], rid, who="nixos", status=403)    # another machine's node
+    assert append(core, [{"seq": 4, "kind": "KIND_TEXT"}], rid, who="james", status=403)    # nodes only
+    assert append(core, [{"seq": 4, "kind": "KIND_TEXT"}], "run_999", status=404)
+    assert sql(core, "SELECT first_seq, last_seq FROM run_event_batches ORDER BY event_id") == [
+        {"first_seq": 0, "last_seq": 2}, {"first_seq": 3, "last_seq": 3}]  # a live event a batch, of what was new
+
+
+def test_a_run_from_before_machines_were_kept_is_its_wake_jobs(core):
+    """A run woken before agent_runs.machine (the backfill's): its agent.wake job's machine, kept once found."""
+    rid = run(core, machine=None)
+    sql(core, """INSERT INTO requests (kind, params, member_id, machine, created_at, updated_at)
+                 SELECT 'agent.wake', ?, id, 'studio', 0, 0 FROM members WHERE handle = 'scene'""",
+        (json.dumps({"run_id": RUN, "handle": "scene"}),))
+    append(core, [{"seq": 0, "kind": "KIND_PROMPT", "text": "hi"}], rid, who="nixos", status=403)
+    assert append(core, [{"seq": 0, "kind": "KIND_PROMPT", "text": "hi"}], rid) == {}        # last: 0
+    assert sql(core, "SELECT machine FROM agent_runs WHERE id = ?", (RUN,)) == [{"machine": "studio"}]
+
+
+def test_the_waker_keeps_the_machine_it_woke_a_run_on(core):
+    from messageboard.server import waking
+
+    conn = db.connect(core["data"] / "board.db")
+    try:
+        trigger = dict(conn.execute("SELECT id, channel_id, thread_id FROM messages WHERE id = ?", (core["a"],)).fetchone())
+        scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+        rid = waking.create_run(conn, scene, trigger, "sess-1", None, "studio")
+    finally:
+        conn.close()
+    assert sql(core, "SELECT machine FROM agent_runs WHERE id = ?", (rid,)) == [{"machine": "studio"}]
+
+
+# ---------------------------------------------------------------- reading, and whose words
+
+
+def test_words_are_for_the_agents_person_and_the_owners(core):
+    events = sent(core)
+    for who in ("james", "rose", "scene"):          # the owner, who spawned @scene, and @scene itself (as rose)
+        got = listed(core, who=who)
+        assert [seq(e) for e in got] == [str(n) for n in range(len(events))]
+        assert got[0]["text"] == EXPECTED["run"]["prompt"] and not any(e.get("withheld") for e in got)
+    shape = listed(core, who="lee")
+    assert [seq(e) for e in shape] == [str(n) for n in range(len(events))]
+    assert not any("text" in e for e in shape) and all(e["withheld"] for e in shape if events[int(seq(e))].get("text"))
+    assert [e.get("tool") for e in shape if e["kind"] == "KIND_TOOL_CALL"] == [
+        "Bash", "Read", "Grep", "Task", "Read", "mcp__pointman__create_post"]
+    view = ok(core["c"].get(f"{WS}/trace", headers=core["lee"], params={"thread": f"thr_{core['a']}"}))["trace"]["view"]
+    assert not any("input" in s or "output" in s for s in view["spans"])
+    assert {s["name"]: s.get("detail", "") for s in view["spans"] if s["kind"] in ("KIND_TOOL", "KIND_TASK")} == {
+        "Bash": "", "Read": "", "Grep": "", "Sub-agent": ""}        # the tools, none of their inputs
+
+
+def test_list_run_events_pages_by_seq_and_kind(core):
+    sent(core)
+    page = ok(core["c"].get(f"{WS}/runs/run_{RUN}/events", headers=core["james"], params={"limit": 3}))
+    assert [seq(e) for e in page["events"]] == ["0", "1", "2"] and page["page"]["next"] == "2"
+    more = listed(core, after=page["page"]["next"], limit=2)
+    assert [seq(e) for e in more] == ["3", "4"]
+    results = listed(core, kinds="KIND_TOOL_RESULT")
+    assert [e["call"] for e in results] == ["tu_1", "tu_2", "tu_3", "tu_5", "tu_4", "tu_6"]
+    assert [e.get("error", False) for e in results] == [False, False, True, False, False, False]
+
+
+def test_a_run_in_a_thread_you_cant_see_isnt_there(core):
+    sent(core)
+    r = core["c"].post(f"{WS}/dms:open", headers=core["james"], json={"members": [{"handle": "rose"}]})
+    assert r.status_code in (200, 201), r.text
+    sql(core, "UPDATE agent_runs SET channel_id = ? WHERE id = ?", (int(r.json()["channel"]["id"]["value"][3:]), RUN))
+    assert core["c"].get(f"{WS}/runs/run_{RUN}/events", headers=core["lee"]).status_code == 404
+    assert listed(core, who="rose")
+
+
+# ---------------------------------------------------------------- the waterfall, as pointman-trace drew it
+
+
+def spans_of(view: dict, handles: dict[str, str]) -> list[dict]:
+    """A WaterfallView's spans in the extension's block's words."""
+    def n(s, k):
+        return int(s[k]) if k in s else None
+
+    return [{"id": s["id"], "parent": s.get("parent"), "kind": s["kind"].removeprefix("KIND_").lower(),
+             "name": s["name"], "detail": s.get("detail", ""),
+             "agent": handles.get(s.get("agent", {}).get("id", {}).get("value")), "model": s.get("model"),
+             "service": s.get("service"), "start_ms": int(s.get("startMs", 0)), "end_ms": n(s, "endMs"),
+             "cost_usd": s.get("costUsd"), "tokens_in": n(s, "tokensIn"), "tokens_out": n(s, "tokensOut"),
+             "tokens_cached": n(s, "tokensCached"), "state": s["state"].removeprefix("STATE_").lower(),
+             "input": s.get("input"), "output": s.get("output")} for s in view["spans"]]
+
+
+def expected(key: str, threads: dict[int, int]) -> dict:
+    block = EXPECTED["waterfalls"][key]
+    spans = [{"id": s["id"], "parent": s.get("parent"), "kind": s["kind"], "name": s["name"],
+              "detail": str(threads.get(int(s["detail"]), s["detail"])) if s.get("detail", "").isdigit()
+              else s.get("detail", ""),
+              **{k: s.get(k) for k in ("agent", "model", "service", "start_ms", "end_ms", "cost_usd", "tokens_in",
+                                       "tokens_out", "tokens_cached", "state", "output")},
+              "input": renumbered(s.get("input"), threads)}
+             for s in block["spans"]]
+    return {"state": block["state"], "started": ms_of(block["started"]), "totals": block["totals"], "spans": spans}
+
+
+def renumbered(text: str | None, threads: dict[int, int]) -> str | None:
+    for was, now in threads.items():
+        text = text.replace(f'"thread_id": {was}', f'"thread_id": {now}') if text else text
+    return text
+
+
+def drawn(view: dict, handles: dict[str, str]) -> dict:
+    totals = {k: (float(v) if k == "cost_usd" else int(v)) for k, v in
+              {"ms": view["totals"].get("ms", 0), "cost_usd": view["totals"].get("costUsd", 0.0),
+               "tokens": view["totals"].get("tokens", 0), "tokens_cached": view["totals"].get("tokensCached", 0),
+               "llm_calls": view["totals"].get("llmCalls", 0), "tool_calls": view["totals"].get("toolCalls", 0),
+               "errors": view["totals"].get("errors", 0)}.items()}
+    return {"state": view["state"].removeprefix("STATE_").lower(), "started": ms_of(view["started"]), "totals": totals,
+            "spans": spans_of(view, handles)}
+
+
+def test_the_waterfall_is_pointman_traces_from_the_runs_events(core):
+    sent(core)
+    threads = {900: core["a"], 901: core["b"]}
+    scene = sql(core, "SELECT id FROM members WHERE handle = 'scene'")[0]["id"]
+    handles = {f"mem_{scene}": "scene"}
+    for key, params in (("900", {"thread": f"thr_{core['a']}"}), ("901", {"thread": f"thr_{core['b']}"}),
+                        ("None", {"run": f"run_{RUN}"})):
+        view = ok(core["c"].get(f"{WS}/trace", headers=core["james"], params=params))["trace"]["view"]
+        assert drawn(view, handles) == expected(key, threads), key
+    a = ok(core["c"].get(f"{WS}/trace", headers=core["james"], params={"thread": f"thr_{core['a']}"}))["trace"]["view"]
+    assert a["title"] == "Setup" and a["thread"]["value"] == f"thr_{core['a']}"
+    live = ok(core["c"].get(f"{WS}/trace", headers=core["james"], params={"thread": f"thr_{core['a']}",
+                                                                           "compact": "true"}))["trace"]["view"]
+    assert live["compact"] is True and [s["kind"] for s in live["spans"]] == ["KIND_AGENT", "KIND_RUN"]
+
+
+def test_a_running_run_is_live_and_its_spawner_is_above_it(core):
+    run(core, status="running")
+    append(core, events_of({900: core["a"], 901: core["b"]})[:6])       # its prompt, then its first tool call
+    sql(core, "UPDATE members SET kind = 'agent' WHERE handle = 'rose'")  # spawned by an agent in the trace
+    run(core, rid=42, status="running")
+    sql(core, "UPDATE agent_runs SET member_id = (SELECT id FROM members WHERE handle = 'rose') WHERE id = 42")
+    view = ok(core["c"].get(f"{WS}/trace", headers=core["james"], params={"thread": f"thr_{core['a']}"}))["trace"]["view"]
+    assert view["state"] == "STATE_LIVE"
+    by = {s["id"]: s for s in view["spans"]}
+    assert by["a:scene"]["parent"] == "a:rose" and "endMs" not in by["r:41"] and by["t:tu_1"]["state"] == "STATE_RUNNING"
+
+
+# ---------------------------------------------------------------- the traces list
+
+
+def test_the_traces_list_has_a_row_per_thread_with_its_totals(core):
+    sent(core)
+    got = ok(core["c"].get(f"{WS}/traces", headers=core["lee"], params={"days": 366}))["traces"]
+    rows = {int(r["thread"]["value"][4:]): r for r in got["items"]}
+    assert set(rows) == {core["a"], core["b"]}
+    want = EXPECTED["waterfalls"]
+    for n, key in ((core["a"], "900"), (core["b"], "901")):
+        r = rows[n]
+        assert r["state"] == "STATE_DONE" and r["machines"] == [{"value": "studio"}]
+        assert {k: int(v) for k, v in r["totals"].items() if k != "costUsd"} == {
+            "ms": want[key]["totals"]["ms"], "tokens": want[key]["totals"]["tokens"],
+            "tokensCached": want[key]["totals"]["tokens_cached"], "llmCalls": want[key]["totals"]["llm_calls"],
+            "toolCalls": want[key]["totals"]["tool_calls"], **({"errors": 1} if key == "900" else {})}
+    assert rows[core["a"]]["title"] == "Setup"
+    assert sql(core, "SELECT run_id FROM run_summaries") == [{"run_id": RUN}]      # a finished run, summed up once
+    again = ok(core["c"].get(f"{WS}/traces", headers=core["lee"], params={"days": 366}))["traces"]
+    assert again == got
+
+
+# ---------------------------------------------------------------- search
+
+
+def hits(core, query, who="james") -> list[dict]:
+    return ok(core["c"].post(f"{WS}/traces:search", headers=core[who], json={"query": query})).get("hits", [])
+
+
+def test_search_finds_a_word_from_a_tool_result(core):
+    sent(core)
+    got = hits(core, "zanzibar")
+    assert len(got) == 1
+    hit = got[0]
+    assert hit["kind"] == "KIND_TOOL_RESULT" and hit["run"]["value"] == f"run_{RUN}"
+    assert hit["thread"]["value"] == f"thr_{core['a']}" and "zanzibar" in hit["snippet"]
+    assert hits(core, "zanzibar from:@scene", "rose")
+    assert hits(core, "zanzibar is:tool_call") == []
+    assert hits(core, "zanzibar", "lee") == []                  # not their agent's: its words aren't theirs
+    assert core["c"].post(f"{WS}/traces:search", headers=core["james"],
+                          json={"query": "zanzibar is:nothing"}).status_code == 422
+
+
+def test_an_events_words_leave_the_index_with_it(core):
+    sent(core)
+    sql(core, "DELETE FROM agent_runs WHERE id = ?", (RUN,))
+    assert sql(core, "SELECT count(*) AS n FROM words_docs WHERE kind = 'trace'") == [{"n": 0}]
+    assert hits(core, "zanzibar") == []
+
+
+# ---------------------------------------------------------------- the whole log
+
+
+def test_a_runs_log_is_the_workspaces_bytes_kept_in_storage(core):
+    rid = run(core)
+    log = gzip.compress((FIXTURES / f"run-{RUN}.json").read_bytes())
+    sha = hashlib.sha256(log).hexdigest()
+    attach = f"{WS}/runs/{rid}/log:attach"
+    assert core["c"].post(attach, headers=core["mac"], json={"sha256": sha}).status_code == 404     # not sent yet
+    up = ok(core["c"].post(f"{WS}/uploads", headers=core["mac"], json={"sha256": sha, "size": len(log)}), 201)["upload"]
+    ok(core["c"].put(f"{WS}/uploads/{up['id']['value']}", headers=core["mac"], params={"offset": 0}, content=log))
+    got = ok(core["c"].post(attach, headers=core["mac"], json={"sha256": sha}))["log"]
+    assert got["sha256"] == sha and int(got["bytes"]) == len(log) and got["run"]["value"] == rid
+    assert core["c"].post(attach, headers=core["nixos"], json={"sha256": sha}).status_code == 403
+    assert sql(core, "SELECT blob, bytes FROM run_logs") == [{"blob": sha, "bytes": len(log)}]
+    conn = db.connect(core["data"] / "board.db")
+    try:
+        assert db.blob_in_use(conn, sha)            # kept: storage's garbage collection leaves it
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------- the MCP tools
+
+
+def test_agents_have_the_reading_calls_as_tools_and_not_the_nodes(core):
+    from tests.test_board import call, mcp
+
+    sent(core)
+    names = {t["name"] for t in mcp(core["c"], core["scene"], "tools/list", {})["result"]["tools"]}
+    assert {"list_run_events", "get_trace", "list_traces", "search_traces"} <= names
+    assert not {"append_run_events", "attach_run_log"} & names
+    text, failed = call(core["c"], core["scene"], "search_traces", query="zanzibar")
+    assert not failed and "zanzibar" in text and f"run_{RUN}" in text, text
+    text, failed = call(core["c"], core["scene"], "get_trace", thread=core["a"], compact=True)
+    assert not failed and "r:41" in text, text

@@ -796,6 +796,38 @@
     },
     "type": "object"
    },
+   "AppendRunEventsRequest": {
+    "properties": {
+     "events": {
+      "description": "In seq order, each run's from 0 with no gaps: core refuses a batch that starts past its last seq + 1.",
+      "items": {
+       "$ref": "#/components/schemas/RunEvent"
+      },
+      "type": "array"
+     },
+     "run": {
+      "$ref": "#/components/schemas/RunId"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "run",
+     "events"
+    ],
+    "type": "object"
+   },
+   "AppendRunEventsResponse": {
+    "properties": {
+     "last": {
+      "description": "The run's last seq core has now.",
+      "format": "int64",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "Approval": {
     "description": "A card asking to act as you, and the calls it made once approved. Everything its hash covers is here as served: a device recomputes `request_sha256` from it before it signs.",
     "properties": {
@@ -1635,6 +1667,32 @@
    "AtWorkState": {
     "description": "Known values: STATE_UNSPECIFIED, STATE_WORKING, STATE_WAITING, STATE_IDLE",
     "type": "string"
+   },
+   "AttachRunLogRequest": {
+    "properties": {
+     "run": {
+      "$ref": "#/components/schemas/RunId"
+     },
+     "sha256": {
+      "description": "The gzipped log's sha256: uploaded to this workspace first (CreateUpload, CompleteUpload).",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "run"
+    ],
+    "type": "object"
+   },
+   "AttachRunLogResponse": {
+    "properties": {
+     "log": {
+      "$ref": "#/components/schemas/RunLog"
+     }
+    },
+    "type": "object"
    },
    "Attention": {
     "description": "Known values: ATTENTION_UNSPECIFIED, ATTENTION_HELD, ATTENTION_BLOCKED, ATTENTION_WAITING, ATTENTION_STALE, ATTENTION_WORKING",
@@ -6052,6 +6110,9 @@
      "reactionChanged": {
       "$ref": "#/components/schemas/EventReactionChanged"
      },
+     "runEvents": {
+      "$ref": "#/components/schemas/EventRunEvents"
+     },
      "runUpdated": {
       "$ref": "#/components/schemas/EventRunUpdated"
      },
@@ -6576,6 +6637,21 @@
      },
      "post": {
       "$ref": "#/components/schemas/Post"
+     }
+    },
+    "type": "object"
+   },
+   "EventRunEvents": {
+    "description": "A run's node sent more of its events (MB-669): a live trace adds them. Only to a stream whose `traces_held` names the run or its thread, never to every device; words as ListRunEvents gives them to that person (withheld or not), each event's text cut to 2 KB here, where ListRunEvents has 16 KB.",
+    "properties": {
+     "events": {
+      "items": {
+       "$ref": "#/components/schemas/RunEvent"
+      },
+      "type": "array"
+     },
+     "run": {
+      "$ref": "#/components/schemas/RunId"
      }
     },
     "type": "object"
@@ -7999,6 +8075,10 @@
       "$ref": "#/components/schemas/ThemesFrame",
       "description": "core → node: a person's themes changed; read them again."
      },
+     "tracesHeld": {
+      "$ref": "#/components/schemas/TracesHeldFrame",
+      "description": "app → core: the traces it shows now, which Event.run_events then follows."
+     },
      "update": {
       "$ref": "#/components/schemas/UpdateFrame",
       "description": "node → core: what it takes changed."
@@ -8475,6 +8555,14 @@
      },
      "today": {
       "$ref": "#/components/schemas/Today"
+     }
+    },
+    "type": "object"
+   },
+   "GetTraceResponse": {
+    "properties": {
+     "trace": {
+      "$ref": "#/components/schemas/Trace"
      }
     },
     "type": "object"
@@ -10923,6 +11011,20 @@
     },
     "type": "object"
    },
+   "ListRunEventsResponse": {
+    "properties": {
+     "events": {
+      "items": {
+       "$ref": "#/components/schemas/RunEvent"
+      },
+      "type": "array"
+     },
+     "page": {
+      "$ref": "#/components/schemas/PageInfo"
+     }
+    },
+    "type": "object"
+   },
    "ListRunsResponse": {
     "properties": {
      "linked": {
@@ -11163,6 +11265,17 @@
        "$ref": "#/components/schemas/Todo"
       },
       "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "ListTracesResponse": {
+    "properties": {
+     "page": {
+      "$ref": "#/components/schemas/PageInfo"
+     },
+     "traces": {
+      "$ref": "#/components/schemas/TracesView"
      }
     },
     "type": "object"
@@ -13217,6 +13330,19 @@
      "next": {
       "description": "unset: this was the last page",
       "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "PageRequest": {
+    "description": "Every list is paged the same way: pass `next` back as `after`.",
+    "properties": {
+     "after": {
+      "type": "string"
+     },
+     "limit": {
+      "format": "int32",
+      "type": "integer"
      }
     },
     "type": "object"
@@ -16235,6 +16361,87 @@
     },
     "type": "object"
    },
+   "RunEvent": {
+    "description": "One thing that happened in an agent's run, as its node read it from the agent's client (MB-669): the prompt, what the agent wrote and thought, each tool call and its result, and each turn's end with what it cost. Its node masks secrets before sending it: vault values the run used, the run's environment, and known key shapes.",
+    "properties": {
+     "at": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "call": {
+      "type": "string"
+     },
+     "costUsd": {
+      "type": "number"
+     },
+     "cut": {
+      "description": "The words were longer and were cut.",
+      "type": "boolean"
+     },
+     "error": {
+      "description": "A tool result or a turn that failed.",
+      "type": "boolean"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/RunEventKind"
+     },
+     "model": {
+      "description": "The model that wrote it: text, thinking, a tool call and a turn's end.",
+      "type": "string"
+     },
+     "ms": {
+      "description": "How long it took: a tool call's, from call to result; a turn's, from its prompt.",
+      "format": "int64",
+      "type": "string"
+     },
+     "parentCall": {
+      "description": "A sub-agent's events: the tool call that started it.",
+      "type": "string"
+     },
+     "request": {
+      "description": "Text, thinking and a tool call: the model call they came from (the client's request id, else its message id), so a reader groups a call's events and counts its tokens once.",
+      "type": "string"
+     },
+     "run": {
+      "$ref": "#/components/schemas/RunId"
+     },
+     "seq": {
+      "description": "Its place in the run, from 0 with no gaps.",
+      "format": "int64",
+      "type": "string"
+     },
+     "text": {
+      "description": "The words: the prompt, the text or thinking, a tool call's input (JSON) or its result. At most 16 KB here; the run's log (AttachRunLog) keeps the whole of it.",
+      "type": "string"
+     },
+     "tokensCached": {
+      "format": "int64",
+      "type": "string"
+     },
+     "tokensIn": {
+      "description": "Tokens: a turn's end has its totals and cost; text, thinking and a tool call have the usage of the model call they came from (the same on each of that call's events: count it once per `request`). In is new input plus what it wrote to the cache; cached is what it read back from it.",
+      "format": "int64",
+      "type": "string"
+     },
+     "tokensOut": {
+      "format": "int64",
+      "type": "string"
+     },
+     "tool": {
+      "description": "A tool call's and its result's: the tool's name, and the id that pairs them.",
+      "type": "string"
+     },
+     "withheld": {
+      "description": "Its words are kept from you: `text` is unset. A run's words (its prompt, text, thinking, tool inputs and results) are for the person whose agent it is and the workspace's owners and admins, since a run in a public thread can read a DM or a private channel. Everyone else who sees its thread gets the rest: kinds, tools, timings, tokens, cost.",
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "RunEventKind": {
+    "description": "Known values: KIND_UNSPECIFIED, KIND_PROMPT, KIND_TEXT, KIND_THINKING, KIND_TOOL_CALL, KIND_TOOL_RESULT, KIND_TURN_END, KIND_SYSTEM",
+    "type": "string"
+   },
    "RunId": {
     "properties": {
      "value": {
@@ -16258,6 +16465,27 @@
    "RunItemHow": {
     "description": "Known values: HOW_UNSPECIFIED, HOW_THREAD, HOW_CHANGED, HOW_MENTIONED",
     "type": "string"
+   },
+   "RunLog": {
+    "description": "A run's whole log, gzipped, kept in the workspace's bytes (MB-669): what its events' cut text leaves out.",
+    "properties": {
+     "attachedAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "bytes": {
+      "description": "Its size, gzipped.",
+      "format": "int64",
+      "type": "string"
+     },
+     "run": {
+      "$ref": "#/components/schemas/RunId"
+     },
+     "sha256": {
+      "type": "string"
+     }
+    },
+    "type": "object"
    },
    "RunState": {
     "description": "Known values: STATE_UNSPECIFIED, STATE_RUNNING, STATE_CANCELLING, STATE_DONE, STATE_FAILED, STATE_CANCELLED",
@@ -16502,6 +16730,69 @@
      },
      "thread": {
       "$ref": "#/components/schemas/Thread"
+     }
+    },
+    "type": "object"
+   },
+   "SearchTracesRequest": {
+    "properties": {
+     "page": {
+      "$ref": "#/components/schemas/PageRequest",
+      "description": "At most 100 a page; 20 unless you say."
+     },
+     "query": {
+      "description": "Words, with filters.",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "type": "object"
+   },
+   "SearchTracesResponse": {
+    "properties": {
+     "hits": {
+      "items": {
+       "$ref": "#/components/schemas/SearchTracesResponseHit"
+      },
+      "type": "array"
+     },
+     "page": {
+      "$ref": "#/components/schemas/PageInfo"
+     }
+    },
+    "type": "object"
+   },
+   "SearchTracesResponseHit": {
+    "properties": {
+     "agent": {
+      "$ref": "#/components/schemas/MemberId",
+      "description": "Its run's agent, thread and when."
+     },
+     "at": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/RunEventKind"
+     },
+     "run": {
+      "$ref": "#/components/schemas/RunId"
+     },
+     "seq": {
+      "format": "int64",
+      "type": "string"
+     },
+     "snippet": {
+      "description": "The matching words, with a little either side.",
+      "type": "string"
+     },
+     "thread": {
+      "$ref": "#/components/schemas/ThreadId"
+     },
+     "tool": {
+      "type": "string"
      }
     },
     "type": "object"
@@ -18759,6 +19050,33 @@
     "description": "Known values: TONE_UNSPECIFIED, TONE_NEUTRAL, TONE_GOOD, TONE_WARN, TONE_BAD, TONE_INFO",
     "type": "string"
    },
+   "Trace": {
+    "description": "A thread's (or a run's) agent work as a waterfall, from core (MB-669): GetTrace's answer.",
+    "properties": {
+     "view": {
+      "$ref": "#/components/schemas/WaterfallView"
+     }
+    },
+    "type": "object"
+   },
+   "TracesHeldFrame": {
+    "description": "The traces an app shows now (MB-669), sent again whenever that changes: core sends Event.run_events only for these runs and threads' runs, so a run's live words reach just the screens showing its trace. Empty: none.",
+    "properties": {
+     "runs": {
+      "items": {
+       "$ref": "#/components/schemas/RunId"
+      },
+      "type": "array"
+     },
+     "threads": {
+      "items": {
+       "$ref": "#/components/schemas/ThreadId"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
    "TracesView": {
     "properties": {
      "days": {
@@ -18785,6 +19103,7 @@
     "type": "object"
    },
    "TracesViewRow": {
+    "description": "A thread's trace in the list: core's routes for the traces list and search come from its pattern (MB-669).",
     "properties": {
      "agents": {
       "description": "Every agent that worked in it, the first to start first.",
@@ -31966,6 +32285,174 @@
     ]
    }
   },
+  "/v1/workspaces/{workspace}/runs/{run}/events": {
+   "get": {
+    "operationId": "listRunEvents",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "run",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Only these kinds.",
+      "in": "query",
+      "name": "kinds",
+      "required": false,
+      "schema": {
+       "items": {
+        "$ref": "#/components/schemas/RunEventKind"
+       },
+       "type": "array"
+      }
+     },
+     {
+      "description": "The page after this one: the `next` of the last.",
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "How many at most.",
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "format": "int32",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ListRunEventsResponse"
+        }
+       }
+      },
+      "description": "ListRunEventsResponse"
+     }
+    },
+    "summary": "A run's events in order: what its agent wrote and thought, each tool call and its result, and what it cost. Whoever can see the run's thread; the words only for the person whose agent it is and the workspace's owners and admins (RunEvent.withheld for everyone else).",
+    "tags": [
+     "TraceService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/runs/{run}/events:append": {
+   "post": {
+    "operationId": "appendRunEvents",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "run",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AppendRunEventsRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AppendRunEventsResponse"
+        }
+       }
+      },
+      "description": "AppendRunEventsResponse"
+     }
+    },
+    "summary": "The node that runs a run sends its events as they happen, secrets already masked. Sending the same seq again keeps the first: a retry is safe.",
+    "tags": [
+     "TraceService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/runs/{run}/log:attach": {
+   "post": {
+    "operationId": "attachRunLog",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "run",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AttachRunLogRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AttachRunLogResponse"
+        }
+       }
+      },
+      "description": "AttachRunLogResponse"
+     }
+    },
+    "summary": "The run's whole log, gzipped, once it ends: what the events' cut text leaves out.",
+    "tags": [
+     "TraceService"
+    ]
+   }
+  },
   "/v1/workspaces/{workspace}/runs/{run}:stop": {
    "post": {
     "operationId": "stopRun",
@@ -34501,6 +34988,194 @@
     "summary": "What you did on one of core's sections, as a block's input: on todos check, uncheck, add, edit, move and delete; on needs_you swipe (done); on pinned swipe (unpin) or delete. Answers that section again, or 422 `refused` with why, and the app puts back what it showed.",
     "tags": [
      "TodayService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/trace": {
+   "get": {
+    "operationId": "getTrace",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "A thread's agent work: each run woken in it, and the helpers they spawned.",
+      "in": "query",
+      "name": "thread",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "One run.",
+      "in": "query",
+      "name": "run",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "A thread's: only work from then on, and until then. Unset: its last day of agent work.",
+      "in": "query",
+      "name": "since",
+      "required": false,
+      "schema": {
+       "format": "date-time",
+       "type": "string"
+      }
+     },
+     {
+      "description": "",
+      "in": "query",
+      "name": "until",
+      "required": false,
+      "schema": {
+       "format": "date-time",
+       "type": "string"
+      }
+     },
+     {
+      "description": "The Live pane's short form: no stat tiles, folded to agents.",
+      "in": "query",
+      "name": "compact",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/GetTraceResponse"
+        }
+       }
+      },
+      "description": "GetTraceResponse"
+     }
+    },
+    "summary": "A thread's agent work as a waterfall (or one run's): agents, their runs, and each run's model and tool calls, from every machine. Spans' input and output only for those who may read the runs' words. To follow it live, an app names it in its stream's `traces_held`.",
+    "tags": [
+     "TraceService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/traces": {
+   "get": {
+    "operationId": "listTraces",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "How far back: 7 days unless you say.",
+      "in": "query",
+      "name": "days",
+      "required": false,
+      "schema": {
+       "format": "int32",
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Only threads this agent worked in.",
+      "in": "query",
+      "name": "agent",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "The page after this one: the `next` of the last.",
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "How many at most.",
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "format": "int32",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ListTracesResponse"
+        }
+       }
+      },
+      "description": "ListTracesResponse"
+     }
+    },
+    "summary": "The traces list: a row per thread agents worked in, running ones first, then the last days'.",
+    "tags": [
+     "TraceService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/traces:search": {
+   "post": {
+    "operationId": "searchTraces",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SearchTracesRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SearchTracesResponse"
+        }
+       }
+      },
+      "description": "SearchTracesResponse"
+     }
+    },
+    "summary": "Run events whose words match, best first: words and meaning, over the runs whose words you may read (your agents', or every run for the workspace's owners and admins). Filters in the query as in search (from:@agent, in:#channel, before:, after:), and is:<kind> (is:tool_result).",
+    "tags": [
+     "TraceService"
     ]
    }
   },

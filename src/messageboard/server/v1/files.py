@@ -37,7 +37,7 @@ from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
 from .. import audit, board
 from .. import db as core_db
-from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
+from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, once
 from .models import (FileOut, LinkOut, NewFile, NewNote, NewVersion, NoteChanges, NoteOut, Page, PostInThread, RenditionOut,
                      StartUpload,
@@ -370,9 +370,10 @@ def finish_through_core(c: sqlite3.Connection, ctx, w: Workspace, up: sqlite3.Ro
             openapi_extra={"requestBody": {"required": True, "content": {
                 "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}})
 async def send_upload(upl: str, request: Request, offset: int = Query(ge=0, description="= `received`"),
-                      w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+                      w: Workspace = Depends(workspace), p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
     """Bytes for an upload through core, from `offset` (what it has received). The last byte
-    finishes it: `done`."""
+    finishes it: `done`. A node's too, between its CreateUpload and CompleteUpload (a run's log, MB-669): only
+    bytes for an upload already started in this workspace, which is all this route takes."""
     ctx = request.app.state.ctx
     up = upload_row(c, w, upl)
     if up["s3_upload_id"]:
