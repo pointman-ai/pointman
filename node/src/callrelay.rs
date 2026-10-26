@@ -20,6 +20,11 @@
 //!   Every frame is numbered (`n`) on whichever path it goes, and taken once and in order. A stream that isn't up within
 //!   [`DIRECT_WITHIN`] of `joined` is let go; one that drops sends what it hadn't had acked through core, and the
 //!   session carries on there. Until a stream is up, frames go through core, as before.
+//! - **What's shared** (VOICE-33, call-video.md "Agents on another machine"): a say's frames (`shown`) and the agent's
+//!   `look` and its answer go on the direct stream only. A say that goes through core, a resend after falling back
+//!   included, carries its captions as lines before the words, each frame's as the line that it can't reach the agent
+//!   ([`call_sight::for_core`]); a look with no direct stream is answered so at once. Looks go unnumbered, as hello
+//!   and ack do, so one lost with a stream leaves no gap.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -36,6 +41,7 @@ use crate::extensions::wire::{
     self, agents_left_request, agents_tool_request, AgentsJoinResponse, AgentsLeftRequest, AgentsTextRequest,
     AgentsToolRequest, AgentsTurnRequest,
 };
+use crate::call_sight::{self, Sight};
 use crate::extensions::{BoxFuture, LiveCalls};
 use crate::runs::{LiveNote, LiveOut};
 use crate::stream::Stream;
@@ -115,6 +121,11 @@ pub struct Relay {
     /// Each direct stream's number, so one that's gone can't touch the one after it.
     streams: AtomicU64,
     state: Mutex<State>,
+    /// What agents see of the calls hosted here, for the looks of agents relayed in (VOICE-33).
+    sight: OnceLock<Arc<Sight>>,
+    /// The agent's node: its sessions' looks waiting for the call's node's answer, by their id.
+    looks: Mutex<HashMap<u64, (Key, oneshot::Sender<cr::Looked>)>>,
+    look_ids: AtomicU64,
 }
 
 #[derive(Default)]
@@ -151,10 +162,10 @@ struct Link {
 }
 
 impl Link {
-    /// The direct stream's gone: it's let go, and what it hadn't acked goes again (through core).
+    /// The direct stream's gone: it's let go, and what it hadn't acked goes again (through core, without frames).
     fn fall_back(&mut self) -> Vec<pb::CallRelayFrame> {
         self.direct = None;
-        self.unacked.drain(..).collect()
+        self.unacked.drain(..).map(for_core).collect()
     }
 }
 
@@ -177,6 +188,18 @@ enum Here {
         leave: bool,
     },
     Live(i64),
+}
+
+/// A frame as it may go through core, which never carries what's shared (VOICE-33): a say's captions become lines
+/// before its words, its frames the line that they can't reach the agent.
+fn for_core(mut f: pb::CallRelayFrame) -> pb::CallRelayFrame {
+    if let Some(cr::Op::Say(s)) = &mut f.op {
+        if !s.shown.is_empty() {
+            let shown = std::mem::take(&mut s.shown);
+            s.text = call_sight::for_core(std::mem::take(&mut s.text), shown);
+        }
+    }
+    f
 }
 
 fn key_of(f: &pb::CallRelayFrame) -> Key {
@@ -232,7 +255,21 @@ fn reason_word(r: Option<agents_left_request::Reason>) -> &'static str {
 
 impl Relay {
     pub fn new(wire: Arc<dyn Wire>, local: Arc<dyn LiveCalls>) -> Arc<Relay> {
-        Arc::new(Relay { wire, local, direct: OnceLock::new(), streams: AtomicU64::new(0), state: Mutex::default() })
+        Arc::new(Relay {
+            wire,
+            local,
+            direct: OnceLock::new(),
+            streams: AtomicU64::new(0),
+            state: Mutex::default(),
+            sight: OnceLock::new(),
+            looks: Mutex::default(),
+            look_ids: AtomicU64::new(0),
+        })
+    }
+
+    /// The calls' shares, for the looks of agents relayed in (VOICE-33).
+    pub fn set_sight(&self, sight: Arc<Sight>) {
+        let _ = self.sight.set(sight);
     }
 
     /// Sessions go direct from now on, over `direct` (VOICE-28).
@@ -265,7 +302,7 @@ impl Relay {
 
     /// One frame from core.
     pub fn take(self: Arc<Self>, f: pb::CallRelayFrame) {
-        if matches!(f.op, Some(cr::Op::Hello(_) | cr::Op::Ack(_))) {
+        if matches!(f.op, Some(cr::Op::Hello(_) | cr::Op::Ack(_) | cr::Op::Look(_) | cr::Op::Looked(_))) {
             return debug!("call relay {:?}: a direct stream's frame through core; dropped", key_of(&f));
         }
         for f in self.sequence(f) {
@@ -326,8 +363,10 @@ impl Relay {
             }
             cr::Op::Hello(_) | cr::Op::Ack(_) => debug!("call relay {key:?}: a direct stream's frame out of place"),
             cr::Op::Say(s) => self.here_do(&key, "say", move |local, live| {
-                Box::pin(async move { local.say(live, s.text.clone()).await })
+                Box::pin(async move { local.say(live, s.text, s.shown).await })
             }),
+            cr::Op::Look(l) => self.look_here(key, l),
+            cr::Op::Looked(l) => self.looked(&key, l),
             cr::Op::Interrupt(_) => {
                 self.here_do(&key, "interrupt", |local, live| Box::pin(async move { local.interrupt(live).await }))
             }
@@ -645,6 +684,7 @@ impl Relay {
                 }
             }
         };
+        let f = for_core(f);
         if !again.is_empty() {
             info!("call {}: @{}'s direct stream is gone; {} frame(s) again through core", key.0, key.1, again.len());
         }
@@ -654,9 +694,20 @@ impl Relay {
         self.wire.send(f)
     }
 
+    /// One of a session's frames only on its direct stream, unnumbered, never kept or resent (a look and its answer).
+    /// False with no stream up.
+    fn send_direct(&self, key: &Key, op: impl Into<cr::Op>) -> bool {
+        let st = self.state.lock().unwrap();
+        match st.links.get(key).and_then(|l| l.direct.as_ref()) {
+            Some((tx, _)) => tx.send(frame(key, op)).is_ok(),
+            None => false,
+        }
+    }
+
     /// The session's over: its count goes, and its direct stream closes with it.
     fn end_link(&self, key: &Key) {
         self.state.lock().unwrap().links.remove(key);
+        self.looks.lock().unwrap().retain(|_, (k, _)| k != key);
     }
 
     // ------------------------------------------------------------------ the direct path (VOICE-28)
@@ -824,8 +875,75 @@ impl Relay {
         }
     }
 
+    // ------------------------------------------------------------------ looks (VOICE-33)
+
+    /// The call's node: a relayed agent's look, answered on its direct stream from the call's shares.
+    fn look_here(self: Arc<Self>, key: Key, l: cr::Look) {
+        let live = self.state.lock().unwrap().away.iter().find(|(_, a)| a.key == key).map(|(live, _)| *live);
+        let (Some(live), Some(sight)) = (live, self.sight.get().cloned()) else {
+            return debug!("call relay {key:?}: a look for no session here");
+        };
+        let share = l.share.as_option().map(|s| s.value.clone());
+        let region = l.region.as_option().map(|r| call_sight::Region::new(r.x, r.y, r.w, r.h));
+        tokio::spawn(async move {
+            let store = sight.store(&key.0);
+            let got = match region.transpose() {
+                Err(why) => Err(why),
+                Ok(region) => {
+                    let now = std::time::Instant::now();
+                    let s = sight.clone();
+                    let look = move || s.look(live, store.as_deref(), share.as_deref(), region, now);
+                    tokio::task::spawn_blocking(look).await.unwrap_or_else(|e| Err(format!("looking: {e}")))
+                }
+            };
+            let looked = match got {
+                Ok(shown) => cr::Looked { id: l.id, shown, ..Default::default() },
+                Err(why) => cr::Looked { id: l.id, error: Some(why), ..Default::default() },
+            };
+            if !self.send_direct(&key, looked) {
+                debug!("call relay {key:?}: look {}'s answer, with no direct stream to send it on", l.id);
+            }
+        });
+    }
+
+    /// The agent's node: the call's node's answer to one of its sessions' looks.
+    fn looked(&self, key: &Key, l: cr::Looked) {
+        match self.looks.lock().unwrap().remove(&l.id) {
+            Some((k, answer)) if &k == key => {
+                let _ = answer.send(l);
+            }
+            _ => debug!("call relay {key:?}: an answer to look {} nobody's waiting for", l.id),
+        }
+    }
+
+    /// The agent's node: one of its sessions' looks, asked of its call's node on the direct stream, never through
+    /// core.
+    async fn look_away(&self, key: Key, mut ask: cr::Look) -> Result<Vec<cr::Shown>, String> {
+        let unreachable = || "what's shared in the call can't reach you right now".to_string();
+        ask.id = self.look_ids.fetch_add(1, Ordering::Relaxed) + 1;
+        let (tx, rx) = oneshot::channel();
+        self.looks.lock().unwrap().insert(ask.id, (key.clone(), tx));
+        let id = ask.id;
+        if !self.send_direct(&key, ask) {
+            self.looks.lock().unwrap().remove(&id);
+            return Err(unreachable());
+        }
+        match tokio::time::timeout(call_sight::LOOK_WAIT, rx).await {
+            Ok(Ok(l)) => match l.error {
+                Some(why) => Err(why),
+                None => Ok(l.shown),
+            },
+            Ok(Err(_)) => Err(unreachable()),
+            Err(_) => {
+                self.looks.lock().unwrap().remove(&id);
+                Err(unreachable())
+            }
+        }
+    }
+
     /// The stream dropped: every relayed session ends, here and there.
     pub fn dropped(&self, why: &str) {
+        self.looks.lock().unwrap().clear();
         let (asked, away, here) = {
             let mut st = self.state.lock().unwrap();
             // their direct streams go with them
@@ -869,11 +987,18 @@ impl LiveCalls for Relay {
         })
     }
 
-    fn say(&self, live: i64, text: String) -> BoxFuture<'_, Result<(), String>> {
+    fn say(&self, live: i64, text: String, shown: Vec<cr::Shown>) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async move {
-            let Some(key) = self.away(live) else { return self.local.say(live, text).await };
-            self.relayed(&key, cr::Say { text, ..Default::default() })
+            let Some(key) = self.away(live) else { return self.local.say(live, text, shown).await };
+            self.relayed(&key, cr::Say { text, shown, ..Default::default() })
         })
+    }
+
+    fn sees(&self, live: i64) -> bool {
+        match self.away(live) {
+            Some(key) => self.state.lock().unwrap().links.get(&key).is_some_and(|l| l.direct.is_some()),
+            None => self.local.sees(live),
+        }
     }
 
     fn interrupt(&self, live: i64) -> BoxFuture<'_, Result<(), String>> {
@@ -896,6 +1021,17 @@ impl LiveCalls for Relay {
             }
             Ok(())
         })
+    }
+}
+
+/// Looks of this machine's sessions in calls hosted elsewhere go to the call's node (VOICE-33).
+impl call_sight::Away for Relay {
+    fn look(&self, live: i64, ask: cr::Look) -> Option<BoxFuture<'_, Result<Vec<cr::Shown>, String>>> {
+        let key = self.state.lock().unwrap().here.iter().find_map(|(k, h)| match h {
+            Here::Live(l) if *l == live => Some(k.clone()),
+            _ => None,
+        })?;
+        Some(Box::pin(self.look_away(key, ask)))
     }
 }
 

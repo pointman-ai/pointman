@@ -107,6 +107,18 @@ pub fn user_line(text: &str) -> String {
     line
 }
 
+/// A call's turn as one user message (VOICE-33): what's shared first, each caption with its image after it, then the
+/// words; the words alone when nothing is.
+pub fn user_line_shown(text: &str, shown: &[crate::types::pointman::v1::call_relay_frame::Shown]) -> String {
+    if shown.is_empty() {
+        return user_line(text);
+    }
+    let content = crate::call_sight::content(text, shown);
+    let mut line = json!({"type": "user", "message": {"role": "user", "content": content}}).to_string();
+    line.push('\n');
+    line
+}
+
 /// What a run's stream says so far, read by its client's spec ([`ClientSpec::events`]): steps, what it's doing now,
 /// and its result once it has one.
 #[derive(Clone)]
@@ -1508,10 +1520,25 @@ impl Runs {
     }
 
     /// Words into a live session, mid-turn too: during a tool they reach it at the tool's result, in that turn;
-    /// while it only writes, at its turn's end (measured, docs/dev/call.md).
-    pub async fn say(&self, run_id: i64, text: &str) -> Result<(), String> {
+    /// while it only writes, at its turn's end (measured, docs/dev/call.md). What's shared in its call goes before
+    /// them, in the same message (docs/dev/call-video.md).
+    pub async fn say(
+        &self,
+        run_id: i64,
+        text: &str,
+        shown: &[crate::types::pointman::v1::call_relay_frame::Shown],
+    ) -> Result<(), String> {
         let (open, input, _, _) = self.live_input(run_id)?;
-        self.say_to(run_id, text, open, input).await.map(|_| ())
+        if !open.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(format!("run {run_id} has finished its turn"));
+        }
+        self.write_line(run_id, user_line_shown(text, shown).trim_end().to_string(), open, input).await
+    }
+
+    /// The live session `handle` has going, if it has one: its run (a call's, VOICE-33's `look`).
+    pub fn live_session(&self, handle: &str) -> Option<i64> {
+        let live = self.live.lock().unwrap();
+        live.iter().find(|(_, l)| l.handle == handle && l.out.is_some()).map(|(id, _)| *id)
     }
 
     /// A live session's turn stopped now (a barge-in): the session goes on, and its turn's `agents.turn` comes with
