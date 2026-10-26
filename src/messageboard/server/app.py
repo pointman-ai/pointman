@@ -2045,11 +2045,27 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     """
     ctx.note_select = NOTE_SELECT
 
+    def seen_files(conn, p: Principal) -> tuple[str, list]:
+        """SQL over assets `a` and projects `p` for the files `p` may see (MB-653): in a workspace they're in, and seen
+        there as /v1's file and note routes see them (v1/files.py's seen_where), workspace by workspace."""
+        from .v1.files import seen_where
+
+        conds, args = [], []
+        for (ws,) in conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ? ORDER BY workspace_id",
+                                  (p.member_id,)):
+            cond, more = seen_where(SimpleNamespace(id=ws), p)
+            conds.append(f"({cond})")
+            args += more
+        return "(" + (" OR ".join(conds) or "false") + ")", args
+
     @app.get("/api/notes")
     def list_notes(asset_id: int | None = None, open: bool | None = None, since: float | None = None,
                    include_deleted: bool = False, limit: int = Query(500, le=5000),
                    p: Principal = Depends(viewer), conn=Depends(get_db)):
-        where, args = [], []
+        """The notes on files the caller can see, in the workspaces they're in (MB-653; also /v1/node/notes, which
+        the Resolve and dailies extensions read)."""
+        seen, args = seen_files(conn, p)
+        where = [seen]
         if asset_id is not None:
             where.append("n.asset_id = ?")
             args.append(asset_id)
@@ -2067,9 +2083,16 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.post("/api/assets/{asset_id}/notes")
     def add_note(asset_id: int, body: NoteIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        a = conn.execute("SELECT * FROM assets WHERE id = ?", (asset_id,)).fetchone()
+        """A note on a file the caller can see, in a workspace they're in, unless they're its guest (MB-653, as
+        /v1's CreateNote)."""
+        seen, args = seen_files(conn, p)
+        a = conn.execute(f"""SELECT wm.role FROM assets a JOIN projects p ON p.id = a.project_id
+                             JOIN workspace_members wm ON wm.workspace_id = p.workspace_id AND wm.member_id = ?
+                             WHERE a.id = ? AND {seen}""", (p.member_id, asset_id, *args)).fetchone()
         if a is None:
             raise HTTPException(404, "no such asset")
+        if a["role"] == "guest":
+            raise HTTPException(403, "guests can't add notes")
         with db.transaction(conn):
             nid = board.add_note(conn, asset_id, p.member_id, p.handle, body.body, version_id=body.version_id,
                                  timecode=body.timecode, x=body.x, y=body.y)
