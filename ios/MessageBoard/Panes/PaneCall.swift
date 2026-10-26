@@ -439,6 +439,8 @@ final class CallFeed {
     let machine: String
 
     static var noPathAfter: Duration = .seconds(10)
+    /// the call's log (the sound's category): each try that found no path, and why
+    static let log = Logger(subsystem: "ai.aurelio.messageboard", category: "call")
     /// an iroh path gets an empty frame this often, and goes after this long unheard
     static var pingEvery: TimeInterval = 5
     static var silence: TimeInterval = 15
@@ -612,7 +614,8 @@ final class CallFeed {
         let said = reasons.isEmpty ? "nowhere to try" : reasons.joined(separator: " · ")
         if said != pathProblem { pathProblem = said }
         let pane = paneID, machine = machine, tries = tries
-        CallSound.log.info("CALL \(pane, privacy: .public) no path to \(machine, privacy: .public) (try \(tries + 1)): \(said, privacy: .public)")
+        let n = tries + 1
+        Self.log.info("CALL \(pane, privacy: .public) no path to \(machine, privacy: .public) (try \(n)): \(said, privacy: .public)")
     }
 
     /// Again after 1, 2 and 4 s, then every 5 s while it's open.
