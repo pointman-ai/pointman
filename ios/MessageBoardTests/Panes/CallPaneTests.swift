@@ -653,6 +653,26 @@ final class CallPaneTests: XCTestCase {
         feed.stop()
     }
 
+    /// An `opened` with no `direct`, or none this app can use, says the node sent nowhere to try (callprobe, 21260
+    /// [22076]: its core turned the relay away and the line said only "No direct path").
+    func testOpenedWithNoAddressSaysSo() async throws {
+        CallFeed.ownAddresses = { [] }
+        CallFeed.noPathAfter = .milliseconds(200)
+        let net = FakeCallNet(key: Self.key, pane: "pane_40")
+        let none = feed(net)
+        none.opened(Self.opened(addrs: []))
+        XCTAssertEqual(none.pathProblem, "the node sent no address")
+        try await waitFor { none.noPath }
+        XCTAssertEqual(none.line(), "No direct path to mac-m4 · the node sent no address")
+        none.stop()
+
+        let unusable = feed(net)
+        unusable.opened(Self.opened(addrs: ["10.9.9.9"], port: 0))
+        try await waitFor { unusable.noPath }
+        XCTAssertEqual(unusable.line(), "No direct path to mac-m4 · the node sent no address this app can use")
+        unusable.stop()
+    }
+
     /// Each place that didn't attach says why (VOICE-22: James's first call said only "No direct path"): no answer by its
     /// deadline, not connecting, or its node turning the attach away. Another place's win says nothing.
     func testEachPlaceSaysWhyItFailed() async throws {

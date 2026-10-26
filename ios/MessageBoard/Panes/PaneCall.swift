@@ -418,8 +418,8 @@ final class CallFeed {
     private(set) var path: TermPath?
     /// none attached for `noPathAfter` since it opened or the last one dropped: it says so, and keeps trying
     private(set) var noPath = false
-    /// why the last try at a path didn't attach, each place and its reason (`iroh: no answer in 8 s`): on the call's
-    /// line while there's no path, and in the call log (VOICE-22). nil once one attaches.
+    /// why the last try at a path didn't attach, each place and its reason (`iroh: no answer in 8 s`), or that the node
+    /// sent nowhere to try: on the call's line while there's no path, and in the call log (VOICE-22). nil once one attaches.
     private(set) var pathProblem: String?
     private(set) var info: CallInfo?
     /// what the call's events have said
@@ -489,6 +489,9 @@ final class CallFeed {
         guard !stopped else { return }
         info = CallInfo(opened.call)
         direct = DirectInfo(opened.direct)
+        // nowhere to try until a `direct` control brings somewhere (callprobe, 21260 [22076]: a core that turned the
+        // relay away sent none, and the line said only "No direct path")
+        if direct == nil { say(opened.direct == nil ? "the node sent no address" : "the node sent no address this app can use") }
         if let info { startSound(info) } else { soundProblem = "This call's sound isn't one this app can play." }
         startNoPathClock()
         attachSoon()
@@ -611,11 +614,14 @@ final class CallFeed {
 
     /// A try at every place that came to nothing: why, on the call's line and in its log.
     private func failed(_ reasons: [String]) {
-        let said = reasons.isEmpty ? "nowhere to try" : reasons.joined(separator: " · ")
+        say(reasons.isEmpty ? "nowhere to try" : reasons.joined(separator: " · "), attempt: tries + 1)
+    }
+
+    /// Why there's no path, on the call's line and in its log: a try's places, or none to try.
+    private func say(_ said: String, attempt n: Int? = nil) {
         if said != pathProblem { pathProblem = said }
-        let pane = paneID, machine = machine, tries = tries
-        let n = tries + 1
-        Self.log.info("CALL \(pane, privacy: .public) no path to \(machine, privacy: .public) (try \(n)): \(said, privacy: .public)")
+        let pane = paneID, machine = machine, tried = n.map { " (try \($0))" } ?? ""
+        Self.log.info("CALL \(pane, privacy: .public) no path to \(machine, privacy: .public)\(tried, privacy: .public): \(said, privacy: .public)")
     }
 
     /// Again after 1, 2 and 4 s, then every 5 s while it's open.
