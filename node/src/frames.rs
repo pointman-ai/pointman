@@ -860,6 +860,10 @@ pub fn call_relay(v: &Value) -> Option<pb::CallRelayFrame> {
         agent: text(d.get("agent")?)?,
         ..Default::default()
     };
+    // VOICE-28: the sender's count of its frames in the session; none, or 0, for core's own
+    if let Some(v) = d.get("n").filter(|v| !falsy(v)) {
+        out.n = int(v)?;
+    }
     let seq = || int::<i64>(d.get("seq")?);
     let op: cr::Op = match d.get("op").and_then(Value::as_str)? {
         "join" => {
@@ -870,8 +874,16 @@ pub fn call_relay(v: &Value) -> Option<pb::CallRelayFrame> {
             if let Some(v) = given(d, "effort") {
                 j.effort = Some(text(v)?);
             }
+            if let Some(v) = given(d, "direct") {
+                j.direct = direct(v)?.into();
+            }
+            if let Some(v) = given(d, "secret") {
+                j.secret = Some(bytes(v)?);
+            }
             j.into()
         }
+        "hello" => cr::Hello { secret: bytes(d.get("secret")?)?, ..Default::default() }.into(),
+        "ack" => cr::Ack { n: int(d.get("acked")?)?, ..Default::default() }.into(),
         "joined" => {
             let mut j = cr::Joined { live: id!(RunId, text(d.get("live")?)?).into(), ..Default::default() };
             if let Some(v) = given(d, "voice") {
@@ -1127,11 +1139,26 @@ pub fn call_relay_out(r: &pb::CallRelayFrame) -> Option<Value> {
     out.insert("t".into(), "call_relay".into());
     out.insert("call".into(), r.call.value.clone().into());
     out.insert("agent".into(), r.agent.clone().into());
+    if r.n != 0 {
+        out.insert("n".into(), r.n.into());
+    }
     let word = match op {
         Op::Join(j) => {
             insert_some(&mut out, "instructions", j.instructions.clone());
             insert_some(&mut out, "effort", j.effort.clone());
+            if let Some(d) = j.direct.as_option() {
+                out.insert("direct".into(), direct_out(d));
+            }
+            insert_some(&mut out, "secret", j.secret.as_ref().map(|s| B64.encode(s)));
             "join"
+        }
+        Op::Hello(h) => {
+            out.insert("secret".into(), B64.encode(&h.secret).into());
+            "hello"
+        }
+        Op::Ack(a) => {
+            out.insert("acked".into(), a.n.into());
+            "ack"
         }
         Op::Joined(j) => {
             out.insert("live".into(), j.live.value.clone().into());

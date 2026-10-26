@@ -523,10 +523,19 @@ message PanesHeldFrame {
 // notifications (call.md, "Live sessions"), carried across. join, say, interrupt and leave are the host's; joined,
 // text, tool, turn and left the agent's node's; left is core's too. Core drops a frame from the wrong side, for a
 // call that isn't live, or for an agent it wasn't asked to bring in, and answers the sender with left.
+//
+// Direct first (VOICE-28, calls.md "The direct path"): the host's join carries its own direct path and a secret for
+// the session. The agent's node dials it over iroh and opens one stream for the session, and from then on both send
+// the session's frames there, as length-prefixed binary CallRelayFrames, not through core. Every frame a node sends
+// is numbered (`n`) and kept until the other side acks it, so when a direct stream drops (or never comes up), each
+// side resends what wasn't acked through core, and the receiver takes each frame once, in order.
 message CallRelayFrame {
   CallId call = 1 [(buf.validate.field).required = true];
   // The agent, by handle.
   string agent = 2 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  // The sending node's count of its frames in this session, from 1, on whichever path it goes: a receiver takes
+  // each n once and in order, holding one that's ahead until the gap fills. 0 for core's own (its left).
+  uint64 n = 12 [(buf.validate.field).uint64.lte = 9007199254740992];
   oneof op {
     // Start its live session for this call (agents.join).
     Join join = 3;
@@ -547,12 +556,29 @@ message CallRelayFrame {
     // Its session is gone: always the last for it. Core sends one when either node goes off the stream, or it
     // dropped a frame.
     Left left = 11;
+    // On a direct stream only, the agent's node's first: which session it's for (call, agent) and its secret.
+    Hello hello = 13;
+    // On a direct stream only, either side: the highest n it has taken in order, at least every 200 ms while frames
+    // come. The sender lets go of every frame up to it.
+    Ack ack = 14;
   }
 
   message Join {
     optional string instructions = 1 [(buf.validate.field).string.max_len = 16384];
     // low, medium, high, xhigh or max: a string, so a later level reaches an older reader.
     optional string effort = 2 [(buf.validate.field).string.max_len = 16];
+    // The host's own direct path, for the agent's node to dial: its iroh id, addresses and relay. Unset: the
+    // session stays on core.
+    optional DirectPath direct = 3;
+    // 32 random bytes the host makes for this session, which the agent's node presents in its hello. It travels
+    // only host → core → agent's node, on their streams to core; core passes it on and keeps none of it.
+    optional bytes secret = 4 [(buf.validate.field).bytes.len = 32];
+  }
+  message Hello {
+    bytes secret = 1 [(buf.validate.field).bytes.len = 32];
+  }
+  message Ack {
+    uint64 n = 1 [(buf.validate.field).uint64.lte = 9007199254740992];
   }
   message Joined {
     RunId live = 1 [(buf.validate.field).required = true];

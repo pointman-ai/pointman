@@ -12,7 +12,13 @@ sessions (`call.relay`, a kind with no job: VOICE-27), whether or not it hosts c
 no query. Anything else is dropped, and its sender gets `left {refused}` saying why. With no node on the stream at
 the other end, the sender gets `left {unreachable}`; with one there that can't take its part (an older node), `left
 {refused}`, saying which. Frames go on in the order core reads them from each stream;
-the engine orders a session's notifications by their `seq`."""
+the engine orders a session's notifications by their `seq`.
+
+Direct first (VOICE-28, calls.md "The direct path"): the host's `join` carries its direct path and a secret for the
+session, and once the agent's node has dialed it the session's frames go between the two nodes, not through core.
+Core passes each frame on whole, so `n`, `direct` and `secret` reach the other node as sent, and keeps none of them,
+in memory or in a log. Through core is the fallback, so `hello` and `ack`, the direct stream's own, are dropped here
+with a log line: never answered with `left`, which would end a live session for its receiver."""
 
 from __future__ import annotations
 
@@ -26,6 +32,7 @@ log = logging.getLogger(__name__)
 
 HOST_OPS = ("join", "say", "interrupt", "leave")
 AGENT_OPS = ("joined", "text", "tool", "turn", "left")
+DIRECT_OPS = ("hello", "ack")   # on the direct stream between the two nodes only (VOICE-28), never through core
 HOST_KIND = "call.start"        # a node that takes it hosts calls (VOICE-16)
 RELAY_KIND = "call.relay"       # no job: the node runs its agents' sessions for calls hosted elsewhere (VOICE-23/27)
 
@@ -92,6 +99,10 @@ class Relay:
         call, agent, op = str(msg.get("call") or ""), str(msg.get("agent") or "").lstrip("@").lower(), msg.get("op")
         if not node.bound or not node.machine or node.workspace_id is None:
             return await self.send(node, left(call, agent, "refused", "only a node bound to its machine relays a call"))
+        if op in DIRECT_OPS:    # misrouted: dropped, never `left` (it would end the session); no secret in the line
+            log.info("call relay: %s sent %s for @%s in %s through core: dropped, it's the direct stream's only",
+                     node.name, op, agent, call)
+            return
         key = (call, agent)
         if op == "join":
             why, session = await asyncio.to_thread(self.check_join, node, call, agent)
