@@ -58,7 +58,7 @@ struct McpServerListRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 McpServerRow(server: server, machines: machines, notRunning: McpText.notRunning(server, health: model.upkeep.machines))
                 if let problem {
-                    Text(problem).font(.caption).foregroundStyle(Tone.needsYou).padding(.leading, 24 + Space.m)
+                    Text(problem).font(.caption).foregroundStyle(Tone.needsYou).padding(.leading, ExtensionIcon.settingsSize + Space.m)
                 }
             }
             if McpText.needsSignIn(server, machines: machines) {
@@ -156,9 +156,8 @@ struct McpServerRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: Space.m) {
-            Image(systemName: server.transport == .stdio ? "terminal" : "globe")
-                .foregroundStyle(.secondary).frame(width: 24)
-                .accessibilityHidden(true)
+            // its monogram, as every row of Settings › Extensions has the marketplace's icon or one (EXT-89)
+            ExtensionIcon(url: nil, monogram: Marketplace.monogram(server.name, id: server.name), size: ExtensionIcon.settingsSize)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(server.name)

@@ -1,14 +1,18 @@
 import SwiftUI
 
-// The extensions manager, as VS Code's (James, thread 9921 [12540]): the workspace's installed extensions, then the
-// marketplace's, searched and filtered, and each one's page with what it can do before you install it. A panel kind on
-// the Mac and in Settings › Agents & Extensions; on the iPad and iPhone from Settings and the + menu's panes. Opened by
-// `pointman://extensions/{publisher}/{id}` (the website's Open in Pointman) on that extension's page.
+// The extensions manager, as VS Code's (James, thread 9921 [12540]): what the workspace has installed, each with its
+// icon, version, machines and any update; typing searches the marketplace, whose results take the list's place, each
+// Installed, Update or Install, and clearing the search brings the installed list back (thread 9921 [21896]: never both
+// lists at once). Browse shows the marketplace without words, only when asked. Each one's page says what it can do
+// before you install it. A panel kind on the Mac and in Settings › Agents & Extensions; on the iPad and iPhone from
+// Settings and the + menu's panes. Opened by `pointman://extensions/{publisher}/{id}` (the website's Open in Pointman)
+// on that extension's page.
 //
 // On the Mac it's the keyboard's (James, 5179 [5994]): typing searches as soon as it opens, ↑/↓ move from the field
-// too, Return opens; out of the field, keys.toml's extensions.* (j/k, l, h, I to install, U to update, ⌫ to remove,
-// T, C and S for tier, kind and sort, / back to the field) and any other letter is typed into the search. Wide, the
-// page shows beside the list, of the row the keys are on. Shared with the Mac.
+// too, Return opens, Esc clears the search back to the installed list; out of the field, keys.toml's extensions.* (j/k,
+// l, h, I to install, U to update, ⌫ to remove, B to browse, T, C and S for tier, kind and sort, / back to the field)
+// and any other letter is typed into the search. Wide, the page shows beside the list, of the row the keys are on.
+// Shared with the Mac.
 
 struct ExtensionsManager: View {
     @Environment(AppModel.self) private var model
@@ -17,7 +21,7 @@ struct ExtensionsManager: View {
     var start: String? = nil
     /// it takes the keys when this turns true (its panel got the focus), and when it shows with it true
     var focusWhen = true
-    /// set true to put the keys in its search, Browse showing (the Mac's ⇧⌘X): it sets it back to false
+    /// set true to put the keys in its search, the list showing (the Mac's ⇧⌘X): it sets it back to false
     var askSearch: Binding<Bool>? = nil
     /// Esc with nothing left to clear or close (a sheet's Done)
     var back: (() -> Void)? = nil
@@ -83,6 +87,11 @@ struct ExtensionsManager: View {
         // since it last asked (James, thread 9921 [14478]: resolve 0.3.0 here, 0.4.1 in core and on the machine)
         .task { await reload() }
         .onReceive(NotificationCenter.default.publisher(for: AppActivity.becameActive)) { _ in Task { await reload() } }
+        // one installed since (here or elsewhere): its publisher's cards, for its icon
+        .task(id: installedIDs) { await shop.loadOwned(model.extensions) }
+        #if DEBUG
+        .onChange(of: probeSeen, initial: true) { _, now in if ExtensionsProbe.on { ExtensionsProbe.seen = now } }
+        #endif
         .task(id: start) {
             guard let start, Marketplace.validPath(start) else { return }
             guard open != start else { return }             // its own page, kept by its panel
@@ -121,7 +130,8 @@ struct ExtensionsManager: View {
 
     private var browse: some View {
         VStack(spacing: 0) {
-            MarketplaceFilters(store: shop, focus: $focus, move: move, openHighlighted: openHighlighted, leave: leaveField)
+            MarketplaceFilters(store: shop, focus: $focus, move: move, openHighlighted: openHighlighted, leave: leaveField,
+                               clear: clearSearch)
                 .padding(.horizontal, Space.m).padding(.top, Space.m).padding(.bottom, Space.s)
             Divider()
             ScrollViewReader { proxy in
@@ -147,19 +157,52 @@ struct ExtensionsManager: View {
         }
     }
 
+    /// What's installed, or, searching, the marketplace's results: never both (James, thread 9921 [21896]).
     @ViewBuilder private var rowsList: some View {
+        if shop.isSearching {
+            results
+        } else {
+            installedList
+        }
+    }
+
+    @ViewBuilder private var installedList: some View {
         let installed = installedShown
-        if !installed.isEmpty {
-            header("Installed")
-            ForEach(installed, id: \.id) { e in
-                InstalledExtensionRow(ext: e, standing: installedStanding(e), on: highlighted == "installed:\(e.id)")
-                    .id("installed:\(e.id)")
-                    .contentShape(Rectangle())
-                    .onTapGesture { highlighted = "installed:\(e.id)"; openInstalled(e) }
-                Divider().padding(.leading, Space.m + MarketplaceCardRow.iconSize + Space.m)
+        HStack(alignment: .firstTextBaseline) {
+            header(installed.isEmpty ? "Installed" : "Installed · \(installed.count)")
+            Spacer(minLength: Space.s)
+            Button { startBrowsing() } label: {
+                Label("Browse", systemImage: "square.grid.2x2").font(.caption.weight(.medium))
+            }
+            .buttonStyle(.borderless)
+            .padding(.horizontal, Space.m).padding(.top, Space.m).padding(.bottom, Space.xs)
+            .accessibilityLabel("Browse the marketplace")
+            .accessibilityIdentifier("market-browse-all")
+        }
+        ForEach(installed, id: \.id) { e in
+            InstalledExtensionRow(ext: e, card: shop.card(for: e), standing: installedStanding(e),
+                                  working: shop.working[e.id] != nil, on: highlighted == "installed:\(e.id)")
+                .id("installed:\(e.id)")
+                .contentShape(Rectangle())
+                .onTapGesture { highlighted = "installed:\(e.id)"; openInstalled(e) }
+            Divider().padding(.leading, Space.m + MarketplaceCardRow.iconSize + Space.m)
+        }
+        Group {
+            if installed.isEmpty, let failure = model.extensionsFailure, model.extensions == nil {
+                Label("Can't load what's installed: \(failure.message)", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Tone.needsYou)
+            } else if installed.isEmpty, model.extensions == nil {
+                MarkLoader().controlSize(.small).frame(maxWidth: .infinity)
+            } else if installed.isEmpty {
+                Text("Nothing installed yet. Search the marketplace, or Browse it.").foregroundStyle(.secondary)
             }
         }
-        header(shop.query.words.isEmpty && shop.query.tiers.isEmpty && shop.query.kind == nil ? "Marketplace" : "Results")
+        .font(.callout)
+        .padding(Space.m)
+    }
+
+    @ViewBuilder private var results: some View {
+        header(shop.query.words.isEmpty ? "Marketplace" : "Results")
         ForEach(shop.cards) { card in
             MarketplaceCardRow(card: card, standing: Marketplace.standing(card, in: model.extensions),
                                working: shop.working[card.id] != nil, on: highlighted == "market:\(card.path)")
@@ -218,42 +261,69 @@ struct ExtensionsManager: View {
 
     // MARK: what's shown
 
-    /// The workspace's installed extensions, needing you first, while nothing's searched or filtered.
+    /// The workspace's installed extensions, needing you first.
     private var installedShown: [BoardV1.Extension] {
-        let q = shop.query
-        guard q.words.isEmpty, q.tiers.isEmpty, q.kind == nil else { return [] }
-        return ExtensionList.ordered(model.extensions ?? []).filter(Marketplace.isInstalled)
+        ExtensionList.ordered(model.extensions ?? []).filter(Marketplace.isInstalled)
     }
 
-    /// Where an installed one stands against the marketplace's card for it, if Browse has that card.
+    /// what's installed, as its cards are asked for again when it changes
+    private var installedIDs: [String] { installedShown.map(\.id) }
+
+    /// Where an installed one stands against the marketplace's card for it, if the index has one.
     private func installedStanding(_ e: BoardV1.Extension) -> Marketplace.Standing? {
-        shop.cards.first { $0.id == e.id }.map { Marketplace.standing($0, in: model.extensions) }
+        shop.card(for: e).map { Marketplace.standing($0, in: model.extensions) }
     }
 
-    /// The rows the keys move through, in order.
+    /// An installed one's page: its card's, else its repo's owner's and its id (none for an MCP server made here).
+    private func installedPath(_ e: BoardV1.Extension) -> String? {
+        shop.card(for: e)?.path ?? Marketplace.path(of: e)
+    }
+
+    /// The rows the keys move through, in order: what's installed, or the search's results.
     private var rowIDs: [String] {
-        installedShown.map { "installed:\($0.id)" } + shop.cards.map { "market:\($0.path)" }
+        shop.isSearching ? shop.cards.map { "market:\($0.path)" } : installedShown.map { "installed:\($0.id)" }
     }
 
-    /// The page of the highlighted row (wide: shown beside the list).
+    /// The page of the highlighted row (wide: shown beside the list), if it's one of the rows showing.
     private var highlightedPath: String? {
-        guard let id = highlighted ?? rowIDs.first else { return nil }
+        let ids = rowIDs
+        guard let id = highlighted.flatMap({ ids.contains($0) ? $0 : nil }) ?? ids.first else { return nil }
         if id.hasPrefix("market:") { return String(id.dropFirst(7)) }
         if id.hasPrefix("installed:"), let e = model.extensions?.first(where: { "installed:\($0.id)" == id }) {
-            return Marketplace.path(of: e)
+            return installedPath(e)
         }
         return nil
     }
+
+    #if DEBUG
+    private var probeSeen: ExtensionsProbe.Seen {
+        ExtensionsProbe.Seen(searching: shop.isSearching, browsing: shop.browsing, rows: rowIDs, highlighted: highlighted,
+                             icons: Dictionary(uniqueKeysWithValues: installedShown.map { ($0.id, shop.card(for: $0)?.icon ?? "") }))
+    }
+    #endif
 
     /// The online machines, an Install's choices.
     private var machines: [String] { Marketplace.machines(model) }
 
     // MARK: doing
 
-    /// The marketplace's list and the page showing, and the workspace's extensions, read again.
+    /// The marketplace's list (searching) and the page showing, the workspace's extensions, and their cards, read again.
     private func reload() async {
         shop.refresh()
         await model.refreshExtensions()
+        await shop.loadOwned(model.extensions)
+    }
+
+    /// Browse: the marketplace without words, its first row highlighted.
+    private func startBrowsing() {
+        shop.browse()
+        highlighted = nil
+    }
+
+    /// The search cleared: the installed list again, from its top.
+    private func clearSearch() {
+        shop.clear()
+        highlighted = nil
     }
 
     /// Its page, which takes the keys once it's drawn.
@@ -267,10 +337,10 @@ struct ExtensionsManager: View {
         Task { @MainActor in focus = .list }
     }
 
-    /// An installed one opens its marketplace page; one the index can't have (an MCP server you made, a client)
-    /// opens Settings › Agents & Extensions at its row.
+    /// An installed one opens its marketplace page; one the index can't have (an MCP server you made) opens
+    /// Settings › Agents & Extensions at its row.
     private func openInstalled(_ e: BoardV1.Extension) {
-        if let path = Marketplace.path(of: e) {
+        if let path = installedPath(e) {
             show(path)
         } else if let url = URL(string: "pointman://settings/agents#agents.extension.\(e.id)") {
             openURL(url)
@@ -278,7 +348,8 @@ struct ExtensionsManager: View {
     }
 
     private func openHighlighted() {
-        guard let id = highlighted ?? rowIDs.first else { return }
+        let ids = rowIDs
+        guard let id = highlighted.flatMap({ ids.contains($0) ? $0 : nil }) ?? ids.first else { return }
         highlighted = id
         if id.hasPrefix("market:") {
             show(String(id.dropFirst(7)))
@@ -300,9 +371,9 @@ struct ExtensionsManager: View {
         if at + by >= ids.count - 1 { Task { await shop.more() } }
     }
 
-    /// Esc in the field with nothing typed, or ↓ past it: the keys go to the list.
+    /// Esc in the field with nothing searched, or Tab: the keys go to the list.
     private func leaveField() {
-        if highlighted == nil { highlighted = rowIDs.first }
+        if highlighted.map({ !rowIDs.contains($0) }) ?? true { highlighted = rowIDs.first }
         focus = .list
     }
 
@@ -322,9 +393,14 @@ struct ExtensionsManager: View {
         case .act("extensions.last"): highlighted = rowIDs.last; return .handled
         case .act("extensions.open"): openHighlighted(); return .handled
         case .act("extensions.search"): focus = .field; return .handled
+        case .act("extensions.browse"): startBrowsing(); return .handled
+        // a filter or a sort asks for the marketplace (from the installed list: Browse, filtered or sorted)
         case .act("extensions.tier"): shop.query.tiers = MarketplaceFilters.nextTier(shop.query.tiers); shop.search(); return .handled
         case .act("extensions.kind"): shop.query.kind = MarketplaceFilters.nextKind(shop.query.kind); shop.search(); return .handled
-        case .act("extensions.sort"): shop.query.sort = MarketplaceFilters.nextSort(shop.query); shop.search(); return .handled
+        case .act("extensions.sort"):
+            shop.query.sort = MarketplaceFilters.nextSort(shop.query)
+            if shop.isSearching { shop.search() } else { startBrowsing() }
+            return .handled
         case .act("extensions.machine"): target = Marketplace.nextTarget(target, machines: machines); return .handled
         case .act("extensions.install"):
             if let card = highlightedCard { Task { await shop.install(card, on: target, model: model, machines: machines) } }
@@ -343,11 +419,7 @@ struct ExtensionsManager: View {
         case .pass:
             if press.key == .escape, press.phase == .down {
                 if open != nil { closePage(); return .handled }
-                if !shop.query.words.isEmpty || !shop.query.tiers.isEmpty || shop.query.kind != nil {
-                    shop.query = Marketplace.Query(sort: shop.query.sort)
-                    shop.search()
-                    return .handled
-                }
+                if shop.isSearching { clearSearch(); return .handled }
                 guard let back else { return .ignored }
                 back()
                 return .handled
@@ -363,13 +435,17 @@ struct ExtensionsManager: View {
         }
     }
 
-    /// The keys, at the foot of the list.
+    /// The keys, at the foot of the list: searching, the marketplace's; else the installed list's.
     private var hints: some View {
         func k(_ id: String) -> String { Marketplace.key(id) }
         var line = "\(k("extensions.next"))/\(k("extensions.previous")) Move · \(Keys.shared.label("extensions.open")) Open · "
-        line.append("\(k("extensions.install")) Install on \(target.isAll ? "every machine" : ExtensionList.list(target.names))")
-        line.append(" (\(k("extensions.machine")) picks) · \(k("extensions.tier")) Tier · \(k("extensions.kind")) Kind · \(k("extensions.sort")) Sort")
-        line.append(" · \(k("extensions.search")) Search")
+        if shop.isSearching {
+            line.append("\(k("extensions.install")) Install on \(target.isAll ? "every machine" : ExtensionList.list(target.names))")
+            line.append(" (\(k("extensions.machine")) picks) · \(k("extensions.tier")) Tier · \(k("extensions.kind")) Kind · \(k("extensions.sort")) Sort")
+            line.append(" · \(k("extensions.search")) Search · esc Installed")
+        } else {
+            line.append("\(k("extensions.update")) Update · \(k("extensions.browse")) Browse · \(k("extensions.search")) or type to Search")
+        }
         return Text(line)
             .font(.caption).foregroundStyle(.secondary).lineLimit(2)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -382,17 +458,26 @@ struct ExtensionsManager: View {
 
 // MARK: - the filters
 
-/// The search field, the tier and kind chips, and the sort.
+/// The search field and, searching, the tier and kind chips and the sort: they apply to the search, so the installed
+/// list has none.
 struct MarketplaceFilters: View {
     @Bindable var store: MarketplaceStore
     var focus: FocusState<ExtensionsManager.Focus?>.Binding
     let move: (Int) -> Void
     let openHighlighted: () -> Void
     let leave: () -> Void
+    /// the search, its filters and Browse cleared: the installed list again
+    let clear: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s) {
             field
+            if store.isSearching { filters }
+        }
+    }
+
+    private var filters: some View {
+        VStack(alignment: .leading, spacing: Space.s) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: Space.xs) {
                     ForEach(Marketplace.Tier.allCases, id: \.self) { tier in
@@ -420,7 +505,7 @@ struct MarketplaceFilters: View {
     private var field: some View {
         HStack(spacing: Space.s) {
             Image(systemName: "magnifyingglass").foregroundStyle(.tertiary)
-            TextField("Search extensions", text: $store.query.q)
+            TextField("Search the marketplace", text: $store.query.q)
                 .textFieldStyle(.plain)
                 .autocorrectionDisabled()
                 #if os(iOS)
@@ -428,21 +513,26 @@ struct MarketplaceFilters: View {
                 .submitLabel(.search)
                 #endif
                 .focused(focus, equals: .field)
-                .onChange(of: store.query.q) { _, _ in store.search(after: .milliseconds(250)) }
+                .onChange(of: store.query.q) { _, now in
+                    // emptied with nothing else asked: the installed list at once; else the words settle first
+                    store.search(after: now.trimmingCharacters(in: .whitespaces).isEmpty ? .zero : .milliseconds(250))
+                }
                 .onSubmit { openHighlighted() }
                 .onKeyPress(.downArrow) { move(1); return .handled }
                 .onKeyPress(.upArrow) { move(-1); return .handled }
+                // Esc: the search cleared, back to the installed list; with nothing searched, the keys to the list
                 .onKeyPress(.escape) {
-                    if !store.query.q.isEmpty { store.query.q = ""; return .handled }
+                    if store.isSearching { clear(); return .handled }
                     leave()
                     return .handled
                 }
                 .onKeyPress(.tab) { leave(); return .handled }
                 .accessibilityIdentifier("market-search")
-            if !store.query.q.isEmpty {
-                Button { store.query.q = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
+            if store.isSearching {
+                Button { clear() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("Clear the search")
+                    .accessibilityIdentifier("market-clear")
             }
         }
         .padding(.horizontal, Space.s)
@@ -551,20 +641,21 @@ struct MarketplaceCardRow: View {
     }
 }
 
-/// An installed extension, in the manager's Installed section: as its row in Settings › Extensions says it, at the
-/// version its machines run (`ExtensionList.version`), not the catalogue's newest.
+/// An installed extension, in the manager's installed list: its card's icon (its monogram where there's none), and as
+/// its row in Settings › Extensions says it, at the version its machines run (`ExtensionList.version`), not the
+/// catalogue's newest, with an update when the index has a newer one.
 struct InstalledExtensionRow: View {
     let ext: BoardV1.Extension
-    /// against the marketplace's card for it, if Browse has one
+    /// the marketplace's card for it, if the index has one
+    var card: Marketplace.Card? = nil
+    /// against that card
     let standing: Marketplace.Standing?
+    var working = false
     var on = false
 
     var body: some View {
         HStack(alignment: .top, spacing: Space.m) {
-            Image(systemName: ExtensionList.icon(ext)).font(.title3).foregroundStyle(.secondary)
-                .frame(width: MarketplaceCardRow.iconSize, height: MarketplaceCardRow.iconSize)
-                .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(Color.primary.opacity(0.05)))
-                .accessibilityHidden(true)
+            ExtensionIcon(ext, card: card, size: MarketplaceCardRow.iconSize)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
                     Text(ext.name).font(.body.weight(.semibold)).lineLimit(1)
@@ -572,7 +663,11 @@ struct InstalledExtensionRow: View {
                         Text(version).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
                     }
                     Spacer(minLength: Space.xs)
-                    if let standing, case .update = standing { StandingTag(standing: standing) }
+                    if working {
+                        StandingTag(standing: .available, working: true)
+                    } else if let standing, case .update = standing {
+                        StandingTag(standing: standing)
+                    }
                 }
                 if let trouble = ExtensionList.problem(ext) {
                     Text(trouble).font(.caption.weight(.medium)).foregroundStyle(Tone.needsYou)
@@ -641,6 +736,20 @@ struct ExtensionIcon: View {
     let monogram: String
     var size: CGFloat = 40
 
+    /// rows in Settings › Extensions
+    static let settingsSize: CGFloat = 28
+
+    init(url: String?, monogram: String, size: CGFloat = 40) {
+        self.url = url
+        self.monogram = monogram
+        self.size = size
+    }
+
+    /// An installed one's: its card's icon, else the letters of its name.
+    init(_ ext: BoardV1.Extension, card: Marketplace.Card?, size: CGFloat = 40) {
+        self.init(url: card?.icon, monogram: Marketplace.monogram(ext.name, id: ext.id), size: size)
+    }
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
         Group {
@@ -693,6 +802,13 @@ extension Marketplace {
         return "\(owner)/\(e.id)"
     }
 
+    /// The publisher whose cards would have an installed one's: its repo's owner (pointman-ai for core's own and the
+    /// clients); none for an MCP server made here, which the index can't have.
+    static func publisher(of e: BoardV1.Extension) -> String? {
+        guard ["extension", "behaviour", "profile", "client"].contains(e.kind ?? "extension") else { return nil }
+        return e.source?.repo?.split(separator: "/").first.map(String.init) ?? "pointman-ai"
+    }
+
     /// Remove is offered for one on a machine (not one in core).
     static func removable(_ card: Card, in list: [BoardV1.Extension]?) -> Bool {
         guard let e = record(card, in: list) else { return false }
@@ -718,6 +834,25 @@ extension Marketplace {
         return i + 1 < machines.count ? .some([machines[i + 1]]) : .all
     }
 }
+
+#if DEBUG
+/// What keys-smoke reads of the manager on screen, since it has no accessibility tree: whether it shows the search's
+/// results or what's installed, its rows, the row the keys are on, and each installed one's icon. Only while `on`.
+@MainActor enum ExtensionsProbe {
+    struct Seen: Equatable {
+        var searching: Bool
+        var browsing: Bool
+        /// `installed:<id>` or `market:<publisher/id>`, in order
+        var rows: [String]
+        var highlighted: String?
+        /// each installed one's icon, by id ("" for its monogram)
+        var icons: [String: String]
+    }
+
+    static var on = false
+    static var seen: Seen?
+}
+#endif
 
 // MARK: - in Settings
 
