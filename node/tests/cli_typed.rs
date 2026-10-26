@@ -182,26 +182,31 @@ fn reads_go_in_the_query_and_the_path() {
             "GET /v1/workspaces/ws_1/posts/post_2"
         ]
     );
-    assert!(got.iter().all(|g| g.auth == format!("Bearer {AGENT}")), "agent.toml's projects_token");
+    // with no token given, this machine's own: a read nodes may make (TYPES-24), never agent.toml's projects_token,
+    // which core lets reach the project files alone
+    assert!(got.iter().all(|g| g.auth == format!("Bearer {MACHINE}")), "{got:?}");
 }
 
 #[test]
-fn never_as_the_machine() {
-    // with no person's or agent's token it says so, and calls nothing: core refuses a node's token here
+fn a_write_from_a_terminal_is_yours() {
+    // with no token given, a write is this machine's person's, on their device (TYPES-24): never the machine's own
+    // or agent.toml's projects_token, even where nodes may make the call (CreatePost)
     let core = Core::start(vec![
+        me(),
         me(),
         (403, json!({"error": {"code": "forbidden", "message": "CreatePost is for people and agents"}})),
     ]);
-    let dir = scratch("machine", &core, None);
+    let dir = scratch("machine", &core, Some(AGENT));
     let out = pointman(&dir, None, &["posts", "create", "hi", "--thread", "1"]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(text(&out.stderr).contains("needs a person's or agent's token"), "{}", text(&out.stderr));
-    assert!(core.got().is_empty());
+    assert!(text(&out.stderr).contains("this acts as you"), "{}", text(&out.stderr));
+    let got = core.got();
+    assert!(got.iter().all(|g| g.auth == format!("Bearer {MACHINE}") && g.method == "GET"), "{got:?}");
     // given the machine's token anyway, core's 403 is said as it is
     let out = pointman(&dir, Some(MACHINE), &["posts", "create", "hi", "--thread", "1"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).contains("server: CreatePost is for people and agents"), "{}", text(&out.stderr));
-    assert_eq!(core.got().len(), 2);
+    assert_eq!(core.got().iter().filter(|g| g.method == "POST").count(), 1);
 }
 
 #[test]

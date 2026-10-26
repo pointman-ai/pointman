@@ -164,8 +164,8 @@ struct Setup {
     rules: Vec<(String, Option<Profile>)>,
 }
 
-/// agent.toml's `projects_token`: a person's or agent's token for the board's own verbs.
-pub(super) fn projects_token() -> Option<String> {
+/// agent.toml's `projects_token`: a person's or agent's token, which core lets reach the project files alone.
+fn projects_token() -> Option<String> {
     agent_toml().ok().and_then(|(_, t)| t.projects_token).filter(|t| !t.is_empty())
 }
 
@@ -769,27 +769,43 @@ struct Projects {
     ws: std::cell::OnceCell<String>,
 }
 
-/// Core as a person or an agent, for what the machine's own token can't do (read projects, post): `--token`, else
-/// $POINTMAN_TOKEN, else agent.toml's `projects_token`, so in an agent's run it's the agent; the server `--server`,
-/// else $POINTMAN_SERVER, else agent.toml's. `command` is what needs it, for the error.
+/// Core as a person or an agent, for the project files (`projects export|apply|check`), which the machine's own token
+/// can't reach: `--token`, else $POINTMAN_TOKEN (in an agent's run, the agent's), else agent.toml's `projects_token`,
+/// which reaches these alone. The server `--server`, else $POINTMAN_SERVER, else agent.toml's. `command` is what
+/// needs it, for the error.
 pub(crate) fn person_or_agent(token: Option<&str>, server: Option<&str>, command: &str) -> Result<Core> {
-    let from_env = |k: &str| config::env(k).map(|v| v.to_string_lossy().into_owned()).filter(|v| !v.is_empty());
-    let token = token
-        .map(str::to_string)
-        .filter(|t| !t.is_empty())
-        .or_else(|| from_env("TOKEN"))
-        .or_else(|| agent_toml().ok().and_then(|(_, t)| t.projects_token).filter(|t| !t.is_empty()));
-    let Some(token) = token else {
+    if let Some(core) = given(token, server)? {
+        return Ok(core);
+    }
+    let Some(token) = projects_token() else {
         bail!(
             "pointman {command} needs a person's or agent's token: --token, $POINTMAN_TOKEN or agent.toml's \
              projects_token (the machine's own token can't read projects or post)"
         )
     };
-    let server = match server.map(str::to_string).filter(|s| !s.is_empty()).or_else(|| from_env("SERVER")) {
-        Some(s) => s,
-        None => setup()?.server,
-    };
-    Core::new(&server, &token)
+    Core::new(&server_of(server)?, &token)
+}
+
+/// Core with the token given for this command, `--token`, else $POINTMAN_TOKEN (in an agent's run, the agent's), on
+/// `--server`, else $POINTMAN_SERVER, else agent.toml's server; None when no token was given.
+pub(crate) fn given(token: Option<&str>, server: Option<&str>) -> Result<Option<Core>> {
+    let token = token.map(str::to_string).filter(|t| !t.is_empty()).or_else(|| from_env("TOKEN"));
+    match token {
+        Some(t) => Ok(Some(Core::new(&server_of(server)?, &t)?)),
+        None => Ok(None),
+    }
+}
+
+fn from_env(k: &str) -> Option<String> {
+    config::env(k).map(|v| v.to_string_lossy().into_owned()).filter(|v| !v.is_empty())
+}
+
+/// `--server`, else $POINTMAN_SERVER, else agent.toml's.
+fn server_of(server: Option<&str>) -> Result<String> {
+    match server.map(str::to_string).filter(|s| !s.is_empty()).or_else(|| from_env("SERVER")) {
+        Some(s) => Ok(s),
+        None => Ok(setup()?.server),
+    }
 }
 
 impl Projects {

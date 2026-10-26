@@ -71,7 +71,7 @@ pub struct AskArgs {
     /// Ask as this agent (its token from ~/.config/pointman/agents/<handle>.token)
     #[arg(long = "as", value_name = "HANDLE")]
     pub as_agent: Option<String>,
-    /// A person's or agent's token (default $POINTMAN_TOKEN, else agent.toml's projects_token)
+    /// A person's or agent's token (default $POINTMAN_TOKEN)
     #[arg(long)]
     pub token: Option<String>,
 }
@@ -83,7 +83,8 @@ pub fn run(a: PermissionsArgs) -> Result<()> {
     }
 }
 
-/// Core as whoever asks: --token, $POINTMAN_TOKEN, --as's agent, else agent.toml's projects_token.
+/// Core as whoever asks: --token, $POINTMAN_TOKEN, or --as's agent (agent.toml's projects_token reaches only the
+/// project files since the switch, TYPES-24).
 fn asker(a: &AskArgs) -> Result<Core> {
     let board = super::board()?;
     let as_agent = a.as_agent.as_deref();
@@ -95,13 +96,9 @@ fn asker(a: &AskArgs) -> Result<Core> {
         .or_else(|| config::env("TOKEN").map(|v| v.to_string_lossy().into_owned()).filter(|t| !t.is_empty()))
         .or_else(|| {
             as_agent.and_then(|h| crate::wakes::Board::default_sources().find(h.trim_start_matches('@'), &[]).0)
-        })
-        .or_else(super::board::projects_token);
+        });
     let Some(token) = token else {
-        bail!(
-            "pointman permissions needs a person's or agent's token: --token, $POINTMAN_TOKEN, --as HANDLE or \
-             agent.toml's projects_token"
-        )
+        bail!("pointman permissions needs a person's or agent's token: --token, $POINTMAN_TOKEN or --as HANDLE")
     };
     Core::new(&board.server, &token)
 }
