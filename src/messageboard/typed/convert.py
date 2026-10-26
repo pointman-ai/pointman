@@ -469,14 +469,20 @@ def kind_summaries(x, out: common_pb2.Linked, found: dict, present: dict) -> Non
     from ..server import refkinds
 
     c, w, me = x.c, x.w, x.p.member_id
-    visible = channels_seen(c, w, me)
+    seen_channels: list[set[int]] = []                  # read once, only when a call or run asks
+
+    def visible(channel: int) -> bool:
+        if not seen_channels:
+            seen_channels.append(channels_seen(c, w, me))
+        return channel in seen_channels[0]
+
     stamp_of = lambda t: stamp(t) if t is not None else None   # noqa: E731
     for kind in ("milestone", "sprint", "machine", "run", "extension", "pane", "call", "job", "approval",
                  "need_record", "terminal", "secret"):
         values = found.get(kind, set()) - present.get(kind, set())
         keys = {str(number(v)) for v in values if number(v) is not None} if kind in KEY else set(values)
         rows = refkinds.load(c, w.id, kind, keys)
-        rows = {k: r for k, r in sorted(rows.items()) if refkinds.sees(c, kind, r, w.id, me, visible.__contains__)}
+        rows = {k: r for k, r in sorted(rows.items()) if refkinds.sees(c, kind, r, w.id, me, visible)}
         if not rows:
             continue
         add = KIND_SUMMARY[kind]
@@ -490,14 +496,14 @@ def channels_seen(c, w, me: int) -> set[int]:
 
 
 def _machine(x, out, k, r, at):
-    from ..server import needs, vault
-    key = x.c.execute("SELECT * FROM machine_keys WHERE machine = ?", (k,)).fetchone()
-    seen_at = x.c.execute("""SELECT MAX(a.last_seen) FROM node_machines n JOIN tokens t ON t.id = n.token_id
-                             JOIN agents a ON a.name = t.name WHERE n.machine = ?""", (k,)).fetchone()[0]
-    s = out.machines.add(name=ids_pb2.MachineId(value=k), online=k in needs.online_machines(x.c),
-                         state=state_of(nodes_pb2.Machine.State, vault.key_status(key)) if key else 0)
-    if seen_at is not None:
-        s.last_seen_at.CopyFrom(at(seen_at))
+    """Online as needs.online_machines says: on the stream, or heard in the last OFFLINE seconds (refkinds.load)."""
+    from ..server import db as core_db, needs, vault
+    since = core_db.now() - needs.OFFLINE
+    online = k in needs.streaming() or any(t is not None and t > since for t in (r["last_seen"], r["reported_at"]))
+    s = out.machines.add(name=ids_pb2.MachineId(value=k), online=online,
+                         state=state_of(nodes_pb2.Machine.State, vault.key_status(r)) if r["public_key"] else 0)
+    if r["last_seen"] is not None:
+        s.last_seen_at.CopyFrom(at(r["last_seen"]))
 
 
 def _run(x, out, k, r, at):

@@ -129,12 +129,23 @@ def load(conn, ws: int, kind: str, keys) -> dict[str, dict]:
                               keys) if out else []:
             out[r["item"]]["current"] = dict(r)
         return out
-    if kind == "machine":
-        from .node_binding import workspace_of_machine
-        known = {r[0] for r in conn.execute(f"""SELECT machine FROM node_machines WHERE machine IN ({marks(keys)})
-                                                UNION SELECT machine FROM machine_keys WHERE machine IN ({marks(keys)})""",
-                                            (*keys, *keys))}
-        return {m: {"name": m, "workspace_id": workspace_of_machine(conn, m)} for m in keys if m in known}
+    if kind == "machine":     # one statement: its workspace as node_binding.workspace_of_machine says, its key, and
+        # when its node was last heard (needs.online_machines' two signs), however many
+        return {r["name"]: dict(r) for r in conn.execute(f"""
+            SELECT m.name, COALESCE(
+                (SELECT w.workspace_id FROM node_machines n JOIN tokens t ON t.id = n.token_id
+                 JOIN workspace_members w ON w.member_id = t.member_id WHERE n.machine = m.name
+                 ORDER BY n.bound_at, w.workspace_id LIMIT 1),
+                (SELECT w.workspace_id FROM machine_keys k2 JOIN tokens t ON t.name = k2.token_name
+                 JOIN workspace_members w ON w.member_id = t.member_id WHERE k2.machine = m.name
+                 ORDER BY w.workspace_id LIMIT 1), 1) AS workspace_id,
+                k.public_key, k.approved_key, k.token_name, k.approved_token_name,
+                (SELECT MAX(a.last_seen) FROM node_machines n JOIN tokens t ON t.id = n.token_id
+                 JOIN agents a ON a.name = t.name WHERE n.machine = m.name) AS last_seen,
+                (SELECT MAX(s.updated_at) FROM needs_sources s WHERE s.prefix = m.name) AS reported_at
+            FROM (SELECT machine AS name FROM node_machines WHERE machine IN ({marks(keys)})
+                  UNION SELECT machine FROM machine_keys WHERE machine IN ({marks(keys)})) m
+            LEFT JOIN machine_keys k ON k.machine = m.name""", (*keys, *keys))}
     if kind == "extension":
         from .extension_releases import catalogue
         found = catalogue(conn, workspace_id=ws)
