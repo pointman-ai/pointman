@@ -494,8 +494,8 @@ def delete_note(note: str, request: Request, w: Workspace = Depends(workspace), 
     if n["author"] != p.handle and w.role not in ("owner", "admin"):
         raise ApiError(403, "forbidden", "only whoever wrote a note (or an owner or admin) deletes it")
     with core_db.transaction(c):
-        c.execute("UPDATE notes SET deleted = 1, updated_at = ? WHERE id = ?", (core_db.now(), n["id"]))
-        audit.by(c, p, "note.delete", note, {"text": n["body"]}, w.id)
+        board.delete_note(c, n["id"], p.member_id)
+        audit.by(c, p, "note.delete", note, {"author": n["author"]}, w.id)       # who and when, not its words
     return Response(status_code=204)
 
 

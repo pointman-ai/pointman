@@ -375,11 +375,13 @@ def test_b_cant_delete_as_file_through_api(walls, a_media):
     assert sql(walls, "SELECT 1 FROM assets WHERE id = ?", (a_media["asset"],))
 
 
-@gap("writes", "PATCH /api/notes/{id} rewrites A's review note (anyone's, by id)", "app.py:1849 (no author check)",
-     LEGACY_FIX + "; and only a note's author edits it")
-def test_b_cant_edit_as_note_through_api(walls, a_media):
-    walls["c"].patch(f"/api/notes/{a_media['note']}", headers=walls["bea"], json={"body": "bravo was here"})
-    assert sql(walls, "SELECT body FROM notes WHERE id = ?", (a_media["note"],))[0]["body"] == "zebracorp logo too big"
+def test_b_cant_edit_or_delete_as_note_through_api(walls, a_media):
+    """MB-650: the old note routes check its workspace and author, as /v1's do."""
+    r = walls["c"].patch(f"/api/notes/{a_media['note']}", headers=walls["bea"], json={"body": "bravo was here"})
+    assert r.status_code == 404
+    assert walls["c"].delete(f"/api/notes/{a_media['note']}", headers=walls["bea"]).status_code == 404
+    assert sql(walls, "SELECT body, deleted FROM notes WHERE id = ?", (a_media["note"],)) == [
+        {"body": "zebracorp logo too big", "deleted": 0}]
 
 
 @gap("writes", "PATCH /api/requests/{id} cancels A's job", "app.py:1926 (by id)", LEGACY_FIX)
