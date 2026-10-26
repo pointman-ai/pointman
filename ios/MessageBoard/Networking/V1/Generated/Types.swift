@@ -186,6 +186,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/get(getWorkspace)`.
     func getWorkspace(_ input: Operations.GetWorkspace.Input) async throws -> Operations.GetWorkspace.Output
+    /// Change the workspace's settings: how long it keeps its agents' runs' words (trace_days). Its owners and admins, through an app; audited.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/patch(updateWorkspace)`.
+    func updateWorkspace(_ input: Operations.UpdateWorkspace.Input) async throws -> Operations.UpdateWorkspace.Output
     /// The workspace's agents and their settings, by handle.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace}/agents`.
@@ -1944,6 +1949,21 @@ extension APIProtocol {
         try await getWorkspace(Operations.GetWorkspace.Input(
             path: path,
             headers: headers
+        ))
+    }
+    /// Change the workspace's settings: how long it keeps its agents' runs' words (trace_days). Its owners and admins, through an app; audited.
+    ///
+    /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/patch(updateWorkspace)`.
+    internal func updateWorkspace(
+        path: Operations.UpdateWorkspace.Input.Path,
+        headers: Operations.UpdateWorkspace.Input.Headers = .init(),
+        body: Operations.UpdateWorkspace.Input.Body
+    ) async throws -> Operations.UpdateWorkspace.Output {
+        try await updateWorkspace(Operations.UpdateWorkspace.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// The workspace's agents and their settings, by handle.

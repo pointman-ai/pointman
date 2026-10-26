@@ -2428,6 +2428,14 @@ CREATE TABLE IF NOT EXISTS run_event_batches (
     first_seq bigint NOT NULL,
     last_seq bigint NOT NULL
 );
+-- the runs of a thread (GetTrace, and a deleted thread's runs: board.forget_runs)
+CREATE INDEX IF NOT EXISTS agent_runs_thread ON agent_runs(thread_id);
+-- the logs of a deleted thread's runs (board.forget_runs): their bytes leave storage once the delete commits
+-- (typed/traces.collect_logs, from the route that deleted it, else the hourly prune)
+CREATE TABLE IF NOT EXISTS run_logs_gone (
+    blob text PRIMARY KEY,
+    at double precision NOT NULL
+);
 -- a finished run's summary for the traces list (ListTraces): its totals in each thread it worked in, as of its
 -- last seq then (server/traces.summarize)
 CREATE TABLE IF NOT EXISTS run_summaries (
@@ -2453,7 +2461,7 @@ BEGIN
         END IF;
         RETURN NULL;
     END IF;
-    PERFORM mb_words_index('trace', new.id, coalesce(new.tool, '') || ' ' || new.text);
+    PERFORM mb_words_index('trace', new.id, CASE WHEN new.text IS NOT NULL THEN coalesce(new.tool, '') || ' ' || new.text END);
     IF new.kind IN ('prompt', 'text', 'thinking') THEN
         INSERT INTO trace_outbox (run_event_id, queued_at) VALUES (new.id, extract(epoch FROM clock_timestamp()))
             ON CONFLICT (run_event_id) DO UPDATE SET queued_at = excluded.queued_at;
@@ -2464,6 +2472,24 @@ CREATE OR REPLACE TRIGGER words_trace_insert AFTER INSERT ON run_events
     FOR EACH ROW WHEN (new.text IS NOT NULL) EXECUTE FUNCTION mb_words_trace();
 CREATE OR REPLACE TRIGGER words_trace_delete AFTER DELETE ON run_events
     FOR EACH ROW WHEN (old.text IS NOT NULL) EXECUTE FUNCTION mb_words_trace();
+-- its words taken away (typed/traces.prune, past its workspace's trace_days): out of the index, and the service told
+CREATE OR REPLACE TRIGGER words_trace_update AFTER UPDATE OF text ON run_events
+    FOR EACH ROW WHEN (old.text IS DISTINCT FROM new.text) EXECUTE FUNCTION mb_words_trace();
+-- how many days each workspace keeps its agents' runs' words (Workspace.trace_days; James, thread 23172 [23403]):
+-- 90 for a new one, 0 for good. Once, when the column comes: the workspaces @james owns keep everything, as he asked
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()
+                   AND table_name = 'workspaces' AND column_name = 'trace_days') THEN
+        ALTER TABLE workspaces ADD COLUMN trace_days integer NOT NULL DEFAULT 90;
+        UPDATE workspaces SET trace_days = 0 WHERE id IN (
+            SELECT w.workspace_id FROM workspace_members w JOIN members m ON m.id = w.member_id
+            WHERE m.handle = 'james' AND w.role = 'owner');
+        INSERT INTO audit (at, workspace_id, member_id, action, target, detail)
+            SELECT extract(epoch FROM clock_timestamp()), w.id, m.id, 'workspace.update', 'ws_' || w.id,
+                   '{"trace_days":{"from":90,"to":0},"why":"James''s pick, thread 23172 [23403]"}'
+            FROM workspaces w, members m WHERE w.trace_days = 0 AND m.handle = 'james';
+    END IF;
+END $$;
 -- every post, item and memory into the words index again (a board from before it, or a copy: pgcopy), a statement
 -- for all of them rather than one a document (memreview, thread 7286: 10.5k posts took 12 s one by one, the
 -- first start holding its locks throughout). The words are mb_post_words' and the triggers'.

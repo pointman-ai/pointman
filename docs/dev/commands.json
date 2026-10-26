@@ -985,11 +985,12 @@
     },
     {
       "name": "workspaces",
-      "usage": "/workspaces list [flags] · /workspaces get",
-      "summary": "workspaces: list, get",
+      "usage": "/workspaces list [flags] · /workspaces get · /workspaces update [flags]",
+      "summary": "workspaces: list, get, update",
       "verbs": [
         "list",
-        "get"
+        "get",
+        "update"
       ],
       "thread": false,
       "typed": true

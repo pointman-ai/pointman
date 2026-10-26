@@ -968,6 +968,21 @@ def delete(conn, message_id: int, member_id: int, *, admin: bool = False) -> Non
     conn.execute("DELETE FROM idempotency WHERE post_id = ?", (message_id,))
     if m["side_of"] is not None:
         replies.recount(conn, m["side_of"])
+    if m["thread_id"] is None:
+        forget_runs(conn, message_id)
+
+
+def forget_runs(conn, thread_id: int) -> None:
+    """A deleted thread's runs' records go at once (MB-669; pointman.ai/privacy, boardsmith in thread 23172 [23414]):
+    their events (and so their words, from the index and the search service, by pg.SCHEMA's trigger), summaries and
+    logs, whose bytes are queued for storage to drop (run_logs_gone). A run of another thread that only named this
+    one keeps its own."""
+    runs = "SELECT id FROM agent_runs WHERE thread_id = ?"
+    conn.execute(f"DELETE FROM run_events WHERE run_id IN ({runs})", (thread_id,))
+    conn.execute(f"DELETE FROM run_summaries WHERE run_id IN ({runs})", (thread_id,))
+    conn.execute(f"""INSERT INTO run_logs_gone (blob, at) SELECT blob, ? FROM run_logs WHERE run_id IN ({runs})
+                     ON CONFLICT (blob) DO NOTHING""", (db.now(), thread_id))
+    conn.execute(f"DELETE FROM run_logs WHERE run_id IN ({runs})", (thread_id,))
 
 
 def reattach(conn, message_id: int, attachments: list[tuple[int, int | None]]) -> None:

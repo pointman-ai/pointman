@@ -24,8 +24,9 @@ USAGE_SEEN = 300                    # a session's usage shows while its node rep
 
 
 def workspaces_of(c: sqlite3.Connection, member_id: int) -> list[WorkspaceOut]:
-    return [WorkspaceOut(id=encode("workspace", r["id"]), slug=r["slug"], name=r["name"], role=r["role"])
-            for r in c.execute("""SELECT w.id, w.slug, w.name, m.role FROM workspaces w
+    return [WorkspaceOut(id=encode("workspace", r["id"]), slug=r["slug"], name=r["name"], role=r["role"],
+                         trace_days=r["trace_days"])
+            for r in c.execute("""SELECT w.id, w.slug, w.name, m.role, w.trace_days FROM workspaces w
                                   JOIN workspace_members m ON m.workspace_id = w.id
                                   WHERE m.member_id = ? ORDER BY w.id""", (member_id,))]
 

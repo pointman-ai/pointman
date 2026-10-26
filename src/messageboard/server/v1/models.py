@@ -22,6 +22,8 @@ class WorkspaceOut(BaseModel):
     slug: str
     name: str
     role: str = Field(description="your role in it: owner | admin | member | guest | agent")
+    trace_days: int | None = Field(None, description="how many days it keeps its agents' runs' words; 0: for good "
+                                                     "(MB-669)")
 
 
 class MemberOut(BaseModel):

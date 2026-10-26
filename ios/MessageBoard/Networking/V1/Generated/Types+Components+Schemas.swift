@@ -37801,6 +37801,56 @@ extension Components {
                 case value
             }
         }
+        /// Each field to change, given as itself; the change list is the fields given (AIP-134), or `update_mask`'s.
+        ///
+        /// - Remark: Generated from `#/components/schemas/UpdateWorkspaceRequest`.
+        internal struct UpdateWorkspaceRequest: Codable, Hashable, Sendable {
+            /// Its new values: trace_days.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateWorkspaceRequest/changes`.
+            internal var changes: Components.Schemas.Workspace?
+            /// Which of them to change: the fields given.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateWorkspaceRequest/updateMask`.
+            internal var updateMask: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/UpdateWorkspaceRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `UpdateWorkspaceRequest`.
+            ///
+            /// - Parameters:
+            ///   - changes: Its new values: trace_days.
+            ///   - updateMask: Which of them to change: the fields given.
+            ///   - workspace:
+            internal init(
+                changes: Components.Schemas.Workspace? = nil,
+                updateMask: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.changes = changes
+                self.updateMask = updateMask
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case changes
+                case updateMask
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/UpdateWorkspaceResponse`.
+        internal struct UpdateWorkspaceResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/UpdateWorkspaceResponse/workspace`.
+            internal var workspace: Components.Schemas.Workspace?
+            /// Creates a new `UpdateWorkspaceResponse`.
+            ///
+            /// - Parameters:
+            ///   - workspace:
+            internal init(workspace: Components.Schemas.Workspace? = nil) {
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case workspace
+            }
+        }
         /// Bytes on their way in. Done: the workspace has them, and files may use them.
         ///
         /// - Remark: Generated from `#/components/schemas/Upload`.
@@ -40393,6 +40443,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Workspace/slug`.
             internal var slug: Swift.String?
+            /// How many days core keeps its agents' runs' words (MB-669; James, thread 23172 [23403]): their prompts, text, thinking, tool calls and results, and each run's whole log. Their shape stays (kinds, tools, timings, tokens, cost). 0 keeps them for good. A new workspace's is 90. Its owners and admins change it (UpdateWorkspace).
+            ///
+            /// - Remark: Generated from `#/components/schemas/Workspace/traceDays`.
+            internal var traceDays: Swift.Int32?
             /// Creates a new `Workspace`.
             ///
             /// - Parameters:
@@ -40400,22 +40454,26 @@ extension Components {
             ///   - name:
             ///   - role: Your role in it.
             ///   - slug: Its name in addresses.
+            ///   - traceDays: How many days core keeps its agents' runs' words (MB-669; James, thread 23172 [23403]): their prompts, text, thinking, tool calls and results, and each run's whole log. Their shape stays (kinds, tools, timings, tokens, cost). 0 keeps them for good. A new workspace's is 90. Its owners and admins change it (UpdateWorkspace).
             internal init(
                 id: Components.Schemas.WorkspaceId? = nil,
                 name: Swift.String? = nil,
                 role: Components.Schemas.MemberRole? = nil,
-                slug: Swift.String? = nil
+                slug: Swift.String? = nil,
+                traceDays: Swift.Int32? = nil
             ) {
                 self.id = id
                 self.name = name
                 self.role = role
                 self.slug = slug
+                self.traceDays = traceDays
             }
             internal enum CodingKeys: String, CodingKey {
                 case id
                 case name
                 case role
                 case slug
+                case traceDays
             }
         }
         /// The workspace's own file (TOML): its teams and their sprint cadences, its initiatives, and its kinds.

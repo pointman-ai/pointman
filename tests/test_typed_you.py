@@ -34,7 +34,8 @@ def test_who_you_are_and_changing_it(core):  # noqa: F811
     [app] = c.get(f"{ME}/apps", headers=james).json()["apps"]
     assert me["id"] == next(m["id"] for m in members if m["handle"] == "james")
     assert me["handle"] == "james" and me["kind"] == "KIND_PERSON"
-    assert me["workspaces"] == [{"id": {"value": "ws_1"}, "slug": ws["slug"], "name": ws["name"], "role": "ROLE_OWNER"}]
+    assert me["workspaces"] == [{"id": {"value": "ws_1"}, "slug": ws["slug"], "name": ws["name"], "role": "ROLE_OWNER",
+                                 "traceDays": 90}]
     assert me["app"]["current"] is True and me["app"]["id"] == app["id"]
     # an agent and a node are who they are too, with no app
     assert c.get(ME, headers=scene).json()["me"]["kind"] == "KIND_AGENT"

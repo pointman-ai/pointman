@@ -15,7 +15,9 @@ server/traces.py now, over every machine's runs.
   Everyone else who sees the run's thread gets the shape: kinds, tools, timings, tokens, cost (RunEvent.withheld).
 - **Searched** by words (the words index, kind trace, filled by pg.SCHEMA's trigger) and meaning (the search service,
   through trace_outbox: prompts, text and thinking), over the runs whose words you may read.
-- **The run's whole log** is a blob in storage (S3), named by its sha256, which the workspace must have."""
+- **The run's whole log** is a blob in storage (S3), named by its sha256, which the workspace must have.
+- **Kept for its workspace's trace_days** (James, thread 23172 [23403]; 90 for a new workspace, 0 for good): `prune`,
+  hourly, takes a finished run's words and log away past them, and keeps its shape and summary."""
 
 from __future__ import annotations
 
@@ -555,6 +557,54 @@ def SearchTraces(req: ts.SearchTracesRequest, x: Call) -> ts.SearchTracesRespons
     if n < len(ranked):
         out.page.next = str(n)
     return out
+
+
+# ---------------------------------------------------------------- keeping them
+
+
+PRUNE_BATCH = 1000          # events whose words go in one transaction (a backfill's first prune is big)
+LOG_BATCH = 100             # runs whose logs go in one
+
+
+def prune(conn, collect_garbage=None, now: float | None = None) -> tuple[int, int]:
+    """Each workspace's finished runs past its trace_days (0: kept for good): their events' words (text) and their
+    logs taken away, a batch to a transaction, the words' index and the search service following by trigger; the
+    logs' bytes to `collect_garbage` (app.py's: gone from storage unless something else has them). Their shape and
+    summaries stay. Returns (events, logs)."""
+    now = core_db.now() if now is None else now
+    old = """SELECT r.id FROM agent_runs r JOIN channels k ON k.id = r.channel_id JOIN workspaces w ON w.id = k.workspace_id
+             WHERE w.trace_days > 0 AND r.status NOT IN ('running', 'cancelling')
+               AND COALESCE(r.finished_at, r.started_at) < ? - w.trace_days * 86400.0"""
+    events = logs = 0
+    while True:
+        with core_db.transaction(conn):
+            n = conn.execute(f"""UPDATE run_events SET text = NULL WHERE id IN (
+                                     SELECT e.id FROM run_events e WHERE e.text IS NOT NULL AND e.run_id IN ({old})
+                                     LIMIT ?)""", (now, PRUNE_BATCH)).rowcount
+        events += n
+        if n < PRUNE_BATCH:
+            break
+    while True:
+        with core_db.transaction(conn):
+            gone = [r[0] for r in conn.execute(f"""DELETE FROM run_logs WHERE run_id IN (
+                                                       SELECT g.run_id FROM run_logs g WHERE g.run_id IN ({old}) LIMIT ?)
+                                                   RETURNING blob""", (now, LOG_BATCH))]
+        logs += len(gone)
+        if gone and collect_garbage is not None:
+            collect_garbage(conn, sorted(set(gone)))
+        if len(gone) < LOG_BATCH:
+            break
+    return events, logs
+
+
+def collect_logs(conn, collect_garbage) -> int:
+    """The bytes of deleted threads' runs' logs (board.forget_runs queued them) to `collect_garbage`, which drops
+    each from storage unless something else has it. How many."""
+    gone = [r[0] for r in conn.execute("SELECT blob FROM run_logs_gone ORDER BY at, blob LIMIT ?", (LOG_BATCH * 10,))]
+    if gone and collect_garbage is not None:
+        collect_garbage(conn, gone)
+        conn.execute(f"DELETE FROM run_logs_gone WHERE blob IN ({convert.marks(gone)})", gone)
+    return len(gone)
 
 
 IMPLS = {f"TraceService.{fn.__name__}": fn

@@ -1263,3 +1263,12 @@ def test_b_cant_read_search_or_follow_as_trace(walls, a_trace):
                 break
         else:
             raise AssertionError("no thread.created for B's own thread")
+
+
+def test_bs_owner_cant_change_as_trace_days(walls):
+    c = walls["c"]
+    for ws in (1, 2):
+        r = c.patch(f"/v1/workspaces/ws_{ws}", headers=walls["bea"], json={"changes": {"traceDays": 0}})
+        assert ws == 2 or refused(r), r.text[:300]
+    assert sql(walls, "SELECT id, trace_days FROM workspaces ORDER BY id") == [{"id": 1, "trace_days": 90},
+                                                                               {"id": 2, "trace_days": 0}]

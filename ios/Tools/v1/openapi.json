@@ -20849,6 +20849,31 @@
     },
     "type": "object"
    },
+   "UpdateWorkspaceRequest": {
+    "description": "Each field to change, given as itself; the change list is the fields given (AIP-134), or `update_mask`'s.",
+    "properties": {
+     "changes": {
+      "$ref": "#/components/schemas/Workspace",
+      "description": "Its new values: trace_days."
+     },
+     "updateMask": {
+      "description": "Which of them to change: the fields given.",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "type": "object"
+   },
+   "UpdateWorkspaceResponse": {
+    "properties": {
+     "workspace": {
+      "$ref": "#/components/schemas/Workspace"
+     }
+    },
+    "type": "object"
+   },
    "Upload": {
     "description": "Bytes on their way in. Done: the workspace has them, and files may use them.",
     "properties": {
@@ -22330,6 +22355,11 @@
      "slug": {
       "description": "Its name in addresses.",
       "type": "string"
+     },
+     "traceDays": {
+      "description": "How many days core keeps its agents' runs' words (MB-669; James, thread 23172 [23403]): their prompts, text, thinking, tool calls and results, and each run's whole log. Their shape stays (kinds, tools, timings, tokens, cost). 0 keeps them for good. A new workspace's is 90. Its owners and admins change it (UpdateWorkspace).",
+      "format": "int32",
+      "type": "integer"
      }
     },
     "type": "object"
@@ -23646,6 +23676,45 @@
      }
     },
     "summary": "One workspace you're in, with your role.",
+    "tags": [
+     "WorkspaceService"
+    ]
+   },
+   "patch": {
+    "operationId": "updateWorkspace",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UpdateWorkspaceRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UpdateWorkspaceResponse"
+        }
+       }
+      },
+      "description": "UpdateWorkspaceResponse"
+     }
+    },
+    "summary": "Change the workspace's settings: how long it keeps its agents' runs' words (trace_days). Its owners and admins, through an app; audited.",
     "tags": [
      "WorkspaceService"
     ]

@@ -137,7 +137,7 @@ def append(core, events, rid=f"run_{RUN}", who="mac", status=200):
 
 
 def listed(core, rid=f"run_{RUN}", who="james", **query) -> list[dict]:
-    return ok(core["c"].get(f"{WS}/runs/{rid}/events", headers=core[who], params=query))["events"]
+    return ok(core["c"].get(f"{WS}/runs/{rid}/events", headers=core[who], params=query)).get("events", [])
 
 
 def sent(core) -> list[dict]:
@@ -423,3 +423,124 @@ def test_agents_have_the_reading_calls_as_tools_and_not_the_nodes(core):
     assert not failed and "zanzibar" in text and f"run_{RUN}" in text, text
     text, failed = call(core["c"], core["scene"], "get_trace", thread=core["a"], compact=True)
     assert not failed and "r:41" in text, text
+
+
+# ---------------------------------------------------------------- how long they're kept (James, thread 23172 [23403])
+
+
+DAY = 86_400
+
+
+def pruned(core, days_after_end: float) -> tuple[int, int]:
+    """typed/traces.prune as the hourly janitor runs it, that many days after the fixture's run ended."""
+    from messageboard.typed import traces
+
+    gone = []
+    conn = db.connect(core["data"] / "board.db")
+    try:
+        got = traces.prune(conn, lambda c, shas: gone.extend(shas),
+                           now=EXPECTED["run"]["ended_ms"] / 1000 + days_after_end * DAY)
+    finally:
+        conn.close()
+    core["collected"] = gone
+    return got
+
+
+def attach_log(core, rid=f"run_{RUN}") -> str:
+    log = gzip.compress((FIXTURES / f"run-{RUN}.json").read_bytes())
+    sha = hashlib.sha256(log).hexdigest()
+    up = ok(core["c"].post(f"{WS}/uploads", headers=core["mac"], json={"sha256": sha, "size": len(log)}), 201)["upload"]
+    ok(core["c"].put(f"{WS}/uploads/{up['id']['value']}", headers=core["mac"], params={"offset": 0}, content=log))
+    ok(core["c"].post(f"{WS}/runs/{rid}/log:attach", headers=core["mac"], json={"sha256": sha}))
+    return sha
+
+
+def test_a_finished_run_loses_its_words_and_log_past_its_workspaces_days_and_keeps_its_shape(core):
+    events = sent(core)
+    sha = attach_log(core)
+    rows = ok(core["c"].get(f"{WS}/traces", headers=core["james"], params={"days": 366}))["traces"]["items"]
+    assert sql(core, "SELECT trace_days FROM workspaces WHERE id = 1") == [{"trace_days": 90}]      # a new one's
+    assert pruned(core, 89) == (0, 0) and hits(core, "zanzibar")                                   # not yet
+    worded = sum(1 for e in events if e.get("text"))
+    assert pruned(core, 91) == (worded, 1) and core["collected"] == [sha]
+    after = listed(core)
+    assert [seq(e) for e in after] == [str(n) for n in range(len(events))] and not any("text" in e for e in after)
+    assert [e.get("tool") for e in after if e["kind"] == "KIND_TOOL_CALL"][0] == "Bash"           # the shape stays
+    assert sql(core, "SELECT count(*) AS n FROM run_logs") == [{"n": 0}]
+    assert sql(core, "SELECT count(*) AS n FROM words_docs WHERE kind = 'trace'") == [{"n": 0}] and not hits(core, "zanzibar")
+    assert ok(core["c"].get(f"{WS}/traces", headers=core["james"], params={"days": 366}))["traces"]["items"] == rows
+    assert {r["kind"] for r in sql(core, """SELECT DISTINCT e.kind FROM trace_outbox o
+                                           JOIN run_events e ON e.id = o.run_event_id""")} == {"prompt", "text"}
+    assert pruned(core, 92) == (0, 0)                                                              # once
+
+
+def test_a_workspace_that_keeps_them_for_good_and_a_running_run_keep_their_words(core):
+    sent(core)
+    run(core, rid=42, status="running")
+    append(core, [{"seq": 0, "kind": "KIND_PROMPT", "text": "still going"}], "run_42")
+    sql(core, "UPDATE workspaces SET trace_days = 0 WHERE id = 1")
+    assert pruned(core, 10_000) == (0, 0)
+    sql(core, "UPDATE workspaces SET trace_days = 1 WHERE id = 1")
+    assert pruned(core, 10_000)[0] > 0
+    assert listed(core, "run_42")[0]["text"] == "still going"
+
+
+def test_its_owners_and_admins_set_how_long(core):
+    assert ok(core["c"].get(WS, headers=core["james"]))["workspace"]["traceDays"] == 90
+    got = ok(core["c"].patch(WS, headers=core["james"], json={"changes": {"traceDays": 30}}))["workspace"]
+    assert got["traceDays"] == 30
+    assert [w["traceDays"] for w in ok(core["c"].get("/v1/workspaces", headers=core["rose"]))["workspaces"]] == [30]
+    for who in ("rose", "scene"):           # a member, and an agent (the call is people's)
+        assert core["c"].patch(WS, headers=core[who], json={"changes": {"traceDays": 0}}).status_code == 403
+    assert core["c"].patch(WS, headers=core["james"], json={"changes": {"traceDays": 40000}}).status_code == 422
+    assert ok(core["c"].patch(WS, headers=core["james"], json={"changes": {"traceDays": 0}}))["workspace"].get(
+        "traceDays", 0) == 0                                                                       # 0: for good
+    assert [json.loads(r["detail"]) for r in sql(core, """SELECT detail FROM audit WHERE action = 'workspace.update'
+                                                         ORDER BY id""")] == [
+        {"trace_days": {"from": 90, "to": 30}}, {"trace_days": {"from": 30, "to": 0}}]
+
+
+def test_the_workspaces_james_owns_keep_everything_when_the_setting_comes(core):
+    """Once, as the column is added (James, [23403]): his workspaces 0, audited; every other one 90."""
+    from messageboard.server import pg
+
+    sql(core, "INSERT INTO workspaces (id, slug, name, created_at) VALUES (2, 'other', 'Other', 0)")
+    sql(core, """INSERT INTO workspace_members (workspace_id, member_id, role, joined_at)
+                 SELECT 2, id, 'owner', 0 FROM members WHERE handle = 'rose'""")
+    sql(core, "UPDATE workspace_members SET role = 'owner' WHERE workspace_id = 1 AND member_id = "
+              "(SELECT id FROM members WHERE handle = 'james')")
+    sql(core, "ALTER TABLE workspaces DROP COLUMN trace_days")
+    conn = db.connect(core["data"] / "board.db")
+    try:
+        pg.create_schema(conn)
+        pg.create_schema(conn)                      # every start after: nothing more
+    finally:
+        conn.close()
+    assert sql(core, "SELECT id, trace_days FROM workspaces ORDER BY id") == [{"id": 1, "trace_days": 0},
+                                                                              {"id": 2, "trace_days": 90}]
+    assert [(r["workspace_id"], json.loads(r["detail"])["trace_days"]) for r in sql(
+        core, "SELECT workspace_id, detail FROM audit WHERE action = 'workspace.update'")] == [(1, {"from": 90, "to": 0})]
+
+
+def test_deleting_a_thread_deletes_its_runs_records(core):
+    """Its runs' events, words, summaries and logs, their bytes too; a run of another thread that only named it keeps
+    its own (boardsmith, thread 23172 [23414])."""
+    sent(core)                                               # run 41 in A, whose tool call names B
+    sha = attach_log(core)
+    run(core, rid=43, thread=core["b"])
+    append(core, [{"seq": 0, "kind": "KIND_PROMPT", "text": "quokka in thread B"},
+                  {"seq": 1, "kind": "KIND_TOOL_RESULT", "call": "tu_9", "text": "a quokka result"}], "run_43")
+    ok(core["c"].get(f"{WS}/traces", headers=core["james"], params={"days": 366}))      # summaries kept
+    assert core["c"].delete(f"{WS}/posts/post_{core['b']}", headers=core["james"]).status_code in (200, 204)
+    assert listed(core, "run_43") == [] and not hits(core, "quokka")
+    assert len(listed(core)) == len(events_of({})) and hits(core, "zanzibar")             # A's run named B: kept
+    assert sql(core, "SELECT run_id FROM run_summaries") == [{"run_id": RUN}]
+    assert core["c"].delete(f"{WS}/posts/post_{core['a']}", headers=core["james"]).status_code in (200, 204)
+    assert sql(core, "SELECT count(*) AS n FROM run_events") == [{"n": 0}] and not hits(core, "zanzibar")
+    assert sql(core, "SELECT count(*) AS n FROM words_docs WHERE kind = 'trace'") == [{"n": 0}]
+    assert sql(core, "SELECT count(*) AS n FROM run_summaries") == [{"n": 0}]
+    assert sql(core, "SELECT count(*) AS n FROM run_logs") == [{"n": 0}]
+    assert sql(core, "SELECT count(*) AS n FROM run_logs_gone") == [{"n": 0}]               # dropped at once
+    assert sql(core, "SELECT sha256 FROM blobs WHERE sha256 = ?", (sha,)) == []             # its bytes too
+    queued = sql(core, "SELECT count(*) AS n FROM trace_outbox")[0]["n"]
+    assert queued > 0                                                                       # the service told

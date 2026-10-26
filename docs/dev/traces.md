@@ -72,3 +72,18 @@ A finished run's batches (a backfill's) make none: an app reads the trace again 
 only while that stream's latest `traces_held` frame names the run or its thread (`TracesHeldFrame`, at most 50 of
 each). It never reaches a long poll (ListEvents) and doesn't count towards a reader's gap. Its events' text is cut
 to 2 KB, and withheld as ListRunEvents would withhold it from that person.
+
+## How long they're kept, and deleting
+
+James, 23172 [23403]: per workspace, 90 days by default, no limit for him; pointman.ai/privacy, "Agents' run records".
+
+- **`Workspace.trace_days`:** 90 for a new workspace, 0 keeps everything. Its owners and admins change it with
+  UpdateWorkspace (`PATCH /v1/workspaces/{workspace}`, an app's call, audited as `workspace.update` with the old and
+  new values; `pointman workspaces update --trace-days N`). When the column came, the workspaces @james owns got 0,
+  once, audited.
+- **Hourly** (app.py's janitor, `typed/traces.prune`): in each workspace with trace_days > 0, a finished run older
+  than that loses its events' text and its log (bytes dropped from storage unless something else has them), a
+  batch to a transaction. Its shape and its summary stay. A running run keeps everything.
+- **Deleting a thread's first post** (`board.forget_runs`) deletes its runs' events, summaries and logs at once, their
+  words leaving the index and the search service by trigger, the logs' bytes dropped right after the commit (or by
+  the next hourly pass). A run of another thread that only named it keeps its own. There's no call to delete one run.
