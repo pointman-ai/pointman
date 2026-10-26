@@ -230,7 +230,8 @@ private struct NeedsMenuTransport: ClientTransport {
     var recordMenu: OpenedMenu?
     if let t = table { recordMenu = await rightClick(t, row: 0, window: window) }
     check("a record's right-click: its button, then Mark Complete and Dismiss",
-          recordMenu?.items.map { $0.title } == ["Open the terminal", "—", "Mark Complete", "Dismiss"],
+          // then, past a divider, what it names (MB-660): its machine. Its button isn't one of them
+          recordMenu?.items.map { $0.title } == ["Open the terminal", "—", "Mark Complete", "Dismiss", "—", "Open mac-m4"],
           "items \(recordMenu?.items.map { $0.title } ?? [])")
 
     // 2. ⌘↩ on the selected question: it goes at once with Undo, the selection on to the next, then done {complete}
@@ -291,7 +292,8 @@ private struct NeedsMenuTransport: ClientTransport {
     if let t = table { stuckMenu = await rightClick(t, row: 0, window: window) }
     check("a core without dismiss: the record's back, the app says so, and its menu says it can't be dismissed yet",
           shown == ["record:\(stuck.id)"] && model.recordDismissMissing && model.notice?.contains("can't dismiss") == true
-          && stuckMenu?.items.map { $0.title } == ["Can't Be Dismissed Yet"] && stuckMenu?.items.first?.enabled == false,
+          && stuckMenu?.items.map { $0.title } == ["Can't Be Dismissed Yet", "—", "Open mac-m4", "Open @scene"]   // + its refs (MB-660)
+          && stuckMenu?.items.first?.enabled == false,
           "\(said()), menu \(stuckMenu?.items.map { "\($0.title)\($0.enabled ? "" : " (off)")" } ?? [])")
     window.orderOut(nil)
 }

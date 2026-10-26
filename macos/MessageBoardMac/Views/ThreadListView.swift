@@ -826,10 +826,10 @@ struct NeedsYouListView: View {
                               channel: (item.channel.id, item.channel.name.map { "#" + $0 } ?? "the channel"))
     }
 
-    /// A record: what its button opens, the machine it's on, the agent it's about, the thread it opens.
+    /// A record: the machine it's on, the agent it's about, the thread it opens. Not its button: that's the row's own
+    /// click and its menu's first item, and as a reference it read "Open Open the terminal".
     private static func refs(_ r: NeedRecord) -> [RefTarget] {
         var out: [RefTarget] = []
-        if let button = r.button { out.append(RefTarget(button.label, button.url)) }
         if let workflow = WorkflowRefs.workflow(of: r) {           // a workflow's card: its workflow (MB-657)
             out.append(RefTarget("The workflow", WorkflowRefs.url(workflow), symbol: "point.3.connected.trianglepath.dotted"))
         }
