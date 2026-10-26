@@ -201,7 +201,7 @@ enum BoardLinks {
     }
 
     private static let url = try! NSRegularExpression(
-        pattern: #"(?<![\w(<\[/])(?:pointman|messageboard|dailies)://(?:thread|message|channel|member)/[^\s)\]>"'`]+"#)
+        pattern: #"(?<![\w(<\[/])(?:pointman|messageboard|dailies)://(?:thread|message|channel|member|item|project|machine|run|extension|pane|call|job|approval|needs|terminal)/[^\s)\]>"'`]+"#)
     // left alone: `code` and text that's already a [link](…)
     private static let skip = try! NSRegularExpression(pattern: LinkSkip.pattern)
 
@@ -224,6 +224,14 @@ enum BoardLinks {
             return "@\(handle)"
         case .machine(let name):
             return name
+        // every other kind by its id (MB-660); a secret's pointer stays SecretChips' chip
+        case .item(let ref), .run(let ref), .ext(let ref), .pane(let ref), .call(let ref), .job(let ref), .approval(let ref),
+             .terminal(let ref):
+            return ref
+        case .project(let key, _):
+            return key
+        case .needs(let path):
+            return "Needs you · " + (path.split(separator: "/").last.map(String.init) ?? path)
         default:
             return nil
         }
@@ -554,7 +562,7 @@ enum PillText {
         case "pr": return dark ? .purple : rgb(137, 60, 180)
         case "issue": return dark ? .green : rgb(26, 127, 55)
         case "commit": return dark ? .orange : rgb(188, 76, 0)
-        case "file", "folder": return dark ? .blue : rgb(9, 105, 218)
+        case "file", "folder", "ref": return dark ? .blue : rgb(9, 105, 218)     // ref: a reference whose state isn't known yet
         case "branch", "release", "run": return dark ? .teal : rgb(14, 118, 130)
         // what a link is now (GitHub.look): open green, merged purple, closed red, draft grey
         case "open": return dark ? .green : rgb(26, 127, 55)
@@ -574,6 +582,7 @@ enum PillText {
             guard let url else { return false }
             let s = url.absoluteString
             return GitHubLinks.parse(s) != nil || ExtensionLinks.parse(s, rules: links) != nil || WorkflowRefs.link(url) != nil
+                || PostRefs.pill(url)
         }
     }
 
@@ -590,11 +599,18 @@ enum PillText {
     static func text(_ attributed: AttributedString, dark: Bool = true,
                      live: (URL) -> BoardV1.GitHubLink? = { _ in nil },
                      links: [ExtensionLinks.Rule] = ExtensionLinks.rules,
-                     flows: (URL) -> WorkflowLook? = { _ in nil }) -> Text {
+                     flows: (URL) -> WorkflowLook? = { _ in nil },
+                     refs: (URL, String) -> RefLook? = { _, _ in nil }) -> Text {
         var out = Text("")
         var id = 0
         for (url, range) in attributed.runs[\.link] {
             let piece = AttributedString(attributed[range])
+            if let url, PostRefs.pill(url), let kind = RefKind(url) {     // a machine, a run…: with its state (MB-660)
+                id += 1
+                let written = String(piece.characters)
+                out = out + refPill(written, look: refs(url, written) ?? RefLook(kind, written), url: url, id: id, dark: dark)
+                continue
+            }
             if let url, let link = WorkflowRefs.link(url) {
                 id += 1
                 out = out + workflowPill(String(piece.characters), link, look: flows(url), url: url, id: id, dark: dark)
@@ -682,6 +698,30 @@ enum PillText {
             }
             if look.draft { out = out + mark(WorkflowLook.draftMark) }
             if let run = look.run { out = out + mark(run) }
+        }
+        return out + Text("\u{00A0}").customAttribute(pill)
+    }
+
+    /// A reference with its state (MB-660), as RefChip draws one: its kind's glyph, the words as written (an address as its
+    /// label), then its state in a word where it says one, in its state's tint (the link's own blue until the app knows).
+    static func refPill(_ written: String, look: RefLook, url: URL, id: Int, dark: Bool) -> Text {
+        let pill = Pill(id: id, kind: look.tone ?? "ref")
+        let tint = color(pill.kind, dark: dark)
+        var words = written.hasPrefix("↗ ") ? String(written.dropFirst(2)) : written
+        if words.contains("://") { words = look.label }
+        var label = AttributedString(unbroken(words))
+        label.link = url
+        label.foregroundColor = tint
+        label.font = .body.weight(.medium)
+        var out = Text("\u{00A0}\(Image(systemName: look.kind.glyph))\u{202F}").accessibilityLabel(look.kind.name + ":")
+            .font(.callout.weight(.semibold)).foregroundStyle(tint).customAttribute(pill)
+            + Text(label).customAttribute(pill)
+        if look.says, let state = look.state {
+            var said = AttributedString(unbroken("\u{00A0}" + state))
+            said.link = url
+            said.foregroundColor = tint.opacity(0.8)
+            said.font = .caption.weight(.semibold)
+            out = out + Text(said).accessibilityLabel(", " + state).customAttribute(pill)
         }
         return out + Text("\u{00A0}").customAttribute(pill)
     }

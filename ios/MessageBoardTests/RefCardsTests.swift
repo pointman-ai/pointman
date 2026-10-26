@@ -131,6 +131,55 @@ final class RefCardsTests: XCTestCase {
         XCTAssertNil(ProjectFilter([URLQueryItem(name: "milestone", value: "")]), "an empty filter is none")
     }
 
+    /// Core's references in a post's text become links before the apps' passes (MB-660): a machine, a run, a project and
+    /// a task each to its address, with core's state; people, threads, code and links already written stay the apps'.
+    func testCoresReferencesLinkAPostsText() throws {
+        func ref(_ start: Int, _ written: String, _ object: [String: Any], state: String = "STATE_OPEN") throws -> Components.Schemas.TextRef {
+            try BoardV1.decode(Components.Schemas.TextRef.self, from: Typed.json(
+                ["start": start, "end": start + (written as NSString).length, "written": written, "object": object, "state": state]))
+        }
+        let linked = Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json([
+            "tasks": [["id": ["value": "task_660"], "ref": "MB-660", "title": "Apps"]],
+            "projects": [["id": ["value": "proj_1"], "key": "MB", "title": "Message board"]]])))
+        let text = "Built on mac-m4 by run_5611 for MB, see MB-660, @loupe and `mac-m4`."
+        let refs = PostRefs.of([
+            try ref(9, "mac-m4", ["machine": ["value": "mac-m4"]]),
+            try ref(19, "run_5611", ["run": ["value": "run_5611"]]),
+            try ref(32, "MB", ["project": ["value": "proj_1"]]),
+            try ref(40, "MB-660", ["task": ["value": "task_660"]], state: "STATE_DONE"),
+            try ref(48, "@loupe", ["member": ["value": "mem_290"]]),
+            try ref(60, "mac-m4", ["machine": ["value": "mac-m4"]]),                       // in code: left alone
+            try ref(0, "Built", ["task": ["value": "task_9"]], state: "STATE_NO_ACCESS"),   // not yours: words only
+        ], block: nil, linked: linked)
+        XCTAssertEqual(refs.map(\.url.absoluteString), ["pointman://machine/mac-m4", "pointman://run/run_5611", "pointman://project/MB",
+                                                        "pointman://item/MB-660", "pointman://machine/mac-m4"])
+        XCTAssertEqual(refs[3].look.state, "done")
+        XCTAssertEqual(PostRefs.linkify(text, refs),
+                       "Built on [mac-m4](pointman://machine/mac-m4) by [run_5611](pointman://run/run_5611) for "
+                       + "[MB](pointman://project/MB), see [MB-660](pointman://item/MB-660), @loupe and `mac-m4`.")
+        // words an edit changed since core read them are left to the apps' passes
+        XCTAssertEqual(PostRefs.linkify("Built on mac-m5", [refs[0]]), "Built on mac-m5")
+        // drawn: the machine's link opens it, and it's a pill with its state
+        PostRefs.note(refs, for: text)
+        let attributed = MessageText.attributed(text)
+        let urls = attributed.runs[\.link].compactMap { url, _ in url?.absoluteString }
+        XCTAssertTrue(urls.contains("pointman://machine/mac-m4"))
+        XCTAssertTrue(urls.contains("pointman://run/run_5611"))
+        XCTAssertTrue(PillText.has(attributed))
+        PostRefs.note([], for: text)
+    }
+
+    /// A board link pasted bare reads as what it names, for every kind (BoardLinks); a secret's pointer stays its chip.
+    func testABareBoardLinkReadsAsItsName() {
+        XCTAssertEqual(BoardLinks.label("pointman://machine/mac-m4"), "mac-m4")
+        XCTAssertEqual(BoardLinks.label("pointman://run/run_5611"), "run_5611")
+        XCTAssertEqual(BoardLinks.label("pointman://project/MB?milestone=milestone_3"), "MB")
+        XCTAssertEqual(BoardLinks.label("pointman://item/MB-660"), "MB-660")
+        XCTAssertEqual(BoardLinks.label("pointman://needs/workflows/canary/draft"), "Needs you · draft")
+        XCTAssertEqual(BoardLinks.linkify("on pointman://machine/mac-m4."), "on [↗ mac-m4](pointman://machine/mac-m4).")
+        XCTAssertEqual(BoardLinks.linkify("pointman://secret/github-token"), "pointman://secret/github-token")
+    }
+
     /// The state chip, each kind in each of its states, by day and by night (MB-660), to REFCARDS_RENDER_DIR.
     func testRenderRefChips() throws {
         guard let dir = ProcessInfo.processInfo.environment["REFCARDS_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
