@@ -1152,6 +1152,8 @@ pub struct Options {
     /// How the iroh endpoint reaches out (agent.toml's `[terminals] iroh`), and its key's file.
     pub iroh: irohpaths::Mode,
     pub iroh_key: PathBuf,
+    /// Its home relay's connection, as the health check says it (VOICE-22).
+    pub relay: Arc<irohpaths::RelayWatch>,
     /// This program: each shell's keeper is `<keeper> term-keep`.
     pub keeper: PathBuf,
     /// The path the node runs from, which stays its own through an update (termkeep::node_exe): on Linux a
@@ -2628,7 +2630,16 @@ impl Terminals {
                     }
                 });
                 let also = self.also.lock().unwrap().clone();
-                irohpaths::try_start(&self.opts.iroh, &self.opts.iroh_key, self.iroh_live.clone(), on, moved, also).await
+                irohpaths::try_start(
+                    &self.opts.iroh,
+                    &self.opts.iroh_key,
+                    self.iroh_live.clone(),
+                    on,
+                    moved,
+                    also,
+                    &self.opts.relay,
+                )
+                .await
             })
             .await
             .as_ref()

@@ -153,14 +153,16 @@ pub struct Iroh {
     relaying: tokio::task::JoinHandle<()>,
     /// Core's relay list, put to the endpoint as it changes (Mode::Relays).
     following: Option<tokio::task::JoinHandle<()>>,
+    /// The home relay kept connected ([`Iroh::keep_relay`]).
+    keeping: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl Drop for Iroh {
     fn drop(&mut self) {
         self.accepting.abort();
         self.relaying.abort();
-        if let Some(f) = &self.following {
-            f.abort();
+        for t in [&self.following, &self.keeping].into_iter().flatten() {
+            t.abort();
         }
     }
 }
@@ -212,7 +214,225 @@ fn watch_relay(endpoint: &Endpoint, moved: Arc<dyn Fn() + Send + Sync>) -> tokio
     })
 }
 
+/// The health check's part for the home relay (VOICE-22).
+pub const RELAY_PART: &str = "node/relay";
+/// How often the machine's addresses are looked at, and the home relay's connection with them.
+const RELAY_LOOK: std::time::Duration = std::time::Duration::from_secs(5);
+/// A home relay not connected this long fails the health check, and iroh is told to look again each time this
+/// long passes while it stays down.
+const RELAY_DOWN: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// What the machine's addresses are now ([`direct::addresses`]; a test's own).
+pub type Addresses = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
+/// The home relay's connection as the node last saw it (VOICE-22). iroh keeps a relay as home after its connection
+/// drops, so its URL alone (`relay now`, `opened.direct.relay`) said nothing when mac-m4 changed networks and never
+/// got its relay back: James's first call dialed sin1, and nobody was there. This is the connection itself, for the
+/// log, the health check (`node/relay`) and [`keep_relay`]'s nudges.
+#[derive(Default)]
+pub struct RelayWatch {
+    link: std::sync::Mutex<Link>,
+    /// The health check's: called when the part changes (down a minute, or back after that).
+    kick: std::sync::Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// How often iroh was told to look again.
+    nudges: AtomicUsize,
+}
+
+#[derive(Default)]
+struct Link {
+    /// Whether core lists relays for this node: with none, having no relay isn't a fault.
+    listed: bool,
+    /// The home relay and whether it's connected; None before iroh picks one.
+    relay: Option<(String, bool)>,
+    /// iroh's last error connecting to it.
+    error: Option<String>,
+    /// Since when it hasn't been connected (relays listed).
+    down_since: Option<std::time::Instant>,
+    /// Whether the health check was told it's down.
+    said_down: bool,
+}
+
+impl RelayWatch {
+    /// Calls `kick` each time the health part changes.
+    pub fn on_change(&self, kick: Arc<dyn Fn() + Send + Sync>) {
+        *self.kick.lock().unwrap() = Some(kick);
+    }
+
+    /// iroh's home relays' status: each change is said at info.
+    fn saw(&self, status: &[iroh::endpoint::RelayStatus], listed: bool) {
+        let relay = status
+            .iter()
+            .find(|s| s.is_connected())
+            .or(status.first())
+            .map(|s| (s.url().to_string(), s.is_connected()));
+        let error = status.iter().find_map(|s| s.last_error()).map(|e| format!("{e:#}"));
+        let mut l = self.link.lock().unwrap();
+        // none while it's given afresh: still the one it had, not connected
+        let relay = relay.or_else(|| l.relay.clone().filter(|_| listed).map(|(url, _)| (url, false)));
+        let error = error.or_else(|| l.error.clone().filter(|_| relay.as_ref().is_some_and(|r| !r.1)));
+        if relay != l.relay {
+            match &relay {
+                Some((url, true)) => info!("iroh: relay {url} connected"),
+                Some((url, false)) => {
+                    info!("iroh: relay {url} not connected: {}", error.as_deref().unwrap_or("no error yet"))
+                }
+                None if listed => info!("iroh: no home relay"),
+                None => {}
+            }
+        }
+        l.relay = relay;
+        l.error = error;
+        self.listed_now(&mut l, listed);
+    }
+
+    fn listed_now(&self, l: &mut Link, listed: bool) {
+        l.listed = listed;
+        let up = matches!(l.relay, Some((_, true)));
+        if up || !listed {
+            l.down_since = None;
+        } else if l.down_since.is_none() {
+            l.down_since = Some(std::time::Instant::now());
+        }
+    }
+
+    /// How long the home relay has been down, if it is; whether the health check should hear of a change.
+    fn look(
+        &self,
+        listed: bool,
+        down_after: std::time::Duration,
+    ) -> (Option<std::time::Duration>, Option<String>, bool) {
+        let mut l = self.link.lock().unwrap();
+        self.listed_now(&mut l, listed);
+        let down = l.down_since.map(|t| t.elapsed());
+        let failing = down.is_some_and(|d| d >= down_after);
+        let changed = failing != l.said_down;
+        l.said_down = failing;
+        (down, l.relay.as_ref().map(|(url, _)| url.clone()), changed)
+    }
+
+    fn kick(&self) {
+        let kick = self.kick.lock().unwrap().clone();
+        if let Some(k) = kick {
+            k();
+        }
+    }
+
+    /// How often iroh was told to look again.
+    pub fn nudges(&self) -> usize {
+        self.nudges.load(Ordering::Relaxed)
+    }
+
+    /// The health check's `node/relay`: once relays are listed, whether the home relay is connected. Down a minute,
+    /// it fails, and a restart of the node (which makes a new connection) is offered.
+    pub fn part(&self) -> Option<crate::health::common::Part> {
+        let l = self.link.lock().unwrap();
+        if !l.listed {
+            return None;
+        }
+        let mut p = crate::health::common::Part::new(RELAY_PART, "node").name("relay");
+        p.parent = Some("node".into());
+        Some(match (&l.relay, l.said_down) {
+            (Some((url, true)), _) => p.why(Some(format!("connected to {url}"))),
+            (relay, true) => {
+                let mins = l.down_since.map_or(1, |t| (t.elapsed().as_secs() / 60).max(1));
+                let to = relay.as_ref().map(|(url, _)| format!(" to {url}")).unwrap_or_default();
+                let error = l.error.as_deref().map(|e| format!(": {e}")).unwrap_or_default();
+                p.state("failing").needs(&["restart"]).why(Some(format!(
+                    "relay: not connected{to} for {mins} min{error}. Calls and terminals from other networks can't \
+                     reach this machine; restarting the node connects again"
+                )))
+            }
+            _ => p.why(Some("connecting".into())),
+        })
+    }
+}
+
+/// Tells iroh the network may have changed, and gives it its home relay afresh: removed and put back, so it dials it
+/// again at once, whatever state its last connection left (a network change alone does nothing when iroh's own
+/// watch already saw it). With none picked yet, every relay core lists.
+async fn refresh(endpoint: &Endpoint, watch: &RelayWatch, urls: Vec<String>) {
+    watch.nudges.fetch_add(1, Ordering::Relaxed);
+    endpoint.network_change().await;
+    for url in urls.iter().filter_map(|u| u.parse::<iroh::RelayUrl>().ok()) {
+        if let Some(cfg) = endpoint.remove_relay(&url).await {
+            endpoint.insert_relay(url, cfg).await;
+        }
+    }
+}
+
+/// Keeps the home relay connected (VOICE-22): says each change in its connection, and gives iroh its relay afresh
+/// ([`refresh`]) when the machine's addresses change (iroh watches for that itself, but mac-m4's change on 26 Oct
+/// left it with no relay for hours) and each `down_after` while the relay stays down.
+fn keep_relay(
+    endpoint: &Endpoint,
+    watch: Arc<RelayWatch>,
+    list: tokio::sync::watch::Receiver<Vec<Relay>>,
+    addresses: Addresses,
+    look_every: std::time::Duration,
+    down_after: std::time::Duration,
+) -> tokio::task::JoinHandle<()> {
+    let endpoint = endpoint.clone();
+    tokio::spawn(async move {
+        let listed = || !list.borrow().is_empty();
+        let afresh = |url: &Option<String>| match url {
+            Some(u) => vec![u.clone()],
+            None => list.borrow().iter().map(|r| r.url.clone()).collect(),
+        };
+        let mut status = endpoint.home_relay_status();
+        watch.saw(&status.get(), listed());
+        let mut had = addresses();
+        let mut looks = tokio::time::interval(look_every);
+        looks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut refreshed: Option<std::time::Instant> = None;
+        loop {
+            tokio::select! {
+                s = status.updated() => match s {
+                    Ok(s) => {
+                        watch.saw(&s, listed());
+                        if s.iter().any(|s| s.is_connected()) && watch.look(listed(), down_after).2 {
+                            watch.kick();
+                        }
+                    }
+                    Err(_) => return,
+                },
+                _ = looks.tick() => {
+                    let (down, url, changed) = watch.look(listed(), down_after);
+                    if changed {
+                        watch.kick();
+                    }
+                    let now = addresses();
+                    if now != had {
+                        info!("iroh: this machine's addresses changed ({} to {}); giving iroh its relay afresh", had.join(", "), now.join(", "));
+                        had = now;
+                        refresh(&endpoint, &watch, afresh(&url)).await;
+                        refreshed = Some(std::time::Instant::now());
+                        continue;
+                    }
+                    let Some(down) = down.filter(|d| *d >= down_after) else { continue };
+                    if refreshed.is_some_and(|t| t.elapsed() < down_after) {
+                        continue;
+                    }
+                    info!(
+                        "iroh: relay {} not connected for {} s; giving iroh its relay afresh",
+                        url.as_deref().unwrap_or("(none picked)"),
+                        down.as_secs()
+                    );
+                    refresh(&endpoint, &watch, afresh(&url)).await;
+                    refreshed = Some(std::time::Instant::now());
+                }
+            }
+        }
+    })
+}
+
 impl Iroh {
+    /// Keeps its home relay connected and said to `watch` ([`keep_relay`]), with core's relays (Mode::Relays).
+    pub fn keep_relay(&mut self, mode: &Mode, watch: Arc<RelayWatch>, addresses: Addresses) {
+        if let Mode::Relays(r) = mode {
+            self.keeping = Some(keep_relay(&self.endpoint, watch, r.watch(), addresses, RELAY_LOOK, RELAY_DOWN));
+        }
+    }
+
     pub async fn start(
         mode: &Mode,
         key: SecretKey,
@@ -339,15 +559,15 @@ impl Iroh {
                 });
             }
         });
-        Ok(Iroh { endpoint, accepting, relaying, following })
+        Ok(Iroh { endpoint, accepting, relaying, following, keeping: None })
     }
 
     /// Closes it: its connections end at once, so apps see their paths go.
     pub async fn close(&self) {
         self.accepting.abort();
         self.relaying.abort();
-        if let Some(f) = &self.following {
-            f.abort();
+        for t in [&self.following, &self.keeping].into_iter().flatten() {
+            t.abort();
         }
         self.endpoint.close().await;
     }
@@ -375,6 +595,7 @@ pub async fn try_start(
     on: Arc<dyn Fn(Wire, String, Conn, Proto) + Send + Sync>,
     moved: Arc<dyn Fn() + Send + Sync>,
     also: Vec<Also>,
+    relay: &Arc<RelayWatch>,
 ) -> Option<Iroh> {
     if *mode == Mode::Off {
         return None;
@@ -384,7 +605,10 @@ pub async fn try_start(
         Err(e) => Err(e),
     };
     match result {
-        Ok(i) => Some(i),
+        Ok(mut i) => {
+            i.keep_relay(mode, relay.clone(), Arc::new(direct::addresses));
+            Some(i)
+        }
         Err(e) => {
             warn!("{e}; terminals go without iroh");
             None
@@ -458,6 +682,98 @@ mod tests {
             .unwrap();
         assert_eq!(relay_of(&iroh.endpoint.addr()), Some(url.to_string()), "up with core's relay");
         assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}", t.elapsed());
+        iroh.close().await;
+    }
+
+    /// A relay server on 127.0.0.1:`port` (0: any), with a certificate of its own, as iroh's test relays are.
+    async fn relay_at(port: u16) -> iroh_relay::server::Server {
+        use iroh_relay::server::{CertConfig, RelayConfig, Server, ServerConfig, TlsConfig};
+        let (_, server_config) = iroh_relay::server::testing::self_signed_tls_certs_and_config();
+        let mut relay = RelayConfig::new((std::net::Ipv4Addr::LOCALHOST, 0));
+        relay.tls = Some(TlsConfig::new((std::net::Ipv4Addr::LOCALHOST, port), CertConfig::Manual { server_config }));
+        let mut config = ServerConfig::default();
+        config.relay = Some(relay);
+        Server::spawn(config).await.unwrap()
+    }
+
+    async fn until(what: &str, within: std::time::Duration, ok: impl Fn() -> bool) {
+        let t = std::time::Instant::now();
+        while !ok() {
+            assert!(t.elapsed() < within, "{what}: not within {within:?}");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+
+    /// VOICE-22 (James's first call): the home relay's connection is watched, not its URL. A relay that goes away
+    /// fails `node/relay` once it's been down `down_after`, with a restart offered and the health check kicked, and
+    /// iroh is given it afresh; a change in the machine's addresses (a network change, simulated) gives it afresh
+    /// at once, so it's connected again within seconds of being back, and passes again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_lost_relay_fails_the_check_and_a_network_change_brings_it_back() {
+        let first = relay_at(0).await;
+        let port = first.https_addr().unwrap().port();
+        let url: iroh::RelayUrl = format!("https://127.0.0.1:{port}").parse().unwrap();
+        let list = Relays::new(vec![Relay { url: url.to_string(), quic_port: None }]);
+        let on: Arc<dyn Fn(Wire, String, Conn, Proto) + Send + Sync> = Arc::new(|_, _, _, _| {});
+        let iroh = Iroh::start(
+            &Mode::Relays(list.clone()),
+            SecretKey::generate(),
+            Arc::default(),
+            on,
+            Arc::new(|| {}),
+            vec![],
+        )
+        .await
+        .unwrap();
+        let watch = Arc::new(RelayWatch::default());
+        let kicks = Arc::new(AtomicUsize::new(0));
+        let k = kicks.clone();
+        watch.on_change(Arc::new(move || {
+            k.fetch_add(1, Ordering::SeqCst);
+        }));
+        let addresses = Arc::new(std::sync::Mutex::new(vec!["192.168.101.25".to_string()]));
+        let now = addresses.clone();
+        let secs = std::time::Duration::from_secs;
+        let keeping = keep_relay(
+            &iroh.endpoint,
+            watch.clone(),
+            list.watch(),
+            Arc::new(move || now.lock().unwrap().clone()),
+            std::time::Duration::from_millis(100),
+            secs(2),
+        );
+        let part = || watch.part().unwrap();
+        until("connected", secs(10), || part().why == Some(format!("connected to {url}"))).await;
+        assert_eq!(
+            (part().id.as_str(), part().state.as_str(), part().parent.as_deref()),
+            (RELAY_PART, "ok", Some("node"))
+        );
+        assert_eq!((kicks.load(Ordering::SeqCst), watch.nudges()), (0, 0), "nothing to say while it's up");
+
+        // the relay goes away: said, and after 2 s the part fails and the check is kicked
+        first.shutdown().await.unwrap();
+        until("failing", secs(10), || part().state == "failing").await;
+        let p = part();
+        assert_eq!(p.needs, ["restart"]);
+        let why = p.why.unwrap();
+        assert!(why.starts_with(&format!("relay: not connected to {url} for 1 min")), "{why}");
+        assert!(why.contains("Calls and terminals from other networks can't reach this machine"), "{why}");
+        assert_eq!(kicks.load(Ordering::SeqCst), 1, "kicked once for the change");
+        until("given afresh while down", secs(5), || watch.nudges() >= 1).await;
+
+        // it's back, and the machine's addresses change: connected again within seconds
+        let _back = relay_at(port).await;
+        let before = watch.nudges();
+        *addresses.lock().unwrap() = vec!["10.0.58.11".to_string()];
+        until("given afresh for the change", secs(1), || watch.nudges() > before).await;
+        until("connected again", secs(5), || part().state == "ok").await;
+        assert_eq!(part().why, Some(format!("connected to {url}")));
+        assert_eq!(kicks.load(Ordering::SeqCst), 2, "kicked again: it passes now");
+
+        // no relays listed: no part
+        list.set(vec![]);
+        until("no part with none listed", secs(2), || watch.part().is_none()).await;
+        keeping.abort();
         iroh.close().await;
     }
 

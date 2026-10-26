@@ -104,6 +104,8 @@ pub struct Options {
     pub folders: Option<Arc<crate::guarded::Watch>>,
     /// node.keep_awake, followed (awake.rs): part `node/awake` while it's on.
     pub awake: Option<Arc<crate::awake::Keeper>>,
+    /// The iroh endpoint's home relay (irohpaths.rs, VOICE-22): part `node/relay` once core lists relays.
+    pub relay: Option<Arc<crate::irohpaths::RelayWatch>>,
 }
 
 /// [`Options::other_accounts`]: the waker's.
@@ -327,6 +329,7 @@ impl Health {
         out.extend(self.o.fseventsd.as_ref().and_then(|w| w.part()).map(|p| p.value()));
         out.extend(self.o.folders.as_ref().and_then(|w| w.part()).map(|p| p.value()));
         out.extend(self.o.awake.as_ref().and_then(|k| k.part()).map(|p| p.value()));
+        out.extend(self.o.relay.as_ref().and_then(|r| r.part()).map(|p| p.value()));
         // every file read off the runtime's threads (a stalled read, as in sandboxd's hang on 8 Oct, then
         // holds up only this check)
         let (mut env, folders) = (self.env(), self.agent_folders());
@@ -551,7 +554,8 @@ impl Health {
         if !ACTIONS.contains(&action) {
             return Err(format!("no action {action:?}: update, auth or restart"));
         }
-        if pid == "node" {
+        if pid == "node" || (pid == crate::irohpaths::RELAY_PART && action == "restart") {
+            // node/relay: a restart is a new endpoint, connecting to its relay afresh
             return self.fix_node(action, force, job).await;
         }
         if pid == NODE_PART || pid == SESSIONS_PART {
@@ -1075,6 +1079,7 @@ mod tests {
                 fseventsd,
                 folders: None,
                 awake,
+                relay: None,
             },
             Arc::new(common::System),
             Arc::new(common::Registry::new(Arc::new(|_: &str| None))),
