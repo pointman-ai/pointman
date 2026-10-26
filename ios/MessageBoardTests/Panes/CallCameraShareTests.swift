@@ -1,7 +1,11 @@
 import AVFoundation
 import SwiftUI
 import XCTest
+#if os(macOS)
+@testable import Message_Board
+#else
 @testable import MessageBoard
+#endif
 
 /// Share Camera on the iPhone and iPad (VOICE-36): the camera's prompt, the share it starts and stops, where the stage
 /// goes by the room it has, and what a live call's card says is shared. Core is a stand-in (CallShareTests'), and the
