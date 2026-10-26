@@ -353,6 +353,7 @@ struct RouteView: View {
         case .myWork: MyWorkView()
         case .roadmap: ProjectBoardView(roadmap: { model.open(.item($0)) })
         case .node(let name): MachinePartsPage(machine: model.machine(ofNode: name))
+        case .workflow(let workflow, let run): WorkflowLinkPage(workflow: workflow, run: run)
         }
     }
 }

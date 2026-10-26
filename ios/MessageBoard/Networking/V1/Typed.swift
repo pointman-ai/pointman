@@ -83,6 +83,9 @@ struct Linked {
     let files: [String: Components.Schemas.FileSummary]
     /// a file's summaries, one for each version something here pins, beside the latest's
     let fileVersions: [String: [Components.Schemas.FileSummary]]
+    /// workflows and their runs (MB-657): their pills' state, which also goes to WorkflowStates for every pill
+    let workflows: [String: Components.Schemas.WorkflowSummary]
+    let workflowRuns: [String: Components.Schemas.WorkflowRunSummary]
 
     init(_ l: Components.Schemas.Linked?) {
         func byId<T>(_ list: [T]?, _ id: (T) -> String?) -> [String: T] {
@@ -97,6 +100,9 @@ struct Linked {
         projects = byId(l?.projects) { $0.id?.value }
         files = byId(l?.files) { $0.id?.value }
         fileVersions = Dictionary(grouping: (l?.files ?? []).filter { $0.id?.value != nil }) { $0.id?.value ?? "" }
+        workflows = byId(l?.workflows) { $0.id?.value }
+        workflowRuns = byId(l?.workflowRuns) { $0.id?.value }
+        WorkflowStates.note(l)
     }
 
     /// Several pages' summaries as one (a list read a page at a time).
@@ -104,7 +110,8 @@ struct Linked {
         func all<T>(_ list: (Components.Schemas.Linked) -> [T]?) -> [T] { pages.flatMap { list($0) ?? [] } }
         self.init(Components.Schemas.Linked(channels: all(\.channels), epics: all(\.epics), files: all(\.files),
                                             members: all(\.members), posts: all(\.posts), projects: all(\.projects),
-                                            tasks: all(\.tasks), threads: all(\.threads)))
+                                            tasks: all(\.tasks), threads: all(\.threads), workflowRuns: all(\.workflowRuns),
+                                            workflows: all(\.workflows)))
     }
 
     static let none = Linked(nil)
@@ -120,7 +127,8 @@ struct Linked {
             members: Array(members.values),
             posts: Array(posts.values) + held.map { .init(author: $0.author, createdAt: $0.createdAt, id: $0.id, preview: preview($0), thread: $0.thread) },
             projects: Array(projects.values), tasks: Array(tasks.values),
-            threads: Array(threads.values) + more.map { .init(channel: $0.channel, id: $0.id, title: $0.title) }))
+            threads: Array(threads.values) + more.map { .init(channel: $0.channel, id: $0.id, title: $0.title) },
+            workflowRuns: Array(workflowRuns.values), workflows: Array(workflows.values)))
     }
 
     func member(_ id: Components.Schemas.MemberId?) -> Components.Schemas.MemberSummary? { id?.value.flatMap { members[$0] } }
@@ -131,6 +139,7 @@ struct Linked {
     func epic(_ id: Components.Schemas.EpicId?) -> Components.Schemas.EpicSummary? { id?.value.flatMap { epics[$0] } }
     func project(_ id: Components.Schemas.ProjectId?) -> Components.Schemas.ProjectSummary? { id?.value.flatMap { projects[$0] } }
     func file(_ id: Components.Schemas.FileId?) -> Components.Schemas.FileSummary? { id?.value.flatMap { files[$0] } }
+    func workflow(_ id: Components.Schemas.WorkflowId?) -> Components.Schemas.WorkflowSummary? { id?.value.flatMap { workflows[$0] } }
     func summaries(of id: Components.Schemas.FileId?) -> [Components.Schemas.FileSummary] { id?.value.flatMap { fileVersions[$0] } ?? [] }
 }
 

@@ -562,15 +562,18 @@ enum PillText {
         case "closed": return dark ? .red : rgb(207, 34, 46)
         case "pending": return dark ? .yellow : rgb(154, 103, 0)
         case "extension": return dark ? .indigo : rgb(88, 86, 214)
-        default: return dark ? .gray : rgb(87, 96, 106)
+        // a workflow's link before the app knows its state (MB-657): its own colour, not Off's grey
+        case "workflow": return dark ? .teal : rgb(14, 118, 130)
+        default: return dark ? .gray : rgb(87, 96, 106)          // and a workflow that's off
         }
     }
 
-    /// Whether the text links to GitHub or an extension's service (then it's drawn with pills).
+    /// Whether the text links to GitHub, an extension's service or a workflow (then it's drawn with pills).
     static func has(_ attributed: AttributedString, links: [ExtensionLinks.Rule] = ExtensionLinks.rules) -> Bool {
         attributed.runs[\.link].contains { url, _ in
-            guard let s = url?.absoluteString else { return false }
-            return GitHubLinks.parse(s) != nil || ExtensionLinks.parse(s, rules: links) != nil
+            guard let url else { return false }
+            let s = url.absoluteString
+            return GitHubLinks.parse(s) != nil || ExtensionLinks.parse(s, rules: links) != nil || WorkflowRefs.link(url) != nil
         }
     }
 
@@ -583,13 +586,20 @@ enum PillText {
     /// `live` gives what a link is now when core has said (GitHubLinkStates): its colour and icon
     /// then follow its state, and its CI shows as a mark after the label. When core also says what
     /// to show (the GitHub integration's toml), the pill is those parts in that order.
+    /// `flows` gives what a workflow is now (WorkflowStates), for its pill (MB-657).
     static func text(_ attributed: AttributedString, dark: Bool = true,
                      live: (URL) -> BoardV1.GitHubLink? = { _ in nil },
-                     links: [ExtensionLinks.Rule] = ExtensionLinks.rules) -> Text {
+                     links: [ExtensionLinks.Rule] = ExtensionLinks.rules,
+                     flows: (URL) -> WorkflowLook? = { _ in nil }) -> Text {
         var out = Text("")
         var id = 0
         for (url, range) in attributed.runs[\.link] {
             let piece = AttributedString(attributed[range])
+            if let url, let link = WorkflowRefs.link(url) {
+                id += 1
+                out = out + workflowPill(String(piece.characters), link, look: flows(url), url: url, id: id, dark: dark)
+                continue
+            }
             guard let url, let link = GitHubLinks.parse(url.absoluteString) else {
                 if let url, let ext = ExtensionLinks.parse(url.absoluteString, rules: links) {
                     id += 1
@@ -638,6 +648,42 @@ enum PillText {
         return Text("\u{00A0}\(Image(systemName: ExtensionList.icon(id: ext.ext) ?? "link"))\u{202F}")
                 .accessibilityLabel(ext.name + ":").font(.callout.weight(.semibold)).foregroundStyle(tint).customAttribute(pill)
             + Text(label).customAttribute(pill) + Text("\u{00A0}").customAttribute(pill)
+    }
+
+    /// A link to a workflow (MB-657), as GitHub's are: the workflow glyph, then its title (or the words its author gave it),
+    /// "off" when it's off, then a draft's pencil and its last run's mark (✓, ✗, running, waiting), in its tint: On green,
+    /// Off grey, the link's own colour until the app knows. A run's link shows that run's mark.
+    static func workflowPill(_ written: String, _ link: WorkflowRefs.Link, look: WorkflowLook?, url: URL, id: Int, dark: Bool) -> Text {
+        let pill = Pill(id: id, kind: look?.tone ?? "workflow")
+        let tint = color(pill.kind, dark: dark)
+        // the id or address as written reads as its title; words the author chose stay theirs
+        let own = !(written == link.workflow || written.hasPrefix(link.workflow + " · run") || written.hasPrefix("flow")
+                    || written.contains("://"))
+        var words = own ? written : (look?.title ?? written)
+        if !own, let run = link.run, look != nil { words += " · run \(run)" }
+        var label = AttributedString(unbroken(words))
+        label.link = url
+        label.foregroundColor = tint
+        label.font = .body.weight(.medium)
+        var out = Text("\u{00A0}\(Image(systemName: "arrow.triangle.branch"))\u{202F}").accessibilityLabel("Workflow:")
+            .font(.callout.weight(.semibold)).foregroundStyle(tint).customAttribute(pill)
+            + Text(label).customAttribute(pill)
+        func mark(_ m: WorkflowLook.Mark) -> Text {
+            Text("\u{202F}\(Image(systemName: m.icon))").accessibilityLabel(", " + m.words)
+                .font(.caption2.weight(.heavy)).foregroundStyle(color(m.tone, dark: dark)).customAttribute(pill)
+        }
+        if let look {
+            if !look.on {
+                var off = AttributedString("\u{00A0}off")
+                off.link = url
+                off.foregroundColor = tint
+                off.font = .caption.weight(.semibold)
+                out = out + Text(off).accessibilityLabel(", off").customAttribute(pill)
+            }
+            if look.draft { out = out + mark(WorkflowLook.draftMark) }
+            if let run = look.run { out = out + mark(run) }
+        }
+        return out + Text("\u{00A0}").customAttribute(pill)
     }
 
     private enum Part { case icon(String, Color, Font, String?), words(String), lines(String, String, String) }

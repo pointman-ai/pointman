@@ -267,6 +267,7 @@
 		C917A7DFC9786A524A986737 /* Presence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 105C76E3AF1155BA3219C741 /* Presence.swift */; };
 		CA0B9209F478FD6625EAC432 /* ExtensionForms.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A1053F1D8BB7672440CEC59 /* ExtensionForms.swift */; };
 		CA921CBCDB2E012A767F9D19 /* WorkflowsList.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3413F2BB31D481282993CA6 /* WorkflowsList.swift */; };
+		BB3B6495E430131116CB33C3 /* WorkflowLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A2732243205878B569793B /* WorkflowLinks.swift */; };
 		CC111FA17EB976806EFB3B2E /* QuestionCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA29A358C71AD8AD1FFFABA0 /* QuestionCard.swift */; };
 		CC953E2252D87AB58D1EA51A /* TodayBlocksTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29556869CD7D8DFD68ACF7F7 /* TodayBlocksTests.swift */; };
 		CCA075408681F867809BD656 /* MarketplacePage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 346BA010474FE72C5DA88C08 /* MarketplacePage.swift */; };
@@ -647,6 +648,7 @@
 		E104C6742175D3AF01E6E0A6 /* PanelTree.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelTree.swift; sourceTree = "<group>"; };
 		E1C1D84E546F0AEF26B47D9E /* TimelineStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineStrip.swift; sourceTree = "<group>"; };
 		E3413F2BB31D481282993CA6 /* WorkflowsList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowsList.swift; sourceTree = "<group>"; };
+		D7A2732243205878B569793B /* WorkflowLinks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowLinks.swift; sourceTree = "<group>"; };
 		E39AB9CB06CF0046B0D4D1E8 /* BrandRenderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrandRenderTests.swift; sourceTree = "<group>"; };
 		E5EF417A7ADC0EF851679F9E /* PaneVideoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneVideoView.swift; sourceTree = "<group>"; };
 		E6FD27371FC7ED12C3607A8E /* TilesLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TilesLayoutTests.swift; sourceTree = "<group>"; };
@@ -768,6 +770,7 @@
 				D0EF58761AF670C424DA1BD2 /* WorkflowGraphView.swift */,
 				FBEC3F3E392F67DFA786D4E2 /* WorkflowGraph.swift */,
 				E3413F2BB31D481282993CA6 /* WorkflowsList.swift */,
+				D7A2732243205878B569793B /* WorkflowLinks.swift */,
 			);
 			path = Workflows;
 			sourceTree = "<group>";
@@ -1607,6 +1610,7 @@
 				9F50BB632BDFBBFA8D606666 /* WorkflowGraph.swift in Sources */,
 				C90DBFDD501977DDFE0479FA /* Workflows.swift in Sources */,
 				CA921CBCDB2E012A767F9D19 /* WorkflowsList.swift in Sources */,
+				BB3B6495E430131116CB33C3 /* WorkflowLinks.swift in Sources */,
 				5BEFED237A3EB8BB29AF5F8F /* WorkflowsTouch.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

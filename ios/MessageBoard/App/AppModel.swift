@@ -26,6 +26,7 @@ enum Route: Hashable {
     case myWork                              // what you own, do and review, in every project
     case roadmap                             // every project's plan: the Gantt view zoomed out (MB-81)
     case node(String)                        // a node, by name: its machine's page, at it (MB-610; pointman://node/mac-m4)
+    case workflow(String, run: Int? = nil)   // a workflow by id or name, in the Workflows list's editor; a run on its Log (MB-657)
 }
 
 #if os(iOS)
@@ -1783,6 +1784,9 @@ final class AppModel {
             detailRoot = route
             detailPath = []
             showBoard?(.roadmap)
+        case .workflow(let workflow, let run):     // the Workflows tile, its sheet on it; a run on its Log (MB-657)
+            WorkflowStates.shared.asked = .init(workflow: workflow, run: run)
+            openTile?(.workflows)
         default:
             if replace || detailRoot == nil {
                 detailRoot = route
@@ -1951,6 +1955,9 @@ final class AppModel {
         }
         if url.host == "node", !url.lastPathComponent.isEmpty, url.lastPathComponent != "/" {
             return .node(url.lastPathComponent)                      // pointman://node/mac-m4 (MB-611): runs, sessions, records
+        }
+        if let link = WorkflowRefs.link(url) {                       // pointman://workflow/flow_12?run=flowrun_3 (MB-657)
+            return .workflow(link.workflow, run: link.run)
         }
         guard let id = Int(url.lastPathComponent) else { return nil }
         let q = Dictionary((URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [])

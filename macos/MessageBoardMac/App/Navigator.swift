@@ -143,6 +143,9 @@ final class Navigator {
         case .node(let name):                           // the Machines panel, at its machine (MB-610)
             machineShown = name
             withAnimation(.snappy(duration: 0.2)) { panels.openList(.machines) }
+        case .workflow(let workflow, let run):          // the Workflows panel, its editor on it; a run on its Log (MB-657)
+            WorkflowStates.shared.asked = .init(workflow: workflow, run: run)
+            withAnimation(.snappy(duration: 0.2)) { panels.openList(.workflows) }
         case .folder, .requests:
             break
         }
