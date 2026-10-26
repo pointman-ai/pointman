@@ -185,6 +185,9 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Calls.swift
         group: Shared
+      # shares in a call: the store's side, the pill (VOICE-35, docs/dev/call-video.md)
+      - path: ../ios/MessageBoard/Support/CallShares.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/Search.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Engagements.swift

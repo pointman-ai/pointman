@@ -224,7 +224,9 @@ final class VideoFeed {
     @ObservationIgnored private var decoder: VideoDecoder?
     /// Show in Call (call-video.md, VOICE-35): each picture as it's decoded, forwarded up a call's pane while that
     /// share is on
-    @ObservationIgnored var forward: ((VideoFrame.Opened, CGImage) -> Void)?
+    @ObservationIgnored var forward: ((VideoFrame.Opened, CGImage) -> Void)? {
+        didSet { if (oldValue == nil) != (forward == nil) { tell() } }
+    }
     @ObservationIgnored private var drawn: [Date] = []
     /// what the view wants (its width in pixels, and whether it's in sight), and what the node was told last
     @ObservationIgnored private var wanted: (width: Int, visible: Bool)?
@@ -468,8 +470,11 @@ final class VideoFeed {
     /// heard last. Never through core: it carries none of a video pane's frames.
     private func tell() {
         guard let wanted, let link else { return }
-        let fps = wanted.visible ? max(1, info?.fps ?? 15) : 0
-        let width = max(1, info.map { $0.width > 0 ? min(wanted.width, $0.width) : wanted.width } ?? wanted.width)
+        // shown in a call, it goes on out of sight, and as wide as a share's picture (call-video.md: 1920 px, 5 a second)
+        let shown = forward != nil
+        let fps = wanted.visible ? max(1, info?.fps ?? 15) : shown ? min(5, max(1, info?.fps ?? 5)) : 0
+        let wantedWidth = shown ? max(wanted.width, CallShareJPEG.mostScreen) : wanted.width
+        let width = max(1, info.map { $0.width > 0 ? min(wantedWidth, $0.width) : wantedWidth } ?? wantedWidth)
         let hint: [String: Any] = ["t": "video_ctl", "id": paneID, "op": "hint", "max_fps": fps, "max_width": width]
         if let told, told["max_fps"] as? Int == fps, told["max_width"] as? Int == width { return }
         told = hint

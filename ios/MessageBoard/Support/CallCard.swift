@@ -266,6 +266,8 @@ struct CallBar: View {
             .buttonStyle(.plain)
             .help(help("Open the call", "go.call"))
             .accessibilityIdentifier("call-bar-open")
+            // what you share, while you do (call-video.md, "Privacy"): its tap stops it
+            CallSharingPill(shares: model.calls.myShares, stop: { model.calls.stopAllShares() })
             controls(calls, large: true)
         }
         .padding(Space.m)
@@ -315,6 +317,14 @@ struct CallBar: View {
             }
             .help(help("Open the call", "go.call"))
             .accessibilityIdentifier("call-bar-open")
+            if !model.calls.myShares.isEmpty {                 // sharing: a red dot that stops it, its words on hover
+                Button { model.calls.stopAllShares() } label: {
+                    Image(systemName: "rectangle.inset.filled.on.rectangle").foregroundStyle(Color.red)
+                }
+                .help("\(CallSharingPill.words(model.calls.myShares)): click to stop")
+                .accessibilityLabel(CallSharingPill.words(model.calls.myShares))
+                .accessibilityIdentifier("call-sharing")
+            }
             Button { Task { await calls.leave() } } label: { Image(systemName: "phone.down.fill") }
                 .foregroundStyle(Tone.needsYou)
                 .help(help("Leave the call", "thread.start_call"))

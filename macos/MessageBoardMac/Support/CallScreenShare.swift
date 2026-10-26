@@ -65,14 +65,23 @@ struct CallSharePicker: View {
     /// A display or a window: the words first, the first time, then macOS's picker; what's picked is shared.
     static func shareScreen(_ model: AppModel?) {
         guard let model, model.calls.mine != nil else { return }
+        pickScreen(model)
+    }
+
+    /// what Share Screen and Share Camera start: macOS's picker and the camera in the app; keys-smoke's stand-ins, never
+    /// the real screen or camera, there
+    static var pickScreen: @MainActor (AppModel) -> Void = { model in
         CallShareAsk.first(.screen, model: model) { CallScreenPicker.shared.pick(model) }
+    }
+    static var pickCamera: @MainActor (AppModel) -> Void = { model in
+        model.calls.failure = "Sharing the camera comes in the next build."
     }
 
     /// This Mac's camera: the words first while macOS hasn't asked yet, then it's shared (the apps' one capture,
     /// CallCamera, VOICE-36's: merged once it's pushed).
     static func shareCamera(_ model: AppModel?) {
         guard let model, model.calls.mine != nil else { return }
-        model.calls.failure = "Sharing the camera comes in the next build."
+        pickCamera(model)
     }
 
     /// A video pane open here (Show in Call): its frames, as they come, forwarded up your call's pane.
@@ -99,6 +108,33 @@ struct CallSharePicker: View {
     }
 }
 
+/// A video pane's own Show in Call, while you're in a call: its frames go up your call's pane, and again Stops
+/// Showing it.
+struct ShowVideoInCall: View {
+    let pane: PaneSession
+    @Environment(AppModel.self) private var model: AppModel?
+
+    var body: some View {
+        if let model, model.calls.mine != nil, pane.video != nil, !pane.id.isEmpty {
+            let shown = model.calls.myShares.first { $0.kind == .pane && $0.pane == pane.id }
+            Button {
+                if let shown { Task { await model.calls.stopShare(shown.id) } } else { CallSharePicker.showPane(pane, model: model) }
+            } label: {
+                Label(shown == nil ? "Show in Call" : "Stop Showing", systemImage: shown == nil ? "rectangle.inset.filled.and.person.filled" : "stop.fill")
+                    .font(.callout.weight(.semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, Space.s).frame(height: 30)
+                    .background(shown == nil ? Color.black.opacity(0.55) : Color.red, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help(shown == nil ? "Show this video to everyone in your call, and its agents" : "Stop showing it in your call")
+            .accessibilityIdentifier("video-show-in-call")
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(Space.s)
+        }
+    }
+}
+
 // MARK: - the words before macOS asks
 
 /// What sharing the screen or the camera means, said once before macOS's own ask (James wants the prompts explained
@@ -109,9 +145,8 @@ struct CallSharePicker: View {
     }
 
     static func first(_ what: What, model: AppModel, then go: @escaping () -> Void) {
-        let key = "calls.share_explained.\(what.rawValue)"
         let needed = switch what {
-        case .screen: !UserDefaults.standard.bool(forKey: key)
+        case .screen: !UserDefaults.standard.bool(forKey: "callShareScreenExplained")
         case .camera: AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined
         }
         guard needed else { return go() }
@@ -130,7 +165,7 @@ struct CallSharePicker: View {
         alert.addButton(withTitle: "Continue")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        if what == .screen { UserDefaults.standard.set(true, forKey: key) }
+        if what == .screen { UserDefaults.standard.set(true, forKey: "callShareScreenExplained") }
         go()
     }
 }
@@ -299,17 +334,16 @@ final class CallScreenOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unche
 @MainActor final class CallShareGuard {
     static let shared = CallShareGuard()
     private weak var model: AppModel?
-    private var watching = false
+    private var watching: [NSObjectProtocol] = []
 
     func watch(_ model: AppModel) {
         self.model = model
-        guard !watching else { return }
-        watching = true
+        guard watching.isEmpty else { return }
         let stop: @Sendable (Notification) -> Void = { _ in Task { @MainActor in CallShareGuard.shared.model?.calls.stopAllShares() } }
         let ws = NSWorkspace.shared.notificationCenter
-        ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main, using: stop)
-        ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main, using: stop)
-        ws.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main, using: stop)
-        DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main, using: stop)
+        watching = [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification]
+            .map { ws.addObserver(forName: $0, object: nil, queue: .main, using: stop) }
+        watching.append(DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsLocked"), object: nil,
+                                                                             queue: .main, using: stop))
     }
 }

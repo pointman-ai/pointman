@@ -77,7 +77,9 @@ struct PaneCallView: View {
                              sharing: !myShares.isEmpty, share: shareAction, stopSharing: stopSharing)
                     .popover(isPresented: $inviting) { CallInvite(call: call, done: { inviting = false }) }
                     #if os(macOS)
-                    .popover(isPresented: $picking) { CallSharePicker(feed: feed, done: { picking = false }) }
+                    .background {                             // a popover of its own: two on one view, one shows
+                        Color.clear.popover(isPresented: $picking) { CallSharePicker(feed: feed, done: { picking = false }) }
+                    }
                     #endif
                     .padding(Space.m)
             }

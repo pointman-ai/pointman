@@ -3798,6 +3798,10 @@ Task { @MainActor in
         await callChecks(model: model)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "share" {         // just these: KEYS_SMOKE_ONLY=share (VOICE-35)
+        await shareChecks(model: model)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "calls" {         // just these: KEYS_SMOKE_ONLY=calls (VOICE-16)
         await callChecks(model: model)
         await callStartChecks(model: model, nav: nav, window: window)
@@ -5617,6 +5621,7 @@ Task { @MainActor in
         await voiceChecks(model: model, nav: nav, main: window)             // an agent's voice picker (VoiceKeys.swift, VOICE-8)
         await callChecks(model: model)                                      // a call pane's mute, hand and leave (CallKeys.swift, VOICE-10)
         await callStartChecks(model: model, nav: nav, window: window)       // ⇧⌘H's picker, start, join, leave, ⌥⌘3 (CallStartKeys.swift, VOICE-16)
+        await shareChecks(model: model)                                     // the stage, S, C, ⇧S and ] in a call (ShareKeys.swift, VOICE-35)
         await traceFocusChecks(model: model, nav: nav, window: window)      // a trace's panel keeps its keys (TraceFocus.swift, MB-619)
         await traceNavChecks(model: model, main: window)                    // the trace navigator's keys (TraceNav.swift, EXT-70)
         await controlChecks(model: model, nav: nav, window: window)         // a screen pane controlling its Mac (Control.swift, EXT-60)
