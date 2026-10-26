@@ -17,7 +17,8 @@ import SwiftUI
     func said() -> String {
         "asked \(asked().map { "\($0.title): \($0.targets.map(\.title))" } ?? "none"), keys in \(String(describing: nav.keysIn)), "
             + "path \(nav.detailPath), thread \(String(describing: nav.thread)), sidebar \(String(describing: nav.sidebar)), "
-            + "notice \(model.notice ?? "none")"
+            + "notice \(model.notice ?? "none"), posts focus asked \(nav.postsFocus), "
+            + "first responder \(window.firstResponder.map { String(describing: type(of: $0)) } ?? "none")"
     }
     /// keys into the sheet when one's up (the picker's field), else the window
     @MainActor func send(_ keys: String..., gap: Double = 0.3) async {
@@ -143,7 +144,12 @@ import SwiftUI
           can && onPostAsked?.title == "Loupe's post" && postNames && nav.detailPath.last == .item("PFE-13"), said())
     await backOut()
 
-    // 4. the same post's machine: the Machines panel, at it
+    // 4. the same post's machine: the Machines panel, at it. From the thread as step 3 starts (shown, the window's keys
+    // let go), not from what step 3 left: its card was popped by setting detailPath, not by Esc as a person closes it
+    nav.detailPath = []
+    nav.show(thread: 160)
+    window.makeFirstResponder(nil)
+    await settle(1.0)
     await onPost(1)
     _ = await openPicker()
     await send("s", "t", "u", "d", "i", "o")
