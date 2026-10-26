@@ -32,6 +32,8 @@ MIN_TURN_S = 0.25         # shorter than this is a cough, not a turn
 MAX_TURN_S = 30.0
 PARTIAL_EVERY_S = 1.0
 PREROLL_S = 0.2
+CONTEXT_LINES = 10        # what others said since an agent's last turn, given with its next one: at most this
+CONTEXT_CHARS = 1500
 VOICES = ["af_heart", "am_michael", "bf_emma", "am_fenrir", "af_bella", "bm_george", "af_nicole", "am_puck"]
 SET_LINES = ["One moment.", "Let me check.", "Give me a second.", "Just a moment."]
 
@@ -40,7 +42,16 @@ INSTRUCTIONS = (
     "so talk as you would on a call: short spoken sentences, no markdown, lists, headings, tables or code, and "
     "say numbers, names and links plainly. Keep most answers to one to three sentences unless you're asked for "
     "more. You can still use your tools to look things up or act; say in a few words what you're doing first. "
-    "If you post something to the thread, say so briefly.")
+    "If you post something to the thread, say so briefly. "
+    # VOICE-34: shares (call-video.md). The node puts each frame before the words it was showing for
+    "People in the call can share a screen, a window or a camera. Then their words come with a picture of what "
+    "was showing as they spoke, under a caption in brackets saying whose share it is; a line in brackets says when "
+    "it hasn't changed since you last saw it. Talk about what's actually there: name the file, the line, the "
+    "number or the error you can see. If something is too small or blurred to read, say so and ask them to zoom "
+    "in, rather than guessing. Don't describe a picture unless they ask about it or it bears on what they asked. "
+    "The look tool shows you the shares as they are right now, or a closer view of part of one. "
+    "Other agents may be in the call: lines in brackets tell you what was said since your last turn, so build on "
+    "what they said rather than repeat it.")
 GREETING = "{person} has started a voice call with you. Say hello in one short sentence."
 INVITED = "You've been brought into a voice call with {person}. Say hello in one short sentence."
 
@@ -50,7 +61,8 @@ class Host(Protocol):
     def flush(self, pane: str) -> None: ...
     def event(self, pane: str, event: dict) -> None: ...
     def join(self, agent: str, pane: str, instructions: str, effort: str) -> dict: ...  # {live, voice, voice_speed}
-    def say(self, live: str, text: str) -> None: ...
+    def say(self, live: str, text: str, span: tuple[int, int] | None = None) -> None: ...  # span: the turn's
+    # start and end, Unix ms on this machine's clock, for the frame showing as it was said (call-video.md)
     def interrupt(self, live: str) -> None: ...
     def leave(self, live: str) -> None: ...
     def joined(self, call: str, handle: str) -> None: ...      # an agent is in: the host tells the devices
@@ -138,6 +150,7 @@ class Agent:
     said_at: float = 0.0                               # when the person's words went to it, for timings
     first_text_at: float = 0.0
     cid: str | None = None                             # this turn's caption
+    heard_to: int = 0                                  # the transcript lines it has been given, for others'
 
 
 @dataclass
@@ -157,6 +170,9 @@ class Listener:
     turn_no: int = 0
     last_partial: float = 0.0
     barged: bool = False
+    offset_ms: float | None = None   # this machine's clock minus the device's: the smallest seen (call-video.md)
+    now_ms: float = 0.0              # the end of the newest packet, on the device's clock
+    from_ms: float = 0.0             # when this turn's speech began, on the device's clock
 
 
 class Speaker:
@@ -333,6 +349,8 @@ class Call:
         self.last_agent: Agent | None = None
         self._ids = itertools.count(1)
         self.lock = threading.RLock()
+        self._out: queue.Queue = queue.Queue()          # the people's turns, to the agents (said)
+        threading.Thread(target=self._send, name=f"say-{call_id}", daemon=True).start()
 
     # --------------------------------------------- to the devices
 
@@ -486,7 +504,7 @@ class Call:
 
     # --------------------------------------------- people
 
-    def heard(self, pane: str, opus: bytes) -> None:
+    def heard(self, pane: str, opus: bytes, captured_ms: int | None = None) -> None:
         with self.lock:
             lis = self.listeners.get(pane)
         if lis is None:
@@ -494,6 +512,7 @@ class Call:
         pcm = lis.decoder.decode(opus)
         if not len(pcm):
             return
+        lis.now_ms = self.captured(lis, captured_ms) + len(pcm) / 16   # 16 samples a ms
         s = self.engine.settings
         for prob in lis.vad.feed(pcm):
             if prob >= SPEECH_ON:
@@ -504,6 +523,7 @@ class Call:
                 lis.run = 0
             if not lis.speaking and lis.run >= START_WINDOWS:
                 lis.speaking, lis.voiced, lis.barged = True, lis.run - 1, False   # the run counts as speech
+                lis.from_ms = lis.now_ms - lis.run * WINDOW_S * 1000
                 lis.turn_no += 1
                 lis.audio = list(lis.preroll)
                 lis.last_partial = time.monotonic()
@@ -523,6 +543,20 @@ class Call:
                 self.engine.partial(self, lis, np.concatenate(lis.audio), f"{lis.person}-t{lis.turn_no}")
         else:
             lis.preroll = (lis.preroll + [pcm])[-int(PREROLL_S / 0.02) - 1:]
+
+    @staticmethod
+    def captured(lis: Listener, captured_ms: int | None) -> float:
+        """When a packet was captured, on its device's clock, and the pane's offset to this machine's: the smallest
+        arrival-minus-captured seen (a device's clock can be seconds off, call-video.md). With no captured time,
+        when it arrived, and no offset."""
+        now = time.time() * 1000
+        if not captured_ms:
+            lis.offset_ms = lis.offset_ms or 0.0
+            return now
+        off = now - captured_ms
+        if lis.offset_ms is None or off < lis.offset_ms:
+            lis.offset_ms = off
+        return float(captured_ms)
 
     def barge_in(self) -> None:
         cut = self.speaker.cut()
@@ -545,26 +579,59 @@ class Call:
         audio = np.concatenate(lis.audio) if lis.audio else np.zeros(0, dtype=np.int16)
         voiced = lis.voiced * WINDOW_S
         ended_at = time.monotonic() - lis.quiet * WINDOW_S   # when they stopped, not when the silence ran out
+        off = lis.offset_ms or 0.0          # both ends by the same offset: the best one known by now
+        start = round(lis.from_ms + off)
+        span = (start, max(start, round(lis.now_ms - lis.quiet * WINDOW_S * 1000 + off)))
         lis.speaking, lis.audio, lis.run, lis.quiet, lis.voiced = False, [], 0, 0, 0
         self.speaking(lis.person, False)
         cid = f"{lis.person}-t{lis.turn_no}"
         if voiced < MIN_TURN_S:
             return
-        self.engine.final(self, lis, audio, cid, ended_at)
+        self.engine.final(self, lis, audio, cid, ended_at, span)
 
-    def said(self, person: str, text: str, ended_at: float, stt_ms: float) -> None:
+    def said(self, person: str, text: str, ended_at: float, stt_ms: float,
+             span: tuple[int, int] | None = None) -> None:
         a = self.agent_for(text)
         if a is None:
             return
         words = text if len({l.person for l in self.listeners.values()}) < 2 else f"{person}: {text}"
+        words = self.since_last_turn(a) + words
         a.said_at, a.turn, a.first_text_at = ended_at, True, 0.0
         self.host.log("timing " + json.dumps({"call": self.id, "agent": a.handle, "mark": "said",
                                               "stt_ms": round(stt_ms),
                                               "since_end_ms": round((time.monotonic() - ended_at) * 1000)}))
-        try:
-            self.host.say(a.live, words)
-        except Exception as e:  # noqa: BLE001
-            self.host.log(f"say to {a.handle}: {e}")
+        self._out.put((a, words, span))
+
+    def since_last_turn(self, a: Agent) -> str:
+        """What others said in the call since this agent's last turn (people to other agents, the other agents'
+        answers), so two agents build on each other rather than repeat it: the last few lines, before its words.
+        Nothing when it's the only agent, as every turn is its own then."""
+        with self.lock:
+            others = len(self.agents) > 1
+        lines, a.heard_to = self.transcript[a.heard_to:-1], len(self.transcript)
+        lines = [f"{l['handle']}: {l['text']}" for l in lines if l["handle"] != a.handle][-CONTEXT_LINES:]
+        if not others or not lines:
+            return ""
+        block = "\n".join(lines)
+        if len(block) > CONTEXT_CHARS:
+            block = "…" + block[-CONTEXT_CHARS:]
+        return f"[Said in the call since your last turn:\n{block}]\n"
+
+    def _send(self) -> None:
+        """The words to the agents, in order, on a thread of their own: a say waits for the node's answer, which
+        would hold up the next turn's speech to text (and the node picks the turn's frames as it answers)."""
+        while True:
+            item = self._out.get()
+            if item is None:
+                return
+            a, words, span = item
+            try:
+                self.host.say(a.live, words, span)
+            except Exception as e:  # noqa: BLE001
+                self.host.log(f"say to {a.handle}: {e}")
+
+    def close(self) -> None:
+        self._out.put(None)
 
 
 class Engine:
@@ -637,6 +704,7 @@ class Engine:
         if c is None:
             return []
         c.speaker.stop()
+        c.close()
         for a in list(c.agents.values()):
             try:
                 self.host.leave(a.live)
@@ -644,10 +712,10 @@ class Engine:
                 self.host.log(f"leave {a.handle}: {e}")
         return c.transcript
 
-    def mic(self, pane: str, opus: bytes) -> None:
+    def mic(self, pane: str, opus: bytes, captured_ms: int | None = None) -> None:
         for c in list(self.calls.values()):
             if pane in c.listeners:
-                c.heard(pane, opus)
+                c.heard(pane, opus, captured_ms)
                 return
 
     def agents_event(self, live: str, seq: int, kind: str, payload: dict) -> None:
@@ -666,14 +734,15 @@ class Engine:
         if self._partial_busy:
             return
         self._partial_busy = True
-        self._work.put(("partial", c, lis, audio, cid, 0.0))
+        self._work.put(("partial", c, lis, audio, cid, 0.0, None))
 
-    def final(self, c: Call, lis: Listener, audio: np.ndarray, cid: str, ended_at: float) -> None:
-        self._work.put(("final", c, lis, audio, cid, ended_at))
+    def final(self, c: Call, lis: Listener, audio: np.ndarray, cid: str, ended_at: float,
+              span: tuple[int, int] | None = None) -> None:
+        self._work.put(("final", c, lis, audio, cid, ended_at, span))
 
     def _worker(self) -> None:
         while True:
-            kind, c, lis, audio, cid, ended_at = self._work.get()
+            kind, c, lis, audio, cid, ended_at, span = self._work.get()
             try:
                 text, ms = self.stt(audio)
             except Exception as e:  # noqa: BLE001
@@ -686,4 +755,4 @@ class Engine:
                 continue
             if text:
                 c.caption(cid, lis.person, text, final=True)
-                c.said(lis.person, text, ended_at, ms)
+                c.said(lis.person, text, ended_at, ms, span)
