@@ -84,7 +84,9 @@ u16 BE  height
 
 - **Size:** a frame up to 256 KiB (directions 6 and 7 only; the rest stay at 128 KiB). The JPEG's long edge is at
   most 1920 px for a screen and 1280 px for a camera. A dense screen can be over 256 KiB as one JPEG: the app
-  lowers the quality until it fits.
+  lowers the quality until it fits. **256 KiB is the whole frame on the wire** (262,144 bytes, nonce and tag
+  included, as the 128 KiB cap has always been counted), so a JPEG is at most 262,094 bytes: 256 KiB less the
+  12-byte nonce, the 22-byte head and the 16-byte tag. A frame over it ends the path (callnode, [22765]).
 - **Rate:** at most 5 frames a second per share. A screen sends a frame only when the picture changes
   (ScreenCaptureKit gives one only then); a camera at a steady rate.
 - **A still screen:** until its `share {on: true}` event comes back, the app resends its newest frame every 1 s,
