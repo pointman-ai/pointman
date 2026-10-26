@@ -222,7 +222,7 @@ enum BoardLinks {
             return channel(id) ?? "channel \(id)"
         case .profile(let handle):
             return "@\(handle)"
-        case .node(let name):
+        case .machine(let name):
             return name
         default:
             return nil

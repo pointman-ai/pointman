@@ -61,7 +61,7 @@ final class Navigator {
         }
     }
     var search = ""
-    /// a node a link asked for (pointman://node/<name>): the Machines panel scrolls to its machine, then lets it go
+    /// a machine a link asked for (pointman://machine/<name>): the Machines panel scrolls to it, then lets it go
     var machineShown: String?
     /// the thread pane's panels (Tiles, Panels.swift): `thread` is the focused panel's
     let panels = Panels()
@@ -118,6 +118,9 @@ final class Navigator {
     @ObservationIgnored var workspaceLink: ((WorkspaceLink) -> Void)?
     /// The engagement log (the app sets it): a thread or a task a link opens was opened from a link.
     @ObservationIgnored weak var engagements: Engagements?
+    /// the app (it sets it): a link to a run, a call, a job… asks core where it lives (AppModel.follow), an extension's
+    /// page is by its publisher, a project's link carries its filter
+    @ObservationIgnored weak var model: AppModel?
 
     /// Something from outside (a link, a notification, a search result): go there.
     func open(_ route: Route) {
@@ -132,7 +135,8 @@ final class Navigator {
             NotificationCenter.default.post(name: .openSideThread, object: SideRef(thread: thread, root: root))
         case .asset, .message, .profile, .doc:
             detailPath.append(route)
-        case .project(let key):
+        case .project(let key, let filter):
+            model?.ask(filter: filter, project: key)
             show(project: key)
         case .roadmap:
             showRoadmap()
@@ -140,9 +144,17 @@ final class Navigator {
             detailPath.append(route)                    // over the thread (a task ref in a post)
         case .myWork:
             break
-        case .node(let name):                           // the Machines panel, at its machine (MB-610)
+        case .machine(let name):                        // the Machines panel, at its machine (MB-610, MB-660)
             machineShown = name
             withAnimation(.snappy(duration: 0.2)) { panels.openList(.machines) }
+        case .ext(let id):                              // the extensions manager, on its page (MB-660)
+            withAnimation(.snappy(duration: 0.2)) { panels.openExtensions(model?.extensionPage(id) ?? "pointman-ai/\(id)") }
+        case .needs:
+            openList(.needsYou)
+        case .terminal(let id):
+            terminalLink?(id)
+        case .run, .pane, .call, .job, .approval, .secret:   // where it lives, once core says (AppModel.follow)
+            _ = model?.follow(route) { [weak self] in self?.open($0) }
         case .workflow(let workflow, let run):          // the Workflows panel, its editor on it; a run on its Log (MB-657)
             WorkflowStates.shared.asked = .init(workflow: workflow, run: run)
             withAnimation(.snappy(duration: 0.2)) { panels.openList(.workflows) }
