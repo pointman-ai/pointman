@@ -25,8 +25,9 @@ message Workspace {
   Member.Role role = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
   // How many days core keeps its agents' runs' words (MB-669; James, thread 23172 [23403]): their prompts, text,
   // thinking, tool calls and results, and each run's whole log. Their shape stays (kinds, tools, timings, tokens,
-  // cost). 0 keeps them for good. A new workspace's is 90. Its owners and admins change it (UpdateWorkspace).
-  int32 trace_days = 5 [(buf.validate.field).int32 = {gte: 0, lte: 36500}];
+  // cost). 0 keeps them for good. A new workspace's is 90. Its owners and admins change it (UpdateWorkspace). Always
+  // set in an answer; optional so that 0, for good, is a change UpdateWorkspace can tell from none.
+  optional int32 trace_days = 5 [(buf.validate.field).int32 = {gte: 0, lte: 36500}];
 }
 
 message Channel {
