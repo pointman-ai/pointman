@@ -128,6 +128,12 @@ final class CallCameraShareTests: XCTestCase {
         let full = CallStageFit.fit(CGSize(width: 1032, height: 1300))      // the whole iPad, upright
         XCTAssertEqual(full.layout, .beside)
         XCTAssertLessThanOrEqual(full.height, 1300 - CallStageFit.around - CallStageFit.captions)
+        // a wide picture: no taller than it is at the stage's width, so it doesn't sit in bars
+        let landscape = CallStageFit.fit(CGSize(width: 1032, height: 1300), aspect: 16.0 / 9)
+        XCTAssertEqual(landscape.height, (1032 - 32 - CallStageFit.besideColumn - 12) / (16.0 / 9), accuracy: 0.5)
+        XCTAssertLessThan(landscape.height, full.height)
+        let tall = CallStageFit.fit(CGSize(width: 1032, height: 1300), aspect: 9.0 / 16)   // a phone's: as tall as allowed
+        XCTAssertEqual(tall.height, full.height)
     }
 
     // MARK: the live card's line
