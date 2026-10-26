@@ -74,11 +74,14 @@ struct CallSharePicker: View {
         CallShareAsk.first(.screen, model: model) { CallScreenPicker.shared.pick(model) }
     }
     static var pickCamera: @MainActor (AppModel) -> Void = { model in
-        model.calls.failure = "Sharing the camera comes in the next build."
+        CallShareAsk.first(.camera, model: model) {
+            CallShareGuard.shared.watch(model)
+            Task { await CallCameraShare.start(model) }                 // the apps' one camera (VOICE-36's CallCamera)
+        }
     }
 
     /// This Mac's camera: the words first while macOS hasn't asked yet, then it's shared (the apps' one capture,
-    /// CallCamera, VOICE-36's: merged once it's pushed).
+    /// CallCamera, VOICE-36's).
     static func shareCamera(_ model: AppModel?) {
         guard let model, model.calls.mine != nil else { return }
         pickCamera(model)

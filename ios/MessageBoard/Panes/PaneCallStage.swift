@@ -65,7 +65,10 @@ struct CallStage: View {
             if axis == .vertical {
                 VStack(spacing: Space.s) { list }
             } else {
-                ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: Space.s) { list } }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: Space.s) { list }
+                    ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: Space.s) { list } }
+                }
             }
         }
     }
@@ -77,12 +80,20 @@ struct CallStage: View {
             CallFace(member: m, isMe: m.handle == me, size: 40, muted: m.handle == me && feed.muted,
                      hand: m.handle == me ? feed.hand : m.hand)
         }
+        // laid out while they fit, else a list that scrolls (as CallFaces), so a few faces never sit in a scroll view
         if axis == .vertical {
-            ScrollView(showsIndicators: false) { VStack(spacing: Space.m) { list }.frame(maxWidth: .infinity) }
-                .accessibilityIdentifier("call-faces")
+            ViewThatFits(in: .vertical) {
+                VStack(spacing: Space.m) { list }.frame(maxWidth: .infinity)
+                ScrollView(showsIndicators: false) { VStack(spacing: Space.m) { list }.frame(maxWidth: .infinity) }
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
+            .accessibilityIdentifier("call-faces")
         } else {
-            ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: Space.m) { list }.padding(.horizontal, Space.l) }
-                .accessibilityIdentifier("call-faces")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Space.m) { list }.padding(.horizontal, Space.l)
+                ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: Space.m) { list }.padding(.horizontal, Space.l) }
+            }
+            .accessibilityIdentifier("call-faces")
         }
     }
 

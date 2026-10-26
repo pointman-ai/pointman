@@ -338,12 +338,17 @@ final class CallShareTests: XCTestCase {
         XCTAssertTrue(CallShareJPEG.fit(width: 3840, height: 2160, most: 1920) == (1920, 1080))
         XCTAssertTrue(CallShareJPEG.fit(width: 1080, height: 1920, most: 1280) == (720, 1280))
         XCTAssertTrue(CallShareJPEG.fit(width: 800, height: 600, most: 1920) == (800, 600), "never bigger")
-        // a dense screen: noise over 1920 × 1080 is far over 256 KiB at 0.8; quality comes down until it fits
+        // a screen fits at its full 1920 px
+        let screen = try XCTUnwrap(CallShareJPEG.encode(Self.screenshot(2880, 1800), most: CallShareJPEG.mostScreen))
+        XCTAssertEqual([screen.width, screen.height], [1920, 1200])
+        XCTAssertLessThanOrEqual(screen.jpeg.count, CallFrame.mostJPEG)
+        // noise over 1920 × 1080 fits at no quality: it's made smaller until it does, rather than never sent
         let noise = Self.noise(1920, 1080)
-        XCTAssertGreaterThan(try XCTUnwrap(CallShareJPEG.jpeg(noise, quality: 0.8)).count, CallFrame.mostJPEG)
+        XCTAssertGreaterThan(try XCTUnwrap(CallShareJPEG.jpeg(noise, quality: 0.2)).count, CallFrame.mostJPEG)
         let fitted = try XCTUnwrap(CallShareJPEG.encode(noise, most: CallShareJPEG.mostScreen))
         XCTAssertLessThanOrEqual(fitted.jpeg.count, CallFrame.mostJPEG)
-        XCTAssertEqual(fitted.width, 1920)
+        XCTAssertLessThan(fitted.width, 1920)
+        XCTAssertEqual(Double(fitted.width) / Double(fitted.height), 16.0 / 9.0, accuracy: 0.01, "its shape kept")
         let big = try XCTUnwrap(CallShareJPEG.encode(Self.solid(2560, 1440, red: 1), most: CallShareJPEG.mostCamera))
         XCTAssertEqual([big.width, big.height], [1280, 720])
         XCTAssertTrue(big.jpeg.starts(with: [0xff, 0xd8]))
