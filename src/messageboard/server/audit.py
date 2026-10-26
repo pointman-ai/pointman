@@ -1,8 +1,10 @@
 """Who did what: core's record, for a workspace's owners and admins (GET /v1/workspaces/{ws}/audit).
 
 Kept for what matters to safety, not for every read or post (the board itself records posts):
-- **edits and deletes**, with the text as it was, from every surface (board.edit and board.delete
-  call record), so a post can't be rewritten without trace (thread 619's learnings, gap 3);
+- **edits and deletes**, from every surface (board.edit and board.delete call record): an edit keeps the
+  text as it was, so a post can't be rewritten without trace (thread 619's learnings, gap 3), until the post
+  is deleted; a delete keeps who and when, and takes the post's words out of its edits' rows too (MB-647:
+  pointman.ai/privacy says deleted content goes);
 - **apps signed out**, tokens made and revoked;
 - **machines approved or rejected** for the vault, and secrets revoked or taken away;
 - **agents spawned and despawned**, and runs stopped;

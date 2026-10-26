@@ -1018,6 +1018,13 @@ CREATE TABLE IF NOT EXISTS audit (
     detail text
 );
 CREATE INDEX IF NOT EXISTS audit_workspace ON audit(workspace_id, id);
+-- a post's rows (board.delete takes a deleted post's words out of its edits' rows)
+CREATE INDEX IF NOT EXISTS audit_target ON audit(target, action);
+-- a deleted post's words leave the audit (MB-647; pointman.ai/privacy, "How long we keep it"): rows from before,
+-- once. Its delete's row keeps who and when, not `was`; its edits' rows lose the words they kept
+UPDATE audit SET detail = NULLIF((detail::jsonb - 'was')::text, '{}')
+WHERE action IN ('post.delete', 'post.edit') AND detail LIKE '%"was"%'
+    AND (action = 'post.delete' OR target IN (SELECT 'post_' || id FROM messages WHERE deleted <> 0));
 CREATE TABLE IF NOT EXISTS idempotency (
     member_id bigint NOT NULL,
     key text NOT NULL,

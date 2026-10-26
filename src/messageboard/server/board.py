@@ -953,7 +953,10 @@ def delete(conn, message_id: int, member_id: int, *, admin: bool = False) -> Non
     if m["author_id"] != member_id and not admin:
         raise BoardError("you can only delete your own messages")
     writable(conn, m["thread_id"] or m["id"])
-    _audit(conn, member_id, "post.delete", m, {"was": m["body"], "author": m["author_id"]})
+    # who deleted whose post and when, not its words (MB-647; pointman.ai/privacy): they leave its edits' rows too
+    _audit(conn, member_id, "post.delete", m, {"author": m["author_id"]})
+    conn.execute("""UPDATE audit SET detail = NULLIF((detail::jsonb - 'was')::text, '{}')
+                    WHERE target = ? AND action = 'post.edit'""", (f"post_{m['id']}",))
     conn.execute("UPDATE messages SET deleted = 1, body = '', edited_at = ? WHERE id = ?", (db.now(), message_id))
     conn.execute("DELETE FROM message_attachments WHERE message_id = ?", (message_id,))
     conn.execute("DELETE FROM post_blocks WHERE message_id = ?", (message_id,))
@@ -974,7 +977,8 @@ def reattach(conn, message_id: int, attachments: list[tuple[int, int | None]]) -
 
 
 def _audit(conn, member_id: int, action: str, m: sqlite3.Row, detail: dict) -> None:
-    """Edits and deletes keep what the post said (audit.py), whichever surface made them."""
+    """Edits keep what the post said until it's deleted, deletes only who and when (audit.py), whichever surface
+    made them."""
     from . import audit
 
     ws = conn.execute("SELECT workspace_id FROM channels WHERE id = ?", (m["channel_id"],)).fetchone()
