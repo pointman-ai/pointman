@@ -197,7 +197,9 @@ drops, and logs, any that reach it.
 - **The sharer always knows:** a red "Sharing" pill in the call bar and view, with what's shared, while any share
   of theirs is on. The Mac's picker shows exactly which display or window.
 - **A share stops** with StopCallShare, leaving, the call ending, the pane closing, the Mac sleeping or locking, and
-  the iOS app going to the background.
+  the iOS app going to the background, for a camera. An iPhone or iPad screen share (a broadcast extension) is made
+  to show other apps, so it goes on while the app is behind them, with iOS's red recording pill shown the whole time,
+  and stops when the broadcast does (loupe, [22811]).
 
 ## Out of v1
 
