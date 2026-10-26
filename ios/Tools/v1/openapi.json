@@ -9852,6 +9852,18 @@
        "$ref": "#/components/schemas/ThreadSummary"
       },
       "type": "array"
+     },
+     "workflowRuns": {
+      "items": {
+       "$ref": "#/components/schemas/WorkflowRunSummary"
+      },
+      "type": "array"
+     },
+     "workflows": {
+      "items": {
+       "$ref": "#/components/schemas/WorkflowSummary"
+      },
+      "type": "array"
      }
     },
     "type": "object"
@@ -12634,6 +12646,12 @@
      "url": {
       "description": "a link outside Pointman",
       "type": "string"
+     },
+     "workflow": {
+      "$ref": "#/components/schemas/WorkflowId"
+     },
+     "workflowRun": {
+      "$ref": "#/components/schemas/WorkflowRunId"
      },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceId"
@@ -21399,6 +21417,25 @@
     "description": "Known values: STATE_UNSPECIFIED, STATE_QUEUED, STATE_RUNNING, STATE_WAITING, STATE_DONE, STATE_FAILED",
     "type": "string"
    },
+   "WorkflowRunSummary": {
+    "description": "What a workflow run chip draws: its workflow and how it went.",
+    "properties": {
+     "at": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "id": {
+      "$ref": "#/components/schemas/WorkflowRunId"
+     },
+     "state": {
+      "$ref": "#/components/schemas/WorkflowRunState"
+     },
+     "workflow": {
+      "$ref": "#/components/schemas/WorkflowId"
+     }
+    },
+    "type": "object"
+   },
    "WorkflowRunWait": {
     "description": "What a waiting run waits on: an answer to its ask, a reply, or a time.",
     "properties": {
@@ -21636,6 +21673,34 @@
      "with": {
       "description": "Its fields: literals, with {{ id.port }} refs in text.",
       "type": "object"
+     }
+    },
+    "type": "object"
+   },
+   "WorkflowSummary": {
+    "description": "What a workflow chip draws: its title, on or off, a draft waiting, its last run.",
+    "properties": {
+     "draft": {
+      "type": "boolean"
+     },
+     "id": {
+      "$ref": "#/components/schemas/WorkflowId"
+     },
+     "lastRun": {
+      "$ref": "#/components/schemas/WorkflowRunState"
+     },
+     "lastRunAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "on": {
+      "type": "boolean"
+     },
+     "title": {
+      "type": "string"
      }
     },
     "type": "object"
