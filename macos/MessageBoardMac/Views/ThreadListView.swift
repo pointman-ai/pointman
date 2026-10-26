@@ -829,6 +829,9 @@ struct NeedsYouListView: View {
     private static func refs(_ r: NeedRecord) -> [RefTarget] {
         var out: [RefTarget] = []
         if let button = r.button { out.append(RefTarget(button.label, button.url)) }
+        if let workflow = WorkflowRefs.workflow(of: r) {           // a workflow's card: its workflow (MB-657)
+            out.append(RefTarget("The workflow", WorkflowRefs.url(workflow), symbol: "point.3.connected.trianglepath.dotted"))
+        }
         if let machine = r.machine { out.append(RefTarget(machine, Ref.machine(machine), symbol: "desktopcomputer")) }
         if let agent = r.agent { out.append(.member(agent)) }
         if let thread = r.thread { out.append(.thread(thread, title: nil)) }
