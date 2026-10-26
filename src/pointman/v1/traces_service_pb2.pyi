@@ -54,14 +54,14 @@ class AppendRunEventsResponse(_message.Message):
     def __init__(self, last: _Optional[int] = ...) -> None: ...
 
 class AttachRunLogRequest(_message.Message):
-    __slots__ = ("workspace", "run", "upload")
+    __slots__ = ("workspace", "run", "sha256")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     RUN_FIELD_NUMBER: _ClassVar[int]
-    UPLOAD_FIELD_NUMBER: _ClassVar[int]
+    SHA256_FIELD_NUMBER: _ClassVar[int]
     workspace: _ids_pb2.WorkspaceId
     run: _ids_pb2.RunId
-    upload: _ids_pb2.UploadId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., run: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., upload: _Optional[_Union[_ids_pb2.UploadId, _Mapping]] = ...) -> None: ...
+    sha256: str
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., run: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., sha256: _Optional[str] = ...) -> None: ...
 
 class AttachRunLogResponse(_message.Message):
     __slots__ = ("bytes",)

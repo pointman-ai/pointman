@@ -76,8 +76,8 @@ message AppendRunEventsResponse {
 message AttachRunLogRequest {
   WorkspaceId workspace = 1;
   RunId run = 2 [(buf.validate.field).required = true];
-  // The gzipped log's bytes, sent first with CreateUpload and CompleteUpload.
-  UploadId upload = 3 [(buf.validate.field).required = true];
+  // The gzipped log's sha256: uploaded to this workspace first (CreateUpload, CompleteUpload).
+  string sha256 = 3 [(buf.validate.field).string.pattern = "^[0-9a-f]{64}$"];
 }
 message AttachRunLogResponse {
   // Its size, gzipped.
