@@ -35,9 +35,9 @@ struct ExtensionPane: View {
             } else if showsPane, let pane {
                 PaneView(pane: pane, connected: hub?.connected ?? false)
             } else if refused {           // the extension named opens its page (MB-660)
-                Self.line(NamedLinks.linked("The \(request.ext) extension can't show this.", [(request.ext, Ref.ext(request.ext))]))
+                Self.line(RefLinks.linked("The \(request.ext) extension can't show this.", [(request.ext, Ref.ext(request.ext))]))
             } else if failed || hub == nil || pane?.unopened == true {
-                Self.line(NamedLinks.linked("No node runs the \(request.ext) extension.", [(request.ext, Ref.ext(request.ext))]))
+                Self.line(RefLinks.linked("No node runs the \(request.ext) extension.", [(request.ext, Ref.ext(request.ext))]))
             } else if let seen = hub?.preview(request) {
                 PaneView(pane: seen)                    // as it showed last here, inputs off, while core answers
             } else {

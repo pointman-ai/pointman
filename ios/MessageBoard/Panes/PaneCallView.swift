@@ -59,7 +59,7 @@ struct PaneCallView: View {
                     }
                 }
                 if let note {
-                    Text(NamedLinks.linked(note, named)).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Text(RefLinks.linked(note, named)).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity).padding(.vertical, Space.xs).padding(.horizontal, Space.l)
                         .accessibilityIdentifier("call-note")
                 }
@@ -121,9 +121,12 @@ struct PaneCallView: View {
     }
 
     /// the people in it and its machine, as its note names them, each opening its own (MB-660)
-    private var named: [(String, URL)] {
-        faces.map { (TodayText.member($0.handle, in: model)?.name ?? "@" + $0.handle, Ref.member($0.handle)) }
-            + [(feed.machine, Ref.machine(feed.machine))]
+    private var named: [(name: String, url: URL?)] {
+        var out: [(name: String, url: URL?)] = faces.map { m in
+            (name: TodayText.member(m.handle, in: model)?.name ?? "@" + m.handle, url: Ref.member(m.handle))
+        }
+        out.append((name: feed.machine, url: Ref.machine(feed.machine)))
+        return out
     }
 
     /// Mute and hand: on the direct path at once (the node hears it first), and on core (UpdateCallMember), so every
@@ -178,7 +181,7 @@ struct CallStatus: View {
             HStack(spacing: Space.s) {
                 Circle().fill(dot).frame(width: 8, height: 8)
                 Text(feed.room.ended == nil ? (feed.path == nil ? "Call" : "Live") : "Ended").font(.callout.weight(.semibold))
-                Text(feed.room.ended == nil ? NamedLinks.linked(feed.line(now: context.date), [(feed.machine, Ref.machine(feed.machine))]) : AttributedString())
+                Text(feed.room.ended == nil ? RefLinks.linked(feed.line(now: context.date), [(feed.machine, Ref.machine(feed.machine))]) : AttributedString())
                     .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 if transcribed, feed.room.ended != nil {      // ended: no dot that says it's recording (loupe [21612])
@@ -348,7 +351,7 @@ struct CallShown: View {
                         VStack(alignment: .leading, spacing: Space.xs) {
                             if let by = s.handle {
                                 let name = by == me ? "You" : TodayText.member(by, in: model)?.name ?? by
-                                Text(NamedLinks.linked(by == me ? "You showed" : "\(name) is showing", [(name, Ref.member(by))]))
+                                Text(RefLinks.linked(by == me ? "You showed" : "\(name) is showing", [(name, Ref.member(by))]))
                                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                             }
                             PaneBlocksView(blocks: PaneBlocks.decode(.array([s.block])).blocks, enabled: true) { _ in }

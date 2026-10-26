@@ -25,7 +25,7 @@ struct PaneView: View {
                 .opacity(dim && pane.format != .blocks ? 0.6 : 1)
                 .allowsHitTesting(live || pane.format == .blocks)
             if let note {
-                Text(NamedLinks.linked(note, pane.machine.map { [($0, Ref.machine($0))] } ?? []))   // its machine opens (MB-660)
+                Text(RefLinks.linked(note, pane.machine.map { [($0, Ref.machine($0))] } ?? []))   // its machine opens (MB-660)
                     .font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
@@ -74,7 +74,7 @@ struct PaneView: View {
     private var opening: some View {
         VStack(spacing: 8) {
             MarkLoader()
-            Text(pane.title.map(AttributedString.init) ?? NamedLinks.linked("Opening \(pane.ext)…", [(pane.ext, Ref.ext(pane.ext))]))
+            Text(pane.title.map(AttributedString.init) ?? RefLinks.linked("Opening \(pane.ext)…", [(pane.ext, Ref.ext(pane.ext))]))
                 .font(.callout).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

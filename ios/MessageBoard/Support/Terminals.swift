@@ -78,8 +78,11 @@ struct TerminalTarget: Hashable, Identifiable {
     }
 
     /// the agent and the machine its title names, each opening its own (MB-660)
-    var named: [(String, URL)] {
-        (handle.map { [("@" + $0, Ref.member($0))] } ?? []) + [(machine, Ref.machine(machine))]
+    var named: [(name: String, url: URL?)] {
+        var out: [(name: String, url: URL?)] = []
+        if let handle { out.append((name: "@" + handle, url: Ref.member(handle))) }
+        out.append((name: machine, url: Ref.machine(machine)))
+        return out
     }
 
 }
@@ -1455,9 +1458,9 @@ struct TerminalLiveBanner: View {
         HStack(spacing: Space.s) {
             LiveDot(live: session.isLive)
             VStack(alignment: .leading, spacing: 1) {
-                Text(NamedLinks.linked(session.target.title, session.target.named)).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(RefLinks.linked(session.target.title, session.target.named)).font(.subheadline.weight(.semibold)).lineLimit(1)
                 TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text(NamedLinks.linked(Self.line(session, now: context.date, why: show != nil), session.target.named))
+                    Text(RefLinks.linked(Self.line(session, now: context.date, why: show != nil), session.target.named))
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
@@ -1509,7 +1512,7 @@ struct TerminalAwayLine: View {
     var body: some View {
         HStack(spacing: Space.s) {
             MarkLoader(scheme: .dark).controlSize(.small)
-            Text(NamedLinks.linked("\(machine) is away. Waiting for it to come back…", [(machine, Ref.machine(machine))]))
+            Text(RefLinks.linked("\(machine) is away. Waiting for it to come back…", [(machine, Ref.machine(machine))]))
                 .font(.callout).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
             Spacer(minLength: 0)
         }
@@ -1568,7 +1571,7 @@ struct TerminalDriverLine: View {
         if let d = session.driver {
             HStack(spacing: Space.s) {
                 Image(systemName: d.mode == .type ? "keyboard" : "eye")
-                Text(NamedLinks.linked("\(d.words) · until \(d.until.formatted(date: .omitted, time: .shortened))",
+                Text(RefLinks.linked("\(d.words) · until \(d.until.formatted(date: .omitted, time: .shortened))",
                                        [("@" + d.handle, Ref.member(d.handle))])).lineLimit(1)
                 Button("Take back") { session.takeBack() }
                     .buttonStyle(.bordered).tint(.white).controlSize(.small)

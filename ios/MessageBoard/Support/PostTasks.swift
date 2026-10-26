@@ -107,8 +107,17 @@ struct PostChips: View {
                 ForEach(rest) { c in
                     chip(c, words: true)
                     switch c {
-                    case .task(let task): Text(task.title).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                    case .link(let url): Text(url).font(.caption).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
+                    // the title or address opens it too, as its chip does (MB-660)
+                    case .task(let task):
+                        RefLink(Ref.item(task.ref ?? task.id)) {
+                            Text(task.title).font(.caption).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.leading)
+                        }
+                    case .link(let url):
+                        if let to = URL(string: url) {
+                            RefLink(to) { Text(url).font(.caption).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle) }
+                        } else {
+                            Text(url).font(.caption).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
+                        }
                     }
                 }
             }

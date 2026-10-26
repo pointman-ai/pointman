@@ -358,7 +358,7 @@ struct TraceNavigator: View {
             }
             Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1).monospacedDigit()
             if !agents.isEmpty, bars == nil {                              // a running row's bars name its agents
-                Text(NamedLinks.linked(agents.map { "@\($0)" }.joined(separator: " "), agents.map { ("@" + $0, Ref.member($0)) }))   // each opens (MB-660)
+                Text(RefLinks.linked(agents.map { "@\($0)" }.joined(separator: " "), agents.map { ("@" + $0, Ref.member($0)) }))   // each opens (MB-660)
                     .font(.caption).foregroundStyle(.tertiary).lineLimit(1)
             }
             if let bars {

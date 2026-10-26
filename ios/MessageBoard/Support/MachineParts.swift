@@ -420,7 +420,7 @@ struct UpkeepRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 PartName(part: need.part, machine: need.machine, title: need.title, font: .body.weight(.semibold))
                 Text(progress.map { AttributedString($0.words) }
-                     ?? NamedLinks.linked("\(need.machine) · \(UpkeepModel.line(need.part, action: need.action))",
+                     ?? RefLinks.linked("\(need.machine) · \(UpkeepModel.line(need.part, action: need.action))",
                                           [(need.machine, Ref.machine(need.machine))]))
                     .font(.subheadline)
                     .foregroundStyle(progress?.failed == true ? Tone.needsYou : Color.secondary)
@@ -583,48 +583,5 @@ struct PartName: View {
         if bits.first == "extension", bits.count > 1 { return Ref.ext(String(bits[1])) }
         if part.kind == "node", let machine { return Ref.machine(machine) }
         return nil
-    }
-}
-
-/// A line that names things (a machine, an extension, someone), each name a link to it the first time it's there,
-/// tinted as a post's links are (MB-660; as PeopleLinks does for people). The rest stays as drawn.
-enum NamedLinks {
-    static func linked(_ text: String, _ names: [(String, URL)]) -> AttributedString {
-        var out = AttributedString(text)
-        for (name, url) in names where !name.isEmpty {
-            guard let r = out.range(of: name), out[r].link == nil else { continue }
-            out[r].link = url
-            out[r].foregroundColor = Tone.new
-        }
-        return out
-    }
-}
-
-// MB-660 part C: stand-ins for refchip's Ref builders (the addresses of thread 22629 [22754]), so the places that
-// name these kinds link now; they go when refchip's head is merged and its own builders take their place.
-extension Ref {
-    /// pointman://machine/mac-m4: a machine and its node, by name
-    static func machine(_ name: String) -> URL { stand("machine", name) }
-    /// pointman://project/MB: a project's board, by key
-    static func project(_ key: String) -> URL { stand("project", key) }
-    /// pointman://run/run_5611
-    static func run(_ id: String) -> URL { stand("run", id) }
-    /// pointman://extension/youtube: an extension, by its bare id
-    static func ext(_ id: String) -> URL { stand("extension", id) }
-    /// pointman://pane/pane_12: an open panel on a device
-    static func pane(_ id: String) -> URL { stand("pane", id) }
-    /// pointman://call/call_5
-    static func call(_ id: String) -> URL { stand("call", id) }
-    /// pointman://terminal/term_3
-    static func terminal(_ id: String) -> URL { stand("terminal", id) }
-    /// pointman://secret/sec_4: a vault item (its name is the label, never its value)
-    static func secret(_ id: String) -> URL { stand("secret", id) }
-
-    private static func stand(_ kind: String, _ id: String) -> URL {
-        var c = URLComponents()
-        c.scheme = "pointman"
-        c.host = kind
-        c.percentEncodedPath = "/" + (id.addingPercentEncoding(withAllowedCharacters: CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? id)
-        return c.url ?? URL(string: "pointman://\(kind)")!
     }
 }

@@ -990,7 +990,7 @@ private struct TraceCard: View {
                     } else {
                         Text(span.name).font(.headline).lineLimit(1)
                     }
-                    Text(NamedLinks.linked(TraceText.kind(span), span.named)).font(.caption).foregroundStyle(.secondary)
+                    Text(RefLinks.linked(TraceText.kind(span), span.named)).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: Space.s)
                 state(running)
@@ -1209,8 +1209,8 @@ extension PaneTrace.Span {
     }
 
     /// the agent and the machine its kind line names ("Run · @pm-cli · on mac-m4"), each opening its own
-    var named: [(String, URL)] {
-        var out: [(String, URL)] = []
+    var named: [(name: String, url: URL?)] {
+        var out: [(name: String, url: URL?)] = []
         if let agent { out.append(("@" + agent, Ref.member(agent))) }
         if let machine { out.append((machine, Ref.machine(machine))) }
         return out
