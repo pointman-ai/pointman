@@ -169,7 +169,9 @@ class Speaker:
         self._play: queue.Queue = queue.Queue()
         self._gen = 0                     # bumped by a cut: everything older is dropped
         self._lock = threading.Lock()
-        self.current: dict | None = None  # the turn being played: {agent, cid, heard: [..], playing}
+        self.current: dict | None = None  # the turn being played: {agent, cid, id (its caption's), heard, ..}
+        self._closed: set[str] = set()    # turns closed when another agent's words came before their end
+        self._parts = itertools.count(2)  # caption ids for a closed turn's later words: cid.2, cid.3
         self.busy = False
         self._stop = False
         self._due = 0.0                   # when the devices will have played all that's been sent
@@ -198,6 +200,7 @@ class Speaker:
             cur, self.current = self.current, None
             self.busy = False
             self._due = 0.0
+            self._closed.clear()
             for q in (self._synth, self._play):
                 while not q.empty():
                     try:
@@ -208,7 +211,7 @@ class Speaker:
             self.call.host.flush(pane)
         if cur:
             heard = " ".join(cur["heard"] + ([cur["partial"]] if cur.get("partial") else [])).strip()
-            self.call.caption(cur["cid"], cur["agent"].handle, heard or "…", final=True)
+            self.call.caption(cur["id"], cur["agent"].handle, heard or "…", final=True)
             self.call.speaking(cur["agent"].handle, False)
         return cur
 
@@ -246,18 +249,39 @@ class Speaker:
             if item is None:
                 return
             gen, agent, text, cid, last, packets, took, n, said_at = item
+            ended = None
             with self._lock:
                 if gen != self._gen:
                     continue
-                started = self.current is None or self.current["cid"] != cid
+                mine = self.current is not None and self.current["cid"] == cid
+                if not mine and not text:
+                    # the end of a turn that isn't playing: it was closed when another agent's words came
+                    # between, and has nothing more to say
+                    self._closed.discard(cid)
+                    if last and self._synth.empty() and self._play.empty() and self.current is None:
+                        self.busy = False
+                    continue
+                started = not mine
                 if started:
-                    self.current = {"agent": agent, "cid": cid, "heard": [], "partial": ""}
-                    self.call.speaking(agent.handle, True)
+                    # two agents' sentences can interleave in the queue (both greet at once): the one that was
+                    # playing ends here, as heard, and its later words show as a caption of their own
+                    ended, self.current = self.current, None
+                    if ended:
+                        self._closed.add(ended["cid"])
+                    again = cid in self._closed
+                    self._closed.discard(cid)
+                    shown_id = f"{cid}.{next(self._parts)}" if again else cid
+                    self.current = {"agent": agent, "cid": cid, "id": shown_id, "heard": [], "partial": "",
+                                    "again": again}
                 cur = self.current
+            if ended:
+                self._close(ended)
+            if started:
+                self.call.speaking(agent.handle, True)
             if text:
                 shown = " ".join(cur["heard"] + [text])
-                self.call.caption(cid, agent.handle, shown, final=False)
-                if started:   # this turn's first sound, timed from its own words to the agent
+                self.call.caption(cur["id"], agent.handle, shown, final=False)
+                if started and not cur["again"]:   # this turn's first sound, timed from its words to the agent
                     self.call.timing(agent, "first_sound", took, since=said_at)
                 words = text.split()
                 for i, p in enumerate(packets):
@@ -285,10 +309,14 @@ class Speaker:
                     done, self.current = self.current, None
                     if self._synth.empty() and self._play.empty():
                         self.busy = False
-                if done and done["heard"]:
-                    self.call.caption(cid, agent.handle, " ".join(done["heard"]), final=True)
                 if done:
-                    self.call.speaking(agent.handle, False)
+                    self._close(done)
+
+    def _close(self, turn: dict) -> None:
+        """A turn's sound is over: its caption ends with what was heard, and its speaker stops speaking."""
+        if turn["heard"]:
+            self.call.caption(turn["id"], turn["agent"].handle, " ".join(turn["heard"]), final=True)
+        self.call.speaking(turn["agent"].handle, False)
 
 
 class Call:

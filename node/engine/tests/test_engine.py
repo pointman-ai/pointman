@@ -243,6 +243,46 @@ class EngineTests(unittest.TestCase):
         first = [e for e in self.host.kinds("caption") if e["handle"] == "research"][0]
         self.assertIn(first["text"], ["One moment.", "Let me check.", "Give me a second.", "Just a moment."])
 
+    def two_agents(self):
+        host = FakeHost()
+        eng = Engine(host, {}, tts=lambda t, v, s: np.zeros(480 * 5 * len(t.split()), dtype=np.int16),
+                     stt=lambda a: ("hi", 1.0), vad=Vad, decoder=Decoder, encoder=Encoder())
+        eng.start("call-2", "thr_2", ["maple", "river"])
+        eng.seat("call-2", "pane_1", "james")
+        self.assertTrue(wait(lambda: len(host.said) == 2))
+        return host, eng
+
+    def test_two_agents_greeting_at_once_each_end_their_own_turn(self):
+        host, eng = self.two_agents()
+        # the queue gets maple's sentence, river's sentence, river's end, then maple's end
+        eng.agents_event("run_maple", 0, "text", {"text": "Hello, I'm maple."})
+        eng.agents_event("run_river", 0, "text", {"text": "Hi, I'm river."})
+        eng.agents_event("run_river", 1, "turn", {"text": "", "interrupted": False})
+        eng.agents_event("run_maple", 1, "turn", {"text": "", "interrupted": False})
+        finals = lambda: {e["handle"]: e["text"] for e in host.kinds("caption") if e["final"]}
+        self.assertTrue(wait(lambda: len(finals()) == 2))
+        self.assertEqual(finals(), {"maple": "Hello, I'm maple.", "river": "Hi, I'm river."})
+        self.assertTrue(wait(lambda: not eng.calls["call-2"].speaker.busy))
+        time.sleep(0.1)
+        self.assertEqual([(e["handle"], e["on"]) for e in host.kinds("speaking")],
+                         [("maple", True), ("maple", False), ("river", True), ("river", False)])
+        self.assertEqual([t["handle"] for t in eng.end("call-2")], ["maple", "river"])
+
+    def test_a_turns_words_after_another_agents_get_a_caption_of_their_own(self):
+        host, eng = self.two_agents()
+        eng.agents_event("run_maple", 0, "text", {"text": "Hello, I'm maple."})
+        eng.agents_event("run_river", 0, "text", {"text": "Hi, I'm river."})
+        eng.agents_event("run_maple", 1, "text", {"text": " Good to meet you."})
+        eng.agents_event("run_river", 1, "turn", {"text": "", "interrupted": False})
+        eng.agents_event("run_maple", 2, "turn", {"text": "", "interrupted": False})
+        finals = lambda: [(e["id"], e["text"]) for e in host.kinds("caption") if e["final"]]
+        self.assertTrue(wait(lambda: len(finals()) == 3))
+        (m1, t1), (r1, t2), (m2, t3) = finals()
+        self.assertEqual((t1, t2, t3), ("Hello, I'm maple.", "Hi, I'm river.", "Good to meet you."))
+        self.assertTrue(m2.startswith(m1 + ".") and r1 != m1)
+        self.assertEqual([t["text"] for t in eng.end("call-2")],
+                         ["Hello, I'm maple.", "Hi, I'm river.", "Good to meet you."])
+
     def test_the_call_ends_with_the_agents_out_and_its_transcript(self):
         self.agent("Hi James.")
         self.assertTrue(wait(lambda: any(e["final"] for e in self.host.kinds("caption"))))
