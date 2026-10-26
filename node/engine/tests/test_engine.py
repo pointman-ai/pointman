@@ -220,6 +220,23 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(host.flushes, [])
         self.assertTrue(wait(lambda: host.audio_n.get("p", 0) > 0, timeout=3))
 
+    def test_talking_that_runs_on_into_the_voice_cuts_it_when_it_starts(self):
+        host = FakeHost()
+        slow = lambda t, v, s: (time.sleep(0.4), np.zeros(480 * 100, dtype=np.int16))[1]
+        eng = Engine(host, {}, tts=slow, stt=lambda a: ("hi", 1.0), vad=Vad, decoder=Decoder, encoder=Encoder())
+        eng.start("c", "t", ["research"])
+        eng.seat("c", "p", "james")
+        self.assertTrue(wait(lambda: host.said))
+        eng.agents_event("run_research", 0, "text", {"text": "A long hello to you."})
+        for _ in range(50):                              # a second of talking, through the voice's start
+            eng.mic("p", b"S")
+            time.sleep(0.02)
+            if host.flushes:
+                break
+        self.assertTrue(host.flushes)                    # cut once its sound had started
+        self.assertGreater(host.audio_n.get("p", 0), 0)
+        self.assertTrue(wait(lambda: host.interrupts == ["run_research"]))
+
     def test_a_tool_with_nothing_said_gets_a_set_line(self):
         self.engine.agents_event("run_research", 0, "tool", {"name": "list_tasks", "state": "start"})
         self.assertTrue(wait(lambda: any(e["handle"] == "research" for e in self.host.kinds("caption"))))
