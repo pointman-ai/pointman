@@ -303,7 +303,9 @@ struct CallBar: View {
                         Text(title(call)).font(.subheadline.weight(.semibold)).lineLimit(1)
                         if model.calls.myShares.isEmpty {
                             TimelineView(.periodic(from: .now, by: 1)) { context in
-                                Text("\(call.length(now: context.date)) · \(CallWords.speaking(call, calls.speaking, model: model))")
+                                // only the parts it has: a call not started yet has no length, so no "· " before who's in it
+                                Text([call.length(now: context.date), CallWords.speaking(call, calls.speaking, model: model)]
+                                    .filter { !$0.isEmpty }.joined(separator: " · "))
                                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
                             }
                         } else {                                       // what you share, while you do (call-video.md, "Privacy")
