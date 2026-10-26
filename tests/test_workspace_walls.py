@@ -284,7 +284,7 @@ API_MEDIA_READS = [
     pytest.param("/api/assets", marks=gap("reads", "GET /api/assets lists A's files", "app.py:1224", LEGACY_FIX)),
     pytest.param("/api/assets/{asset}", marks=gap("reads", "GET /api/assets/{id} reads A's file, with media links",
                                                    "app.py:1251 (WHERE a.id = ?)", LEGACY_FIX)),
-    pytest.param("/api/notes", marks=gap("reads", "GET /api/notes lists A's review notes", "app.py:1808", LEGACY_FIX)),
+    "/api/notes",                                       # (MB-653)
 ]
 
 
@@ -373,6 +373,22 @@ def test_b_cant_react_to_as_post_through_api(walls, a_thread):
 def test_b_cant_delete_as_file_through_api(walls, a_media):
     walls["c"].delete(f"/api/assets/{a_media['asset']}", headers=walls["bea"])
     assert sql(walls, "SELECT 1 FROM assets WHERE id = ?", (a_media["asset"],))
+
+
+def test_b_cant_note_as_file_through_api(walls, a_media):
+    """MB-653: the old route adds a note only to a file the caller can see in their own workspace."""
+    r = walls["c"].post(f"/api/assets/{a_media['asset']}/notes", headers=walls["bea"], json={"body": "bravo was here"})
+    assert r.status_code == 404
+    assert not sql(walls, "SELECT 1 FROM notes WHERE asset_id = ? AND body LIKE '%bravo%'", (a_media["asset"],))
+
+
+def test_bs_node_cant_read_or_note_as_notes_through_api(walls, a_media):
+    """MB-653: a node sees every note in its own workspace (as its machine's extensions need) and none outside it."""
+    listed = lambda node: [n["id"] for n in made(walls["c"].get("/v1/node/notes", headers=walls[node]))]
+    assert listed("anode") == [a_media["note"]] and listed("bnode") == []
+    r = walls["c"].post(f"/api/assets/{a_media['asset']}/notes", headers=walls["bnode"], json={"body": "bravo was here"})
+    assert r.status_code == 404
+    assert not sql(walls, "SELECT 1 FROM notes WHERE asset_id = ? AND body LIKE '%bravo%'", (a_media["asset"],))
 
 
 def test_b_cant_edit_or_delete_as_note_through_api(walls, a_media):
