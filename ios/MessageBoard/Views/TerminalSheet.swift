@@ -62,7 +62,7 @@ struct TerminalSheet: View {
                 }
             }
         }
-        .environment(\.closeCardSheet) { dismiss() }      // a link in it puts it away first: what opens isn't behind it (MB-660)
+        .linksLeaveSheet()                               // a link in it puts it away first: what opens isn't behind it (MB-660)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .onChange(of: session.ended, initial: true) { _, ended in
@@ -396,13 +396,11 @@ struct TerminalScreen: UIViewRepresentable {
         Self.attach(session: session, box: box, coordinator: context.coordinator, look: look)
     }
 
-    /// The output's board links (pointman://…) open where this terminal is: the app's openURL, the sheet put away first.
+    /// The output's board links (pointman://…) open as the app opens a post's: its openURL, which puts the phone's sheet
+    /// away first (linksLeaveSheet).
     static func follow(_ coordinator: Coordinator, _ environment: EnvironmentValues) {
-        let openURL = environment.openURL, close = environment.closeCardSheet
-        coordinator.openLink = { url in
-            close?()
-            openURL(url)
-        }
+        let openURL = environment.openURL
+        coordinator.openLink = { openURL($0) }
     }
 
     /// The session's Ghostty view (made once, then taken back from wherever it was), wired to this host:
@@ -468,7 +466,7 @@ struct TerminalScreen: UIViewRepresentable {
             }
         }
 
-        /// opens a board link as the app does, the phone's sheet put away first (TerminalScreen.follow)
+        /// opens a board link as the app does (TerminalScreen.follow)
         var openLink: ((URL) -> Void)?
     }
 }

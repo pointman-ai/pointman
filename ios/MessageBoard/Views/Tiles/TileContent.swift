@@ -176,7 +176,8 @@ extension TileTitles {
             ext(content.project.flatMap { model.connectedProjects.project($0)?.ext })
         default: break
         }
-        return out
+        var seen = Set<URL>()
+        return out.filter { seen.insert($0.url).inserted }
     }
 }
 

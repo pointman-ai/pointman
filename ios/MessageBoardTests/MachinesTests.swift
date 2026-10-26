@@ -26,6 +26,24 @@ final class MachinesTests: XCTestCase {
         XCTAssertTrue(problems[1].detail.hasPrefix("It hasn't checked in yet."), problems[1].detail)
     }
 
+    /// A problem opens the machine it names: every one opened this Mac's page, and none did without a Python node
+    /// (MB-660). A failed run's menu opens the run, as failed, and its agent.
+    func testAProblemOpensTheMachineItNames() {
+        let now = Date().timeIntervalSince1970
+        let nodes = [NodeInfo(node: "nixos", machine: "nixos", via: "stream", online: false)]
+        let status = ServerStatus(server: .init(version: "1", storage: "local", time: 0), agents: [],
+                                  counts: .init(assets: 0, versions: 0, openNotes: 0, openRequests: 0, storedBytes: 0), nodes: nodes)
+        let run = AgentRun(id: 5611, handle: "refwork", name: "Refwork", channelId: 3, threadId: 22629, triggerMessageId: 22781,
+                           status: "failed", sessionId: nil, startedAt: now - 60, finishedAt: now - 30, costUsd: nil,
+                           error: "it stopped", summary: nil, activity: nil, steps: nil)
+        let problems = MachineHealth.problems(status: status, runs: [run], keys: [], now: now)
+        XCTAssertEqual(problems.map(\.kind), [.offline, .failedRuns])
+        XCTAssertEqual(problems.map(\.machine), ["nixos", nil])
+        XCTAssertEqual(problems[0].refs, [])
+        XCTAssertEqual(problems[1].refs.map(\.url.absoluteString), ["pointman://run/run_5611", "pointman://member/refwork"])
+        XCTAssertEqual(problems[1].refs.first?.state, "failed")
+    }
+
     /// Each machine's sessions and what they use, from its nodes' `usage` as core's typed list sends it (resources.md §1;
     /// thread 6216 [8553]): every online node's on the machine (an offline one's are stale), the most memory
     /// first, `top` read from its pairs.
