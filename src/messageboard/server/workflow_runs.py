@@ -265,11 +265,16 @@ def perform(conn, row, flow: wf.Workflow, run, node: str, kind: str, a: dict, ev
 def _call(conn, ws: int, person: int | None, a: dict) -> dict:
     """A call's job, queued inside the caller's transaction: its extension's command as the workflow's person (a member
     who may ask machines for work), its params as the command's JSON Schema takes them, for its machine or any
-    running the extension. A machine that isn't running it now, or none, fails it at once. Then it waits for the job
-    (workflow_engine.jobs), up to its minutes."""
-    from . import ext_commands
+    running the extension; never one of core's own kinds, as POST /jobs refuses them. A machine that isn't running
+    it now, or none, fails it at once. Then it waits for the job (workflow_engine.jobs), up to its minutes."""
+    from . import ext_commands, terminals
+    from .v1.jobs import HIDDEN
 
     kind, machine = a.get("kind"), a.get("machine")
+    if not isinstance(kind, str) or kind.startswith(HIDDEN + terminals.CORE_KINDS):
+        # an extension whose id is one of their prefixes (secret, pane: the manifest reserves only a few) never
+        # reaches a node as one of core's own commands, as the person
+        raise StepError(f"{kind} is one of core's own kinds, not an extension's command")
     params = {} if a.get("params") is None else a["params"]
     if not isinstance(params, dict):
         raise StepError(f"params: {json.dumps(params, ensure_ascii=False)[:80]} isn't a record")
