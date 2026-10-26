@@ -144,18 +144,21 @@ speaking, and sends it if that agent hasn't seen it:
     (VOICE-35), since every camera frame differs a little.
 - **Size:** scaled to a long edge of 1280 px and re-encoded as JPEG quality 75 (about 1,400 image tokens).
   voicelab picks the final size from VOICE-34's measurements.
-- **Cap:** at most one frame per share per agent every 2 s; a turn inside that keeps the agent's last one.
+- **Cap:** at most one frame per share per agent every 2 s. A frame that changed inside that gets a line instead:
+  `[james's screen: it changed since you last saw it a moment ago; look to see it now]`.
 - **Into the session:** the user message's `content` becomes a list. A caption and the image for each frame
   sent, then the words as today:
 
   ```json
   {"type": "user", "message": {"role": "user", "content": [
-    {"type": "text", "text": "[James's screen, \"Display 1\", as they spoke at 12:03:05]"},
+    {"type": "text", "text": "[james's screen, \"Display 1\" (share_3), as they spoke at 12:03:05]"},
     {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "…"}},
     {"type": "text", "text": "James: what's wrong with this test?"}]}}
   ```
 
-  A share whose frame isn't sent gets one text line instead: `[James's screen: unchanged since you last saw it]`.
+  A share whose frame isn't sent gets one text line instead: `[james's screen: unchanged since you last saw it]`.
+  Captions name people by handle, as the engine's words do, and each share by its id, so `look(share)` can ask
+  for that one (callsee, [22937]).
   A share that started or ended since the agent's last turn says so in one line too.
 - **The prompt** (VOICE-34): what these images are, refer to what's visible concretely, say when something is too
   small to read (and `look` at a region instead), and don't describe a picture nobody asked about.
