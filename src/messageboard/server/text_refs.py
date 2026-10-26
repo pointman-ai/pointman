@@ -3,9 +3,9 @@ people write it, and core finds what it names when it's written or edited, store
 (`text_refs`), and sends them with the text as Refs (refs.py), so no client guesses.
 
 - **What's found:** `@handle`, `#channel`, a task ref whose project exists here (`MB-12`), a post number (`[18715]`),
-  `pointman://` addresses, and `https://` links. A Markdown link is one span over the whole `[…](…)`, labelled with
-  the text written (loupe, 2141 [18837]). Nothing inside `code` or a fenced block is a reference, and neither is a
-  name that matches nothing here.
+  a bare id of a kind in IDS (`flow_12`, `flowrun_40`; MB-657), `pointman://` addresses, and `https://` links. A
+  Markdown link is one span over the whole `[…](…)`, labelled with the text written (loupe, 2141 [18837]). Nothing
+  inside `code` or a fenced block is a reference, and neither is a name that matches nothing here.
 - **Offsets** are UTF-16 code units, as Swift's NSRange and JavaScript count them.
 - **Stored** per owner (`post`, `item`, `move`) and field, replaced whole on each write; by kind and target the same
   rows are each object's backlinks."""
@@ -26,7 +26,12 @@ ITEM = re.compile(r"(?<![\w/\[#=?&.:-])([A-Z][A-Z0-9]{0,9})-([1-9]\d{0,5})(?![\w
 # three digits at least: [1]–[99] are a list's citations far more often than a post (patchbay, 2141 [18970])
 POST = re.compile(r"(?<![\w\\\[\]])\[([1-9]\d{2,11})\](?![(\[\]])")
 ADDRESS = re.compile(r"(?:pointman|messageboard|dailies)://([a-z]+)/([^?#\s]*)(?:\?([^#\s]*))?")
-NAMED = {"node", "machine", "extension", "workflow", "secret", "run", "project"}
+NAMED = {"node", "machine", "extension", "secret", "run", "project"}
+# a bare id (`flow_12`; MB-657): its prefix's kind, and the statement that says it's this workspace's (id, workspace)
+IDS = {"flow": ("workflow", "SELECT 1 FROM workflows WHERE id = ? AND workspace_id = ?"),
+       "flowrun": ("workflow_run", """SELECT 1 FROM workflow_runs r JOIN workflows w ON w.id = r.workflow_id
+                                      WHERE r.id = ? AND w.workspace_id = ?""")}
+BARE = re.compile(r"(?<![\w/=?&.:#-])(" + "|".join(IDS) + r")_([1-9]\d{0,17})(?![\w-])")
 
 
 def utf16(text: str, i: int) -> int:
@@ -57,8 +62,26 @@ def _address(conn, ws: int, url: str) -> tuple[str, str] | None:
         return ("channel", path) if row else None
     if host == "asset" and path.isdigit():
         return ("file", path)
+    if host == "workflow" and path:
+        return _workflow(conn, ws, path, (query.get("run") or [""])[0])
     if host in NAMED and path:
         return (host, path)
+    return None
+
+
+def _workflow(conn, ws: int, path: str, run: str) -> tuple[str, str] | None:
+    """pointman://workflow/flow_N (or an older link's name), and `?run=flowrun_N` for one of its runs (MB-657)."""
+    m = re.fullmatch(r"flow_([1-9]\d{0,17})", path)
+    row = conn.execute(f"SELECT id FROM workflows WHERE workspace_id = ? AND {'id' if m else 'name'} = ?",
+                       (ws, int(m[1]) if m else path)).fetchone()
+    if row is None:
+        return None
+    if not run:
+        return ("workflow", str(row[0]))
+    r = re.fullmatch(r"flowrun_([1-9]\d{0,17})", run)
+    if r and conn.execute("SELECT 1 FROM workflow_runs WHERE id = ? AND workflow_id = ?",
+                          (int(r[1]), row[0])).fetchone():
+        return ("workflow_run", r[1])
     return None
 
 
@@ -116,6 +139,10 @@ def find(conn, workspace_id: int, text: str) -> list[dict]:
     for m in POST.finditer(text):
         if free(*m.span()) and _message(conn, ws, int(m[1])):
             add(m.start(), m.end(), "post", m[1])
+    for m in BARE.finditer(text):
+        kind, here = IDS[m[1]]
+        if free(*m.span()) and conn.execute(here, (int(m[2]), ws)).fetchone():
+            add(m.start(), m.end(), kind, m[2])
     out.sort()
     return [{"start": utf16(text, a), "stop": utf16(text, b), "kind": k, "target": t, "written": text[a:b]}
             for a, b, k, t in out]

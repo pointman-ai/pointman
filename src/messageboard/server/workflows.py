@@ -238,6 +238,14 @@ def get(conn, workspace_id: int, name: str):
     return conn.execute("SELECT * FROM workflows WHERE workspace_id = ? AND name = ?", (workspace_id, name)).fetchone()
 
 
+def title(row) -> str:
+    """What a workflow's file calls it (its `name`), or its own name when the file no longer parses (as /v1's)."""
+    try:
+        return parse(row["text"]).name
+    except Problems:
+        return row["name"]
+
+
 def listed(conn, workspace_id: int) -> list:
     return conn.execute("SELECT * FROM workflows WHERE workspace_id = ? ORDER BY name", (workspace_id,)).fetchall()
 

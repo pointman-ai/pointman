@@ -252,3 +252,37 @@ def test_a_saver_taken_out_of_the_workspace(env, conn):  # noqa: F811
     got = c.get(f"{FLOWS}/canary", headers=james).json()
     assert got["file"]["savedBy"] == {"value": f"mem_{editor}"}
     assert got.get("linked", {}).get("members", []) == []
+
+
+NEED = '''name = "Need"
+on = true
+[trigger]
+kind = "webhook"
+[[step]]
+id = "need"
+needs_you = { person = "james", title = "Look at this" }
+'''
+
+
+def test_its_needs_you_records_name_the_workflow(env, conn):  # noqa: F811
+    """MB-657: a record a workflow put in Needs you (a needs_you step's card, an agent's draft waiting) names it, with
+    its summary in Linked, so its chip opens it; anyone else's records name none."""
+    from messageboard.server import needs
+
+    c, james, scene = env["client"], env["james"], env["scene"]
+    flow = save(c, james, "need", NEED).json()["workflow"]["id"]["value"]
+    with db.transaction(conn):
+        wf.saw(conn, wf.get(conn, 1, "need"), {})
+        needs.put_one(conn, 1, "agents/scene", {"id": "agents/scene/workflows/need", "state": "blocked",
+                                                 "title": "not a workflow's", "for": ["james"]}, "agent:scene")
+    workflow_runs.run_ready(conn)
+    assert save(c, scene, "need", NEED.replace("Look at this", "Look again")).json()["draft"] is True
+    got = c.get(f"{NEXT}/needRecords", headers=james)
+    assert got.status_code == 200, got.text
+    named = {r["id"]["value"]: r.get("workflow") for r in got.json()["needRecords"]}
+    flows = {i: w for i, w in named.items() if i.startswith("workflows/need")}
+    assert len(flows) == 2 and "workflows/need/draft" in flows, named
+    assert all(w == {"value": flow} for w in flows.values()), named
+    assert named["agents/scene/workflows/need"] is None
+    [summary] = got.json()["linked"]["workflows"]
+    assert (summary["id"]["value"], summary["title"], summary["on"], summary["draft"]) == (flow, "Need", True, True)

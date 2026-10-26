@@ -31,7 +31,8 @@ Every kind has an address the apps open (`AppModel.route(for:)`), the CLI prints
 | `run` | `pointman://run/<n>` | `run_5611` |
 | `extension` | `pointman://extension/<id>` | its id |
 | `pane` | `pointman://extension/<id>/pane/<pane>` (`?target=` its target, JSON) | `<id>/<pane>` |
-| `workflow` | `pointman://workflow/<name>` | its name |
+| `workflow` | `pointman://workflow/flow_<n>` (an older link's `workflow/<name>` still finds it) | `flow_12` |
+| `workflow_run` | `pointman://workflow/flow_<n>?run=flowrun_<n>`: opens its log | `flowrun_40` |
 | `secret` | `pointman://secret/<name>` (its name only, never its value) | its name |
 | `link` | the `https://` address itself (a PR, an issue, a commit, a page) | the address |
 
@@ -109,6 +110,7 @@ A post has them as `refs`, a task's body as `body_refs`: each `{at: [start, end]
 | `#channel` | channel |
 | `MB-12` (a project key that exists here) | item |
 | `[18715]` (three digits or more: `[1]`–`[99]` are a list's citations) | post |
+| `flow_12`, `flowrun_40` (a workflow's or a run's id, of this workspace) | workflow, workflow_run |
 | `pointman://…` | its kind |
 | `https://github.com/…/pull/…`, `/issues/…`, `/commit/…` | link (GitHub) |
 | any other `https://…` | link |
@@ -116,6 +118,10 @@ A post has them as `refs`, a task's body as `body_refs`: each `{at: [start, end]
 - **A Markdown link is one span:** for `[the plan](pointman://item/MB-12)` the span is the whole `[…](…)`, and the
   label is the text written (`the plan`). The apps rewrite the Markdown at the spans before parsing it, so a span on
   the bare address would put a link inside a link (loupe, [18837]).
+- **Workflows** (MB-657): a typed answer carries each one's `WorkflowSummary` in Linked (its title, on, an agent's
+  draft waiting while it's on, its last run) and each run's `WorkflowRunSummary` (its workflow, title and state), so
+  their chips draw their live state. A run's Ref is `done` once it's done or failed; a deleted workflow and its runs
+  are `missing`. A Needs you record a workflow put there names it (`NeedRecord.workflow`).
 - **Not found:** anything inside `code` or a fenced block, and a ref to an object that doesn't exist when it's
   written (`MB-999`). A node's or machine's bare name is too ambiguous: write `pointman://node/mac-m4`.
 - **Offsets** are UTF-16 code units, as Swift's `NSRange` and JavaScript count. Core works them out once, at write.

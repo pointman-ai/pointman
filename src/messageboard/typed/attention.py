@@ -181,6 +181,8 @@ def record_pb(r, agents: dict[str, str]) -> attention_pb2.NeedRecord:
         out.thread.value = r.thread
     if r.post:
         out.post.value = r.post
+    if r.workflow:
+        out.workflow.value = r.workflow
     return out
 
 
