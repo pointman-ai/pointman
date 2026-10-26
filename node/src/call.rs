@@ -428,12 +428,14 @@ impl Calls {
             let key = call.attach;
             Some((call, key))
         };
-        let Ok(Some((call, attached))) =
-            tokio::time::timeout_at(deadline, direct::attach(&mut wire, Proto::Call, find)).await
-        else {
-            debug!("direct paths: {peer} closed without attaching a call");
-            return;
-        };
+        // why a call's path didn't attach, at info: a device that can't reach its call is what this log is for
+        // (VOICE-22: James's first call, whose log couldn't say whether his phone had tried)
+        let (call, attached) =
+            match tokio::time::timeout_at(deadline, direct::attach_or_why(&mut wire, Proto::Call, find)).await {
+                Ok(Ok(found)) => found,
+                Ok(Err(why)) => return info!("call paths: {peer} didn't attach: {why}"),
+                Err(_) => return info!("call paths: {peer} sent no attach in {} s", direct::ATTACH_WITHIN.as_secs()),
+            };
         let _ = wire.tx.send(attached.into());
         let Some((n, kill)) = call.attach_path(wire.events.clone(), wire.sound.clone(), wire.sent.clone()) else {
             debug!("call {}: {peer} turned away", call.id);

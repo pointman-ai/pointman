@@ -1897,7 +1897,12 @@ impl Terminals {
         let peer = tcp.peer_addr().map(|a| a.to_string()).unwrap_or_default();
         let deadline = Instant::now() + direct::ATTACH_WITHIN;
         let Ok(Some((ws, proto))) = tokio::time::timeout_at(deadline, direct::accept_ws(tcp)).await else {
-            debug!("direct paths: {peer} closed before its WebSocket");
+            // while a call pane is open, any connection that fails here may be its device's (VOICE-22)
+            if self.calls.is_empty() {
+                debug!("direct paths: {peer} closed before its WebSocket");
+            } else {
+                info!("direct paths: {peer} closed before its WebSocket (a path other than /term, /video or /call, an Origin header, or no upgrade)");
+            }
             return;
         };
         match proto {
