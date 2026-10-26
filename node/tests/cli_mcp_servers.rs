@@ -107,6 +107,9 @@ fn with_node(core: &Core) -> (PathBuf, Approver) {
 
 fn pointman(home: &Path, args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_pointman"))
+        // a person's terminal: an agent's run (MB_RUN_ID) never acts as them
+        .env_remove("MB_RUN_ID")
+        .env_remove("POINTMAN_RUN_ID")
         .args(args)
         .env("HOME", home)
         .env("POINTMAN_AGENT_CONFIG", home.join("agent.toml"))
@@ -682,6 +685,9 @@ fn spawn_here_opens_with_cores_servers_alone() {
     )
     .unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_pointman"))
+        // a person's terminal: an agent's run (MB_RUN_ID) never acts as them
+        .env_remove("MB_RUN_ID")
+        .env_remove("POINTMAN_RUN_ID")
         .args(["spawn", "scene"])
         .env("HOME", &home)
         .env("PATH", "/usr/bin:/bin")
@@ -763,6 +769,9 @@ fn spawn_here_opens_with_its_profile() {
         )
         .unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_pointman"))
+            // a person's terminal: an agent's run (MB_RUN_ID) never acts as them
+            .env_remove("MB_RUN_ID")
+            .env_remove("POINTMAN_RUN_ID")
             .args(["spawn", "scene"])
             .env("HOME", &home)
             .env("PATH", "/usr/bin:/bin")

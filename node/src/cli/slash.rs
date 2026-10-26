@@ -10,9 +10,6 @@ use serde_json::{json, Value};
 
 use super::api::{Card, Core};
 
-/// Core's table of commands (CommandService.ListCommands), where an extension's verbs are.
-const TABLE: &str = "/v1/workspaces/{ws}/commands";
-
 /// RunCommand's route for `command` alone, as a card names it: a card for /spawn runs /spawn, no other.
 pub fn run_route(command: &str) -> String {
     format!("/v1/workspaces/{{ws}}/commands/{command}:run")
@@ -262,39 +259,31 @@ pub fn extension_here(args: &[String]) -> Result<()> {
         // your device isn't asked: a thread is needed whatever the verb
         bail!("pointman {ext} {verb} runs in a thread: --thread N");
     }
-    let person = board.as_person(extension_card(&a))?;
-    let table = super::typed::call(&person, "CommandService.ListCommands", json!({}))?;
+    // its verbs, from core's table with this machine's own token (ListCommands takes nodes): listing them, or `--help`,
+    // asks no one (TYPES-24, shipwright thread 4555 [22089])
+    let req = json!({"workspace": {"value": board.workspace()?}});
+    let table = super::typed::call(&board.core(None)?, "CommandService.ListCommands", req)?;
     let verbs = verbs_of(&table, ext)
         .ok_or_else(|| anyhow!("{ext} isn't on any machine here, so it has no commands to run: pointman add {ext}"))?;
-    if a.verb.is_none() {
+    let Some(verb) = a.verb.as_deref() else {
         println!("{}", verbs_lines(ext, &verbs));
         return Ok(());
-    }
+    };
     let slash = extension(&a, &verbs)?;
+    let person = board.as_person(extension_card(ext, verb))?;
     println!("{}", said(&send(&person, &slash.text, slash.thread.as_deref())?));
     Ok(())
 }
 
-/// Its card: core's table, then the run (or only the table, to list its verbs).
-fn extension_card(a: &ExtensionArgs) -> Card {
-    match &a.verb {
-        None => Card::new(format!("List the verbs of /{}", a.ext), 1).route("GET", TABLE),
-        Some(verb) => {
-            Card::new(format!("Run /{} {verb}", a.ext), 2).route("GET", TABLE).route("POST", &run_route(&a.ext))
-        }
-    }
+/// Running one of its verbs: the run alone, as you (its table was read with this machine's token).
+fn extension_card(ext: &str, verb: &str) -> Card {
+    Card::new(format!("Run /{ext} {verb}"), 1).route("POST", &run_route(ext))
 }
 
 fn verbs_lines(ext: &str, verbs: &[(String, String)]) -> String {
     let mut out = vec![format!("pointman {ext} <verb> [words…] [--machine M] --thread N, as /{ext} <verb> …:")];
     out.extend(verbs.iter().map(|(v, summary)| format!("  {v:<12} {summary}").trim_end().to_string()));
     out.join("\n")
-}
-
-/// `pointman <extension> …`'s card as a test sees it.
-#[cfg(test)]
-fn card_of(args: &[&str]) -> Card {
-    extension_card(&extension_args(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap())
 }
 
 #[cfg(test)]
@@ -421,14 +410,11 @@ mod tests {
         ];
         assert!(has_commands(&listed, "rota"));
         assert!(!has_commands(&listed, "spacesheep") && !has_commands(&listed, "nope"));
-        let c = card_of(&["rota", "usage", "--thread", "5"]);
-        assert_eq!((c.summary.as_str(), c.limit), ("Run /rota usage", 2));
-        assert!(
-            c.allows("GET", "/v1/workspaces/ws_1/commands")
-                && c.allows("POST", "/v1/workspaces/ws_1/commands/rota:run")
-        );
-        let c = card_of(&["rota"]);
-        assert_eq!((c.limit, c.allows("POST", "/v1/workspaces/ws_1/commands/rota:run")), (1, false));
+        // running a verb is the one call on its card: its table is read with this machine's token
+        let c = extension_card("rota", "usage");
+        assert_eq!((c.summary.as_str(), c.limit), ("Run /rota usage", 1));
+        assert!(c.allows("POST", "/v1/workspaces/ws_1/commands/rota:run"));
+        assert!(!c.allows("GET", "/v1/workspaces/ws_1/commands"));
         assert_eq!(
             verbs_lines("rota", &verbs_of(&table, "rota").unwrap()),
             "pointman rota <verb> [words…] [--machine M] --thread N, as /rota <verb> …:\n  usage        Usage by \

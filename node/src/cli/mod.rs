@@ -78,10 +78,6 @@ impl Board {
         api::Core::new(&self.server, token.unwrap_or(&self.token))
     }
 
-    /// Core as this machine's person, for what only they may do, once they approve this command on their
-    /// device (James, thread 10562 [11200]: "every 'acts as you' command is approved from your device, and no
-    /// person token stays on a machine"). Its card is the command line as typed and `card`; the workspace is
-    /// the node's, asked with the node's own token.
     /// The workspace this machine's node is in (`GET /v1/me` with its token), asked once.
     pub fn workspace(&self) -> Result<String> {
         if let Some(ws) = self.ws.get() {
@@ -91,9 +87,15 @@ impl Board {
         Ok(self.ws.get_or_init(|| ws).clone())
     }
 
+    /// Core as this machine's person, for what only they may do, once they approve this command on their
+    /// device (James, thread 10562 [11200]: "every 'acts as you' command is approved from your device, and no
+    /// person token stays on a machine"). Its card is the command line as typed and `card`; the workspace is
+    /// the node's, asked with the node's own token. In an agent's run it's refused before anything is sent
+    /// (api::not_in_a_run).
     pub fn as_person(&self, mut card: api::Card) -> Result<api::Core> {
-        let ws = self.workspace()?;
         let command = card.command.take().unwrap_or_else(|| command_line_hiding(""));
+        api::not_in_a_run(&command)?;
+        let ws = self.workspace()?;
         api::Core::as_person(&self.server, &config::default_socket(), &ws, &command, card)
     }
 }

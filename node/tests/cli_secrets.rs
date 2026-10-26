@@ -103,6 +103,9 @@ fn scratch(core: &Core) -> (PathBuf, Approver) {
 /// The binary with `stdin` piped in (none: an empty pipe, never this terminal).
 fn pointman(dir: &Path, args: &[&str], stdin: &str) -> std::process::Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_pointman"))
+        // a person's terminal: an agent's run (MB_RUN_ID) never acts as them
+        .env_remove("MB_RUN_ID")
+        .env_remove("POINTMAN_RUN_ID")
         .args(args)
         .env("HOME", dir)
         .env("POINTMAN_AGENT_CONFIG", dir.join("agent.toml"))
@@ -363,6 +366,9 @@ fn nothing_passes_through_to_python_any_more() {
     let core = Core::start(vec![]);
     let (dir, _node) = scratch(&core);
     let out = Command::new(env!("CARGO_BIN_EXE_pointman"))
+        // a person's terminal: an agent's run (MB_RUN_ID) never acts as them
+        .env_remove("MB_RUN_ID")
+        .env_remove("POINTMAN_RUN_ID")
         .args(["secrets", "rotate", "X"])
         .env("POINTMAN_AGENT_CONFIG", dir.join("agent.toml"))
         .output()

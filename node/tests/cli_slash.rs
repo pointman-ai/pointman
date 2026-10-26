@@ -101,6 +101,9 @@ fn scratch(core: &Core) -> (PathBuf, Approver) {
 
 fn pointman(dir: &Path, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_pointman"))
+        // a person's terminal: an agent's run (MB_RUN_ID) never acts as them
+        .env_remove("MB_RUN_ID")
+        .env_remove("POINTMAN_RUN_ID")
         .args(args)
         .env("HOME", dir)
         .env("POINTMAN_AGENT_CONFIG", dir.join("agent.toml"))
@@ -332,19 +335,48 @@ fn an_extensions_verbs_from_cores_table() {
         ]
     );
     assert_eq!(got[1].auth, format!("Bearer {TOKEN}"), "whether it's an extension: the node's own token");
-    assert!(got[2].auth == format!("Bearer {PERSON}") && got[3].auth == format!("Bearer {PERSON}"), "the rest as you");
+    assert_eq!(got[2].auth, format!("Bearer {TOKEN}"), "its verbs too: listing them asks no one (TYPES-24)");
+    assert_eq!(got[3].auth, format!("Bearer {PERSON}"), "running one, as you");
     let run = |command: &str, args: &str, thread: &str| json!({"workspace": {"value": "ws_1"}, "command": command, "args": args, "thread": {"value": thread}});
     assert_eq!(got[3].body, run("rota", "usage week mac-m4", "thr_812"));
     assert_eq!(got[13].body, run("github", "add owner/repo", "thr_3"));
     assert_eq!(got.len(), 18, "{:?}", core.calls());
     let cards = node.cards();
-    assert_eq!(cards.len(), 4, "the unknown command and the one without a thread asked nobody");
-    assert_eq!((cards[0]["summary"].clone(), cards[0]["limit"].clone()), (json!("Run /rota usage"), json!(2)));
-    assert_eq!(
-        cards[0]["routes"],
-        json!([{"method": "GET", "path": "/v1/workspaces/ws_1/commands"},
-               {"method": "POST", "path": "/v1/workspaces/ws_1/commands/rota:run"}])
-    );
-    assert_eq!((cards[1]["summary"].clone(), cards[1]["limit"].clone()), (json!("List the verbs of /rota"), json!(1)));
-    assert_eq!(cards[2]["calls"], json!(["GET /v1/workspaces/ws_1/commands"]), "a verb it hasn't: never run");
+    assert_eq!(cards.len(), 2, "only running a verb asks you: listing them, a verb it hasn't, or none, ask nobody");
+    assert_eq!((cards[0]["summary"].clone(), cards[0]["limit"].clone()), (json!("Run /rota usage"), json!(1)));
+    assert_eq!(cards[0]["routes"], json!([{"method": "POST", "path": "/v1/workspaces/ws_1/commands/rota:run"}]));
+    assert_eq!(cards[1]["summary"], json!("Run /github add"));
+}
+
+/// An agent's run (MB_RUN_ID) never acts as the person (TYPES-24; shipwright, thread 4555 [22089]): an extension's
+/// verbs list as ever, with this machine's token, and running one is refused before a card is made.
+#[test]
+fn an_agents_run_puts_no_card_on_your_device() {
+    let core = Core::start(vec![me(), extensions(), table(), me(), extensions(), table()]);
+    let (dir, node) = scratch(&core);
+    let in_run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_pointman"))
+            .args(args)
+            .env("HOME", &dir)
+            .env("POINTMAN_AGENT_CONFIG", dir.join("agent.toml"))
+            .env_remove("MB_AGENT_CONFIG")
+            .env_remove("POINTMAN_RUN_ID")
+            .env("MB_RUN_ID", "run_77")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let out = in_run(&["rota", "--help"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(text(&out.stdout).contains("usage        Usage by account"), "{}", text(&out.stdout));
+    let out = in_run(&["rota", "usage", "--thread", "812"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("which an agent's run never does"), "{}", text(&out.stderr));
+    for args in [&["agent", "cairn"][..], &["pin", "https://x.dev", "--thread", "812"]] {
+        let out = in_run(args);
+        assert!(text(&out.stderr).contains("which an agent's run never does"), "{args:?}: {}", text(&out.stderr));
+    }
+    assert!(node.cards().is_empty(), "no card");
+    let got = core.got();
+    assert!(got.iter().all(|g| g.method == "GET" && g.auth == format!("Bearer {TOKEN}")), "{:?}", core.calls());
 }

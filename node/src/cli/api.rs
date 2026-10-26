@@ -111,6 +111,7 @@ impl Core {
     /// through the node on this one connection, for the 2 minutes core gives or until this command ends. No
     /// token of theirs is kept here, nor ever seen.
     pub fn as_person(server: &str, socket: &Path, ws: &str, command: &str, card: Card) -> Result<Core> {
+        not_in_a_run(command)?;
         let card = card.in_workspace(ws);
         let conn = UnixStream::connect(socket).with_context(|| {
             format!(
@@ -282,6 +283,15 @@ impl Card {
     pub fn allows(&self, method: &str, path: &str) -> bool {
         self.routes.iter().any(|(m, p)| m == method && matches(p, path))
     }
+}
+
+/// Refuses in an agent's run (MB_RUN_ID; TYPES-24, shipwright thread 4555 [22089]): a run never acts as this machine's
+/// person, so it puts no card on their device. `what` is the command, for the words.
+pub fn not_in_a_run(what: &str) -> Result<()> {
+    if crate::config::env("RUN_ID").is_some() {
+        bail!("{what}: this would act as this machine's person, which an agent's run never does");
+    }
+    Ok(())
 }
 
 /// Why a call approved on your device wasn't made: its 2 minutes are up, or its calls are used up (core's

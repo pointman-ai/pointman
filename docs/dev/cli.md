@@ -779,9 +779,9 @@ pointman github-watches delete --thread thr_812 --github-watch ghw_3
 An extension's slash commands are `pointman` commands with the same words: `/rota usage` in a thread is
 `pointman rota usage --thread N`, and `/cam still` is `pointman cam still --thread N`. They aren't built into
 `pointman`. A command it doesn't have, if the workspace has an extension by that name with commands
-(ListExtensions, with this machine's token), runs from core's table (ListCommands, as the "/" menu reads it). Its
-verb has to be one of the extension's there, and only then is it run (RunCommand, `POST
-…/commands/<extension>:run`). The machine's answer comes to the thread, as `/rota usage` posted there would.
+(ListExtensions, with this machine's token), runs from core's table (ListCommands, as the "/" menu reads it, with
+this machine's token too, so listing its verbs asks no one). Its verb has to be one of the extension's there, and
+only then is it run, as you (RunCommand, `POST …/commands/<extension>:run`, the one call on its card). The machine's answer comes to the thread, as `/rota usage` posted there would.
 
 ```bash
 pointman rota                                             # its verbs, from core
@@ -1056,7 +1056,13 @@ yours is kept on one (James, thread 10562 [11200]). Instead each such command is
 
 Denied, or not approved within 10 minutes, the command says so and does nothing as you. With no node running
 here, nothing can be approved. What only reads, and that the machine may read, stays the machine's and asks
-nothing: `list`, `member list`, `core ext list`, and adding, removing and upgrading extensions.
+nothing: `list`, `member list`, `core ext list`, an extension's verbs (`pointman rota`, `--help`), and adding,
+removing and upgrading extensions.
+
+**An agent's run never acts as you** (TYPES-24; shipwright, thread 4555 [22089]). A run (`MB_RUN_ID`) carries no
+token of yours or its own, so a command that would act as you is refused there before anything is sent or any card
+is made: `… this would act as this machine's person, which an agent's run never does`. Agents act through the
+board's tools, and their machine's node, instead.
 
 **A read card** is the view's (`pm` alone): your own Needs you and DMs, read while the view is open, never written
 (PT-5, with core's PT-3 and PT-10). It lasts until the view quits, 12 hours at most, and a machine has one live at a

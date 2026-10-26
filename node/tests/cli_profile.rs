@@ -92,6 +92,9 @@ fn scratch(core: &Core) -> (PathBuf, Approver) {
 
 fn pointman(dir: &Path, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_pointman"))
+        // a person's terminal: an agent's run (MB_RUN_ID) never acts as them
+        .env_remove("MB_RUN_ID")
+        .env_remove("POINTMAN_RUN_ID")
         .args(args)
         .current_dir(dir)
         .env("HOME", dir)
