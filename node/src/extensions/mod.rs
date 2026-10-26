@@ -667,14 +667,14 @@ impl Extensions {
         *self.agents.lock().unwrap() = Some(agents);
     }
 
-    /// Agents' live sessions in calls (the waker's). A call pane that closes, whatever closes it (the app, the
-    /// extension, the extension stopping, the node losing core), takes its agents' sessions with it, so none holds
-    /// an agent's posts after its call (pick 6).
     /// What agents see of the calls' shares (call_sight.rs): set before [`Extensions::start_calls`].
     pub fn set_sight(&self, sight: Arc<crate::call_sight::Sight>) {
         let _ = self.sight.set(sight);
     }
 
+    /// Agents' live sessions in calls (the waker's). A call pane that closes, whatever closes it (the app, the
+    /// extension, the extension stopping, the node losing core), takes its agents' sessions with it, so none holds
+    /// an agent's posts after its call (pick 6).
     pub fn set_live(&self, calls: Arc<dyn LiveCalls>) {
         *self.live.lock().unwrap() = Some(calls.clone());
         let lives = self.lives.clone();
