@@ -166,7 +166,8 @@ fn shapes() -> &'static Shapes {
     SHAPES.get_or_init(|| Shapes {
         pem: Regex::new(r"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z)")
             .unwrap(),
-        scheme: Regex::new(r"(?i)\b(bearer|basic)(\s+)([A-Za-z0-9._~+/=-]{8,})").unwrap(),
+        scheme: Regex::new(r#"(?i)(authorization["']?\s*[:=]\s*["']?)?\b(bearer|basic)(\s+)([A-Za-z0-9._~+/=-]{8,})"#)
+            .unwrap(),
         userinfo: Regex::new(r"(?i)(\b[a-z][a-z0-9+.-]*://)([^/\s@\x22']+)@").unwrap(),
         // NAME=value, "name": "value", name: value: the name is checked by secret_name, the value is what's hidden
         named: Regex::new(r#"([A-Za-z_][A-Za-z0-9_.-]*)(["']?\s*[:=]\s*["']?)([^\s,"'}\]\)&;]+)"#).unwrap(),
@@ -190,6 +191,13 @@ fn shapes() -> &'static Shapes {
 fn mixed(token: &str) -> bool {
     let has = |f: fn(&u8) -> bool| token.as_bytes().iter().any(f);
     has(u8::is_ascii_uppercase) && has(u8::is_ascii_lowercase) && has(u8::is_ascii_digit)
+}
+
+/// A token after bearer or basic that's a credential, not a word: a digit, a capital after its first letter, or one
+/// of `._~+/=`.
+fn credential_like(token: &str) -> bool {
+    token.bytes().any(|b| b.is_ascii_digit() || b".~+/=".contains(&b))
+        || token.bytes().skip(1).any(|b| b.is_ascii_uppercase())
 }
 
 /// A value hidden because of its name: not one that's short, all digits, a word like true, or hidden already.
@@ -234,8 +242,23 @@ impl Masker {
         out = s.keys.replace_all(&out, SECRET).into_owned();
         out = s.jwt.replace_all(&out, SECRET).into_owned();
         out = s.aws.replace_all(&out, SECRET).into_owned();
-        out = s.scheme.replace_all(&out, |c: &regex::Captures| format!("{}{}{SECRET}", &c[1], &c[2])).into_owned();
-        out = s.userinfo.replace_all(&out, |c: &regex::Captures| format!("{}{SECRET}@", &c[1])).into_owned();
+        // a credential after bearer or basic: in an Authorization header, or one that looks like one, so "a basic
+        // implementation" stays (boardsmith, [23373])
+        out = s
+            .scheme
+            .replace_all(&out, |c: &regex::Captures| match c.get(1).is_some() || credential_like(&c[4]) {
+                true => format!("{}{}{}{SECRET}", c.get(1).map_or("", |m| m.as_str()), &c[2], &c[3]),
+                false => c[0].to_string(),
+            })
+            .into_owned();
+        // a URL's user and password: one with a password, or a long token; `ssh://git@host` keeps its `git`
+        out = s
+            .userinfo
+            .replace_all(&out, |c: &regex::Captures| match c[2].contains(':') || c[2].chars().count() >= 20 {
+                true => format!("{}{SECRET}@", &c[1]),
+                false => c[0].to_string(),
+            })
+            .into_owned();
         out = s
             .pair
             .replace_all(&out, |c: &regex::Captures| match secret_name(&c[1]) && worth_hiding(&c[3]) {
@@ -300,14 +323,34 @@ impl Masker {
         }
     }
 
-    fn mask_value(&self, v: &mut Value, key: Option<&str>) {
+    /// Each string in it hidden where it has a secret, and whole where its field's name says it's one
+    /// (`{"api_key": "…"}`, boardsmith [23373]).
+    pub fn mask_value(&self, v: &mut Value, key: Option<&str>) {
         match v {
+            Value::String(s) if key.is_some_and(|k| secret_name(k) && worth_hiding(s)) => *s = SECRET.to_string(),
             Value::String(s) if !matches!(key, Some("data" | "signature")) => *s = self.mask(s),
             Value::Array(items) => items.iter_mut().for_each(|x| self.mask_value(x, None)),
             Value::Object(map) => map.iter_mut().for_each(|(k, x)| self.mask_value(x, Some(k))),
             _ => {}
         }
     }
+}
+
+/// The values in a secret's file, to hide: each `NAME=value`'s value (its quotes off), and each other line; those of
+/// 8 or more characters, 200 at most.
+pub fn file_values(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| match l.strip_prefix("export ").unwrap_or(l).split_once('=') {
+            Some((k, v)) if !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') => {
+                v.trim().trim_matches(|c| c == '"' || c == '\'').to_string()
+            }
+            _ => l.to_string(),
+        })
+        .filter(|v| v.len() >= SHORTEST_GIVEN)
+        .take(200)
+        .collect()
 }
 
 /// Where `pointman secrets run` notes what it gave a run (MB_RUN_LOGS, MB_RUN_ID), so its trace hides them.
@@ -588,8 +631,12 @@ impl Mapper {
                 Some("tool_use") | Some("server_tool_use") => {
                     let (id, name) = (b["id"].as_str().unwrap_or_default(), b["name"].as_str().unwrap_or_default());
                     self.calls.insert(id.to_string(), (name.to_string(), at));
+                    // masked as JSON first, as the log's copy is: a secret with a quote in it is escaped once it's
+                    // text, and its hash wouldn't match there
+                    let mut input = b["input"].clone();
+                    masker.mask_value(&mut input, None);
                     let mut e =
-                        Self::with_words(self.event(Kind::KIND_TOOL_CALL, at, parent), &b["input"].to_string(), masker);
+                        Self::with_words(self.event(Kind::KIND_TOOL_CALL, at, parent), &input.to_string(), masker);
                     e.tool = Some(short(name, 256));
                     e.call = Some(short(id, 128));
                     e
@@ -1104,6 +1151,19 @@ impl Traces {
         }
     }
 
+    /// Secrets a run was given otherwise (a file `save_secret` wrote for its agent), noted as hashes for its trace.
+    pub fn note_values(&self, run: i64, values: &[String]) {
+        let known = read_given(&self.logs, run);
+        let fresh: Vec<Hashed> = values
+            .iter()
+            .filter(|v| !known.iter().any(|k| k.n == v.len() && k.matches(v)))
+            .map(|v| Hashed::of(v))
+            .collect();
+        if let Err(e) = note_given(&self.logs, run, &fresh) {
+            warn!("run {run}: noting a saved secret for its trace: {e}");
+        }
+    }
+
     /// A run starts here, or a node started later picks it up: its trace follows its log until [`Traces::ended`].
     /// `cost_before` is its session's total when it began, when known.
     pub fn follow(self: &Arc<Self>, run: i64, cost_before: Option<f64>) {
@@ -1459,6 +1519,40 @@ mod tests {
         for keep in ["max_tokens: 1000", "tests passed=12", r#"key = "cmd+k""#, "token_count: 5", "password: true"] {
             assert_eq!(m().mask(keep), keep);
         }
+    }
+
+    #[test]
+    fn bearer_and_basic_hide_credentials_not_words() {
+        for keep in
+            ["a basic implementation", "Bearer tokens", "the bearer of bad news arrived", "ssh://git@host/x.git"]
+        {
+            assert_eq!(m().mask(keep), keep);
+        }
+        assert_eq!(m().mask("Basic dXNlcjpwYXNz"), format!("Basic {SECRET}"));
+        assert_eq!(m().mask("curl -H 'Bearer abc.def.ghi'"), format!("curl -H 'Bearer {SECRET}'"));
+        assert_eq!(m().mask("Authorization: Bearer lowercaseonly"), format!("Authorization: Bearer {SECRET}"));
+        assert_eq!(m().mask("https://ghtoken-0123456789abcdef@x.io"), format!("https://{SECRET}@x.io"));
+    }
+
+    #[test]
+    fn a_tool_calls_input_reads_the_same_in_its_event_and_the_log() {
+        let mut masker = m();
+        masker.add([Hashed::of(r#"pa"ss\wo"rd-123"#)]);
+        let input = json!({"api_key": "abcd1234efgh", "command": r#"login --pw 'pa"ss\wo"rd-123'"#});
+        let line = json!({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "t1", "name": "Bash", "input": input}]}})
+        .to_string();
+        let event = &Mapper::new(1, 0, None, HashMap::new()).line(&line, &masker)[0];
+        let logged: Value = serde_json::from_str(&masker.mask_line(&line)).unwrap();
+        let logged = &logged["message"]["content"][0]["input"];
+        assert_eq!(logged, &json!({"api_key": SECRET, "command": format!("login --pw '{SECRET}'")}));
+        assert_eq!(event.text.as_deref(), Some(logged.to_string().as_str()));
+    }
+
+    #[test]
+    fn a_secret_files_values_are_its_values() {
+        let env = "# made by the vault\nexport GH_TOKEN=\"ghp_x1y2z3w4\"\nshort=abc\nDB_URL=postgres://u:p@h/db\n-----BEGIN KEY-----";
+        assert_eq!(file_values(env), ["ghp_x1y2z3w4", "postgres://u:p@h/db", "-----BEGIN KEY-----"]);
     }
 
     #[test]

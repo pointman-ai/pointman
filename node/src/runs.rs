@@ -758,6 +758,19 @@ impl Runs {
         &self.traces
     }
 
+    /// A secret `save_secret` wrote for an agent (secret_save, by its handle): what the file holds is hidden in its run's
+    /// trace, as it reads it back (boardsmith, thread 23172 [23373]). Nothing for an agent with no traced run going.
+    pub fn note_saved(&self, handle: &str, path: &Path) {
+        let run = {
+            let live = self.live.lock().unwrap();
+            live.iter().find(|(_, l)| l.handle == handle && l.spec.traced()).map(|(id, _)| *id)
+        };
+        let Some(run) = run else { return };
+        let Ok(bytes) = off_runtime(|| std::fs::read(path)) else { return };
+        let values = crate::traces::file_values(&String::from_utf8_lossy(&bytes[..bytes.len().min(1 << 20)]));
+        self.traces.note_values(run, &values);
+    }
+
     /// The secrets in what a run's part runs with, noted for its trace to hide (a client whose logs it reads): the
     /// node's env, which it inherits, its own and the hooks'.
     fn note_env(&self, spec: &dyn ClientSpec, run_id: i64, env: &[(String, String)], prepared: &[(String, String)]) {

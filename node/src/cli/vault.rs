@@ -60,9 +60,9 @@ pub fn run(
         cmd.envs(vars);
     } else {
         let (file_name, data) = pointman_vault::file_bytes(&payload).map_err(|e| anyhow!("{e}"))?;
-        // a key file's lines (a PEM's are hidden by their shape anyway)
-        let text = String::from_utf8_lossy(&data);
-        note_for_trace(text.lines().map(str::trim).filter(|l| l.len() >= 8).take(200));
+        // a key file's values (a PEM's are hidden by their shape anyway)
+        let values = crate::traces::file_values(&String::from_utf8_lossy(&data));
+        note_for_trace(values.iter().map(String::as_str));
         let dir = private_dir()?;
         let target = dir.join(file_name);
         folder = Some(dir);
