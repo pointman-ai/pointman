@@ -401,6 +401,9 @@ class TracesView(Message):
 
     @dataclass(kw_only=True)
     class Row(Message):
+        """A thread's trace in the list: core's routes for the traces list and search come from its pattern
+        (MB-669).
+        """
 
         id: str = ""
         thread: ThreadId | None = None
