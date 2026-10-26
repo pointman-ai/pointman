@@ -547,7 +547,7 @@ struct RunHistory: View {
                 .foregroundStyle(.secondary).frame(width: 48, alignment: .leading)
             VStack(alignment: .leading, spacing: 1) {
                 // what it names (a task, a thread, a file, a page) opens (MB-660)
-                Text(TextMemo.attributed(step.activity)).font(.callout.weight(latest ? .semibold : .regular))
+                Text(RefText.attributed(step.activity)).font(.callout.weight(latest ? .semibold : .regular))
                 if let n = step.steps, n > 0 {
                     Text(n == 1 ? "1 step" : "\(n) steps").font(.caption).foregroundStyle(.secondary)
                 }
