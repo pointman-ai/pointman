@@ -233,6 +233,7 @@ targets:
         group: Shared
       # every reference opens its object (MB-610): Ref's links and RefLink
       - path: ../ios/MessageBoard/Support/RefLink.swift
+        group: Shared
       # a row's references as its menu offers them (MB-660, part B)
       - path: ../ios/MessageBoard/Support/RefMenu.swift
         group: Shared
