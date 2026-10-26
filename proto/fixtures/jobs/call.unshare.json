@@ -1,0 +1,17 @@
+{
+  "kind": "call.unshare",
+  "params": {
+    "call": "call_12",
+    "share": "share_31"
+  },
+  "typed": {
+    "callUnshare": {
+      "call": {
+        "value": "call_12"
+      },
+      "share": {
+        "value": "share_31"
+      }
+    }
+  }
+}

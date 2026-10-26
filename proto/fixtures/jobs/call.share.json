@@ -1,0 +1,25 @@
+{
+  "kind": "call.share",
+  "params": {
+    "call": "call_12",
+    "share": "share_31",
+    "no": 3,
+    "member": "james",
+    "kind": "screen",
+    "title": "Display 1"
+  },
+  "typed": {
+    "callShare": {
+      "call": {
+        "value": "call_12"
+      },
+      "share": {
+        "value": "share_31"
+      },
+      "no": 3,
+      "member": "james",
+      "kind": "KIND_SCREEN",
+      "title": "Display 1"
+    }
+  }
+}

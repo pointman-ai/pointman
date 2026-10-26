@@ -197,6 +197,32 @@ def test_core_passes_the_direct_path_and_secret_on_whole_keeps_neither_and_drops
         assert kept[0]["n"] == 0, name
 
 
+def test_core_drops_a_turns_frames_and_look_and_looked_and_logs_no_image(core, caplog):  # noqa: F811
+    """VOICE-32 (call-video.md, "Never through core"): what's shown goes on the direct stream only. A say with
+    `shown`, a look and its looked that come through core are dropped with a log line naming them, never `left`; the
+    line has no image, and the session carries on. A say with no `shown` goes on as before."""
+    caplog.set_level(logging.DEBUG)
+    c = core["c"]
+    cid = far_call(core)
+    jpeg = base64.b64encode(b"\xff\xd8\xff\xe0" + os.urandom(64)).decode()
+    shown = [{"caption": "James's screen (Display 1)", "jpeg": jpeg}]
+    with stream(c, core["mac"], hosting(cid)) as host, stream(c, core["nixos"], FAR) as far:
+        host.send_json(relay(cid, "cairn", "join", n=1))
+        assert received(far)["op"] == "join"
+        host.send_json(relay(cid, "cairn", "say", n=2, text="What's this?", shown=shown))      # dropped, frames and all
+        far.send_json(relay(cid, "cairn", "look", id=4, share="share_7", region={"x": 0, "y": 0, "w": 0.5, "h": 0.5}))
+        host.send_json(relay(cid, "cairn", "looked", id=4, shown=shown))
+        host.send_json(relay(cid, "cairn", "looked", id=5, error="nothing is shared"))
+        host.send_json(relay(cid, "cairn", "say", n=3, text="Still there?"))                   # no left came: it goes on
+        assert received(far) == {"call": cid, "agent": "cairn", "op": "say", "n": 3, "text": "Still there?"}
+        far.send_json(relay(cid, "cairn", "text", n=3, seq=0, text="Still here"))
+        assert received(host)["text"] == "Still here"
+    dropped = [r.getMessage() for r in caplog.records if "through core: dropped" in r.getMessage()]
+    assert [m.split(" sent ")[1].split(" ")[0] for m in dropped] == ["say", "look", "looked", "looked"]
+    assert "with 1 frame(s)" in dropped[0]
+    assert jpeg not in caplog.text and jpeg[:40] not in caplog.text
+
+
 def live(c, headers, handle, machine, **body):
     return c.post(f"/v1/node/agents/{handle}/live", params={"machine": machine}, json=body, headers=headers)
 
