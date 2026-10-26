@@ -103,7 +103,7 @@ service ProjectService {
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
   }
-  // A new project, with its key: core's own, or one an extension serves (owners and admins).
+  // A new project, with its key: core's own, or one an extension serves (any member or agent, not a guest).
   rpc CreateProject(CreateProjectRequest) returns (CreateProjectResponse);
   // Change a project's fields. Its state changes by a transition.
   rpc UpdateProject(UpdateProjectRequest) returns (UpdateProjectResponse);
