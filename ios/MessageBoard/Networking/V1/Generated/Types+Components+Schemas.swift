@@ -3718,6 +3718,294 @@ extension Components {
                 case muted
             }
         }
+        /// An agent's live session in a call hosted on another machine (VOICE-23, docs/dev/calls.md "Agents from other machines"). The call's node keeps every sound and voice; the agent's own node runs its session; only these words travel between them, through core, which keeps none of them. They're the extension protocol's agents.* calls and notifications (call.md, "Live sessions"), carried across. join, say, interrupt and leave are the host's; joined, text, tool, turn and left the agent's node's; left is core's too. Core drops a frame from the wrong side, for a call that isn't live, or for an agent it wasn't asked to bring in, and answers the sender with left.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallRelayFrame`.
+        internal struct CallRelayFrame: Codable, Hashable, Sendable {
+            /// The agent, by handle.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrame/agent`.
+            internal var agent: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrame/call`.
+            internal var call: Components.Schemas.CallId
+            /// Stop what it's saying (agents.interrupt).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrame/interrupt`.
+            internal var interrupt: Components.Schemas.CallRelayFrameInterrupt?
+            /// Start its live session for this call (agents.join).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrame/join`.
+            internal var join: Components.Schemas.CallRelayFrameJoin?
+            /// It's in: the run its node started, and its voice.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrame/joined`.
+            internal var joined: Components.Schemas.CallRelayFrameJoined?
+            /// End its session (agents.leave).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrame/leave`.
+            internal var leave: Components.Schemas.CallRelayFrameLeave?
+            /// Its session is gone: always the last for it. Core sends one when either node goes off the stream, or it dropped a frame.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrame/left`.
+            internal var left: Components.Schemas.CallRelayFrameLeft?
+            /// What it hears (agents.say).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrame/say`.
+            internal var say: Components.Schemas.CallRelayFrameSay?
+            /// Its words as they stream (agents.text).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrame/text`.
+            internal var text: Components.Schemas.CallRelayFrameText?
+            /// A tool call began or ended (agents.tool).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrame/tool`.
+            internal var tool: Components.Schemas.CallRelayFrameTool?
+            /// A turn ended (agents.turn).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrame/turn`.
+            internal var turn: Components.Schemas.CallRelayFrameTurn?
+            /// Creates a new `CallRelayFrame`.
+            ///
+            /// - Parameters:
+            ///   - agent: The agent, by handle.
+            ///   - call:
+            ///   - interrupt: Stop what it's saying (agents.interrupt).
+            ///   - join: Start its live session for this call (agents.join).
+            ///   - joined: It's in: the run its node started, and its voice.
+            ///   - leave: End its session (agents.leave).
+            ///   - left: Its session is gone: always the last for it. Core sends one when either node goes off the stream, or it dropped a frame.
+            ///   - say: What it hears (agents.say).
+            ///   - text: Its words as they stream (agents.text).
+            ///   - tool: A tool call began or ended (agents.tool).
+            ///   - turn: A turn ended (agents.turn).
+            internal init(
+                agent: Swift.String? = nil,
+                call: Components.Schemas.CallId,
+                interrupt: Components.Schemas.CallRelayFrameInterrupt? = nil,
+                join: Components.Schemas.CallRelayFrameJoin? = nil,
+                joined: Components.Schemas.CallRelayFrameJoined? = nil,
+                leave: Components.Schemas.CallRelayFrameLeave? = nil,
+                left: Components.Schemas.CallRelayFrameLeft? = nil,
+                say: Components.Schemas.CallRelayFrameSay? = nil,
+                text: Components.Schemas.CallRelayFrameText? = nil,
+                tool: Components.Schemas.CallRelayFrameTool? = nil,
+                turn: Components.Schemas.CallRelayFrameTurn? = nil
+            ) {
+                self.agent = agent
+                self.call = call
+                self.interrupt = interrupt
+                self.join = join
+                self.joined = joined
+                self.leave = leave
+                self.left = left
+                self.say = say
+                self.text = text
+                self.tool = tool
+                self.turn = turn
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agent
+                case call
+                case interrupt
+                case join
+                case joined
+                case leave
+                case left
+                case say
+                case text
+                case tool
+                case turn
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CallRelayFrameInterrupt`.
+        internal typealias CallRelayFrameInterrupt = OpenAPIRuntime.OpenAPIObjectContainer
+        /// - Remark: Generated from `#/components/schemas/CallRelayFrameJoin`.
+        internal struct CallRelayFrameJoin: Codable, Hashable, Sendable {
+            /// low, medium, high, xhigh or max: a string, so a later level reaches an older reader.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameJoin/effort`.
+            internal var effort: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameJoin/instructions`.
+            internal var instructions: Swift.String?
+            /// Creates a new `CallRelayFrameJoin`.
+            ///
+            /// - Parameters:
+            ///   - effort: low, medium, high, xhigh or max: a string, so a later level reaches an older reader.
+            ///   - instructions:
+            internal init(
+                effort: Swift.String? = nil,
+                instructions: Swift.String? = nil
+            ) {
+                self.effort = effort
+                self.instructions = instructions
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case effort
+                case instructions
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CallRelayFrameJoined`.
+        internal struct CallRelayFrameJoined: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameJoined/live`.
+            internal var live: Components.Schemas.RunId
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameJoined/voice`.
+            internal var voice: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameJoined/voiceSpeed`.
+            internal var voiceSpeed: Swift.Double?
+            /// Creates a new `CallRelayFrameJoined`.
+            ///
+            /// - Parameters:
+            ///   - live:
+            ///   - voice:
+            ///   - voiceSpeed:
+            internal init(
+                live: Components.Schemas.RunId,
+                voice: Swift.String? = nil,
+                voiceSpeed: Swift.Double? = nil
+            ) {
+                self.live = live
+                self.voice = voice
+                self.voiceSpeed = voiceSpeed
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case live
+                case voice
+                case voiceSpeed
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CallRelayFrameLeave`.
+        internal typealias CallRelayFrameLeave = OpenAPIRuntime.OpenAPIObjectContainer
+        /// - Remark: Generated from `#/components/schemas/CallRelayFrameLeft`.
+        internal struct CallRelayFrameLeft: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameLeft/error`.
+            internal var error: Swift.String?
+            /// left, stopped, limit, error or ended, as agents.left says; unreachable (a node off the stream, or the relay down) or refused (core or the agent's node turned the join down, saying why in error). A string, so a later reason reaches an older reader.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameLeft/reason`.
+            internal var reason: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameLeft/seq`.
+            internal var seq: Swift.String?
+            /// Creates a new `CallRelayFrameLeft`.
+            ///
+            /// - Parameters:
+            ///   - error:
+            ///   - reason: left, stopped, limit, error or ended, as agents.left says; unreachable (a node off the stream, or the relay down) or refused (core or the agent's node turned the join down, saying why in error). A string, so a later reason reaches an older reader.
+            ///   - seq:
+            internal init(
+                error: Swift.String? = nil,
+                reason: Swift.String? = nil,
+                seq: Swift.String? = nil
+            ) {
+                self.error = error
+                self.reason = reason
+                self.seq = seq
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case error
+                case reason
+                case seq
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CallRelayFrameSay`.
+        internal struct CallRelayFrameSay: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameSay/text`.
+            internal var text: Swift.String?
+            /// Creates a new `CallRelayFrameSay`.
+            ///
+            /// - Parameters:
+            ///   - text:
+            internal init(text: Swift.String? = nil) {
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case text
+            }
+        }
+        /// text, tool, turn and left carry the session's own seq (one count for its notifications, from 0): the engine puts them back in order by it, so core passes each on as it comes.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallRelayFrameText`.
+        internal struct CallRelayFrameText: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameText/seq`.
+            internal var seq: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameText/text`.
+            internal var text: Swift.String?
+            /// Creates a new `CallRelayFrameText`.
+            ///
+            /// - Parameters:
+            ///   - seq:
+            ///   - text:
+            internal init(
+                seq: Swift.String? = nil,
+                text: Swift.String? = nil
+            ) {
+                self.seq = seq
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case seq
+                case text
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CallRelayFrameTool`.
+        internal struct CallRelayFrameTool: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameTool/name`.
+            internal var name: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameTool/seq`.
+            internal var seq: Swift.String?
+            /// start or end.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameTool/state`.
+            internal var state: Swift.String?
+            /// Creates a new `CallRelayFrameTool`.
+            ///
+            /// - Parameters:
+            ///   - name:
+            ///   - seq:
+            ///   - state: start or end.
+            internal init(
+                name: Swift.String? = nil,
+                seq: Swift.String? = nil,
+                state: Swift.String? = nil
+            ) {
+                self.name = name
+                self.seq = seq
+                self.state = state
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case name
+                case seq
+                case state
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CallRelayFrameTurn`.
+        internal struct CallRelayFrameTurn: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameTurn/interrupted`.
+            internal var interrupted: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameTurn/seq`.
+            internal var seq: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameTurn/text`.
+            internal var text: Swift.String?
+            /// Creates a new `CallRelayFrameTurn`.
+            ///
+            /// - Parameters:
+            ///   - interrupted:
+            ///   - seq:
+            ///   - text:
+            internal init(
+                interrupted: Swift.Bool? = nil,
+                seq: Swift.String? = nil,
+                text: Swift.String? = nil
+            ) {
+                self.interrupted = interrupted
+                self.seq = seq
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case interrupted
+                case seq
+                case text
+            }
+        }
         /// call.show: show something on every device in the call, under the face of whoever showed it (the `block` event).
         ///
         /// - Remark: Generated from `#/components/schemas/CallShowParams`.
@@ -3775,6 +4063,10 @@ extension Components {
             internal var startedBy: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CallStartParams/thread`.
             internal var thread: Components.Schemas.ThreadId
+            /// How long it stays up with no person in it before the node closes it EMPTY: 60 s when a person started it, 10 minutes when an agent did (VOICE-25). Unset: 60 s.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallStartParams/waitForPeople`.
+            internal var waitForPeople: Swift.String?
             /// Its workspace: the node's calls about it go there.
             ///
             /// - Remark: Generated from `#/components/schemas/CallStartParams/workspace`.
@@ -3786,18 +4078,21 @@ extension Components {
             ///   - call:
             ///   - startedBy: Who started it, by handle.
             ///   - thread:
+            ///   - waitForPeople: How long it stays up with no person in it before the node closes it EMPTY: 60 s when a person started it, 10 minutes when an agent did (VOICE-25). Unset: 60 s.
             ///   - workspace: Its workspace: the node's calls about it go there.
             internal init(
                 agents: [Swift.String]? = nil,
                 call: Components.Schemas.CallId,
                 startedBy: Swift.String? = nil,
                 thread: Components.Schemas.ThreadId,
+                waitForPeople: Swift.String? = nil,
                 workspace: Components.Schemas.WorkspaceId
             ) {
                 self.agents = agents
                 self.call = call
                 self.startedBy = startedBy
                 self.thread = thread
+                self.waitForPeople = waitForPeople
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
@@ -3805,6 +4100,7 @@ extension Components {
                 case call
                 case startedBy
                 case thread
+                case waitForPeople
                 case workspace
             }
         }
@@ -6200,7 +6496,7 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/CreateExtensionRequest`.
         internal struct CreateExtensionRequest: Codable, Hashable, Sendable {
-            /// An owner or admin confirmed the marketplace's warning for a community publisher's extension.
+            /// The marketplace's warning for a community publisher's extension, confirmed: by an owner, an admin or one of the workspace's nodes (an agent's `pointman add`).
             ///
             /// - Remark: Generated from `#/components/schemas/CreateExtensionRequest/allowUnverified`.
             internal var allowUnverified: Swift.Bool?
@@ -6217,7 +6513,7 @@ extension Components {
             /// Creates a new `CreateExtensionRequest`.
             ///
             /// - Parameters:
-            ///   - allowUnverified: An owner or admin confirmed the marketplace's warning for a community publisher's extension.
+            ///   - allowUnverified: The marketplace's warning for a community publisher's extension, confirmed: by an owner, an admin or one of the workspace's nodes (an agent's `pointman add`).
             ///   - repo: Its repo: owner/pointman-<id>, on an account the workspace installed the GitHub App on; or only the id.
             ///   - tag: A release's tag; unset: its newest release.
             ///   - workspace:
@@ -13764,6 +14060,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Frame/call`.
             internal var call: Components.Schemas.CallFrame?
+            /// node ↔ node, through core (and core itself): an agent's live session in a call hosted on another machine.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Frame/callRelay`.
+            internal var callRelay: Components.Schemas.CallRelayFrame?
             /// core → node: one of its jobs was cancelled.
             ///
             /// - Remark: Generated from `#/components/schemas/Frame/cancel`.
@@ -13834,6 +14134,7 @@ extension Components {
             ///   - appHello: app → core, first: which app, and where its events start.
             ///   - appWelcome: core → app: its hello is accepted, and where its events start.
             ///   - call: node or app → core: one request to core's HTTP API.
+            ///   - callRelay: node ↔ node, through core (and core itself): an agent's live session in a call hosted on another machine.
             ///   - cancel: core → node: one of its jobs was cancelled.
             ///   - command: core → node: a job, now this node's.
             ///   - config: core → node: a person's settings changed; read them again.
@@ -13854,6 +14155,7 @@ extension Components {
                 appHello: Components.Schemas.AppHelloFrame? = nil,
                 appWelcome: Components.Schemas.AppWelcomeFrame? = nil,
                 call: Components.Schemas.CallFrame? = nil,
+                callRelay: Components.Schemas.CallRelayFrame? = nil,
                 cancel: Components.Schemas.CancelFrame? = nil,
                 command: Components.Schemas.CommandFrame? = nil,
                 config: Components.Schemas.ConfigFrame? = nil,
@@ -13874,6 +14176,7 @@ extension Components {
                 self.appHello = appHello
                 self.appWelcome = appWelcome
                 self.call = call
+                self.callRelay = callRelay
                 self.cancel = cancel
                 self.command = command
                 self.config = config
@@ -13895,6 +14198,7 @@ extension Components {
                 case appHello
                 case appWelcome
                 case call
+                case callRelay
                 case cancel
                 case command
                 case config
@@ -16437,7 +16741,7 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/InstallExtensionRequest`.
         internal struct InstallExtensionRequest: Codable, Hashable, Sendable {
-            /// An owner or admin confirmed the marketplace's warning for a required dependency from a community publisher.
+            /// The marketplace's warning for a required dependency from a community publisher, confirmed: by an owner, an admin or one of the workspace's nodes.
             ///
             /// - Remark: Generated from `#/components/schemas/InstallExtensionRequest/allowUnverified`.
             internal var allowUnverified: Swift.Bool?
@@ -16458,7 +16762,7 @@ extension Components {
             /// Creates a new `InstallExtensionRequest`.
             ///
             /// - Parameters:
-            ///   - allowUnverified: An owner or admin confirmed the marketplace's warning for a required dependency from a community publisher.
+            ///   - allowUnverified: The marketplace's warning for a required dependency from a community publisher, confirmed: by an owner, an admin or one of the workspace's nodes.
             ///   - _extension: The extension.
             ///   - nodes: The machines whose nodes get it; unset: every node, ones that join later too.
             ///   - want: The versions those nodes keep to, as uv's (>=0.4,<1); "": any, the newest (@latest); unset: what each kept to before.
