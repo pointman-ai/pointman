@@ -487,14 +487,16 @@ def test_a_workspace_that_keeps_them_for_good_and_a_running_run_keep_their_words
 
 def test_its_owners_and_admins_set_how_long(core):
     assert ok(core["c"].get(WS, headers=core["james"]))["workspace"]["traceDays"] == 90
+    # nothing given is no change: never "for good" by omission (boardsmith, [23442])
+    assert ok(core["c"].patch(WS, headers=core["james"], json={"changes": {}}))["workspace"]["traceDays"] == 90
     got = ok(core["c"].patch(WS, headers=core["james"], json={"changes": {"traceDays": 30}}))["workspace"]
     assert got["traceDays"] == 30
     assert [w["traceDays"] for w in ok(core["c"].get("/v1/workspaces", headers=core["rose"]))["workspaces"]] == [30]
     for who in ("rose", "scene"):           # a member, and an agent (the call is people's)
         assert core["c"].patch(WS, headers=core[who], json={"changes": {"traceDays": 0}}).status_code == 403
     assert core["c"].patch(WS, headers=core["james"], json={"changes": {"traceDays": 40000}}).status_code == 422
-    assert ok(core["c"].patch(WS, headers=core["james"], json={"changes": {"traceDays": 0}}))["workspace"].get(
-        "traceDays", 0) == 0                                                                       # 0: for good
+    assert ok(core["c"].patch(WS, headers=core["james"], json={"changes": {"traceDays": 0}}))["workspace"][
+        "traceDays"] == 0                                                                          # 0: for good, said
     assert [json.loads(r["detail"]) for r in sql(core, """SELECT detail FROM audit WHERE action = 'workspace.update'
                                                          ORDER BY id""")] == [
         {"trace_days": {"from": 90, "to": 30}}, {"trace_days": {"from": 30, "to": 0}}]

@@ -169,9 +169,7 @@ def UpdateWorkspace(req: workspaces_service_pb2.UpdateWorkspaceRequest,
     an app (the call is people's alone), audited with the old and new values."""
     if x.w.role not in ("owner", "admin"):
         raise ApiError(403, "forbidden", "only the workspace's owners and admins change its settings")
-    paths = given(req.changes, req.update_mask, {"trace_days"}, "trace_days only")
-    if not paths and req.HasField("changes"):
-        paths = {"trace_days"}      # its one setting, given as 0 (for good), which protobuf's JSON leaves out
+    paths = given(req.changes, req.update_mask, {"trace_days"}, "trace_days only")   # nothing given: no change
     if "trace_days" in paths:
         was = x.c.execute("SELECT trace_days FROM workspaces WHERE id = ?", (x.w.id,)).fetchone()[0]
         if was != req.changes.trace_days:

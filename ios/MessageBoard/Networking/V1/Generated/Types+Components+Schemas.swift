@@ -40443,7 +40443,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Workspace/slug`.
             internal var slug: Swift.String?
-            /// How many days core keeps its agents' runs' words (MB-669; James, thread 23172 [23403]): their prompts, text, thinking, tool calls and results, and each run's whole log. Their shape stays (kinds, tools, timings, tokens, cost). 0 keeps them for good. A new workspace's is 90. Its owners and admins change it (UpdateWorkspace).
+            /// How many days core keeps its agents' runs' words (MB-669; James, thread 23172 [23403]): their prompts, text, thinking, tool calls and results, and each run's whole log. Their shape stays (kinds, tools, timings, tokens, cost). 0 keeps them for good. A new workspace's is 90. Its owners and admins change it (UpdateWorkspace). Always set in an answer; optional so that 0, for good, is a change UpdateWorkspace can tell from none.
             ///
             /// - Remark: Generated from `#/components/schemas/Workspace/traceDays`.
             internal var traceDays: Swift.Int32?
@@ -40454,7 +40454,7 @@ extension Components {
             ///   - name:
             ///   - role: Your role in it.
             ///   - slug: Its name in addresses.
-            ///   - traceDays: How many days core keeps its agents' runs' words (MB-669; James, thread 23172 [23403]): their prompts, text, thinking, tool calls and results, and each run's whole log. Their shape stays (kinds, tools, timings, tokens, cost). 0 keeps them for good. A new workspace's is 90. Its owners and admins change it (UpdateWorkspace).
+            ///   - traceDays: How many days core keeps its agents' runs' words (MB-669; James, thread 23172 [23403]): their prompts, text, thinking, tool calls and results, and each run's whole log. Their shape stays (kinds, tools, timings, tokens, cost). 0 keeps them for good. A new workspace's is 90. Its owners and admins change it (UpdateWorkspace). Always set in an answer; optional so that 0, for good, is a change UpdateWorkspace can tell from none.
             internal init(
                 id: Components.Schemas.WorkspaceId? = nil,
                 name: Swift.String? = nil,
