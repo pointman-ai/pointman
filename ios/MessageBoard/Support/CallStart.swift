@@ -569,6 +569,10 @@ struct CallMenuItem: View {
 
     var body: some View {
         let calls = model.callPlace
+        if let mine = calls?.mine, mine.thread == thread, mine.phase == .live {     // the call you're in, forward (MB-660)
+            Button { calls?.open() } label: { Label("Open the Call", systemImage: "phone.fill") }
+                .accessibilityIdentifier("thread-menu-open-call")
+        }
         if !archived || calls?.mine != nil || calls?.live(thread: thread) != nil {
             Button { CallStartAsks.shared.ask(thread, model: model) } label: {
                 Label(CallToggle.title(thread: thread, calls: calls), systemImage: "phone")

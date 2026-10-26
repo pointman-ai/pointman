@@ -81,9 +81,19 @@ struct MarketplacePage: View {
                 VStack(alignment: .leading, spacing: Space.xs) {
                     HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                         Text(card.name).font(.title2.weight(.bold))
+                            .contextMenu {                      // its own page: its link to copy (MB-660)
+                                Button {
+                                    ThreadMenuItems.copy(Ref.ext(card.id).absoluteString)
+                                    model.notice = "Copied the extension's link"
+                                } label: { Label("Copy Link", systemImage: "link") }
+                            }
                         if let tier = card.tier { TierBadge(tier: tier) }
                     }
-                    Text(card.by).font(.callout).foregroundStyle(.secondary)
+                    if let publisher = URL(string: "https://github.com/\(card.publisher)") {     // who publishes it, on GitHub
+                        Link(destination: publisher) { Text(card.by).font(.callout) }
+                    } else {
+                        Text(card.by).font(.callout).foregroundStyle(.secondary)
+                    }
                     Text(meta(card)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
             }
@@ -251,7 +261,11 @@ struct MarketplacePage: View {
                 ForEach(allVersions ? d.versions : Array(d.versions.prefix(3)), id: \.tag) { v in
                     VStack(alignment: .leading, spacing: Space.xs) {
                         HStack(spacing: Space.s) {
-                            Text(v.version).font(.callout.weight(.semibold).monospacedDigit())
+                            if let release = URL(string: "https://github.com/\(d.card.repo)/releases/tag/\(v.tag)") {
+                                Link(destination: release) { Text(v.version).font(.callout.weight(.semibold).monospacedDigit()) }
+                            } else {
+                                Text(v.version).font(.callout.weight(.semibold).monospacedDigit())
+                            }
                             if let date = v.released {
                                 Text(date.formatted(date: .abbreviated, time: .omitted)).font(.caption).foregroundStyle(.secondary)
                             }
