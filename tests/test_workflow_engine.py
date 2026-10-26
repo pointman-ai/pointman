@@ -141,8 +141,9 @@ def test_each_fixture_end_to_end(env, fx):
     save(env, name, placed(fx["graph"]))
     rid = fire(env, name, EVENTS[trigger])
     run = run_of(env, rid)
-    if fx["name"] == "Loop: nudge stale tasks":       # a call node runs an extension's command: not built yet
-        assert run["state"] == "failed" and run["error"].startswith("g: a call node runs an extension's command")
+    if fx["name"] == "Loop: nudge stale tasks":       # no extension here has its call's command
+        assert run["state"] == "failed"
+        assert run["error"] == "g: tasks.stale isn't a command of an extension in this workspace's catalogue"
         assert ("g", 1, "failed") in outcomes(run)
         return
     if fx["name"] in ("Wait: approve a deploy", "Canary (expanded from the step list)"):
@@ -431,3 +432,207 @@ def test_a_fields_as_types_what_it_reads_or_fails_the_run_there(env):
     # the same in a dry run
     got = env["c"].post(f"{URL}/typed:test", headers=env["james"], json={"event": {"items": 7}}).json()
     assert {"node": "items", "iteration": 1, "outcome": "failed"} in got["nodes"]
+
+
+# ------------------------------------------------------------------------------------------- calls (CVE-14)
+
+CVE = """[extension]
+id = "cve"
+name = "CVE tracker"
+version = "0.1.0"
+publisher = "aurelio"
+summary = "Scans projects for known vulnerabilities."
+node = ">=0.1,<1"
+platforms = ["macos-arm64"]
+
+[run]
+command = ["python", "-m", "cve"]
+runtime = "python3.12"
+
+[[commands]]
+kind = "cve.scan"
+title = "Scan"
+params = { type = "object", properties = { project = { type = "string" } }, additionalProperties = false }
+"""
+
+
+@pytest.fixture
+def cve(env):
+    from tests.conftest import put_in_catalogue
+
+    put_in_catalogue(env["data"] / "board.db", {"extension.toml": CVE})
+    env["mac"] = make_token(env["data"], "mac", "daemon", "agent")
+    beat(env)
+    return env
+
+
+def beat(env, machine: str = "studio", ext: str = "cve"):
+    """The node on `machine` says it's running the extension (its heartbeat)."""
+    info = {"hostname": machine, "extensions": [{"id": ext, "version": "0.1.0", "state": "running"}]}
+    assert env["c"].post("/api/agent/heartbeat", json={"info": info}, headers=env["mac"]).status_code == 200
+
+
+def report(env, job: int, status: str, **more):
+    """The node reports on the job, as it does when it's taken it and when it ends."""
+    r = env["c"].patch(f"/api/requests/{job}", json={"status": status, **more}, headers=env["mac"])
+    assert r.status_code == 200, r.text
+
+
+def scan(failed: bool = True, **more) -> dict:
+    """A scan whose items are posted one by one, then its counts; a failure posts why in #alerts."""
+    bad = [("bad", "post", {"channel": "#alerts", "text": "Scan failed: {{ scan.why }}"})] if failed else []
+    return G([T, ("scan", "call", {"kind": "cve.scan", "params": {"project": "MB"}, **more}), ("f", "foreach", {}),
+              ("each", "post", {"channel": "#security", "text": "{{ f.item }}"}),
+              ("said", "post", {"channel": "#security", "text": "{{ scan.new }} new, {{ scan.open }} open"}), *bad],
+             [["t.fire", "scan.in"], ["scan.done", "f.in"], ["scan.items", "f.list"], ["f.each", "each.in"],
+              ["each.done", "f.next"], ["f.finished", "said.in"], *([["scan.failed", "bad.in"]] if failed else [])])
+
+
+def later(env, rid: int, seconds: float):
+    """`seconds` pass for run `rid`'s waits (each began that much earlier), then the runs that can go do."""
+    env["conn"].execute("UPDATE workflow_waits SET until = until - ?, created_at = created_at - ? WHERE run_id = ?",
+                        (seconds, seconds, rid))
+    env["conn"].execute("UPDATE workflow_runs SET resume_at = resume_at - ? WHERE id = ?", (seconds, rid))
+    workflow_runs.run_ready(env["conn"])
+
+
+def job_of(env, rid: int) -> dict:
+    [w] = waits(env, rid)
+    return dict(env["conn"].execute("SELECT * FROM requests WHERE id = ?", (w["job"],)).fetchone())
+
+
+def jobs_end(env):
+    with db.transaction(env["conn"]):
+        workflow_runs.jobs(env["conn"])
+    workflow_runs.run_ready(env["conn"])
+
+
+def text(b: str) -> str:
+    return b.split("\n")[0]
+
+
+def test_a_call_runs_its_command_as_the_person_and_goes_on_with_its_answer(cve):
+    save(cve, "scan", scan())
+    rid = fire(cve, "scan", {})
+    run, job = run_of(cve, rid), job_of(cve, rid)
+    # queued as James, who switched it on, for any machine running it; the run waits as a row, the clock its timeout
+    assert (job["kind"], json.loads(job["params"]), job["created_by"], job["machine"], job["status"]) == \
+        ("cve.scan", {"project": "MB"}, "james", None, "queued")
+    assert job["member_id"] == board.member_by_handle(cve["conn"], "james")["id"]
+    [w] = waits(cve, rid)
+    assert run["state"] == "waiting" and ("scan", 1, "waiting") in outcomes(run)
+    assert run["resume_at"] == w["until"] and round(w["until"] - w["created_at"]) == 600        # 10 minutes
+    assert run["log"][-1]["did"] == f"queued cve.scan as job {job['id']} on any machine running it, as @james"
+    report(cve, job["id"], "running")
+    workflow_runs.tick(cve["data"] / "board.db", None, minute=False)
+    assert run_of(cve, rid)["state"] == "waiting"                                          # running: still waits
+    answer = {"new": 2, "open": 5, "items": ["CVE-2026-1", "CVE-2026-2"], "text": "2 new, 5 open"}
+    report(cve, job["id"], "done", result=answer)
+    workflow_runs.tick(cve["data"] / "board.db", None, minute=False)                        # the clock's look
+    run = run_of(cve, rid)
+    assert run["state"] == "done", (run["error"], run["log"])
+    assert [text(b) for b in bodies(cve, "security")] == ["CVE-2026-1", "CVE-2026-2", "2 new, 5 open"]
+    assert run["gave"]["scan"]["answer"] == answer and run["gave"]["scan"]["new"] == 2
+    assert ("scan.items -> f.list", 1, ["CVE-2026-1", "CVE-2026-2"]) in took(run)
+    assert ("scan.new -> said.text", 1, 2) in took(run) and ("scan.done -> f.in", 1, "·") in took(run)
+    assert ("scan", 1, "ran") in outcomes(run) and ("bad", 1, "skipped") in outcomes(run)
+    assert f"answered (job {job['id']})" in [e.get("did") for e in run["log"]] and waits(cve, rid) == []
+
+
+def test_a_calls_job_that_fails_goes_out_of_failed_with_why_or_fails_the_run(cve):
+    save(cve, "scan", scan())
+    rid = fire(cve, "scan", {})
+    job = job_of(cve, rid)["id"]
+    report(cve, job, "failed", message="osv.dev didn't answer")
+    jobs_end(cve)
+    run = run_of(cve, rid)
+    why = f"cve.scan (job {job}) failed: osv.dev didn't answer"
+    assert run["state"] == "done" and text(bodies(cve, "alerts")[-1]) == f"Scan failed: {why}"
+    assert ("scan", 1, "failed") in outcomes(run) and ("said", 1, "skipped") in outcomes(run)
+    assert {"id": "scan", "kind": "call", "error": why} in [{k: e[k] for k in ("id", "kind", "error") if k in e}
+                                                            for e in run["log"]]
+    # with no wire on failed, the run fails, and James hears
+    save(cve, "scan", scan(failed=False))
+    rid = fire(cve, "scan", {})
+    job = job_of(cve, rid)["id"]
+    report(cve, job, "cancelled")
+    jobs_end(cve)
+    run = run_of(cve, rid)
+    assert (run["state"], run["error"]) == ("failed", f"scan: cve.scan (job {job}) was cancelled")
+    assert ("scan", 1, "failed") in outcomes(run) and ("f", 1, "skipped") in outcomes(run)
+    assert waits(cve, rid) == []
+    [card] = needs.for_member(cve["conn"], board.member_by_handle(cve["conn"], "james")["id"], 1)
+    assert card["title"] == "Workflow scan failed" and card["msg"].startswith("scan: cve.scan")
+
+
+def test_a_call_with_no_answer_in_time_fails_and_its_job_is_cancelled(cve):
+    save(cve, "scan", scan(timeout_minutes=5))
+    rid = fire(cve, "scan", {})
+    job = job_of(cve, rid)
+    [w] = waits(cve, rid)
+    assert round(w["until"] - w["created_at"]) == 300
+    later(cve, rid, 299)
+    assert run_of(cve, rid)["state"] == "waiting"                                          # not yet
+    later(cve, rid, 2)
+    run = run_of(cve, rid)
+    assert run["state"] == "done" and ("scan", 1, "failed") in outcomes(run)
+    assert text(bodies(cve, "alerts")[-1]) == (f"Scan failed: no answer from cve.scan (job {job['id']}) in 5 min, still "
+                                               "queued for any machine running it: is it on?; cancelled it")
+    got = cve["conn"].execute("SELECT status, message FROM requests WHERE id = ?", (job["id"],)).fetchone()
+    assert tuple(got) == ("cancelled", "its workflow stopped waiting for it")
+    # one that ended as its time ran out, before the clock looked at jobs, goes on with its answer
+    rid = fire(cve, "scan", {})
+    report(cve, job_of(cve, rid)["id"], "done", result={"new": 0, "open": 1, "items": []})
+    later(cve, rid, 301)
+    run = run_of(cve, rid)
+    assert run["state"] == "done" and text(bodies(cve, "security")[-1]) == "0 new, 1 open"
+
+
+def test_a_call_to_a_machine_thats_off_fails_at_once_queueing_nothing(cve):
+    save(cve, "scan", scan(machine="air"))
+    rid = fire(cve, "scan", {})
+    run = run_of(cve, rid)
+    assert run["state"] == "done" and waits(cve, rid) == [] and ("scan", 1, "failed") in outcomes(run)
+    assert text(bodies(cve, "alerts")[-1]) == ("Scan failed: air isn't running CVE tracker now (off, asleep or without "
+                                               "it). Machines that are: studio")
+    save(cve, "scan", scan(machine="studio"))
+    assert run_of(cve, fire(cve, "scan", {}))["state"] == "waiting"                        # the studio is on
+    # its node not heard from in two minutes: nothing's running it
+    cve["conn"].execute("UPDATE agents SET last_seen = ?", (db.now() - 300,))
+    save(cve, "scan", scan(failed=False))
+    run = run_of(cve, fire(cve, "scan", {}))
+    assert (run["state"], run["error"]) == ("failed", "scan: no machine is running CVE tracker now")
+    # what the command's schema doesn't take, and a command no extension here has, fail it the same way
+    beat(cve)
+    save(cve, "scan", scan(params={"project": 3}))
+    assert run_of(cve, fire(cve, "scan", {}))["state"] == "done"
+    assert text(bodies(cve, "alerts")[-1]) == "Scan failed: params: cve.scan: 3 is not of type 'string'"
+    save(cve, "scan", scan(kind="cve.nope"))
+    run_of(cve, fire(cve, "scan", {}))
+    assert text(bodies(cve, "alerts")[-1]) == ("Scan failed: cve.nope isn't a command of an extension in this "
+                                               "workspace's catalogue")
+    assert cve["conn"].execute("SELECT COUNT(*) FROM requests WHERE kind LIKE 'cve.%'").fetchone()[0] == 1
+
+
+def test_a_calls_dry_run_gives_its_sample_and_queues_nothing(cve):
+    save(cve, "scan", scan())
+    got = cve["c"].post(f"{URL}/scan:test", headers=cve["james"], json={"event": {}}).json()
+    # (a call's step has no kind in the typed answer: WorkflowStepKind has none for it yet)
+    assert {"step": "scan", "would": "run cve.scan on a machine running it, then wait for its answer "
+                                     "(up to 10 min)"} in got["steps"]
+    assert [s["would"] for s in got["steps"] if s["step"] == "each"] == ["post in #security: <scan's first item>",
+                                                                        "post in #security: <scan's second item>"]
+    assert [(n["node"], n["outcome"]) for n in got["nodes"] if n["node"] in ("scan", "bad")] == [
+        ("scan", "ran"), ("bad", "skipped")]
+    assert cve["conn"].execute("SELECT COUNT(*) FROM requests WHERE kind LIKE 'cve.%'").fetchone()[0] == 0
+
+
+def test_a_run_that_ends_while_its_call_waits_cancels_the_job(cve):
+    g = G([T, ("scan", "call", {"kind": "cve.scan"}), ("s", "stop", {"as": "failed", "why": "enough"})],
+          [["t.fire", "scan.in"], ["t.fire", "s.in"]])
+    save(cve, "scan", g)
+    rid = fire(cve, "scan", {})
+    run = run_of(cve, rid)
+    assert (run["state"], run["error"]) == ("failed", "enough") and waits(cve, rid) == []
+    job = cve["conn"].execute("SELECT status, message FROM requests WHERE kind = 'cve.scan'").fetchone()
+    assert tuple(job) == ("cancelled", "its workflow run ended")

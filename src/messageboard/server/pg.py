@@ -2038,6 +2038,9 @@ CREATE TABLE IF NOT EXISTS workflow_waits (
 );
 CREATE INDEX IF NOT EXISTS workflow_waits_by ON workflow_waits(run_id);
 CREATE INDEX IF NOT EXISTS workflow_waits_ask ON workflow_waits(ask) WHERE ask IS NOT NULL;
+-- a call's job (CVE-14): the branch goes on when the job ends, or fails when its time runs out
+ALTER TABLE workflow_waits ADD COLUMN IF NOT EXISTS job bigint;
+CREATE INDEX IF NOT EXISTS workflow_waits_job ON workflow_waits(job) WHERE job IS NOT NULL;
 -- where a workflow's nodes sit on the canvas (docs/dev/workflow-graph.md, section 8; FLOW-9): {node id: {x, y}}, kept
 -- apart from its file, so a move makes no revision and is never an agent's draft
 CREATE TABLE IF NOT EXISTS workflow_layouts (

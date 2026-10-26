@@ -240,9 +240,10 @@ def test_a_fork_and_join_as_a_graph(env):
 
 
 def test_a_loop_as_a_graph(env):
-    # a call node runs an extension's command, which isn't built yet: the agent's loop takes its list from a const,
+    # a call node runs an extension's command, which no machine here has: the agent's loop takes its list from a const,
     # and the rest is fixture 4's
-    text = target(4).replace('kind = "call"', 'kind = "const"\n[node.with]\nvalue = ["MB-1", "MB-2"]\ntype = "list"')
+    text = target(4).replace('kind = "call"\n[node.with]\nkind = "tasks.stale"',
+                             'kind = "const"\n[node.with]\nvalue = ["MB-1", "MB-2"]\ntype = "list"')
     text = text.replace('from = "t.fire"\nto = "g.in"', 'from = "t.fire"\nto = "f.in"').replace(
         '[[edge]]\nfrom = "g.done"\nto = "f.in"\n', "").replace('from = "g.items"', 'from = "g.value"')
     assert "problems" not in tool(env, "validate_workflow", text=text)

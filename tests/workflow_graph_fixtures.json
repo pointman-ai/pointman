@@ -212,7 +212,10 @@
     },
     {
      "id": "g",
-     "kind": "call"
+     "kind": "call",
+     "with": {
+      "kind": "tasks.stale"
+     }
     },
     {
      "id": "f",
@@ -570,7 +573,10 @@
     },
     {
      "id": "g",
-     "kind": "call"
+     "kind": "call",
+     "with": {
+      "kind": "tasks.stale"
+     }
     },
     {
      "id": "f",
@@ -856,7 +862,10 @@
     },
     {
      "id": "g",
-     "kind": "call"
+     "kind": "call",
+     "with": {
+      "kind": "tasks.stale"
+     }
     },
     {
      "id": "f",

@@ -28,6 +28,8 @@ MAX_BYTES = 64 * 1024
 MAX_TEXT = 4000                  # a literal's text, at most (a post, an agent's instructions, a question)
 MAX_OPTIONS = 6
 MAX_WAIT_MINUTES = 7 * 24 * 60
+CALL_MINUTES = 10                # how long a call waits for its job's answer, unless its timeout_minutes says
+COMMAND = re.compile(r"[a-z][a-z0-9_-]*\.[a-z][a-z0-9_]*")   # an extension's command: <extension>.<verb>
 ID = re.compile(r"[a-z0-9_]{1,64}")
 PORT_AT = re.compile(r"([a-z0-9_]+)\.([A-Za-z0-9_]+)")
 TEMPLATE = re.compile(r"\{\{\s*([^{}]*?)\s*\}\}")          # any {{ … }} in a literal
@@ -77,6 +79,7 @@ class Kind:
     trigger: bool = False
     pure: bool = False
     join: bool = False
+    answers: bool = False         # a call's: any other output is a top-level field of its answer
 
     @property
     def ins(self) -> list[Port]:
@@ -86,9 +89,16 @@ class Kind:
     def outs(self) -> list[Port]:
         return [p for p in self.ports if p.out]
 
+    def out(self, name: str) -> Port | None:
+        """Its output `name`: one of its ports, or a call's answer's top-level field of that name, an `any`."""
+        got = next((p for p in self.outs if p.name == name), None)
+        if got is None and self.answers and re.fullmatch(r"[A-Za-z0-9_]+", name):
+            return Port(name, "any", True, help="a top-level field of its answer")
+        return got
 
-def action(ins, outs, help, example) -> Kind:
-    return Kind((IN, *ins, *outs, FAILED), help, example)
+
+def action(ins, outs, help, example, **more) -> Kind:
+    return Kind((IN, *ins, *outs, FAILED), help, example, **more)
 
 
 CATALOG: dict[str, Kind] = {
@@ -172,8 +182,18 @@ CATALOG: dict[str, Kind] = {
                      o("each", ORDER, "once per item, in order"), o("finished", ORDER, "after the last"),
                      o("item", "text", "this item"), o("index", "number", "its number, from 1")),
                     "Run the nodes after `each` once per item, then `finished`", {}),
-    "call": Kind((IN, o("done", ORDER), FAILED, o("items", "list", "what it answered")),
-                 "Run an extension's command (later)", {}),
+    "call": action((
+        i("kind", "text", "the command: an extension's, as <extension>.<verb> (cve.scan), written in the file",
+          req=True, lit=True),
+        i("machine", "text", "where it runs, written in the file (default: any machine running the extension)",
+          lit=True),
+        i("params", "record", "what the command takes, as its schema says"),
+        i("timeout_minutes", "number", f"how long to wait for its answer (default {CALL_MINUTES}), then failed")),
+        (o("done", ORDER, "it answered"), o("items", "list", "its answer's list: its items"),
+         o("answer", "record", "its whole answer; each top-level field is an output too, by its name (new)"),
+         o("why", "text", "failed: why (its error, its machine off, or no answer in time)")),
+        "Run an extension's command on a machine, and wait for its answer",
+        {"kind": "cve.scan", "params": {"project": "MB"}}, answers=True),
     "field": Kind((i("record", "record", "a JSON object", req=True),
                    i("path", "text", "where in it: a.b.c", req=True),
                    i("as", "text", "the type it gives: text, number, bool, handle, post, time, record or list (a list of "
@@ -320,7 +340,7 @@ def validate(graph: dict, catalog: dict[str, Kind] = CATALOG) -> list[dict]:
 
     def out_port(nid: str, port: str) -> Port | None:
         k = kinds.get(nid)
-        return next((p for p in k.outs if p.name == port), None) if k else None
+        return k.out(port) if k else None
 
     # literals: field names, types, and the who-ports
     refs: list[tuple[str, str, str]] = []         # derived wires from {{ node.port }}: (from, to node, to port)
@@ -376,7 +396,7 @@ def validate(graph: dict, catalog: dict[str, Kind] = CATALOG) -> list[dict]:
         pa, pb = kinds[fn], kinds[tn]
         if pa is None or pb is None:
             continue
-        op = next((p for p in pa.outs if p.name == fp), None)
+        op = pa.out(fp)
         ip = next((p for p in pb.ins if p.name == tp), None)
         if op is None:
             names = [p.name for p in pa.outs]
@@ -679,9 +699,15 @@ def values(listed: list[dict], edges: list, catalog: dict[str, Kind] = CATALOG) 
             elif "value" in w and not lit_fits(w["value"], t):
                 bad("value", f"{json.dumps(w['value'], ensure_ascii=False)[:80]} is not a {t}.",
                     f"Give value a {t}, or say its type.")
-        for key in ("minutes",):
-            if kind in ("ask", "wait") and (m := lit(key)) is not None and not (
-                    isinstance(m, int) and 1 <= m <= MAX_WAIT_MINUTES):
+        elif kind == "call":
+            if (command := lit("kind")) is not None and not COMMAND.fullmatch(command):
+                bad("kind", f"{command!r} isn't an extension's command.", "Write it as <extension>.<verb>, like "
+                                                                          "cve.scan.")
+            if (machine := lit("machine")) is not None and not machine.strip():
+                bad("machine", "An empty machine.", "Name the machine, or leave machine out for any.")
+        for key in ("minutes", "timeout_minutes"):
+            if (kind, key) in (("ask", "minutes"), ("wait", "minutes"), ("call", "timeout_minutes")) and \
+                    (m := lit(key)) is not None and not (isinstance(m, int) and 1 <= m <= MAX_WAIT_MINUTES):
                 bad(key, f"{m} minutes.", f"A whole number, 1 to {MAX_WAIT_MINUTES} (a week).")
     return out
 
@@ -697,7 +723,7 @@ def wires(graph: dict, catalog: dict[str, Kind] = CATALOG) -> list[dict]:
     for frm, to in graph.get("edges") or []:
         fn, fp = frm.split(".", 1)
         k = ports_of(nodes[fn], catalog) if fn in nodes else None
-        p = next((x for x in k.outs if x.name == fp), None) if k else None
+        p = k.out(fp) if k else None
         out.append({"from": frm, "to": to, "data": bool(p and not p.order), "derived": False})
     for n in graph.get("nodes") or []:
         for key, v in (n.get("with") or {}).items():
@@ -1274,7 +1300,7 @@ def _example(kind: str, catalog: dict[str, Kind]) -> dict:
                   ["nudge.done", "foreach.next"], ["foreach.finished", "done.in"]])
     if kind == "call":
         return g([schedule, ("call", kind, w), ("foreach", "foreach", {}),
-                  ("nudge", "post", {"channel": "#tasks", "text": "Stale: {{ foreach.item }}"})],
+                  ("nudge", "post", {"channel": "#security", "text": "New: {{ foreach.item }}"})],
                  [["t.fire", "call.in"], ["call.done", "foreach.in"], ["call.items", "foreach.list"],
                   ["foreach.each", "nudge.in"], ["nudge.done", "foreach.next"]])
     if kind == "field":
