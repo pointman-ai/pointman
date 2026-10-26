@@ -107,6 +107,35 @@ pub trait Shares: Send + Sync {
     fn newest(&self, share: &str) -> Option<Frame>;
 }
 
+/// A hosted call's store, as agents read it.
+impl Shares for crate::call_shares::ShareStore {
+    fn live(&self) -> Vec<Live> {
+        use crate::call_shares::Kind as K;
+        crate::call_shares::ShareStore::live(self)
+            .into_iter()
+            .map(|l| Live {
+                id: l.id,
+                handle: l.handle,
+                kind: match l.kind {
+                    K::Camera => Kind::Camera,
+                    K::Screen => Kind::Screen,
+                    K::Pane => Kind::Pane,
+                },
+                title: l.title,
+                changed_ms: Some(l.newest_ms),
+            })
+            .collect()
+    }
+
+    fn at_or_before(&self, share: &str, ms: i64) -> Option<Frame> {
+        crate::call_shares::ShareStore::at_or_before(self, share, ms).map(|f| Frame { ms: f.at_ms, jpeg: f.jpeg })
+    }
+
+    fn newest(&self, share: &str) -> Option<Frame> {
+        crate::call_shares::ShareStore::newest(self, share).map(|f| Frame { ms: f.at_ms, jpeg: f.jpeg })
+    }
+}
+
 /// A call's shares by its id: the calls this node hosts.
 pub type Stores = Arc<dyn Fn(&str) -> Option<Arc<dyn Shares>> + Send + Sync>;
 

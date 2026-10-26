@@ -617,6 +617,13 @@ impl Extensions {
             }
         }));
         self.panes.set_hosted(hosted.clone(), host.clone());
+        // its calls' shares, for what agents in them see (VOICE-33)
+        if let Some(sight) = self.sight.get() {
+            let h = Arc::downgrade(&hosted);
+            sight.set_stores(Arc::new(move |call: &str| {
+                h.upgrade()?.shares(call).map(|s| s as Arc<dyn crate::call_sight::Shares>)
+            }));
+        }
         let ids = Arc::downgrade(&hosted);
         self.stream.set_hosted_calls(Arc::new(move || ids.upgrade().map(|h| h.ids()).unwrap_or_default()));
         let _ = self.calls.set((hosted, host.clone()));
