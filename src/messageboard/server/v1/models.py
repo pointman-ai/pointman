@@ -758,9 +758,9 @@ class ExtensionInstallIn(ExtensionNodesIn):
     want: str | None = Field(None, max_length=64, examples=[">=0.4,<1"],
                              description="the versions those nodes keep to (`pm add rota==0.3.0`), as uv's; empty: "
                                          "any, the newest. Left out: what each kept to before")
-    allow_unverified: bool = Field(False, description="an owner or admin confirmed the marketplace's warning for a "
-                                                      "required dependency from a community publisher, so it's added "
-                                                      "too; a node's token can't")
+    allow_unverified: bool = Field(False, description="an owner, an admin or one of the workspace's nodes confirmed "
+                                                      "the marketplace's warning for a required dependency from a "
+                                                      "community publisher, so it's added too")
 
 
 class ExtensionJobOut(BaseModel):

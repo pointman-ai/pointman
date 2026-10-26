@@ -320,10 +320,12 @@ pointman remove codex                # the copy `add` installed; one you install
   such as an account to sign in to.
 - **Not in the catalogue yet?** `pointman add rota` brings it in first, from its `pointman-rota` repo.
   `pointman add pointman-ai/pointman-rota` names the repo, as the marketplace's install line does.
-- **A community publisher's** (docs/dev/marketplace.md, "Installing from it"): core won't take one from this
-  machine's token alone, so `pointman add someone/pointman-notes` prints the marketplace's warning (an
-  unverified publisher: nobody has checked who they are or reviewed their extensions) and asks you on your device
-  ("Acting as you", below). Approved, it's added; denied, or with no node here to ask, nothing is.
+- **A community publisher's** (docs/dev/marketplace.md, "Installing from it"; James, thread 21796 [21888], EXT-88):
+  `pointman add someone/pointman-notes` prints the marketplace's warning (an unverified publisher: nobody has
+  checked who they are or reviewed their extensions) and stops. `--unverified` adds it, with nothing to approve,
+  and an install's community dependencies with it. Agents pass it only when a person asked for that extension:
+  official and verified ones they add on their own, others when asked. A person's `/add someone/pointman-notes
+  --unverified` in a thread confirms it the same way.
 - **Versions are written as uv writes them:** `rota==0.3.0` (or `rota@0.3.0`), or a range like
   `'rota>=0.4,<1'`. The node keeps to that range until you `add` it again with another.
   `pointman add rota` on its own keeps the range it had.
@@ -334,10 +336,11 @@ pointman remove codex                # the copy `add` installed; one you install
   carry on. Then each agent session an earlier build of the node started restarts when it's next idle,
   so it has this build's settings (`pointman agents restart --outdated`, below); its last line says
   which. `--keep-sessions` leaves them as they are.
-- **A profile's upgrade that asks for more waits for an OK** (AP6, MB-404). A new release of an agent profile
-  that adds required dependencies, permission rules or capabilities is held until a workspace owner allows it
-  on its card. Core serves only the approved version meanwhile, so `upgrade` stays on it, says what the held one
-  asks for, and exits 0: `loupe 0.4.0 waits for approval: it asks for penpot (dependency), Bash(npm:*) (rule)`.
+- **A profile's upgrade that asks for more is held for an OK** (AP6, MB-404). A new release of an agent profile
+  that adds required dependencies, permission rules or capabilities waits until a workspace owner allows it on
+  its card, or until `pointman upgrade` runs: it approves the held version as this node and moves to it, saying
+  what it asks for, so agents upgrade with nothing to approve (James, thread 21796 [21894], EXT-88):
+  `loupe 0.3.0 → 0.4.0` then `approved 0.4.0: it asks for penpot (dependency), Bash(npm:*) (rule)`.
   `pointman add 'loupe==0.4.0'` says the same and exits 1. Once it's allowed, the next `upgrade` moves to it. A
   held version outside the range a profile is kept to is never mentioned.
 - **`pointman remove`** stops the extension and takes it off the nodes. Its files stay, so adding it back

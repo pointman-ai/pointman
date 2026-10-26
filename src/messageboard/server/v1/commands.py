@@ -260,17 +260,21 @@ def add(x: Call, given: list[str]) -> str:
     usage = table.BY_NAME["add"]["usage"]
     program_args = given[given.index("--args") + 1:] if "--args" in given else None
     given = given[:given.index("--args")] if "--args" in given else given
-    pos, opts = options(given, usage, values=("nodes", "url", "command"), switches=("oauth", "no-oauth"),
-                        many=("header", "env"))
+    pos, opts = options(given, usage, values=("nodes", "url", "command"),
+                        switches=("oauth", "no-oauth", "unverified"), many=("header", "env"))
     if len(pos) != 1:
         raise Usage(f"usage: {usage}")
     if opts.keys() & {"url", "command", "oauth", "no-oauth", "header", "env"} or program_args is not None:
+        if opts.get("unverified"):
+            raise Usage("--unverified is an extension's, from a community publisher: an MCP server has no publisher")
         return add_mcp(x, pos[0], opts, program_args)
     person_or_agent(x.p)
     registry = _registry(x.request)
+    unverified = bool(opts.get("unverified"))
+    again = " ".join(["/add", pos[0], *(["--nodes", opts["nodes"]] if "nodes" in opts else []), "--unverified"])
     added = ""
     if REPO.match(pos[0]):              # its repo, as the marketplace's install line names it
-        got = extensions.add_to_catalogue(extensions.ReleaseIn(repo=pos[0]), x.request, x.w, x.p, x.c)
+        got = catalogue(x, pos[0], unverified, again)
         (ext, want), added = (got.id, None), f"Brought {got.name} {got.version} into the workspace's catalogue.\n"
     else:
         ext, want = spec(pos[0])
@@ -278,11 +282,11 @@ def add(x: Call, given: list[str]) -> str:
         # one that runs in core (GitHub): adding it is signing it in, as the CLI's
         return sign_in(x, [ext, *(["--nodes", opts["nodes"]] if "nodes" in opts else [])])
     if ext not in ext_commands.manifests(registry, x.c, x.w.id):
-        got = extensions.add_to_catalogue(extensions.ReleaseIn(repo=ext), x.request, x.w, x.p, x.c)
+        got = catalogue(x, ext, unverified, again)
         added = f"Brought {got.name} {got.version} into the workspace's catalogue.\n"
     m = extensions._packaged(x.request, x.c, x.w, x.p, ext)
-    out = extensions.install_extension(ext, ExtensionInstallIn(nodes=nodes_scope(opts), want=want), x.request, x.w,
-                                       x.p, x.c)
+    out = extensions.install_extension(ext, ExtensionInstallIn(nodes=nodes_scope(opts), want=want,
+                                                               allow_unverified=unverified), x.request, x.w, x.p, x.c)
     said = [f"{added}Adding **{m.extension.name}** {m.extension.version}"
             + (f" (kept to {want})" if want else "")
             + (" on every node, and on any that joins later." if out.scope == ext_scope.ALL
@@ -292,13 +296,33 @@ def add(x: Call, given: list[str]) -> str:
         said.append("No node is there now: each gets it when it connects.")
     for n in out.needs:
         state = n.get("state") if isinstance(n, dict) else None
-        if n.get("error"):
+        if n.get("error") == extensions.UNVERIFIED:
+            said.append(f"- Not added: {n['id']}, which it needs, is from a community publisher Pointman hasn't "
+                        f"checked: `{again}` adds it too, once you've read the warning")
+        elif n.get("error"):
             said.append(f"- {n['id']}, which it needs: {n['error']}")
         elif n.get("jobs"):
             said.append(f"- Also added: {n['id']}, which it needs")
         elif state and state != "ok" and not n.get("required"):
             said.append(f"- Optional, not installed: {n['id']} (`/add {n['id']}`)")
     return "\n".join(said)
+
+
+def catalogue(x: Call, repo: str, unverified: bool, again: str):
+    """A repo brought into the workspace's catalogue, as `pointman add` brings it: a community publisher's only with
+    `--unverified`, which is a person's confirming the marketplace's warning, as the apps' button is (shipwright,
+    thread 21796 [22007], EXT-88). Without it, the warning and the line that confirms it (`again`)."""
+    try:
+        return extensions.add_to_catalogue(extensions.ReleaseIn(repo=repo, allow_unverified=unverified), x.request,
+                                           x.w, x.p, x.c)
+    except ApiError as e:
+        if e.code != "unverified_publisher":
+            raise
+        publisher = (e.more or {}).get("publisher") or repo.split("/")[0]
+        raise ApiError(409, e.code, f"{repo} is from {publisher}, an unverified publisher: Pointman hasn't checked "
+                                    "who they are or reviewed their extensions. It runs on your machines with what its "
+                                    f"extension.toml asks for. Add it only if you trust {publisher}: `{again}`",
+                       more=e.more) from None
 
 
 def add_mcp(x: Call, name: str, opts: dict, program_args: list[str] | None) -> str:

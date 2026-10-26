@@ -44,8 +44,9 @@ version and for us.
 - **Installing** (James, [12616]: "warning for community"):
   - `official` and `verified`: one step for anyone who may change the catalogue (owners, admins, the
     workspace's nodes), as official ones are added now.
-  - `community`: only after an owner confirms an "unverified publisher" warning. Nodes and agents can't do
-    it on their own.
+  - `community`: only once the "unverified publisher" warning is confirmed. An owner confirms it in the apps,
+    or types `/add owner/repo --unverified`; `pointman add --unverified` confirms it with its node's token, with no
+    card. Agents pass that only when a person asked for the extension (James, thread 21796 [21888], EXT-88).
   - Repos the index doesn't list (or blocks) install only as `MB_EXTENSION_OWNERS` allows, as before.
 - **Official repos are public** (James, [12616]); 17 Oct, pointman-ai's extension repos went public after a
   scan of their whole history for secrets.
@@ -110,7 +111,7 @@ repo outside `MB_EXTENSION_OWNERS`, at `GET {MB_MARKETPLACE_URL}/v1/marketplace/
 | The index says | Core |
 |---|---|
 | `official` or `verified` | adds it, as now |
-| `community`, and `allow_unverified` from an owner or admin (a person, not a node) | adds it, audited as `extension.unverified_added` |
+| `community`, and `allow_unverified` from an owner, an admin or one of the workspace's nodes | adds it, audited as `extension.unverified_added` |
 | `community` otherwise | 409 `unverified_publisher`, with `{publisher, repo, tier}`, so the caller can ask |
 | not listed or blocked | `MB_EXTENSION_OWNERS` decides, as before |
 
@@ -126,9 +127,11 @@ repo outside `MB_EXTENSION_OWNERS`, at `GET {MB_MARKETPLACE_URL}/v1/marketplace/
   list that `MB_EXTENSION_OWNERS` lets in. One the index stops listing (blocked) gets no more.
 - **In the apps:** Install, then the trust card; a community extension shows the warning, and its confirm sends
   `allow_unverified: true`. Then installing on nodes, as now. Update and Remove are core's existing calls.
-- **From the CLI:** `pointman add owner/repo`. On `unverified_publisher` it shows the warning and asks for the
-  owner's approval through the existing "this acts as you" card on their device (the CLI holds a node's
-  token, so a card is how it tells a person from an agent), then adds it with that approval.
+- **From the CLI:** `pointman add owner/repo`. On `unverified_publisher` it shows the warning and stops;
+  `pointman add owner/repo --unverified` adds it with `allow_unverified` and its node's token, with no card. Agents
+  pass it only when a person asked for that extension (James, thread 21796 [21888], EXT-88). The audit says which
+  node did. Its slash twin, `/add owner/repo --unverified`, is a person's confirm, as the apps' is (thread 21796
+  [22007]); without the flag it answers the warning, ending in that line.
 - **On the web:** each page shows the `pointman add owner/repo` line and an **Open in Pointman** button,
   `pointman://extensions/{publisher}/{id}`. The apps open it on that extension's page in the manager, ready
   to install.

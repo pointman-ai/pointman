@@ -700,17 +700,37 @@ def test_pointman_add_adds_and_installs_the_required_ones(world, monkeypatch):
     assert needs["opendesign"]["jobs"] == [{"machine": studio[0], "job": {"value": f"job_{jobs['opendesign']}"}}]
     assert out["jobs"] == [{"machine": studio[0], "job": {"value": f"job_{jobs['needy']}"}}]
     assert json.loads(kept(w.data, "SELECT nodes FROM extension_scopes WHERE extension = 'tickets'")) == ["studio"]
-    # a community publisher's needs an owner's confirm; a node's token can't give it
+    # a community publisher's needs the warning confirmed: a node's confirm is enough, as an agent's `pointman add`
+    # sends it (James, 21796 [21893], EXT-88)
     put_in_catalogue(w.data / "board.db", {"extension.toml": NEEDY.format(deps="notes = {}").replace(
         'id = "needy"', 'id = "needier"'), "SKILL.md": "# Do"})
-    r = w.c.post(f"{V1}/extensions/needier:install", headers=w.mac, json={"nodes": studio, "allowUnverified": True})
+    r = w.c.post(f"{V1}/extensions/needier:install", headers=w.mac, json={"nodes": studio})
     [need] = r.json()["needs"]
     assert (need["state"], need["tier"], need.get("added", False)) == ("STATE_NOT_IN_CATALOGUE", "community", False)
     assert "unverified publisher" in need["error"] and len(fetched) == 1
-    r = w.c.post(f"{V1}/extensions/needier:install", headers=w.james, json={"nodes": studio, "allowUnverified": True})
+    r = w.c.post(f"{V1}/extensions/needier:install", headers=w.mac, json={"nodes": studio, "allowUnverified": True})
     [need] = r.json()["needs"]
     assert (need["state"], need["added"], len(need["jobs"])) == ("STATE_MISSING", True, 1)
     assert fetched[-1] == ("someone/pointman-notes", None)
+
+
+def test_the_slash_add_confirms_a_community_dependency_with_unverified(world, monkeypatch):
+    """`/add <ext> --unverified` is a person's confirm, as `pointman add --unverified` is (shipwright, thread 21796
+    [22007], EXT-88): without it the reply says which wasn't added and how it's added."""
+    w = world
+    w.index.list("someone/pointman-notes", "community")
+    fetched = released(monkeypatch, tool("notes"))
+    put_in_catalogue(w.data / "board.db", {"extension.toml": NEEDY.format(deps="notes = {}"), "SKILL.md": "# Do"})
+
+    def run(args):
+        r = w.c.post(f"{V1}/commands/add:run", headers=w.james, json={"args": args})       # RunCommand
+        assert r.status_code == 200, r.text
+        return r.json()["reply"]
+    out = run("needy --nodes studio")
+    assert "- Not added: notes, which it needs, is from a community publisher Pointman hasn't checked: `/add needy " \
+           "--nodes studio --unverified` adds it too" in out and fetched == []
+    out = run("needy --nodes studio --unverified")
+    assert "- Also added: notes, which it needs" in out and fetched == [("someone/pointman-notes", None)]
 
 
 def test_a_profile_entry_says_what_its_agents_are(world):

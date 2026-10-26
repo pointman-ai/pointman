@@ -65,8 +65,9 @@ HAND_WRITTEN: list[dict] = [
      "summary": "A one-time link to sign a new device in as you (shown to you only, works once for 10 minutes)"},
     # the CLI's board commands (James, thread 7431 [13773]), run
     {"name": "add", "private": True,
-     "usage": f"/add <extension>[==version|range] {NODES} · /add <name> --url <url> [--oauth] [--header K=secret:NAME] "
-              f"{NODES} · /add <name> --command <program> [--env K=secret:NAME] {NODES} [--args …]",
+     "usage": f"/add <extension>[==version|range] [--unverified] {NODES} · /add <name> --url <url> [--oauth] "
+              f"[--header K=secret:NAME] {NODES} · /add <name> --command <program> [--env K=secret:NAME] {NODES} "
+              "[--args …]",
      "summary": "Add an extension, a client agents run on (claude, codex) or an MCP server, on every node or "
                 "those named"},
     {"name": "remove", "private": True, "usage": f"/remove <extension> {NODES}",

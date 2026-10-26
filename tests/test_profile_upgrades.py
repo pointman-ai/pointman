@@ -139,10 +139,23 @@ def test_a_release_with_a_new_rule_waits_and_installs_keep_the_old_version(world
     # and a push to each owner, as a setup card's
     assert [(p[2], p[3]) for p in pushed] == [("Upgrade loupe to 0.4.0?", a["summary"])] * 2
     assert sorted(f"apr_{p[1]}" for p in pushed) == sorted([a["id"]["value"], kims[0]["id"]["value"]])
-    # nobody else can approve it, and a node's token can't call the route
+    # a member who isn't an owner or admin can't approve it
     assert approve(w, "0.4.0", w.sam).status_code == 403
-    assert approve(w, "0.4.0", w.mac).status_code == 403
     assert served(w) == ["0.3.0"]
+
+
+def test_a_node_approves_it_as_an_agents_upgrade_does(world):
+    """James, thread 21796 [21894] (EXT-88): `pointman upgrade` run by an agent approves a held version as its node,
+    with nothing to approve on anyone's device. The owners' cards close, as an owner's approval closes them."""
+    w = world
+    land(w.data, loupe(rules='["Bash(npm:*)"]'))
+    assert len(upgrade_cards(w)) == len(upgrade_cards(w, w.kim)) == 1
+    r = approve(w, "0.4.0", w.mac)
+    assert r.status_code == 200 and r.json()["was"] == "pending", r.text
+    assert served(w) == ["0.4.0", "0.3.0"] and pending(w) == []
+    assert upgrade_cards(w) == [] and upgrade_cards(w, w.kim) == []
+    audit = json.loads(kept(w.data, "SELECT detail FROM audit WHERE action = 'extension.approved'"))
+    assert audit == {"version": "0.4.0", "was": "pending"}
 
 
 def test_allow_approves_the_version_and_closes_the_other_owners_card(world):

@@ -327,14 +327,15 @@ def extension_versions(ext: str, request: Request, p=Depends(caller), c: sqlite3
 
 
 @router.post("/workspaces/{ws}/extensions/{ext}/versions/{version}/approve", tags=["extensions"])
-def approve_version(ext: str, version: str, w: Workspace = Depends(workspace), p=Depends(person),
+def approve_version(ext: str, version: str, w: Workspace = Depends(workspace), p=Depends(caller),
                     c: sqlite3.Connection = Depends(conn)) -> dict:
     """Approve an agent profile's version that waits for an OK (upgrades.py): served from now on, so nodes move to it
     at their next `pointman upgrade`, and the cards asking about it close. What an upgrade card's plan calls last, as
-    the owner who allowed it; an owner or admin may call it too, for one whose card expired or was turned down.
+    the owner who allowed it; an owner or admin may call it too, for one whose card expired or was turned down, and
+    so may one of the workspace's nodes, as an agent's `pointman upgrade` does (James, thread 21796 [21894], EXT-88).
     Approving one that wasn't held changes nothing."""
-    if w.role not in ("owner", "admin"):
-        raise ApiError(403, "forbidden", "only the workspace's owners and admins approve a version")
+    p = person_or_node(p)
+    _changer(w, p, "approve a version")
     if not c.execute("SELECT 1 FROM extension_releases WHERE workspace_id = ? AND ext = ? AND version = ?",
                      (w.id, ext, version)).fetchone():
         raise not_found("version")
@@ -452,7 +453,7 @@ def install_extension(ext: str, body: ExtensionInstallIn, request: Request, w: W
     `client`) it installs from npm instead, unless its person installed one already (no `want`: npm's newest). A
     node that's off, or joins later, is sent one when it connects. Follow each job. Its `[dependencies]` come back
     as `needs`, and the required ones are added to the catalogue and installed with it, before it (a community
-    publisher's only with an owner's `allow_unverified`; docs/dev/extensions.md, "Dependencies")."""
+    publisher's only with `allow_unverified`; docs/dev/extensions.md, "Dependencies")."""
     m = _packaged(request, c, w, p, ext)
     if body.want:
         try:
@@ -466,7 +467,7 @@ def install_extension(ext: str, body: ExtensionInstallIn, request: Request, w: W
     targets = sorted(online) if every else named
     added, on, checker = {}, {}, None
     if m.dependencies:
-        added = _add_required(request, c, w, p, m, targets, body.allow_unverified and not node_binding.is_node(p))
+        added = _add_required(request, c, w, p, m, targets, body.allow_unverified)
         checker = dependencies.Checker(c, w.id)
         on = {machine: checker.check(m, machine) for machine in targets or [None]}
     with core_db.transaction(c):
@@ -499,10 +500,13 @@ def _install(c: sqlite3.Connection, w: Workspace, p, ext: str, m, every: bool, m
     return scope, jobs
 
 
+UNVERIFIED = "an unverified publisher's: it's added by confirming that (allow_unverified)"
+
+
 def _add_required(request: Request, c: sqlite3.Connection, w: Workspace, p, m, targets: list[str],
                   allow_unverified: bool) -> dict[str, str | None]:
     """Its required dependencies the catalogue hasn't got, added as `pointman add <id>` would (a community
-    publisher's only with `allow_unverified`, an owner's): id → None once added, or why it wasn't."""
+    publisher's only with `allow_unverified`): id → None once added, or why it wasn't."""
     out: dict[str, str | None] = {}
     needs = dependencies.check(c, w.id, m, targets[0] if targets else None)
     taken = extension_releases.taken(getattr(request.app.state.ctx, "registry", None))
@@ -513,7 +517,7 @@ def _add_required(request: Request, c: sqlite3.Connection, w: Workspace, p, m, t
             out[n["id"]] = "not in the catalogue yet: a person brings it in with `pointman add`"
             continue
         if n["tier"] == "community" and not allow_unverified:
-            out[n["id"]] = "an unverified publisher's: an owner adds it, confirming that (allow_unverified)"
+            out[n["id"]] = UNVERIFIED
             continue
         try:
             extension_releases.add(c, w.id, n.get("repo") or n["id"], None, p, taken, allow_unverified=allow_unverified)
@@ -756,15 +760,15 @@ class ReleaseIn(BaseModel):
                       description="<owner>/pointman-<id> (or the old mb-<id>), on an account the workspace "
                                   "installed the GitHub App on; or only the id, for its repo on any of them")
     tag: str | None = Field(None, examples=["v0.6.0"], description="a release's tag; left out, its newest release")
-    allow_unverified: bool = Field(False, description="an owner or admin confirmed the marketplace's warning for a "
-                                   "community publisher's extension (a 409 `unverified_publisher` without it); a "
-                                   "node's token can't")
+    allow_unverified: bool = Field(False, description="an owner, an admin or one of the workspace's nodes confirmed "
+                                   "the marketplace's warning for a community publisher's extension (a 409 "
+                                   "`unverified_publisher` without it)")
 
 
 @router.post("/workspaces/{ws}/extensions", status_code=201, response_model=ExtensionOut, tags=["extensions"],
              responses={409: {"description": "`unverified_publisher`, with `publisher`, `repo` and `tier`: the "
-                                             "marketplace lists the repo as a community publisher's, so an owner or "
-                                             "admin confirms that with `allow_unverified`"}})
+                                             "marketplace lists the repo as a community publisher's, so the caller "
+                                             "confirms that with `allow_unverified`"}})
 def add_to_catalogue(body: ReleaseIn, request: Request, w: Workspace = Depends(workspace),
                      p=Depends(person_node_or_agent), c: sqlite3.Connection = Depends(conn)):
     """Add an extension from its own repo to the workspace's catalogue (owners and admins, or one of the
@@ -772,8 +776,9 @@ def add_to_catalogue(body: ReleaseIn, request: Request, w: Workspace = Depends(w
     GitHub's public API, without it), checks its extension.toml (the repo's id, the tag's version), packs it and
     keeps it. Later releases come in by themselves, from GitHub's release events (a public repo's, asked for every
     30 minutes). A repo outside MB_EXTENSION_OWNERS is the marketplace's to vouch for: official and verified ones
-    are added, a community one only with `allow_unverified` from an owner or admin (docs/dev/marketplace.md,
-    "Installing from it"). Nodes install it with `pointman add <id>`, or from the apps."""
+    are added, a community one only with `allow_unverified`, from an owner, an admin or one of the workspace's
+    nodes, as an agent's `pointman add` is (James, 21796 [21893]; docs/dev/marketplace.md, "Installing from it").
+    Nodes install it with `pointman add <id>`, or from the apps."""
     if _agent(p) and w.role != "guest":
         raise ApiError(403, "forbidden", f"{body.repo.strip()} isn't in the workspace's catalogue, and bringing a repo "
                                          "in is a person's: ask an owner or admin to run `pointman add` for it")
@@ -781,7 +786,7 @@ def add_to_catalogue(body: ReleaseIn, request: Request, w: Workspace = Depends(w
     taken = extension_releases.taken(request.app.state.ctx.registry)
     try:
         got = extension_releases.add(c, w.id, body.repo.strip(), body.tag, p, taken,
-                                     allow_unverified=body.allow_unverified and not node_binding.is_node(p))
+                                     allow_unverified=body.allow_unverified)
     except extension_releases.ReleaseError as e:
         raise ApiError(e.status, e.code or CODES.get(e.status, "unavailable"), str(e), more=e.more) from None
     except github_app.GitHubError as e:
