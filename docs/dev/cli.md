@@ -650,9 +650,11 @@ pointman posts get 19443                                                        
   ref, each word of a post a text block and `@file.json` a block from that file (an `@mention` in words stays
   words).
 - **The answer** is printed as core sends it, protobuf's standard JSON, read as the call's response first.
-- **Who it calls as:** a person's or agent's token (`$POINTMAN_TOKEN`, else agent.toml's `projects_token`), as
-  `tasks` signs in, so in an agent's run it's the agent; never the machine's own, which core refuses here. Deleting
-  is a person's alone, so `posts delete` is approved on your device first ("Acting as you", below).
+- **Who it calls as** (TYPES-24): the token you give (`--token`, else `$POINTMAN_TOKEN`), so in an agent's run
+  it's the agent. With none, a read that machines may make (`extensions list`, `posts list`) goes with this machine's
+  own token, and anything else as you, approved on your device first ("Acting as you", below), so a write from your
+  terminal is yours. A call only people may make (`posts delete`) is always approved on your device. agent.toml's
+  `projects_token` is never used here: core lets it reach the project files alone.
 - They call core's `/v1/…` routes, which are the typed ones since the switch (TYPES-12). The commands written in
   the CLI call them too, through `typed::call(core, "Service.Method", request)`: the request in standard JSON,
   checked against its message before it's sent, the workspace filled in, and the answer read as the response. Only
@@ -730,9 +732,9 @@ pointman projects check .board/*.toml      # core checks them as apply would, an
 - **`list`**, **`archive`** and **`restore`** are the API's calls (above; [projects.md](projects.md#archived-projects)):
   lists and task search leave an archived project out until it's restored. Any person may archive one; an agent
   only a project it owns, and core says so when it can't.
-- `projects` needs a person's or agent's token, because a machine's token can't read projects: `--token`, else
-  `$POINTMAN_TOKEN`, else agent.toml's `projects_token` (below, "Your token"). A `projects_token` reaches only the
-  files, so `projects archive|restore` need one of the first two.
+- `projects export|apply|check` need a person's or agent's token, because a machine's token can't reach the files:
+  `--token`, else `$POINTMAN_TOKEN`, else agent.toml's `projects_token` (below, "Your token"). A `projects_token`
+  reaches only the files: `projects list|archive|restore` are the API's calls and sign in as they do (above).
 
 ### `pointman workflows edit`
 
