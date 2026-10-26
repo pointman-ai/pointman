@@ -307,7 +307,7 @@ final class WorkflowStates {
     func take(_ api: API?, missing: (String) -> Void = { _ in }) async -> WorkflowEditor? {
         guard let ask = asked else { return nil }
         asked = nil
-        guard let name = await name(of: ask.workflow, api: api) else {
+        guard let name = await self.name(of: ask.workflow, api: api) else {
             missing("That workflow isn't here, or isn't yours to see")
             return nil
         }
