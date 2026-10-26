@@ -12648,10 +12648,12 @@
       "type": "string"
      },
      "workflow": {
-      "$ref": "#/components/schemas/WorkflowId"
+      "$ref": "#/components/schemas/WorkflowId",
+      "description": "A workflow: pointman://workflow/flow_N (MB-657)."
      },
      "workflowRun": {
-      "$ref": "#/components/schemas/WorkflowRunId"
+      "$ref": "#/components/schemas/WorkflowRunId",
+      "description": "One of a workflow's runs: pointman://workflow/flow_N?run=flowrun_N, which opens its log (MB-657)."
      },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceId"
@@ -17911,7 +17913,7 @@
      },
      "object": {
       "$ref": "#/components/schemas/ObjectId",
-      "description": "What it names; unset when you can't see it, or when its kind has no id type yet (a label, a node, an extension, a pane, a workflow, a secret): then only `written` shows."
+      "description": "What it names; unset when you can't see it, or when its kind has no id type in ObjectId yet (a label, a node, an extension, a pane, a secret): then only `written` shows."
      },
      "start": {
       "description": "Where it starts, in UTF-16 code units, as NSRange and JavaScript count.",
@@ -21418,7 +21420,7 @@
     "type": "string"
    },
    "WorkflowRunSummary": {
-    "description": "What a workflow run chip draws: its workflow and how it went.",
+    "description": "What a workflow run's chip draws (MB-657): its workflow, its state, and when it last moved.",
     "properties": {
      "at": {
       "format": "date-time",
@@ -21429,6 +21431,10 @@
      },
      "state": {
       "$ref": "#/components/schemas/WorkflowRunState"
+     },
+     "title": {
+      "description": "Its workflow's title.",
+      "type": "string"
      },
      "workflow": {
       "$ref": "#/components/schemas/WorkflowId"
@@ -21678,16 +21684,18 @@
     "type": "object"
    },
    "WorkflowSummary": {
-    "description": "What a workflow chip draws: its title, on or off, a draft waiting, its last run.",
+    "description": "What a workflow's chip draws (MB-657; James, 22216 [22626]: \"linkable with their current state visualised like github links with their state\"): its title, on or off, a draft waiting, and its last run.",
     "properties": {
      "draft": {
+      "description": "An agent's draft waits for a person to save it on or turn it down.",
       "type": "boolean"
      },
      "id": {
       "$ref": "#/components/schemas/WorkflowId"
      },
      "lastRun": {
-      "$ref": "#/components/schemas/WorkflowRunState"
+      "$ref": "#/components/schemas/WorkflowRunState",
+      "description": "Its last run's state; unset before its first."
      },
      "lastRunAt": {
       "format": "date-time",

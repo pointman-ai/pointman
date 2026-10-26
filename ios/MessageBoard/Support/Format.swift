@@ -673,7 +673,7 @@ enum PillText {
                 .font(.caption2.weight(.heavy)).foregroundStyle(color(m.tone, dark: dark)).customAttribute(pill)
         }
         if let look {
-            if !look.on {
+            if look.saysOff {
                 var off = AttributedString("\u{00A0}off")
                 off.link = url
                 off.foregroundColor = tint

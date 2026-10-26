@@ -23,15 +23,21 @@ struct WorkflowLook: Equatable, Sendable {
     var lastRun: String?
     var lastRunAt: Double?
 
-    /// The pill's tint (PillText.color): On green, Off grey.
-    var tone: String { on ? "open" : "off" }
+    /// only a run's summary said what it is (its workflow's title, not whether it's on): its tint is the link's own
+    var runOnly = false
+
+    /// The pill's tint (PillText.color): On green, Off grey; a run's alone, the link's own colour.
+    var tone: String { runOnly ? "workflow" : on ? "open" : "off" }
+
+    /// it says it's off, in a word beside the colour
+    var saysOff: Bool { !runOnly && !on }
 
     /// The last run's mark: done ✓ green, failed ✗ red, queued or running a spinner, waiting an hourglass.
     var run: Mark? { lastRun.flatMap(Mark.run) }
 
     /// "on, draft waiting, last run failed": what VoiceOver and a pill's help say after its title.
     var words: String {
-        var parts = [on ? "on" : "off"]
+        var parts = runOnly ? [] : [on ? "on" : "off"]
         if draft { parts.append("draft waiting") }
         if let run { parts.append("last run " + run.words) }
         return parts.joined(separator: ", ")
@@ -60,16 +66,27 @@ struct WorkflowLook: Equatable, Sendable {
 }
 
 extension WorkflowLook {
-    /// A Linked's summary (core's MB-657).
+    /// A Linked's summary (core's MB-657): its title, else its name (loupe, 22629 [22747]).
     init?(_ s: Components.Schemas.WorkflowSummary) {
         guard let id = s.id?.value else { return nil }
-        self.init(id: id, name: s.name, title: Workflows.name(s.title ?? s.name ?? id), on: s.on ?? false, draft: s.draft ?? false,
+        self.init(id: id, name: s.name, title: Self.shown(s.title, s.name, id), on: s.on ?? false, draft: s.draft ?? false,
                   lastRun: BoardV1.word(s.lastRun, "STATE_"), lastRunAt: BoardV1.seconds(s.lastRunAt))
+    }
+
+    /// A run's summary alone: its workflow's title and that run's state.
+    init(run r: Components.Schemas.WorkflowRunSummary, workflow: String) {
+        self.init(id: workflow, title: Self.shown(r.title, nil, workflow), on: false, runOnly: true,
+                  lastRun: BoardV1.word(r.state, "STATE_"), lastRunAt: BoardV1.seconds(r.at))
+    }
+
+    /// The first of these that isn't empty, as the apps show a name.
+    private static func shown(_ title: String?, _ name: String?, _ id: String) -> String {
+        Workflows.name([title, name].compactMap { $0 }.first { !$0.isEmpty } ?? id)
     }
 
     /// The Workflows list's row.
     init(_ w: BoardV1.WorkflowListed) {
-        self.init(id: w.id, name: w.name, title: Workflows.name(w.title.isEmpty ? w.name : w.title), on: w.on,
+        self.init(id: w.id, name: w.name, title: Self.shown(w.title, w.name, w.name), on: w.on,
                   draft: WorkflowList.draftWaiting(w), lastRun: w.lastRun, lastRunAt: w.lastRunAt)
     }
 }
@@ -180,19 +197,23 @@ final class WorkflowStates {
     /// a workflow a link asked to open (Route.workflow): the Workflows list showing takes it (`take`), on the Mac and
     /// the iPad, and opens it in its editor
     var asked: Ask?
-    /// a run's workflow (its id) and state, by the run's number
-    private(set) var runs: [Int: (workflow: String, state: String?)] = [:]
+    /// a run's summary by its number: its workflow (an id), that workflow's title, the run's state
+    private(set) var runs: [Int: Components.Schemas.WorkflowRunSummary] = [:]
     @ObservationIgnored private var listedAt: Date?
     @ObservationIgnored private var asking = false
 
     /// A workflow by its id or name.
     func look(_ ref: String) -> WorkflowLook? { looks[ref] }
 
-    /// What a link's pill shows: its workflow; a run's link, its workflow with that run's state as its last.
+    /// What a link's pill shows: its workflow; a run's link, its workflow with that run's state as its last, or the run's
+    /// summary alone (its workflow's title) when no workflow's came.
     func look(for url: URL) -> WorkflowLook? {
         guard let link = WorkflowRefs.link(url) else { return nil }
-        guard var look = looks[link.workflow] else { return nil }
-        if let n = link.run, let state = runs[n]?.state { look.lastRun = state }
+        let run = link.run.flatMap { runs[$0] }
+        guard var look = looks[link.workflow] else {
+            return run.map { WorkflowLook(run: $0, workflow: link.workflow) }
+        }
+        if let state = BoardV1.word(run?.state, "STATE_") { look.lastRun = state }
         return look
     }
 
@@ -217,7 +238,7 @@ final class WorkflowStates {
     func learn(runs new: [Components.Schemas.WorkflowRunSummary]) {
         for r in new {
             guard let n = r.id?.number, let workflow = r.workflow?.value else { continue }
-            runs[n] = (workflow, BoardV1.word(r.state, "STATE_"))
+            runs[n] = r
             Self.runWorkflows[n] = workflow
         }
     }
@@ -310,7 +331,7 @@ struct WorkflowChip: View {
         return HStack(spacing: 4) {
             Image(systemName: "arrow.triangle.branch").font(.callout.weight(.semibold))
             Text(look?.title ?? written).font(.body.weight(.medium)).lineLimit(1)
-            if look?.on == false {
+            if look?.saysOff == true {
                 Text("off").font(.caption.weight(.semibold)).foregroundStyle(tint.opacity(0.8))
             }
             if look?.draft == true { mark(WorkflowLook.draftMark, dark: dark) }

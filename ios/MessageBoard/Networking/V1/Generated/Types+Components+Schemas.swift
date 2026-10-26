@@ -23018,8 +23018,12 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ObjectId/url`.
             internal var url: Swift.String?
+            /// A workflow: pointman://workflow/flow_N (MB-657).
+            ///
             /// - Remark: Generated from `#/components/schemas/ObjectId/workflow`.
             internal var workflow: Components.Schemas.WorkflowId?
+            /// One of a workflow's runs: pointman://workflow/flow_N?run=flowrun_N, which opens its log (MB-657).
+            ///
             /// - Remark: Generated from `#/components/schemas/ObjectId/workflowRun`.
             internal var workflowRun: Components.Schemas.WorkflowRunId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/workspace`.
@@ -23041,8 +23045,8 @@ extension Components {
             ///   - task:
             ///   - thread:
             ///   - url: a link outside Pointman
-            ///   - workflow:
-            ///   - workflowRun:
+            ///   - workflow: A workflow: pointman://workflow/flow_N (MB-657).
+            ///   - workflowRun: One of a workflow's runs: pointman://workflow/flow_N?run=flowrun_N, which opens its log (MB-657).
             ///   - workspace:
             internal init(
                 channel: Components.Schemas.ChannelId? = nil,
@@ -32615,7 +32619,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/TextRef/label`.
             internal var label: Swift.String?
-            /// What it names; unset when you can't see it, or when its kind has no id type yet (a label, a node, an extension, a pane, a workflow, a secret): then only `written` shows.
+            /// What it names; unset when you can't see it, or when its kind has no id type in ObjectId yet (a label, a node, an extension, a pane, a secret): then only `written` shows.
             ///
             /// - Remark: Generated from `#/components/schemas/TextRef/object`.
             internal var object: Components.Schemas.ObjectId?
@@ -32637,7 +32641,7 @@ extension Components {
             ///   - block: The text block it's in, in a post; unset in a task's body.
             ///   - end: Where it ends, exclusive.
             ///   - label: What to show for it where no summary in Linked does: a link's (pointman-ai/pointman#42, a page's title), and a kind with no id type yet. Unset when it's the words as written. (v1people, thread 20439 [20898].)
-            ///   - object: What it names; unset when you can't see it, or when its kind has no id type yet (a label, a node, an extension, a pane, a workflow, a secret): then only `written` shows.
+            ///   - object: What it names; unset when you can't see it, or when its kind has no id type in ObjectId yet (a label, a node, an extension, a pane, a secret): then only `written` shows.
             ///   - start: Where it starts, in UTF-16 code units, as NSRange and JavaScript count.
             ///   - state: Whether what it names is still there for you.
             ///   - written: The text there, as written.
@@ -38801,7 +38805,7 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/WorkflowRunState`.
         internal typealias WorkflowRunState = Swift.String
-        /// What a workflow run chip draws: its workflow and how it went.
+        /// What a workflow run's chip draws (MB-657): its workflow, its state, and when it last moved.
         ///
         /// - Remark: Generated from `#/components/schemas/WorkflowRunSummary`.
         internal struct WorkflowRunSummary: Codable, Hashable, Sendable {
@@ -38811,6 +38815,10 @@ extension Components {
             internal var id: Components.Schemas.WorkflowRunId?
             /// - Remark: Generated from `#/components/schemas/WorkflowRunSummary/state`.
             internal var state: Components.Schemas.WorkflowRunState?
+            /// Its workflow's title.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunSummary/title`.
+            internal var title: Swift.String?
             /// - Remark: Generated from `#/components/schemas/WorkflowRunSummary/workflow`.
             internal var workflow: Components.Schemas.WorkflowId?
             /// Creates a new `WorkflowRunSummary`.
@@ -38819,22 +38827,26 @@ extension Components {
             ///   - at:
             ///   - id:
             ///   - state:
+            ///   - title: Its workflow's title.
             ///   - workflow:
             internal init(
                 at: Foundation.Date? = nil,
                 id: Components.Schemas.WorkflowRunId? = nil,
                 state: Components.Schemas.WorkflowRunState? = nil,
+                title: Swift.String? = nil,
                 workflow: Components.Schemas.WorkflowId? = nil
             ) {
                 self.at = at
                 self.id = id
                 self.state = state
+                self.title = title
                 self.workflow = workflow
             }
             internal enum CodingKeys: String, CodingKey {
                 case at
                 case id
                 case state
+                case title
                 case workflow
             }
         }
@@ -39244,14 +39256,18 @@ extension Components {
                 case with
             }
         }
-        /// What a workflow chip draws: its title, on or off, a draft waiting, its last run.
+        /// What a workflow's chip draws (MB-657; James, 22216 [22626]: "linkable with their current state visualised like github links with their state"): its title, on or off, a draft waiting, and its last run.
         ///
         /// - Remark: Generated from `#/components/schemas/WorkflowSummary`.
         internal struct WorkflowSummary: Codable, Hashable, Sendable {
+            /// An agent's draft waits for a person to save it on or turn it down.
+            ///
             /// - Remark: Generated from `#/components/schemas/WorkflowSummary/draft`.
             internal var draft: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/WorkflowSummary/id`.
             internal var id: Components.Schemas.WorkflowId?
+            /// Its last run's state; unset before its first.
+            ///
             /// - Remark: Generated from `#/components/schemas/WorkflowSummary/lastRun`.
             internal var lastRun: Components.Schemas.WorkflowRunState?
             /// - Remark: Generated from `#/components/schemas/WorkflowSummary/lastRunAt`.
@@ -39265,9 +39281,9 @@ extension Components {
             /// Creates a new `WorkflowSummary`.
             ///
             /// - Parameters:
-            ///   - draft:
+            ///   - draft: An agent's draft waits for a person to save it on or turn it down.
             ///   - id:
-            ///   - lastRun:
+            ///   - lastRun: Its last run's state; unset before its first.
             ///   - lastRunAt:
             ///   - name:
             ///   - on:
