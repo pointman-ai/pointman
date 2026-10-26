@@ -6,9 +6,11 @@ which checks each one and keeps none of them."""
 import json
 import time
 
+import pytest
+
 from messageboard.server import db
 from messageboard.typed import calls
-from tests.fake_waker import on_node
+from tests.fake_waker import general, on_node, post, world  # noqa: F401  (world is a fixture)
 from tests.test_calls import WS, core, jobs, member, ok, report, sql, start, thread  # noqa: F401  (core is a fixture)
 from tests.test_terminals import eventually, next_of, stream
 
@@ -175,7 +177,8 @@ def test_an_agent_starts_a_call_and_its_seat_joins_when_its_run_ends(core):  # n
     assert r.status_code == 409 and r.json()["error"]["call"]["id"]["value"] == cid
     # on the thread's people's Needs you, with Join
     [rec] = sql(core, "SELECT * FROM needs_records WHERE id = ?", (f"core/calls/{cid}",))
-    assert rec["state"] == "blocked" and "Join" in rec["action"] and f"pointman://thread/{thr[4:]}" in rec["action"]
+    assert rec["state"] == "blocked" and "Join" in rec["action"]
+    assert f"pointman://thread/{thr[4:]}?post={call['post']['value'][5:]}" in rec["action"]     # on its card
     assert int(member(core, "james")[4:]) in json.loads(rec["members"])
     [audited] = sql(core, "SELECT * FROM audit WHERE action = 'call.start'")
     assert audited["member_id"] == int(member(core, "cairn")[4:])
@@ -192,8 +195,11 @@ def test_an_agent_starts_a_call_and_its_seat_joins_when_its_run_ends(core):  # n
         conn.close()
     [invite] = jobs(core, "call.invite")
     assert invite["params"] == {"call": cid, "agents": ["cairn"]} and invite["machine"] == "nixos"
-    # ended (EndCall is people's: here its node closes it, as with no person after 10 min): off Needs you
-    ok(c.post(f"{WS}/calls/{cid}:close", headers=core["nixos"], json={"reason": "END_REASON_EMPTY"}))
+    # an agent ends only a call it started; ended: off Needs you
+    theirs = start(core, thread(core), machine={"value": "studio"})["id"]["value"]
+    assert c.post(f"{WS}/calls/{theirs}:end", headers=core["cairn"]).status_code == 403
+    ended = ok(c.post(f"{WS}/calls/{cid}:end", headers=core["cairn"]))["call"]
+    assert ended["endReason"] == "END_REASON_ENDED" and ended["endedBy"]["value"] == member(core, "cairn")
     assert sql(core, "SELECT * FROM needs_records WHERE id = ?", (f"core/calls/{cid}",)) == []
 
 
@@ -203,3 +209,37 @@ def test_a_person_starts_with_no_wait_and_an_idle_agent_joins_at_once(core):  # 
     [job] = jobs(core, "call.start")
     assert job["params"]["agents"] == ["cairn"] and sql(core, "SELECT starter_waits FROM calls")[0]["starter_waits"] is False
     assert cid.startswith("call_")
+
+
+@pytest.fixture
+def agent_rest(monkeypatch):
+    """Agents' tokens on the REST routes (MB_AGENT_REST), set before the app starts: the typed calls an agent makes
+    through MCP, made here over HTTP."""
+    monkeypatch.setenv("MB_AGENT_REST", "1")
+
+
+def test_a_mention_between_its_run_and_its_seat_doesnt_wake_the_starter(agent_rest, world):  # noqa: F811
+    """shipwright [22020]: once the run an agent started its call from ends, its seat joins (call.invite); a mention
+    in between mustn't wake it, or its seat meets a run going and never joins. What's new waits until the call ends,
+    as for any call's live session."""
+    http, james, scene, mac, node, data = (world[k] for k in ("http", "james", "scene", "mac", "node", "data"))
+    ch = general(http, james)
+    root = post(http, james, ch, "@scene start a call about the loft")
+    run = node.take("agent.wake")["params"]["run_id"]                 # the run it starts the call from
+    r = http.post(f"{WS}/calls:start", headers=scene, json={"thread": {"value": f"thr_{root['id']}"}})
+    assert r.status_code == 200, r.text
+    cid = r.json()["call"]["id"]["value"]
+    node.finish(run)
+    gap = post(http, james, ch, "@scene the barn too, while you're joining")
+    node.quiet()                                                      # held: no wake into the gap
+    conn = db.connect(data / "board.db")
+    try:
+        ok(http.post(f"{WS}/calls/{cid}:report", headers=mac, json={"members": []}))
+        calls.tick(conn, lambda m: None)
+    finally:
+        conn.close()
+    assert [j["params"]["agents"] for j in jobs({"data": data}, "call.invite")] == [["scene"]]
+    node.quiet()
+    ok(http.post(f"{WS}/calls/{cid}:end", headers=scene))            # its own call, ended: what waited wakes it
+    wake = node.take("agent.wake")["params"]
+    assert f"[{gap['id']}]" in wake["prompt"]

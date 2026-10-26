@@ -414,7 +414,7 @@ def StartCall(req: cs.StartCallRequest, x: Call) -> cs.StartCallResponse:
                                                        "agents": [a["handle"] for a in agents],
                                                        "by": "agent" if by_agent else "person"}, x.w.id)
         if by_agent:
-            asked(c, row, root)
+            asked(c, row, root, mid)
     return answer(x, cs.StartCallResponse, row)
 
 
@@ -433,7 +433,7 @@ def record_id(call: int) -> str:
     return f"core/calls/call_{call}"
 
 
-def asked(c, row, root) -> None:
+def asked(c, row, root, card: int) -> None:
     """An agent's call on Needs you for the thread's people (VOICE-25), with Join: the people in a DM, else those who
     posted in the thread, else the workspace's owners. Gone when the call ends."""
     from ..server import decisions, needs
@@ -453,7 +453,7 @@ def asked(c, row, root) -> None:
     raw = {"id": record_id(row["id"]), "state": "blocked", "app": "pointman",
            "title": f"@{handle_of(c, row['started_by'])} started a call in “{title}”"[:180],
            "msg": "Join it from its card in the thread.", "for": people[:64],
-           "action": {"label": "Join", "open": f"pointman://thread/{root['id']}?post={row['post_id'] or root['id']}"}}
+           "action": {"label": "Join", "open": f"pointman://thread/{root['id']}?post={card}"}}
     try:
         decisions.refresh(c, sorted(needs.put_one(c, row["workspace_id"], "core", raw, "core")))
     except needs.Refused as e:          # the call goes on: only its line on Needs you is missing
@@ -574,7 +574,10 @@ def EndCall(req: cs.EndCallRequest, x: Call) -> cs.EndCallResponse:
         row = seen(x, req.call.value)
         if row["state"] == "ended":
             raise ended_conflict(row)
-        if row["started_by"] != x.p.member_id and x.c.execute(
+        if kind_of(x.p) == 2:      # an agent ends only its own call (VOICE-25)
+            if row["started_by"] != x.p.member_id:
+                raise ApiError(403, "forbidden", "an agent ends only a call it started")
+        elif row["started_by"] != x.p.member_id and x.c.execute(
                 "SELECT 1 FROM call_members WHERE call_id = ? AND member_id = ?", (row["id"], x.p.member_id)).fetchone() is None:
             raise ApiError(403, "forbidden", "only someone in the call, or whoever started it, ends it")
         end(x.c, row, "ended", by=x.p.member_id, ctx=x.ctx)

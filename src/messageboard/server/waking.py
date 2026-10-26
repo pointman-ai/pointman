@@ -507,6 +507,12 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                 conn.execute("UPDATE core_wakes SET last_id = ?, given_back = NULL WHERE handle = ?", (through, handle))
             done.append((handle, "agent.prompt", rid))
             continue
+        if conn.execute("SELECT 1 FROM calls WHERE started_by = ? AND state <> 'ended' LIMIT 1",
+                        (m["id"],)).fetchone() is not None:
+            # a call it started (VOICE-25): its seat joins it once the run it started it from has ended, so what's new
+            # waits, as for any call's live session, until the call ends. Waking it in between would leave its seat a
+            # run going and never in
+            continue
         starts = [t for t in json.loads(row["starts"] or "[]") if now - t < 3600]
         # the loop guard: agents waking each other in a loop wait, so it counts and holds only wakes agents'
         # posts make. A person's post always wakes, and doesn't count (James, thread 1018 [9446]: his own replies
