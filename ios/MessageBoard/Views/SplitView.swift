@@ -45,7 +45,7 @@ struct SplitView: View {
                 if let t = content.thread, content.kind == .thread, model.detailRoot?.threadID != t {
                     model.detailRoot = .thread(t)
                 } else if content.kind == .project,
-                          let shown = content.roadmap == true ? Route.roadmap : content.project.map { Route.project($0) },
+                          let shown = content.roadmap == true ? Route.roadmap : content.project.map(Route.project),
                           model.detailRoot != shown {
                     model.detailRoot = shown
                 }
