@@ -67,7 +67,7 @@ struct AssetDetailView: View {
                     viewer(asset, version)
                     header(asset, version)
                     if let caption = version.caption, !caption.isEmpty {
-                        Text(caption).font(.callout)
+                        Text(TextMemo.attributed(caption)).font(.callout)          // its refs and links open (MB-660)
                             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
                     }

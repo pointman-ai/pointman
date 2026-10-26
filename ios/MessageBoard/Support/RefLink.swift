@@ -131,6 +131,40 @@ extension RefLink where Label == Text {
     }
 }
 
+/// Words as a post's are drawn, on both apps: its refs, @names, posts and links each a link (MB-660), for a card's or a
+/// block's words that were plain text. The iPhone and iPad keep each made once (TextMemo).
+enum RefText {
+    @MainActor static func attributed(_ text: String) -> AttributedString {
+        #if os(iOS)
+        TextMemo.attributed(text)
+        #else
+        MessageText.attributed(text)
+        #endif
+    }
+}
+
+/// Names in a card's line that open what they name (MB-660), as PeopleLinks does for people: each the first time it's
+/// there, after the one before it; a name with no link stays words.
+enum RefLinks {
+    static func linked(_ text: String, _ names: [(name: String, url: URL?)]) -> AttributedString {
+        var out = AttributedString(text)
+        var from = out.startIndex
+        for (name, url) in names where !name.isEmpty {
+            guard let r = out[from...].range(of: name) else { continue }
+            if let url { out[r].link = url }
+            from = r.upperBound
+        }
+        return out
+    }
+
+    /// Words that open `url`, to join with others in one Text ("Set up " + "@agent" + " on " + "mac-m4").
+    static func words(_ words: String, _ url: URL?) -> AttributedString {
+        var out = AttributedString(words)
+        out.link = url
+        return out
+    }
+}
+
 // MARK: kinds and what each is now (MB-660)
 
 /// Each kind of thing a person can open, as its link names it (thread 22629 [22754]).
@@ -391,10 +425,10 @@ enum RefTargets {
         return out
     }
 
-    /// A post's text, as a list's preview of it draws it (TextMemo.attributed).
+    /// A post's text, as a list's preview of it draws it (RefText.attributed).
     @MainActor
     static func links(inPost body: String, limit: Int = limit) -> [RefTarget] {
-        body.isEmpty ? [] : links(in: TextMemo.attributed(body), limit: limit)
+        body.isEmpty ? [] : links(in: RefText.attributed(body), limit: limit)
     }
 
     /// the menu's glyph for a link, by what it opens
@@ -617,4 +651,127 @@ struct ProjectFilter: Hashable, Sendable {
 @MainActor @Observable final class ProjectFilterAsks {
     static let shared = ProjectFilterAsks()
     var byKey: [String: ProjectFilter] = [:]
+}
+
+// MARK: core's references in a post's text (MB-660 part A)
+
+/// One reference core found in a post's text (its activity's refs, MB-659): where it is, what it names and what it is.
+struct PostRef: Hashable, Sendable {
+    /// UTF-16 offsets in the text, as core counts them (NSRange's)
+    let start: Int
+    let end: Int
+    let written: String
+    let url: URL
+    let look: RefLook
+}
+
+/// Core's references drawn in post text in place of the apps' own patterns (loupe, thread 22629 [22754]): each becomes a
+/// link to what it names before the apps' passes run, which then link only what core didn't mark (an older core, a kind
+/// it doesn't find yet). People, threads, posts, channels, files and web links stay the apps' passes', which name them
+/// better (a thread's title, @names bold); workflows stay MB-657's (WorkflowRefs).
+enum PostRefs {
+    /// A post's references in its first text block (its body), from its activity's refs and what's linked.
+    static func of(_ refs: [Components.Schemas.TextRef]?, block: Components.Schemas.BlockId?, linked: Linked) -> [PostRef] {
+        (refs ?? []).filter { block == nil || $0.block == nil || $0.block == block }.compactMap { ref($0, linked: linked) }
+    }
+
+    /// One of core's references as a link with its look; nil for the kinds the apps' passes draw, for what you can't see,
+    /// and for one core couldn't resolve.
+    static func ref(_ r: Components.Schemas.TextRef, linked: Linked) -> PostRef? {
+        guard let start = r.start.map(Int.init), let end = r.end.map(Int.init), end > start, let written = r.written,
+              let o = r.object else { return nil }
+        let said = BoardV1.word(r.state, "STATE_")
+        guard said != "no_access" else { return nil }                 // only the words as written
+        let state = said == "missing" ? "missing" : said == "done" ? "done" : said == "open" ? "open" : nil
+        func made(_ url: URL, _ kind: RefKind, _ label: String, _ state: String? = state) -> PostRef {
+            PostRef(start: start, end: end, written: written, url: url, look: RefLook(kind, label, state: state))
+        }
+        if let id = o.task?.value {
+            let ref = linked.task(o.task)?.ref ?? id
+            return made(Ref.item(ref), .task, ref)
+        }
+        if let id = o.epic?.value {
+            let ref = linked.epic(o.epic)?.ref ?? id
+            return made(Ref.item(ref), .task, ref)
+        }
+        if let id = o.initiative?.value { return made(Ref.item(id), .task, r.label ?? written) }
+        if o.project != nil, let key = linked.project(o.project)?.key { return made(Ref.project(key), .project, key) }
+        if let name = o.machine?.value { return made(Ref.machine(name), .machine, name, nil) }
+        if let id = o.run?.value { return made(Ref.run(id), .run, r.label ?? written, nil) }
+        return nil
+    }
+
+    /// The texts core marked, by text: MessageText draws a post's body from them wherever it shows. Kept off the main
+    /// actor (the posts' decoding notes them), as TaskRefs keeps its keys.
+    nonisolated(unsafe) private static var byText: [String: [PostRef]] = [:]
+    private static let lock = NSLock()
+    /// texts kept; past it they're let go, and drawn with the apps' passes alone until read again
+    static let limit = 3000
+
+    static func note(_ refs: [PostRef], for text: String) {
+        guard !text.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        if byText.count >= limit { byText.removeAll(keepingCapacity: true) }
+        byText[text] = refs.isEmpty ? nil : refs
+    }
+
+    static func refs(for text: String) -> [PostRef] {
+        lock.lock()
+        defer { lock.unlock() }
+        return byText[text] ?? []
+    }
+
+    /// What core last said a link's object is, from any post's refs (a task done, missing).
+    static func look(_ url: URL) -> RefLook? {
+        lock.lock()
+        defer { lock.unlock() }
+        return looks[url.absoluteString]
+    }
+    nonisolated(unsafe) private static var looks: [String: RefLook] = [:]
+
+    static func noteLooks(_ refs: [PostRef]) {
+        lock.lock()
+        defer { lock.unlock() }
+        if looks.count >= limit { looks.removeAll(keepingCapacity: true) }
+        for r in refs where r.look.state != nil { looks[r.url.absoluteString] = r.look }
+    }
+
+    // left alone: `code`, text that's already a [link](…), and any URL with a scheme
+    private static let skip = try! NSRegularExpression(pattern: LinkSkip.pattern + #"|[A-Za-z][A-Za-z0-9+.-]*://[^\s)\]>]*"#)
+
+    /// The text with each of core's references a Markdown link to what it names, outside code, links already written and
+    /// web addresses; one that no longer matches its words (an edit core hasn't seen) is left to the apps' passes.
+    static func linkify(_ text: String, _ refs: [PostRef]) -> String {
+        guard !refs.isEmpty else { return text }
+        let ns = text as NSString
+        let skipped = skip.matches(in: text, range: NSRange(location: 0, length: ns.length)).map(\.range)
+        var out = text
+        var before = ns.length                     // the start of the last one linked: each goes before it
+        for r in refs.sorted(by: { $0.start > $1.start }) {
+            let range = NSRange(location: r.start, length: r.end - r.start)
+            guard r.start >= 0, r.end <= before, ns.substring(with: range) == r.written,
+                  !skipped.contains(where: { NSIntersectionRange($0, range).length > 0 }),
+                  let swift = Range(range, in: out) else { continue }
+            let words = r.written.replacingOccurrences(of: "[", with: "(").replacingOccurrences(of: "]", with: ")")
+            out.replaceSubrange(swift, with: "[\(words)](\(r.url.absoluteString))")
+            before = r.start
+        }
+        return out
+    }
+
+    /// The kinds drawn as a pill with their state in post text, as GitHub's links are: those a person checks the state of.
+    static let pills: Set<RefKind> = [.machine, .run, .project, .ext, .pane, .call, .job, .approval, .needs, .terminal, .secret]
+
+    /// Whether a link is drawn as a reference's pill (PillText).
+    static func pill(_ url: URL) -> Bool { RefKind(url).map(pills.contains) ?? false }
+}
+
+extension AppModel {
+    /// A reference in post text, as its pill draws it: what the app knows of it now, else what core last said.
+    func refLook(_ url: URL, written: String) -> RefLook? {
+        let known = look(url, label: written)
+        guard known?.state == nil, let said = PostRefs.look(url) else { return known }
+        return said
+    }
 }

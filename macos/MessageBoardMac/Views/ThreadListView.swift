@@ -302,7 +302,7 @@ struct ChannelHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             // what a topic names opens, as in a post (MB-660): its links, tasks, threads and people
-            if let topic = channel.topic { Text(TextMemo.attributed(topic)) }
+            if let topic = channel.topic { Text(RefText.attributed(topic)) }
             if channel.isDM, let members = channel.members {
                 Text(Self.just(members))
             }

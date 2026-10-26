@@ -68,7 +68,7 @@ struct AssetDetailView: View {
                     viewer(asset, version)
                     header(asset, version)
                     if let caption = version.caption, !caption.isEmpty {
-                        Text(TextMemo.attributed(caption)).textSelection(.enabled)     // what it names opens (MB-660)
+                        Text(RefText.attributed(caption)).textSelection(.enabled)     // what it names opens (MB-660)
                             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                     }
