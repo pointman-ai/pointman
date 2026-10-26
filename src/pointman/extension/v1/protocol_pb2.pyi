@@ -741,12 +741,16 @@ class AgentsJoinResponse(_message.Message):
     def __init__(self, live: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., voice: _Optional[str] = ..., voice_speed: _Optional[float] = ...) -> None: ...
 
 class AgentsSayRequest(_message.Message):
-    __slots__ = ("live", "text")
+    __slots__ = ("live", "text", "from_ms", "to_ms")
     LIVE_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
+    FROM_MS_FIELD_NUMBER: _ClassVar[int]
+    TO_MS_FIELD_NUMBER: _ClassVar[int]
     live: _ids_pb2.RunId
     text: str
-    def __init__(self, live: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., text: _Optional[str] = ...) -> None: ...
+    from_ms: int
+    to_ms: int
+    def __init__(self, live: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., text: _Optional[str] = ..., from_ms: _Optional[int] = ..., to_ms: _Optional[int] = ...) -> None: ...
 
 class AgentsSayResponse(_message.Message):
     __slots__ = ()

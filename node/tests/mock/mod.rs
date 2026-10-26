@@ -92,6 +92,10 @@ pub struct Opts {
     /// What `POST /v1/node/agents/{handle}/live` answers (VOICE-6), each once and in order: `(status, body)`. With none
     /// left, a 404, as a core from before it.
     pub live: Arc<Mutex<std::collections::VecDeque<(u16, Value)>>>,
+    /// Agents that run on the node's own machine (VOICE-23): `GET /v1/node/agents/{handle}` answers 200 for these, as
+    /// core does only for an agent on the asking machine. Any other handle falls through to the 404 core gives an agent
+    /// elsewhere, so remote agents stay remote.
+    pub here: Arc<Mutex<Vec<String>>>,
 }
 
 /// Core's OAuth sign-ins for extensions (server/oauth.py), as far as the node uses them.
@@ -154,6 +158,7 @@ impl Default for Opts {
             mcp_servers: Arc::new(Mutex::new(Value::Null)),
             extfiles: Arc::default(),
             live: Arc::default(),
+            here: Arc::default(),
         }
     }
 }
@@ -411,6 +416,7 @@ async fn connection(
                         let mcp_servers = opts.mcp_servers.clone();
                         let extfiles = opts.extfiles.clone();
                         let live = opts.live.clone();
+                        let here = opts.here.clone();
                         let frames = frames.clone();
                         tokio::spawn(async move {
                             if hang {
@@ -427,6 +433,7 @@ async fn connection(
                                 .or_else(|| themes_answer(&f, &themes, themes_delay))
                                 .or_else(|| extfiles_answer(&f, &extfiles))
                                 .or_else(|| live_answer(&f, &live))
+                                .or_else(|| here_answer(&f, &here))
                                 .or_else(|| answer(&f, &vault, &questions, &notes, &oauth, &assets));
                             if let Some((delay, status, body)) = got {
                                 tokio::time::sleep(delay).await;
@@ -847,6 +854,18 @@ pub fn live_answer(
         .pop_front()
         .unwrap_or_else(|| (404, json!({"error": {"code": "not_found", "message": "no such route"}})));
     Some((Duration::ZERO, status, body))
+}
+
+/// Where an agent runs (VOICE-23): this machine, for one of `here`.
+pub fn here_answer(call: &Value, here: &Mutex<Vec<String>>) -> Option<(Duration, u16, Value)> {
+    let path = call["path"].as_str()?.split('?').next()?;
+    let handle = path.strip_prefix("/v1/node/agents/")?;
+    if call["method"] != "GET" || handle.contains('/') || !here.lock().unwrap().iter().any(|h| h == handle) {
+        return None;
+    }
+    // core's body (server/v1/agents.py); the node goes by the status alone
+    let body = json!({"handle": handle, "profile": null, "notes": null, "voice": null, "voice_speed": null});
+    Some((Duration::ZERO, 200, body))
 }
 
 pub fn config_answer(call: &Value, config: &Mutex<Value>) -> Option<(Duration, u16, Value)> {

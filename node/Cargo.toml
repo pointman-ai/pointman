@@ -47,6 +47,10 @@ toml_edit = "0.25"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 zeroize = "1"
+# call_sight.rs: what's shared in a call, into agents' turns (VOICE-33, docs/dev/call-video.md): each frame decoded,
+# compared with what the agent saw last, scaled and encoded again, in memory only
+jpeg-encoder = "0.7"
+zune-jpeg = "0.5"
 # files.rs: parts PUT to the bucket's presigned URLs side by side, and the few calls to core that carry
 # raw bytes; on the node's TLS config (stream::tls_config)
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-no-provider"] }

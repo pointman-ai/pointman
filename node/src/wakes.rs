@@ -2914,8 +2914,13 @@ impl crate::extensions::LiveCalls for Waker {
         Box::pin(self.join_live(j, out))
     }
 
-    fn say(&self, live: i64, text: String) -> crate::extensions::BoxFuture<'_, Result<(), String>> {
-        Box::pin(async move { self.runs.say(live, &text).await })
+    fn say(
+        &self,
+        live: i64,
+        text: String,
+        shown: Vec<crate::types::pointman::v1::call_relay_frame::Shown>,
+    ) -> crate::extensions::BoxFuture<'_, Result<(), String>> {
+        Box::pin(async move { self.runs.say(live, &text, &shown).await })
     }
 
     fn interrupt(&self, live: i64) -> crate::extensions::BoxFuture<'_, Result<(), String>> {

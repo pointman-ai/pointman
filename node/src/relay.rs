@@ -180,6 +180,15 @@ impl Waiting {
 }
 
 
+/// The tool list core gave, as the cache keeps it: without the node's own (a call's `look`, this session's alone;
+/// VOICE-33). And whether it differs from `cached`, the list the cache had (by their names, in order).
+fn keep_tools(tools: &[Value], cached: Option<&Value>) -> (Value, bool) {
+    let names = |t: &[Value]| t.iter().map(|t| t["name"].as_str().unwrap_or_default().to_string()).collect::<Vec<_>>();
+    let cached = cached.and_then(Value::as_array).map(|c| names(c));
+    let kept: Vec<Value> = tools.iter().filter(|t| t["name"] != crate::call_sight::LOOK).cloned().collect();
+    (Value::Array(kept), cached != Some(names(tools)))
+}
+
 /// A JSON-RPC error for a request core never answered.
 fn rpc_error(id: Option<&RawValue>, code: i64, message: &str) -> String {
     let id: Value = id.and_then(|i| serde_json::from_str(i.get()).ok()).unwrap_or(Value::Null);
@@ -462,8 +471,13 @@ impl Relay {
                             self.headers.insert("mcp-protocol-version".into(), v.to_string());
                         }
                     } else if w.is("tools/list") {
-                        if let Some(tools) = result.get("tools").filter(|t| t.is_array()) {
-                            self.cache.save("tools", tools);
+                        if let Some(tools) = result.get("tools").and_then(Value::as_array) {
+                            let (kept, differs) = keep_tools(tools, self.cache.load("tools").as_ref());
+                            self.cache.save("tools", &kept);
+                            // answered from the cache before core's came: the session asks again when they differ
+                            if w.answered && differs {
+                                self.write(&json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}).to_string());
+                            }
                         }
                     }
                 }
@@ -584,6 +598,18 @@ mod tests {
         live.looked = Some(Instant::now() - Duration::from_secs(2));
         assert_eq!(live.now().as_deref(), Some("new-id"));
         std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// A session in a call lists the node's `look` after core's tools; the cache never keeps it, and a session answered
+    /// from the cache first is told the list changed when core's comes.
+    #[test]
+    fn the_cache_never_keeps_a_call_s_look() {
+        let tools = [json!({"name": "create_post"}), json!({"name": "look"})];
+        let (kept, differs) = keep_tools(&tools, Some(&json!([{"name": "create_post"}])));
+        assert_eq!((kept, differs), (json!([{"name": "create_post"}]), true));
+        let (kept, differs) = keep_tools(&tools[..1], Some(&json!([{"name": "create_post"}])));
+        assert_eq!((kept, differs), (json!([{"name": "create_post"}]), false));
+        assert!(keep_tools(&tools[..1], None).1, "nothing cached: differs");
     }
 
     #[test]

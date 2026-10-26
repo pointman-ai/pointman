@@ -54,6 +54,14 @@ def _bytes(v: Any) -> bytes:
         return b""
 
 
+def _ms(v: Any) -> int | None:
+    """A Unix ms time, as a number or protobuf JSON's int64 string; None when it's missing or not one."""
+    try:
+        return int(v) if v not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
 def _state(v: Any) -> str:
     """A tool's state, by its enum's name or number."""
     s = str(v).upper()
@@ -144,8 +152,11 @@ class NodeHost:
         return {"live": _id(r.get("live")), "voice": r.get("voice"),
                 "voice_speed": _get(r, "voiceSpeed", "voice_speed")}
 
-    def say(self, live, text):
-        self.w.request("agents.say", {"live": {"value": live}, "text": text})
+    def say(self, live, text, span=None):
+        params = {"live": {"value": live}, "text": text}
+        if span:                       # the turn's start and end on this machine's clock (call-video.md)
+            params["fromMs"], params["toMs"] = span
+        self.w.request("agents.say", params)
 
     def interrupt(self, live):
         self.w.request("agents.interrupt", {"live": {"value": live}}, timeout=10)
@@ -250,7 +261,7 @@ class Server:
 
     def notified(self, method: str, p: dict) -> None:
         if method == "pane.mic":
-            self.engine().mic(_id(p.get("pane")), _bytes(p.get("opus")))
+            self.engine().mic(_id(p.get("pane")), _bytes(p.get("opus")), _ms(_get(p, "capturedMs", "captured_ms")))
             return
         kind = {"agents.text": "text", "agents.tool": "tool", "agents.turn": "turn", "agents.left": "left"}.get(method)
         if kind is None:

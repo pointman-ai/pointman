@@ -288,9 +288,9 @@ def open_panes(conn, *, p, workspace_id: int, machines: list[str], extension: st
 
 def record_close(conn, pid: int, reason: str, *, fmt: str | None = None, title: str | None = None,
                  bytes_down: int | None = None, bytes_up: int | None = None) -> None:
-    """A pane closed: its record, its job finished (a direct-only pane's without its sealed key), and the
-    audit's entry. `bytes_down` and `bytes_up`: what a direct-only pane's paths carried each way, as its node
-    counted them (up: a call's mic)."""
+    """A pane closed: its record, its job finished (a direct-only pane's without its sealed key), the audit's
+    entry, and the shares in calls it showed or carried (VOICE-32). `bytes_down` and `bytes_up`: what a direct-only
+    pane's paths carried each way, as its node counted them (up: a call's mic)."""
     row = conn.execute("SELECT * FROM panes WHERE id = ?", (pid,)).fetchone()
     if row is None or row["closed_at"] is not None:
         return
@@ -311,6 +311,10 @@ def record_close(conn, pid: int, reason: str, *, fmt: str | None = None, title: 
                       "seconds": round(t - row["opened_at"]), "reason": reason}
                      | {k: v for k, v in (("bytes_down", bytes_down), ("bytes_up", bytes_up)) if v is not None},
                      token_kind="app", workspace_id=row["workspace_id"])
+        if (fmt or row["format"]) in (VIDEO, CALL):
+            from ..typed import calls      # (typed imports server: here, once it's needed)
+
+            calls.pane_closed(conn, row, fmt or row["format"])   # its shares in calls end (VOICE-32)
 
 
 def left_open(conn) -> list[dict]:

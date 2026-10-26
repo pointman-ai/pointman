@@ -12,6 +12,7 @@ import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/agents.proto";
 import "pointman/v1/blocks.proto";
+import "pointman/v1/calls.proto";
 import "pointman/v1/extensions.proto";
 import "pointman/v1/ids.proto";
 import "pointman/v1/nodes.proto";
@@ -111,6 +112,8 @@ message JobParams {
     CallShowParams call_show = 39;
     CallMemberParams call_member = 40;
     CallEndParams call_end = 41;
+    CallShareParams call_share = 42;
+    CallUnshareParams call_unshare = 43;
     // An extension's own command's (rota.status): what its manifest says it takes, free-form here.
     google.protobuf.Struct extension = 100;
   }
@@ -1049,6 +1052,26 @@ message CallMemberParams {
   optional bool muted = 3;
   optional bool hand = 4;
   bool left = 5;
+}
+
+// call.share: a person shares in a call it hosts (StartCallShare, VOICE-30, docs/dev/call-video.md). Their device's call
+// pane then sends its frames under `no`; the node takes them only from that person's panes, sends the `share` event
+// on the first, and reports it (ReportCallShare): live, or ended when none comes within 15 s.
+message CallShareParams {
+  CallId call = 1 [(buf.validate.field).required = true];
+  CallShareId share = 2 [(buf.validate.field).required = true];
+  uint32 no = 3 [(buf.validate.field).uint32 = {gte: 1, lte: 65535}];
+  // Who shares it, by handle.
+  string member = 4 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  CallShare.Kind kind = 5 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  string title = 6 [(buf.validate.field).string = {min_len: 1, max_len: 80}];
+}
+
+// call.unshare: a share in a call it hosts ended (stopped, its person left, its pane closed): the node drops its frames
+// and sends the `share {on: false}` event.
+message CallUnshareParams {
+  CallId call = 1 [(buf.validate.field).required = true];
+  CallShareId share = 2 [(buf.validate.field).required = true];
 }
 
 // call.end: end a call it hosts for everyone, as a person asked (EndCall).

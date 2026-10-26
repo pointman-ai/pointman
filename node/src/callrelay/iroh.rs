@@ -19,8 +19,9 @@ use crate::irohpaths::Also;
 use crate::terminals::Terminals;
 use crate::types::pointman::v1 as pb;
 
-/// A frame on a stream, at most (a say or a turn is at most 16 KiB of text).
-const MOST: usize = 256 << 10;
+/// A frame on a stream, at most: a say's 16 KiB of words, and what's shared with them (stream.proto's Say.shown: 4
+/// frames of at most 512 KiB; VOICE-33).
+const MOST: usize = 3 << 20;
 
 /// The node's iroh endpoint as the direct path: terminals' endpoint, and the connections kept to host nodes.
 pub struct IrohDirect {

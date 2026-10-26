@@ -2008,55 +2008,6 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/ApprovalState`.
         internal typealias ApprovalState = Swift.String
-        /// What an approval's chip draws (MB-659): what it asks, whose it is, its state and when it expires. Only its person sees it.
-        ///
-        /// - Remark: Generated from `#/components/schemas/ApprovalSummary`.
-        internal struct ApprovalSummary: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/ApprovalSummary/expiresAt`.
-            internal var expiresAt: Foundation.Date?
-            /// - Remark: Generated from `#/components/schemas/ApprovalSummary/id`.
-            internal var id: Components.Schemas.ApprovalId?
-            /// - Remark: Generated from `#/components/schemas/ApprovalSummary/kind`.
-            internal var kind: Components.Schemas.ApprovalKind?
-            /// - Remark: Generated from `#/components/schemas/ApprovalSummary/person`.
-            internal var person: Components.Schemas.MemberId?
-            /// - Remark: Generated from `#/components/schemas/ApprovalSummary/state`.
-            internal var state: Components.Schemas.ApprovalState?
-            /// - Remark: Generated from `#/components/schemas/ApprovalSummary/summary`.
-            internal var summary: Swift.String?
-            /// Creates a new `ApprovalSummary`.
-            ///
-            /// - Parameters:
-            ///   - expiresAt:
-            ///   - id:
-            ///   - kind:
-            ///   - person:
-            ///   - state:
-            ///   - summary:
-            internal init(
-                expiresAt: Foundation.Date? = nil,
-                id: Components.Schemas.ApprovalId? = nil,
-                kind: Components.Schemas.ApprovalKind? = nil,
-                person: Components.Schemas.MemberId? = nil,
-                state: Components.Schemas.ApprovalState? = nil,
-                summary: Swift.String? = nil
-            ) {
-                self.expiresAt = expiresAt
-                self.id = id
-                self.kind = kind
-                self.person = person
-                self.state = state
-                self.summary = summary
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case expiresAt
-                case id
-                case kind
-                case person
-                case state
-                case summary
-            }
-        }
         /// Known values: TIER_UNSPECIFIED, TIER_OFFICIAL, TIER_VERIFIED, TIER_COMMUNITY
         ///
         /// - Remark: Generated from `#/components/schemas/ApprovalTier`.
@@ -3429,6 +3380,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Call/post`.
             internal var post: Components.Schemas.PostId?
+            /// Its shares (VOICE-30, docs/dev/call-video.md): the live ones while it's live, every one once it has ended. Core keeps who shared what and when, never a frame.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Call/shares`.
+            internal var shares: [Components.Schemas.CallShare]?
             /// - Remark: Generated from `#/components/schemas/Call/startedAt`.
             internal var startedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Call/startedBy`.
@@ -3451,6 +3406,7 @@ extension Components {
             ///   - machine: The machine whose node hosts it.
             ///   - members: Who's in it now, only as its node reports them (ReportCall): a person once a device of theirs has attached its call pane, an agent once its live session has joined. Empty once it has ended.
             ///   - post: Its card: a post in its thread, live while the call is, then with its transcript once it has ended.
+            ///   - shares: Its shares (VOICE-30, docs/dev/call-video.md): the live ones while it's live, every one once it has ended. Core keeps who shared what and when, never a frame.
             ///   - startedAt:
             ///   - startedBy:
             ///   - state:
@@ -3465,6 +3421,7 @@ extension Components {
                 machine: Components.Schemas.MachineId? = nil,
                 members: [Components.Schemas.CallMember]? = nil,
                 post: Components.Schemas.PostId? = nil,
+                shares: [Components.Schemas.CallShare]? = nil,
                 startedAt: Foundation.Date? = nil,
                 startedBy: Components.Schemas.MemberId? = nil,
                 state: Components.Schemas.CallState? = nil,
@@ -3479,6 +3436,7 @@ extension Components {
                 self.machine = machine
                 self.members = members
                 self.post = post
+                self.shares = shares
                 self.startedAt = startedAt
                 self.startedBy = startedBy
                 self.state = state
@@ -3494,6 +3452,7 @@ extension Components {
                 case machine
                 case members
                 case post
+                case shares
                 case startedAt
                 case startedBy
                 case state
@@ -3767,16 +3726,24 @@ extension Components {
                 case muted
             }
         }
-        /// An agent's live session in a call hosted on another machine (VOICE-23, docs/dev/calls.md "Agents from other machines"). The call's node keeps every sound and voice; the agent's own node runs its session; only these words travel between them, through core, which keeps none of them. They're the extension protocol's agents.* calls and notifications (call.md, "Live sessions"), carried across. join, say, interrupt and leave are the host's; joined, text, tool, turn and left the agent's node's; left is core's too. Core drops a frame from the wrong side, for a call that isn't live, or for an agent it wasn't asked to bring in, and answers the sender with left.
+        /// An agent's live session in a call hosted on another machine (VOICE-23, docs/dev/calls.md "Agents from other machines"). The call's node keeps every sound and voice; the agent's own node runs its session; only these words travel between them, through core, which keeps none of them. They're the extension protocol's agents.* calls and notifications (call.md, "Live sessions"), carried across. join, say, interrupt and leave are the host's; joined, text, tool, turn and left the agent's node's; left is core's too. Core drops a frame from the wrong side, for a call that isn't live, or for an agent it wasn't asked to bring in, and answers the sender with left. Direct first (VOICE-28, calls.md "The direct path"): the host's join carries its own direct path and a secret for the session. The agent's node dials it over iroh and opens one stream for the session, and from then on both send the session's frames there, as length-prefixed binary CallRelayFrames, not through core. Every frame a node sends is numbered (`n`) and kept until the other side acks it, so when a direct stream drops (or never comes up), each side resends what wasn't acked through core, and the receiver takes each frame once, in order.
         ///
         /// - Remark: Generated from `#/components/schemas/CallRelayFrame`.
         internal struct CallRelayFrame: Codable, Hashable, Sendable {
+            /// On a direct stream only, either side: the highest n it has taken in order, at least every 200 ms while frames come. The sender lets go of every frame up to it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrame/ack`.
+            internal var ack: Components.Schemas.CallRelayFrameAck?
             /// The agent, by handle.
             ///
             /// - Remark: Generated from `#/components/schemas/CallRelayFrame/agent`.
             internal var agent: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CallRelayFrame/call`.
             internal var call: Components.Schemas.CallId
+            /// On a direct stream only, the agent's node's first: which session it's for (call, agent) and its secret.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrame/hello`.
+            internal var hello: Components.Schemas.CallRelayFrameHello?
             /// Stop what it's saying (agents.interrupt).
             ///
             /// - Remark: Generated from `#/components/schemas/CallRelayFrame/interrupt`.
@@ -3797,6 +3764,18 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CallRelayFrame/left`.
             internal var left: Components.Schemas.CallRelayFrameLeft?
+            /// On a direct stream only, the agent's node's: the agent asks to see what's shared now (its `look` tool).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrame/look`.
+            internal var look: Components.Schemas.CallRelayFrameLook?
+            /// On a direct stream only, the host's answer to a look.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrame/looked`.
+            internal var looked: Components.Schemas.CallRelayFrameLooked?
+            /// The sending node's count of its frames in this session, from 1, on whichever path it goes: a receiver takes each n once and in order, holding one that's ahead until the gap fills. 0 for core's own (its left).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrame/n`.
+            internal var n: Swift.String?
             /// What it hears (agents.say).
             ///
             /// - Remark: Generated from `#/components/schemas/CallRelayFrame/say`.
@@ -3816,81 +3795,147 @@ extension Components {
             /// Creates a new `CallRelayFrame`.
             ///
             /// - Parameters:
+            ///   - ack: On a direct stream only, either side: the highest n it has taken in order, at least every 200 ms while frames come. The sender lets go of every frame up to it.
             ///   - agent: The agent, by handle.
             ///   - call:
+            ///   - hello: On a direct stream only, the agent's node's first: which session it's for (call, agent) and its secret.
             ///   - interrupt: Stop what it's saying (agents.interrupt).
             ///   - join: Start its live session for this call (agents.join).
             ///   - joined: It's in: the run its node started, and its voice.
             ///   - leave: End its session (agents.leave).
             ///   - left: Its session is gone: always the last for it. Core sends one when either node goes off the stream, or it dropped a frame.
+            ///   - look: On a direct stream only, the agent's node's: the agent asks to see what's shared now (its `look` tool).
+            ///   - looked: On a direct stream only, the host's answer to a look.
+            ///   - n: The sending node's count of its frames in this session, from 1, on whichever path it goes: a receiver takes each n once and in order, holding one that's ahead until the gap fills. 0 for core's own (its left).
             ///   - say: What it hears (agents.say).
             ///   - text: Its words as they stream (agents.text).
             ///   - tool: A tool call began or ended (agents.tool).
             ///   - turn: A turn ended (agents.turn).
             internal init(
+                ack: Components.Schemas.CallRelayFrameAck? = nil,
                 agent: Swift.String? = nil,
                 call: Components.Schemas.CallId,
+                hello: Components.Schemas.CallRelayFrameHello? = nil,
                 interrupt: Components.Schemas.CallRelayFrameInterrupt? = nil,
                 join: Components.Schemas.CallRelayFrameJoin? = nil,
                 joined: Components.Schemas.CallRelayFrameJoined? = nil,
                 leave: Components.Schemas.CallRelayFrameLeave? = nil,
                 left: Components.Schemas.CallRelayFrameLeft? = nil,
+                look: Components.Schemas.CallRelayFrameLook? = nil,
+                looked: Components.Schemas.CallRelayFrameLooked? = nil,
+                n: Swift.String? = nil,
                 say: Components.Schemas.CallRelayFrameSay? = nil,
                 text: Components.Schemas.CallRelayFrameText? = nil,
                 tool: Components.Schemas.CallRelayFrameTool? = nil,
                 turn: Components.Schemas.CallRelayFrameTurn? = nil
             ) {
+                self.ack = ack
                 self.agent = agent
                 self.call = call
+                self.hello = hello
                 self.interrupt = interrupt
                 self.join = join
                 self.joined = joined
                 self.leave = leave
                 self.left = left
+                self.look = look
+                self.looked = looked
+                self.n = n
                 self.say = say
                 self.text = text
                 self.tool = tool
                 self.turn = turn
             }
             internal enum CodingKeys: String, CodingKey {
+                case ack
                 case agent
                 case call
+                case hello
                 case interrupt
                 case join
                 case joined
                 case leave
                 case left
+                case look
+                case looked
+                case n
                 case say
                 case text
                 case tool
                 case turn
             }
         }
+        /// - Remark: Generated from `#/components/schemas/CallRelayFrameAck`.
+        internal struct CallRelayFrameAck: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameAck/n`.
+            internal var n: Swift.String?
+            /// Creates a new `CallRelayFrameAck`.
+            ///
+            /// - Parameters:
+            ///   - n:
+            internal init(n: Swift.String? = nil) {
+                self.n = n
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case n
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CallRelayFrameHello`.
+        internal struct CallRelayFrameHello: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameHello/secret`.
+            internal var secret: Swift.String?
+            /// Creates a new `CallRelayFrameHello`.
+            ///
+            /// - Parameters:
+            ///   - secret:
+            internal init(secret: Swift.String? = nil) {
+                self.secret = secret
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case secret
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/CallRelayFrameInterrupt`.
         internal typealias CallRelayFrameInterrupt = OpenAPIRuntime.OpenAPIObjectContainer
         /// - Remark: Generated from `#/components/schemas/CallRelayFrameJoin`.
         internal struct CallRelayFrameJoin: Codable, Hashable, Sendable {
+            /// The host's own direct path, for the agent's node to dial: its iroh id, addresses and relay. Unset: the session stays on core.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameJoin/direct`.
+            internal var direct: Components.Schemas.DirectPath?
             /// low, medium, high, xhigh or max: a string, so a later level reaches an older reader.
             ///
             /// - Remark: Generated from `#/components/schemas/CallRelayFrameJoin/effort`.
             internal var effort: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CallRelayFrameJoin/instructions`.
             internal var instructions: Swift.String?
+            /// 32 random bytes the host makes for this session, which the agent's node presents in its hello. It travels only host → core → agent's node, on their streams to core; core passes it on and keeps none of it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameJoin/secret`.
+            internal var secret: Swift.String?
             /// Creates a new `CallRelayFrameJoin`.
             ///
             /// - Parameters:
+            ///   - direct: The host's own direct path, for the agent's node to dial: its iroh id, addresses and relay. Unset: the session stays on core.
             ///   - effort: low, medium, high, xhigh or max: a string, so a later level reaches an older reader.
             ///   - instructions:
+            ///   - secret: 32 random bytes the host makes for this session, which the agent's node presents in its hello. It travels only host → core → agent's node, on their streams to core; core passes it on and keeps none of it.
             internal init(
+                direct: Components.Schemas.DirectPath? = nil,
                 effort: Swift.String? = nil,
-                instructions: Swift.String? = nil
+                instructions: Swift.String? = nil,
+                secret: Swift.String? = nil
             ) {
+                self.direct = direct
                 self.effort = effort
                 self.instructions = instructions
+                self.secret = secret
             }
             internal enum CodingKeys: String, CodingKey {
+                case direct
                 case effort
                 case instructions
+                case secret
             }
         }
         /// - Remark: Generated from `#/components/schemas/CallRelayFrameJoined`.
@@ -3955,19 +4000,159 @@ extension Components {
                 case seq
             }
         }
+        /// - Remark: Generated from `#/components/schemas/CallRelayFrameLook`.
+        internal struct CallRelayFrameLook: Codable, Hashable, Sendable {
+            /// The asking frame's own number to answer: the Looked carries it back.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameLook/id`.
+            internal var id: Swift.String?
+            /// A part of the newest full-size frame, as fractions of it, to read what's small; unset: the whole frame.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameLook/region`.
+            internal var region: Components.Schemas.CallRelayFrameRegion?
+            /// Only this share; unset: every live share.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameLook/share`.
+            internal var share: Components.Schemas.CallShareId?
+            /// Creates a new `CallRelayFrameLook`.
+            ///
+            /// - Parameters:
+            ///   - id: The asking frame's own number to answer: the Looked carries it back.
+            ///   - region: A part of the newest full-size frame, as fractions of it, to read what's small; unset: the whole frame.
+            ///   - share: Only this share; unset: every live share.
+            internal init(
+                id: Swift.String? = nil,
+                region: Components.Schemas.CallRelayFrameRegion? = nil,
+                share: Components.Schemas.CallShareId? = nil
+            ) {
+                self.id = id
+                self.region = region
+                self.share = share
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case region
+                case share
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CallRelayFrameLooked`.
+        internal struct CallRelayFrameLooked: Codable, Hashable, Sendable {
+            /// Why there's nothing to show: "nothing is shared", "too soon: one look every 2 s", "no such share".
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameLooked/error`.
+            internal var error: Swift.String?
+            /// The look it answers.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameLooked/id`.
+            internal var id: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameLooked/shown`.
+            internal var shown: [Components.Schemas.CallRelayFrameShown]?
+            /// Creates a new `CallRelayFrameLooked`.
+            ///
+            /// - Parameters:
+            ///   - error: Why there's nothing to show: "nothing is shared", "too soon: one look every 2 s", "no such share".
+            ///   - id: The look it answers.
+            ///   - shown:
+            internal init(
+                error: Swift.String? = nil,
+                id: Swift.String? = nil,
+                shown: [Components.Schemas.CallRelayFrameShown]? = nil
+            ) {
+                self.error = error
+                self.id = id
+                self.shown = shown
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case error
+                case id
+                case shown
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CallRelayFrameRegion`.
+        internal struct CallRelayFrameRegion: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameRegion/h`.
+            internal var h: Swift.Double?
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameRegion/w`.
+            internal var w: Swift.Double?
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameRegion/x`.
+            internal var x: Swift.Double?
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameRegion/y`.
+            internal var y: Swift.Double?
+            /// Creates a new `CallRelayFrameRegion`.
+            ///
+            /// - Parameters:
+            ///   - h:
+            ///   - w:
+            ///   - x:
+            ///   - y:
+            internal init(
+                h: Swift.Double? = nil,
+                w: Swift.Double? = nil,
+                x: Swift.Double? = nil,
+                y: Swift.Double? = nil
+            ) {
+                self.h = h
+                self.w = w
+                self.x = x
+                self.y = y
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case h
+                case w
+                case x
+                case y
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/CallRelayFrameSay`.
         internal struct CallRelayFrameSay: Codable, Hashable, Sendable {
+            /// What's shared in the call, before the words (VOICE-30, docs/dev/call-video.md): a caption for each share, with its frame when this agent hasn't seen it. On a direct stream only: the host never sends one with any through core, a resend after falling back included (it sends the words with one line instead), and core drops one that has any.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameSay/shown`.
+            internal var shown: [Components.Schemas.CallRelayFrameShown]?
             /// - Remark: Generated from `#/components/schemas/CallRelayFrameSay/text`.
             internal var text: Swift.String?
             /// Creates a new `CallRelayFrameSay`.
             ///
             /// - Parameters:
+            ///   - shown: What's shared in the call, before the words (VOICE-30, docs/dev/call-video.md): a caption for each share, with its frame when this agent hasn't seen it. On a direct stream only: the host never sends one with any through core, a resend after falling back included (it sends the words with one line instead), and core drops one that has any.
             ///   - text:
-            internal init(text: Swift.String? = nil) {
+            internal init(
+                shown: [Components.Schemas.CallRelayFrameShown]? = nil,
+                text: Swift.String? = nil
+            ) {
+                self.shown = shown
                 self.text = text
             }
             internal enum CodingKeys: String, CodingKey {
+                case shown
                 case text
+            }
+        }
+        /// One share as the agent sees it: its caption (`[James's screen, "Display 1", as they spoke at 12:03:05]`, or `[James's screen: unchanged since you last saw it]`), and the frame, when one goes with it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallRelayFrameShown`.
+        internal struct CallRelayFrameShown: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameShown/caption`.
+            internal var caption: Swift.String?
+            /// One JPEG, scaled to at most 1280 px on its long edge.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameShown/jpeg`.
+            internal var jpeg: Swift.String?
+            /// Creates a new `CallRelayFrameShown`.
+            ///
+            /// - Parameters:
+            ///   - caption:
+            ///   - jpeg: One JPEG, scaled to at most 1280 px on its long edge.
+            internal init(
+                caption: Swift.String? = nil,
+                jpeg: Swift.String? = nil
+            ) {
+                self.caption = caption
+                self.jpeg = jpeg
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case caption
+                case jpeg
             }
         }
         /// text, tool, turn and left carry the session's own seq (one count for its notifications, from 0): the engine puts them back in order by it, so core passes each on as it comes.
@@ -4053,6 +4238,169 @@ extension Components {
                 case interrupted
                 case seq
                 case text
+            }
+        }
+        /// One share in a call: a person's camera, a screen or window of theirs, or a video pane they have open, shown on every device in it and to its agents (VOICE-30, docs/dev/call-video.md). Its frames go from the sharer's device up its call pane to the call's node, and from there to the call's other devices and agents; core never sees one.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallShare`.
+        internal struct CallShare: Codable, Hashable, Sendable {
+            /// Why it ended, once it has.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallShare/endReason`.
+            internal var endReason: Components.Schemas.CallShareEndReason?
+            /// Unset while it's on.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallShare/endedAt`.
+            internal var endedAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/CallShare/id`.
+            internal var id: Components.Schemas.CallShareId?
+            /// - Remark: Generated from `#/components/schemas/CallShare/kind`.
+            internal var kind: Components.Schemas.CallShareKind?
+            /// When the call's node had its first frame (ReportCallShare). Unset until then.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallShare/liveAt`.
+            internal var liveAt: Foundation.Date?
+            /// Who shares it: a person in the call.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallShare/member`.
+            internal var member: Components.Schemas.MemberId?
+            /// Its number on the wire: a share frame's share_no, unique within its call, never used again in it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallShare/no`.
+            internal var no: Swift.Int64?
+            /// KIND_PANE: the video pane shown.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallShare/pane`.
+            internal var pane: Components.Schemas.PaneId?
+            /// - Remark: Generated from `#/components/schemas/CallShare/startedAt`.
+            internal var startedAt: Foundation.Date?
+            /// What it is, as the sharer's device names it: "MacBook Pro Camera", "Display 1", "Safari: pointman.ai".
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallShare/title`.
+            internal var title: Swift.String?
+            /// Creates a new `CallShare`.
+            ///
+            /// - Parameters:
+            ///   - endReason: Why it ended, once it has.
+            ///   - endedAt: Unset while it's on.
+            ///   - id:
+            ///   - kind:
+            ///   - liveAt: When the call's node had its first frame (ReportCallShare). Unset until then.
+            ///   - member: Who shares it: a person in the call.
+            ///   - no: Its number on the wire: a share frame's share_no, unique within its call, never used again in it.
+            ///   - pane: KIND_PANE: the video pane shown.
+            ///   - startedAt:
+            ///   - title: What it is, as the sharer's device names it: "MacBook Pro Camera", "Display 1", "Safari: pointman.ai".
+            internal init(
+                endReason: Components.Schemas.CallShareEndReason? = nil,
+                endedAt: Foundation.Date? = nil,
+                id: Components.Schemas.CallShareId? = nil,
+                kind: Components.Schemas.CallShareKind? = nil,
+                liveAt: Foundation.Date? = nil,
+                member: Components.Schemas.MemberId? = nil,
+                no: Swift.Int64? = nil,
+                pane: Components.Schemas.PaneId? = nil,
+                startedAt: Foundation.Date? = nil,
+                title: Swift.String? = nil
+            ) {
+                self.endReason = endReason
+                self.endedAt = endedAt
+                self.id = id
+                self.kind = kind
+                self.liveAt = liveAt
+                self.member = member
+                self.no = no
+                self.pane = pane
+                self.startedAt = startedAt
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case endReason
+                case endedAt
+                case id
+                case kind
+                case liveAt
+                case member
+                case no
+                case pane
+                case startedAt
+                case title
+            }
+        }
+        /// Known values: END_REASON_UNSPECIFIED, END_REASON_STOPPED, END_REASON_LEFT, END_REASON_PANE_CLOSED, END_REASON_CALL_ENDED, END_REASON_NO_FRAMES
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallShareEndReason`.
+        internal typealias CallShareEndReason = Swift.String
+        /// A share in a call: a person's camera, screen or video pane, shown to everyone in it and its agents (VOICE-30, docs/dev/call-video.md): call_shares' number.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallShareId`.
+        internal struct CallShareId: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallShareId/value`.
+            internal var value: Swift.String?
+            /// Creates a new `CallShareId`.
+            ///
+            /// - Parameters:
+            ///   - value:
+            internal init(value: Swift.String? = nil) {
+                self.value = value
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case value
+            }
+        }
+        /// Known values: KIND_UNSPECIFIED, KIND_CAMERA, KIND_SCREEN, KIND_PANE
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallShareKind`.
+        internal typealias CallShareKind = Swift.String
+        /// call.share: a person shares in a call it hosts (StartCallShare, VOICE-30, docs/dev/call-video.md). Their device's call pane then sends its frames under `no`; the node takes them only from that person's panes, sends the `share` event on the first, and reports it (ReportCallShare): live, or ended when none comes within 15 s.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallShareParams`.
+        internal struct CallShareParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallShareParams/call`.
+            internal var call: Components.Schemas.CallId
+            /// - Remark: Generated from `#/components/schemas/CallShareParams/kind`.
+            internal var kind: Components.Schemas.CallShareKind?
+            /// Who shares it, by handle.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallShareParams/member`.
+            internal var member: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CallShareParams/no`.
+            internal var no: Swift.Int64?
+            /// - Remark: Generated from `#/components/schemas/CallShareParams/share`.
+            internal var share: Components.Schemas.CallShareId
+            /// - Remark: Generated from `#/components/schemas/CallShareParams/title`.
+            internal var title: Swift.String?
+            /// Creates a new `CallShareParams`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - kind:
+            ///   - member: Who shares it, by handle.
+            ///   - no:
+            ///   - share:
+            ///   - title:
+            internal init(
+                call: Components.Schemas.CallId,
+                kind: Components.Schemas.CallShareKind? = nil,
+                member: Swift.String? = nil,
+                no: Swift.Int64? = nil,
+                share: Components.Schemas.CallShareId,
+                title: Swift.String? = nil
+            ) {
+                self.call = call
+                self.kind = kind
+                self.member = member
+                self.no = no
+                self.share = share
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case kind
+                case member
+                case no
+                case share
+                case title
             }
         }
         /// call.show: show something on every device in the call, under the face of whoever showed it (the `block` event).
@@ -4157,61 +4505,29 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/CallState`.
         internal typealias CallState = Swift.String
-        /// What a call's chip draws (MB-659): its thread, its state, who's in it now (or was, once it's ended) and when.
+        /// call.unshare: a share in a call it hosts ended (stopped, its person left, its pane closed): the node drops its frames and sends the `share {on: false}` event.
         ///
-        /// - Remark: Generated from `#/components/schemas/CallSummary`.
-        internal struct CallSummary: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/CallSummary/endReason`.
-            internal var endReason: Components.Schemas.CallEndReason?
-            /// - Remark: Generated from `#/components/schemas/CallSummary/endedAt`.
-            internal var endedAt: Foundation.Date?
-            /// - Remark: Generated from `#/components/schemas/CallSummary/id`.
-            internal var id: Components.Schemas.CallId?
-            /// Who's in it now while it's live; everyone who was, once it's ended (an ended call nobody joined was missed).
-            ///
-            /// - Remark: Generated from `#/components/schemas/CallSummary/members`.
-            internal var members: [Components.Schemas.MemberId]?
-            /// - Remark: Generated from `#/components/schemas/CallSummary/startedAt`.
-            internal var startedAt: Foundation.Date?
-            /// - Remark: Generated from `#/components/schemas/CallSummary/state`.
-            internal var state: Components.Schemas.CallState?
-            /// - Remark: Generated from `#/components/schemas/CallSummary/thread`.
-            internal var thread: Components.Schemas.ThreadId?
-            /// Creates a new `CallSummary`.
+        /// - Remark: Generated from `#/components/schemas/CallUnshareParams`.
+        internal struct CallUnshareParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallUnshareParams/call`.
+            internal var call: Components.Schemas.CallId
+            /// - Remark: Generated from `#/components/schemas/CallUnshareParams/share`.
+            internal var share: Components.Schemas.CallShareId
+            /// Creates a new `CallUnshareParams`.
             ///
             /// - Parameters:
-            ///   - endReason:
-            ///   - endedAt:
-            ///   - id:
-            ///   - members: Who's in it now while it's live; everyone who was, once it's ended (an ended call nobody joined was missed).
-            ///   - startedAt:
-            ///   - state:
-            ///   - thread:
+            ///   - call:
+            ///   - share:
             internal init(
-                endReason: Components.Schemas.CallEndReason? = nil,
-                endedAt: Foundation.Date? = nil,
-                id: Components.Schemas.CallId? = nil,
-                members: [Components.Schemas.MemberId]? = nil,
-                startedAt: Foundation.Date? = nil,
-                state: Components.Schemas.CallState? = nil,
-                thread: Components.Schemas.ThreadId? = nil
+                call: Components.Schemas.CallId,
+                share: Components.Schemas.CallShareId
             ) {
-                self.endReason = endReason
-                self.endedAt = endedAt
-                self.id = id
-                self.members = members
-                self.startedAt = startedAt
-                self.state = state
-                self.thread = thread
+                self.call = call
+                self.share = share
             }
             internal enum CodingKeys: String, CodingKey {
-                case endReason
-                case endedAt
-                case id
-                case members
-                case startedAt
-                case state
-                case thread
+                case call
+                case share
             }
         }
         /// - Remark: Generated from `#/components/schemas/CancelFrame`.
@@ -12759,51 +13075,6 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/ExtensionState`.
         internal typealias ExtensionState = Swift.String
-        /// What an extension's chip draws (MB-659): its name, its state in the reader's workspace (ready: on; available: not added), its version, and a newer one waiting.
-        ///
-        /// - Remark: Generated from `#/components/schemas/ExtensionSummary`.
-        internal struct ExtensionSummary: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/ExtensionSummary/id`.
-            internal var id: Components.Schemas.ExtensionId?
-            /// - Remark: Generated from `#/components/schemas/ExtensionSummary/name`.
-            internal var name: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/ExtensionSummary/state`.
-            internal var state: Components.Schemas.ExtensionState?
-            /// A newer version waiting to be installed; unset when it has the newest.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ExtensionSummary/update`.
-            internal var update: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/ExtensionSummary/version`.
-            internal var version: Swift.String?
-            /// Creates a new `ExtensionSummary`.
-            ///
-            /// - Parameters:
-            ///   - id:
-            ///   - name:
-            ///   - state:
-            ///   - update: A newer version waiting to be installed; unset when it has the newest.
-            ///   - version:
-            internal init(
-                id: Components.Schemas.ExtensionId? = nil,
-                name: Swift.String? = nil,
-                state: Components.Schemas.ExtensionState? = nil,
-                update: Swift.String? = nil,
-                version: Swift.String? = nil
-            ) {
-                self.id = id
-                self.name = name
-                self.state = state
-                self.update = update
-                self.version = version
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case id
-                case name
-                case state
-                case update
-                case version
-            }
-        }
         /// - Remark: Generated from `#/components/schemas/File`.
         internal struct File: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/File/audio`.
@@ -16558,43 +16829,6 @@ extension Components {
                 case value
             }
         }
-        /// What an initiative's chip draws (MB-659), as an epic's: its ref, title and state.
-        ///
-        /// - Remark: Generated from `#/components/schemas/InitiativeSummary`.
-        internal struct InitiativeSummary: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/InitiativeSummary/id`.
-            internal var id: Components.Schemas.InitiativeId?
-            /// - Remark: Generated from `#/components/schemas/InitiativeSummary/ref`.
-            internal var ref: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/InitiativeSummary/state`.
-            internal var state: Components.Schemas.State?
-            /// - Remark: Generated from `#/components/schemas/InitiativeSummary/title`.
-            internal var title: Swift.String?
-            /// Creates a new `InitiativeSummary`.
-            ///
-            /// - Parameters:
-            ///   - id:
-            ///   - ref:
-            ///   - state:
-            ///   - title:
-            internal init(
-                id: Components.Schemas.InitiativeId? = nil,
-                ref: Swift.String? = nil,
-                state: Components.Schemas.State? = nil,
-                title: Swift.String? = nil
-            ) {
-                self.id = id
-                self.ref = ref
-                self.state = state
-                self.title = title
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case id
-                case ref
-                case state
-                case title
-            }
-        }
         /// - Remark: Generated from `#/components/schemas/Input`.
         internal struct Input: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Input/actions`.
@@ -17250,10 +17484,14 @@ extension Components {
             internal var callInvite: Components.Schemas.CallInviteParams?
             /// - Remark: Generated from `#/components/schemas/JobParams/callMember`.
             internal var callMember: Components.Schemas.CallMemberParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/callShare`.
+            internal var callShare: Components.Schemas.CallShareParams?
             /// - Remark: Generated from `#/components/schemas/JobParams/callShow`.
             internal var callShow: Components.Schemas.CallShowParams?
             /// - Remark: Generated from `#/components/schemas/JobParams/callStart`.
             internal var callStart: Components.Schemas.CallStartParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/callUnshare`.
+            internal var callUnshare: Components.Schemas.CallUnshareParams?
             /// - Remark: Generated from `#/components/schemas/JobParams/credentialCode`.
             internal var credentialCode: Components.Schemas.CredentialCodeParams?
             /// - Remark: Generated from `#/components/schemas/JobParams/credentialSignIn`.
@@ -17331,8 +17569,10 @@ extension Components {
             ///   - callEnd:
             ///   - callInvite:
             ///   - callMember:
+            ///   - callShare:
             ///   - callShow:
             ///   - callStart:
+            ///   - callUnshare:
             ///   - credentialCode:
             ///   - credentialSignIn:
             ///   - credentialWait:
@@ -17374,8 +17614,10 @@ extension Components {
                 callEnd: Components.Schemas.CallEndParams? = nil,
                 callInvite: Components.Schemas.CallInviteParams? = nil,
                 callMember: Components.Schemas.CallMemberParams? = nil,
+                callShare: Components.Schemas.CallShareParams? = nil,
                 callShow: Components.Schemas.CallShowParams? = nil,
                 callStart: Components.Schemas.CallStartParams? = nil,
+                callUnshare: Components.Schemas.CallUnshareParams? = nil,
                 credentialCode: Components.Schemas.CredentialCodeParams? = nil,
                 credentialSignIn: Components.Schemas.CredentialSignInParams? = nil,
                 credentialWait: Components.Schemas.CredentialWaitParams? = nil,
@@ -17417,8 +17659,10 @@ extension Components {
                 self.callEnd = callEnd
                 self.callInvite = callInvite
                 self.callMember = callMember
+                self.callShare = callShare
                 self.callShow = callShow
                 self.callStart = callStart
+                self.callUnshare = callUnshare
                 self.credentialCode = credentialCode
                 self.credentialSignIn = credentialSignIn
                 self.credentialWait = credentialWait
@@ -17461,8 +17705,10 @@ extension Components {
                 case callEnd
                 case callInvite
                 case callMember
+                case callShare
                 case callShow
                 case callStart
+                case callUnshare
                 case credentialCode
                 case credentialSignIn
                 case credentialWait
@@ -17714,61 +17960,6 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/JobState`.
         internal typealias JobState = Swift.String
-        /// What a job's chip draws (MB-659): its kind, state and progress, and where it runs.
-        ///
-        /// - Remark: Generated from `#/components/schemas/JobSummary`.
-        internal struct JobSummary: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/JobSummary/id`.
-            internal var id: Components.Schemas.JobId?
-            /// - Remark: Generated from `#/components/schemas/JobSummary/kind`.
-            internal var kind: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/JobSummary/machine`.
-            internal var machine: Components.Schemas.MachineId?
-            /// - Remark: Generated from `#/components/schemas/JobSummary/message`.
-            internal var message: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/JobSummary/progress`.
-            internal var progress: Swift.Double?
-            /// - Remark: Generated from `#/components/schemas/JobSummary/state`.
-            internal var state: Components.Schemas.JobState?
-            /// - Remark: Generated from `#/components/schemas/JobSummary/updatedAt`.
-            internal var updatedAt: Foundation.Date?
-            /// Creates a new `JobSummary`.
-            ///
-            /// - Parameters:
-            ///   - id:
-            ///   - kind:
-            ///   - machine:
-            ///   - message:
-            ///   - progress:
-            ///   - state:
-            ///   - updatedAt:
-            internal init(
-                id: Components.Schemas.JobId? = nil,
-                kind: Swift.String? = nil,
-                machine: Components.Schemas.MachineId? = nil,
-                message: Swift.String? = nil,
-                progress: Swift.Double? = nil,
-                state: Components.Schemas.JobState? = nil,
-                updatedAt: Foundation.Date? = nil
-            ) {
-                self.id = id
-                self.kind = kind
-                self.machine = machine
-                self.message = message
-                self.progress = progress
-                self.state = state
-                self.updatedAt = updatedAt
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case id
-                case kind
-                case machine
-                case message
-                case progress
-                case state
-                case updatedAt
-            }
-        }
         /// - Remark: Generated from `#/components/schemas/JoinCallRequest`.
         internal struct JoinCallRequest: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/JoinCallRequest/call`.
@@ -18263,140 +18454,60 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/Linked`.
         internal struct Linked: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/Linked/approvals`.
-            internal var approvals: [Components.Schemas.ApprovalSummary]?
-            /// - Remark: Generated from `#/components/schemas/Linked/calls`.
-            internal var calls: [Components.Schemas.CallSummary]?
             /// - Remark: Generated from `#/components/schemas/Linked/channels`.
             internal var channels: [Components.Schemas.ChannelSummary]?
             /// - Remark: Generated from `#/components/schemas/Linked/epics`.
             internal var epics: [Components.Schemas.EpicSummary]?
-            /// - Remark: Generated from `#/components/schemas/Linked/extensions`.
-            internal var extensions: [Components.Schemas.ExtensionSummary]?
             /// - Remark: Generated from `#/components/schemas/Linked/files`.
             internal var files: [Components.Schemas.FileSummary]?
-            /// MB-659: every other kind a person can open, each with its resource's own state.
-            ///
-            /// - Remark: Generated from `#/components/schemas/Linked/initiatives`.
-            internal var initiatives: [Components.Schemas.InitiativeSummary]?
-            /// - Remark: Generated from `#/components/schemas/Linked/jobs`.
-            internal var jobs: [Components.Schemas.JobSummary]?
-            /// - Remark: Generated from `#/components/schemas/Linked/machines`.
-            internal var machines: [Components.Schemas.MachineSummary]?
             /// - Remark: Generated from `#/components/schemas/Linked/members`.
             internal var members: [Components.Schemas.MemberSummary]?
-            /// - Remark: Generated from `#/components/schemas/Linked/milestones`.
-            internal var milestones: [Components.Schemas.MilestoneSummary]?
-            /// - Remark: Generated from `#/components/schemas/Linked/needRecords`.
-            internal var needRecords: [Components.Schemas.NeedRecordSummary]?
-            /// - Remark: Generated from `#/components/schemas/Linked/panes`.
-            internal var panes: [Components.Schemas.PaneSummary]?
             /// - Remark: Generated from `#/components/schemas/Linked/posts`.
             internal var posts: [Components.Schemas.PostSummary]?
             /// - Remark: Generated from `#/components/schemas/Linked/projects`.
             internal var projects: [Components.Schemas.ProjectSummary]?
-            /// - Remark: Generated from `#/components/schemas/Linked/runs`.
-            internal var runs: [Components.Schemas.RunSummary]?
-            /// - Remark: Generated from `#/components/schemas/Linked/secrets`.
-            internal var secrets: [Components.Schemas.SecretSummary]?
-            /// - Remark: Generated from `#/components/schemas/Linked/sprints`.
-            internal var sprints: [Components.Schemas.SprintSummary]?
             /// - Remark: Generated from `#/components/schemas/Linked/tasks`.
             internal var tasks: [Components.Schemas.TaskSummary]?
-            /// - Remark: Generated from `#/components/schemas/Linked/terminals`.
-            internal var terminals: [Components.Schemas.TerminalSummary]?
             /// - Remark: Generated from `#/components/schemas/Linked/threads`.
             internal var threads: [Components.Schemas.ThreadSummary]?
             /// Creates a new `Linked`.
             ///
             /// - Parameters:
-            ///   - approvals:
-            ///   - calls:
             ///   - channels:
             ///   - epics:
-            ///   - extensions:
             ///   - files:
-            ///   - initiatives: MB-659: every other kind a person can open, each with its resource's own state.
-            ///   - jobs:
-            ///   - machines:
             ///   - members:
-            ///   - milestones:
-            ///   - needRecords:
-            ///   - panes:
             ///   - posts:
             ///   - projects:
-            ///   - runs:
-            ///   - secrets:
-            ///   - sprints:
             ///   - tasks:
-            ///   - terminals:
             ///   - threads:
             internal init(
-                approvals: [Components.Schemas.ApprovalSummary]? = nil,
-                calls: [Components.Schemas.CallSummary]? = nil,
                 channels: [Components.Schemas.ChannelSummary]? = nil,
                 epics: [Components.Schemas.EpicSummary]? = nil,
-                extensions: [Components.Schemas.ExtensionSummary]? = nil,
                 files: [Components.Schemas.FileSummary]? = nil,
-                initiatives: [Components.Schemas.InitiativeSummary]? = nil,
-                jobs: [Components.Schemas.JobSummary]? = nil,
-                machines: [Components.Schemas.MachineSummary]? = nil,
                 members: [Components.Schemas.MemberSummary]? = nil,
-                milestones: [Components.Schemas.MilestoneSummary]? = nil,
-                needRecords: [Components.Schemas.NeedRecordSummary]? = nil,
-                panes: [Components.Schemas.PaneSummary]? = nil,
                 posts: [Components.Schemas.PostSummary]? = nil,
                 projects: [Components.Schemas.ProjectSummary]? = nil,
-                runs: [Components.Schemas.RunSummary]? = nil,
-                secrets: [Components.Schemas.SecretSummary]? = nil,
-                sprints: [Components.Schemas.SprintSummary]? = nil,
                 tasks: [Components.Schemas.TaskSummary]? = nil,
-                terminals: [Components.Schemas.TerminalSummary]? = nil,
                 threads: [Components.Schemas.ThreadSummary]? = nil
             ) {
-                self.approvals = approvals
-                self.calls = calls
                 self.channels = channels
                 self.epics = epics
-                self.extensions = extensions
                 self.files = files
-                self.initiatives = initiatives
-                self.jobs = jobs
-                self.machines = machines
                 self.members = members
-                self.milestones = milestones
-                self.needRecords = needRecords
-                self.panes = panes
                 self.posts = posts
                 self.projects = projects
-                self.runs = runs
-                self.secrets = secrets
-                self.sprints = sprints
                 self.tasks = tasks
-                self.terminals = terminals
                 self.threads = threads
             }
             internal enum CodingKeys: String, CodingKey {
-                case approvals
-                case calls
                 case channels
                 case epics
-                case extensions
                 case files
-                case initiatives
-                case jobs
-                case machines
                 case members
-                case milestones
-                case needRecords
-                case panes
                 case posts
                 case projects
-                case runs
-                case secrets
-                case sprints
                 case tasks
-                case terminals
                 case threads
             }
         }
@@ -20410,49 +20521,6 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/MachineState`.
         internal typealias MachineState = Swift.String
-        /// What a machine's chip draws (MB-659): its name, its key's approval, and whether its node is there. Core can't tell a Mac asleep from one switched off, or know a node is mid-update: both are offline, with when it was last seen.
-        ///
-        /// - Remark: Generated from `#/components/schemas/MachineSummary`.
-        internal struct MachineSummary: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/MachineSummary/lastSeenAt`.
-            internal var lastSeenAt: Foundation.Date?
-            /// - Remark: Generated from `#/components/schemas/MachineSummary/name`.
-            internal var name: Components.Schemas.MachineId?
-            /// - Remark: Generated from `#/components/schemas/MachineSummary/online`.
-            internal var online: Swift.Bool?
-            /// - Remark: Generated from `#/components/schemas/MachineSummary/platform`.
-            internal var platform: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/MachineSummary/state`.
-            internal var state: Components.Schemas.MachineState?
-            /// Creates a new `MachineSummary`.
-            ///
-            /// - Parameters:
-            ///   - lastSeenAt:
-            ///   - name:
-            ///   - online:
-            ///   - platform:
-            ///   - state:
-            internal init(
-                lastSeenAt: Foundation.Date? = nil,
-                name: Components.Schemas.MachineId? = nil,
-                online: Swift.Bool? = nil,
-                platform: Swift.String? = nil,
-                state: Components.Schemas.MachineState? = nil
-            ) {
-                self.lastSeenAt = lastSeenAt
-                self.name = name
-                self.online = online
-                self.platform = platform
-                self.state = state
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case lastSeenAt
-                case name
-                case online
-                case platform
-                case state
-            }
-        }
         /// mcp.changed: the workspace's MCP servers changed for these agents: the node fetches them again.
         ///
         /// - Remark: Generated from `#/components/schemas/McpChangedParams`.
@@ -21366,49 +21434,6 @@ extension Components {
                 case value
             }
         }
-        /// What a milestone's chip draws (MB-659): pointman://project/KEY?milestone=N opens its project's board at it.
-        ///
-        /// - Remark: Generated from `#/components/schemas/MilestoneSummary`.
-        internal struct MilestoneSummary: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/MilestoneSummary/deadline`.
-            internal var deadline: Components.Schemas.Date?
-            /// - Remark: Generated from `#/components/schemas/MilestoneSummary/id`.
-            internal var id: Components.Schemas.MilestoneId?
-            /// - Remark: Generated from `#/components/schemas/MilestoneSummary/project`.
-            internal var project: Components.Schemas.ProjectId?
-            /// - Remark: Generated from `#/components/schemas/MilestoneSummary/target`.
-            internal var target: Components.Schemas.Date?
-            /// - Remark: Generated from `#/components/schemas/MilestoneSummary/title`.
-            internal var title: Swift.String?
-            /// Creates a new `MilestoneSummary`.
-            ///
-            /// - Parameters:
-            ///   - deadline:
-            ///   - id:
-            ///   - project:
-            ///   - target:
-            ///   - title:
-            internal init(
-                deadline: Components.Schemas.Date? = nil,
-                id: Components.Schemas.MilestoneId? = nil,
-                project: Components.Schemas.ProjectId? = nil,
-                target: Components.Schemas.Date? = nil,
-                title: Swift.String? = nil
-            ) {
-                self.deadline = deadline
-                self.id = id
-                self.project = project
-                self.target = target
-                self.title = title
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case deadline
-                case id
-                case project
-                case target
-                case title
-            }
-        }
         /// An extension an agent's profile needs that isn't on its machine.
         ///
         /// - Remark: Generated from `#/components/schemas/MissingDependency`.
@@ -22067,10 +22092,6 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecord/version`.
             internal var version: Swift.String?
-            /// The workflow that put it there: a needs_you step's card, a draft waiting, or its failing (MB-657).
-            ///
-            /// - Remark: Generated from `#/components/schemas/NeedRecord/workflow`.
-            internal var workflow: Components.Schemas.WorkflowId?
             /// Creates a new `NeedRecord`.
             ///
             /// - Parameters:
@@ -22089,7 +22110,6 @@ extension Components {
             ///   - title: One line.
             ///   - updatedAt:
             ///   - version: Goes up each time it changes: give it when you acknowledge or dismiss it.
-            ///   - workflow: The workflow that put it there: a needs_you step's card, a draft waiting, or its failing (MB-657).
             internal init(
                 action: Components.Schemas.NeedRecordAction? = nil,
                 agent: Components.Schemas.MemberId? = nil,
@@ -22105,8 +22125,7 @@ extension Components {
                 thread: Components.Schemas.ThreadId? = nil,
                 title: Swift.String? = nil,
                 updatedAt: Foundation.Date? = nil,
-                version: Swift.String? = nil,
-                workflow: Components.Schemas.WorkflowId? = nil
+                version: Swift.String? = nil
             ) {
                 self.action = action
                 self.agent = agent
@@ -22123,7 +22142,6 @@ extension Components {
                 self.title = title
                 self.updatedAt = updatedAt
                 self.version = version
-                self.workflow = workflow
             }
             internal enum CodingKeys: String, CodingKey {
                 case action
@@ -22141,7 +22159,6 @@ extension Components {
                 case title
                 case updatedAt
                 case version
-                case workflow
             }
         }
         /// One button: it opens a link, or runs a node's command as the person who taps it.
@@ -22241,49 +22258,6 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/NeedRecordState`.
         internal typealias NeedRecordState = Swift.String
-        /// What a Needs you record's chip draws (MB-659): its title, state and app, and whether the reader took it off their Needs you (dismissed at this version, or a done one seen). Only those it's for see it.
-        ///
-        /// - Remark: Generated from `#/components/schemas/NeedRecordSummary`.
-        internal struct NeedRecordSummary: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/NeedRecordSummary/app`.
-            internal var app: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/NeedRecordSummary/dismissed`.
-            internal var dismissed: Swift.Bool?
-            /// - Remark: Generated from `#/components/schemas/NeedRecordSummary/id`.
-            internal var id: Components.Schemas.NeedRecordId?
-            /// - Remark: Generated from `#/components/schemas/NeedRecordSummary/state`.
-            internal var state: Components.Schemas.NeedRecordState?
-            /// - Remark: Generated from `#/components/schemas/NeedRecordSummary/title`.
-            internal var title: Swift.String?
-            /// Creates a new `NeedRecordSummary`.
-            ///
-            /// - Parameters:
-            ///   - app:
-            ///   - dismissed:
-            ///   - id:
-            ///   - state:
-            ///   - title:
-            internal init(
-                app: Swift.String? = nil,
-                dismissed: Swift.Bool? = nil,
-                id: Components.Schemas.NeedRecordId? = nil,
-                state: Components.Schemas.NeedRecordState? = nil,
-                title: Swift.String? = nil
-            ) {
-                self.app = app
-                self.dismissed = dismissed
-                self.id = id
-                self.state = state
-                self.title = title
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case app
-                case dismissed
-                case id
-                case state
-                case title
-            }
-        }
         /// What's waiting on you: a decision put to you, an agent's question or request, or a run your post woke that's stuck or lost its machine. What Needs you lists, newest first, beside its records.
         ///
         /// - Remark: Generated from `#/components/schemas/NeedsYouItem`.
@@ -23436,62 +23410,30 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/ObjectId`.
         internal struct ObjectId: Codable, Hashable, Sendable {
-            /// An approval: pointman://approval/apr_N.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ObjectId/approval`.
-            internal var approval: Components.Schemas.ApprovalId?
-            /// A call: pointman://call/call_N.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ObjectId/call`.
-            internal var call: Components.Schemas.CallId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/channel`.
             internal var channel: Components.Schemas.ChannelId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/epic`.
             internal var epic: Components.Schemas.EpicId?
-            /// An extension, by its bare id (youtube): pointman://extension/ID (MB-659).
-            ///
-            /// - Remark: Generated from `#/components/schemas/ObjectId/extension`.
-            internal var _extension: Components.Schemas.ExtensionId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/file`.
             internal var file: Components.Schemas.FileId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/initiative`.
             internal var initiative: Components.Schemas.InitiativeId?
-            /// A job: pointman://job/job_N.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ObjectId/job`.
-            internal var job: Components.Schemas.JobId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/machine`.
             internal var machine: Components.Schemas.MachineId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/member`.
             internal var member: Components.Schemas.MemberId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/milestone`.
             internal var milestone: Components.Schemas.MilestoneId?
-            /// A record in Needs you: pointman://needs/PATH.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ObjectId/needRecord`.
-            internal var needRecord: Components.Schemas.NeedRecordId?
-            /// A pane open on a device: pointman://pane/pane_N.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ObjectId/pane`.
-            internal var pane: Components.Schemas.PaneId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/post`.
             internal var post: Components.Schemas.PostId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/project`.
             internal var project: Components.Schemas.ProjectId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/run`.
             internal var run: Components.Schemas.RunId?
-            /// A vault item, by its name: pointman://secret/NAME (never its value).
-            ///
-            /// - Remark: Generated from `#/components/schemas/ObjectId/secret`.
-            internal var secret: Components.Schemas.SecretName?
             /// - Remark: Generated from `#/components/schemas/ObjectId/sprint`.
             internal var sprint: Components.Schemas.SprintId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/task`.
             internal var task: Components.Schemas.TaskId?
-            /// A terminal: pointman://terminal/term_N.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ObjectId/terminal`.
-            internal var terminal: Components.Schemas.TerminalId?
             /// - Remark: Generated from `#/components/schemas/ObjectId/thread`.
             internal var thread: Components.Schemas.ThreadId?
             /// a link outside Pointman
@@ -23503,99 +23445,67 @@ extension Components {
             /// Creates a new `ObjectId`.
             ///
             /// - Parameters:
-            ///   - approval: An approval: pointman://approval/apr_N.
-            ///   - call: A call: pointman://call/call_N.
             ///   - channel:
             ///   - epic:
-            ///   - _extension: An extension, by its bare id (youtube): pointman://extension/ID (MB-659).
             ///   - file:
             ///   - initiative:
-            ///   - job: A job: pointman://job/job_N.
             ///   - machine:
             ///   - member:
             ///   - milestone:
-            ///   - needRecord: A record in Needs you: pointman://needs/PATH.
-            ///   - pane: A pane open on a device: pointman://pane/pane_N.
             ///   - post:
             ///   - project:
             ///   - run:
-            ///   - secret: A vault item, by its name: pointman://secret/NAME (never its value).
             ///   - sprint:
             ///   - task:
-            ///   - terminal: A terminal: pointman://terminal/term_N.
             ///   - thread:
             ///   - url: a link outside Pointman
             ///   - workspace:
             internal init(
-                approval: Components.Schemas.ApprovalId? = nil,
-                call: Components.Schemas.CallId? = nil,
                 channel: Components.Schemas.ChannelId? = nil,
                 epic: Components.Schemas.EpicId? = nil,
-                _extension: Components.Schemas.ExtensionId? = nil,
                 file: Components.Schemas.FileId? = nil,
                 initiative: Components.Schemas.InitiativeId? = nil,
-                job: Components.Schemas.JobId? = nil,
                 machine: Components.Schemas.MachineId? = nil,
                 member: Components.Schemas.MemberId? = nil,
                 milestone: Components.Schemas.MilestoneId? = nil,
-                needRecord: Components.Schemas.NeedRecordId? = nil,
-                pane: Components.Schemas.PaneId? = nil,
                 post: Components.Schemas.PostId? = nil,
                 project: Components.Schemas.ProjectId? = nil,
                 run: Components.Schemas.RunId? = nil,
-                secret: Components.Schemas.SecretName? = nil,
                 sprint: Components.Schemas.SprintId? = nil,
                 task: Components.Schemas.TaskId? = nil,
-                terminal: Components.Schemas.TerminalId? = nil,
                 thread: Components.Schemas.ThreadId? = nil,
                 url: Swift.String? = nil,
                 workspace: Components.Schemas.WorkspaceId? = nil
             ) {
-                self.approval = approval
-                self.call = call
                 self.channel = channel
                 self.epic = epic
-                self._extension = _extension
                 self.file = file
                 self.initiative = initiative
-                self.job = job
                 self.machine = machine
                 self.member = member
                 self.milestone = milestone
-                self.needRecord = needRecord
-                self.pane = pane
                 self.post = post
                 self.project = project
                 self.run = run
-                self.secret = secret
                 self.sprint = sprint
                 self.task = task
-                self.terminal = terminal
                 self.thread = thread
                 self.url = url
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
-                case approval
-                case call
                 case channel
                 case epic
-                case _extension = "extension"
                 case file
                 case initiative
-                case job
                 case machine
                 case member
                 case milestone
-                case needRecord
-                case pane
                 case post
                 case project
                 case run
-                case secret
                 case sprint
                 case task
-                case terminal
                 case thread
                 case url
                 case workspace
@@ -25912,57 +25822,6 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/PaneState`.
         internal typealias PaneState = Swift.String
-        /// What a pane's chip draws (MB-659): which extension's pane it is, its title, its state and where it's open.
-        ///
-        /// - Remark: Generated from `#/components/schemas/PaneSummary`.
-        internal struct PaneSummary: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/PaneSummary/extension`.
-            internal var _extension: Components.Schemas.ExtensionId?
-            /// - Remark: Generated from `#/components/schemas/PaneSummary/id`.
-            internal var id: Components.Schemas.PaneId?
-            /// - Remark: Generated from `#/components/schemas/PaneSummary/machine`.
-            internal var machine: Components.Schemas.MachineId?
-            /// Which of its panes.
-            ///
-            /// - Remark: Generated from `#/components/schemas/PaneSummary/open`.
-            internal var open: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/PaneSummary/state`.
-            internal var state: Components.Schemas.PaneState?
-            /// - Remark: Generated from `#/components/schemas/PaneSummary/title`.
-            internal var title: Swift.String?
-            /// Creates a new `PaneSummary`.
-            ///
-            /// - Parameters:
-            ///   - _extension:
-            ///   - id:
-            ///   - machine:
-            ///   - open: Which of its panes.
-            ///   - state:
-            ///   - title:
-            internal init(
-                _extension: Components.Schemas.ExtensionId? = nil,
-                id: Components.Schemas.PaneId? = nil,
-                machine: Components.Schemas.MachineId? = nil,
-                open: Swift.String? = nil,
-                state: Components.Schemas.PaneState? = nil,
-                title: Swift.String? = nil
-            ) {
-                self._extension = _extension
-                self.id = id
-                self.machine = machine
-                self.open = open
-                self.state = state
-                self.title = title
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case _extension = "extension"
-                case id
-                case machine
-                case open
-                case state
-                case title
-            }
-        }
         /// A panel's place on the telemetry board.
         ///
         /// - Remark: Generated from `#/components/schemas/PanelPlace`.
@@ -27102,10 +26961,6 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/ProjectSummary`.
         internal struct ProjectSummary: Codable, Hashable, Sendable {
-            /// Archived: it shows as done (MB-659; a project has no State of its own, only archived_at).
-            ///
-            /// - Remark: Generated from `#/components/schemas/ProjectSummary/archived`.
-            internal var archived: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/ProjectSummary/id`.
             internal var id: Components.Schemas.ProjectId?
             /// - Remark: Generated from `#/components/schemas/ProjectSummary/key`.
@@ -27115,23 +26970,19 @@ extension Components {
             /// Creates a new `ProjectSummary`.
             ///
             /// - Parameters:
-            ///   - archived: Archived: it shows as done (MB-659; a project has no State of its own, only archived_at).
             ///   - id:
             ///   - key:
             ///   - title:
             internal init(
-                archived: Swift.Bool? = nil,
                 id: Components.Schemas.ProjectId? = nil,
                 key: Swift.String? = nil,
                 title: Swift.String? = nil
             ) {
-                self.archived = archived
                 self.id = id
                 self.key = key
                 self.title = title
             }
             internal enum CodingKeys: String, CodingKey {
-                case archived
                 case id
                 case key
                 case title
@@ -29138,6 +28989,66 @@ extension Components {
                 case call
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ReportCallShareRequest`.
+        internal struct ReportCallShareRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ReportCallShareRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// The node ended it: no frame within 15 s of call.share, or its device stopped sending.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ReportCallShareRequest/ended`.
+            internal var ended: Swift.Bool?
+            /// When its first frame reached the node: the share is live.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ReportCallShareRequest/liveAt`.
+            internal var liveAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/ReportCallShareRequest/share`.
+            internal var share: Components.Schemas.CallShareId
+            /// - Remark: Generated from `#/components/schemas/ReportCallShareRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `ReportCallShareRequest`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - ended: The node ended it: no frame within 15 s of call.share, or its device stopped sending.
+            ///   - liveAt: When its first frame reached the node: the share is live.
+            ///   - share:
+            ///   - workspace:
+            internal init(
+                call: Components.Schemas.CallId,
+                ended: Swift.Bool? = nil,
+                liveAt: Foundation.Date? = nil,
+                share: Components.Schemas.CallShareId,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.call = call
+                self.ended = ended
+                self.liveAt = liveAt
+                self.share = share
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case ended
+                case liveAt
+                case share
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ReportCallShareResponse`.
+        internal struct ReportCallShareResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ReportCallShareResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// Creates a new `ReportCallShareResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            internal init(call: Components.Schemas.Call? = nil) {
+                self.call = call
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+            }
+        }
         /// rescan: the extension watching the dailies folder looks through it again.
         ///
         /// - Remark: Generated from `#/components/schemas/RescanParams`.
@@ -29781,63 +29692,6 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/RunState`.
         internal typealias RunState = Swift.String
-        /// What an agent run's chip draws (MB-659): whose it is, its state, what it's doing, and when.
-        ///
-        /// - Remark: Generated from `#/components/schemas/RunSummary`.
-        internal struct RunSummary: Codable, Hashable, Sendable {
-            /// What it's doing now, while it runs.
-            ///
-            /// - Remark: Generated from `#/components/schemas/RunSummary/activity`.
-            internal var activity: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/RunSummary/agent`.
-            internal var agent: Components.Schemas.MemberId?
-            /// - Remark: Generated from `#/components/schemas/RunSummary/finishedAt`.
-            internal var finishedAt: Foundation.Date?
-            /// - Remark: Generated from `#/components/schemas/RunSummary/id`.
-            internal var id: Components.Schemas.RunId?
-            /// - Remark: Generated from `#/components/schemas/RunSummary/startedAt`.
-            internal var startedAt: Foundation.Date?
-            /// - Remark: Generated from `#/components/schemas/RunSummary/state`.
-            internal var state: Components.Schemas.RunState?
-            /// - Remark: Generated from `#/components/schemas/RunSummary/thread`.
-            internal var thread: Components.Schemas.ThreadId?
-            /// Creates a new `RunSummary`.
-            ///
-            /// - Parameters:
-            ///   - activity: What it's doing now, while it runs.
-            ///   - agent:
-            ///   - finishedAt:
-            ///   - id:
-            ///   - startedAt:
-            ///   - state:
-            ///   - thread:
-            internal init(
-                activity: Swift.String? = nil,
-                agent: Components.Schemas.MemberId? = nil,
-                finishedAt: Foundation.Date? = nil,
-                id: Components.Schemas.RunId? = nil,
-                startedAt: Foundation.Date? = nil,
-                state: Components.Schemas.RunState? = nil,
-                thread: Components.Schemas.ThreadId? = nil
-            ) {
-                self.activity = activity
-                self.agent = agent
-                self.finishedAt = finishedAt
-                self.id = id
-                self.startedAt = startedAt
-                self.state = state
-                self.thread = thread
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case activity
-                case agent
-                case finishedAt
-                case id
-                case startedAt
-                case state
-                case thread
-            }
-        }
         /// - Remark: Generated from `#/components/schemas/SaveWorkflowRequest`.
         internal struct SaveWorkflowRequest: Codable, Hashable, Sendable {
             /// Check it and say what it would be, saving nothing.
@@ -30381,23 +30235,6 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/SecretKind`.
         internal typealias SecretKind = Swift.String
-        /// A vault item by its name (GRAFANA_API_KEY), the Secret's identifier, as the vault names it (vault.ITEM_NAME): what a reference to a secret names, since a version's id (SecretId) goes stale at its first rotation (MB-659).
-        ///
-        /// - Remark: Generated from `#/components/schemas/SecretName`.
-        internal struct SecretName: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/SecretName/value`.
-            internal var value: Swift.String?
-            /// Creates a new `SecretName`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
-            }
-        }
         /// secret_read: the machine reads a file (or some of its .env keys) and seals it for the machines that may hold it.
         ///
         /// - Remark: Generated from `#/components/schemas/SecretReadParams`.
@@ -30625,53 +30462,6 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case path
-            }
-        }
-        /// What a secret's chip draws (MB-659): its name (never a value), its current version's status, whether the reader may use it, and whether it's expired.
-        ///
-        /// - Remark: Generated from `#/components/schemas/SecretSummary`.
-        internal struct SecretSummary: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/SecretSummary/expired`.
-            internal var expired: Swift.Bool?
-            /// - Remark: Generated from `#/components/schemas/SecretSummary/name`.
-            internal var name: Components.Schemas.SecretName?
-            /// Yours, or shared with you.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SecretSummary/shared`.
-            internal var shared: Swift.Bool?
-            /// - Remark: Generated from `#/components/schemas/SecretSummary/status`.
-            internal var status: Components.Schemas.SecretVersionStatus?
-            /// Its current version; unset before one is ready.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SecretSummary/version`.
-            internal var version: Swift.Int32?
-            /// Creates a new `SecretSummary`.
-            ///
-            /// - Parameters:
-            ///   - expired:
-            ///   - name:
-            ///   - shared: Yours, or shared with you.
-            ///   - status:
-            ///   - version: Its current version; unset before one is ready.
-            internal init(
-                expired: Swift.Bool? = nil,
-                name: Components.Schemas.SecretName? = nil,
-                shared: Swift.Bool? = nil,
-                status: Components.Schemas.SecretVersionStatus? = nil,
-                version: Swift.Int32? = nil
-            ) {
-                self.expired = expired
-                self.name = name
-                self.shared = shared
-                self.status = status
-                self.version = version
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case expired
-                case name
-                case shared
-                case status
-                case version
             }
         }
         /// One use of an item.
@@ -31480,43 +31270,6 @@ extension Components {
                 case value
             }
         }
-        /// What a sprint's chip draws (MB-659): pointman://project/KEY?sprint=N opens its project's board at it. Planned, active or closed is its dates against today, as the board says it.
-        ///
-        /// - Remark: Generated from `#/components/schemas/SprintSummary`.
-        internal struct SprintSummary: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/SprintSummary/finish`.
-            internal var finish: Components.Schemas.Date?
-            /// - Remark: Generated from `#/components/schemas/SprintSummary/id`.
-            internal var id: Components.Schemas.SprintId?
-            /// - Remark: Generated from `#/components/schemas/SprintSummary/name`.
-            internal var name: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/SprintSummary/start`.
-            internal var start: Components.Schemas.Date?
-            /// Creates a new `SprintSummary`.
-            ///
-            /// - Parameters:
-            ///   - finish:
-            ///   - id:
-            ///   - name:
-            ///   - start:
-            internal init(
-                finish: Components.Schemas.Date? = nil,
-                id: Components.Schemas.SprintId? = nil,
-                name: Swift.String? = nil,
-                start: Components.Schemas.Date? = nil
-            ) {
-                self.finish = finish
-                self.id = id
-                self.name = name
-                self.start = start
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case finish
-                case id
-                case name
-                case start
-            }
-        }
         /// - Remark: Generated from `#/components/schemas/StartCallRequest`.
         internal struct StartCallRequest: Codable, Hashable, Sendable {
             /// The agents to bring in, from the start.
@@ -31579,6 +31332,82 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case call
                 case linked
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/StartCallShareRequest`.
+        internal struct StartCallShareRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/StartCallShareRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// - Remark: Generated from `#/components/schemas/StartCallShareRequest/kind`.
+            internal var kind: Components.Schemas.CallShareKind?
+            /// KIND_PANE: the video pane to show, one you opened and still have open. Only with KIND_PANE.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StartCallShareRequest/pane`.
+            internal var pane: Components.Schemas.PaneId?
+            /// What it is, as your device names it: "MacBook Pro Camera", "Display 1", "Safari: pointman.ai".
+            ///
+            /// - Remark: Generated from `#/components/schemas/StartCallShareRequest/title`.
+            internal var title: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/StartCallShareRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `StartCallShareRequest`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - kind:
+            ///   - pane: KIND_PANE: the video pane to show, one you opened and still have open. Only with KIND_PANE.
+            ///   - title: What it is, as your device names it: "MacBook Pro Camera", "Display 1", "Safari: pointman.ai".
+            ///   - workspace:
+            internal init(
+                call: Components.Schemas.CallId,
+                kind: Components.Schemas.CallShareKind? = nil,
+                pane: Components.Schemas.PaneId? = nil,
+                title: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.call = call
+                self.kind = kind
+                self.pane = pane
+                self.title = title
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case kind
+                case pane
+                case title
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/StartCallShareResponse`.
+        internal struct StartCallShareResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/StartCallShareResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// - Remark: Generated from `#/components/schemas/StartCallShareResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// The new share: send its frames under `no`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StartCallShareResponse/share`.
+            internal var share: Components.Schemas.CallShare?
+            /// Creates a new `StartCallShareResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - linked:
+            ///   - share: The new share: send its frames under `no`.
+            internal init(
+                call: Components.Schemas.Call? = nil,
+                linked: Components.Schemas.Linked? = nil,
+                share: Components.Schemas.CallShare? = nil
+            ) {
+                self.call = call
+                self.linked = linked
+                self.share = share
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case linked
+                case share
             }
         }
         /// An item's state: one of its kind's.
@@ -31691,6 +31520,58 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/StatusLineState`.
         internal typealias StatusLineState = Swift.String
+        /// - Remark: Generated from `#/components/schemas/StopCallShareRequest`.
+        internal struct StopCallShareRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/StopCallShareRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// - Remark: Generated from `#/components/schemas/StopCallShareRequest/share`.
+            internal var share: Components.Schemas.CallShareId
+            /// - Remark: Generated from `#/components/schemas/StopCallShareRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `StopCallShareRequest`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - share:
+            ///   - workspace:
+            internal init(
+                call: Components.Schemas.CallId,
+                share: Components.Schemas.CallShareId,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.call = call
+                self.share = share
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case share
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/StopCallShareResponse`.
+        internal struct StopCallShareResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/StopCallShareResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// - Remark: Generated from `#/components/schemas/StopCallShareResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `StopCallShareResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - linked:
+            internal init(
+                call: Components.Schemas.Call? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.call = call
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case linked
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/StopRunRequest`.
         internal struct StopRunRequest: Codable, Hashable, Sendable {
             /// The run.
@@ -33149,61 +33030,6 @@ extension Components {
                 case terminal
             }
         }
-        /// What a terminal's chip draws (MB-659): its machine, an agent's session or a shell, whether it's live, and the device holding it (current: the reader's). A terminal has no State of its own: live is open on its machine.
-        ///
-        /// - Remark: Generated from `#/components/schemas/TerminalSummary`.
-        internal struct TerminalSummary: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/TerminalSummary/agent`.
-            internal var agent: Components.Schemas.MemberId?
-            /// - Remark: Generated from `#/components/schemas/TerminalSummary/device`.
-            internal var device: Components.Schemas.TerminalDevice?
-            /// - Remark: Generated from `#/components/schemas/TerminalSummary/folder`.
-            internal var folder: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/TerminalSummary/id`.
-            internal var id: Components.Schemas.TerminalId?
-            /// - Remark: Generated from `#/components/schemas/TerminalSummary/kind`.
-            internal var kind: Components.Schemas.TerminalKind?
-            /// - Remark: Generated from `#/components/schemas/TerminalSummary/live`.
-            internal var live: Swift.Bool?
-            /// - Remark: Generated from `#/components/schemas/TerminalSummary/machine`.
-            internal var machine: Components.Schemas.MachineId?
-            /// Creates a new `TerminalSummary`.
-            ///
-            /// - Parameters:
-            ///   - agent:
-            ///   - device:
-            ///   - folder:
-            ///   - id:
-            ///   - kind:
-            ///   - live:
-            ///   - machine:
-            internal init(
-                agent: Components.Schemas.MemberId? = nil,
-                device: Components.Schemas.TerminalDevice? = nil,
-                folder: Swift.String? = nil,
-                id: Components.Schemas.TerminalId? = nil,
-                kind: Components.Schemas.TerminalKind? = nil,
-                live: Swift.Bool? = nil,
-                machine: Components.Schemas.MachineId? = nil
-            ) {
-                self.agent = agent
-                self.device = device
-                self.folder = folder
-                self.id = id
-                self.kind = kind
-                self.live = live
-                self.machine = machine
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case agent
-                case device
-                case folder
-                case id
-                case kind
-                case live
-                case machine
-            }
-        }
         /// - Remark: Generated from `#/components/schemas/TestWorkflowRequest`.
         internal struct TestWorkflowRequest: Codable, Hashable, Sendable {
             /// The event to try, as its trigger would give it: free JSON, as a sender's body is. Default: the last its trigger saw, else a sample.
@@ -33387,7 +33213,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/TextRef/label`.
             internal var label: Swift.String?
-            /// What it names; unset when you can't see it, or when its kind has no id type in ObjectId (a label): then only `written` shows. A node is named by its machine (MB-659).
+            /// What it names; unset when you can't see it, or when its kind has no id type yet (a label, a node, an extension, a pane, a workflow, a secret): then only `written` shows.
             ///
             /// - Remark: Generated from `#/components/schemas/TextRef/object`.
             internal var object: Components.Schemas.ObjectId?
@@ -33409,7 +33235,7 @@ extension Components {
             ///   - block: The text block it's in, in a post; unset in a task's body.
             ///   - end: Where it ends, exclusive.
             ///   - label: What to show for it where no summary in Linked does: a link's (pointman-ai/pointman#42, a page's title), and a kind with no id type yet. Unset when it's the words as written. (v1people, thread 20439 [20898].)
-            ///   - object: What it names; unset when you can't see it, or when its kind has no id type in ObjectId (a label): then only `written` shows. A node is named by its machine (MB-659).
+            ///   - object: What it names; unset when you can't see it, or when its kind has no id type yet (a label, a node, an extension, a pane, a workflow, a secret): then only `written` shows.
             ///   - start: Where it starts, in UTF-16 code units, as NSRange and JavaScript count.
             ///   - state: Whether what it names is still there for you.
             ///   - written: The text there, as written.

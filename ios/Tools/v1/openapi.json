@@ -1108,31 +1108,6 @@
     "description": "Known values: STATE_UNSPECIFIED, STATE_PENDING, STATE_APPROVED, STATE_DENIED, STATE_EXPIRED, STATE_DONE",
     "type": "string"
    },
-   "ApprovalSummary": {
-    "description": "What an approval's chip draws (MB-659): what it asks, whose it is, its state and when it expires. Only its person sees it.",
-    "properties": {
-     "expiresAt": {
-      "format": "date-time",
-      "type": "string"
-     },
-     "id": {
-      "$ref": "#/components/schemas/ApprovalId"
-     },
-     "kind": {
-      "$ref": "#/components/schemas/ApprovalKind"
-     },
-     "person": {
-      "$ref": "#/components/schemas/MemberId"
-     },
-     "state": {
-      "$ref": "#/components/schemas/ApprovalState"
-     },
-     "summary": {
-      "type": "string"
-     }
-    },
-    "type": "object"
-   },
    "ApprovalTier": {
     "description": "Known values: TIER_UNSPECIFIED, TIER_OFFICIAL, TIER_VERIFIED, TIER_COMMUNITY",
     "type": "string"
@@ -1900,6 +1875,13 @@
       "$ref": "#/components/schemas/PostId",
       "description": "Its card: a post in its thread, live while the call is, then with its transcript once it has ended."
      },
+     "shares": {
+      "description": "Its shares (VOICE-30, docs/dev/call-video.md): the live ones while it's live, every one once it has ended. Core keeps who shared what and when, never a frame.",
+      "items": {
+       "$ref": "#/components/schemas/CallShare"
+      },
+      "type": "array"
+     },
      "startedAt": {
       "format": "date-time",
       "type": "string"
@@ -2058,14 +2040,22 @@
     "type": "object"
    },
    "CallRelayFrame": {
-    "description": "An agent's live session in a call hosted on another machine (VOICE-23, docs/dev/calls.md \"Agents from other machines\"). The call's node keeps every sound and voice; the agent's own node runs its session; only these words travel between them, through core, which keeps none of them. They're the extension protocol's agents.* calls and notifications (call.md, \"Live sessions\"), carried across. join, say, interrupt and leave are the host's; joined, text, tool, turn and left the agent's node's; left is core's too. Core drops a frame from the wrong side, for a call that isn't live, or for an agent it wasn't asked to bring in, and answers the sender with left.",
+    "description": "An agent's live session in a call hosted on another machine (VOICE-23, docs/dev/calls.md \"Agents from other machines\"). The call's node keeps every sound and voice; the agent's own node runs its session; only these words travel between them, through core, which keeps none of them. They're the extension protocol's agents.* calls and notifications (call.md, \"Live sessions\"), carried across. join, say, interrupt and leave are the host's; joined, text, tool, turn and left the agent's node's; left is core's too. Core drops a frame from the wrong side, for a call that isn't live, or for an agent it wasn't asked to bring in, and answers the sender with left. Direct first (VOICE-28, calls.md \"The direct path\"): the host's join carries its own direct path and a secret for the session. The agent's node dials it over iroh and opens one stream for the session, and from then on both send the session's frames there, as length-prefixed binary CallRelayFrames, not through core. Every frame a node sends is numbered (`n`) and kept until the other side acks it, so when a direct stream drops (or never comes up), each side resends what wasn't acked through core, and the receiver takes each frame once, in order.",
     "properties": {
+     "ack": {
+      "$ref": "#/components/schemas/CallRelayFrameAck",
+      "description": "On a direct stream only, either side: the highest n it has taken in order, at least every 200 ms while frames come. The sender lets go of every frame up to it."
+     },
      "agent": {
       "description": "The agent, by handle.",
       "type": "string"
      },
      "call": {
       "$ref": "#/components/schemas/CallId"
+     },
+     "hello": {
+      "$ref": "#/components/schemas/CallRelayFrameHello",
+      "description": "On a direct stream only, the agent's node's first: which session it's for (call, agent) and its secret."
      },
      "interrupt": {
       "$ref": "#/components/schemas/CallRelayFrameInterrupt",
@@ -2086,6 +2076,19 @@
      "left": {
       "$ref": "#/components/schemas/CallRelayFrameLeft",
       "description": "Its session is gone: always the last for it. Core sends one when either node goes off the stream, or it dropped a frame."
+     },
+     "look": {
+      "$ref": "#/components/schemas/CallRelayFrameLook",
+      "description": "On a direct stream only, the agent's node's: the agent asks to see what's shared now (its `look` tool)."
+     },
+     "looked": {
+      "$ref": "#/components/schemas/CallRelayFrameLooked",
+      "description": "On a direct stream only, the host's answer to a look."
+     },
+     "n": {
+      "description": "The sending node's count of its frames in this session, from 1, on whichever path it goes: a receiver takes each n once and in order, holding one that's ahead until the gap fills. 0 for core's own (its left).",
+      "format": "uint64",
+      "type": "string"
      },
      "say": {
       "$ref": "#/components/schemas/CallRelayFrameSay",
@@ -2109,17 +2112,44 @@
     ],
     "type": "object"
    },
+   "CallRelayFrameAck": {
+    "properties": {
+     "n": {
+      "format": "uint64",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "CallRelayFrameHello": {
+    "properties": {
+     "secret": {
+      "format": "byte",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "CallRelayFrameInterrupt": {
     "properties": {},
     "type": "object"
    },
    "CallRelayFrameJoin": {
     "properties": {
+     "direct": {
+      "$ref": "#/components/schemas/DirectPath",
+      "description": "The host's own direct path, for the agent's node to dial: its iroh id, addresses and relay. Unset: the session stays on core."
+     },
      "effort": {
       "description": "low, medium, high, xhigh or max: a string, so a later level reaches an older reader.",
       "type": "string"
      },
      "instructions": {
+      "type": "string"
+     },
+     "secret": {
+      "description": "32 random bytes the host makes for this session, which the agent's node presents in its hello. It travels only host → core → agent's node, on their streams to core; core passes it on and keeps none of it.",
+      "format": "byte",
       "type": "string"
      }
     },
@@ -2162,9 +2192,85 @@
     },
     "type": "object"
    },
+   "CallRelayFrameLook": {
+    "properties": {
+     "id": {
+      "description": "The asking frame's own number to answer: the Looked carries it back.",
+      "format": "uint64",
+      "type": "string"
+     },
+     "region": {
+      "$ref": "#/components/schemas/CallRelayFrameRegion",
+      "description": "A part of the newest full-size frame, as fractions of it, to read what's small; unset: the whole frame."
+     },
+     "share": {
+      "$ref": "#/components/schemas/CallShareId",
+      "description": "Only this share; unset: every live share."
+     }
+    },
+    "type": "object"
+   },
+   "CallRelayFrameLooked": {
+    "properties": {
+     "error": {
+      "description": "Why there's nothing to show: \"nothing is shared\", \"too soon: one look every 2 s\", \"no such share\".",
+      "type": "string"
+     },
+     "id": {
+      "description": "The look it answers.",
+      "format": "uint64",
+      "type": "string"
+     },
+     "shown": {
+      "items": {
+       "$ref": "#/components/schemas/CallRelayFrameShown"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "CallRelayFrameRegion": {
+    "properties": {
+     "h": {
+      "type": "number"
+     },
+     "w": {
+      "type": "number"
+     },
+     "x": {
+      "type": "number"
+     },
+     "y": {
+      "type": "number"
+     }
+    },
+    "type": "object"
+   },
    "CallRelayFrameSay": {
     "properties": {
+     "shown": {
+      "description": "What's shared in the call, before the words (VOICE-30, docs/dev/call-video.md): a caption for each share, with its frame when this agent hasn't seen it. On a direct stream only: the host never sends one with any through core, a resend after falling back included (it sends the words with one line instead), and core drops one that has any.",
+      "items": {
+       "$ref": "#/components/schemas/CallRelayFrameShown"
+      },
+      "type": "array"
+     },
      "text": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "CallRelayFrameShown": {
+    "description": "One share as the agent sees it: its caption (`[James's screen, \"Display 1\", as they spoke at 12:03:05]`, or `[James's screen: unchanged since you last saw it]`), and the frame, when one goes with it.",
+    "properties": {
+     "caption": {
+      "type": "string"
+     },
+     "jpeg": {
+      "description": "One JPEG, scaled to at most 1280 px on its long edge.",
+      "format": "byte",
       "type": "string"
      }
     },
@@ -2212,6 +2318,100 @@
       "type": "string"
      }
     },
+    "type": "object"
+   },
+   "CallShare": {
+    "description": "One share in a call: a person's camera, a screen or window of theirs, or a video pane they have open, shown on every device in it and to its agents (VOICE-30, docs/dev/call-video.md). Its frames go from the sharer's device up its call pane to the call's node, and from there to the call's other devices and agents; core never sees one.",
+    "properties": {
+     "endReason": {
+      "$ref": "#/components/schemas/CallShareEndReason",
+      "description": "Why it ended, once it has."
+     },
+     "endedAt": {
+      "description": "Unset while it's on.",
+      "format": "date-time",
+      "type": "string"
+     },
+     "id": {
+      "$ref": "#/components/schemas/CallShareId"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/CallShareKind"
+     },
+     "liveAt": {
+      "description": "When the call's node had its first frame (ReportCallShare). Unset until then.",
+      "format": "date-time",
+      "type": "string"
+     },
+     "member": {
+      "$ref": "#/components/schemas/MemberId",
+      "description": "Who shares it: a person in the call."
+     },
+     "no": {
+      "description": "Its number on the wire: a share frame's share_no, unique within its call, never used again in it.",
+      "format": "int64",
+      "type": "integer"
+     },
+     "pane": {
+      "$ref": "#/components/schemas/PaneId",
+      "description": "KIND_PANE: the video pane shown."
+     },
+     "startedAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "title": {
+      "description": "What it is, as the sharer's device names it: \"MacBook Pro Camera\", \"Display 1\", \"Safari: pointman.ai\".",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "CallShareEndReason": {
+    "description": "Known values: END_REASON_UNSPECIFIED, END_REASON_STOPPED, END_REASON_LEFT, END_REASON_PANE_CLOSED, END_REASON_CALL_ENDED, END_REASON_NO_FRAMES",
+    "type": "string"
+   },
+   "CallShareId": {
+    "description": "A share in a call: a person's camera, screen or video pane, shown to everyone in it and its agents (VOICE-30, docs/dev/call-video.md): call_shares' number.",
+    "properties": {
+     "value": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "CallShareKind": {
+    "description": "Known values: KIND_UNSPECIFIED, KIND_CAMERA, KIND_SCREEN, KIND_PANE",
+    "type": "string"
+   },
+   "CallShareParams": {
+    "description": "call.share: a person shares in a call it hosts (StartCallShare, VOICE-30, docs/dev/call-video.md). Their device's call pane then sends its frames under `no`; the node takes them only from that person's panes, sends the `share` event on the first, and reports it (ReportCallShare): live, or ended when none comes within 15 s.",
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/CallShareKind"
+     },
+     "member": {
+      "description": "Who shares it, by handle.",
+      "type": "string"
+     },
+     "no": {
+      "format": "int64",
+      "type": "integer"
+     },
+     "share": {
+      "$ref": "#/components/schemas/CallShareId"
+     },
+     "title": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "call",
+     "share"
+    ],
     "type": "object"
    },
    "CallShowParams": {
@@ -2281,37 +2481,20 @@
     "description": "Known values: STATE_UNSPECIFIED, STATE_STARTING, STATE_LIVE, STATE_ENDED",
     "type": "string"
    },
-   "CallSummary": {
-    "description": "What a call's chip draws (MB-659): its thread, its state, who's in it now (or was, once it's ended) and when.",
+   "CallUnshareParams": {
+    "description": "call.unshare: a share in a call it hosts ended (stopped, its person left, its pane closed): the node drops its frames and sends the `share {on: false}` event.",
     "properties": {
-     "endReason": {
-      "$ref": "#/components/schemas/CallEndReason"
-     },
-     "endedAt": {
-      "format": "date-time",
-      "type": "string"
-     },
-     "id": {
+     "call": {
       "$ref": "#/components/schemas/CallId"
      },
-     "members": {
-      "description": "Who's in it now while it's live; everyone who was, once it's ended (an ended call nobody joined was missed).",
-      "items": {
-       "$ref": "#/components/schemas/MemberId"
-      },
-      "type": "array"
-     },
-     "startedAt": {
-      "format": "date-time",
-      "type": "string"
-     },
-     "state": {
-      "$ref": "#/components/schemas/CallState"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadId"
+     "share": {
+      "$ref": "#/components/schemas/CallShareId"
      }
     },
+    "required": [
+     "call",
+     "share"
+    ],
     "type": "object"
    },
    "CancelFrame": {
@@ -6979,28 +7162,6 @@
     "description": "Known values: STATE_UNSPECIFIED, STATE_READY, STATE_AVAILABLE, STATE_NEEDS_SIGN_IN",
     "type": "string"
    },
-   "ExtensionSummary": {
-    "description": "What an extension's chip draws (MB-659): its name, its state in the reader's workspace (ready: on; available: not added), its version, and a newer one waiting.",
-    "properties": {
-     "id": {
-      "$ref": "#/components/schemas/ExtensionId"
-     },
-     "name": {
-      "type": "string"
-     },
-     "state": {
-      "$ref": "#/components/schemas/ExtensionState"
-     },
-     "update": {
-      "description": "A newer version waiting to be installed; unset when it has the newest.",
-      "type": "string"
-     },
-     "version": {
-      "type": "string"
-     }
-    },
-    "type": "object"
-   },
    "File": {
     "properties": {
      "audio": {
@@ -9019,24 +9180,6 @@
     },
     "type": "object"
    },
-   "InitiativeSummary": {
-    "description": "What an initiative's chip draws (MB-659), as an epic's: its ref, title and state.",
-    "properties": {
-     "id": {
-      "$ref": "#/components/schemas/InitiativeId"
-     },
-     "ref": {
-      "type": "string"
-     },
-     "state": {
-      "$ref": "#/components/schemas/State"
-     },
-     "title": {
-      "type": "string"
-     }
-    },
-    "type": "object"
-   },
    "Input": {
     "properties": {
      "actions": {
@@ -9413,11 +9556,17 @@
      "callMember": {
       "$ref": "#/components/schemas/CallMemberParams"
      },
+     "callShare": {
+      "$ref": "#/components/schemas/CallShareParams"
+     },
      "callShow": {
       "$ref": "#/components/schemas/CallShowParams"
      },
      "callStart": {
       "$ref": "#/components/schemas/CallStartParams"
+     },
+     "callUnshare": {
+      "$ref": "#/components/schemas/CallUnshareParams"
      },
      "credentialCode": {
       "$ref": "#/components/schemas/CredentialCodeParams"
@@ -9628,34 +9777,6 @@
    "JobState": {
     "description": "Known values: STATE_UNSPECIFIED, STATE_QUEUED, STATE_RUNNING, STATE_DONE, STATE_FAILED, STATE_CANCELLED",
     "type": "string"
-   },
-   "JobSummary": {
-    "description": "What a job's chip draws (MB-659): its kind, state and progress, and where it runs.",
-    "properties": {
-     "id": {
-      "$ref": "#/components/schemas/JobId"
-     },
-     "kind": {
-      "type": "string"
-     },
-     "machine": {
-      "$ref": "#/components/schemas/MachineId"
-     },
-     "message": {
-      "type": "string"
-     },
-     "progress": {
-      "type": "number"
-     },
-     "state": {
-      "$ref": "#/components/schemas/JobState"
-     },
-     "updatedAt": {
-      "format": "date-time",
-      "type": "string"
-     }
-    },
-    "type": "object"
    },
    "JoinCallRequest": {
     "properties": {
@@ -9931,18 +10052,6 @@
    "Linked": {
     "description": "The summaries of everything a response's messages link, once each (James, 5918 [19400]): the app draws pills from these with no second request, and keeps them by id.",
     "properties": {
-     "approvals": {
-      "items": {
-       "$ref": "#/components/schemas/ApprovalSummary"
-      },
-      "type": "array"
-     },
-     "calls": {
-      "items": {
-       "$ref": "#/components/schemas/CallSummary"
-      },
-      "type": "array"
-     },
      "channels": {
       "items": {
        "$ref": "#/components/schemas/ChannelSummary"
@@ -9955,58 +10064,15 @@
       },
       "type": "array"
      },
-     "extensions": {
-      "items": {
-       "$ref": "#/components/schemas/ExtensionSummary"
-      },
-      "type": "array"
-     },
      "files": {
       "items": {
        "$ref": "#/components/schemas/FileSummary"
       },
       "type": "array"
      },
-     "initiatives": {
-      "description": "MB-659: every other kind a person can open, each with its resource's own state.",
-      "items": {
-       "$ref": "#/components/schemas/InitiativeSummary"
-      },
-      "type": "array"
-     },
-     "jobs": {
-      "items": {
-       "$ref": "#/components/schemas/JobSummary"
-      },
-      "type": "array"
-     },
-     "machines": {
-      "items": {
-       "$ref": "#/components/schemas/MachineSummary"
-      },
-      "type": "array"
-     },
      "members": {
       "items": {
        "$ref": "#/components/schemas/MemberSummary"
-      },
-      "type": "array"
-     },
-     "milestones": {
-      "items": {
-       "$ref": "#/components/schemas/MilestoneSummary"
-      },
-      "type": "array"
-     },
-     "needRecords": {
-      "items": {
-       "$ref": "#/components/schemas/NeedRecordSummary"
-      },
-      "type": "array"
-     },
-     "panes": {
-      "items": {
-       "$ref": "#/components/schemas/PaneSummary"
       },
       "type": "array"
      },
@@ -10022,33 +10088,9 @@
       },
       "type": "array"
      },
-     "runs": {
-      "items": {
-       "$ref": "#/components/schemas/RunSummary"
-      },
-      "type": "array"
-     },
-     "secrets": {
-      "items": {
-       "$ref": "#/components/schemas/SecretSummary"
-      },
-      "type": "array"
-     },
-     "sprints": {
-      "items": {
-       "$ref": "#/components/schemas/SprintSummary"
-      },
-      "type": "array"
-     },
      "tasks": {
       "items": {
        "$ref": "#/components/schemas/TaskSummary"
-      },
-      "type": "array"
-     },
-     "terminals": {
-      "items": {
-       "$ref": "#/components/schemas/TerminalSummary"
       },
       "type": "array"
      },
@@ -11264,28 +11306,6 @@
     "description": "Known values: STATE_UNSPECIFIED, STATE_APPROVED, STATE_PENDING, STATE_CHANGED, STATE_REJECTED",
     "type": "string"
    },
-   "MachineSummary": {
-    "description": "What a machine's chip draws (MB-659): its name, its key's approval, and whether its node is there. Core can't tell a Mac asleep from one switched off, or know a node is mid-update: both are offline, with when it was last seen.",
-    "properties": {
-     "lastSeenAt": {
-      "format": "date-time",
-      "type": "string"
-     },
-     "name": {
-      "$ref": "#/components/schemas/MachineId"
-     },
-     "online": {
-      "type": "boolean"
-     },
-     "platform": {
-      "type": "string"
-     },
-     "state": {
-      "$ref": "#/components/schemas/MachineState"
-     }
-    },
-    "type": "object"
-   },
    "McpChangedParams": {
     "description": "mcp.changed: the workspace's MCP servers changed for these agents: the node fetches them again.",
     "properties": {
@@ -11747,27 +11767,6 @@
     },
     "type": "object"
    },
-   "MilestoneSummary": {
-    "description": "What a milestone's chip draws (MB-659): pointman://project/KEY?milestone=N opens its project's board at it.",
-    "properties": {
-     "deadline": {
-      "$ref": "#/components/schemas/Date"
-     },
-     "id": {
-      "$ref": "#/components/schemas/MilestoneId"
-     },
-     "project": {
-      "$ref": "#/components/schemas/ProjectId"
-     },
-     "target": {
-      "$ref": "#/components/schemas/Date"
-     },
-     "title": {
-      "type": "string"
-     }
-    },
-    "type": "object"
-   },
    "MissingDependency": {
     "description": "An extension an agent's profile needs that isn't on its machine.",
     "properties": {
@@ -12147,10 +12146,6 @@
       "description": "Goes up each time it changes: give it when you acknowledge or dismiss it.",
       "format": "int64",
       "type": "string"
-     },
-     "workflow": {
-      "$ref": "#/components/schemas/WorkflowId",
-      "description": "The workflow that put it there: a needs_you step's card, a draft waiting, or its failing (MB-657)."
      }
     },
     "type": "object"
@@ -12206,27 +12201,6 @@
    "NeedRecordState": {
     "description": "Known values: STATE_UNSPECIFIED, STATE_IDLE, STATE_WORKING, STATE_DONE, STATE_BLOCKED, STATE_ERROR",
     "type": "string"
-   },
-   "NeedRecordSummary": {
-    "description": "What a Needs you record's chip draws (MB-659): its title, state and app, and whether the reader took it off their Needs you (dismissed at this version, or a done one seen). Only those it's for see it.",
-    "properties": {
-     "app": {
-      "type": "string"
-     },
-     "dismissed": {
-      "type": "boolean"
-     },
-     "id": {
-      "$ref": "#/components/schemas/NeedRecordId"
-     },
-     "state": {
-      "$ref": "#/components/schemas/NeedRecordState"
-     },
-     "title": {
-      "type": "string"
-     }
-    },
-    "type": "object"
    },
    "NeedsYouItem": {
     "description": "What's waiting on you: a decision put to you, an agent's question or request, or a run your post woke that's stuck or lost its machine. What Needs you lists, newest first, beside its records.",
@@ -12865,33 +12839,17 @@
    "ObjectId": {
     "description": "A link to any object: in text, \"waiting on\", search results. Replaces today's Ref kind and id strings.",
     "properties": {
-     "approval": {
-      "$ref": "#/components/schemas/ApprovalId",
-      "description": "An approval: pointman://approval/apr_N."
-     },
-     "call": {
-      "$ref": "#/components/schemas/CallId",
-      "description": "A call: pointman://call/call_N."
-     },
      "channel": {
       "$ref": "#/components/schemas/ChannelId"
      },
      "epic": {
       "$ref": "#/components/schemas/EpicId"
      },
-     "extension": {
-      "$ref": "#/components/schemas/ExtensionId",
-      "description": "An extension, by its bare id (youtube): pointman://extension/ID (MB-659)."
-     },
      "file": {
       "$ref": "#/components/schemas/FileId"
      },
      "initiative": {
       "$ref": "#/components/schemas/InitiativeId"
-     },
-     "job": {
-      "$ref": "#/components/schemas/JobId",
-      "description": "A job: pointman://job/job_N."
      },
      "machine": {
       "$ref": "#/components/schemas/MachineId"
@@ -12902,14 +12860,6 @@
      "milestone": {
       "$ref": "#/components/schemas/MilestoneId"
      },
-     "needRecord": {
-      "$ref": "#/components/schemas/NeedRecordId",
-      "description": "A record in Needs you: pointman://needs/PATH."
-     },
-     "pane": {
-      "$ref": "#/components/schemas/PaneId",
-      "description": "A pane open on a device: pointman://pane/pane_N."
-     },
      "post": {
       "$ref": "#/components/schemas/PostId"
      },
@@ -12919,19 +12869,11 @@
      "run": {
       "$ref": "#/components/schemas/RunId"
      },
-     "secret": {
-      "$ref": "#/components/schemas/SecretName",
-      "description": "A vault item, by its name: pointman://secret/NAME (never its value)."
-     },
      "sprint": {
       "$ref": "#/components/schemas/SprintId"
      },
      "task": {
       "$ref": "#/components/schemas/TaskId"
-     },
-     "terminal": {
-      "$ref": "#/components/schemas/TerminalId",
-      "description": "A terminal: pointman://terminal/term_N."
      },
      "thread": {
       "$ref": "#/components/schemas/ThreadId"
@@ -14225,31 +14167,6 @@
     "description": "Known values: STATE_UNSPECIFIED, STATE_OPENING, STATE_OPEN, STATE_AWAY, STATE_CLOSED",
     "type": "string"
    },
-   "PaneSummary": {
-    "description": "What a pane's chip draws (MB-659): which extension's pane it is, its title, its state and where it's open.",
-    "properties": {
-     "extension": {
-      "$ref": "#/components/schemas/ExtensionId"
-     },
-     "id": {
-      "$ref": "#/components/schemas/PaneId"
-     },
-     "machine": {
-      "$ref": "#/components/schemas/MachineId"
-     },
-     "open": {
-      "description": "Which of its panes.",
-      "type": "string"
-     },
-     "state": {
-      "$ref": "#/components/schemas/PaneState"
-     },
-     "title": {
-      "type": "string"
-     }
-    },
-    "type": "object"
-   },
    "PanelPlace": {
     "description": "A panel's place on the telemetry board.",
     "properties": {
@@ -14866,10 +14783,6 @@
    },
    "ProjectSummary": {
     "properties": {
-     "archived": {
-      "description": "Archived: it shows as done (MB-659; a project has no State of its own, only archived_at).",
-      "type": "boolean"
-     },
      "id": {
       "$ref": "#/components/schemas/ProjectId"
      },
@@ -15971,6 +15884,41 @@
     },
     "type": "object"
    },
+   "ReportCallShareRequest": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "ended": {
+      "description": "The node ended it: no frame within 15 s of call.share, or its device stopped sending.",
+      "type": "boolean"
+     },
+     "liveAt": {
+      "description": "When its first frame reached the node: the share is live.",
+      "format": "date-time",
+      "type": "string"
+     },
+     "share": {
+      "$ref": "#/components/schemas/CallShareId"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "call",
+     "share"
+    ],
+    "type": "object"
+   },
+   "ReportCallShareResponse": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/Call"
+     }
+    },
+    "type": "object"
+   },
    "RescanParams": {
     "description": "rescan: the extension watching the dailies folder looks through it again.",
     "properties": {
@@ -16315,36 +16263,6 @@
     "description": "Known values: STATE_UNSPECIFIED, STATE_RUNNING, STATE_CANCELLING, STATE_DONE, STATE_FAILED, STATE_CANCELLED",
     "type": "string"
    },
-   "RunSummary": {
-    "description": "What an agent run's chip draws (MB-659): whose it is, its state, what it's doing, and when.",
-    "properties": {
-     "activity": {
-      "description": "What it's doing now, while it runs.",
-      "type": "string"
-     },
-     "agent": {
-      "$ref": "#/components/schemas/MemberId"
-     },
-     "finishedAt": {
-      "format": "date-time",
-      "type": "string"
-     },
-     "id": {
-      "$ref": "#/components/schemas/RunId"
-     },
-     "startedAt": {
-      "format": "date-time",
-      "type": "string"
-     },
-     "state": {
-      "$ref": "#/components/schemas/RunState"
-     },
-     "thread": {
-      "$ref": "#/components/schemas/ThreadId"
-     }
-    },
-    "type": "object"
-   },
    "SaveWorkflowRequest": {
     "properties": {
      "dryRun": {
@@ -16673,15 +16591,6 @@
     "description": "Known values: KIND_UNSPECIFIED, KIND_VALUE, KIND_ENV, KIND_FILE",
     "type": "string"
    },
-   "SecretName": {
-    "description": "A vault item by its name (GRAFANA_API_KEY), the Secret's identifier, as the vault names it (vault.ITEM_NAME): what a reference to a secret names, since a version's id (SecretId) goes stale at its first rotation (MB-659).",
-    "properties": {
-     "value": {
-      "type": "string"
-     }
-    },
-    "type": "object"
-   },
    "SecretReadParams": {
     "description": "secret_read: the machine reads a file (or some of its .env keys) and seals it for the machines that may hold it.",
     "properties": {
@@ -16817,30 +16726,6 @@
      "path": {
       "description": "Where it went, absolute.",
       "type": "string"
-     }
-    },
-    "type": "object"
-   },
-   "SecretSummary": {
-    "description": "What a secret's chip draws (MB-659): its name (never a value), its current version's status, whether the reader may use it, and whether it's expired.",
-    "properties": {
-     "expired": {
-      "type": "boolean"
-     },
-     "name": {
-      "$ref": "#/components/schemas/SecretName"
-     },
-     "shared": {
-      "description": "Yours, or shared with you.",
-      "type": "boolean"
-     },
-     "status": {
-      "$ref": "#/components/schemas/SecretVersionStatus"
-     },
-     "version": {
-      "description": "Its current version; unset before one is ready.",
-      "format": "int32",
-      "type": "integer"
      }
     },
     "type": "object"
@@ -17278,24 +17163,6 @@
     },
     "type": "object"
    },
-   "SprintSummary": {
-    "description": "What a sprint's chip draws (MB-659): pointman://project/KEY?sprint=N opens its project's board at it. Planned, active or closed is its dates against today, as the board says it.",
-    "properties": {
-     "finish": {
-      "$ref": "#/components/schemas/Date"
-     },
-     "id": {
-      "$ref": "#/components/schemas/SprintId"
-     },
-     "name": {
-      "type": "string"
-     },
-     "start": {
-      "$ref": "#/components/schemas/Date"
-     }
-    },
-    "type": "object"
-   },
    "StartCallRequest": {
     "properties": {
      "agents": {
@@ -17329,6 +17196,46 @@
      },
      "linked": {
       "$ref": "#/components/schemas/Linked"
+     }
+    },
+    "type": "object"
+   },
+   "StartCallShareRequest": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/CallShareKind"
+     },
+     "pane": {
+      "$ref": "#/components/schemas/PaneId",
+      "description": "KIND_PANE: the video pane to show, one you opened and still have open. Only with KIND_PANE."
+     },
+     "title": {
+      "description": "What it is, as your device names it: \"MacBook Pro Camera\", \"Display 1\", \"Safari: pointman.ai\".",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "call"
+    ],
+    "type": "object"
+   },
+   "StartCallShareResponse": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/Call"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     },
+     "share": {
+      "$ref": "#/components/schemas/CallShare",
+      "description": "The new share: send its frames under `no`."
      }
     },
     "type": "object"
@@ -17394,6 +17301,35 @@
    "StatusLineState": {
     "description": "Known values: STATE_UNSPECIFIED, STATE_WORKING, STATE_QUIET, STATE_WAITING, STATE_OVERDUE, STATE_OFFLINE",
     "type": "string"
+   },
+   "StopCallShareRequest": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "share": {
+      "$ref": "#/components/schemas/CallShareId"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "call",
+     "share"
+    ],
+    "type": "object"
+   },
+   "StopCallShareResponse": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/Call"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     }
+    },
+    "type": "object"
    },
    "StopRunRequest": {
     "properties": {
@@ -18196,33 +18132,6 @@
     },
     "type": "object"
    },
-   "TerminalSummary": {
-    "description": "What a terminal's chip draws (MB-659): its machine, an agent's session or a shell, whether it's live, and the device holding it (current: the reader's). A terminal has no State of its own: live is open on its machine.",
-    "properties": {
-     "agent": {
-      "$ref": "#/components/schemas/MemberId"
-     },
-     "device": {
-      "$ref": "#/components/schemas/TerminalDevice"
-     },
-     "folder": {
-      "type": "string"
-     },
-     "id": {
-      "$ref": "#/components/schemas/TerminalId"
-     },
-     "kind": {
-      "$ref": "#/components/schemas/TerminalKind"
-     },
-     "live": {
-      "type": "boolean"
-     },
-     "machine": {
-      "$ref": "#/components/schemas/MachineId"
-     }
-    },
-    "type": "object"
-   },
    "TestWorkflowRequest": {
     "properties": {
      "event": {
@@ -18335,7 +18244,7 @@
      },
      "object": {
       "$ref": "#/components/schemas/ObjectId",
-      "description": "What it names; unset when you can't see it, or when its kind has no id type in ObjectId (a label): then only `written` shows. A node is named by its machine (MB-659)."
+      "description": "What it names; unset when you can't see it, or when its kind has no id type yet (a label, a node, an extension, a pane, a workflow, a secret): then only `written` shows."
      },
      "start": {
       "description": "Where it starts, in UTF-16 code units, as NSRange and JavaScript count.",
@@ -24397,6 +24306,153 @@
      }
     },
     "summary": "Your own mute or hand in a call you're in: every device and its node hear of it (call.member).",
+    "tags": [
+     "CallService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/calls/{call}/shares:report": {
+   "post": {
+    "operationId": "reportCallShare",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "call",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReportCallShareRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ReportCallShareResponse"
+        }
+       }
+      },
+      "description": "ReportCallShareResponse"
+     }
+    },
+    "summary": "A share's first frame reached the call's node, or the node ended it (no frame within 15 s of call.share, or its device stopped sending): only the call's node.",
+    "tags": [
+     "CallService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/calls/{call}/shares:start": {
+   "post": {
+    "operationId": "startCallShare",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "call",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StartCallShareRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StartCallShareResponse"
+        }
+       }
+      },
+      "description": "StartCallShareResponse"
+     }
+    },
+    "summary": "Share your camera, a screen or window, or a video pane you have open with everyone in a live call you're in, and its agents (VOICE-30, docs/dev/call-video.md). One camera and one screen each, and up to 4 panes a call: another is refused (409) with the one there in `more`. Core asks the call's node (call.share), then your device sends the frames up its call pane; core never sees one. It ends when you stop it, leave, or its pane closes, when the call ends, and when the node has no frame of it within 15 s.",
+    "tags": [
+     "CallService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/calls/{call}/shares:stop": {
+   "post": {
+    "operationId": "stopCallShare",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "call",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StopCallShareRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StopCallShareResponse"
+        }
+       }
+      },
+      "description": "StopCallShareResponse"
+     }
+    },
+    "summary": "Stop a share of yours.",
     "tags": [
      "CallService"
     ]

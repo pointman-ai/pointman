@@ -7508,6 +7508,438 @@ internal enum Operations {
             }
         }
     }
+    /// A share's first frame reached the call's node, or the node ended it (no frame within 15 s of call.share, or its device stopped sending): only the call's node.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}/shares:report`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/shares:report/post(reportCallShare)`.
+    internal enum ReportCallShare {
+        internal static let id: Swift.String = "reportCallShare"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:report/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:report/POST/path/workspace`.
+                internal var workspace: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:report/POST/path/call`.
+                internal var call: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                ///   - call:
+                internal init(
+                    workspace: Swift.String,
+                    call: Swift.String
+                ) {
+                    self.workspace = workspace
+                    self.call = call
+                }
+            }
+            internal var path: Operations.ReportCallShare.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:report/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ReportCallShare.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ReportCallShare.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ReportCallShare.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:report/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:report/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.ReportCallShareRequest)
+            }
+            internal var body: Operations.ReportCallShare.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.ReportCallShare.Input.Path,
+                headers: Operations.ReportCallShare.Input.Headers = .init(),
+                body: Operations.ReportCallShare.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:report/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:report/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.ReportCallShareResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.ReportCallShareResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ReportCallShare.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ReportCallShare.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// ReportCallShareResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/shares:report/post(reportCallShare)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.ReportCallShare.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.ReportCallShare.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Share your camera, a screen or window, or a video pane you have open with everyone in a live call you're in, and its agents (VOICE-30, docs/dev/call-video.md). One camera and one screen each, and up to 4 panes a call: another is refused (409) with the one there in `more`. Core asks the call's node (call.share), then your device sends the frames up its call pane; core never sees one. It ends when you stop it, leave, or its pane closes, when the call ends, and when the node has no frame of it within 15 s.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}/shares:start`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/shares:start/post(startCallShare)`.
+    internal enum StartCallShare {
+        internal static let id: Swift.String = "startCallShare"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:start/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:start/POST/path/workspace`.
+                internal var workspace: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:start/POST/path/call`.
+                internal var call: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                ///   - call:
+                internal init(
+                    workspace: Swift.String,
+                    call: Swift.String
+                ) {
+                    self.workspace = workspace
+                    self.call = call
+                }
+            }
+            internal var path: Operations.StartCallShare.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:start/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.StartCallShare.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.StartCallShare.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.StartCallShare.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:start/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:start/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.StartCallShareRequest)
+            }
+            internal var body: Operations.StartCallShare.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.StartCallShare.Input.Path,
+                headers: Operations.StartCallShare.Input.Headers = .init(),
+                body: Operations.StartCallShare.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:start/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:start/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.StartCallShareResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.StartCallShareResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.StartCallShare.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.StartCallShare.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// StartCallShareResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/shares:start/post(startCallShare)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.StartCallShare.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.StartCallShare.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Stop a share of yours.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}/shares:stop`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/shares:stop/post(stopCallShare)`.
+    internal enum StopCallShare {
+        internal static let id: Swift.String = "stopCallShare"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:stop/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:stop/POST/path/workspace`.
+                internal var workspace: Swift.String
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:stop/POST/path/call`.
+                internal var call: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - workspace:
+                ///   - call:
+                internal init(
+                    workspace: Swift.String,
+                    call: Swift.String
+                ) {
+                    self.workspace = workspace
+                    self.call = call
+                }
+            }
+            internal var path: Operations.StopCallShare.Input.Path
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:stop/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.StopCallShare.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.StopCallShare.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.StopCallShare.Input.Headers
+            /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:stop/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:stop/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.StopCallShareRequest)
+            }
+            internal var body: Operations.StopCallShare.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.StopCallShare.Input.Path,
+                headers: Operations.StopCallShare.Input.Headers = .init(),
+                body: Operations.StopCallShare.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:stop/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/v1/workspaces/{workspace}/calls/{call}/shares:stop/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.StopCallShareResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.StopCallShareResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.StopCallShare.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.StopCallShare.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// StopCallShareResponse
+            ///
+            /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/shares:stop/post(stopCallShare)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.StopCallShare.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.StopCallShare.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Its node's only: final captions, in order, kept for the transcript.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:caption`.

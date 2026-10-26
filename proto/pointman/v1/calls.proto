@@ -10,6 +10,7 @@ import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
 
 message Call {
   option (google.api.resource) = { type: "pointman.ai/Call" pattern: "workspaces/{workspace}/calls/{call}" };
@@ -36,6 +37,9 @@ message Call {
   repeated MemberId agents = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Its card: a post in its thread, live while the call is, then with its transcript once it has ended.
   optional PostId post = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Its shares (VOICE-30, docs/dev/call-video.md): the live ones while it's live, every one once it has ended. Core
+  // keeps who shared what and when, never a frame.
+  repeated CallShare shares = 14 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   enum State {
     STATE_UNSPECIFIED = 0;
@@ -78,6 +82,49 @@ message CallMember {
   google.protobuf.Timestamp joined_at = 3;
   bool muted = 4;
   bool hand = 5;
+}
+
+// One share in a call: a person's camera, a screen or window of theirs, or a video pane they have open, shown on every
+// device in it and to its agents (VOICE-30, docs/dev/call-video.md). Its frames go from the sharer's device up its call
+// pane to the call's node, and from there to the call's other devices and agents; core never sees one.
+message CallShare {
+  option (google.api.resource) = {
+    type: "pointman.ai/CallShare"
+    pattern: "workspaces/{workspace}/calls/{call}/shares/{share}"
+  };
+  CallShareId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // Its number on the wire: a share frame's share_no, unique within its call, never used again in it.
+  uint32 no = 2 [(google.api.field_behavior) = OUTPUT_ONLY, (buf.validate.field).uint32 = {gte: 1, lte: 65535}];
+  // Who shares it: a person in the call.
+  MemberId member = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  Kind kind = 4 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  // What it is, as the sharer's device names it: "MacBook Pro Camera", "Display 1", "Safari: pointman.ai".
+  string title = 5 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string = {min_len: 1, max_len: 80}];
+  // KIND_PANE: the video pane shown.
+  optional PaneId pane = 6;
+  google.protobuf.Timestamp started_at = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // When the call's node had its first frame (ReportCallShare). Unset until then.
+  optional google.protobuf.Timestamp live_at = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Unset while it's on.
+  optional google.protobuf.Timestamp ended_at = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Why it ended, once it has.
+  EndReason end_reason = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_CAMERA = 1;  // a camera of the sharer's device
+    KIND_SCREEN = 2;  // a display or a window of the sharer's device
+    KIND_PANE = 3;    // a video pane the sharer has open: a node's camera or screen, its frames forwarded
+  }
+
+  enum EndReason {
+    END_REASON_UNSPECIFIED = 0;  // not ended
+    END_REASON_STOPPED = 1;      // its person stopped it (StopCallShare)
+    END_REASON_LEFT = 2;         // its person left the call, or their call pane closed
+    END_REASON_PANE_CLOSED = 3;  // KIND_PANE: the video pane closed
+    END_REASON_CALL_ENDED = 4;   // the call ended
+    END_REASON_NO_FRAMES = 5;    // the call's node had no frame of it within 15 s of asking, or its device stopped
+  }
 }
 
 // One final caption: who said what, and when. Core keeps them only for the transcript; no sound is kept.

@@ -35,7 +35,7 @@ extension do (`pane.*` and `agents.*` keep their call.md meanings and shapes).
 
 | Method | Params |
 |---|---|
-| `pane.mic` | `{pane, seq, capturedMs, opus}`: one 16 kHz Opus packet, base64 |
+| `pane.mic` | `{pane, seq, capturedMs, opus}`: one 16 kHz Opus packet, base64. `capturedMs` is the device's clock: the engine maps it onto this machine's by the smallest arrival-minus-captured seen on that pane |
 | `agents.text` | `{live, seq, text}` |
 | `agents.tool` | `{live, seq, name, state: "STATE_START" \| "STATE_END"}` |
 | `agents.turn` | `{live, seq, text, interrupted}` |
@@ -54,9 +54,24 @@ extension do (`pane.*` and `agents.*` keep their call.md meanings and shapes).
 | Method | Params | Answer |
 |---|---|---|
 | `agents.join` | `{agent: {handle}, pane, instructions, effort: "EFFORT_LOW"}` | `{live, voice, voiceSpeed}` |
-| `agents.say` | `{live, text}` | `{}` |
+| `agents.say` | `{live, text, fromMs?, toMs?}` | `{}` |
 | `agents.interrupt` | `{live}` | `{}` |
 | `agents.leave` | `{live}` | `{}` |
+
+A person's turn goes to the agent it names, else the one spoken to last. Its `say` carries `fromMs` and `toMs`,
+when they started and stopped speaking (Unix ms on this machine's clock), so the node gives the agent the frames
+of any share showing as they finished (docs/dev/call-video.md); a greeting has neither. With two or more agents in
+the call, an agent's words start with what was said since its last turn, the last 10 lines at most:
+
+```
+[Said in the call since your last turn:
+james: maple, what's this test?
+maple: It checks proration.]
+river, do you agree?
+```
+
+Turns go to the node on a thread of each agent's own, in order, so a `say` the node is slow to answer (picking a
+frame) never holds up listening, or another agent's turn.
 
 ## Timings
 
