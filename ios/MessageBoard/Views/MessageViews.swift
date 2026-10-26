@@ -1187,11 +1187,8 @@ struct WorkingRow: View {
         .popover(isPresented: $history) { RunHistory(run: run.id, name: run.name) }
     }
 
-    /// What the row names (MB-660): the agent, and its run (Ref.run once refchip's is in).
-    static func refs(_ run: AgentRun) -> [RefTarget] {
-        [.member(run.handle, name: run.name),
-         RefTarget("its run", URL(string: "pointman://run/\(run.id)")!, symbol: "figure.walk.motion")]
-    }
+    /// What the row names (MB-660): the agent, and its run.
+    static func refs(_ run: AgentRun) -> [RefTarget] { [.member(run.handle, name: run.name), .run(run.id)] }
 
     /// "14 of ~40 min · 29 steps" against its estimate, else "7:12 · 29 steps".
     private func detail(_ pace: RunPace?) -> String {

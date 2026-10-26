@@ -119,7 +119,9 @@ struct BoardSearchView: View {
                                     SearchHitRow(hit: hit, words: words, channel: channel(hit.channelId), me: model.me)
                                 }
                                 .listRowBackground(Color.clear)
-                                .threadMenu(ThreadMenuRow(hit, known: model.known(hit)))   // MB-623
+                                .threadMenu(ThreadMenuRow(hit, known: model.known(hit))) {   // MB-623
+                                    SearchHitRow.refs(hit, channel: channel(hit.channelId))   // what it names (MB-660)
+                                }
                             }
                         } header: {
                             Text(hits.count == 1 ? "1 thread" : "\(hits.count) threads")
@@ -1636,7 +1638,7 @@ struct InboxView: View {
             Button { open(SideRef(thread: f.thread.id, root: f.root.id), focus: f.root.id) } label: { FollowRow(follow: f) }
                 .buttonStyle(.plain)
                 .listRowBackground(Color.clear)
-                .threadMenu(ThreadMenuRow(f))
+                .threadMenu(ThreadMenuRow(f)) { FollowRow.refs(f) }      // and what it names (MB-660)
                 .swipeActions(edge: .trailing) {
                     if !f.done || f.unread > 0 {
                         Button {
