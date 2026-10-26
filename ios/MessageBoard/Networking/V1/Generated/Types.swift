@@ -286,7 +286,22 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/calls/{call}/members/{member}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/members/{member}/patch(updateCallMember)`.
     func updateCallMember(_ input: Operations.UpdateCallMember.Input) async throws -> Operations.UpdateCallMember.Output
-    /// Its node's only: final captions, in order, kept for the transcript.
+    /// Its node's only: final captions, in order, kept for the transcript. A share's first frame reached the call's node, or the node ended it (no frame within 15 s of call.share, or its device stopped sending): only the call's node.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}/shares:report`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/shares:report/post(reportCallShare)`.
+    func reportCallShare(_ input: Operations.ReportCallShare.Input) async throws -> Operations.ReportCallShare.Output
+    /// Share your camera, a screen or window, or a video pane you have open with everyone in a live call you're in, and its agents (VOICE-30, docs/dev/call-video.md). One camera and one screen each, and up to 4 panes a call: another is refused (409) with the one there in `more`. Core asks the call's node (call.share), then your device sends the frames up its call pane; core never sees one. It ends when you stop it, leave, or its pane closes, when the call ends, and when the node has no frame of it within 15 s.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}/shares:start`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/shares:start/post(startCallShare)`.
+    func startCallShare(_ input: Operations.StartCallShare.Input) async throws -> Operations.StartCallShare.Output
+    /// Stop a share of yours.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}/shares:stop`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/shares:stop/post(stopCallShare)`.
+    func stopCallShare(_ input: Operations.StopCallShare.Input) async throws -> Operations.StopCallShare.Output
+    ///
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:caption`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:caption/post(captionCall)`.
@@ -2191,7 +2206,52 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Its node's only: final captions, in order, kept for the transcript.
+    /// Its node's only: final captions, in order, kept for the transcript. A share's first frame reached the call's node, or the node ended it (no frame within 15 s of call.share, or its device stopped sending): only the call's node.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}/shares:report`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/shares:report/post(reportCallShare)`.
+    internal func reportCallShare(
+        path: Operations.ReportCallShare.Input.Path,
+        headers: Operations.ReportCallShare.Input.Headers = .init(),
+        body: Operations.ReportCallShare.Input.Body
+    ) async throws -> Operations.ReportCallShare.Output {
+        try await reportCallShare(Operations.ReportCallShare.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Share your camera, a screen or window, or a video pane you have open with everyone in a live call you're in, and its agents (VOICE-30, docs/dev/call-video.md). One camera and one screen each, and up to 4 panes a call: another is refused (409) with the one there in `more`. Core asks the call's node (call.share), then your device sends the frames up its call pane; core never sees one. It ends when you stop it, leave, or its pane closes, when the call ends, and when the node has no frame of it within 15 s.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}/shares:start`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/shares:start/post(startCallShare)`.
+    internal func startCallShare(
+        path: Operations.StartCallShare.Input.Path,
+        headers: Operations.StartCallShare.Input.Headers = .init(),
+        body: Operations.StartCallShare.Input.Body
+    ) async throws -> Operations.StartCallShare.Output {
+        try await startCallShare(Operations.StartCallShare.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Stop a share of yours.
+    ///
+    /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}/shares:stop`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/shares:stop/post(stopCallShare)`.
+    internal func stopCallShare(
+        path: Operations.StopCallShare.Input.Path,
+        headers: Operations.StopCallShare.Input.Headers = .init(),
+        body: Operations.StopCallShare.Input.Body
+    ) async throws -> Operations.StopCallShare.Output {
+        try await stopCallShare(Operations.StopCallShare.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    ///
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:caption`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:caption/post(captionCall)`.

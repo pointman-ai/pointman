@@ -18,7 +18,10 @@ Direct first (VOICE-28, calls.md "The direct path"): the host's `join` carries i
 session, and once the agent's node has dialed it the session's frames go between the two nodes, not through core.
 Core passes each frame on whole, so `n`, `direct` and `secret` reach the other node as sent, and keeps none of them,
 in memory or in a log. Through core is the fallback, so `hello` and `ack`, the direct stream's own, are dropped here
-with a log line: never answered with `left`, which would end a live session for its receiver."""
+with a log line: never answered with `left`, which would end a live session for its receiver.
+
+No frame of a call's shares goes through core either (VOICE-32, docs/dev/call-video.md): a `say` with `shown`, and
+`look` and `looked`, are the direct stream's only, so they're dropped and logged the same way, the image never read."""
 
 from __future__ import annotations
 
@@ -32,7 +35,7 @@ log = logging.getLogger(__name__)
 
 HOST_OPS = ("join", "say", "interrupt", "leave")
 AGENT_OPS = ("joined", "text", "tool", "turn", "left")
-DIRECT_OPS = ("hello", "ack")   # on the direct stream between the two nodes only (VOICE-28), never through core
+DIRECT_OPS = ("hello", "ack", "look", "looked")   # on the direct stream between the two nodes only (VOICE-28, VOICE-32)
 HOST_KIND = "call.start"        # a node that takes it hosts calls (VOICE-16)
 RELAY_KIND = "call.relay"       # no job: the node runs its agents' sessions for calls hosted elsewhere (VOICE-23/27)
 
@@ -102,6 +105,11 @@ class Relay:
         if op in DIRECT_OPS:    # misrouted: dropped, never `left` (it would end the session); no secret in the line
             log.info("call relay: %s sent %s for @%s in %s through core: dropped, it's the direct stream's only",
                      node.name, op, agent, call)
+            return
+        if msg.get("shown"):    # a turn's frames: never through core, so the turn isn't either (no image in the line)
+            log.info("call relay: %s sent %s with %d frame(s) for @%s in %s through core: dropped, frames go only on "
+                     "the direct stream", node.name, op, len(msg["shown"]) if isinstance(msg["shown"], list) else 1,
+                     agent, call)
             return
         key = (call, agent)
         if op == "join":

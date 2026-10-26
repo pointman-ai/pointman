@@ -474,7 +474,7 @@ mod tests {
     #[test]
     fn every_kind_both_ways_as_core_has_them() {
         let jobs = fixtures();
-        assert_eq!(jobs.len(), 41);
+        assert_eq!(jobs.len(), 43);
         for (kind, job) in &jobs {
             assert!(built_in(kind), "{kind}");
             let typed = params_pb(kind, &job["params"]).unwrap();

@@ -87,14 +87,24 @@ service CallsService {
   card, a post's link, a file) and sends the node `call.show {call, post, blocks, by}`. The node passes it to
   every attached device as the `block` event (call.md), `handle` set to `by`. It shows under the face of
   whoever showed it, and it stays in the thread.
-- **Events** (EventsService's stream): `call.started`, `call.updated` (members, mute, hand),
+- **Shares** (VOICE-32, [call-video.md](call-video.md)): `StartCallShare` is for a person the node reports in the
+  live call; one camera and one screen each, 4 video panes a call (each once, a pane of theirs that's open); a second
+  answers 409 with the one there in `more.share` (`more.shares` at 4 panes). Each share's `no` is the call's next,
+  never used again; core queues `call.share`, and `call.unshare` when it ends: stopped (StopCallShare, its person
+  only), left (LeaveCall, the node's report without them, their last call pane closing), pane_closed. The call's end
+  ends them all (call_ended), and the node's `ReportCallShare` gives the first frame's `live_at` (once) or ends one
+  (no_frames, no `call.unshare`). `Call.shares` has the live ones while it's live, all once it has ended; the card
+  has each share that went live as a span, never an image. A `say` with `shown`, `look` and `looked` through core's
+  relay are dropped with a log line: frames go on the direct stream only.
+- **Events** (EventsService's stream): `call.started`, `call.updated` (members, mute, hand, shares),
   `call.ended`. Each carries the Call, so open threads, the call bar and other devices update at once.
 - **CLI and MCP** come from the .proto as every service does: `pointman calls start`, `start_call`, and so on.
 
 ## The node: calls built in (`node/`)
 
 - **Jobs from core:** `call.start {call, thread, agents, started_by}`, `call.invite {call, agents}`,
-  `call.show {call, post, blocks, by}`, `call.member {call, member, muted, hand}`, `call.end {call, by}`.
+  `call.show {call, post, blocks, by}`, `call.member {call, member, muted, hand}`, `call.end {call, by}`,
+  `call.share {call, share, no, member, kind, title}` and `call.unshare {call, share}` (VOICE-32).
 - **The host:** the node answers a call pane's `pane.open` itself, for a `target.call` it hosts, with the
   `call: {down, up}` shapes, as the extension did. Everything after the attach is call.md's, unchanged.
 - **The engine** (voicelab, VOICE-7): Python (Silero, Parakeet and Kokoro on MLX), run by the node from its

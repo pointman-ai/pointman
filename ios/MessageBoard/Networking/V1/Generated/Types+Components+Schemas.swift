@@ -3380,6 +3380,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Call/post`.
             internal var post: Components.Schemas.PostId?
+            /// Its shares (VOICE-30, docs/dev/call-video.md): the live ones while it's live, every one once it has ended. Core keeps who shared what and when, never a frame.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Call/shares`.
+            internal var shares: [Components.Schemas.CallShare]?
             /// - Remark: Generated from `#/components/schemas/Call/startedAt`.
             internal var startedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Call/startedBy`.
@@ -3402,6 +3406,7 @@ extension Components {
             ///   - machine: The machine whose node hosts it.
             ///   - members: Who's in it now, only as its node reports them (ReportCall): a person once a device of theirs has attached its call pane, an agent once its live session has joined. Empty once it has ended.
             ///   - post: Its card: a post in its thread, live while the call is, then with its transcript once it has ended.
+            ///   - shares: Its shares (VOICE-30, docs/dev/call-video.md): the live ones while it's live, every one once it has ended. Core keeps who shared what and when, never a frame.
             ///   - startedAt:
             ///   - startedBy:
             ///   - state:
@@ -3416,6 +3421,7 @@ extension Components {
                 machine: Components.Schemas.MachineId? = nil,
                 members: [Components.Schemas.CallMember]? = nil,
                 post: Components.Schemas.PostId? = nil,
+                shares: [Components.Schemas.CallShare]? = nil,
                 startedAt: Foundation.Date? = nil,
                 startedBy: Components.Schemas.MemberId? = nil,
                 state: Components.Schemas.CallState? = nil,
@@ -3430,6 +3436,7 @@ extension Components {
                 self.machine = machine
                 self.members = members
                 self.post = post
+                self.shares = shares
                 self.startedAt = startedAt
                 self.startedBy = startedBy
                 self.state = state
@@ -3445,6 +3452,7 @@ extension Components {
                 case machine
                 case members
                 case post
+                case shares
                 case startedAt
                 case startedBy
                 case state
@@ -3718,16 +3726,24 @@ extension Components {
                 case muted
             }
         }
-        /// An agent's live session in a call hosted on another machine (VOICE-23, docs/dev/calls.md "Agents from other machines"). The call's node keeps every sound and voice; the agent's own node runs its session; only these words travel between them, through core, which keeps none of them. They're the extension protocol's agents.* calls and notifications (call.md, "Live sessions"), carried across. join, say, interrupt and leave are the host's; joined, text, tool, turn and left the agent's node's; left is core's too. Core drops a frame from the wrong side, for a call that isn't live, or for an agent it wasn't asked to bring in, and answers the sender with left.
+        /// An agent's live session in a call hosted on another machine (VOICE-23, docs/dev/calls.md "Agents from other machines"). The call's node keeps every sound and voice; the agent's own node runs its session; only these words travel between them, through core, which keeps none of them. They're the extension protocol's agents.* calls and notifications (call.md, "Live sessions"), carried across. join, say, interrupt and leave are the host's; joined, text, tool, turn and left the agent's node's; left is core's too. Core drops a frame from the wrong side, for a call that isn't live, or for an agent it wasn't asked to bring in, and answers the sender with left. Direct first (VOICE-28, calls.md "The direct path"): the host's join carries its own direct path and a secret for the session. The agent's node dials it over iroh and opens one stream for the session, and from then on both send the session's frames there, as length-prefixed binary CallRelayFrames, not through core. Every frame a node sends is numbered (`n`) and kept until the other side acks it, so when a direct stream drops (or never comes up), each side resends what wasn't acked through core, and the receiver takes each frame once, in order.
         ///
         /// - Remark: Generated from `#/components/schemas/CallRelayFrame`.
         internal struct CallRelayFrame: Codable, Hashable, Sendable {
+            /// On a direct stream only, either side: the highest n it has taken in order, at least every 200 ms while frames come. The sender lets go of every frame up to it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrame/ack`.
+            internal var ack: Components.Schemas.CallRelayFrameAck?
             /// The agent, by handle.
             ///
             /// - Remark: Generated from `#/components/schemas/CallRelayFrame/agent`.
             internal var agent: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CallRelayFrame/call`.
             internal var call: Components.Schemas.CallId
+            /// On a direct stream only, the agent's node's first: which session it's for (call, agent) and its secret.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrame/hello`.
+            internal var hello: Components.Schemas.CallRelayFrameHello?
             /// Stop what it's saying (agents.interrupt).
             ///
             /// - Remark: Generated from `#/components/schemas/CallRelayFrame/interrupt`.
@@ -3748,6 +3764,18 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CallRelayFrame/left`.
             internal var left: Components.Schemas.CallRelayFrameLeft?
+            /// On a direct stream only, the agent's node's: the agent asks to see what's shared now (its `look` tool).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrame/look`.
+            internal var look: Components.Schemas.CallRelayFrameLook?
+            /// On a direct stream only, the host's answer to a look.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrame/looked`.
+            internal var looked: Components.Schemas.CallRelayFrameLooked?
+            /// The sending node's count of its frames in this session, from 1, on whichever path it goes: a receiver takes each n once and in order, holding one that's ahead until the gap fills. 0 for core's own (its left).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrame/n`.
+            internal var n: Swift.String?
             /// What it hears (agents.say).
             ///
             /// - Remark: Generated from `#/components/schemas/CallRelayFrame/say`.
@@ -3767,81 +3795,147 @@ extension Components {
             /// Creates a new `CallRelayFrame`.
             ///
             /// - Parameters:
+            ///   - ack: On a direct stream only, either side: the highest n it has taken in order, at least every 200 ms while frames come. The sender lets go of every frame up to it.
             ///   - agent: The agent, by handle.
             ///   - call:
+            ///   - hello: On a direct stream only, the agent's node's first: which session it's for (call, agent) and its secret.
             ///   - interrupt: Stop what it's saying (agents.interrupt).
             ///   - join: Start its live session for this call (agents.join).
             ///   - joined: It's in: the run its node started, and its voice.
             ///   - leave: End its session (agents.leave).
             ///   - left: Its session is gone: always the last for it. Core sends one when either node goes off the stream, or it dropped a frame.
+            ///   - look: On a direct stream only, the agent's node's: the agent asks to see what's shared now (its `look` tool).
+            ///   - looked: On a direct stream only, the host's answer to a look.
+            ///   - n: The sending node's count of its frames in this session, from 1, on whichever path it goes: a receiver takes each n once and in order, holding one that's ahead until the gap fills. 0 for core's own (its left).
             ///   - say: What it hears (agents.say).
             ///   - text: Its words as they stream (agents.text).
             ///   - tool: A tool call began or ended (agents.tool).
             ///   - turn: A turn ended (agents.turn).
             internal init(
+                ack: Components.Schemas.CallRelayFrameAck? = nil,
                 agent: Swift.String? = nil,
                 call: Components.Schemas.CallId,
+                hello: Components.Schemas.CallRelayFrameHello? = nil,
                 interrupt: Components.Schemas.CallRelayFrameInterrupt? = nil,
                 join: Components.Schemas.CallRelayFrameJoin? = nil,
                 joined: Components.Schemas.CallRelayFrameJoined? = nil,
                 leave: Components.Schemas.CallRelayFrameLeave? = nil,
                 left: Components.Schemas.CallRelayFrameLeft? = nil,
+                look: Components.Schemas.CallRelayFrameLook? = nil,
+                looked: Components.Schemas.CallRelayFrameLooked? = nil,
+                n: Swift.String? = nil,
                 say: Components.Schemas.CallRelayFrameSay? = nil,
                 text: Components.Schemas.CallRelayFrameText? = nil,
                 tool: Components.Schemas.CallRelayFrameTool? = nil,
                 turn: Components.Schemas.CallRelayFrameTurn? = nil
             ) {
+                self.ack = ack
                 self.agent = agent
                 self.call = call
+                self.hello = hello
                 self.interrupt = interrupt
                 self.join = join
                 self.joined = joined
                 self.leave = leave
                 self.left = left
+                self.look = look
+                self.looked = looked
+                self.n = n
                 self.say = say
                 self.text = text
                 self.tool = tool
                 self.turn = turn
             }
             internal enum CodingKeys: String, CodingKey {
+                case ack
                 case agent
                 case call
+                case hello
                 case interrupt
                 case join
                 case joined
                 case leave
                 case left
+                case look
+                case looked
+                case n
                 case say
                 case text
                 case tool
                 case turn
             }
         }
+        /// - Remark: Generated from `#/components/schemas/CallRelayFrameAck`.
+        internal struct CallRelayFrameAck: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameAck/n`.
+            internal var n: Swift.String?
+            /// Creates a new `CallRelayFrameAck`.
+            ///
+            /// - Parameters:
+            ///   - n:
+            internal init(n: Swift.String? = nil) {
+                self.n = n
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case n
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CallRelayFrameHello`.
+        internal struct CallRelayFrameHello: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameHello/secret`.
+            internal var secret: Swift.String?
+            /// Creates a new `CallRelayFrameHello`.
+            ///
+            /// - Parameters:
+            ///   - secret:
+            internal init(secret: Swift.String? = nil) {
+                self.secret = secret
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case secret
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/CallRelayFrameInterrupt`.
         internal typealias CallRelayFrameInterrupt = OpenAPIRuntime.OpenAPIObjectContainer
         /// - Remark: Generated from `#/components/schemas/CallRelayFrameJoin`.
         internal struct CallRelayFrameJoin: Codable, Hashable, Sendable {
+            /// The host's own direct path, for the agent's node to dial: its iroh id, addresses and relay. Unset: the session stays on core.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameJoin/direct`.
+            internal var direct: Components.Schemas.DirectPath?
             /// low, medium, high, xhigh or max: a string, so a later level reaches an older reader.
             ///
             /// - Remark: Generated from `#/components/schemas/CallRelayFrameJoin/effort`.
             internal var effort: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CallRelayFrameJoin/instructions`.
             internal var instructions: Swift.String?
+            /// 32 random bytes the host makes for this session, which the agent's node presents in its hello. It travels only host → core → agent's node, on their streams to core; core passes it on and keeps none of it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameJoin/secret`.
+            internal var secret: Swift.String?
             /// Creates a new `CallRelayFrameJoin`.
             ///
             /// - Parameters:
+            ///   - direct: The host's own direct path, for the agent's node to dial: its iroh id, addresses and relay. Unset: the session stays on core.
             ///   - effort: low, medium, high, xhigh or max: a string, so a later level reaches an older reader.
             ///   - instructions:
+            ///   - secret: 32 random bytes the host makes for this session, which the agent's node presents in its hello. It travels only host → core → agent's node, on their streams to core; core passes it on and keeps none of it.
             internal init(
+                direct: Components.Schemas.DirectPath? = nil,
                 effort: Swift.String? = nil,
-                instructions: Swift.String? = nil
+                instructions: Swift.String? = nil,
+                secret: Swift.String? = nil
             ) {
+                self.direct = direct
                 self.effort = effort
                 self.instructions = instructions
+                self.secret = secret
             }
             internal enum CodingKeys: String, CodingKey {
+                case direct
                 case effort
                 case instructions
+                case secret
             }
         }
         /// - Remark: Generated from `#/components/schemas/CallRelayFrameJoined`.
@@ -3906,19 +4000,159 @@ extension Components {
                 case seq
             }
         }
+        /// - Remark: Generated from `#/components/schemas/CallRelayFrameLook`.
+        internal struct CallRelayFrameLook: Codable, Hashable, Sendable {
+            /// The asking frame's own number to answer: the Looked carries it back.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameLook/id`.
+            internal var id: Swift.String?
+            /// A part of the newest full-size frame, as fractions of it, to read what's small; unset: the whole frame.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameLook/region`.
+            internal var region: Components.Schemas.CallRelayFrameRegion?
+            /// Only this share; unset: every live share.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameLook/share`.
+            internal var share: Components.Schemas.CallShareId?
+            /// Creates a new `CallRelayFrameLook`.
+            ///
+            /// - Parameters:
+            ///   - id: The asking frame's own number to answer: the Looked carries it back.
+            ///   - region: A part of the newest full-size frame, as fractions of it, to read what's small; unset: the whole frame.
+            ///   - share: Only this share; unset: every live share.
+            internal init(
+                id: Swift.String? = nil,
+                region: Components.Schemas.CallRelayFrameRegion? = nil,
+                share: Components.Schemas.CallShareId? = nil
+            ) {
+                self.id = id
+                self.region = region
+                self.share = share
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case region
+                case share
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CallRelayFrameLooked`.
+        internal struct CallRelayFrameLooked: Codable, Hashable, Sendable {
+            /// Why there's nothing to show: "nothing is shared", "too soon: one look every 2 s", "no such share".
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameLooked/error`.
+            internal var error: Swift.String?
+            /// The look it answers.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameLooked/id`.
+            internal var id: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameLooked/shown`.
+            internal var shown: [Components.Schemas.CallRelayFrameShown]?
+            /// Creates a new `CallRelayFrameLooked`.
+            ///
+            /// - Parameters:
+            ///   - error: Why there's nothing to show: "nothing is shared", "too soon: one look every 2 s", "no such share".
+            ///   - id: The look it answers.
+            ///   - shown:
+            internal init(
+                error: Swift.String? = nil,
+                id: Swift.String? = nil,
+                shown: [Components.Schemas.CallRelayFrameShown]? = nil
+            ) {
+                self.error = error
+                self.id = id
+                self.shown = shown
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case error
+                case id
+                case shown
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CallRelayFrameRegion`.
+        internal struct CallRelayFrameRegion: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameRegion/h`.
+            internal var h: Swift.Double?
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameRegion/w`.
+            internal var w: Swift.Double?
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameRegion/x`.
+            internal var x: Swift.Double?
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameRegion/y`.
+            internal var y: Swift.Double?
+            /// Creates a new `CallRelayFrameRegion`.
+            ///
+            /// - Parameters:
+            ///   - h:
+            ///   - w:
+            ///   - x:
+            ///   - y:
+            internal init(
+                h: Swift.Double? = nil,
+                w: Swift.Double? = nil,
+                x: Swift.Double? = nil,
+                y: Swift.Double? = nil
+            ) {
+                self.h = h
+                self.w = w
+                self.x = x
+                self.y = y
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case h
+                case w
+                case x
+                case y
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/CallRelayFrameSay`.
         internal struct CallRelayFrameSay: Codable, Hashable, Sendable {
+            /// What's shared in the call, before the words (VOICE-30, docs/dev/call-video.md): a caption for each share, with its frame when this agent hasn't seen it. On a direct stream only: the host never sends one with any through core, a resend after falling back included (it sends the words with one line instead), and core drops one that has any.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameSay/shown`.
+            internal var shown: [Components.Schemas.CallRelayFrameShown]?
             /// - Remark: Generated from `#/components/schemas/CallRelayFrameSay/text`.
             internal var text: Swift.String?
             /// Creates a new `CallRelayFrameSay`.
             ///
             /// - Parameters:
+            ///   - shown: What's shared in the call, before the words (VOICE-30, docs/dev/call-video.md): a caption for each share, with its frame when this agent hasn't seen it. On a direct stream only: the host never sends one with any through core, a resend after falling back included (it sends the words with one line instead), and core drops one that has any.
             ///   - text:
-            internal init(text: Swift.String? = nil) {
+            internal init(
+                shown: [Components.Schemas.CallRelayFrameShown]? = nil,
+                text: Swift.String? = nil
+            ) {
+                self.shown = shown
                 self.text = text
             }
             internal enum CodingKeys: String, CodingKey {
+                case shown
                 case text
+            }
+        }
+        /// One share as the agent sees it: its caption (`[James's screen, "Display 1", as they spoke at 12:03:05]`, or `[James's screen: unchanged since you last saw it]`), and the frame, when one goes with it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallRelayFrameShown`.
+        internal struct CallRelayFrameShown: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameShown/caption`.
+            internal var caption: Swift.String?
+            /// One JPEG, scaled to at most 1280 px on its long edge.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRelayFrameShown/jpeg`.
+            internal var jpeg: Swift.String?
+            /// Creates a new `CallRelayFrameShown`.
+            ///
+            /// - Parameters:
+            ///   - caption:
+            ///   - jpeg: One JPEG, scaled to at most 1280 px on its long edge.
+            internal init(
+                caption: Swift.String? = nil,
+                jpeg: Swift.String? = nil
+            ) {
+                self.caption = caption
+                self.jpeg = jpeg
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case caption
+                case jpeg
             }
         }
         /// text, tool, turn and left carry the session's own seq (one count for its notifications, from 0): the engine puts them back in order by it, so core passes each on as it comes.
@@ -4004,6 +4238,169 @@ extension Components {
                 case interrupted
                 case seq
                 case text
+            }
+        }
+        /// One share in a call: a person's camera, a screen or window of theirs, or a video pane they have open, shown on every device in it and to its agents (VOICE-30, docs/dev/call-video.md). Its frames go from the sharer's device up its call pane to the call's node, and from there to the call's other devices and agents; core never sees one.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallShare`.
+        internal struct CallShare: Codable, Hashable, Sendable {
+            /// Why it ended, once it has.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallShare/endReason`.
+            internal var endReason: Components.Schemas.CallShareEndReason?
+            /// Unset while it's on.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallShare/endedAt`.
+            internal var endedAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/CallShare/id`.
+            internal var id: Components.Schemas.CallShareId?
+            /// - Remark: Generated from `#/components/schemas/CallShare/kind`.
+            internal var kind: Components.Schemas.CallShareKind?
+            /// When the call's node had its first frame (ReportCallShare). Unset until then.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallShare/liveAt`.
+            internal var liveAt: Foundation.Date?
+            /// Who shares it: a person in the call.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallShare/member`.
+            internal var member: Components.Schemas.MemberId?
+            /// Its number on the wire: a share frame's share_no, unique within its call, never used again in it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallShare/no`.
+            internal var no: Swift.Int64?
+            /// KIND_PANE: the video pane shown.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallShare/pane`.
+            internal var pane: Components.Schemas.PaneId?
+            /// - Remark: Generated from `#/components/schemas/CallShare/startedAt`.
+            internal var startedAt: Foundation.Date?
+            /// What it is, as the sharer's device names it: "MacBook Pro Camera", "Display 1", "Safari: pointman.ai".
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallShare/title`.
+            internal var title: Swift.String?
+            /// Creates a new `CallShare`.
+            ///
+            /// - Parameters:
+            ///   - endReason: Why it ended, once it has.
+            ///   - endedAt: Unset while it's on.
+            ///   - id:
+            ///   - kind:
+            ///   - liveAt: When the call's node had its first frame (ReportCallShare). Unset until then.
+            ///   - member: Who shares it: a person in the call.
+            ///   - no: Its number on the wire: a share frame's share_no, unique within its call, never used again in it.
+            ///   - pane: KIND_PANE: the video pane shown.
+            ///   - startedAt:
+            ///   - title: What it is, as the sharer's device names it: "MacBook Pro Camera", "Display 1", "Safari: pointman.ai".
+            internal init(
+                endReason: Components.Schemas.CallShareEndReason? = nil,
+                endedAt: Foundation.Date? = nil,
+                id: Components.Schemas.CallShareId? = nil,
+                kind: Components.Schemas.CallShareKind? = nil,
+                liveAt: Foundation.Date? = nil,
+                member: Components.Schemas.MemberId? = nil,
+                no: Swift.Int64? = nil,
+                pane: Components.Schemas.PaneId? = nil,
+                startedAt: Foundation.Date? = nil,
+                title: Swift.String? = nil
+            ) {
+                self.endReason = endReason
+                self.endedAt = endedAt
+                self.id = id
+                self.kind = kind
+                self.liveAt = liveAt
+                self.member = member
+                self.no = no
+                self.pane = pane
+                self.startedAt = startedAt
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case endReason
+                case endedAt
+                case id
+                case kind
+                case liveAt
+                case member
+                case no
+                case pane
+                case startedAt
+                case title
+            }
+        }
+        /// Known values: END_REASON_UNSPECIFIED, END_REASON_STOPPED, END_REASON_LEFT, END_REASON_PANE_CLOSED, END_REASON_CALL_ENDED, END_REASON_NO_FRAMES
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallShareEndReason`.
+        internal typealias CallShareEndReason = Swift.String
+        /// A share in a call: a person's camera, screen or video pane, shown to everyone in it and its agents (VOICE-30, docs/dev/call-video.md): call_shares' number.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallShareId`.
+        internal struct CallShareId: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallShareId/value`.
+            internal var value: Swift.String?
+            /// Creates a new `CallShareId`.
+            ///
+            /// - Parameters:
+            ///   - value:
+            internal init(value: Swift.String? = nil) {
+                self.value = value
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case value
+            }
+        }
+        /// Known values: KIND_UNSPECIFIED, KIND_CAMERA, KIND_SCREEN, KIND_PANE
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallShareKind`.
+        internal typealias CallShareKind = Swift.String
+        /// call.share: a person shares in a call it hosts (StartCallShare, VOICE-30, docs/dev/call-video.md). Their device's call pane then sends its frames under `no`; the node takes them only from that person's panes, sends the `share` event on the first, and reports it (ReportCallShare): live, or ended when none comes within 15 s.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallShareParams`.
+        internal struct CallShareParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallShareParams/call`.
+            internal var call: Components.Schemas.CallId
+            /// - Remark: Generated from `#/components/schemas/CallShareParams/kind`.
+            internal var kind: Components.Schemas.CallShareKind?
+            /// Who shares it, by handle.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallShareParams/member`.
+            internal var member: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CallShareParams/no`.
+            internal var no: Swift.Int64?
+            /// - Remark: Generated from `#/components/schemas/CallShareParams/share`.
+            internal var share: Components.Schemas.CallShareId
+            /// - Remark: Generated from `#/components/schemas/CallShareParams/title`.
+            internal var title: Swift.String?
+            /// Creates a new `CallShareParams`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - kind:
+            ///   - member: Who shares it, by handle.
+            ///   - no:
+            ///   - share:
+            ///   - title:
+            internal init(
+                call: Components.Schemas.CallId,
+                kind: Components.Schemas.CallShareKind? = nil,
+                member: Swift.String? = nil,
+                no: Swift.Int64? = nil,
+                share: Components.Schemas.CallShareId,
+                title: Swift.String? = nil
+            ) {
+                self.call = call
+                self.kind = kind
+                self.member = member
+                self.no = no
+                self.share = share
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case kind
+                case member
+                case no
+                case share
+                case title
             }
         }
         /// call.show: show something on every device in the call, under the face of whoever showed it (the `block` event).
@@ -4108,6 +4505,31 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/CallState`.
         internal typealias CallState = Swift.String
+        /// call.unshare: a share in a call it hosts ended (stopped, its person left, its pane closed): the node drops its frames and sends the `share {on: false}` event.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallUnshareParams`.
+        internal struct CallUnshareParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallUnshareParams/call`.
+            internal var call: Components.Schemas.CallId
+            /// - Remark: Generated from `#/components/schemas/CallUnshareParams/share`.
+            internal var share: Components.Schemas.CallShareId
+            /// Creates a new `CallUnshareParams`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - share:
+            internal init(
+                call: Components.Schemas.CallId,
+                share: Components.Schemas.CallShareId
+            ) {
+                self.call = call
+                self.share = share
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case share
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/CancelFrame`.
         internal struct CancelFrame: Codable, Hashable, Sendable {
             /// The job to stop; the node reports it with PATCH /v1/node/requests/{id}.
@@ -17062,10 +17484,14 @@ extension Components {
             internal var callInvite: Components.Schemas.CallInviteParams?
             /// - Remark: Generated from `#/components/schemas/JobParams/callMember`.
             internal var callMember: Components.Schemas.CallMemberParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/callShare`.
+            internal var callShare: Components.Schemas.CallShareParams?
             /// - Remark: Generated from `#/components/schemas/JobParams/callShow`.
             internal var callShow: Components.Schemas.CallShowParams?
             /// - Remark: Generated from `#/components/schemas/JobParams/callStart`.
             internal var callStart: Components.Schemas.CallStartParams?
+            /// - Remark: Generated from `#/components/schemas/JobParams/callUnshare`.
+            internal var callUnshare: Components.Schemas.CallUnshareParams?
             /// - Remark: Generated from `#/components/schemas/JobParams/credentialCode`.
             internal var credentialCode: Components.Schemas.CredentialCodeParams?
             /// - Remark: Generated from `#/components/schemas/JobParams/credentialSignIn`.
@@ -17143,8 +17569,10 @@ extension Components {
             ///   - callEnd:
             ///   - callInvite:
             ///   - callMember:
+            ///   - callShare:
             ///   - callShow:
             ///   - callStart:
+            ///   - callUnshare:
             ///   - credentialCode:
             ///   - credentialSignIn:
             ///   - credentialWait:
@@ -17186,8 +17614,10 @@ extension Components {
                 callEnd: Components.Schemas.CallEndParams? = nil,
                 callInvite: Components.Schemas.CallInviteParams? = nil,
                 callMember: Components.Schemas.CallMemberParams? = nil,
+                callShare: Components.Schemas.CallShareParams? = nil,
                 callShow: Components.Schemas.CallShowParams? = nil,
                 callStart: Components.Schemas.CallStartParams? = nil,
+                callUnshare: Components.Schemas.CallUnshareParams? = nil,
                 credentialCode: Components.Schemas.CredentialCodeParams? = nil,
                 credentialSignIn: Components.Schemas.CredentialSignInParams? = nil,
                 credentialWait: Components.Schemas.CredentialWaitParams? = nil,
@@ -17229,8 +17659,10 @@ extension Components {
                 self.callEnd = callEnd
                 self.callInvite = callInvite
                 self.callMember = callMember
+                self.callShare = callShare
                 self.callShow = callShow
                 self.callStart = callStart
+                self.callUnshare = callUnshare
                 self.credentialCode = credentialCode
                 self.credentialSignIn = credentialSignIn
                 self.credentialWait = credentialWait
@@ -17273,8 +17705,10 @@ extension Components {
                 case callEnd
                 case callInvite
                 case callMember
+                case callShare
                 case callShow
                 case callStart
+                case callUnshare
                 case credentialCode
                 case credentialSignIn
                 case credentialWait
@@ -28555,6 +28989,66 @@ extension Components {
                 case call
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ReportCallShareRequest`.
+        internal struct ReportCallShareRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ReportCallShareRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// The node ended it: no frame within 15 s of call.share, or its device stopped sending.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ReportCallShareRequest/ended`.
+            internal var ended: Swift.Bool?
+            /// When its first frame reached the node: the share is live.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ReportCallShareRequest/liveAt`.
+            internal var liveAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/ReportCallShareRequest/share`.
+            internal var share: Components.Schemas.CallShareId
+            /// - Remark: Generated from `#/components/schemas/ReportCallShareRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `ReportCallShareRequest`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - ended: The node ended it: no frame within 15 s of call.share, or its device stopped sending.
+            ///   - liveAt: When its first frame reached the node: the share is live.
+            ///   - share:
+            ///   - workspace:
+            internal init(
+                call: Components.Schemas.CallId,
+                ended: Swift.Bool? = nil,
+                liveAt: Foundation.Date? = nil,
+                share: Components.Schemas.CallShareId,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.call = call
+                self.ended = ended
+                self.liveAt = liveAt
+                self.share = share
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case ended
+                case liveAt
+                case share
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ReportCallShareResponse`.
+        internal struct ReportCallShareResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ReportCallShareResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// Creates a new `ReportCallShareResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            internal init(call: Components.Schemas.Call? = nil) {
+                self.call = call
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+            }
+        }
         /// rescan: the extension watching the dailies folder looks through it again.
         ///
         /// - Remark: Generated from `#/components/schemas/RescanParams`.
@@ -30840,6 +31334,82 @@ extension Components {
                 case linked
             }
         }
+        /// - Remark: Generated from `#/components/schemas/StartCallShareRequest`.
+        internal struct StartCallShareRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/StartCallShareRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// - Remark: Generated from `#/components/schemas/StartCallShareRequest/kind`.
+            internal var kind: Components.Schemas.CallShareKind?
+            /// KIND_PANE: the video pane to show, one you opened and still have open. Only with KIND_PANE.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StartCallShareRequest/pane`.
+            internal var pane: Components.Schemas.PaneId?
+            /// What it is, as your device names it: "MacBook Pro Camera", "Display 1", "Safari: pointman.ai".
+            ///
+            /// - Remark: Generated from `#/components/schemas/StartCallShareRequest/title`.
+            internal var title: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/StartCallShareRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `StartCallShareRequest`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - kind:
+            ///   - pane: KIND_PANE: the video pane to show, one you opened and still have open. Only with KIND_PANE.
+            ///   - title: What it is, as your device names it: "MacBook Pro Camera", "Display 1", "Safari: pointman.ai".
+            ///   - workspace:
+            internal init(
+                call: Components.Schemas.CallId,
+                kind: Components.Schemas.CallShareKind? = nil,
+                pane: Components.Schemas.PaneId? = nil,
+                title: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.call = call
+                self.kind = kind
+                self.pane = pane
+                self.title = title
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case kind
+                case pane
+                case title
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/StartCallShareResponse`.
+        internal struct StartCallShareResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/StartCallShareResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// - Remark: Generated from `#/components/schemas/StartCallShareResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// The new share: send its frames under `no`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StartCallShareResponse/share`.
+            internal var share: Components.Schemas.CallShare?
+            /// Creates a new `StartCallShareResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - linked:
+            ///   - share: The new share: send its frames under `no`.
+            internal init(
+                call: Components.Schemas.Call? = nil,
+                linked: Components.Schemas.Linked? = nil,
+                share: Components.Schemas.CallShare? = nil
+            ) {
+                self.call = call
+                self.linked = linked
+                self.share = share
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case linked
+                case share
+            }
+        }
         /// An item's state: one of its kind's.
         ///
         /// - Remark: Generated from `#/components/schemas/State`.
@@ -30950,6 +31520,58 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/StatusLineState`.
         internal typealias StatusLineState = Swift.String
+        /// - Remark: Generated from `#/components/schemas/StopCallShareRequest`.
+        internal struct StopCallShareRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/StopCallShareRequest/call`.
+            internal var call: Components.Schemas.CallId
+            /// - Remark: Generated from `#/components/schemas/StopCallShareRequest/share`.
+            internal var share: Components.Schemas.CallShareId
+            /// - Remark: Generated from `#/components/schemas/StopCallShareRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceId?
+            /// Creates a new `StopCallShareRequest`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - share:
+            ///   - workspace:
+            internal init(
+                call: Components.Schemas.CallId,
+                share: Components.Schemas.CallShareId,
+                workspace: Components.Schemas.WorkspaceId? = nil
+            ) {
+                self.call = call
+                self.share = share
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case share
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/StopCallShareResponse`.
+        internal struct StopCallShareResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/StopCallShareResponse/call`.
+            internal var call: Components.Schemas.Call?
+            /// - Remark: Generated from `#/components/schemas/StopCallShareResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `StopCallShareResponse`.
+            ///
+            /// - Parameters:
+            ///   - call:
+            ///   - linked:
+            internal init(
+                call: Components.Schemas.Call? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.call = call
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case call
+                case linked
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/StopRunRequest`.
         internal struct StopRunRequest: Codable, Hashable, Sendable {
             /// The run.

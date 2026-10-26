@@ -45,6 +45,12 @@ CARD_SHOWN = 12         # lines shown before "Show all"
 DEFAULT_MACHINE = "mac-m4"
 PERSON_WAIT = 60        # seconds a call waits with no person in it before its node closes it EMPTY (call.start)
 AGENT_WAIT = 600        # an agent's call waits longer for a person to come (VOICE-25)
+SH = calls_pb2.CallShare
+SHARE_KINDS = {"camera": SH.KIND_CAMERA, "screen": SH.KIND_SCREEN, "pane": SH.KIND_PANE}
+SHARE_ENDS = {"stopped": SH.END_REASON_STOPPED, "left": SH.END_REASON_LEFT, "pane_closed": SH.END_REASON_PANE_CLOSED,
+              "call_ended": SH.END_REASON_CALL_ENDED, "no_frames": SH.END_REASON_NO_FRAMES}
+PANE_SHARES = 4         # video panes shown in a call at once (VOICE-32): a camera and a screen are one each a person
+SHARE_NOS = 65535       # a share's `no` on the wire is 1..65535, never used again in its call
 
 
 def call_id(n: int) -> str:
@@ -86,10 +92,30 @@ def seen(x: Call, call: str):
     return row
 
 
+def share_id(n: int) -> str:
+    """A share's id as the .proto writes it (CallShareId: share_N)."""
+    return f"share_{n}"
+
+
+def share_pb(s) -> calls_pb2.CallShare:
+    """A call_shares row as the .proto's CallShare."""
+    out = SH(id=ids_pb2.CallShareId(value=share_id(s["id"])), no=s["no"], member=convert.member(s["member_id"]),
+             kind=SHARE_KINDS[s["kind"]], title=s["title"], started_at=convert.stamp(s["started_at"]))
+    if s["pane_id"] is not None:
+        out.pane.value = encode("pane", s["pane_id"])
+    if s["live_at"] is not None:
+        out.live_at.CopyFrom(convert.stamp(s["live_at"]))
+    if s["ended_at"] is not None:
+        out.ended_at.CopyFrom(convert.stamp(s["ended_at"]))
+        out.end_reason = SHARE_ENDS.get(s["end_reason"], SH.END_REASON_UNSPECIFIED)
+    return out
+
+
 def calls_pb(c, rows) -> list[calls_pb2.Call]:
-    """Calls as the .proto's, their members and who joined in two lookups however many."""
+    """Calls as the .proto's, their members, who joined and their shares (the live ones while a call is, all once
+    it has ended) in three lookups however many."""
     ids = [r["id"] for r in rows]
-    members, joined = {}, {}
+    members, joined, shares = {}, {}, {}
     if ids:
         for m in c.execute(f"SELECT * FROM call_members WHERE call_id IN ({convert.marks(ids)}) "
                            "ORDER BY joined_at, member_id", ids):
@@ -97,6 +123,10 @@ def calls_pb(c, rows) -> list[calls_pb2.Call]:
         for j in c.execute(f"SELECT call_id, member_id FROM call_joined WHERE call_id IN ({convert.marks(ids)}) "
                            "ORDER BY id", ids):
             joined.setdefault(j["call_id"], []).append(j["member_id"])
+        for s in c.execute(f"""SELECT s.* FROM call_shares s JOIN calls k ON k.id = s.call_id
+                               WHERE s.call_id IN ({convert.marks(ids)}) AND (s.ended_at IS NULL OR k.state = 'ended')
+                               ORDER BY s.id""", ids):
+            shares.setdefault(s["call_id"], []).append(s)
     out = []
     for r in rows:
         call = C(id=ids_pb2.CallId(value=call_id(r["id"])), thread=ids_pb2.ThreadId(value=encode("thread", r["thread_id"])),
@@ -112,6 +142,7 @@ def calls_pb(c, rows) -> list[calls_pb2.Call]:
                              joined_at=convert.stamp(m["joined_at"]), muted=m["muted"], hand=m["hand"])
         call.joined.extend(convert.member(i) for i in joined.get(r["id"], []))
         call.agents.extend(convert.member(i) for i in json.loads(r["agents"] or "[]"))
+        call.shares.extend(share_pb(s) for s in shares.get(r["id"], []))
         if r["post_id"] is not None:
             call.post.value = encode("post", r["post_id"])
         out.append(call)
@@ -146,13 +177,15 @@ def name_of(c, member_id: int) -> str:
 
 
 def end(c, row, reason: str, *, by: int | None = None, detail: str | None = None, ctx=None) -> None:
-    """End it, inside the caller's transaction: its reason, who's in it emptied, its call.start cancelled if no node
-    took it, and its transcript on its card. EndCall's own call.end is the caller's to send."""
+    """End it, inside the caller's transaction: its reason, who's in it emptied, its shares ended, its call.start
+    cancelled if no node took it, and its transcript on its card. EndCall's own call.end is the caller's to send."""
     t = core_db.now()
     c.execute("""UPDATE calls SET state = 'ended', end_reason = ?, ended_by = ?, ended_at = ?, detail = ?,
                  updated_at = ? WHERE id = ?""", (reason, by, t, (detail or "")[:300] or None, t, row["id"]))
     c.execute("DELETE FROM call_members WHERE call_id = ?", (row["id"],))
     c.execute("DELETE FROM call_joins WHERE call_id = ?", (row["id"],))
+    c.execute("UPDATE call_shares SET ended_at = ?, end_reason = 'call_ended' WHERE call_id = ? AND ended_at IS NULL",
+              (t, row["id"]))     # (no call.unshare: its node ends them with it)
     if row["start_job"] is not None:
         c.execute("UPDATE requests SET status = 'cancelled', message = ?, updated_at = ? WHERE id = ? AND status = 'queued'",
                   (f"the call ended ({reason})", t, row["start_job"]))
@@ -169,6 +202,59 @@ def ended_conflict(row) -> ApiError:
 
 def live_conflict(row) -> ApiError:
     return ApiError(409, "conflict", f"this call isn't live: it's {row['state']}", more={"field": "call"})
+
+
+def end_shares(c, row, reason: str, *, share: int | None = None, member: int | None = None,
+               staying: list[int] | None = None, pane: int | None = None, unshare: bool = True,
+               touching: bool = True) -> int:
+    """Its live shares that end now, inside the caller's transaction: one (`share`), a person's (`member`), everyone's
+    but those `staying`, or one pane's (`pane`); each with call.unshare for its node unless the node ended it itself
+    (`unshare` False), and the call's call.updated unless the caller moves it itself (`touching` False: one event, not
+    two). How many ended."""
+    where, args = ["call_id = ?", "ended_at IS NULL"], [row["id"]]
+    if share is not None:
+        where.append("id = ?")
+        args.append(share)
+    if member is not None:
+        where.append("member_id = ?")
+        args.append(member)
+    if staying:
+        where.append(f"member_id NOT IN ({convert.marks(staying)})")
+        args.extend(staying)
+    if pane is not None:
+        where.append("pane_id = ?")
+        args.append(pane)
+    ended = c.execute(f"UPDATE call_shares SET ended_at = ?, end_reason = ? WHERE {' AND '.join(where)} "
+                      "RETURNING id, member_id", (core_db.now(), reason, *args)).fetchall()
+    for s in ended if unshare else ():
+        queue(c, row, "call.unshare", jobs_pb2.CallUnshareParams(
+            call=ids_pb2.CallId(value=call_id(row["id"])), share=ids_pb2.CallShareId(value=share_id(s["id"]))),
+            s["member_id"], handle_of(c, s["member_id"]))
+    if ended and touching:
+        touch(c, row["id"])
+    return len(ended)
+
+
+def pane_closed(c, pane, fmt: str) -> None:
+    """A pane closed (panes.record_close, inside its transaction): the shares showing a video pane end PANE_CLOSED,
+    and a call pane's person's shares in its call end LEFT unless another of their call panes is still in it."""
+    from ..server import panes
+
+    if fmt == panes.VIDEO:
+        for k in c.execute("SELECT DISTINCT call_id FROM call_shares WHERE pane_id = ? AND ended_at IS NULL",
+                           (pane["id"],)).fetchall():
+            end_shares(c, c.execute("SELECT * FROM calls WHERE id = ?", (k["call_id"],)).fetchone(), "pane_closed",
+                       pane=pane["id"])
+    elif fmt == panes.CALL:
+        try:
+            n = convert.number(str(json.loads(pane["target"]).get("call") or ""))
+        except (ValueError, AttributeError):
+            return
+        row = c.execute("SELECT * FROM calls WHERE id = ? AND state <> 'ended'", (n,)).fetchone() if n else None
+        if row is None or c.execute("SELECT 1 FROM panes WHERE member_id = ? AND key = ? AND closed_at IS NULL AND id <> ?",
+                                    (pane["member_id"], pane["key"], pane["id"])).fetchone() is not None:
+            return
+        end_shares(c, row, "left", member=pane["member_id"])
 
 
 # ---------------------------------------------------------------- the transcript on its card
@@ -516,6 +602,7 @@ def LeaveCall(req: cs.LeaveCallRequest, x: Call) -> cs.LeaveCallResponse:
         row = seen(x, req.call.value)
         if row["state"] != "ended":
             x.c.execute("DELETE FROM call_joins WHERE call_id = ? AND member_id = ?", (row["id"], x.p.member_id))
+            end_shares(x.c, row, "left", member=x.p.member_id)
             queue(x.c, row, "call.member", jobs_pb2.CallMemberParams(
                 call=ids_pb2.CallId(value=call_id(row["id"])), member=x.p.handle, left=True),
                 x.p.member_id, x.p.handle)
@@ -674,6 +761,7 @@ def ReportCall(req: cs.ReportCallRequest, x: Call) -> cs.ReportCallResponse:
                         (row["id"], n, m.agent, m.joined_at.ToNanoseconds() / 1e9 if m.HasField("joined_at") else now,
                          m.muted, m.hand))
             x.c.execute("INSERT INTO call_joined (call_id, member_id) VALUES (?, ?) ON CONFLICT DO NOTHING", (row["id"], n))
+        end_shares(x.c, row, "left", staying=list(given), touching=False)     # (VOICE-32: only someone in it shares)
         x.c.execute("UPDATE calls SET state = 'live', updated_at = ? WHERE id = ?", (now, row["id"]))
     call = call_pb(x.c, row["id"])
     return cs.ReportCallResponse(call=call)
@@ -705,6 +793,122 @@ def CloseCall(req: cs.CloseCallRequest, x: Call) -> cs.CloseCallResponse:
             raise ended_conflict(row)
         end(x.c, row, WORDS[req.reason], detail=req.detail if req.HasField("detail") else None, ctx=x.ctx)
     return cs.CloseCallResponse(call=call_pb(x.c, row["id"]))
+
+
+# ---------------------------------------------------------------- its shares (VOICE-32, docs/dev/call-video.md)
+
+
+def share_of(c, row, share: str):
+    """A share of this call, else 404."""
+    n = convert.number(share) if share.startswith("share_") else None
+    s = c.execute("SELECT * FROM call_shares WHERE id = ? AND call_id = ?", (n, row["id"])).fetchone() \
+        if n is not None else None
+    if s is None:
+        raise ApiError(404, "not_found", "share: no such share in this call")
+    return s
+
+
+def taken(why: str, shares) -> ApiError:
+    """A share refused for the one there (or the panes shown, at PANE_SHARES): 409 with them in `more`."""
+    there = [json_format.MessageToDict(share_pb(s)) for s in shares]
+    return ApiError(409, "conflict", why, more={"field": "kind", "share": there[0]} if len(there) == 1
+                    else {"field": "kind", "shares": there})
+
+
+def StartCallShare(req: cs.StartCallShareRequest, x: Call) -> cs.StartCallShareResponse:
+    """A person in the live call (its node reports them in it: their call pane is attached) shares their camera, a
+    screen or window, or a video pane of theirs that's open: one camera and one screen each, PANE_SHARES panes a call,
+    each pane once. Its `no` is the next in the call; core asks its node (call.share), and the node reports its first
+    frame (ReportCallShare). Agents don't share in v1."""
+    from ..server import panes
+
+    c, kind = x.c, next(k for k, v in SHARE_KINDS.items() if v == req.kind)
+    title = req.title.strip()
+    if not title:
+        raise ApiError(422, "invalid_request", "title: what it is, as your device names it")
+    pane_id = None
+    if kind == "pane":
+        if not req.HasField("pane"):
+            raise ApiError(422, "invalid_request", "pane: KIND_PANE names the video pane to show", more={"field": "pane"})
+        pane_id = convert.number(req.pane.value) if req.pane.value.startswith("pane_") else None
+    elif req.HasField("pane"):
+        raise ApiError(422, "invalid_request", "pane: only with KIND_PANE", more={"field": "pane"})
+    with core_db.transaction(c):
+        row = seen(x, req.call.value)
+        row = c.execute("SELECT * FROM calls WHERE id = ? FOR UPDATE", (row["id"],)).fetchone()   # its shares, in turn
+        if row["state"] != "live":
+            raise ended_conflict(row) if row["state"] == "ended" else live_conflict(row)
+        if c.execute("SELECT 1 FROM call_members WHERE call_id = ? AND member_id = ?",
+                     (row["id"], x.p.member_id)).fetchone() is None:
+            raise ApiError(409, "conflict", "you're not in this call: share once its pane is in it",
+                           more={"field": "call"})
+        live = c.execute("SELECT * FROM call_shares WHERE call_id = ? AND ended_at IS NULL ORDER BY id",
+                         (row["id"],)).fetchall()
+        if kind == "pane":
+            pane = c.execute("SELECT * FROM panes WHERE id = ? AND workspace_id = ? AND member_id = ?",
+                             (pane_id, x.w.id, x.p.member_id)).fetchone() if pane_id is not None else None
+            if pane is None:
+                raise ApiError(404, "not_found", "pane: no such pane of yours")
+            if pane["format"] != panes.VIDEO:
+                raise ApiError(422, "invalid_request", "pane: a video pane", more={"field": "pane"})
+            if pane["closed_at"] is not None:
+                raise ApiError(409, "conflict", "pane: it has closed", more={"field": "pane"})
+            if there := [s for s in live if s["pane_id"] == pane_id]:
+                raise taken("this pane is shown in the call already", there)
+            if len(there := [s for s in live if s["kind"] == "pane"]) >= PANE_SHARES:
+                raise taken(f"a call shows at most {PANE_SHARES} panes: one has to stop first", there)
+        elif there := [s for s in live if s["member_id"] == x.p.member_id and s["kind"] == kind]:
+            raise taken(f"you're sharing your {kind} already: stop it first", there)
+        no = c.execute("SELECT COALESCE(MAX(no), 0) + 1 FROM call_shares WHERE call_id = ?", (row["id"],)).fetchone()[0]
+        if no > SHARE_NOS:
+            raise ApiError(409, "conflict", f"this call has had {SHARE_NOS:,} shares, as many as it can: start another",
+                           more={"field": "call"})
+        sid = c.execute("""INSERT INTO call_shares (call_id, no, member_id, kind, title, pane_id, started_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                        (row["id"], no, x.p.member_id, kind, title, pane_id, core_db.now())).fetchone()[0]
+        queue(c, row, "call.share", jobs_pb2.CallShareParams(
+            call=ids_pb2.CallId(value=call_id(row["id"])), share=ids_pb2.CallShareId(value=share_id(sid)), no=no,
+            member=x.p.handle, kind=req.kind, title=title), x.p.member_id, x.p.handle)
+        touch(c, row["id"])
+        audit.by(c, x.p, "call.share", share_id(sid), {"call": call_id(row["id"]), "kind": kind}
+                 | ({"pane": encode("pane", pane_id)} if pane_id is not None else {}), x.w.id)
+        share = share_pb(c.execute("SELECT * FROM call_shares WHERE id = ?", (sid,)).fetchone())
+    call = call_pb(c, row["id"])
+    return cs.StartCallShareResponse(share=share, call=call, linked=convert.linked(x, call))
+
+
+def StopCallShare(req: cs.StopCallShareRequest, x: Call) -> cs.StopCallShareResponse:
+    """Its person stops a share of theirs: STOPPED, and call.unshare for the node. One that has ended already stays
+    as it ended."""
+    with core_db.transaction(x.c):
+        row = seen(x, req.call.value)
+        s = share_of(x.c, row, req.share.value)
+        if s["member_id"] != x.p.member_id:
+            raise ApiError(403, "forbidden", "only whoever shares it stops a share")
+        end_shares(x.c, row, "stopped", share=s["id"])
+    return answer(x, cs.StopCallShareResponse, row)
+
+
+def ReportCallShare(req: cs.ReportCallShareRequest, x: Call) -> cs.ReportCallShareResponse:
+    """Its node's: a share's first frame (`live_at`, once: on the node's clock, kept within the share's start and
+    now), or its end with no frame or its device stopping (`ended`: NO_FRAMES, with no call.unshare: the node ended
+    it). A share that has ended already stays as it ended."""
+    if not req.HasField("live_at") and not req.ended:
+        raise ApiError(422, "invalid_request", "live_at or ended: what happened to the share")
+    with core_db.transaction(x.c):
+        row = row_of(x.c, x.w.id, req.call.value)
+        node_of(x, row)
+        if row["state"] == "ended":
+            raise ended_conflict(row)
+        s = share_of(x.c, row, req.share.value)
+        if req.HasField("live_at"):
+            at = min(max(req.live_at.ToNanoseconds() / 1e9, s["started_at"]), core_db.now())
+            if x.c.execute("UPDATE call_shares SET live_at = ? WHERE id = ? AND live_at IS NULL AND ended_at IS NULL "
+                           "RETURNING id", (at, s["id"])).fetchone() is not None and not req.ended:
+                touch(x.c, row["id"])
+        if req.ended:
+            end_shares(x.c, row, "no_frames", share=s["id"], unshare=False)
+    return cs.ReportCallShareResponse(call=call_pb(x.c, row["id"]))
 
 
 # ---------------------------------------------------------------- a call's pane (PaneService.CreatePane with `call`)
@@ -772,4 +976,4 @@ def open_pane(req, x: Call):
 
 IMPLS = {f"CallService.{fn.__name__}": fn for fn in (
     StartCall, JoinCall, LeaveCall, UpdateCallMember, InviteCall, ShowCall, EndCall, GetCall, ListCalls, ReportCall,
-    CaptionCall, CloseCall)}
+    CaptionCall, CloseCall, StartCallShare, StopCallShare, ReportCallShare)}
