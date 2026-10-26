@@ -158,6 +158,23 @@ def test_the_agents_own_node_starts_its_session_for_the_calls_starter(core):  # 
     assert live(c, core["nixos"], "cairn", "nixos", thread=root).status_code == 422
 
 
+def test_the_agents_node_names_only_the_call_and_core_takes_its_thread(core):  # noqa: F811
+    c = core["c"]
+    cid = far_call(core)
+    root = int(ok(c.get(f"{WS}/calls/{cid}", headers=core["james"]))["call"]["thread"]["value"][4:])
+    r = live(c, core["nixos"], "cairn", "nixos", call=cid)           # a join frame has no thread: the call's own
+    assert r.status_code == 201, r.text
+    assert r.json()["thread"] == root
+    run = sql(core, "SELECT * FROM agent_runs WHERE id = ?", (r.json()["run_id"],))[0]
+    assert run["thread_id"] == root and run["call_pane"] == cid
+    sql(core, "UPDATE agent_runs SET status = 'done' WHERE id = ?", (run["id"],))
+    elsewhere = int(thread(core)[4:])
+    r = live(c, core["nixos"], "cairn", "nixos", call=cid, thread=elsewhere)   # one given must be the call's
+    assert r.status_code == 403 and f"isn't in thread {elsewhere}" in r.text
+    r = live(c, core["nixos"], "cairn", "nixos", pane="pane_1")      # a pane's session still names its thread
+    assert r.status_code == 422 and "names the call's thread" in r.text
+
+
 def test_an_agent_starts_a_call_and_its_seat_joins_when_its_run_ends(core):  # noqa: F811
     c = core["c"]
     on_node(core["data"], "cairn", "nixos", "~/cairn")

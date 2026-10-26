@@ -687,7 +687,8 @@ def node_agent_live(handle: str, body: NodeLiveSession, request: Request,
     that machine (else 404) whose person can see the thread (else 403), on a client that can go live and with no run
     going (else 409). Or, with `call` in place of `pane` (VOICE-23, its words relayed through core): a live call
     hosted on another machine (else 404, or 409 for one hosted here), the agent asked into it and the call in that
-    thread (else 403), and the run its starter's, who must see the thread (else 403)."""
+    thread (else 403; with no thread, the call's own), and the run its starter's, who must see the thread (else
+    403)."""
     if not node_binding.is_node(p):
         raise ApiError(403, "forbidden", "this is a node's, with its node's token")
     machine = sessions.clean_machine(machine)
@@ -707,19 +708,21 @@ def node_agent_live(handle: str, body: NodeLiveSession, request: Request,
     if (body.pane is None) == (body.call is None):
         raise ApiError(422, "invalid_request", "a live session joins a call pane on this machine (pane) or a call "
                                                "hosted on another one (call): exactly one")
+    if body.pane is not None and body.thread is None:
+        raise ApiError(422, "invalid_request", "a live session in a call pane names the call's thread")
+    call = c.execute("SELECT * FROM calls WHERE id = ? AND workspace_id = ? AND state = 'live'",
+                     (int(body.call.removeprefix("call_")), ws)).fetchone() if body.call is not None else None
+    if body.call is not None and call is None:
+        raise not_found("live call")
     post = c.execute("SELECT id, thread_id, channel_id FROM messages WHERE id = ? AND deleted = 0",
-                     (body.thread,)).fetchone()
-    if body.call is not None:      # a call hosted elsewhere, its words relayed (VOICE-23): the run is its starter's
-        call = c.execute("SELECT * FROM calls WHERE id = ? AND workspace_id = ? AND state = 'live'",
-                         (int(body.call.removeprefix("call_")), ws)).fetchone()
-        if call is None:
-            raise not_found("live call")
+                     (body.thread or call["thread_id"],)).fetchone()
+    if call is not None:            # a call hosted elsewhere, its words relayed (VOICE-23): the run is its starter's
         if call["machine"] == machine:
             raise ApiError(409, "conflict", f"{body.call} is hosted on {machine}: its agents join through its pane")
         if agent["id"] not in (core_db.loads(call["agents"], []) or []):
             raise ApiError(403, "forbidden", f"@{h} wasn't asked into {body.call}")
         if post is None or (post["thread_id"] or post["id"]) != call["thread_id"]:
-            raise ApiError(403, "forbidden", f"{body.call} isn't in thread {body.thread}")
+            raise ApiError(403, "forbidden", f"{body.call} isn't in thread {body.thread or call['thread_id']}")
         person, where = call["started_by"], body.call
     else:
         pane = c.execute("""SELECT id, member_id FROM panes WHERE id = ? AND machine = ? AND workspace_id = ?

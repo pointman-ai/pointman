@@ -1347,7 +1347,9 @@ class NodeLiveSession(BaseModel):
     call: str | None = Field(None, examples=["call_12"], pattern=r"^call_[1-9][0-9]*$",
                              description="a live call hosted on another machine, which the agent was asked into "
                                          "(VOICE-23): its words go through core's call relay")
-    thread: int = Field(examples=[17032], ge=1, description="the thread the call is in: its first post, or any in it")
+    thread: int | None = Field(None, examples=[17032], ge=1,
+                               description="the thread the call is in: its first post, or any in it. Needed with "
+                                           "`pane`; with `call`, the call's own when left out")
 
 
 class UnregisteredAgentOut(BaseModel):

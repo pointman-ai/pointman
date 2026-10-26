@@ -145,7 +145,8 @@ session on its own node, and only its words travel, as `CallRelayFrame`s (stream
   and Stop works there as for a local one (Stop sends `left {stopped}`).
 - **`/v1/node/agents/{handle}/live` with `call`:** only that agent's own machine's node; the call live and hosted
   on another machine; the agent asked into it; its starter able to see the thread. Else 404 or 403, as with a
-  pane today. A `pane` and a `call` together are refused.
+  pane today. A `pane` and a `call` together are refused. With `call` the body needs no `thread` (the join
+  frame has none): the call's own, and one given must be it.
 - **Latency:** the relay adds to each reply once, between the `say` and the first words. callprobe measures it
   through core; it should stay under about 150 ms. A direct path over iroh is added only if it doesn't.
 - **The apps:** nothing to group or refuse. The start sheet lists every agent, its machine as a subtitle (loupe).
