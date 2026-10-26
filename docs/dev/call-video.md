@@ -33,35 +33,28 @@ sharer's app ──(6: share frames)──▶ call's node ──(7)──▶ eve
 
 ## Core: shares in the Call (VOICE-32)
 
-A sketch: shipwright makes the .proto exact.
+The exact .proto is shipwright's, in proto/pointman/v1/calls.proto
+([1f986ebe](https://github.com/pointman-ai/pointman/commit/1f986ebe49899b0b1da5f82c1cf36414c2b6a2be),
+`shipwright/voice-32-proto`); in short:
 
-```proto
-message CallShare {
-  string id = 1;                      // share_N, unique within the call
-  uint32 no = 2;                      // its number on the wire, 1..65535, unique within the call
-  MemberId member = 3;                // who shares: a person in the call
-  Kind kind = 4;                      // CAMERA, SCREEN, PANE
-  string title = 5;                   // "MacBook Pro Camera", "Display 1", "Safari: pointman.ai"; 1..80 chars
-  optional PaneId pane = 6;           // PANE: the video pane shown
-  google.protobuf.Timestamp started_at = 7;
-  optional google.protobuf.Timestamp live_at = 8;    // the node's first frame of it
-  optional google.protobuf.Timestamp ended_at = 9;
-}
-// Call gains: repeated CallShare shares = 14;   live shares while live; every share once ended
-
-rpc StartShare(StartShareRequest) returns (StartShareResponse);  // call, kind, title, optional pane → CallShare
-rpc StopShare(StopShareRequest) returns (StopShareResponse);     // call, share → Call
-```
+- **`CallShare`:** `id` (a `CallShareId`, `share_N`, core's number), `no` (1..65535 on the wire, never reused in a
+  call), `member`, `kind` (CAMERA, SCREEN, PANE), `title` (1..80 chars: "MacBook Pro Camera", "Display 1"), `pane`
+  (PANE: the video pane shown), `started_at`, `live_at` (the node's first frame of it), `ended_at` and
+  `end_reason`: stopped, left, pane_closed, call_ended or no_frames.
+- **`Call.shares` = 14:** the live shares while it's live; every share once it's ended.
+- **`StartCallShare`** (call, kind, title, pane) answers the share and the Call. **`StopCallShare`** (call, share).
+- **`ReportCallShare`** (call, share, `live_at` or ended): the node's, for the share's first frame and its end.
 
 - **Who:** a person who's in the live call (a member whose pane is attached). Agents don't start shares in v1.
 - **How many:** one CAMERA and one SCREEN per person, and PANE shares up to 4 per call. A second of a kind
   answers 409 with the one there.
 - **PANE:** the pane is a video pane the caller has open (its opener), on any machine.
-- **Then:** core sends the call's node `call.share {call, share: {id, no, member, kind, title}}`, and
-  `call.unshare {call, share}` when it ends. The node reports `live_at` with `ReportCall` on the share's first
-  frame. No frame within 15 s of `call.share`: the node reports it ended (`no frames`).
-- **A share ends** on `StopShare`, when its person leaves or their pane closes, when the call ends, and when the
-  node reports it ended. `call.updated` carries the shares each time.
+- **Then:** core sends the call's node `call.share {call, share, no, member (a handle), kind, title}`, and
+  `call.unshare {call, share}` when it ends. The node reports `live_at` with `ReportCallShare` on the share's first
+  frame. No frame within 15 s of `call.share`: the node reports it ended (`no_frames`).
+- **A share ends** on `StopCallShare` (stopped), when its person leaves (left) or the shown pane closes
+  (pane_closed), when the call ends (call_ended), and when the node reports it ended. `call.updated` carries the
+  shares each time.
 - **The card and the transcript** keep each share's span, never an image: "James shared their screen (Display 1)
   12:03–12:10".
 - The CLI and MCP get both RPCs from the .proto, as every service does.
@@ -181,8 +174,10 @@ stay off core. (A server of its own wouldn't do: a live session's servers are fi
   share answers "nothing is shared".
 
 **Agents on another machine** (VOICE-23, VOICE-28): the frames chosen for a turn go with that turn's `say` over
-the direct node-to-node stream, as `images` on the relay frame, and `look` asks the call's node over the same
-stream. When there's no direct stream, a turn goes through core as today but without images, with the line
+the direct node-to-node stream, as `Say.shown` (`[{caption, jpeg?}]`) on the relay frame, and `look` asks the
+call's node over the same stream (`look {id, share?, region?}`, answered by `looked {id, shown, error?}`; their dict
+forms are in proto/fixtures/stream/call_relay.json). When there's no direct stream, a turn goes through core as
+today but without images, with the line
 `[James is sharing their screen, but it can't reach you right now]`.
 
 **Never through core:** no image, `look` or its answer ever goes through core. That includes VOICE-28's resend of
@@ -196,7 +191,7 @@ drops, and logs, any that reach it.
 - **What's kept:** each share's span on the Call and its card. No image anywhere.
 - **The sharer always knows:** a red "Sharing" pill in the call bar and view, with what's shared, while any share
   of theirs is on. The Mac's picker shows exactly which display or window.
-- **A share stops** with StopShare, leaving, the call ending, the pane closing, the Mac sleeping or locking, and
+- **A share stops** with StopCallShare, leaving, the call ending, the pane closing, the Mac sleeping or locking, and
   the iOS app going to the background.
 
 ## Out of v1
