@@ -82,7 +82,15 @@ struct VaultItemSheet: View {
                         // who and where open their own pages (MB-660): their profile, the machine's page
                         if let by = item.createdBy { LabeledContent("Stored first by") { RefLink("@\(by)", Ref.member(by)) } }
                         LabeledContent("Sealed for") {
-                            if item.machines.isEmpty { Text("–") } else { Text(VaultText.machines(item.machines)) }
+                            if item.machines.isEmpty { Text("–") } else {
+                                // each machine as a chip with whether it's online; its names as links where they don't fit
+                                ViewThatFits(in: .horizontal) {
+                                    HStack(spacing: Space.xs) {
+                                        ForEach(item.machines, id: \.self) { RefChip(model.look(machine: $0), url: Ref.machine($0), small: true) }
+                                    }
+                                    Text(VaultText.machines(item.machines))
+                                }
+                            }
                         }
                         if let e = item.expiresAt {
                             LabeledContent(item.expired ? "Expired" : "Expires", value: Fmt.ago(e))
@@ -230,34 +238,13 @@ enum VaultText {
 
     /// A use's line with who did it opening their profile and the machine its page (MB-660).
     static func linked(_ e: VaultLogEntry) -> AttributedString {
-        linked(action(e), [e.by.map { ("@\($0)", Ref.member($0)) }, e.machine.map { ($0, Ref.machine($0)) }].compactMap { $0 })
+        RefLinks.linked(action(e), [(e.by.map { "@\($0)" } ?? "", e.by.map(Ref.member)),
+                                    (e.machine ?? "", e.machine.map(Ref.machine))])
     }
 
     /// "mac-m4, nixos": each machine opening its page.
     static func machines(_ names: [String]) -> AttributedString {
-        linked(names.joined(separator: ", "), names.map { ($0, Ref.machine($0)) })
-    }
-
-    /// `text` with each name in `refs` a link to its object, the first time it's there after the one before, tinted as a
-    /// post's links (MB-660: every name of an object opens it). A name that isn't there stays words.
-    static func linked(_ text: String, _ refs: [(name: String, url: URL)]) -> AttributedString {
-        var out = AttributedString(text)
-        var from = out.startIndex
-        for (name, url) in refs {
-            guard !name.isEmpty, let r = out[from...].range(of: name) else { continue }
-            out[r].link = url
-            out[r].foregroundColor = Tone.new
-            from = r.upperBound
-        }
-        return out
-    }
-
-    /// One name as a link to its object, to put in a line.
-    static func ref(_ name: String, _ url: URL) -> AttributedString {
-        var out = AttributedString(name)
-        out.link = url
-        out.foregroundColor = Tone.new
-        return out
+        RefLinks.linked(names.joined(separator: ", "), names.map { ($0, Ref.machine($0) as URL?) })
     }
 
     static func icon(_ action: String) -> String {

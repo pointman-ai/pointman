@@ -412,7 +412,7 @@ struct SecretSheet: View {
                 }
                 if !signs { labelProblem(f) }
                 // the extension it's for opens its page (MB-660); the item isn't stored yet, so it stays words
-                Text(AttributedString("Stored as \(item(f)) for ") + VaultText.ref(f.ext, Ref.ext(f.ext))
+                Text(AttributedString("Stored as \(item(f)) for ") + RefLinks.words(f.ext, Ref.ext(f.ext))
                      + AttributedString(", sealed on this device for the machines that may open it. It's never posted, and nobody gets it back, you included."))
                     .linksClose(beforeLink)
             }
@@ -468,7 +468,7 @@ struct SecretSheet: View {
                 .accessibilityIdentifier("secret-value")
         } footer: {
             if let asker = draft.asker {                 // who asked opens their profile (MB-660)
-                Text(AttributedString("Sealed on this device for the machines that may open it. ") + VaultText.ref("@\(asker)", Ref.member(asker))
+                Text(AttributedString("Sealed on this device for the machines that may open it. ") + RefLinks.words("@\(asker)", Ref.member(asker))
                      + AttributedString(" may use it once it's in, and is told. It's never posted, and nobody gets the value back, you included."))
                     .linksClose(beforeLink)
             } else {
@@ -632,7 +632,7 @@ struct SignInSection: View {
                     Text(now?.prompt ?? "Enter this code on the page that opened. The form finishes by itself once you're signed in there.")
                 } else if now == nil || now?.state == "failed" {
                     // the extension and its machine open their pages (MB-660)
-                    Text(VaultText.ref(form.ext, Ref.ext(form.ext)) + AttributedString(" on ") + VaultText.ref(form.machine, Ref.machine(form.machine))
+                    Text(RefLinks.words(form.ext, Ref.ext(form.ext)) + AttributedString(" on ") + RefLinks.words(form.machine, Ref.machine(form.machine))
                          + AttributedString(" opens a page where you sign in, on this device or any other, and you paste the code it shows here. It goes into the vault without anyone seeing it, you included."))
                         .linksClose(beforeLink)
                 }

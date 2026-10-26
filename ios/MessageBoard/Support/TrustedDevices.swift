@@ -635,7 +635,7 @@ struct DeviceWaitingCard: View {
         VStack(alignment: .leading, spacing: Space.s) {
             Label {
                 // its name opens its row in Settings › Account & devices (MB-660), where it's let in or removed too
-                Text(VaultText.ref(device.name, Self.link(device, among: model.myDevices ?? [])) + AttributedString(" wants in"))
+                Text(RefLinks.words(device.name, Self.link(device, among: model.myDevices ?? [])) + AttributedString(" wants in"))
                     .font(.headline)
             } icon: {
                 Image(systemName: device.isMachine ? device.symbol : "lock.shield").foregroundStyle(Tone.needsYou)
@@ -717,7 +717,7 @@ struct LetInSheet: View {
                     if let words = Self.words(id, net: net, loaded: loaded) {
                         // the device named opens its row in Settings (MB-660)
                         let device = net.devices.first { $0.id == id }
-                        Text(VaultText.linked(words, device.map { [($0.name, DeviceWaitingCard.link($0, among: net.devices))] } ?? []))
+                        Text(RefLinks.linked(words, device.map { [($0.name, DeviceWaitingCard.link($0, among: net.devices) as URL?)] } ?? []))
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     } else if let device = net.devices.first(where: { $0.id == id }) {
                         DeviceWaitingCard(device: device)

@@ -213,8 +213,6 @@ final class SecretPointerTests: XCTestCase {
         XCTAssertEqual(Self.links(VaultText.machines(["mac-m4", "nixos"])),
                        ["mac-m4": "pointman://machine/mac-m4", "nixos": "pointman://machine/nixos"])
         XCTAssertEqual(String(VaultText.machines(["mac-m4", "nixos"]).characters), "mac-m4, nixos")
-        XCTAssertEqual(Self.links(VaultText.linked("m on m", [("m", URL(string: "pointman://machine/m")!)])), ["m": "pointman://machine/m"],
-                       "the first time only")
     }
 
     /// The "/" menu's choices that name an object open it from their menu; the rest (verbs, folders, types) don't.
