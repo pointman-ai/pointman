@@ -186,50 +186,63 @@ enum TermAttach {
         else { throw DirectRefused() }
     }
 
-    /// Somewhere to try: how it's reached, how long it gets to open and attach, and how to open it.
+    /// Somewhere to try: how it's reached, how long it gets to open and attach, what it is (an address, `iroh`: for
+    /// why it failed), and how to open it.
     struct Place {
         let path: TermPath
         let timeout: Duration
+        var label = ""
         let open: @Sendable () async throws -> TermSocket
     }
 
+    /// Why a place didn't attach, in a few words, as `first` hears it: `192.168.1.20: no answer in 3 s`.
+    typealias Why = @Sendable (String) -> Void
+
     /// WebSocket places, each opened with `dial`, all with the one timeout.
     static func first(_ places: [(url: URL, path: TermPath)], id: String, key: SymmetricKey, _ kind: DirectKind = .terminal,
-                      timeout: Duration, dial: @escaping (URL) -> TermSocket) async -> (socket: TermSocket, path: TermPath)? {
-        await first(places.map { place in Place(path: place.path, timeout: timeout) { dial(place.url) } }, id: id, key: key, kind)
+                      timeout: Duration, dial: @escaping (URL) -> TermSocket, why: Why? = nil) async -> (socket: TermSocket, path: TermPath)? {
+        await first(places.map { place in Place(path: place.path, timeout: timeout, label: place.url.host ?? place.url.absoluteString) {
+            dial(place.url)
+        } }, id: id, key: key, kind, why: why)
     }
 
     /// The order every path is tried in (docs/dev/terminals.md, "Direct paths"): the listener on this Mac first
     /// (1 s: it fails at once when no node listens there), then the machine's addresses (3 s each) and iroh
-    /// (8 s: a relay takes a moment) together. `key` is the attach key. nil when none attached.
+    /// (8 s: a relay takes a moment) together. `key` is the attach key. nil when none attached; `why` hears each place
+    /// that didn't, and why.
     static func race(_ direct: DirectInfo, id: String, key: SymmetricKey, _ kind: DirectKind = .terminal, mine: Set<String>,
                      dial: @escaping (URL) -> TermSocket,
-                     iroh: @escaping @Sendable (String, String?) async throws -> TermSocket) async -> (socket: TermSocket, path: TermPath)? {
+                     iroh: @escaping @Sendable (String, String?) async throws -> TermSocket, why: Why? = nil) async -> (socket: TermSocket, path: TermPath)? {
         if let here = direct.loopback(mine: mine, kind),
-           let won = await first([(here, .thisMac)], id: id, key: key, kind, timeout: .seconds(1), dial: dial) {
+           let won = await first([Place(path: .thisMac, timeout: .seconds(1), label: "this Mac") { dial(here) }], id: id, key: key, kind,
+                                 why: why) {
             return won
         }
-        var places = direct.lan(kind).map { url in Place(path: .home, timeout: .seconds(3)) { dial(url) } }
+        var places = direct.lan(kind).map { url in Place(path: .home, timeout: .seconds(3), label: url.host ?? url.absoluteString) { dial(url) } }
         if let node = direct.iroh {
             let relay = direct.relay
-            places.append(Place(path: .relayed, timeout: .seconds(8)) { try await iroh(node, relay) })
+            places.append(Place(path: .relayed, timeout: .seconds(8), label: "iroh") { try await iroh(node, relay) })
         }
         guard !places.isEmpty, !Task.isCancelled else { return nil }
-        return await first(places, id: id, key: key, kind)
+        return await first(places, id: id, key: key, kind, why: why)
     }
 
     /// Tries each place together and keeps the first that attaches; the rest are closed. nil when none did
     /// within its time. Each ends by its deadline however its open goes (an iroh connect may not hear a
     /// cancel), and one that opens late is closed.
-    static func first(_ places: [Place], id: String, key: SymmetricKey, _ kind: DirectKind = .terminal) async -> (socket: TermSocket, path: TermPath)? {
+    static func first(_ places: [Place], id: String, key: SymmetricKey, _ kind: DirectKind = .terminal,
+                      why: Why? = nil) async -> (socket: TermSocket, path: TermPath)? {
         await withTaskGroup(of: (socket: TermSocket, path: TermPath)?.self) { group in
             for place in places {
                 group.addTask {
                     let held = Held()
-                    let timer = Task { try? await Task.sleep(for: place.timeout); if !Task.isCancelled { held.end() } }
+                    let late = Flag()
+                    let timer = Task { try? await Task.sleep(for: place.timeout); if !Task.isCancelled { late.set(); held.end() } }
                     defer { timer.cancel() }
+                    var opened = false
                     do {
                         let socket = try await held.open(place.open)
+                        opened = true
                         try await withTaskCancellationHandler {
                             try await attach(socket, id: id, key: key, kind)
                         } onCancel: { socket.close() }
@@ -237,6 +250,9 @@ enum TermAttach {
                         return (socket, place.path)
                     } catch {
                         held.end()
+                        if !Task.isCancelled, let why {             // another place won: nothing to say
+                            why("\(place.label): " + Self.failed(error, opened: opened, late: late.on, after: place.timeout))
+                        }
                         return nil
                     }
                 }
@@ -250,6 +266,28 @@ enum TermAttach {
             return nil
         }
     }
+}
+
+extension TermAttach {
+    /// Why a place didn't attach, in words: no answer by its deadline, its node turning the attach away (a key or a pane
+    /// it doesn't know), the path closing at the attach, or not opening at all and why.
+    static func failed(_ error: Error, opened: Bool, late: Bool, after timeout: Duration) -> String {
+        if late {
+            let ms = timeout.components.seconds * 1000 + timeout.components.attoseconds / 1_000_000_000_000_000
+            return "no answer in " + (ms % 1000 == 0 ? "\(ms / 1000) s" : "\(ms) ms")
+        }
+        // the error's own words: LoadFailure's for a connection are the board's ("The board isn't answering")
+        if opened { return error is DirectRefused ? "turned away at the attach" : "closed at the attach: \(LoadFailure.words(error))" }
+        return "couldn't connect: \(LoadFailure.words(error))"
+    }
+}
+
+/// A place's deadline passed: what it failed with is the deadline's.
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.withLock { value = true } }
+    var on: Bool { lock.withLock { value } }
 }
 
 /// One place's socket while it's tried: its open waited for until the deadline, then given up on (closed

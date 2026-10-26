@@ -418,6 +418,9 @@ final class CallFeed {
     private(set) var path: TermPath?
     /// none attached for `noPathAfter` since it opened or the last one dropped: it says so, and keeps trying
     private(set) var noPath = false
+    /// why the last try at a path didn't attach, each place and its reason (`iroh: no answer in 8 s`), or that the node
+    /// sent nowhere to try: on the call's line while there's no path, and in the call log (VOICE-22). nil once one attaches.
+    private(set) var pathProblem: String?
     private(set) var info: CallInfo?
     /// what the call's events have said
     private(set) var room = CallRoom()
@@ -436,6 +439,8 @@ final class CallFeed {
     let machine: String
 
     static var noPathAfter: Duration = .seconds(10)
+    /// the call's log (the sound's category): each try that found no path, and why
+    static let log = Logger(subsystem: "ai.aurelio.messageboard", category: "call")
     /// an iroh path gets an empty frame this often, and goes after this long unheard
     static var pingEvery: TimeInterval = 5
     static var silence: TimeInterval = 15
@@ -484,6 +489,9 @@ final class CallFeed {
         guard !stopped else { return }
         info = CallInfo(opened.call)
         direct = DirectInfo(opened.direct)
+        // nowhere to try until a `direct` control brings somewhere (callprobe, 21260 [22076]: a core that turned the
+        // relay away sent none, and the line said only "No direct path")
+        if direct == nil { say(opened.direct == nil ? "the node sent no address" : "the node sent no address this app can use") }
         if let info { startSound(info) } else { soundProblem = "This call's sound isn't one this app can play." }
         startNoPathClock()
         attachSoon()
@@ -590,16 +598,30 @@ final class CallFeed {
         attaching = Task { [weak self] in
             if wait > .zero { try? await Task.sleep(for: wait) }
             guard !Task.isCancelled else { return }
-            let won = await TermAttach.race(direct, id: id, key: attachKey, .call, mine: mine, dial: dial, iroh: iroh)
+            let reasons = CallReasons()
+            let won = await TermAttach.race(direct, id: id, key: attachKey, .call, mine: mine, dial: dial, iroh: iroh, why: { reasons.add($0) })
             guard let self, !Task.isCancelled else { won?.socket.close(); return }
             self.attaching = nil
             if let won, let socket = won.socket as? CallSocket {
                 self.attached(socket, won.path)
             } else {
                 won?.socket.close()
+                self.failed(reasons.all)
                 self.tryAgain()
             }
         }
+    }
+
+    /// A try at every place that came to nothing: why, on the call's line and in its log.
+    private func failed(_ reasons: [String]) {
+        say(reasons.isEmpty ? "nowhere to try" : reasons.joined(separator: " · "), attempt: tries + 1)
+    }
+
+    /// Why there's no path, on the call's line and in its log: a try's places, or none to try.
+    private func say(_ said: String, attempt n: Int? = nil) {
+        if said != pathProblem { pathProblem = said }
+        let pane = paneID, machine = machine, tried = n.map { " (try \($0))" } ?? ""
+        Self.log.info("CALL \(pane, privacy: .public) no path to \(machine, privacy: .public)\(tried, privacy: .public): \(said, privacy: .public)")
     }
 
     /// Again after 1, 2 and 4 s, then every 5 s while it's open.
@@ -614,6 +636,7 @@ final class CallFeed {
         path = (socket as? RelayAware).map { $0.relayed ? .relayed : .peer } ?? kind
         tries = 0
         noPath = false
+        pathProblem = nil
         noPathClock?.cancel()
         noPathClock = nil
         if since == nil { since = Date() }
@@ -735,7 +758,9 @@ final class CallFeed {
     func line(now: Date = Date()) -> String {
         if let ended = room.ended { return CallRoom.words(ended, me: nil) }
         guard let path else {
-            return noPath ? ["No direct path to \(machine)", IrohPaths.home.problem].compactMap { $0 }.joined(separator: " · ") : "connecting…"
+            // why each place failed, else why iroh couldn't be tried at all
+            return noPath ? ["No direct path to \(machine)", pathProblem ?? IrohPaths.home.problem].compactMap { $0 }.joined(separator: " · ")
+                : "connecting…"
         }
         var parts: [String] = []
         if let since { parts.append(Self.clock(now.timeIntervalSince(since))) }
@@ -823,6 +848,14 @@ protocol CallSoundIO: AnyObject {
     var muted: Bool { get set }
     func start()
     func stop()
+}
+
+/// The reasons one try at a call's paths heard, from each place's task.
+final class CallReasons: @unchecked Sendable {
+    private let lock = NSLock()
+    private var said: [String] = []
+    func add(_ reason: String) { lock.withLock { said.append(reason) } }
+    var all: [String] { lock.withLock { said } }
 }
 
 /// A path a call's frames go on once attached: binary both ways (docs/dev/call.md, "On the direct paths").
