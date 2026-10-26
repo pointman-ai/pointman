@@ -258,39 +258,63 @@ struct CallStatus: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            HStack(spacing: Space.s) {
-                Circle().fill(dot).frame(width: 8, height: 8)
-                Text(feed.room.ended == nil ? (feed.path == nil ? "Call" : "Live") : "Ended").font(.callout.weight(.semibold))
-                Text(feed.room.ended == nil ? RefLinks.linked(feed.line(now: context.date), [(feed.machine, Ref.machine(feed.machine))]) : AttributedString())
-                    .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                if feed.room.ended == nil { CallSharingPill(shares: sharing, stop: stopSharing) }
-                if transcribed, feed.room.ended != nil {      // ended: no dot that says it's recording (loupe [21612])
-                    Button { card?() } label: {
-                        Label("Transcript in the thread", systemImage: "text.bubble").font(.caption.weight(.medium))
-                            .padding(.horizontal, Space.s).padding(.vertical, 3)
-                            .background(Color.secondary.opacity(Fill.chip), in: Capsule())
+            // one row while the Sharing pill fits whole; else it goes under, on a line of its own (an iPhone, VOICE-36),
+            // so what you share is never cut to "Shari…amera"
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Space.s) {
+                    line(context.date)
+                    if feed.room.ended == nil { CallSharingPill(shares: sharing, stop: stopSharing).fixedSize() }
+                    badge
+                }
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    HStack(spacing: Space.s) {
+                        line(context.date)
+                        badge
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .disabled(card == nil)
-                    .help("Open the call's card in its thread")
-                    .accessibilityIdentifier("call-transcript-link")
-                } else if transcribed {
-                    Label {
-                        Text("Transcribed").font(.caption.weight(.medium))
-                    } icon: {
-                        Circle().fill(Color.red).frame(width: 6, height: 6)
-                    }
-                    .padding(.horizontal, Space.s).padding(.vertical, 3)
-                    .background(Color.secondary.opacity(Fill.chip), in: Capsule())
-                    .help("Its words are kept in the thread when it ends. No sound is kept.")
-                    .accessibilityIdentifier("call-transcribed")
+                    if feed.room.ended == nil { CallSharingPill(shares: sharing, stop: stopSharing) }
                 }
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("call-status")
+    }
+
+    /// "● Live · 6:12 · direct", then the room left
+    @ViewBuilder private func line(_ now: Date) -> some View {
+        Circle().fill(dot).frame(width: 8, height: 8)
+        Text(feed.room.ended == nil ? (feed.path == nil ? "Call" : "Live") : "Ended").font(.callout.weight(.semibold))
+        // its machine opens its page (MB-660, part C)
+        Text(feed.room.ended == nil ? RefLinks.linked(feed.line(now: now), [(feed.machine, Ref.machine(feed.machine))]) : AttributedString())
+            .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+            .lineLimit(1)
+        Spacer(minLength: 0)
+    }
+
+    /// Transcribed while it's on; once ended, the link to its transcript
+    @ViewBuilder private var badge: some View {
+        if transcribed, feed.room.ended != nil {      // ended: no dot that says it's recording (loupe [21612])
+            Button { card?() } label: {
+                Label("Transcript in the thread", systemImage: "text.bubble").font(.caption.weight(.medium))
+                    .padding(.horizontal, Space.s).padding(.vertical, 3)
+                    .background(Color.secondary.opacity(Fill.chip), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .disabled(card == nil)
+            .help("Open the call's card in its thread")
+            .accessibilityIdentifier("call-transcript-link")
+        } else if transcribed {
+            Label {
+                Text("Transcribed").font(.caption.weight(.medium)).lineLimit(1)
+            } icon: {
+                Circle().fill(Color.red).frame(width: 6, height: 6)
+            }
+            .fixedSize()
+            .padding(.horizontal, Space.s).padding(.vertical, 3)
+            .background(Color.secondary.opacity(Fill.chip), in: Capsule())
+            .help("Its words are kept in the thread when it ends. No sound is kept.")
+            .accessibilityIdentifier("call-transcribed")
+        }
     }
 
     private var dot: Color {

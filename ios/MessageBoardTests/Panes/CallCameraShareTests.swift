@@ -260,6 +260,28 @@ final class CallCameraRenderTests: XCTestCase {
             }
             window.frame = whole
             try XCTUnwrap(part.pngData()).write(to: dir.appendingPathComponent("callcam-\(device)-\(other.0)-\(night).png"))
+
+            // the call bar while your camera's shared: the iPhone's accessory (red words, the camera button red), and the
+            // sidebar's foot (the pill, the row with the camera first); then the same without a share
+            for (name, shares) in [("bar", model.calls.myShares), ("bar-off", [CallShare]())] {
+                let kept = model.calls.myShares
+                model.calls.myShares = shares
+                let bars = VStack(spacing: Space.l) {
+                    CallBar(place: .accessory).frame(height: 52).background(.bar, in: Capsule())
+                    CallBar(place: .sidebar).frame(width: 320)
+                }
+                .padding(Space.l)
+                .environment(model)
+                window.frame = CGRect(x: 0, y: 0, width: 402, height: 340)
+                window.rootViewController = UIHostingController(rootView: bars)
+                try await Task.sleep(for: .seconds(1))
+                let shot = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                window.frame = whole
+                model.calls.myShares = kept
+                try XCTUnwrap(shot.pngData()).write(to: dir.appendingPathComponent("callcam-\(device)-\(name)-\(night).png"))
+            }
         }
     }
 }
