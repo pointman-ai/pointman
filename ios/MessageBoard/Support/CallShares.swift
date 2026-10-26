@@ -359,13 +359,13 @@ extension CallShare {
     /// protobuf's JSON CallShare, read by hand (its id `{"value": "share_N"}`, or the bare string); nil without an id,
     /// a number on the wire, or a kind this app knows.
     init?(json s: [String: Any]) {
-        func id(_ v: Any?) -> String? { (v as? String) ?? ((v as? [String: Any])?["value"] as? String) }
+        func ref(_ v: Any?) -> String? { (v as? String) ?? ((v as? [String: Any])?["value"] as? String) }
         func time(_ v: Any?) -> Date? { (v as? String).flatMap { try? ProtoDates().decode($0) } }
-        guard let id = id(s["id"]), !id.isEmpty, let no = (s["no"] as? NSNumber)?.intValue, (1...Int(UInt16.max)).contains(no),
+        guard let id = ref(s["id"]), !id.isEmpty, let no = (s["no"] as? NSNumber)?.intValue, (1...Int(UInt16.max)).contains(no),
               let word = s["kind"] as? String, let kind = Kind(rawValue: word.replacingOccurrences(of: "KIND_", with: "").lowercased())
         else { return nil }
-        self.init(id: id, no: UInt16(no), member: id(s["member"]) ?? "", kind: kind, title: s["title"] as? String ?? kind.fallback,
-                  pane: id(s["pane"]), startedAt: time(s["startedAt"]), liveAt: time(s["liveAt"]), endedAt: time(s["endedAt"]))
+        self.init(id: id, no: UInt16(no), member: ref(s["member"]) ?? "", kind: kind, title: s["title"] as? String ?? kind.fallback,
+                  pane: ref(s["pane"]), startedAt: time(s["startedAt"]), liveAt: time(s["liveAt"]), endedAt: time(s["endedAt"]))
     }
 
     /// core's error body (`{"error": {"code", "message"}}`) as BoardV1's Failure; a route core doesn't have yet says
