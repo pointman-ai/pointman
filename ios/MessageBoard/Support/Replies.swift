@@ -173,6 +173,9 @@ struct ReplyQuoteLine: View {
         }
         .buttonStyle(.plain).clickable()
         .help(Replies.quoteLabel(quote))
+        .contextMenu {                                   // a tap goes to the post; who wrote it from here (MB-660)
+            if !quote.handle.isEmpty { RefMenuItems([RefTarget.member(quote.handle, name: quote.name)]) }
+        }
         .accessibilityLabel(Replies.quoteLabel(quote))
         .accessibilityHint("Goes to that post")
         .accessibilityIdentifier("reply-quote")
@@ -241,6 +244,7 @@ struct SideThreadLine: View {
         }
         .buttonStyle(.plain).clickable()
         .help("Open the side thread: \(Replies.peopleText(side.people)) replied")
+        .contextMenu { RefMenuItems(side.people.map { RefTarget.member($0) }) }   // who replied (MB-660)
         .accessibilityLabel(Replies.sideLine(side) + ", from " + Replies.peopleText(side.people))
         .accessibilityHint("Opens the side thread")
         .accessibilityIdentifier("side-line")

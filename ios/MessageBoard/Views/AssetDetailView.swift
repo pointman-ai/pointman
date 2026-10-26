@@ -67,7 +67,7 @@ struct AssetDetailView: View {
                     viewer(asset, version)
                     header(asset, version)
                     if let caption = version.caption, !caption.isEmpty {
-                        Text(caption).font(.callout)
+                        Text(TextMemo.attributed(caption)).font(.callout)          // its refs and links open (MB-660)
                             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
                     }
@@ -337,7 +337,9 @@ struct AssetDetailView: View {
                     .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
-                .contextMenu { RefMenuItems(model.withStates(Self.refs(m))) }
+                .contextMenu {                               // a tap opens the post; who and what it names from here (MB-660)
+                    RefMenuItems(Self.refs(m))
+                }
             }
         }
     }

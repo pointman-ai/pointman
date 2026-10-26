@@ -250,7 +250,8 @@ struct LivePillText: View {
     var body: some View {
         let dark = scheme == .dark
         let states = model?.gitHubLinks, flows = WorkflowStates.shared
-        let text = PillText.text(attributed, dark: dark, live: { states?.state($0) }, flows: { flows.look(for: $0) })
+        let text = PillText.text(attributed, dark: dark, live: { states?.state($0) }, flows: { flows.look(for: $0) },
+                                 refs: { url, written in model?.refLook(url, written: written) })
         Group {
             if selectable {
                 text.textSelection(.enabled)

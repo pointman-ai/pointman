@@ -88,7 +88,9 @@ struct MessageText: View {
                            tasks: Set<String> = TaskRefs.keys,
                            channel: (Int) -> String? = BoardLinks.channelName,
                            person: (String) -> Bool = MentionLinks.known) -> AttributedString {
-        let board = WorkflowRefs.linkify(BoardLinks.linkify(linkify(text, titles: titles), thread: thread, here: here, channel: channel),
+        // core's references first (MB-660): the apps' own passes link what core didn't mark
+        let core = PostRefs.linkify(text, PostRefs.refs(for: text))
+        let board = WorkflowRefs.linkify(BoardLinks.linkify(linkify(core, titles: titles), thread: thread, here: here, channel: channel),
                                          run: WorkflowStates.workflow(ofRun:))     // flow_12 and its links as its pill (MB-657)
         let linked = TaskRefs.linkify(ThreadRefs.linkify(GitHubLinks.linkify(ExtensionLinks.linkify(BareLinks.linkify(board), rules: links))),
                                       keys: tasks)
@@ -143,6 +145,8 @@ enum TextMemo {
         let text: AttributedString
         /// it links to GitHub or an extension's service (PillText draws it)
         let pills: Bool
+        /// core's references in it when it was made (PostRefs): it's made again when they come or change
+        let refs: [PostRef]
     }
 
     private static var made: [String: Made] = [:]
@@ -151,7 +155,8 @@ enum TextMemo {
 
     static func attributed(_ text: String, _ context: Context,
                            thread: (Int) -> BoardLinks.Place?) -> (text: AttributedString, pills: Bool) {
-        if let m = made[text], m.context == context, m.threads.allSatisfy({ thread($0.key) == $0.value }),
+        let refs = PostRefs.refs(for: text)
+        if let m = made[text], m.context == context, m.refs == refs, m.threads.allSatisfy({ thread($0.key) == $0.value }),
            m.channels.allSatisfy({ BoardLinks.channelName($0.key) == $0.value }),
            m.people.allSatisfy({ MentionLinks.known($0.key) == $0.value }) {
             return (m.text, m.pills)
@@ -166,7 +171,7 @@ enum TextMemo {
                                          person: { h in let known = MentionLinks.known(h); people[h] = known; return known })
         let pills = PillText.has(out, links: context.links)
         if made.count >= limit { made.removeAll(keepingCapacity: true) }
-        made[text] = Made(context: context, threads: threads, channels: channels, people: people, text: out, pills: pills)
+        made[text] = Made(context: context, threads: threads, channels: channels, people: people, text: out, pills: pills, refs: refs)
         return (out, pills)
     }
 
@@ -515,6 +520,8 @@ struct ReactionsRow: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(r.emoji) \(r.count): \(r.handles.joined(separator: ", "))")
+                .help(r.handles.map { "@" + $0 }.joined(separator: ", "))
+                .contextMenu { RefMenuItems(r.handles.map { RefTarget.member($0) }) }   // who reacted (MB-660)
             }
         }
     }

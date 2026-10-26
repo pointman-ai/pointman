@@ -340,6 +340,8 @@ struct SecretChip: View {
             }
         }
         .animation(.snappy(duration: 0.18), value: phase)
+        // a tap reveals it; the secret itself, in the vault, from its menu (MB-660): its name only, never a value
+        .contextMenu { RefMenuItems([RefTarget(name, Ref.secret(name), symbol: RefKind.secret.glyph)]) }
         .onDisappear { hide() }                                   // left the thread, or scrolled far away
         .task(id: phase) {
             switch phase {
@@ -461,7 +463,10 @@ struct SecretChip: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "lock.open.fill").font(.caption.weight(.semibold)).foregroundStyle(Tone.warm)
-                Text(name).font(.callout.monospaced().weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                RefLink(Ref.secret(name)) {                      // the vault, at it (MB-660)
+                    Text(name).font(.callout.monospaced().weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                }
+                .help("Open \(name) in the vault")
                 Spacer(minLength: 8)
                 Button { copy(value) } label: {
                     Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")

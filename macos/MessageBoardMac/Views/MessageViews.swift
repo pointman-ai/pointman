@@ -93,7 +93,9 @@ struct MessageText: View {
                            thread: (Int) -> BoardLinks.Place? = { _ in nil }, here: Int? = nil,
                            links: [ExtensionLinks.Rule] = ExtensionLinks.rules,
                            tasks: Set<String> = TaskRefs.keys) -> AttributedString {
-        let board = WorkflowRefs.linkify(BoardLinks.linkify(linkify(text, titles: titles), thread: thread, here: here),
+        // core's references first (MB-660): the apps' own passes link what core didn't mark
+        let core = PostRefs.linkify(text, PostRefs.refs(for: text))
+        let board = WorkflowRefs.linkify(BoardLinks.linkify(linkify(core, titles: titles), thread: thread, here: here),
                                          run: WorkflowStates.workflow(ofRun:))     // flow_12 and its links as its pill (MB-657)
         let linked = TaskRefs.linkify(ThreadRefs.linkify(GitHubLinks.linkify(ExtensionLinks.linkify(BareLinks.linkify(board), rules: links))),
                                       keys: tasks)
