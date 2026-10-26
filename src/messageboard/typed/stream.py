@@ -491,12 +491,27 @@ def _pane_ctl(d: dict) -> Frame | None:
 
 
 Relay = S.CallRelayFrame
-RELAY_OPS = ("join", "joined", "say", "interrupt", "leave", "text", "tool", "turn", "left", "hello", "ack")
+RELAY_OPS = ("join", "joined", "say", "interrupt", "leave", "text", "tool", "turn", "left", "hello", "ack", "look",
+             "looked")
+
+
+def _shown(v) -> S.CallRelayFrame.Shown:
+    if not isinstance(v, dict):
+        raise Bad("shown: an object")
+    out = S.CallRelayFrame.Shown(caption=_str(v["caption"], "shown.caption"))
+    if v.get("jpeg") is not None:
+        out.jpeg = _bytes(v["jpeg"], "shown.jpeg")
+    return out
+
+
+def _shown_out(m: S.CallRelayFrame.Shown) -> dict:
+    return {"caption": m.caption, **({"jpeg": _b64(m.jpeg)} if m.HasField("jpeg") else {})}
 
 
 def _call_relay(d: dict) -> Frame | None:
     """An agent's live session in a call hosted on another machine (VOICE-23, docs/dev/calls.md): today's
-    {t: call_relay, call, agent, n, op, …its fields flat}; a secret as base64 (VOICE-28)."""
+    {t: call_relay, call, agent, n, op, …its fields flat}; a secret as base64 (VOICE-28); what's shown as
+    [{caption, jpeg}], each JPEG as base64 (VOICE-30)."""
     op = d.get("op")
     if op not in RELAY_OPS:
         return None
@@ -524,6 +539,22 @@ def _call_relay(d: dict) -> Frame | None:
             out.joined.voice_speed = _number(d["voice_speed"], "voice_speed")
     elif op == "say":
         out.say.text = _str(d["text"], "text")
+        out.say.shown.extend(_shown(v) for v in _list(d.get("shown"), "shown"))
+    elif op == "look":
+        out.look.id = _int(d["id"], "id")
+        if d.get("share") is not None:
+            out.look.share.value = _str(d["share"], "share")
+        if d.get("region") is not None:
+            r = d["region"]
+            if not isinstance(r, dict):
+                raise Bad("region: an object")
+            for k in ("x", "y", "w", "h"):
+                setattr(out.look.region, k, _number(r[k], f"region.{k}"))
+    elif op == "looked":
+        out.looked.id = _int(d["id"], "id")
+        out.looked.shown.extend(_shown(v) for v in _list(d.get("shown"), "shown"))
+        if d.get("error") is not None:
+            out.looked.error = _str(d["error"], "error")
     elif op in ("text", "tool", "turn", "left"):
         m = getattr(out, op)
         m.seq = _int(d["seq"], "seq")
@@ -801,6 +832,20 @@ def _call_relay_out(r: S.CallRelayFrame) -> dict | None:
         out.update({k: getattr(m, k) for k in ("voice", "voice_speed") if m.HasField(k)})
     elif op == "say":
         out["text"] = m.text
+        if m.shown:
+            out["shown"] = [_shown_out(v) for v in m.shown]
+    elif op == "look":
+        out["id"] = m.id
+        if m.HasField("share"):
+            out["share"] = m.share.value
+        if m.HasField("region"):
+            out["region"] = {k: getattr(m.region, k) for k in ("x", "y", "w", "h")}
+    elif op == "looked":
+        out["id"] = m.id
+        if m.shown:
+            out["shown"] = [_shown_out(v) for v in m.shown]
+        if m.HasField("error"):
+            out["error"] = m.error
     elif op in ("text", "tool", "turn", "left"):
         out["seq"] = m.seq
         if op in ("text", "turn"):

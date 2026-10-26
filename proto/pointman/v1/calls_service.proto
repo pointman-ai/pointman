@@ -6,6 +6,7 @@ syntax = "proto3";
 package pointman.v1;
 
 import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
 import "pointman/v1/blocks.proto";
 import "pointman/v1/calls.proto";
 import "pointman/v1/common.proto";
@@ -55,6 +56,18 @@ service CallService {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
   }
+  // Share your camera, a screen or window, or a video pane you have open with everyone in a live call you're in, and
+  // its agents (VOICE-30, docs/dev/call-video.md). One camera and one screen each, and up to 4 panes a call: another
+  // is refused (409) with the one there in `more`. Core asks the call's node (call.share), then your device sends the
+  // frames up its call pane; core never sees one. It ends when you stop it, leave, or its pane closes, when the call
+  // ends, and when the node has no frame of it within 15 s.
+  rpc StartCallShare(StartCallShareRequest) returns (StartCallShareResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Stop a share of yours.
+  rpc StopCallShare(StopCallShareRequest) returns (StopCallShareResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
   // One call, live or ended, in a thread you can see.
   rpc GetCall(GetCallRequest) returns (GetCallResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
@@ -72,6 +85,11 @@ service CallService {
     option (pointman.v1.callers) = CALLER_NODE;
   }
   // Its node's only: final captions, in order, kept for the transcript.
+  // A share's first frame reached the call's node, or the node ended it (no frame within 15 s of call.share, or its
+  // device stopped sending): only the call's node.
+  rpc ReportCallShare(ReportCallShareRequest) returns (ReportCallShareResponse) {
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   rpc CaptionCall(CaptionCallRequest) returns (CaptionCallResponse) {
     option (pointman.v1.callers) = CALLER_NODE;
   }
@@ -160,6 +178,32 @@ message EndCallResponse {
   Linked linked = 2;
 }
 
+message StartCallShareRequest {
+  WorkspaceId workspace = 1;
+  CallId call = 2 [(buf.validate.field).required = true];
+  CallShare.Kind kind = 3 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  // What it is, as your device names it: "MacBook Pro Camera", "Display 1", "Safari: pointman.ai".
+  string title = 4 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string = {min_len: 1, max_len: 80}];
+  // KIND_PANE: the video pane to show, one you opened and still have open. Only with KIND_PANE.
+  optional PaneId pane = 5;
+}
+message StartCallShareResponse {
+  // The new share: send its frames under `no`.
+  CallShare share = 1;
+  Call call = 2;
+  Linked linked = 3;
+}
+
+message StopCallShareRequest {
+  WorkspaceId workspace = 1;
+  CallId call = 2 [(buf.validate.field).required = true];
+  CallShareId share = 3 [(buf.validate.field).required = true];
+}
+message StopCallShareResponse {
+  Call call = 1;
+  Linked linked = 2;
+}
+
 message GetCallRequest {
   WorkspaceId workspace = 1;
   CallId call = 2 [(buf.validate.field).required = true];
@@ -190,6 +234,19 @@ message ReportCallRequest {
   repeated CallMember members = 3 [(buf.validate.field).repeated.max_items = 64];
 }
 message ReportCallResponse {
+  Call call = 1;
+}
+
+message ReportCallShareRequest {
+  WorkspaceId workspace = 1;
+  CallId call = 2 [(buf.validate.field).required = true];
+  CallShareId share = 3 [(buf.validate.field).required = true];
+  // When its first frame reached the node: the share is live.
+  optional google.protobuf.Timestamp live_at = 4;
+  // The node ended it: no frame within 15 s of call.share, or its device stopped sending.
+  bool ended = 5;
+}
+message ReportCallShareResponse {
   Call call = 1;
 }
 
