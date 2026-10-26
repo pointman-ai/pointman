@@ -324,6 +324,15 @@ impl Relay {
         self.state.lock().unwrap().away.get(&live).map(|a| a.key.clone())
     }
 
+    /// One of the host's ops to a relayed session.
+    fn relayed(&self, key: &Key, op: impl Into<cr::Op>) -> Result<(), String> {
+        if self.wire.send(frame(key, op)) {
+            Ok(())
+        } else {
+            Err(format!("@{}'s machine is reached through core, and this node isn't connected to it", key.1))
+        }
+    }
+
     // ------------------------------------------------------------------ the agent's node
 
     async fn join_here(self: Arc<Self>, key: Key, instructions: Option<String>, effort: Option<String>) {
@@ -496,21 +505,15 @@ impl LiveCalls for Relay {
 
     fn say(&self, live: i64, text: String) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async move {
-            match self.away(live) {
-                Some(key) if self.wire.send(frame(&key, cr::Say { text, ..Default::default() })) => Ok(()),
-                Some(key) => Err(format!("@{}'s machine is reached through core, and it isn't connected", key.1)),
-                None => self.local.say(live, text).await,
-            }
+            let Some(key) = self.away(live) else { return self.local.say(live, text).await };
+            self.relayed(&key, cr::Say { text, ..Default::default() })
         })
     }
 
     fn interrupt(&self, live: i64) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async move {
-            match self.away(live) {
-                Some(key) if self.wire.send(frame(&key, cr::Interrupt::default())) => Ok(()),
-                Some(key) => Err(format!("@{}'s machine is reached through core, and it isn't connected", key.1)),
-                None => self.local.interrupt(live).await,
-            }
+            let Some(key) = self.away(live) else { return self.local.interrupt(live).await };
+            self.relayed(&key, cr::Interrupt::default())
         })
     }
 
