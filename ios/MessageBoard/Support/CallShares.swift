@@ -325,9 +325,10 @@ struct CallSharingPill: View {
 
 // MARK: - core's side, by hand for now
 
-/// StartCallShare and StopCallShare (calls_service.proto, VOICE-32: shipwright/voice-32-proto 1f986ebe) as plain
-/// requests in protobuf's JSON, by the API rules' routes, until the typed client is regenerated with them. The Call
-/// they answer is read by the typed client's, and its `shares` by hand.
+/// StartCallShare and StopCallShare (calls_service.proto, VOICE-32) as plain requests in protobuf's JSON, at the routes
+/// core's openapi.json gives them (callcore/voice-32 a1967130: `…/calls/{call}/shares:start` and `…/shares:stop`, the
+/// share in the body), until the apps' client is regenerated with them. The Call they answer is read by the typed
+/// client's, and its `shares` by hand.
 extension BoardCalls {
     func startShare(_ call: String, kind: CallShare.Kind, title: String, pane: String?) async throws -> CallShare {
         var body: [String: Any] = ["call": ["value": call], "kind": CallShare.protoKind(kind), "title": title]
@@ -338,7 +339,7 @@ extension BoardCalls {
     }
 
     func stopShare(_ call: String, share: String) async throws -> CallState {
-        let answer = try await plain("calls/\(call)/shares/\(share):stop", ["call": ["value": call], "share": ["value": share]])
+        let answer = try await plain("calls/\(call)/shares:stop", ["call": ["value": call], "share": ["value": share]])
         guard let c = answer["call"] as? [String: Any], let state = CallState(json: c) else { throw BoardV1.unread("call") }
         return state
     }
