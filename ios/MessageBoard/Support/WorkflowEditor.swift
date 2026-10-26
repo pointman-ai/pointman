@@ -56,7 +56,7 @@ final class WorkflowList {
 
     /// An agent's draft waits beside the revision that runs (`live_revision` isn't `revision`), until a person turns it
     /// down (`rejected_revision`).
-    static func draftWaiting(_ w: BoardV1.WorkflowListed) -> Bool {
+    nonisolated static func draftWaiting(_ w: BoardV1.WorkflowListed) -> Bool {
         guard let live = w.liveRevision else { return false }
         return live != w.revision && w.rejectedRevision != w.revision
     }

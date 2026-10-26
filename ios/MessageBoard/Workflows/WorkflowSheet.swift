@@ -79,12 +79,26 @@ struct WorkflowSheet: View {
 
     // MARK: the top
 
+    private func copyLink(_ url: URL) {
+        WorkflowRefs.copy(url)
+        model.notice = "Copied the workflow's link"
+    }
+
     private var header: some View {
         HStack(spacing: Space.m) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(editor.isNew && editor.file.name.isEmpty ? "A new workflow" : editor.title)
-                    .font(.title3.weight(.semibold)).lineLimit(1)
-                    .accessibilityIdentifier("workflow-title")
+                HStack(spacing: Space.s) {
+                    Text(editor.isNew && editor.file.name.isEmpty ? "A new workflow" : editor.title)
+                        .font(.title3.weight(.semibold)).lineLimit(1)
+                        .accessibilityIdentifier("workflow-title")
+                    if !editor.isNew {          // its link, to paste in a post, where it reads as its chip (MB-657)
+                        Button { copyLink(WorkflowRefs.url(editor.name)) } label: { Image(systemName: "link") }
+                            .buttonStyle(.borderless)
+                            .help("Copy the workflow's link")
+                            .accessibilityLabel("Copy the workflow's link")
+                            .accessibilityIdentifier("workflow-copy-link")
+                    }
+                }
                 Text(subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: Space.s)
@@ -1412,6 +1426,12 @@ struct WorkflowLogPage: View {
                         .disabled(editor.traced(picked)?.run.id == run.id)
                         .accessibilityIdentifier("workflow-run-\(run.id)-graph")
                 }
+                Button("Copy Link") {           // this run's, which opens the Log here (MB-657)
+                    WorkflowRefs.copy(WorkflowRefs.url(editor.name, run: run.id))
+                    model.notice = "Copied the run's link"
+                }
+                .buttonStyle(.borderless).font(.callout)
+                .accessibilityIdentifier("workflow-run-\(run.id)-link")
                 Button("Test with this event") {
                     editor.testEvent = run.event
                     editor.page = .test

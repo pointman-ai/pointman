@@ -47,6 +47,8 @@ final class WorkflowLinksTests: XCTestCase {
         XCTAssertEqual(WorkflowRefs.linkify("Its log: pointman://workflow/flow_12?run=flowrun_9."),
                        "Its log: [flow_12 · run 9](pointman://workflow/flow_12?run=flowrun_9).")
         XCTAssertEqual(WorkflowRefs.linkify("pointman://workflow/canary"), "[canary](pointman://workflow/canary)")
+        XCTAssertEqual(WorkflowRefs.linkify("(pointman://workflow/flow_4 runs now)"),
+                       "([flow_4](pointman://workflow/flow_4) runs now)", "in brackets too")
         // left alone: code, a link already, a word or path with it inside, a run nobody said whose it is
         for text in ["`flow_12`", "[the canary](pointman://workflow/flow_12)", "my_flow_12", "src/flow_12", "flow_0",
                      "flowrun_5", "workflow_runs", "https://example.com/flow_12"] {
@@ -54,6 +56,12 @@ final class WorkflowLinksTests: XCTestCase {
         }
         XCTAssertEqual(WorkflowRefs.linkify("flowrun_5 failed", run: { $0 == 5 ? "flow_12" : nil }),
                        "[flowrun_5](pointman://workflow/flow_12?run=flowrun_5) failed", "a run whose workflow a Linked gave")
+    }
+
+    func testPreviewsShortenTheirAddresses() {
+        XCTAssertEqual(PostLinks.shorten("Failed: pointman://workflow/flow_12?run=flowrun_9."), "Failed: flow_12 · run 9.")
+        XCTAssertEqual(PostLinks.shorten("see [it](pointman://workflow/flow_12)"), "see [it](pointman://workflow/flow_12)",
+                       "a link's own words stay as they are")
     }
 
     func testAPostsTextDrawsThemAsPills() {

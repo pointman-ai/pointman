@@ -124,7 +124,7 @@ enum WorkflowRefs {
     }
 
     private static let address = try! NSRegularExpression(
-        pattern: #"(?<![\w(<\[/])(?:pointman|messageboard)://workflow/[^\s)\]>"'`]+"#)
+        pattern: #"(?<![\w<\[/])(?:pointman|messageboard)://workflow/[^\s)\]>"'`]+"#)     // "(" too: a [link](…)'s is skipped
     // an id as core writes it (ids.proto's WorkflowId and WorkflowRunId), not inside a word, a path or a query
     private static let id = try! NSRegularExpression(pattern: #"(?<![\w/\[#=?&.:-])flow(run)?_([1-9]\d{0,11})(?![\w-])"#)
     // left alone: `code`, text that's already a [link](…), and any URL with a scheme
@@ -138,7 +138,7 @@ enum WorkflowRefs {
         var out = replace(text, address, skip: skipLinks) { written in
             var s = written
             while let last = s.last, ".,;:!?".contains(last) { s.removeLast() }     // the sentence's, not the link's
-            guard let url = URL(string: s), let link = link(url) else { return nil }
+            guard let url = URL(string: s), let link = WorkflowRefs.link(url) else { return nil }
             let label = link.workflow + (link.run.map { " · run \($0)" } ?? "")
             return (s, "[\(label)](\(s))")
         }
@@ -150,6 +150,17 @@ enum WorkflowRefs {
             return (written, "[\(written)](\(url(written).absoluteString))")
         }
         return out
+    }
+
+    /// The same, as plain text for one-line previews: a bare address reads as its id ("flow_12 · run 9").
+    static func shorten(_ text: String) -> String {
+        guard text.contains("://workflow/") else { return text }
+        return replace(text, address, skip: skipLinks) { written in
+            var s = written
+            while let last = s.last, ".,;:!?".contains(last) { s.removeLast() }
+            guard let url = URL(string: s), let link = WorkflowRefs.link(url) else { return nil }
+            return (s, link.workflow + (link.run.map { " · run \($0)" } ?? ""))
+        }
     }
 
     /// Each match, last first, that's outside `skip`'s: `make` gives what of it to replace and with what (nil: left).
@@ -167,6 +178,16 @@ enum WorkflowRefs {
             out.replaceSubrange(range, with: with)
         }
         return out
+    }
+
+    /// A workflow's or a run's link on the pasteboard, to paste in a post, where it reads as its chip.
+    static func copy(_ url: URL) {
+        #if os(iOS)
+        UIPasteboard.general.string = url.absoluteString
+        #else
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        #endif
     }
 
     /// The workflows a text links, in order, each once: what a post's W key opens first (post.workflow).
@@ -286,7 +307,7 @@ final class WorkflowStates {
     func take(_ api: API?, missing: (String) -> Void = { _ in }) async -> WorkflowEditor? {
         guard let ask = asked else { return nil }
         asked = nil
-        guard let name = await name(of: ask.workflow, api: api) else {
+        guard let name = await self.name(of: ask.workflow, api: api) else {
             missing("That workflow isn't here, or isn't yours to see")
             return nil
         }

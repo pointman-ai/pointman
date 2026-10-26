@@ -9,7 +9,8 @@ import SwiftUI
 // own: c3 with @2, the two posts in its thread Relay that mention James listed by core (MB-611), a reply quoting one and
 // one about a task. @ on c3's row opens the first mention at its post, @ again the next; on a selected post P opens
 // its author's profile, U goes to the post it answers, T its task, W the workflow it links (MB-657). `KEYS_SMOKE_ONLY=refposts` runs just these; with
-// KEYS_SMOKE_SHOTS set, the window with the first mention open is kept as refposts-badge-day.png and -night.png.
+// KEYS_SMOKE_SHOTS set, the window with the first mention open is kept as refposts-badge-day.png and -night.png, and
+// with the workflow's post selected as refposts-workflow-day.png and -night.png.
 
 @MainActor func refPostsChecks(model: AppModel, nav: Navigator, window: SmokeWindow) async {
     guard let api = model.api else { check("refposts: an API", false); return }
@@ -148,6 +149,7 @@ import SwiftUI
     nav.cardKeys = false
     let panelsBefore = nav.panels.count
     await onPost(5)                                             // 1605: flow_12, and its run 3
+    await shootRefPosts("refposts-workflow", window)            // its pills, by day and night
     await press("w", window: window)
     for _ in 0..<16 where window.attachedSheet == nil { await settle(0.25) }
     let workflowPanel = nav.panels.tree.leaves.contains { $0.content == .list(.workflows) }
