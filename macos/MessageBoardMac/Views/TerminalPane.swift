@@ -70,7 +70,6 @@ struct TerminalPane: View {
     static func opening(_ machine: String) -> AttributedString {
         var name = AttributedString(machine)
         name.link = Ref.machine(machine)
-        name.underlineStyle = .single
         return AttributedString("Opening on ") + name + AttributedString("…")
     }
 
