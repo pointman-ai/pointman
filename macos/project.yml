@@ -369,6 +369,8 @@ targets:
       - path: ../ios/MessageBoardTests/TypedFixtures.swift
       # archived threads: the typed thread, the lists' asks, Archive and Unarchive, the events (MB-638; shared with the iOS tests)
       - path: ../ios/MessageBoardTests/ThreadArchiveTests.swift
+      # the extensions manager: what's installed until you search, the marketplace's results in its place (EXT-89; shared with the iOS tests)
+      - path: ../ios/MessageBoardTests/ExtensionsPageTests.swift
       # Today's sections, store and look (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/Today
       # theme files: the TOML reader, the schema's checks, the built-ins, yours (shared with the iOS tests)

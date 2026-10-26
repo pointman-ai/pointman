@@ -1035,6 +1035,13 @@ keys = ["/"]
 doc = "Back to typing in the search"
 on = ["mac"]
 
+[[action]]
+id = "extensions.browse"
+name = "Browse the Marketplace"
+keys = ["b"]
+doc = "The marketplace's extensions without searching, filtered and sorted; Esc goes back to what's installed"
+on = ["mac"]
+
 # A trace (trace.*): the waterfall block's agents, runs and calls (EXT-53)
 
 [[action]]

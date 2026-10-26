@@ -16,6 +16,8 @@ import SwiftUI
 struct ExtensionsSection: View {
     @Environment(AppModel.self) private var model
     @Environment(\.settingStops) private var stops
+    /// the marketplace's cards of what's here: each row's icon (EXT-89)
+    @State private var cards = MarketplaceStore()
     @State private var gitHubOpen = false
     /// the Mac's MCP server form, shown in place of the list while it's open
     @State private var editing: McpEditing?
@@ -54,14 +56,14 @@ struct ExtensionsSection: View {
                     McpServerListRow(server: server, canEdit: canEdit,
                                      stop: e.id == first ? SettingsItem.extensions.id : "agents.extension.\(e.id)") { edit(server) }
                 } else if ExtensionList.isClient(e) {
-                    ClientRow(ext: e, canEdit: canEdit, machines: machines,
+                    ClientRow(ext: e, card: cards.card(for: e), canEdit: canEdit, machines: machines,
                               stop: e.id == first ? SettingsItem.extensions.id : nil) { change in
                         try await apply(change, to: e)
                     }
                 } else if e.id == "github" {
                     gitHub(e, first: e.id == first)
                 } else {
-                    ExtensionRow(ext: e, canEdit: canEdit, machines: machines,
+                    ExtensionRow(ext: e, card: cards.card(for: e), canEdit: canEdit, machines: machines,
                                  stop: e.id == first ? SettingsItem.extensions.id : nil) { change in
                         try await apply(change, to: e)
                     } reload: {
@@ -92,6 +94,10 @@ struct ExtensionsSection: View {
                     if let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) { await model.upkeep.load(api, ws: ws) }
                     await model.loadApprovals()
                 }
+                // their icons: the cards of each one's publisher, again for one added since
+                .task(id: (model.extensions ?? []).filter(Marketplace.isInstalled).map(\.id)) {
+                    await cards.loadOwned(model.extensions)
+                }
         } footer: {
             Text("Anything added to Pointman, MCP servers and the clients agents run on too. Some run on your machines' nodes, some in core. What they make shows here with nothing to install.")
         }
@@ -104,7 +110,7 @@ struct ExtensionsSection: View {
         if !profiles.isEmpty {
             Section {
                 ForEach(profiles, id: \.id) { e in
-                    ExtensionRow(ext: e, canEdit: canEdit, machines: machines) { change in
+                    ExtensionRow(ext: e, card: cards.card(for: e), canEdit: canEdit, machines: machines) { change in
                         try await apply(change, to: e)
                     }
                 }
@@ -146,10 +152,10 @@ struct ExtensionsSection: View {
         NavigationLink {
             GitHubSettingsView().onDisappear { Task { await model.refreshExtensions() } }
         } label: {
-            ExtensionRow(ext: e).accessibilityElement(children: .combine)
+            ExtensionRow(ext: e, card: cards.card(for: e)).accessibilityElement(children: .combine)
         }
         #else
-        ExtensionRow(ext: e, stop: first ? SettingsItem.extensions.id : nil, manage: { gitHubOpen = true })
+        ExtensionRow(ext: e, card: cards.card(for: e), stop: first ? SettingsItem.extensions.id : nil, manage: { gitHubOpen = true })
             .sheet(isPresented: $gitHubOpen, onDismiss: { Task { await model.refreshExtensions() } }) {
                 NavigationStack {
                     GitHubSettingsView()
@@ -501,6 +507,8 @@ struct ExtensionRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     let ext: BoardV1.Extension
+    /// the marketplace's card for it: its icon (none: its monogram)
+    var card: Marketplace.Card? = nil
     var canEdit = false
     /// online machines (an Add's choices)
     var machines: [String] = []
@@ -520,8 +528,7 @@ struct ExtensionRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: Space.m) {
-            Image(systemName: ExtensionList.icon(ext)).foregroundStyle(.secondary).frame(width: 24)
-                .accessibilityHidden(true)
+            ExtensionIcon(ext, card: card, size: ExtensionIcon.settingsSize)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(ext.name)
@@ -742,6 +749,8 @@ struct ExtensionRow: View {
 struct ClientRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let ext: BoardV1.Extension
+    /// the marketplace's card for it: its icon (none: its monogram)
+    var card: Marketplace.Card? = nil
     var canEdit = false
     /// online machines (an Add's choices)
     var machines: [String] = []
@@ -755,8 +764,7 @@ struct ClientRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: Space.m) {
-            Image(systemName: "terminal").foregroundStyle(.secondary).frame(width: 24)
-                .accessibilityHidden(true)
+            ExtensionIcon(ext, card: card, size: ExtensionIcon.settingsSize)
             VStack(alignment: .leading, spacing: 2) {
                 Text(ext.name)
                 if let summary = ext.summary, !summary.isEmpty {
@@ -875,8 +883,7 @@ struct UnknownExtensionRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: Space.m) {
-            Image(systemName: "puzzlepiece.extension").foregroundStyle(.secondary).frame(width: 24)
-                .accessibilityHidden(true)
+            ExtensionIcon(ext, card: nil, size: ExtensionIcon.settingsSize)
             VStack(alignment: .leading, spacing: 2) {
                 Text(ext.name)
                 Text("Update Pointman to manage this").font(.caption).foregroundStyle(.secondary)

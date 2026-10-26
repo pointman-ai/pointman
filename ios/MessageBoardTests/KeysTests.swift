@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 230)
+        XCTAssertEqual(keys.actions.count, 231)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -126,11 +126,13 @@ final class KeysTests: XCTestCase {
             // a side thread inside its thread's panel to a panel of its own (James, thread 649 [18017]): ⇧⌘O, and ⌃W T as
             // Neovim moves a window to a tab
             "panels.side_out": ["shift+cmd+o", "ctrl+w>shift+t"],
-            // the extensions manager (thread 9921): Neovim's moves, I installs, U updates, dd removes, T C S filter and sort
+            // the extensions manager (thread 9921): Neovim's moves, I installs, U updates, dd removes, T C S filter and sort;
+            // B browses the marketplace without searching (EXT-89, [21896]: the installed list until you ask)
             "extensions.next": ["j", "down"], "extensions.previous": ["k", "up"], "extensions.first": ["g>g", "home"],
             "extensions.last": ["shift+g", "end"], "extensions.open": ["l", "enter"], "extensions.back": ["h", "left"],
             "extensions.install": ["i"], "extensions.machine": ["m"], "extensions.update": ["u"], "extensions.remove": ["d>d", "delete"],
             "extensions.tier": ["t"], "extensions.kind": ["c"], "extensions.sort": ["s"], "extensions.search": ["/"],
+            "extensions.browse": ["b"],
             // a trace's waterfall (EXT-53, thread 17979): the mock's keys, Neovim's moves, h/l fold, ↩ the card, z fits the time
             "trace.next": ["j", "down"], "trace.previous": ["k", "up"], "trace.first": ["g>g", "home"], "trace.last": ["shift+g", "end"],
             "trace.fold": ["h", "left"], "trace.unfold": ["l", "right"], "trace.card": ["enter"], "trace.close": ["escape"],

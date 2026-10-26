@@ -18,8 +18,11 @@ extension Marketplace {
 
 @MainActor @Observable
 final class MarketplaceStore {
-    /// what Browse asks for (its cursor unused: `more()` keeps its own)
+    /// what the search asks for (its cursor unused: `more()` keeps its own)
     var query = Marketplace.Query()
+    /// Browse: the marketplace's list without words, asked for (its chip, B on the Mac). Otherwise the manager lists
+    /// only what's installed until something's searched, as VS Code's does (James, thread 9921 [21896]).
+    var browsing = false
     private(set) var cards: [Marketplace.Card] = []
     /// the next page's cursor; nil: no more
     private(set) var next: String?
@@ -37,6 +40,9 @@ final class MarketplaceStore {
     private(set) var working: [String: String] = [:]
     /// how its last Install, Update or Remove went, by id, while it isn't working
     private(set) var outcome: [String: Outcome] = [:]
+    /// the cards of the publishers of what's installed, by id (unique across the index): the installed rows' icons
+    /// and updates, matched by `card(for:)`
+    private(set) var owned: [String: Marketplace.Card] = [:]
 
     struct Outcome: Hashable {
         let text: String
@@ -56,6 +62,8 @@ final class MarketplaceStore {
     @ObservationIgnored private var searching: Task<Void, Never>?
     /// pages loaded before the last `refresh()`, each read again when it next shows
     @ObservationIgnored private var stale: Set<String> = []
+    /// publishers whose cards `owned` has (or is asking for)
+    @ObservationIgnored private var ownedFrom: Set<String> = []
     /// how long a follow waits between reads of the workspace's list, and how many reads
     @ObservationIgnored var followEvery: Duration = .seconds(3)
     @ObservationIgnored var followReads = 20
@@ -67,11 +75,17 @@ final class MarketplaceStore {
 
     var client: Marketplace.Client { fixed ?? Marketplace.Client(base: Marketplace.base) }
 
-    // MARK: Browse
+    // MARK: searching
+
+    /// Whether the manager shows the marketplace's list rather than what's installed: words typed, a tier or kind
+    /// picked, or Browse.
+    var isSearching: Bool { browsing || !query.words.isEmpty || !query.tiers.isEmpty || query.kind != nil }
 
     /// The first page for `query`, after `wait` (typing: the words settle first). A newer search cancels this one.
+    /// Nothing searched: no list, and none asked for.
     func search(after wait: Duration = .zero) {
         searching?.cancel()
+        guard isSearching else { return forget() }
         let asked = query.first
         searching = Task {
             if wait > .zero { try? await Task.sleep(for: wait) }
@@ -80,15 +94,40 @@ final class MarketplaceStore {
         }
     }
 
+    /// Browse: the marketplace's list without words, in the sort picked.
+    func browse() {
+        browsing = true
+        search()
+    }
+
+    /// The search, its filters and Browse cleared: the manager lists what's installed again (the sort stays).
+    func clear() {
+        query = Marketplace.Query(sort: query.sort)
+        browsing = false
+        search()
+    }
+
+    /// No list: what was found goes, so the next search doesn't show it first.
+    private func forget() {
+        cards = []
+        next = nil
+        answered = nil
+        failure = nil
+        loading = false
+    }
+
     /// Everything again, as the index has it now (the manager showing again, or the app back in front: a release out
-    /// since it last asked, James, thread 9921 [14478]): Browse's list for the query in force, as many cards as it
-    /// showed, and the pages loaded, each read again when it shows (`round`). What's shown stays until the answers
-    /// come, and stays if the index doesn't answer.
+    /// since it last asked, James, thread 9921 [14478]): the list for the search in force (if any), as many cards as
+    /// it showed, and the pages loaded, each read again when it shows (`round`), and installed ones' cards at the next
+    /// `loadOwned`. What's shown stays until the answers come, and stays if the index doesn't answer.
     func refresh() {
         searching?.cancel()
-        let asked = query.first
-        let shown = answered == asked && failure == nil ? cards.count : 0
-        searching = Task { await load(asked, more: false, keeping: shown) }
+        if isSearching {
+            let asked = query.first
+            let shown = answered == asked && failure == nil ? cards.count : 0
+            searching = Task { await load(asked, more: false, keeping: shown) }
+        }
+        ownedFrom = []
         guard !details.isEmpty else { return }
         stale = Set(details.keys)
         round += 1
@@ -116,7 +155,7 @@ final class MarketplaceStore {
                 page = try await client.page(again)
                 items += page.items.filter { c in !items.contains { $0.path == c.path } }
             }
-            guard !Task.isCancelled, q.first == query.first || more else { return }
+            guard !Task.isCancelled, isSearching, q.first == query.first || more else { return }
             cards = more ? cards + items.filter { c in !cards.contains { $0.path == c.path } } : items
             next = page.next
             answered = q.first
@@ -129,6 +168,31 @@ final class MarketplaceStore {
             answered = q.first
             failure = Self.words(error)
         }
+    }
+
+    // MARK: what's installed
+
+    /// The cards of what's installed: each one's publisher's (`GET …/publishers/{publisher}`, one ask each), those not
+    /// asked since the last `refresh()`. One the index doesn't answer for is asked again next time.
+    func loadOwned(_ list: [BoardV1.Extension]?) async {
+        let publishers = Set((list ?? []).filter(Marketplace.isInstalled).compactMap(Marketplace.publisher(of:)))
+            .subtracting(ownedFrom)
+        guard !publishers.isEmpty else { return }
+        ownedFrom.formUnion(publishers)
+        for publisher in publishers.sorted() {
+            do {
+                for card in try await client.publisher(publisher).extensions { owned[card.id] = card }
+            } catch {
+                ownedFrom.remove(publisher)
+            }
+        }
+    }
+
+    /// An installed one's card, by id: the index's for the same extension (`Marketplace.record`: never an MCP server
+    /// made here that shares a card's id).
+    func card(for e: BoardV1.Extension) -> Marketplace.Card? {
+        let found = owned[e.id] ?? cards.first { $0.id == e.id } ?? details.values.first { $0.card.id == e.id }?.card
+        return found.flatMap { Marketplace.record($0, in: [e]) != nil ? $0 : nil }
     }
 
     // MARK: pages
@@ -149,9 +213,9 @@ final class MarketplaceStore {
         }
     }
 
-    /// A card for `path`: Browse's, else its page's.
+    /// A card for `path`: the list's, else its page's, else an installed one's.
     func card(_ path: String) -> Marketplace.Card? {
-        cards.first { $0.path == path } ?? details[path]?.card
+        cards.first { $0.path == path } ?? details[path]?.card ?? owned.values.first { $0.path == path }
     }
 
     // MARK: in the workspace

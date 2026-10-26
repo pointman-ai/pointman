@@ -118,10 +118,26 @@ enum Marketplace {
         var updated: Date? { updatedAt.flatMap(Marketplace.date) }
 
         /// The letters drawn where it has no icon: its name's first letters, two at most ("Camera" C, "Dark Sky" DS).
-        var monogram: String {
-            let words = name.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-            let letters = words.prefix(2).compactMap(\.first).map { String($0).uppercased() }
-            return letters.isEmpty ? String(id.prefix(1)).uppercased() : letters.joined()
+        var monogram: String { Marketplace.monogram(name, id: id) }
+    }
+
+    /// The letters drawn where an extension has no icon (a card's, or an installed one the index doesn't have): its
+    /// name's first letters, two at most ("Camera" C, "Dark Sky" DS), else its id's first.
+    static func monogram(_ name: String, id: String) -> String {
+        let words = name.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+        let letters = words.prefix(2).compactMap(\.first).map { String($0).uppercased() }
+        return letters.isEmpty ? String(id.prefix(1)).uppercased() : letters.joined()
+    }
+
+    /// A publisher's cards (`GET /v1/marketplace/publishers/{publisher}`): where an installed one's card comes from.
+    struct Publisher: Decodable, Hashable {
+        let extensions: [Card]
+
+        enum CodingKeys: String, CodingKey { case extensions }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            extensions = try c.decodeIfPresent([Card].self, forKey: .extensions) ?? []
         }
     }
 
@@ -313,6 +329,10 @@ enum Marketplace {
         func detail(_ publisher: String, _ id: String) -> URL {
             base.appendingPathComponent("v1/marketplace/extensions").appendingPathComponent(publisher).appendingPathComponent(id)
         }
+
+        func publisher(_ publisher: String) -> URL {
+            base.appendingPathComponent("v1/marketplace/publishers").appendingPathComponent(publisher)
+        }
     }
 
     /// Something the index couldn't give: its status and words.
@@ -337,6 +357,10 @@ enum Marketplace {
 
         func detail(_ publisher: String, _ id: String) async throws -> Detail {
             try await get(routes.detail(publisher, id))
+        }
+
+        func publisher(_ publisher: String) async throws -> Publisher {
+            try await get(routes.publisher(publisher))
         }
 
         private func get<T: Decodable>(_ url: URL) async throws -> T {

@@ -88,7 +88,9 @@ version and for us.
 - `license`, `homepage`, `keywords`: from the GitHub repo, since the manifest has none of them. `license` is
   its SPDX id, `homepage` its homepage, and `keywords` its topics without `pointman-extension`.
 
-`GET /v1/marketplace/publishers/{publisher}` gives `{publisher, name, avatar, tier, extensions: [card]}`.
+`GET /v1/marketplace/publishers/{publisher}` gives `{publisher, name, avatar, tier, extensions: [card]}`. The apps
+read it for what's installed: each installed extension's card (its icon and newest version) from its repo owner's,
+matched by id (EXT-89).
 
 `GET /v1/marketplace/repos/{owner}/{repo}` gives a repo's card (any case), 404 when it isn't listed or is blocked:
 what core's add asks (below).
@@ -125,8 +127,10 @@ repo outside `MB_EXTENSION_OWNERS`, at `GET {MB_MARKETPLACE_URL}/v1/marketplace/
   fetched without the App every 30 minutes (`extension_releases.poll`): the index's card first, which has the
   newest version, so GitHub is only asked when there's a new one; GitHub's latest release for one the index doesn't
   list that `MB_EXTENSION_OWNERS` lets in. One the index stops listing (blocked) gets no more.
-- **In the apps:** Install, then the trust card; a community extension shows the warning, and its confirm sends
-  `allow_unverified: true`. Then installing on nodes, as now. Update and Remove are core's existing calls.
+- **In the apps:** as VS Code's Extensions view, the manager lists what's installed until you search; typing searches
+  the index, its results in the list's place, and Browse lists it without words. Install, then the trust card; a
+  community extension shows the warning, and its confirm sends `allow_unverified: true`. Then installing on nodes, as
+  now. Update and Remove are core's existing calls.
 - **From the CLI:** `pointman add owner/repo`. On `unverified_publisher` it shows the warning and stops;
   `pointman add owner/repo --unverified` adds it with `allow_unverified` and its node's token, with no card. Agents
   pass it only when a person asked for that extension (James, thread 21796 [21888], EXT-88). The audit says which

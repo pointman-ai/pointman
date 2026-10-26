@@ -1913,6 +1913,11 @@ final class MarketSmoke: URLProtocol {
             let cards = found.prefix(30).map { e in e.filter { !["readme", "manifest", "versions", "license", "homepage", "keywords"].contains($0.key) } }
             status = 200
             body = ["items": Array(cards), "next": NSNull()]
+        } else if parts.count == 4, parts[2] == "publishers" {             // installed ones' cards (EXT-89)
+            let cards = Self.index.filter { $0["publisher"] as? String == parts[3] }
+                .map { e in e.filter { !["readme", "manifest", "versions", "license", "homepage", "keywords"].contains($0.key) } }
+            status = 200
+            body = ["publisher": parts[3], "extensions": cards]
         } else if parts.count == 5, parts[2] == "extensions",
                   let e = Self.index.first(where: { $0["publisher"] as? String == parts[3] && $0["id"] as? String == parts[4] }) {
             status = 200
@@ -1927,16 +1932,23 @@ final class MarketSmoke: URLProtocol {
 }
 
 /// The extensions manager by keys (James, thread 9921 [12540]; keyboard-only, 5179 [5994]): its panel opens typing into
-/// the search, Return opens the first result's page, I installs it through core, h goes back, T filters by tier, / is the
-/// search again, the website's link opens a page in the panel there is, and a community one installs nothing; with the
-/// app back in front, it reads everything again.
+/// the search, on what's installed and asking the marketplace for no list (EXT-89, [21896]), Return opens the first
+/// result's page, I installs it through core, h goes back, T filters by tier, / is the search again, the website's link
+/// opens a page in the panel there is, and a community one installs nothing; with the app back in front, it reads
+/// everything again; Esc clears the search back to the installed list, B browses, and ↓ Return opens an installed one.
 @MainActor func marketplaceChecks(model: AppModel, nav: Navigator, window: SmokeWindow) async {
     MarketSmoke.fill()
     URLProtocol.registerClass(MarketSmoke.self)
     UserDefaults.standard.set("http://market.smoke", forKey: "MarketplaceURL")
+    ExtensionsProbe.on = true
     defer {
         URLProtocol.unregisterClass(MarketSmoke.self)
         UserDefaults.standard.removeObject(forKey: "MarketplaceURL")
+        ExtensionsProbe.on = false
+        ExtensionsProbe.seen = nil
+    }
+    func lists() -> [String] {                                      // the marketplace lists asked for, as asked
+        MarketSmoke.lock.withLock { MarketSmoke.asked.filter { URL(string: $0)?.path == "/v1/marketplace/extensions" } }
     }
     let sent = Locked<[String]>([])
     let bodies = Locked<[String]>([])                                           // the catalogue adds', as sent
@@ -1972,11 +1984,16 @@ final class MarketSmoke: URLProtocol {
     func listing() -> String? { nav.panels.focusedPanel?.content?.listing }
 
     window.makeFirstResponder(nil)
+    let listsBefore = lists().count
     nav.panels.openExtensions(nil)
     await settle(1.2)
     let kind = nav.panels.focusedPanel?.content?.kind
     check("Extensions opens as a panel, typing into its search", kind == .extensions && window.firstResponder is NSTextView,
           "kind \(String(describing: kind)), first responder \(String(describing: window.firstResponder))")
+    let opened = ExtensionsProbe.seen
+    check("with nothing searched it lists only what's installed (here nothing), and asks the marketplace for no list",
+          opened?.searching == false && opened?.rows == [] && lists().count == listsBefore,
+          "seen \(String(describing: opened)), lists asked \(lists().dropFirst(listsBefore))")
 
     await press("c", "a", "m", window: window)
     for _ in 0..<20 where !MarketSmoke.saw("q=cam") { await settle(0.25) }
@@ -2071,6 +2088,51 @@ final class MarketSmoke: URLProtocol {
     check("the app back in front, the Extensions panel reads the marketplace, its page and the workspace's extensions again",
           coreReads() > readsBefore.0 && indexReads(list) > readsBefore.1 && indexReads(page) > readsBefore.2,
           "core \(readsBefore.0) → \(coreReads()), list \(readsBefore.1) → \(indexReads(list)), page \(readsBefore.2) → \(indexReads(page))")
+
+    // VS Code's way (EXT-89, James [21896]): Esc in the search clears it, and the list is what's installed again (Pomodoro,
+    // its card's from its publisher's); B browses the marketplace without words, Esc back; ↓ and Return open an installed one
+    await press("h", window: window)                                         // from Pomodoro's page to the list
+    for _ in 0..<12 where listing() != nil { await settle(0.25) }
+    await press("/", window: window)
+    await settle(0.4)
+    if let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"], let shot = capture(window),
+       let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: dir).appendingPathComponent("market-search.png") as CFURL, "public.png" as CFString, 1, nil) {
+        CGImageDestinationAddImage(dest, shot, nil)
+        CGImageDestinationFinalize(dest)
+    }
+    await press("escape", window: window)
+    for _ in 0..<12 where ExtensionsProbe.seen?.searching != false { await settle(0.25) }
+    await settle(0.6)
+    let cleared = ExtensionsProbe.seen
+    check("Esc in the search clears it, words and filters, and the list is what's installed again",
+          cleared?.searching == false && cleared?.rows == ["installed:pomodoro"] && window.firstResponder is NSTextView && listing() == nil,
+          "seen \(String(describing: cleared)), first responder \(String(describing: window.firstResponder)), listing \(listing() ?? "none")")
+    if let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"], let shot = capture(window),
+       let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: dir).appendingPathComponent("market-installed.png") as CFURL, "public.png" as CFString, 1, nil) {
+        CGImageDestinationAddImage(dest, shot, nil)
+        CGImageDestinationFinalize(dest)
+    }
+
+    let browseBefore = lists().count
+    await press("escape", window: window)                                     // nothing searched: the keys to the list
+    await settle(0.4)
+    await press("b", window: window)
+    for _ in 0..<20 where (ExtensionsProbe.seen?.rows.count ?? 0) < 2 { await settle(0.25) }
+    let browsed = ExtensionsProbe.seen
+    let browseAsked = Array(lists().dropFirst(browseBefore))
+    check("B on the installed list browses the marketplace without words, its results in the list's place",
+          browsed?.browsing == true && browsed?.rows.allSatisfy { $0.hasPrefix("market:") } == true && (browsed?.rows.count ?? 0) > 1
+          && browseAsked.last.map { !$0.contains("q=") } == true,
+          "seen \(String(describing: browsed.map { ($0.browsing, $0.rows.prefix(3)) })), asked \(browseAsked)")
+
+    await press("escape", window: window)
+    for _ in 0..<12 where ExtensionsProbe.seen?.searching != false { await settle(0.25) }
+    await press("down", window: window, gap: 0.3)
+    await press("enter", window: window)
+    for _ in 0..<12 where listing() != "jdoe/pomodoro" { await settle(0.25) }
+    check("Esc from Browse is the installed list again, and ↓ Return opens an installed one's page",
+          ExtensionsProbe.seen?.searching == false && listing() == "jdoe/pomodoro",
+          "seen \(String(describing: ExtensionsProbe.seen)), listing \(listing() ?? "none")")
 }
 
 /// The sidebar's panels (James, thread 5179 [12954]), in the main window: ⇧⌘X opens Extensions in a panel typing into its
@@ -2099,7 +2161,7 @@ final class MarketSmoke: URLProtocol {
     }
     /// the extensions manager's search has the keys (not the board's search, nor the sidebar)
     func inSearch() -> Bool {
-        ((window.firstResponder as? NSTextView)?.delegate as? NSTextField)?.placeholderString == "Search extensions"
+        ((window.firstResponder as? NSTextView)?.delegate as? NSTextField)?.placeholderString == "Search the marketplace"
     }
     func said() -> String {
         let r = window.firstResponder
