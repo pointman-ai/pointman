@@ -151,6 +151,7 @@ class Agent:
     first_text_at: float = 0.0
     cid: str | None = None                             # this turn's caption
     heard_to: int = 0                                  # the transcript lines it has been given, for others'
+    out: queue.Queue | None = None                     # its turns, to the node in order (Call._send)
 
 
 @dataclass
@@ -349,8 +350,6 @@ class Call:
         self.last_agent: Agent | None = None
         self._ids = itertools.count(1)
         self.lock = threading.RLock()
-        self._out: queue.Queue = queue.Queue()          # the people's turns, to the agents (said)
-        threading.Thread(target=self._send, name=f"say-{call_id}", daemon=True).start()
 
     # --------------------------------------------- to the devices
 
@@ -499,6 +498,8 @@ class Call:
     def _on_left(self, a: Agent, p: dict) -> None:
         with self.lock:
             self.agents.pop(a.live, None)
+        if a.out is not None:
+            a.out.put(None)
         self._cancel_filler(a)
         self.host.left(self.id, a.handle)
 
@@ -600,7 +601,7 @@ class Call:
         self.host.log("timing " + json.dumps({"call": self.id, "agent": a.handle, "mark": "said",
                                               "stt_ms": round(stt_ms),
                                               "since_end_ms": round((time.monotonic() - ended_at) * 1000)}))
-        self._out.put((a, words, span))
+        self._outbox(a).put((words, span))
 
     def since_last_turn(self, a: Agent, person: str, text: str) -> str:
         """What others said in the call since this agent's last turn (people to other agents, the other agents'
@@ -621,21 +622,31 @@ class Call:
             block = "…" + block[-CONTEXT_CHARS:]
         return f"[Said in the call since your last turn:\n{block}]\n"
 
-    def _send(self) -> None:
-        """The words to the agents, in order, on a thread of their own: a say waits for the node's answer, which
-        would hold up the next turn's speech to text (and the node picks the turn's frames as it answers)."""
+    def _outbox(self, a: Agent) -> queue.Queue:
+        with self.lock:
+            if a.out is None:
+                a.out = queue.Queue()
+                threading.Thread(target=self._send, args=(a, a.out), name=f"say-{a.handle}", daemon=True).start()
+            return a.out
+
+    def _send(self, a: Agent, out: queue.Queue) -> None:
+        """An agent's words, in order, on a thread of its own: a say waits for the node's answer (it picks the
+        turn's frames as it answers), which would hold up the next turn's speech to text, or another agent's."""
         while True:
-            item = self._out.get()
+            item = out.get()
             if item is None:
                 return
-            a, words, span = item
+            words, span = item
             try:
                 self.host.say(a.live, words, span)
             except Exception as e:  # noqa: BLE001
                 self.host.log(f"say to {a.handle}: {e}")
 
     def close(self) -> None:
-        self._out.put(None)
+        with self.lock:
+            outs = [a.out for a in self.agents.values() if a.out is not None]
+        for out in outs:
+            out.put(None)
 
 
 class Engine:

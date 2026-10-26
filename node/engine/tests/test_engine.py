@@ -371,6 +371,30 @@ class EngineTests(unittest.TestCase):
         gate.set()
         self.assertTrue(wait(lambda: len(self.host.said) == 3))
 
+    def test_a_slow_say_to_one_agent_doesnt_hold_up_anothers(self):
+        host, now = FakeHost(), ["hi"]
+        eng = Engine(host, {}, tts=lambda t, v, s: np.zeros(480, dtype=np.int16), stt=lambda a: (now[0], 1.0),
+                     vad=Vad, decoder=Decoder, encoder=Encoder())
+        eng.start("call-2", "thr_2", ["maple", "river"])
+        eng.seat("call-2", "pane_1", "james")
+        self.assertTrue(wait(lambda: len(host.said) == 2))
+        gate, plain = threading.Event(), host.say
+
+        def slow(live, text, span=None):
+            plain(live, text, span)
+            if live == "run_maple":
+                gate.wait(5)
+        host.say = slow
+        for words in ("maple, look at this", "river, and you?"):
+            now[0] = words
+            n = len(host.said)
+            for i in range(75):
+                eng.mic("pane_1", b"S" if i < 40 else b".")
+            self.assertTrue(wait(lambda: len(host.said) == n + 1, 2))   # river's while maple's still waits
+        self.assertEqual([l for l, _ in host.said[2:]], ["run_maple", "run_river"])
+        gate.set()
+        eng.end("call-2")
+
     def test_the_call_ends_with_the_agents_out_and_its_transcript(self):
         self.agent("Hi James.")
         self.assertTrue(wait(lambda: any(e["final"] for e in self.host.kinds("caption"))))

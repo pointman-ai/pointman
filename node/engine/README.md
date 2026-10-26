@@ -70,8 +70,8 @@ maple: It checks proration.]
 river, do you agree?
 ```
 
-Turns go to the node on a thread of each call's own, in order, so a `say` the node is slow to answer (picking a
-frame) never holds up listening.
+Turns go to the node on a thread of each agent's own, in order, so a `say` the node is slow to answer (picking a
+frame) never holds up listening, or another agent's turn.
 
 ## Timings
 
