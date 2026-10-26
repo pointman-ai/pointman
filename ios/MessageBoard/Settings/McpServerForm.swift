@@ -170,13 +170,13 @@ struct McpServerRow: View {
                 }
                 Text(McpText.target(server)).font(.caption.monospaced()).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle)
-                Label { RefWords(McpText.authParts(server, machines: machines), stop: stop) } icon: { Image(systemName: authSymbol) }
+                Label { RefWords(McpText.authParts(server, machines: machines), stop: stop.map { $0 + ".auth" }) } icon: { Image(systemName: authSymbol) }
                     .font(.caption)
                     .foregroundStyle(McpText.needsSignIn(server, machines: machines) ? Tone.needsYou : Color.secondary)
-                RefWords(McpText.whoParts(server), stop: stop)
+                RefWords(McpText.whoParts(server), stop: stop.map { $0 + ".who" })
                     .font(.caption).foregroundStyle(.secondary)
                 ForEach(notRunning, id: \.text) { line in
-                    RefWords(McpText.notRunningParts(line), stop: stop).font(.caption).foregroundStyle(line.failing ? Tone.needsYou : Color.secondary)
+                    RefWords(McpText.notRunningParts(line), stop: stop.map { $0 + ".down" }).font(.caption).foregroundStyle(line.failing ? Tone.needsYou : Color.secondary)
                 }
             }
             Spacer(minLength: 0)

@@ -3890,6 +3890,10 @@ extension ExtensionsSettingsTests {
         let repo = GitHub.repoTargets("pointman-ai/pointman", followedIn: ["ch_5", "ch_9"], names: ["ch_5": "board-eng"])
         XCTAssertEqual(repo.map(\.title), ["pointman-ai/pointman on GitHub", "#board-eng", "#channel 9"])
         XCTAssertEqual(repo.map(\.url.absoluteString), ["https://github.com/pointman-ai/pointman", "pointman://channel/5", "pointman://channel/9"])
+        let sent = GitHub.noteParts("Sent @james a one-time link to make it.")
+        XCTAssertEqual(RefWords.text(sent), "Sent @james a one-time link to make it.")
+        XCTAssertEqual(RefWords.targets(sent).map(\.url.absoluteString), ["pointman://member/james"])
+        XCTAssertEqual(GitHub.noteParts("Finish on GitHub, then come back here."), [.words("Finish on GitHub, then come back here.")])
     }
 }
 
