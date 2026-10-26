@@ -3869,6 +3869,8 @@ final class SelectionRefsTests: XCTestCase {
         XCTAssertTrue(urls.contains("pointman://thread/160?post=1601&side=1"), "its side thread: \(urls)")
         XCTAssertEqual(Array(urls.suffix(2)), ["pointman://thread/160", "pointman://channel/3"])
         XCTAssertEqual(Set(urls).count, urls.count, "each once")
+    }
+}
 
 // MARK: MB-660 in Settings: what a row names opens it
 
