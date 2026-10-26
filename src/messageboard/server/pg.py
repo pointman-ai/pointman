@@ -2372,6 +2372,13 @@ CREATE OR REPLACE TRIGGER memory_insert AFTER INSERT ON memories FOR EACH ROW EX
 CREATE OR REPLACE TRIGGER memory_update AFTER UPDATE OF body, kind, about, refs, deleted, workspace_id, thread_id
     ON memories FOR EACH ROW EXECUTE FUNCTION memory_changed();
 CREATE OR REPLACE TRIGGER memory_delete AFTER DELETE ON memories FOR EACH ROW EXECUTE FUNCTION memory_changed();
+-- a deleted memory or note keeps no words (MB-649; pointman.ai/privacy, "How long we keep it"): rows from before,
+-- once. A forgotten memory or closed thread note loses its body and about, a file's deleted note its body, and the
+-- audit's note.delete rows the text they kept; each row keeps who and when (db.migrate takes those notes' posts)
+UPDATE memories SET body = '', about = NULL WHERE deleted <> 0 AND (body <> '' OR about IS NOT NULL);
+UPDATE notes SET body = '' WHERE deleted <> 0 AND body <> '';
+UPDATE audit SET detail = NULLIF((detail::jsonb - 'text')::text, '{}')
+WHERE action = 'note.delete' AND detail LIKE '%"text"%';
 
 -- every post, item and memory into the words index again (a board from before it, or a copy: pgcopy), a statement
 -- for all of them rather than one a document (memreview, thread 7286: 10.5k posts took 12 s one by one, the

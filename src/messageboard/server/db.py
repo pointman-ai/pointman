@@ -253,6 +253,10 @@ def _migrate_data(conn) -> None:
     workflows.convert_stored(conn)
     # runs the step runner had open, failed saying why, once: the graph runner took over (FLOW-10)
     workflow_runs.close_v1_runs(conn)
+    # the posts file notes made, for notes deleted before MB-649: they go as a note's post goes now (pg.SCHEMA clears
+    # those notes' words)
+    from . import board
+    board.deleted_notes_posts(conn)
 
 
 def reset_id_sequence(conn, table: str) -> None:

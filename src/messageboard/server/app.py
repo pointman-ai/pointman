@@ -2097,7 +2097,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.delete("/api/notes/{note_id}")
     def delete_note(note_id: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        conn.execute("UPDATE notes SET deleted = 1, updated_at = ? WHERE id = ?", (db.now(), note_id))
+        with db.transaction(conn):
+            board.delete_note(conn, note_id, p.member_id)
         return {"deleted": note_id}
 
     @app.post("/api/notes/{note_id}/synced")

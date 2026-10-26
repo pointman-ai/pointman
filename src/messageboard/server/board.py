@@ -1287,6 +1287,30 @@ def add_note(conn, asset_id: int, author_id: int, author_handle: str, body: str,
     return nid
 
 
+def delete_note(conn, note_id: int, member_id: int) -> None:
+    """A file's note deleted, and its words with it (MB-649; pointman.ai/privacy): the row keeps who wrote it and
+    when. The post it made when it @mentioned someone goes too, through delete (so a note whose post is in an
+    archived thread waits, as the post would). The caller has checked `member_id` may delete it."""
+    n = conn.execute("SELECT * FROM notes WHERE id = ?", (note_id,)).fetchone()
+    if n is None:
+        raise BoardError(f"no note {note_id}")
+    if n["message_id"] is not None and not message(conn, n["message_id"])["deleted"]:
+        delete(conn, n["message_id"], member_id, admin=True)
+    conn.execute("UPDATE notes SET deleted = 1, body = '', updated_at = ? WHERE id = ?", (db.now(), note_id))
+
+
+def deleted_notes_posts(conn) -> int:
+    """Every start (db.migrate): the posts of file notes deleted before MB-649 go as delete_note takes them now, each
+    by its author; one in an archived thread waits until the thread is restored. How many went."""
+    rows = conn.execute("""SELECT m.id, m.author_id FROM notes n JOIN messages m ON m.id = n.message_id
+                           JOIN messages r ON r.id = COALESCE(m.thread_id, m.id)
+                           WHERE n.deleted <> 0 AND m.deleted = 0 AND r.archived_at IS NULL""").fetchall()
+    for r in rows:
+        with db.transaction(conn):
+            delete(conn, r["id"], r["author_id"], admin=True)
+    return len(rows)
+
+
 def asset_messages(conn, asset_id: int, member_id: int, limit: int = 20) -> list[sqlite3.Row]:
     """Messages (that this member can see) which attach a file, newest first."""
     return conn.execute("""SELECT DISTINCT m.* FROM message_attachments ma JOIN messages m ON m.id = ma.message_id
