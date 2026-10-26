@@ -216,6 +216,10 @@ final class TrustedDevicesTests: XCTestCase {
         XCTAssertEqual(LetInSheet.words("dev_2", net: net, loaded: true), "James's iPad is in.")
         XCTAssertEqual(LetInSheet.words("dev_404", net: net, loaded: false), "…")
         XCTAssertEqual(LetInSheet.words("dev_404", net: net, loaded: true), "That device isn't on your list any more.")
+        // a device named opens its row in Settings › Account & devices (MB-660): the first is the section's own stop
+        XCTAssertEqual(DeviceWaitingCard.link(Self.mac, among: net.devices).absoluteString, "pointman://settings/account#account.devices")
+        XCTAssertEqual(DeviceWaitingCard.link(studio, among: net.devices).absoluteString, "pointman://settings/account#account.device.dev_9")
+        XCTAssertEqual(SettingsNav.link(DeviceWaitingCard.link(studio, among: net.devices))?.1, "account.device.dev_9")
         var mac = Self.mac
         mac.current = false
         var me = Self.phone
