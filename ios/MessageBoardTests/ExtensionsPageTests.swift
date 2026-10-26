@@ -118,12 +118,14 @@ final class ExtensionsPageTests: XCTestCase {
 
         // as Settings orders them: by name, capitals first
         let installed = ["installed:cam", "installed:codex", "installed:resolve", "installed:darksky", "installed:rota", "installed:linear"]
-        try await waitFor({ seen()?.rows == installed && seen()?.icons["cam"]?.isEmpty == false }, seconds: 5)
+        // each its card's icon, once its publisher's cards come (wide, the page beside has Camera's sooner)
+        let icons = ["cam": "https://extpage.invalid/v1/marketplace/icons/pointman-ai/cam.png",
+                     "darksky": "https://extpage.invalid/v1/marketplace/icons/lumen-dev/darksky.png",
+                     "resolve": "", "rota": "https://extpage.invalid/v1/marketplace/icons/pointman-ai/rota.png",
+                     "codex": "https://extpage.invalid/v1/marketplace/icons/pointman-ai/codex.png", "linear": ""]
+        try await waitFor({ seen()?.rows == installed && seen()?.icons == icons }, seconds: 5)
         XCTAssertEqual(seen()?.searching, false)
-        XCTAssertEqual(seen()?.icons, ["cam": "https://extpage.invalid/v1/marketplace/icons/pointman-ai/cam.png",
-                                       "darksky": "https://extpage.invalid/v1/marketplace/icons/lumen-dev/darksky.png",
-                                       "resolve": "", "rota": "https://extpage.invalid/v1/marketplace/icons/pointman-ai/rota.png",
-                                       "codex": "https://extpage.invalid/v1/marketplace/icons/pointman-ai/codex.png", "linear": ""])
+        XCTAssertEqual(seen()?.icons, icons)
         XCTAssertEqual(ExtensionsPageIndex.lists(), [], "nothing searched: no marketplace list")
 
         store.query.q = "pane"
