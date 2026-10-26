@@ -389,6 +389,10 @@ struct PaneStrip: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .contextMenu {                          // what the pane names: who opened it, its machine, its channel (MB-660)
+            let named = (waiting.map { [RefTarget.member($0)] } ?? []) + TileTitles.refs(panel?.content, model: model)
+            if !named.isEmpty { RefMenuItems(named) }
+        }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { frames[card] = $0 }
         .id(card)
         .accessibilityLabel(card == .board ? "Board, \(title)"

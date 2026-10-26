@@ -195,7 +195,12 @@ struct SideRootLine: View {
         Button(action: onTap) {
             HStack(spacing: 6) {
                 RoundedRectangle(cornerRadius: 1).fill(.tertiary).frame(width: 2, height: 16)
-                Avatar(member: root.author, size: 16)
+                if let author = root.author {     // its poster's profile, a tap of its own (MB-660)
+                    RefLink(Ref.member(author.handle)) { Avatar(member: author, size: 16) }
+                        .help("Open \(author.name)'s profile")
+                } else {
+                    Avatar(member: root.author, size: 16)
+                }
                 (Text(quote.name).fontWeight(.semibold).foregroundStyle(.secondary)
                  + Text("  " + Replies.quoteText(quote)).foregroundStyle(.tertiary))
                     .lineLimit(1).truncationMode(.tail)
@@ -389,11 +394,25 @@ struct FollowRow: View {
     var body: some View {
         let latest = follow.latest ?? follow.root
         HStack(alignment: .top, spacing: 10) {
-            Avatar(member: follow.root.author, size: 28)
+            if let author = follow.root.author {      // whose post it hangs off: their profile, a tap of its own (MB-660)
+                RefLink(Ref.member(author.handle)) { Avatar(member: author, size: 28) }
+                    #if os(macOS)
+                    .help("Open \(author.name)'s profile")
+                    #endif
+            } else {
+                Avatar(member: follow.root.author, size: 28)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     Image(systemName: "bubble.left.and.bubble.right.fill").font(.caption2).foregroundStyle(.tint)
-                    Text("Side thread in \(follow.thread.title)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    HStack(spacing: 0) {       // the row opens the side thread; its thread's title, the thread
+                        Text("Side thread in ")
+                        RefLink(Ref.thread(follow.thread.id)) { Text(follow.thread.title) }
+                            #if os(macOS)
+                            .help("Open the thread")
+                            #endif
+                    }
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     Text(Fmt.ago(latest.createdAt)).font(.caption).foregroundStyle(.secondary).fixedSize()
@@ -422,5 +441,17 @@ struct FollowRow: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("follow-row")
+    }
+
+    /// What it names, for its row's menu and the selection's references (MB-660): who wrote the post and the newest
+    /// reply, the thread, and the links in both.
+    @MainActor
+    static func refs(_ follow: SideFollow) -> [RefTarget] {
+        var out: [RefTarget] = []
+        for m in [follow.root, follow.latest].compactMap({ $0 }) {
+            if let a = m.author { out.append(.member(a.handle, name: a.name)) }
+        }
+        out.append(.thread(follow.thread.id, title: follow.thread.title))
+        return out + RefTargets.links(inPost: follow.root.body) + (follow.latest.map { RefTargets.links(inPost: $0.body) } ?? [])
     }
 }

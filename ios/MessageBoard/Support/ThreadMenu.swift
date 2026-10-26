@@ -14,6 +14,8 @@ import UIKit
 //   one Undo; and on the records whose button opens it (a blocked run in it: loupe, [19305]). An inbox row is a post: its
 //   acts are that post's, as MB-616 made them.
 // - Start a Call… (VOICE-16): the agents' picker, or Join the Call while it has one, or Leave the Call you're in.
+// - Open … for each thing the row names besides its thread (MB-660): who wrote its last post, its channel, the tasks and
+//   links in its text: the row's tap opens the thread, so its menu opens the rest.
 // - Copy Link, last.
 // A channel's sidebar row has Mark Channel Read (ChannelReadItem), as the Thread menu's thread.mark_channel_read.
 
@@ -125,6 +127,8 @@ extension AppModel {
 struct ThreadMenuItems: View {
     @Environment(AppModel.self) private var model
     let row: ThreadMenuRow
+    /// what else the row names (MB-660), read when the menu opens: not for every row a list draws
+    var refs: () -> [RefTarget] = { [] }
 
     var body: some View {
         let read = row.unread ? row.read : nil
@@ -140,6 +144,8 @@ struct ThreadMenuItems: View {
         if read != nil || !needs.isEmpty { Divider() }
         CallMenuItem(thread: row.thread, archived: row.archived == true)  // Start a Call…, Join or Leave (VOICE-16, CallStart.swift)
         ArchiveItem(thread: row.thread, channel: row.channel, archived: row.archived)
+        let targets = model.withStates(refs())               // a machine online, a task done (MB-660)
+        if !targets.isEmpty { Section { RefMenuItems(targets) } }
         Button {
             ThreadMenuItems.copy(PostActions.thread(row.thread))
             model.notice = "Copied the thread's link"
@@ -177,6 +183,8 @@ struct ArchiveItem: View {
 struct ChannelReadItem: View {
     @Environment(AppModel.self) private var model
     let channel: Channel
+    /// what else the row names (MB-660): a DM's person, the latest thread
+    var refs: () -> [RefTarget] = { [] }
 
     var body: some View {
         if channel.unread > 0 || channel.mentions > 0 {
@@ -184,14 +192,20 @@ struct ChannelReadItem: View {
                 Label(Keys.shared.action("thread.mark_channel_read")?.name ?? "Mark Channel Read", systemImage: "envelope.open")
             }
         }
+        let targets = model.withStates(refs())               // a machine online, a task done (MB-660)
+        if !targets.isEmpty { Section { RefMenuItems(targets) } }
     }
 }
 
 extension View {
-    /// A thread row's menu (right-click, a long press).
-    func threadMenu(_ row: ThreadMenuRow) -> some View { contextMenu { ThreadMenuItems(row: row) } }
+    /// A thread row's menu (right-click, a long press), with an Open … for each other thing the row names (MB-660).
+    func threadMenu(_ row: ThreadMenuRow, refs: @escaping () -> [RefTarget] = { [] }) -> some View {
+        contextMenu { ThreadMenuItems(row: row, refs: refs) }
+    }
 
-    /// A channel's sidebar row's Mark Channel Read, while it has something unread: always attached, so the row keeps its
-    /// identity as its count moves (an empty menu opens nothing).
-    func channelReadMenu(_ c: Channel) -> some View { contextMenu { ChannelReadItem(channel: c) } }
+    /// A channel's sidebar row's Mark Channel Read, while it has something unread, and what else it names: always
+    /// attached, so the row keeps its identity as its count moves (an empty menu opens nothing).
+    func channelReadMenu(_ c: Channel, refs: @escaping () -> [RefTarget] = { [] }) -> some View {
+        contextMenu { ChannelReadItem(channel: c, refs: refs) }
+    }
 }

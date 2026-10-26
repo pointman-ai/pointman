@@ -244,9 +244,11 @@ struct MessageRow: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
         layout {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                profileLink { Text(message.author?.name ?? "Someone").font(.subheadline.weight(.semibold)) }
-                if let robot = message.author, robot.isRobot { RobotMark(member: robot) }    // automated (EXT-83)
+            profileLink {                                    // the name and a robot's mark (EXT-83): its profile (MB-660)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(message.author?.name ?? "Someone").font(.subheadline.weight(.semibold))
+                    if let robot = message.author, robot.isRobot { RobotMark(member: robot) }
+                }
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
@@ -444,8 +446,11 @@ struct MessageRow: View {
                 Button(role: .destructive) { onDelete() } label: { Label("Delete…", systemImage: "trash") }
             }
         }
-        if let machine = message.machine {
-            Button {} label: { Label("Posted from \(machine)", systemImage: "desktopcomputer") }.disabled(true)
+        if let machine = message.machine {                  // the machine it came from, and whether it's online (MB-660)
+            let look = model.look(machine: machine)
+            Button { openURL(Ref.machine(machine)) } label: {
+                Label("Posted from \(machine)" + (look.state.map { " · \($0)" } ?? ""), systemImage: RefKind.machine.glyph)
+            }
         }
     }
 
@@ -1134,6 +1139,7 @@ struct PendingChip: View {
 struct WorkingRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.openURL) private var openURL
     let run: AgentRun
     /// when it said it would be done (Estimate.end), for "14 of ~40 min" and a bar
     var end: Double? = nil
@@ -1150,7 +1156,9 @@ struct WorkingRow: View {
             let warm = status?.warm == true
             layout {
                 HStack(alignment: .top, spacing: 10) {
-                    Avatar(member: model.members.first { $0.handle == run.handle }, size: 28)
+                    RefLink(Ref.member(run.handle)) {                    // the agent (MB-660)
+                        Avatar(member: model.members.first { $0.handle == run.handle }, size: 28)
+                    }
                     VStack(alignment: .leading, spacing: 1) {
                         Text(run.headline)
                             .font(.subheadline.weight(.medium))
@@ -1177,15 +1185,24 @@ struct WorkingRow: View {
             .contentShape(Rectangle())
             .onTapGesture { history = true }
             .statusCard(warm ? Tone.warm : Tone.working)
+            .contextMenu { RefMenuItems(Self.refs(run)) }       // the agent and its run (MB-660)
             .padding(.horizontal, 12)
         }
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: "Stop") { if run.status == "running" { onStop() } }
         .accessibilityAction(named: "What it's been doing") { history = true }
+        .accessibilityAction(named: "Open @\(run.handle)") { openURL(Ref.member(run.handle)) }
         .accessibilityAction(named: "Open session") {
             if model.canOpenTerminals { Task { await model.openSession(run.handle) } }
         }
         .popover(isPresented: $history) { RunHistory(run: run.id, name: run.name) }
+    }
+
+    /// What the row names (MB-660): the agent, and its run.
+    static func refs(_ run: AgentRun) -> [RefTarget] {
+        var mine = RefTarget.run(run.id)
+        mine.state = RefLook.word(run.status)                   // running, cancelling, done
+        return [.member(run.handle, name: run.name), mine]
     }
 
     /// "14 of ~40 min · 29 steps" against its estimate, else "7:12 · 29 steps".

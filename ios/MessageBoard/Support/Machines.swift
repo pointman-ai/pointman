@@ -18,7 +18,9 @@ struct MachinesSection: View {
             ForEach(machines) { m in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(m.machine).fontWeight(.medium)
+                        // the machine, with its state, opening it among your machines (MB-660)
+                        RefChip(model.look(machine: m.machine), url: Ref.machine(m.machine))
+                            .settingRef(stop(m), Ref.machine(m.machine))
                         Spacer()
                         switch m.status {
                         case "approved": Label("Approved", systemImage: "checkmark.seal.fill").foregroundStyle(Tone.done)
@@ -41,7 +43,7 @@ struct MachinesSection: View {
                     }
                 }
                 .padding(.vertical, 2)
-                .settingStop(m.id == machines.first?.id ? SettingsItem.machineKeys.id : "security.machine.\(m.machine)",
+                .settingStop(stop(m),
                              activate: m.status == "approved" ? nil : { asking = m },
                              delete: m.status == "approved" ? nil : { Task { await reject(m) } })
                 .accessibilityIdentifier("machine-\(m.machine)")
@@ -63,6 +65,11 @@ struct MachinesSection: View {
         } message: { m in
             Text("Only if \(m.machine) shows \(m.fingerprint). Then secrets for its agents are sealed to its key.")
         }
+    }
+
+    /// a machine's row's stop on the Mac's page (its chip's is after it)
+    private func stop(_ m: MachineKey) -> String {
+        m.id == machines.first?.id ? SettingsItem.machineKeys.id : "security.machine.\(m.machine)"
     }
 
     private func load() async {

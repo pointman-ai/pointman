@@ -422,7 +422,14 @@ struct SearchHitRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: Space.m) {
-            Avatar(member: hit.post?.author, size: Self.face)
+            if let author = hit.post?.author {        // who wrote it: their profile, a tap of its own (MB-660)
+                RefLink(Ref.member(author.handle)) { Avatar(member: author, size: Self.face) }
+                    #if os(macOS)
+                    .help("Open \(author.name)'s profile")
+                    #endif
+            } else {
+                Avatar(member: hit.post?.author, size: Self.face)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(BoardSearch.snippet(hit.title, words: words, length: 200))
@@ -444,7 +451,10 @@ struct SearchHitRow: View {
                 let meta = typeSize.isAccessibilitySize      // the largest sizes: one under another
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: Space.s))
                 meta {
-                    Text(channel).lineLimit(1)
+                    RefLink(RefTarget.channel(hit.channelId, name: channel).url) { Text(channel).lineLimit(1) }   // its channel
+                        #if os(macOS)
+                        .help("Open \(channel)")
+                        #endif
                     Text("#\(hit.thread)").monospacedDigit().fixedSize()
                     if hit.matches > 1 { Text("\(hit.matches) posts match").fixedSize() }
                 }
@@ -453,6 +463,17 @@ struct SearchHitRow: View {
         }
         .padding(.vertical, Space.xs)
         .accessibilityElement(children: .combine)
+    }
+
+    /// What it names, for its row's menu and the selection's references (MB-660): who wrote the post, its channel, its
+    /// thread, and the links in the post.
+    @MainActor
+    static func refs(_ hit: SearchHit, channel: String) -> [RefTarget] {
+        var out: [RefTarget] = []
+        if let a = hit.post?.author { out.append(.member(a.handle, name: a.name)) }
+        out.append(.channel(hit.channelId, name: channel))
+        out.append(.thread(hit.thread, title: hit.title))
+        return out + (hit.post.map { RefTargets.links(inPost: $0.body) } ?? [])
     }
 
     private func who(_ post: Message) -> String {

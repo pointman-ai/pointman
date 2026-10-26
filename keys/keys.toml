@@ -288,7 +288,7 @@ on = ["mac"]
 id = "task.references"
 name = "Open a Reference…"
 keys = ["opt+cmd+l"]
-doc = "Pick one of the selected task's references (what it needs, what it's under, its people, its links) and open it"
+doc = "Pick one of the references of what has the keys and open it: a selected task's (what it needs, what it's under, its people, its links), post's or row's, else the open thread's or panel's header"
 on = ["mac"]
 
 # Moving a task to another project (MB-627; James, thread 5918 [19407])

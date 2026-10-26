@@ -231,6 +231,9 @@ targets:
       # every reference opens its object (MB-610): Ref's links and RefLink
       - path: ../ios/MessageBoard/Support/RefLink.swift
         group: Shared
+      # Open a Reference… on what has the keys (MB-660)
+      - path: ../ios/MessageBoard/Support/RefSelection.swift
+        group: Shared
       # a channel's @N opens its mentions (MB-610)
       - path: ../ios/MessageBoard/Support/Mentions.swift
         group: Shared

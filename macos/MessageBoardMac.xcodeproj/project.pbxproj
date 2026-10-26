@@ -162,6 +162,8 @@
 		836230D68CB27653D9246E7D /* Secrets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61F6BB20086F68CA150667F3 /* Secrets.swift */; };
 		83947110C92BD4BFFADFAF93 /* VimKeysTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85D7AC7069D397B7EC3042C8 /* VimKeysTests.swift */; };
 		85C729516BAED9E498B720F1 /* RefLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39BABBDAF2CFC367180E9C87 /* RefLink.swift */; };
+		A1C4A446D458AFA16F16B025 /* RefSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FF8BBD752C136691C7F0EA7 /* RefSelection.swift */; };
+		AF0A8C6F5870870C37717A7F /* RefMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88CE42A1AB396CBA9245C796 /* RefMenu.swift */; };
 		65D490B99BDB17E25FF8B6CB /* Mentions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90A6801D8B284DCB106BF0C6 /* Mentions.swift */; };
 		9C1F36E040F242C8CD6EA335 /* PostTasks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E9DC1982FED2DCED9C550EE /* PostTasks.swift */; };
 		85DF8EC6A4157366A886A347 /* Workflows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10A41BE9D402C2C195431CF9 /* Workflows.swift */; };
@@ -400,6 +402,8 @@
 		385A688596D311EB1AF392AC /* TodayStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayStoreTests.swift; sourceTree = "<group>"; };
 		38DBC6733F036726B55284F6 /* ReadPlace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReadPlace.swift; path = ../ios/MessageBoard/Support/ReadPlace.swift; sourceTree = "<group>"; };
 		39BABBDAF2CFC367180E9C87 /* RefLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RefLink.swift; path = ../ios/MessageBoard/Support/RefLink.swift; sourceTree = "<group>"; };
+		7FF8BBD752C136691C7F0EA7 /* RefSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RefSelection.swift; path = ../ios/MessageBoard/Support/RefSelection.swift; sourceTree = "<group>"; };
+		88CE42A1AB396CBA9245C796 /* RefMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RefMenu.swift; path = ../ios/MessageBoard/Support/RefMenu.swift; sourceTree = "<group>"; };
 		90A6801D8B284DCB106BF0C6 /* Mentions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Mentions.swift; path = ../ios/MessageBoard/Support/Mentions.swift; sourceTree = "<group>"; };
 		8E9DC1982FED2DCED9C550EE /* PostTasks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PostTasks.swift; path = ../ios/MessageBoard/Support/PostTasks.swift; sourceTree = "<group>"; };
 		3A1D8BB5C9AD3BC3EC6C639B /* TodayBefore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayBefore.swift; sourceTree = "<group>"; };
@@ -851,6 +855,8 @@
 				DD7AC50C372D44DE5759A093 /* QuestionCard.swift */,
 				38DBC6733F036726B55284F6 /* ReadPlace.swift */,
 				39BABBDAF2CFC367180E9C87 /* RefLink.swift */,
+				7FF8BBD752C136691C7F0EA7 /* RefSelection.swift */,
+				88CE42A1AB396CBA9245C796 /* RefMenu.swift */,
 				90A6801D8B284DCB106BF0C6 /* Mentions.swift */,
 				8E9DC1982FED2DCED9C550EE /* PostTasks.swift */,
 				AA09929603B73175C3E45CBB /* Replies.swift */,
@@ -1559,6 +1565,8 @@
 				73A2223EE1255423645A6958 /* QuestionCard.swift in Sources */,
 				80FFE89EDD692414A7B25B60 /* ReadPlace.swift in Sources */,
 				85C729516BAED9E498B720F1 /* RefLink.swift in Sources */,
+				A1C4A446D458AFA16F16B025 /* RefSelection.swift in Sources */,
+				AF0A8C6F5870870C37717A7F /* RefMenu.swift in Sources */,
 				65D490B99BDB17E25FF8B6CB /* Mentions.swift in Sources */,
 				9C1F36E040F242C8CD6EA335 /* PostTasks.swift in Sources */,
 				B57A1C6964A3C975DDD6ED63 /* Replies.swift in Sources */,

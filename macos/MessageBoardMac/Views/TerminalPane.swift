@@ -66,10 +66,17 @@ struct TerminalPane: View {
         }
     }
 
+    /// "Opening on mac-m4…", the machine a link to it (MB-660)
+    static func opening(_ machine: String) -> AttributedString {
+        var name = AttributedString(machine)
+        name.link = Ref.machine(machine)
+        return AttributedString("Opening on ") + name + AttributedString("…")
+    }
+
     private var connecting: some View {
         VStack(spacing: Space.s) {
             MarkLoader().controlSize(.small)
-            Text(session.phase == .connecting ? "Connecting to the board…" : "Opening on \(session.target.machine)…")
+            Text(session.phase == .connecting ? AttributedString("Connecting to the board…") : Self.opening(session.target.machine))
                 .font(.callout).foregroundStyle(.white.opacity(0.8))
         }
     }
@@ -279,7 +286,12 @@ struct MacTerminalScreen: NSViewRepresentable {
         func terminalDidRingBell() { NSSound.beep() }
 
         func terminalDidRequestOpenURL(_ url: String, kind: TerminalOpenURLKind) {
-            if let url = URL(string: url), ["http", "https"].contains(url.scheme) { NSWorkspace.shared.open(url) }
+            guard let url = URL(string: url) else { return }
+            if ["http", "https"].contains(url.scheme) { NSWorkspace.shared.open(url) }
+            // a board link an agent printed (pointman://machine/mac-m4, …/thread/40): here, as a post's opens (MB-660)
+            else if AppModel.schemes.contains(url.scheme ?? "") {
+                Task { @MainActor in NotificationCenter.default.post(name: .openBoardLink, object: url) }
+            }
         }
     }
 }
@@ -377,4 +389,9 @@ struct LetAgentHost: ViewModifier {
                 if let s = model.terminals.first(where: { $0.id.uuidString == ask.id }) { LetAgentSheet(session: s) }
             }
     }
+}
+
+extension Notification.Name {
+    /// a board link to open in the main window, from AppKit code with no openURL (a terminal's output): its URL
+    static let openBoardLink = Notification.Name("mb.openBoardLink")
 }

@@ -79,12 +79,26 @@ struct WorkflowSheet: View {
 
     // MARK: the top
 
+    private func copyLink(_ url: URL) {
+        WorkflowRefs.copy(url)
+        model.notice = "Copied the workflow's link"
+    }
+
     private var header: some View {
         HStack(spacing: Space.m) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(editor.isNew && editor.file.name.isEmpty ? "A new workflow" : editor.title)
-                    .font(.title3.weight(.semibold)).lineLimit(1)
-                    .accessibilityIdentifier("workflow-title")
+                HStack(spacing: Space.s) {
+                    Text(editor.isNew && editor.file.name.isEmpty ? "A new workflow" : editor.title)
+                        .font(.title3.weight(.semibold)).lineLimit(1)
+                        .accessibilityIdentifier("workflow-title")
+                    if !editor.isNew {          // its link, to paste in a post, where it reads as its chip (MB-657)
+                        Button { copyLink(WorkflowRefs.url(editor.name)) } label: { Image(systemName: "link") }
+                            .buttonStyle(.borderless)
+                            .help("Copy the workflow's link")
+                            .accessibilityLabel("Copy the workflow's link")
+                            .accessibilityIdentifier("workflow-copy-link")
+                    }
+                }
                 Text(subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: Space.s)
@@ -594,6 +608,8 @@ struct WorkflowTriggerSection: View {
                 if let item = editor.vaultURL {
                     SecretChip(name: item)
                         .accessibilityIdentifier("workflow-address-chip")
+                    RefLink("Open in Vault", Ref.secret(item))         // the vault item itself, by its name (MB-660)
+                        .accessibilityIdentifier("workflow-address-vault")
                 } else {
                     Text(editor.hasSecret ? "Made: it's with whoever made it, not in your vault." : "None yet")
                         .foregroundStyle(.secondary)
@@ -719,7 +735,43 @@ struct WorkflowFilterSection: View {
         .buttonStyle(.plain)
         .disabled(!f.usable)
         .help(f.usable ? (on ? "Take \(f.id) out of the filter" : "Add \(f.id) to the filter") : "Core can't read this key: letters, digits and _ only")
+        .contextMenu { RefMenuItems(Self.ref(f).map { [$0] } ?? []) }   // a tap filters on it; this opens what it names (MB-660)
         .accessibilityIdentifier("workflow-field-\(f.id)")
+    }
+
+    /// What an event's field names, when it's an id or a name the app opens: `thr_12`, `ch_3`, `flow_4`, `run_56`, a
+    /// thread's or channel's number under its key, an author's handle, a machine's name.
+    static func ref(_ f: EventField) -> RefTarget? {
+        let key = f.key.lowercased()
+        var url: URL?
+        switch f.value {
+        case .string(let v):
+            let parts = v.split(separator: "_", maxSplits: 1)
+            if parts.count == 2, Int(parts[1]) != nil {
+                let n = String(parts[1])
+                switch parts[0] {
+                case "thr": url = Ref.thread(Int(n)!)
+                case "ch": url = Ref.channel(Int(n)!)
+                case "flow": url = Ref.workflow(v)
+                case "run": url = Ref.run(v)
+                case "job": url = Ref.job(v)
+                case "call": url = Ref.call(v)
+                case "apr": url = Ref.approval(v)
+                default: break
+                }
+            } else if ["author", "handle", "by", "member", "agent", "person"].contains(key), !v.isEmpty, !v.contains(" ") {
+                url = Ref.member(v)
+            } else if key == "machine", !v.isEmpty, !v.contains(" ") {
+                url = Ref.machine(v)
+            }
+        case .number(let n) where n == n.rounded() && n > 0:
+            if key == "thread" || key == "thread_id" { url = Ref.thread(Int(n)) }
+            if key == "channel" || key == "channel_id" { url = Ref.channel(Int(n)) }
+        default:
+            break
+        }
+        guard let url else { return nil }
+        return RefTarget(f.shownValue, url, symbol: RefKind(url)?.glyph ?? "arrow.up.forward.square")
     }
 
     static func tint(_ v: JSONValue) -> Color {
@@ -1374,6 +1426,12 @@ struct WorkflowLogPage: View {
                         .disabled(editor.traced(picked)?.run.id == run.id)
                         .accessibilityIdentifier("workflow-run-\(run.id)-graph")
                 }
+                Button("Copy Link") {           // this run's, which opens the Log here (MB-657)
+                    WorkflowRefs.copy(WorkflowRefs.url(editor.name, run: run.id))
+                    model.notice = "Copied the run's link"
+                }
+                .buttonStyle(.borderless).font(.callout)
+                .accessibilityIdentifier("workflow-run-\(run.id)-link")
                 Button("Test with this event") {
                     editor.testEvent = run.event
                     editor.page = .test

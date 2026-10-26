@@ -214,7 +214,13 @@ struct AssetDetailView: View {
             }
             HStack(spacing: 12) {
                 Label(Fmt.ago(v.createdAt), systemImage: "clock")
-                if let by = v.publishedBy { Label(by, systemImage: "person") }
+                if let by = v.publishedBy {
+                    if let who = model.members.first(where: { $0.handle == by }) {     // who published it (MB-660)
+                        RefLink(Ref.member(who.handle)) { Label(who.name, systemImage: "person").foregroundStyle(Tone.new) }
+                    } else {
+                        Label(by, systemImage: "person")
+                    }
+                }
                 if offline { Label("Offline", systemImage: "arrow.down.circle.fill") }
             }
             .font(.caption).foregroundStyle(.secondary)
@@ -247,6 +253,7 @@ struct AssetDetailView: View {
                 NoteRow(note: note, otherVersion: note.versionId != v.id ? note.versionNumber : nil,
                         pinIndex: pinIndex(note, v),
                         onSeek: { t in player.seek(t, play: true) },
+                        onVersion: { if let id = note.versionId { versionId = id } },
                         onCopyLink: { copyLink(version: note.versionId, time: note.timecode) },
                         onToggle: { Task { await toggle(note) } },
                         onDelete: { Task { await deleteNote(note) } })
@@ -307,11 +314,13 @@ struct AssetDetailView: View {
             ForEach(discussions) { m in
                 NavigationLink(value: Route.thread(m.threadId ?? m.id, focus: m.id)) {      // at the post (MB-610)
                     HStack(alignment: .top, spacing: 10) {
-                        Avatar(member: m.author, size: 28)
+                        authorLink(m) { Avatar(member: m.author, size: 28) }     // who wrote it, its channel (MB-660)
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
-                                Text(m.author?.name ?? "Someone").font(.subheadline.weight(.semibold))
-                                Text(m.channelTitle ?? "").font(.caption).foregroundStyle(.secondary)
+                                authorLink(m) { Text(m.author?.name ?? "Someone").font(.subheadline.weight(.semibold)) }
+                                RefLink(Ref.channel(m.channelId)) {
+                                    Text(m.channelTitle ?? "").font(.caption).foregroundStyle(.secondary)
+                                }
                                 Spacer()
                                 Text(Fmt.ago(m.createdAt)).font(.caption2).foregroundStyle(.secondary)
                             }
@@ -328,8 +337,22 @@ struct AssetDetailView: View {
                     .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
+                .contextMenu { RefMenuItems(model.withStates(Self.refs(m))) }
             }
         }
+    }
+
+    /// A post's author: their profile (MB-660), where it has one.
+    @ViewBuilder private func authorLink<L: View>(_ m: Message, @ViewBuilder _ label: () -> L) -> some View {
+        if let handle = m.author?.handle { RefLink(Ref.member(handle), label: label) } else { label() }
+    }
+
+    /// What a post the file is on names, for its menu (MB-660): its author, channel, and the links in its text.
+    static func refs(_ m: Message) -> [RefTarget] {
+        var out: [RefTarget] = []
+        if let a = m.author { out.append(.member(a.handle, name: a.name)) }
+        if let title = m.channelTitle { out.append(.channel(m.channelId, name: title)) }
+        return out + RefTargets.links(inPost: m.body)
     }
 
     // MARK: details
@@ -549,6 +572,8 @@ struct NoteRow: View {
     var otherVersion: Int?
     var pinIndex: Int?
     var onSeek: (Double) -> Void
+    /// its other version, shown in its place
+    var onVersion: () -> Void = {}
     var onCopyLink: () -> Void = {}
     var onToggle: () -> Void
     var onDelete: () -> Void
@@ -574,14 +599,26 @@ struct NoteRow: View {
                         Text("\(pinIndex)").font(.caption2.bold()).foregroundStyle(Tone.ink)
                             .frame(width: 18, height: 18).background(Color.accentColor, in: Circle())
                     }
-                    if let otherVersion { Text("v\(otherVersion)").font(.caption2).foregroundStyle(.secondary) }
+                    if let otherVersion {                       // shows the file at that version (MB-660)
+                        Button { onVersion() } label: { Text("v\(otherVersion)").font(.caption2).foregroundStyle(Tone.new) }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Show version \(otherVersion)")
+                    }
                     Spacer()
                     SyncBadge(note: note)
                 }
                 Text(MessageText.attributed(note.body)).strikethrough(note.resolved, color: .secondary)
                     .foregroundStyle(note.resolved ? .secondary : .primary)
                 HStack(spacing: 8) {
-                    Text("\(note.author ?? "") · \(Fmt.ago(note.createdAt))").font(.caption2).foregroundStyle(.secondary)
+                    if let author = note.author, let who = model.members.first(where: { $0.handle == author }) {
+                        HStack(spacing: 0) {                    // who wrote it: their profile (MB-660)
+                            RefLink(Ref.member(who.handle)) { Text(who.name).foregroundStyle(Tone.new) }
+                            Text(" · \(Fmt.ago(note.createdAt))")
+                        }
+                        .font(.caption2).foregroundStyle(.secondary)
+                    } else {
+                        Text("\(note.author ?? "") · \(Fmt.ago(note.createdAt))").font(.caption2).foregroundStyle(.secondary)
+                    }
                     if let mid = note.messageId {
                         // the note's post, in its thread: the post's id isn't its thread's (it opened "no such
                         // thread", or another thread with that number; iobugs, thread 7376)

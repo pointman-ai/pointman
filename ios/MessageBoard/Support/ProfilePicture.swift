@@ -27,7 +27,10 @@ struct ProfilePictureSection: View {
                     if let me = model.me {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(me.name).font(.title3.weight(.semibold))
-                            Text("@\(me.handle)").font(.callout.monospaced()).foregroundStyle(.secondary)
+                            RefLink(Ref.member(me.handle)) {             // your profile, as others see it (MB-660)
+                                Text("@\(me.handle)").font(.callout.monospaced()).foregroundStyle(Tone.new)
+                            }
+                            .settingRef(SettingsItem.photo.id, Ref.member(me.handle))
                         }
                     }
                     HStack(spacing: Space.s) {

@@ -270,12 +270,60 @@ enum McpText {
 
     /// Where a machine's node doesn't give it to its agents, from node health's `mcp-server/<name>` parts (mcpnode,
     /// thread 10562 [10612]): `stopped`, turned off there; `failing`, a secret not there yet or won't open. Each with its `why`, a sentence for people.
-    static func notRunning(_ s: McpServer, health: [BoardV1.NodeHealth]) -> [(text: String, failing: Bool)] {
+    static func notRunning(_ s: McpServer, health: [BoardV1.NodeHealth]) -> [(text: String, failing: Bool, machine: String)] {
         health.compactMap { m in
             guard let p = m.parts.first(where: { $0.id == "mcp-server/\(s.name)" }), let state = p.state, state != "ok" else { return nil }
             let why = p.why ?? (state == "stopped" ? "off there" : state)
-            return ("\(state == "failing" ? "Failing" : "Not") on \(m.machine): \(why)", state == "failing")
+            return ("\(state == "failing" ? "Failing" : "Not") on \(m.machine): \(why)", state == "failing", m.machine)
         }
+    }
+
+    // MARK: what a row names, as links (MB-660)
+
+    /// `auth` with each vault secret (by name, never a value) and machine opening it; the same words.
+    static func authParts(_ s: McpServer, machines: [String] = []) -> [RefWords.Part] {
+        func secrets(_ refs: [String: String]) -> [RefWords.Part] {
+            var out: [RefWords.Part] = []
+            let sorted = refs.sorted { $0.key < $1.key }
+            for (i, r) in sorted.enumerated() {
+                if i > 0 { out.append(.words(i == sorted.count - 1 ? " and " : ", ")) }
+                let name = McpServerDraft.secretName(r.value)
+                // a vault item by its name; anything else (never a value in a link) as the words alone
+                let vault = r.value.hasPrefix("secret:") && !name.isEmpty
+                out += [.words("\(r.key) from "), vault ? .ref(name, Ref.secret(name)) : .words(name)]
+            }
+            return out
+        }
+        switch s.auth {
+        case .none:
+            return s.env.isEmpty ? [.words("No sign-in")] : secrets(s.env)
+        case .header:
+            return secrets(s.headers)
+        case .oauth:
+            let on = s.signedIn.sorted(), off = notSignedIn(s, machines: machines)
+            if on.isEmpty { return [.words("Needs you to sign in")] }
+            let signed: [RefWords.Part] = [.words("Signed in on ")] + RefWords.list(on.map { ($0, Ref.machine($0)) })
+            return off.isEmpty ? signed : signed + [.words(", not ")] + RefWords.list(off.map { ($0, Ref.machine($0)) })
+        }
+    }
+
+    /// "@loupe and @cairn · mac-m4 and nixos", each agent and machine a link; the same words as `agents` and `nodes`.
+    static func whoParts(_ s: McpServer) -> [RefWords.Part] {
+        let agents: [RefWords.Part] = s.agents.isEmpty ? [.words("No agents yet")]
+            : RefWords.list(s.agents.sorted().map { ("@" + $0, Ref.member($0)) })
+        let nodes: [RefWords.Part] = switch s.nodes {
+        case .all: [.words("Every machine")]
+        case .some(let names): names.isEmpty ? [.words("No machine yet")] : RefWords.list(names.map { ($0, Ref.machine($0)) })
+        }
+        return agents + [.words(" · ")] + nodes
+    }
+
+    /// One machine it isn't running on, the machine a link: "Failing on mac-m4: LINEAR_TOKEN isn't sealed…".
+    static func notRunningParts(_ line: (text: String, failing: Bool, machine: String)) -> [RefWords.Part] {
+        let before = (line.failing ? "Failing" : "Not") + " on "
+        guard line.text.hasPrefix(before + line.machine) else { return [.words(line.text)] }
+        return [.words(before), .ref(line.machine, Ref.machine(line.machine)),
+                .words(String(line.text.dropFirst(before.count + line.machine.count)))]
     }
 
     /// The servers an agent gets, by name: those for every agent or naming it, on its machine's node.

@@ -19,18 +19,21 @@ struct MachinesView: View {
                     }
                 }
                 ForEach(model.machineProblems) { p in
-                    if let route = p.route {
-                        RouteLink(route: route) { MachineProblemRow(problem: p) }
-                    } else if p.kind == .keys {          // approved in Settings › Privacy & Security
-                        Button { SettingsNav.shared.open(.security, item: SettingsItem.machineKeys.id) } label: {
+                    Group {
+                        if let route = p.route {
+                            RouteLink(route: route) { MachineProblemRow(problem: p) }
+                        } else if p.kind == .keys {          // approved in Settings › Privacy & Security
+                            Button { SettingsNav.shared.open(.security, item: SettingsItem.machineKeys.id) } label: {
+                                MachineProblemRow(problem: p)
+                            }
+                            .tint(.primary)
+                        } else if p.machineLink, let machine = p.machine {    // the machine it names, not always this Mac (MB-660)
+                            NavigationLink { MachinePage(machine: machine) } label: { MachineProblemRow(problem: p) }
+                        } else {
                             MachineProblemRow(problem: p)
                         }
-                        .tint(.primary)
-                    } else if p.machineLink, model.agent != nil {
-                        NavigationLink { MacView() } label: { MachineProblemRow(problem: p) }
-                    } else {
-                        MachineProblemRow(problem: p)
                     }
+                    .contextMenu { if !p.refs.isEmpty { RefMenuItems(p.refs) } }    // a failed run, and its agent
                 }
             } header: {
                 Text(model.machineProblems.isEmpty ? "Status" : "Needs attention")
@@ -321,10 +324,12 @@ struct RequestRow: View {
                 icon
                 Text(request.title).lineLimit(1)
                 Spacer()
-                // which node runs it, now that jobs run on several machines
-                Text([request.status == "running" ? request.claimedBy.map { "on \($0)" } : nil, Fmt.ago(request.createdAt)]
-                        .compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption2).foregroundStyle(.secondary)
+                // which machine runs it, now that jobs run on several: its chip opens it (MB-660)
+                if request.status == "running", let node = request.claimedBy {
+                    let machine = model.machine(ofNode: node)
+                    RefChip(model.look(machine: machine), url: Ref.machine(machine), small: true)
+                }
+                Text(Fmt.ago(request.createdAt)).font(.caption2).foregroundStyle(.secondary)
             }
             if request.status == "running", let p = request.progress {
                 DotProgress(value: p / 100)
@@ -463,6 +468,10 @@ struct FileBrowserView: View {
                 Label("Auto-sync to a thread…", systemImage: "arrow.triangle.2.circlepath")
             }
         }
+        if let sync = entry.sync, let thread = sync.threadId {     // the thread it syncs to (MB-660)
+            Divider()
+            RefMenuItems([.thread(thread, title: sync.threadTitle)])
+        }
     }
 
     private func entries(_ listing: FileListing) -> [FileEntry] {
@@ -517,15 +526,16 @@ struct RunRow: View {
         let content = HStack(spacing: 10) {
             icon
             VStack(alignment: .leading, spacing: 2) {
-                Text("@\(run.handle)").font(.subheadline.weight(.semibold))
+                // the agent's profile; the row opens the run's thread (MB-660)
+                RefLink(Ref.member(run.handle)) { Text("@\(run.handle)").font(.subheadline.weight(.semibold)) }
                 Text(detail).font(.caption).foregroundStyle(run.status == "failed" ? Tone.needsYou : .secondary).lineLimit(2)
             }
             Spacer()
             Text(Fmt.ago(run.startedAt)).font(.caption2).foregroundStyle(.secondary)
         }
         Group {
-            if let thread = run.threadId {
-                NavigationLink(value: Route.thread(thread)) { content }
+            if let thread = run.threadId {         // at the post that started it, where a run's link opens (MB-610, MB-660)
+                NavigationLink(value: Route.thread(thread, focus: run.triggerMessageId)) { content }
             } else {
                 content
             }
@@ -554,6 +564,20 @@ struct RunRow: View {
         case "done": Image(systemName: "checkmark.circle.fill").foregroundStyle(Tone.done)
         case "cancelled": Image(systemName: "stop.circle").foregroundStyle(.secondary)
         default: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Tone.warm)
+        }
+    }
+}
+
+/// A machine's page, as its row in Machines opens it: this Mac's details for the app's own Mac, else what it runs.
+struct MachinePage: View {
+    @Environment(AppModel.self) private var model
+    let machine: String
+
+    var body: some View {
+        if let a = model.machines.first(where: { $0.machine == machine })?.agent, a.id == model.agent?.id {
+            MacView()
+        } else {
+            MachinePartsPage(machine: machine)
         }
     }
 }

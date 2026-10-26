@@ -4,6 +4,8 @@ import SwiftUI
 /// nothing. On its posts, its profile and the @ picker.
 struct RobotMark: View {
     let member: Member
+    /// it opens the extension whose account it is (MB-660): off in pickers, where a tap picks
+    var opens = false
 
     /// "Robot · the spacesheep extension's own account"
     static func words(_ m: Member) -> String {
@@ -11,6 +13,14 @@ struct RobotMark: View {
     }
 
     var body: some View {
+        if opens, let ext = member.extensionId {
+            RefLink(RefTarget.ext(ext).url) { mark }
+        } else {
+            mark
+        }
+    }
+
+    private var mark: some View {
         Text("BOT")
             .font(.system(size: 9, weight: .heavy)).tracking(0.4)
             .foregroundStyle(.secondary)
@@ -71,7 +81,7 @@ struct ProfileView: View {
                         Button("Older posts") { Task { await loadMore() } }
                     }
                 } header: {
-                    Text(activity(p.stats))
+                    Text(linkedActivity(p.stats))
                 }
             } else if let error {
                 LoadFailedView(failure: LoadFailure(message: error, offline: false)) { await load() }
@@ -91,23 +101,48 @@ struct ProfileView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(m.name).font(.title2.bold())
-                    if m.isRobot { RobotMark(member: m) }
+                    if m.isRobot { RobotMark(member: m, opens: true) }
                 }
                 Text("@\(m.handle)").foregroundStyle(.secondary)
-                Text(kind(m)).font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: Space.s) {
+                    Text(linkedKind(m)).font(.caption).foregroundStyle(.secondary)
+                    if let machine = m.session?.machine {      // its machine, with its state, opening it (MB-660)
+                        RefChip(model.look(machine: machine), url: Ref.machine(machine), small: true)
+                    }
+                }
             }
         }
         .padding(.vertical, 4)
     }
 
     private func kind(_ m: Member) -> String {
-        if let s = m.session {
-            return ["Claude Code session", s.folder, s.machine, s.open ? "open now" : "closed"]
+        if let s = m.session {           // its machine is the chip after it
+            return ["Claude Code session", s.folder, s.open ? "open now" : "closed"]
                 .compactMap { $0 }.joined(separator: " · ")
         }
         if m.isAgent { return m.wake == true ? "Agent · wakes when mentioned" : "Agent" }
         if m.isRobot { return RobotMark.words(m) }
         return "Person"
+    }
+
+    /// its line with a robot's extension opening it (MB-660); a folder has no page
+    private func linkedKind(_ m: Member) -> AttributedString {
+        var out = AttributedString(kind(m))
+        if m.isRobot, let ext = m.extensionId, let r = out.range(of: "the \(ext) extension") {
+            out[r].link = RefTarget.ext(ext).url
+        }
+        return out
+    }
+
+    /// the posts' header, each channel in "mostly in #board-eng, #general" opening it (MB-660)
+    private func linkedActivity(_ s: MemberProfile.Stats) -> AttributedString {
+        var out = AttributedString(activity(s))
+        for c in s.channels.prefix(3) {
+            guard let id = model.channels.first(where: { $0.name == c.name })?.id,
+                  let r = out.range(of: "#\(c.name)") else { continue }
+            out[r].link = RefTarget.channel(id, name: "#\(c.name)").url
+        }
+        return out
     }
 
     private func activity(_ s: MemberProfile.Stats) -> String {
@@ -125,11 +160,20 @@ struct ProfileView: View {
                     Spacer(minLength: 8)
                     Text(Fmt.ago(post.message.createdAt)).font(.caption).foregroundStyle(.secondary)
                 }
-                Text(post.channel.map { "#\($0)" } ?? "Direct message").font(.caption).foregroundStyle(.secondary)
+                let place = post.channel.map { "#\($0)" } ?? "Direct message"
+                RefLink(RefTarget.channel(post.message.channelId, name: place).url) {    // its channel, a tap of its own (MB-660)
+                    Text(place).font(.caption).foregroundStyle(.secondary)
+                }
                 // as plain words, as the lists show posts: a code block came out as "swift struct ZoomBox…" in one run
                 Text(MessageText.attributed(BoardSearch.flatten(post.message.body))).font(.callout).foregroundStyle(.secondary).lineLimit(4)
             }
             .padding(.vertical, 2)
+        }
+        // the links in its text, which the row's own tap passes over
+        .contextMenu {
+            RefMenuItems([.thread(post.threadId, title: post.threadTitle),
+                          .channel(post.message.channelId, name: post.channel.map { "#\($0)" } ?? "Direct message")]
+                         + RefTargets.links(inPost: post.message.body))
         }
     }
 

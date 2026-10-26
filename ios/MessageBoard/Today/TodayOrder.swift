@@ -16,6 +16,8 @@ struct TodayOrder: Equatable {
         var symbol: String
         /// in your order but no longer offered: no machine on the stream runs its extension now
         var gone = false
+        /// the extension it's from, which its "From …" opens (MB-660)
+        var from: String? = nil
     }
 
     /// your order as saved (core, app.toml): as Edit Today opened, or as it changed since
@@ -65,7 +67,7 @@ struct TodayOrder: Equatable {
             }
             var row = Self.row(o.id)
             row.title = o.title.isEmpty ? known.first { $0.id == o.id }?.title ?? row.title : o.title
-            if let from = o.from, from != "core" { row.detail = "From \(from)" }
+            if let from = o.from, from != "core" { row.detail = "From \(from)"; row.from = from }
             rows.append(row)
         }
         // yours, no longer offered: still there to hide (or keep)
@@ -167,7 +169,7 @@ struct TodayOrder: Equatable {
             let (ext, name) = parts(id)
             let words = name.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ")
             return Row(id: id, title: words.prefix(1).uppercased() + words.dropFirst(), detail: ext.map { "From \($0)" } ?? "",
-                       symbol: "puzzlepiece.extension")
+                       symbol: "puzzlepiece.extension", from: ext)
         }
     }
 

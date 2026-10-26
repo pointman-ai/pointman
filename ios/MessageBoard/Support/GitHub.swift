@@ -106,6 +106,44 @@ enum GitHub {
         if followed > 0 { out += " · \(followed) repo\(followed == 1 ? "" : "s") followed" }
         return out
     }
+
+    /// `place` with each account opening its page on GitHub (MB-660).
+    static func placeParts(_ i: BoardV1.Extension) -> [RefWords.Part]? {
+        guard let words = place(i), let github = i.github else { return nil }
+        guard !github.accounts.isEmpty else { return [.words(words)] }
+        var out: [RefWords.Part] = [.words("Connected to ")]
+        for (n, a) in github.accounts.enumerated() {
+            if n > 0 { out.append(.words(", ")) }
+            out.append(account(a).map { .ref(a, $0) } ?? .words(a))
+        }
+        let followed = Set(github.follows).count
+        if followed > 0 { out.append(.words(" · \(followed) repo\(followed == 1 ? "" : "s") followed")) }
+        return out
+    }
+
+    /// A note's words with the @handle it names (the owner the App's link went to) as a link.
+    static func noteParts(_ note: String) -> [RefWords.Part] {
+        guard let at = note.range(of: #"@[a-z0-9][a-z0-9_-]*"#, options: .regularExpression) else { return [.words(note)] }
+        let handle = String(note[at])
+        return [.words(String(note[..<at.lowerBound])), .ref(handle, Ref.member(handle)), .words(String(note[at.upperBound...]))]
+            .filter { if case .words(let w) = $0 { !w.isEmpty } else { true } }
+    }
+
+    /// A repo row's menu: the repo on GitHub, then each channel following it ("ch_3").
+    static func repoTargets(_ repo: String, followedIn: [String], names: [String: String]) -> [RefTarget] {
+        let page = account(repo).map { [RefTarget("\(repo) on GitHub", $0, symbol: "safari")] } ?? []
+        return page + followedIn.compactMap { ch in
+            guard let id = Int(ch.replacingOccurrences(of: "ch_", with: "")) else { return nil }
+            return .channel(id, name: "#" + (names[ch] ?? "channel \(id)"))
+        }
+    }
+
+    /// An account's or a repo's page on GitHub: https://github.com/pointman-ai
+    static func account(_ path: String) -> URL? {
+        let p = path.trimmingCharacters(in: .whitespaces)
+        guard !p.isEmpty, !p.contains(" ") else { return nil }
+        return URL(string: "https://github.com/" + p)
+    }
 }
 
 /// What GitHub links are now, for their pills (core's GetGithubLink): asked as the workspace's own
@@ -350,7 +388,7 @@ struct GitHubSettingsView: View {
                 Text(working).font(.caption).foregroundStyle(.secondary)
             }
             if let note {
-                Text(note).font(.caption).foregroundStyle(.secondary)
+                RefWords(GitHub.noteParts(note)).font(.caption).foregroundStyle(.secondary)   // "Sent @owner…": they open (MB-660)
             }
         } header: {
             Text("Accounts")
@@ -366,7 +404,11 @@ struct GitHubSettingsView: View {
             Image(systemName: i.accountKind == "organization" ? "building.2" : "person.crop.circle")
                 .foregroundStyle(.secondary).frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
-                Text(i.account)
+                if let page = GitHub.account(i.account) {
+                    RefLink(i.account, page)                            // the account on GitHub (MB-660)
+                } else {
+                    Text(i.account)
+                }
                 if i.suspended {
                     Text("Suspended on GitHub: nothing posts").font(.caption.weight(.medium)).foregroundStyle(Tone.needsYou)
                 } else {
@@ -389,6 +431,7 @@ struct GitHubSettingsView: View {
         }
         #endif
         .contextMenu {
+            RefMenuItems(GitHub.account(i.account).map { [RefTarget("\(i.account) on GitHub", $0, symbol: "safari")] } ?? [])
             if model.canEditAgents {
                 Button("Disconnect \(i.account)", role: .destructive) { disconnecting = i }
             }
@@ -484,6 +527,8 @@ struct GitHubSettingsView: View {
             }
             .accessibilityElement(children: .combine)
         }
+        // the row opens which channels follow it; its menu opens the repo on GitHub and each of those channels (MB-660)
+        .contextMenu { RefMenuItems(GitHub.repoTargets(r.repo, followedIn: r.followedIn, names: channelNames)) }
     }
 
     // MARK: loading and changes
@@ -625,6 +670,7 @@ struct GitHubRepoChannels: View {
                     .buttonStyle(.plain)
                     .disabled(!canChange || working != nil)
                     .accessibilityAddTraits(on ? .isSelected : [])
+                    .contextMenu { RefMenuItems([.channel(c.id, name: "#" + (c.name ?? c.title))]) }   // a tap follows; this opens it (MB-660)
                 }
                 if let failure {
                     Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.needsYou)
