@@ -455,6 +455,8 @@ type Said = (String, Vec<(String, bool)>);
 struct Session {
     said: Mutex<Vec<Said>>,
     away: AtomicBool,
+    /// Its says and interrupts, in the order they reached it.
+    order: Mutex<Vec<String>>,
 }
 
 impl LiveCalls for Session {
@@ -466,6 +468,7 @@ impl LiveCalls for Session {
         Box::pin(async { Err("not here".into()) })
     }
     fn say(&self, _live: i64, text: String, shown: Vec<cr::Shown>) -> BoxFuture<'_, Result<(), String>> {
+        self.order.lock().unwrap().push(format!("say {text}"));
         let shown = shown.into_iter().map(|s| (s.caption, s.jpeg.is_some())).collect();
         self.said.lock().unwrap().push((text, shown));
         Box::pin(async { Ok(()) })
@@ -474,6 +477,7 @@ impl LiveCalls for Session {
         !self.away.load(Ordering::SeqCst)
     }
     fn interrupt(&self, _live: i64) -> BoxFuture<'_, Result<(), String>> {
+        self.order.lock().unwrap().push("interrupt".into());
         Box::pin(async { Ok(()) })
     }
     fn leave(&self, _live: i64, _why: String) -> BoxFuture<'_, Result<(), String>> {
@@ -525,6 +529,32 @@ async fn a_say_is_answered_at_once_and_its_turns_go_in_order() {
     // gone: what it saw goes with it
     sight.left(7);
     assert!(!sight.agents.lock().unwrap().contains_key(&7));
+}
+
+/// An interrupt goes on the agent's queue: one sent while a say's frame is still being picked reaches the session
+/// after that say's words, so it stops the answer to it (shipwright, 22556 [22940]). It's answered once it's done.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_interrupt_lands_after_a_say_still_waiting() {
+    let store = Arc::new(Store::default());
+    store.share("share_1", "james", Kind::Screen, "Display 1");
+    store.frame("share_1", 1000, &page(&text(4)));
+    let session = Arc::new(Session::default());
+    let sight = Sight::new();
+    let calls: Arc<dyn LiveCalls> = session.clone();
+    let shares: Arc<dyn Shares> = store.clone();
+    store.hold.store(true, Ordering::SeqCst);
+    sight.say(calls.clone(), 7, "james: what's this?".into(), Some(1000), Some(shares));
+    let (s, c) = (sight.clone(), calls.clone());
+    let interrupted = tokio::spawn(async move { s.interrupt(c, 7).await });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(session.order.lock().unwrap().is_empty(), "both wait on the say's frame");
+    assert!(!interrupted.is_finished(), "answered once it's done, not before");
+    store.hold.store(false, Ordering::SeqCst);
+    assert_eq!(interrupted.await.unwrap(), Ok(()));
+    assert_eq!(*session.order.lock().unwrap(), ["say james: what's this?", "interrupt"]);
+    // nothing waiting: at once
+    assert_eq!(sight.interrupt(calls, 7).await, Ok(()));
+    assert_eq!(session.order.lock().unwrap().len(), 3);
 }
 
 impl Picture {

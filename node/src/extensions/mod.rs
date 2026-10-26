@@ -730,7 +730,12 @@ impl Extensions {
             }
             Call::AgentsInterrupt(r) => {
                 let (calls, live) = self.own_live(ext, &r.live)?;
-                return calls.interrupt(live).await.map(|_| Reply::AgentsInterrupt(Default::default()));
+                let done = match self.sight.get() {
+                    // after a turn still having its frames picked, so it stops the answer to that one
+                    Some(sight) => sight.interrupt(calls, live).await,
+                    None => calls.interrupt(live).await,
+                };
+                return done.map(|_| Reply::AgentsInterrupt(Default::default()));
             }
             Call::AgentsLeave(r) => {
                 let (calls, live) = self.own_live(ext, &r.live)?;

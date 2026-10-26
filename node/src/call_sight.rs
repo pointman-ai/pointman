@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use serde_json::{json, Value};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Bytes;
 use tracing::debug;
 
@@ -372,12 +372,11 @@ struct Agent {
     looked: Option<Instant>,
 }
 
-/// A turn, waiting for its frames: the words and the time they were said by.
-struct Turn {
-    calls: Arc<dyn LiveCalls>,
-    text: String,
-    to_ms: Option<i64>,
-    store: Option<Arc<dyn Shares>>,
+/// What waits on an agent's queue, in order: a turn for its frames, the words and the time they were said by; or a
+/// barge-in, which must stop the answer to a turn still waiting (shipwright, 22556 [22940]), and its answer.
+enum Job {
+    Turn { calls: Arc<dyn LiveCalls>, text: String, to_ms: Option<i64>, store: Option<Arc<dyn Shares>> },
+    Interrupt { calls: Arc<dyn LiveCalls>, done: oneshot::Sender<Result<(), String>> },
 }
 
 /// A session's look relayed to its call's node (callrelay.rs's).
@@ -393,7 +392,7 @@ pub type Sessions = Arc<dyn Fn(&str) -> Option<i64> + Send + Sync>;
 #[derive(Default)]
 pub struct Sight {
     agents: Mutex<HashMap<i64, Arc<Mutex<Agent>>>>,
-    queues: Mutex<HashMap<i64, mpsc::UnboundedSender<Turn>>>,
+    queues: Mutex<HashMap<i64, mpsc::UnboundedSender<Job>>>,
     /// Each frame made ready, the newest of each share.
     ready: Mutex<HashMap<String, Arc<Ready>>>,
     /// Each live session in a call hosted here: its call.
@@ -454,30 +453,49 @@ impl Sight {
         to_ms: Option<i64>,
         store: Option<Arc<dyn Shares>>,
     ) {
-        let turn = Turn { calls, text, to_ms, store };
+        self.queue(live, Job::Turn { calls, text, to_ms, store });
+    }
+
+    /// An agent's turn stopped (a barge-in): after any turn of its still waiting for its frames, so it stops the answer
+    /// to that one rather than reach the session before its words. Answered once it's done.
+    pub async fn interrupt(self: &Arc<Self>, calls: Arc<dyn LiveCalls>, live: i64) -> Result<(), String> {
+        let (done, answer) = oneshot::channel();
+        self.queue(live, Job::Interrupt { calls, done });
+        answer.await.unwrap_or_else(|_| Err(format!("live session {live} left")))
+    }
+
+    /// One of an agent's jobs, after those still waiting; its queue starts with its first.
+    fn queue(self: &Arc<Self>, live: i64, job: Job) {
         let mut queues = self.queues.lock().unwrap();
-        let turn = match queues.get(&live) {
-            Some(q) => match q.send(turn) {
+        let job = match queues.get(&live) {
+            Some(q) => match q.send(job) {
                 Ok(()) => return,
-                Err(mpsc::error::SendError(turn)) => turn,
+                Err(mpsc::error::SendError(job)) => job,
             },
-            None => turn,
+            None => job,
         };
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let _ = tx.send(turn);
+        let _ = tx.send(job);
         queues.insert(live, tx);
         let me = Arc::downgrade(self);
         tokio::spawn(async move {
-            while let Some(t) = rx.recv().await {
+            while let Some(job) = rx.recv().await {
                 let Some(sight) = me.upgrade() else { return };
                 if !sight.queues.lock().unwrap().contains_key(&live) {
-                    return; // it left: its turns go with it
+                    return; // it left: what's waiting goes with it
                 }
-                let shown = match t.store {
+                let (calls, text, to_ms, store) = match job {
+                    Job::Interrupt { calls, done } => {
+                        let _ = done.send(calls.interrupt(live).await);
+                        continue;
+                    }
+                    Job::Turn { calls, text, to_ms, store } => (calls, text, to_ms, store),
+                };
+                let shown = match store {
                     None => vec![],
                     Some(store) => {
-                        let sees = t.calls.sees(live);
-                        let (s, to_ms) = (sight.clone(), t.to_ms);
+                        let sees = calls.sees(live);
+                        let s = sight.clone();
                         let pick = move || {
                             if sees {
                                 s.turn(live, &*store, to_ms, Instant::now())
@@ -488,7 +506,7 @@ impl Sight {
                         tokio::task::spawn_blocking(pick).await.unwrap_or_default()
                     }
                 };
-                if let Err(e) = t.calls.say(live, t.text, shown).await {
+                if let Err(e) = calls.say(live, text, shown).await {
                     debug!("live session {live}: its turn: {e}");
                 }
             }
