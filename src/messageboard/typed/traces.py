@@ -7,13 +7,14 @@ server/traces.py now, over every machine's runs.
   (agent_runs.machine, set when it was woken; a run from before it has its wake job's).
 - **In order, once each:** a batch follows on from the run's last seq + 1 (else 409, saying which), and a seq core has
   already keeps its first copy, so a retry is safe. One batch at a time per run (an advisory lock).
-- **Each batch is a run.events event** (run_event_batches names its seqs): Event.run_events, with each text cut to
-  2 KB, only to the streams whose traces_held names the run or its thread (v1/events.read), never a long poll.
+- **Each batch of a running run is a run.events event** (run_event_batches names its seqs): Event.run_events, with
+  each text cut to 2 KB, only to the streams whose traces_held names the run or its thread (v1/events.read), never a
+  long poll. A finished run's (a backfill's) makes none.
 - **Words are kept from most readers:** a run's text (its prompt, what it wrote and thought, tool inputs and results)
   is for the person whose agent it is (oauth.person_of: up its spawners) and the workspace's owners and admins.
   Everyone else who sees the run's thread gets the shape: kinds, tools, timings, tokens, cost (RunEvent.withheld).
 - **Searched** by words (the words index, kind trace, filled by pg.SCHEMA's trigger) and meaning (the search service,
-  through trace_outbox), over the runs whose words you may read.
+  through trace_outbox: prompts, text and thinking), over the runs whose words you may read.
 - **The run's whole log** is a blob in storage (S3), named by its sha256, which the workspace must have."""
 
 from __future__ import annotations
@@ -235,8 +236,10 @@ def AppendRunEvents(req: ts.AppendRunEventsRequest, x: Call) -> ts.AppendRunEven
             row_marks = "(" + ",".join("?" * len(COLUMNS)) + ")"
             c.execute(f"INSERT INTO run_events ({', '.join(COLUMNS)}) VALUES {','.join([row_marks] * len(values))}",
                       [v for vs in values for v in vs])
+        if new and row["status"] in RUNNING:
             # the live event last, under the event log's lock (the order readers follow): its words were indexed
-            # above, under this run's lock alone, so a backfill's batches don't hold up every post
+            # above, under this run's lock alone. None for a run that has ended (a backfill, a batch sent late): an
+            # app reads it again with GetTrace on its run.updated (boardsmith, thread 23172 [23332])
             c.execute(f"SELECT pg_advisory_xact_lock({EVENTS_LOCK})").fetchone()
             eid = c.execute("""INSERT INTO events (at, workspace_id, channel_id, kind, subject)
                                VALUES (mb_now(), ?, ?, 'run.events', ?) RETURNING id""",

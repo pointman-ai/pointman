@@ -153,7 +153,7 @@ def sent(core) -> list[dict]:
 
 
 def test_a_runs_node_appends_its_events_in_order_and_once_each(core):
-    rid = run(core)
+    rid = run(core, status="running")
     first = [{"seq": n, "kind": "KIND_TEXT", "text": f"line {n}"} for n in range(3)]
     assert append(core, first, rid) == {"last": "2"}
     again = [{"seq": 1, "kind": "KIND_TEXT", "text": "line 1, sent again"}, first[2],
@@ -172,6 +172,14 @@ def test_a_runs_node_appends_its_events_in_order_and_once_each(core):
     assert append(core, [{"seq": 4, "kind": "KIND_TEXT"}], "run_999", status=404)
     assert sql(core, "SELECT first_seq, last_seq FROM run_event_batches ORDER BY event_id") == [
         {"first_seq": 0, "last_seq": 2}, {"first_seq": 3, "last_seq": 3}]  # a live event a batch, of what was new
+
+
+def test_a_finished_runs_events_make_no_live_event(core):
+    """A backfill's, or a batch sent after its run ended: an app reads it again with GetTrace on run.updated."""
+    events = sent(core)
+    assert len(listed(core)) == len(events)
+    assert sql(core, "SELECT count(*) AS n FROM events WHERE kind = 'run.events'") == [{"n": 0}]
+    assert sql(core, "SELECT count(*) AS n FROM run_event_batches") == [{"n": 0}]
 
 
 def test_a_run_from_before_machines_were_kept_is_its_wake_jobs(core):
@@ -352,6 +360,24 @@ def test_search_finds_a_word_from_a_tool_result(core):
     assert hits(core, "zanzibar", "lee") == []                  # not their agent's: its words aren't theirs
     assert core["c"].post(f"{WS}/traces:search", headers=core["james"],
                           json={"query": "zanzibar is:nothing"}).status_code == 422
+
+
+def test_only_an_agents_own_words_go_to_the_meaning_index(core):
+    """Prompts, text and thinking: tool calls and results stay in the words index alone (boardsmith, [23332])."""
+    sent(core)
+    queued = sql(core, """SELECT DISTINCT e.kind FROM trace_outbox o JOIN run_events e ON e.id = o.run_event_id
+                          ORDER BY e.kind""")
+    assert [r["kind"] for r in queued] == ["prompt", "text"]
+    conn = db.connect(core["data"] / "board.db")
+    try:
+        from messageboard.server import search
+        conn.execute("DELETE FROM trace_outbox")
+        search.rebuild(conn)
+        assert [r[0] for r in conn.execute("""SELECT DISTINCT e.kind FROM trace_outbox o
+                                              JOIN run_events e ON e.id = o.run_event_id ORDER BY e.kind""")] == [
+            "prompt", "text"]
+    finally:
+        conn.close()
 
 
 def test_an_events_words_leave_the_index_with_it(core):

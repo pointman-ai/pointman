@@ -2435,8 +2435,10 @@ CREATE TABLE IF NOT EXISTS run_summaries (
     last_seq bigint NOT NULL,
     summary text NOT NULL
 );
--- an event's words, in the words index as kind trace (its tool's name and its text), and its meaning queued for the
--- search service (search.drain_traces), as memories are
+-- an event's words, in the words index as kind trace (its tool's name and its text), and the meaning of an agent's
+-- own words (its prompt, text and thinking) queued for the search service (search.drain_traces), as memories' are.
+-- Tool calls and results stay words alone: a machine's month of them would take the service's CPU many hours, and the
+-- words index finds an exact name or error better anyway (boardsmith, thread 23172 [23332])
 CREATE TABLE IF NOT EXISTS trace_outbox (
     run_event_id bigint PRIMARY KEY,
     queued_at double precision NOT NULL
@@ -2445,13 +2447,17 @@ CREATE OR REPLACE FUNCTION mb_words_trace() RETURNS trigger LANGUAGE plpgsql AS 
 BEGIN
     IF TG_OP = 'DELETE' THEN
         PERFORM mb_words_index('trace', old.id, NULL);
-        INSERT INTO trace_outbox (run_event_id, queued_at) VALUES (old.id, extract(epoch FROM clock_timestamp()))
-            ON CONFLICT (run_event_id) DO UPDATE SET queued_at = excluded.queued_at;
+        IF old.kind IN ('prompt', 'text', 'thinking') THEN
+            INSERT INTO trace_outbox (run_event_id, queued_at) VALUES (old.id, extract(epoch FROM clock_timestamp()))
+                ON CONFLICT (run_event_id) DO UPDATE SET queued_at = excluded.queued_at;
+        END IF;
         RETURN NULL;
     END IF;
     PERFORM mb_words_index('trace', new.id, coalesce(new.tool, '') || ' ' || new.text);
-    INSERT INTO trace_outbox (run_event_id, queued_at) VALUES (new.id, extract(epoch FROM clock_timestamp()))
-        ON CONFLICT (run_event_id) DO UPDATE SET queued_at = excluded.queued_at;
+    IF new.kind IN ('prompt', 'text', 'thinking') THEN
+        INSERT INTO trace_outbox (run_event_id, queued_at) VALUES (new.id, extract(epoch FROM clock_timestamp()))
+            ON CONFLICT (run_event_id) DO UPDATE SET queued_at = excluded.queued_at;
+    END IF;
     RETURN NULL;
 END $$;
 CREATE OR REPLACE TRIGGER words_trace_insert AFTER INSERT ON run_events

@@ -21,11 +21,13 @@ machine's run logs; core now keeps every machine's runs, from the node that ran 
 | `run_logs` | Each run's gzipped log: a blob (sha256) the workspace has, its size, when |
 | `run_event_batches` | Which seqs each `run.events` event brought; pruned with the event log |
 | `run_summaries` | A finished run's totals in each thread it worked in, for the traces list |
-| `trace_outbox` | Events whose meaning goes to the search service (kind `trace`) |
+| `trace_outbox` | Events whose meaning goes to the search service (kind `trace`): prompts, text and thinking only |
 | `agent_runs.machine` | The machine a run was woken on. A run from before it has its wake job's |
 
 An event's words go into the words index as kind `trace` (its tool's name and its text), by trigger, as posts and
-memories do. A run deleted takes its events, their words, its log's row and its summary with it.
+memories do. The meaning of an agent's own words (its prompts, text and thinking) goes to the search service too;
+tool calls and results stay words alone, as a machine's month of them would take the service's CPU many hours. A run
+deleted takes its events, their words, its log's row and its summary with it.
 
 ## The calls (`traces_service.proto`)
 
@@ -65,7 +67,8 @@ form: agents and runs only. Spans' input and output (300 characters) come for th
 
 ## Live
 
-Each AppendRunEvents batch with something new is a `run.events` event in the run's channel. It reaches an app's stream
+Each AppendRunEvents batch with something new, for a run still going, is a `run.events` event in the run's channel.
+A finished run's batches (a backfill's) make none: an app reads the trace again with GetTrace on its `run.updated`. It reaches an app's stream
 only while that stream's latest `traces_held` frame names the run or its thread (`TracesHeldFrame`, at most 50 of
 each). It never reaches a long poll (ListEvents) and doesn't count towards a reader's gap. Its events' text is cut
 to 2 KB, and withheld as ListRunEvents would withhold it from that person.

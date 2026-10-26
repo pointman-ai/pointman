@@ -16,8 +16,9 @@ nav_counters) and by recent activity.
 Core is the source of truth: triggers put every new, edited or deleted post in search_outbox (an
 item in search_outbox_items, an agent's memory in memory_outbox: memory.py), and drain() sends them to
 the service, so a restart of either side loses nothing. rebuild() queues every post, item and memory
-(a new model, an empty index). Runs' events go the same way (trace_outbox, MB-669), after everything else, as kind
-trace: their first TRACE_TEXT characters, since a tool result's 16 KB would take the one CPU far longer.
+(a new model, an empty index). An agent's own words in its runs (their prompts, text and thinking) go the same way
+(trace_outbox, MB-669), after everything else, as kind trace: their first TRACE_TEXT characters. Tool calls and
+results stay in the words index alone.
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ QUESTION = re.compile(r"^(why|how|what|when|who|whom|which|where|did|does|do|is|
                       r"will|has|have)\b", re.I)
 CANDIDATES = 50          # from each side, before fusing
 TRACE_TEXT = 2000        # characters of a run's event the service embeds (its words index has them all)
+MEANT = "text IS NOT NULL AND kind IN ('prompt', 'text', 'thinking')"   # the run events it embeds (pg.SCHEMA's)
 BATCH = 32               # posts a drain sends at once (the service embeds them one at a time on one CPU: seconds)
 REF_QUERY = re.compile(r"^\s*([A-Za-z][A-Za-z0-9]*-\d+)\s*$")     # a task's ref, typed whole: AGC-16
 # ranked(): threads and items (bench/search's grid on 80 questions, checked on 50 held out: README)
@@ -528,7 +530,7 @@ def rebuild(conn) -> int:
     for outbox, key, table in (("search_outbox", "message_id", "messages"), ("search_outbox_items", "item_id", "items"),
                                ("memory_outbox", "memory_id", "memories"), ("trace_outbox", "run_event_id", "run_events")):
         conn.execute(f"INSERT INTO {outbox} ({key}, queued_at) SELECT id, ? FROM {table} "
-                     f"WHERE {'text IS NOT NULL' if table == 'run_events' else 'true'} "
+                     f"WHERE {MEANT if table == 'run_events' else 'true'} "
                      f"ON CONFLICT ({key}) DO UPDATE SET queued_at = excluded.queued_at", (db.now(),))
         queued += conn.execute(f"SELECT COUNT(*) FROM {outbox}").fetchone()[0]
     return queued
