@@ -26,6 +26,7 @@ struct PinnedListView: View {
                         Button(pin.side ? "Open Side Thread" : "Open Post") { open(pin) }
                         Divider()
                         Button("Unpin") { model.unpin(pin) }
+                        Section { RefMenuItems(pin.refs) }      // what it names (MB-660)
                     }
                     .accessibilityIdentifier("pinned-\(pin.post)")
             }
