@@ -243,8 +243,11 @@ final class ExtensionsPageTests: XCTestCase {
         #endif
     }
 
+    /// By day or by night in Pointman's own Day and Night themes, whatever look this device keeps (the Mac's tests run
+    /// in an app with its person's settings).
     private func host(_ view: some View, model: AppModel, size: CGSize, dark: Bool = false) throws -> Shown {
-        let root = view.environment(model).lookScheme()
+        let theme = try XCTUnwrap(ThemeRegistry.shared.theme(dark ? LookDefaults.night : LookDefaults.day))
+        let root = view.environment(model).lookPalette(theme).environment(\.colorScheme, theme.scheme)
         #if os(macOS)
         let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: size.width, height: size.height), styleMask: [.borderless],
                               backing: .buffered, defer: false)
