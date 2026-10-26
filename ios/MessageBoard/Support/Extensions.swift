@@ -608,16 +608,16 @@ struct ExtensionRow: View {
                         .textSelection(.enabled)
                 }
                 if let trouble = ExtensionList.problemParts(ext) {
-                    RefWords(trouble, stop: rowStop).font(.caption.weight(.medium)).foregroundStyle(Tone.needsYou)
+                    RefWords(trouble, stop: rowStop + ".problem").font(.caption.weight(.medium)).foregroundStyle(Tone.needsYou)
                 }
                 if let pending {
                     Text(upgradeCard == nil ? "\(pending) waits for an owner's OK" : "\(pending) waits for your OK")
                         .font(.caption.weight(.medium)).foregroundStyle(Tone.warm)
                         .accessibilityIdentifier("extension-pending-\(ext.id)")
                 }
-                RefWords(ExtensionList.placeParts(ext), stop: rowStop).font(.caption).foregroundStyle(.secondary)
+                RefWords(ExtensionList.placeParts(ext), stop: rowStop + ".place").font(.caption).foregroundStyle(.secondary)
                 if let yours = ExtensionList.signedInParts(ext) {
-                    RefWords(yours, stop: rowStop).font(.caption).foregroundStyle(.secondary)
+                    RefWords(yours, stop: rowStop + ".signed-in").font(.caption).foregroundStyle(.secondary)
                 }
                 if let problem {
                     Text(problem).font(.caption).foregroundStyle(Tone.needsYou)
@@ -758,7 +758,7 @@ struct ExtensionRow: View {
     private var addSuggestion: some View {
         let machines = ExtensionList.couldAdd(ext)
         return HStack(spacing: Space.s) {
-            RefWords(ExtensionList.couldAddParts(machines), stop: rowStop)
+            RefWords(ExtensionList.couldAddParts(machines), stop: rowStop + ".could-add")
                 .font(.caption).foregroundStyle(.secondary)
             Button("Add") { add(.some(machines)) }
                 .buttonStyle(.borderless).font(.caption.weight(.semibold))
@@ -847,7 +847,7 @@ struct ClientRow: View {
                     Text("Not on a machine yet").font(.caption).foregroundStyle(.secondary)
                 }
                 ForEach(on, id: \.machine) { c in
-                    RefWords(ExtensionList.clientParts(c), stop: rowStop).font(.caption).foregroundStyle(.secondary)
+                    RefWords(ExtensionList.clientParts(c), stop: rowStop + ".on").font(.caption).foregroundStyle(.secondary)
                 }
                 if let problem {
                     Text(problem).font(.caption).foregroundStyle(Tone.needsYou)

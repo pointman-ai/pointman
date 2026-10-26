@@ -181,7 +181,8 @@ enum SettingRefs {
 }
 
 /// A line of words with the things it names as links, wrapping by words (FlowLine): "On studio and nixos", each
-/// machine opening its page. `stop`: the row's, so each link is a stop after it on the Mac's page (nil: none).
+/// machine opening its page. `stop`: the line's, under its row's (`<row>.<line>`), so each link is a stop after the row
+/// on the Mac's page (nil: none); a thing named twice is two stops, the second `….2`.
 struct RefWords: View {
     enum Part: Hashable {
         case words(String)
@@ -225,15 +226,18 @@ struct RefWords: View {
     }
 
     private enum Piece {
-        case word(String), gap, ref(String, URL)
+        /// a link, and which of the line's links to the same thing it is (0 the first), so each is its own stop
+        case word(String), gap, ref(String, URL, Int)
     }
 
     private var pieces: [Piece] {
         var out: [Piece] = []
+        var seen: [URL: Int] = [:]
         for part in parts {
             switch part {
             case .ref(let label, let url):
-                out.append(.ref(label, url))
+                out.append(.ref(label, url, seen[url, default: 0]))
+                seen[url, default: 0] += 1
             case .words(let w):
                 var word = ""
                 for c in w {
@@ -256,9 +260,9 @@ struct RefWords: View {
                 switch piece {
                 case .word(let w): Text(w)
                 case .gap: FlowLine.Gap()
-                case .ref(let label, let url):
+                case .ref(let label, let url, let nth):
                     if let stop {
-                        RefLink(label, url).settingRef(stop, url)
+                        RefLink(label, url).settingRef(nth == 0 ? stop : "\(stop).\(nth + 1)", url)
                     } else {
                         RefLink(label, url)
                     }
@@ -269,10 +273,16 @@ struct RefWords: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Self.text(parts))
         .accessibilityActions {
-            ForEach(Self.targets(parts), id: \.url) { target in
+            ForEach(Self.unique(Self.targets(parts)), id: \.url) { target in
                 Button("Open \(target.title)") { open(target.url) }
             }
         }
+    }
+
+    /// each thing once, where it's first named
+    static func unique(_ targets: [RefTarget]) -> [RefTarget] {
+        var seen = Set<URL>()
+        return targets.filter { seen.insert($0.url).inserted }
     }
 
     @Environment(\.openURL) private var openURL

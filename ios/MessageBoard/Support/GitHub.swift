@@ -121,6 +121,14 @@ enum GitHub {
         return out
     }
 
+    /// A note's words with the @handle it names (the owner the App's link went to) as a link.
+    static func noteParts(_ note: String) -> [RefWords.Part] {
+        guard let at = note.range(of: #"@[a-z0-9][a-z0-9_-]*"#, options: .regularExpression) else { return [.words(note)] }
+        let handle = String(note[at])
+        return [.words(String(note[..<at.lowerBound])), .ref(handle, Ref.member(handle)), .words(String(note[at.upperBound...]))]
+            .filter { if case .words(let w) = $0 { !w.isEmpty } else { true } }
+    }
+
     /// A repo row's menu: the repo on GitHub, then each channel following it ("ch_3").
     static func repoTargets(_ repo: String, followedIn: [String], names: [String: String]) -> [RefTarget] {
         let page = account(repo).map { [RefTarget("\(repo) on GitHub", $0, symbol: "safari")] } ?? []
@@ -379,7 +387,7 @@ struct GitHubSettingsView: View {
                 Text(working).font(.caption).foregroundStyle(.secondary)
             }
             if let note {
-                Text(note).font(.caption).foregroundStyle(.secondary)
+                RefWords(GitHub.noteParts(note)).font(.caption).foregroundStyle(.secondary)   // "Sent @owner…": they open (MB-660)
             }
         } header: {
             Text("Accounts")
