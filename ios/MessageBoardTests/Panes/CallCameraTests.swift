@@ -126,7 +126,12 @@ final class CallCameraTests: XCTestCase {
         let squeezed = try XCTUnwrap(CallCameraJPEG.encode(image, capturedMs: 1, context: context, most: best.jpeg.count - 1))
         XCTAssertLessThan(squeezed.jpeg.count, best.jpeg.count)
         XCTAssertTrue((squeezed.width, squeezed.height) == (1280, 720))
-        // none fits: nothing goes, rather than a frame that ends the path
+        // no quality fits at full size: it goes smaller rather than not at all
+        let smaller = try XCTUnwrap(CallCameraJPEG.encode(image, capturedMs: 1, context: context, most: best.jpeg.count / 6))
+        XCTAssertLessThan(smaller.width, 1280)
+        XCTAssertEqual(Double(smaller.width) / Double(smaller.height), 1280.0 / 720, accuracy: 0.02)
+        XCTAssertLessThanOrEqual(smaller.jpeg.count, best.jpeg.count / 6)
+        // nothing fits even at half: nothing goes, rather than a frame that ends the path
         XCTAssertNil(CallCameraJPEG.encode(image, capturedMs: 1, context: context, most: 1000))
     }
 

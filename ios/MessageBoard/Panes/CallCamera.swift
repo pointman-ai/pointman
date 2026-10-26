@@ -68,26 +68,34 @@ enum CallCameraJPEG {
         return scale >= 1 ? (w, h) : (even(Double(w) * scale), even(Double(h) * scale))
     }
 
-    /// `image` scaled to fit and encoded, the first quality whose JPEG fits a share frame; nil when none does
+    /// `image` scaled to fit and encoded, the first quality whose JPEG fits a share frame; a picture too dense to fit
+    /// at any quality goes again smaller, down to half its size; nil when nothing fits even then
     static func encode(_ image: CIImage, capturedMs: UInt64, context: CIContext, longest: Int = longest,
                        most: Int = most) -> CallShareImage? {
         let w = Int(image.extent.width.rounded()), h = Int(image.extent.height.rounded())
-        let size = fit(w, h, longest: longest)
-        guard size.width > 0 else { return nil }
-        var scaled = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
-        if size.width != w || size.height != h {
-            scaled = scaled.samplingLinear()
-                .transformed(by: CGAffineTransform(scaleX: CGFloat(size.width) / CGFloat(w), y: CGFloat(size.height) / CGFloat(h)))
-                .cropped(to: CGRect(x: 0, y: 0, width: size.width, height: size.height))
-        }
+        let full = fit(w, h, longest: longest)
+        guard full.width > 0 else { return nil }
+        let origin = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
         let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        for q in qualities {
-            let options = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): q]
-            guard let jpeg = context.jpegRepresentation(of: scaled, colorSpace: space, options: options) else { return nil }
-            if jpeg.count <= most { return CallShareImage(jpeg: jpeg, width: size.width, height: size.height, capturedMs: capturedMs) }
+        for shrink in smaller {
+            let size = fit(w, h, longest: Int(Double(max(full.width, full.height)) * shrink))
+            var scaled = origin
+            if size.width != w || size.height != h {
+                scaled = origin.samplingLinear()
+                    .transformed(by: CGAffineTransform(scaleX: CGFloat(size.width) / CGFloat(w), y: CGFloat(size.height) / CGFloat(h)))
+                    .cropped(to: CGRect(x: 0, y: 0, width: size.width, height: size.height))
+            }
+            for q in qualities {
+                let options = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): q]
+                guard let jpeg = context.jpegRepresentation(of: scaled, colorSpace: space, options: options) else { return nil }
+                if jpeg.count <= most { return CallShareImage(jpeg: jpeg, width: size.width, height: size.height, capturedMs: capturedMs) }
+            }
         }
         return nil
     }
+
+    /// the sizes tried in turn, of the fitted one, once no quality fits
+    static let smaller: [Double] = [1, 0.75, 0.5]
 }
 
 /// Why the camera couldn't start, or stopped: in words for the call's line.
