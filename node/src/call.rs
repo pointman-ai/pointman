@@ -323,6 +323,20 @@ impl Call {
         Ok(self.queue_event(&mut paths, plain.as_bytes()))
     }
 
+    /// One of the node's own events (calls.rs) as its JSON is, not through a Struct, whose numbers are all doubles:
+    /// a `share` event's `no` goes as 7, not 7.0. An object with a `kind`, at most [`MAX_EVENT`]. Its seq.
+    pub fn send_as_is(&self, e: &Value) -> Result<u64, String> {
+        if e["kind"].as_str().is_none_or(|k| k.is_empty() || k == "flush") {
+            return Err("its event has no kind, or is the node's flush".into());
+        }
+        let plain = e.to_string();
+        if plain.len() > MAX_EVENT {
+            return Err(format!("its event is over {} KiB", MAX_EVENT >> 10));
+        }
+        let mut paths = self.paths.lock().unwrap();
+        Ok(self.queue_event(&mut paths, plain.as_bytes()))
+    }
+
     /// The extension's `pane.flush`, a barge-in: every path's queued sound goes at once, then the `flush` event
     /// says the last sound seq sealed (none before any was). The flush's event seq.
     pub fn flush(&self) -> u64 {

@@ -333,7 +333,12 @@ fn share_event(a: &Asked, on: bool) -> Value {
 /// An event to each of these panes, sealed onto its paths (or held for its next, call.rs).
 fn tell(sounds: &[Arc<CallPane>], e: &Value) {
     for s in sounds {
-        if let Err(why) = s.send_event(&event(&s.id, e)) {
+        // a share event as its JSON is: through a Struct its `no` would be 7.0 (call.rs, send_as_is)
+        let sent = match e["kind"].as_str() {
+            Some("share") => s.send_as_is(e),
+            _ => s.send_event(&event(&s.id, e)),
+        };
+        if let Err(why) = sent {
             debug!("call pane {}: an event not sent: {why}", s.id);
         }
     }
