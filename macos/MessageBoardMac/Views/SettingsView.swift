@@ -14,7 +14,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     /// the main window's, where a page's links open (MB-660); none in keys-smoke's and the tests' windows
-    @Environment(Navigator.self) private var nav: Navigator?
+    @Environment(Navigator.self) private var board: Navigator?
     @Environment(\.openWindow) private var openWindow
     @Environment(\.colorScheme) private var scheme
     @Bindable private var nav = SettingsNav.shared
@@ -248,7 +248,7 @@ struct SettingsView: View {
     /// brought forward; Settings' own (a page, the vault for a secret) land here. A web link the main window doesn't take
     /// opens in the browser.
     private func open(_ url: URL) -> OpenURLAction.Result {
-        guard let nav, nav.handle(url, links: (model.config ?? AppConfig()).linksOpen) else { return .systemAction }
+        guard let board, board.handle(url, links: (model.config ?? AppConfig()).linksOpen) else { return .systemAction }
         if !Self.landsHere(url) { openWindow(id: "main") }
         return .handled
     }
