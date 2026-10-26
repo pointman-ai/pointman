@@ -640,7 +640,8 @@ impl Hosted {
                 return;
             }
             info!("call {call}: {waited} had no frame in {} s: ended", within.as_secs());
-            if let Some(c) = me.calls.lock().unwrap().get(&call) {
+            let calls = me.calls.lock().unwrap();
+            if let Some(c) = calls.get(&call) {
                 let _ = c.reports.send(Report::Share { share: waited, live_at: None });
             }
         });
