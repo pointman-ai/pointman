@@ -17,6 +17,8 @@ struct NeedsYouRow: View {
     let label: String
     /// where it is: "#board-eng" or "DM"
     let context: String?
+    /// its channel, which `context` opens (MB-660)
+    var channel: Int? = nil
     let at: Double?
     let title: String
     /// what they said (markdown)
@@ -24,13 +26,14 @@ struct NeedsYouRow: View {
     /// the decision's options, on a line
     let note: String?
 
-    init(face: Member?, icon: String, tint: Color, label: String, context: String?, at: Double?, title: String, text: String,
-         note: String?) {
+    init(face: Member?, icon: String, tint: Color, label: String, context: String?, channel: Int? = nil, at: Double?,
+         title: String, text: String, note: String?) {
         self.face = face
         self.icon = icon
         self.tint = tint
         self.label = label
         self.context = context
+        self.channel = channel
         self.at = at
         self.title = title
         self.text = text
@@ -41,14 +44,15 @@ struct NeedsYouRow: View {
         let m = item.message
         self.init(face: m.author, icon: item.isDecision ? "hand.point.up.left.fill" : item.isRequest ? "hand.raised.fill" : "questionmark.bubble.fill",
                   tint: item.isDecision ? Tone.warm : Tone.needsYou, label: item.label,
-                  context: item.channel.kind == "dm" ? "DM" : item.channel.name.map { "#\($0)" }, at: m.createdAt,
+                  context: item.channel.kind == "dm" ? "DM" : item.channel.name.map { "#\($0)" }, channel: item.channel.id,
+                  at: m.createdAt,
                   title: item.thread.title ?? "Thread \(item.thread.id)", text: m.body,
                   note: m.decision.map { d in d.options.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "   ") })
     }
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Avatar(member: face, size: avatarSize)
+            faceLink
             VStack(alignment: .leading, spacing: Space.xs) {
                 if typeSize.isAccessibilitySize {     // the largest sizes: what and where, then when
                     (Text(Image(systemName: icon)).foregroundStyle(tint)
@@ -61,7 +65,7 @@ struct NeedsYouRow: View {
                         Image(systemName: icon).font(.caption2).foregroundStyle(tint)
                         Text(label).font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary).lineLimit(1).fixedSize()      // the channel gives way, not "Re-quest"
-                        Text(where_).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        whereLink
                         Spacer(minLength: 4)
                         // whole, on one line: in a narrow card (Today beside a hidden sidebar) it broke into "55 min" over
                         // "ago" while the channel kept its room
@@ -90,6 +94,44 @@ struct NeedsYouRow: View {
     #endif
 
     private var where_: String { context.map { "· \($0)" } ?? "" }
+
+    /// who asked: their profile, a tap of its own inside the row's (MB-660)
+    @ViewBuilder private var faceLink: some View {
+        if let face {
+            RefLink(Ref.member(face.handle)) { Avatar(member: face, size: avatarSize) }
+                .accessibilityLabel("\(face.name)'s profile")
+                #if os(macOS)
+                .help("Open \(face.name)'s profile")
+                #endif
+        } else {
+            Avatar(member: face, size: avatarSize)
+        }
+    }
+
+    /// where it is: its channel, a tap of its own
+    @ViewBuilder private var whereLink: some View {
+        let words = Text(where_).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        if let channel, let context {
+            RefLink(RefTarget.channel(channel, name: context).url) { words }
+                #if os(macOS)
+                .help("Open \(context)")
+                #endif
+        } else {
+            words
+        }
+    }
+
+    /// What it names, for its row's menu (RefMenuItems) and the selection's references: who asked, the channel, the
+    /// thread, then the links in what they said.
+    @MainActor
+    static func refs(_ item: NeedsYouItem) -> [RefTarget] {
+        let m = item.message
+        var out: [RefTarget] = []
+        if let a = m.author { out.append(.member(a.handle, name: a.name)) }
+        out.append(.channel(item.channel.id, name: item.channel.kind == "dm" ? "DM" : item.channel.name.map { "#\($0)" } ?? ""))
+        out.append(.thread(item.thread.id, title: item.thread.title))
+        return out + RefTargets.links(inPost: m.body)
+    }
 }
 
 /// One record waiting on you (MB-417; docs/dev/needs-you.md), beside Needs you's posts and drawn as they are: its
@@ -107,24 +149,26 @@ struct NeedsRecordRow: View {
         HStack(alignment: .top, spacing: 10) {
             mark
             VStack(alignment: .leading, spacing: Space.xs) {
-                VStack(alignment: .leading, spacing: Space.xs) {
-                    header
-                    Text(record.name).fontWeight(.semibold)
-                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                    if let msg = record.msg, !msg.isEmpty {
-                        Text(msg).font(.subheadline).foregroundStyle(.secondary)
-                            .lineLimit(typeSize.isAccessibilitySize ? 6 : 3)
-                    }
-                    if let progress = record.progress {
-                        HStack(spacing: Space.s) {
-                            ProgressView(value: Double(min(max(progress, 0), 100)), total: 100).tint(Tone.working)
-                            Text("\(progress)%").font(.caption.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
+                threadLink {
+                    VStack(alignment: .leading, spacing: Space.xs) {
+                        header
+                        Text(record.name).fontWeight(.semibold)
+                            .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                        if let msg = record.msg, !msg.isEmpty {
+                            Text(msg).font(.subheadline).foregroundStyle(.secondary)
+                                .lineLimit(typeSize.isAccessibilitySize ? 6 : 3)
                         }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("\(progress) percent")
+                        if let progress = record.progress {
+                            HStack(spacing: Space.s) {
+                                ProgressView(value: Double(min(max(progress, 0), 100)), total: 100).tint(Tone.working)
+                                Text("\(progress)%").font(.caption.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
+                            }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("\(progress) percent")
+                        }
                     }
+                    .accessibilityElement(children: .combine)
                 }
-                .accessibilityElement(children: .combine)
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }     // under the text, as a post's is
                 if !place.isEmpty || button != nil {
                     // where it is, and its button whole beside it; under it when they don't fit side by side
@@ -146,12 +190,52 @@ struct NeedsRecordRow: View {
         .accessibilityElement(children: .contain)
     }
 
+    /// where it is, each part opening its own: the agent's profile, the machine, and the app it's from in words (MB-660)
     @ViewBuilder private var placeLabel: some View {
         if !place.isEmpty {
-            Label(place, systemImage: record.machine == nil ? "person.crop.circle" : "desktopcomputer")
-                .labelStyle(.titleAndIcon)
-                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            HStack(spacing: 4) {
+                Image(systemName: record.machine == nil ? "person.crop.circle" : "desktopcomputer")
+                if let agent = record.agent {
+                    RefLink(Ref.member(agent)) { Text("@\(agent)") }
+                        #if os(macOS)
+                        .help("Open @\(agent)'s profile")
+                        #endif
+                }
+                if let machine = record.machine {
+                    if record.agent != nil { Text("·") }
+                    RefLink(RefTarget.machine(machine).url) { Text(machine) }
+                        #if os(macOS)
+                        .help("Open \(machine)")
+                        #endif
+                }
+                if let app = record.app {
+                    if record.agent != nil || record.machine != nil { Text("·") }
+                    Text(app)
+                }
+            }
+            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
+    }
+
+    /// what it is and says opens the thread it's about, when core says which (MB-611's record.thread); else it's words
+    @ViewBuilder private func threadLink(@ViewBuilder _ content: () -> some View) -> some View {
+        if let thread = record.thread {
+            RefLink(Ref.thread(thread)) { content() }
+                #if os(macOS)
+                .help("Open its thread")
+                #endif
+        } else {
+            content()
+        }
+    }
+
+    /// What it names, for its row's menu and the selection's references: its thread, the agent, the machine.
+    static func refs(_ record: NeedRecord) -> [RefTarget] {
+        var out: [RefTarget] = []
+        if let thread = record.thread { out.append(.thread(thread, title: nil)) }
+        if let agent = record.agent { out.append(.member(agent)) }
+        if let machine = record.machine { out.append(.machine(machine)) }
+        return out
     }
 
     /// the one button: a terminal's link opens that terminal, a page opens as links do; an agent's call's Join joins it

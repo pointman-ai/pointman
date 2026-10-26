@@ -26,8 +26,13 @@ struct RefTarget: Hashable {
 
     /// a channel's threads; a DM by its people's names
     static func channel(_ id: Int, name: String) -> RefTarget {
-        RefTarget(name.hasPrefix("#") || name.isEmpty ? (name.isEmpty ? "channel \(id)" : name) : name,
-                  URL(string: "pointman://channel/\(id)")!, symbol: "number")
+        RefTarget(name.isEmpty ? "channel \(id)" : name, URL(string: "pointman://channel/\(id)")!, symbol: "number")
+    }
+
+    /// a machine and its node, by name, with its state when the app knows it (Ref.machine once refchip's is in)
+    static func machine(_ name: String) -> RefTarget {
+        RefTarget(name, URL(string: "pointman://machine/\(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name)")!,
+                  symbol: "desktopcomputer")
     }
 
     /// a thread, by its title
