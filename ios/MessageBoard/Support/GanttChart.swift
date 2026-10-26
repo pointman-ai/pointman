@@ -1260,7 +1260,8 @@ struct GanttNameRow: View, Equatable {
             .accessibilityLabel([row.ref, row.title].compactMap { $0 }.joined(separator: ", "))
             .accessibilityIdentifier("gantt-row-\(row.ref ?? row.id)")
             .contextMenu { if row.kind == .task, let item = row.item { TaskCloseItems(item: item) } }   // a task's menu (MB-627)
-            .refTargets(row.ref ?? row.title, Self.targets(row, model), live: focus.picked == row.id)   // ⌥⌘L on the picked row (MB-660)
+            .refTargets(row.ref ?? row.title, focus.picked == row.id ? Self.targets(row, model) : [],
+                        live: focus.picked == row.id)   // ⌥⌘L on the picked row, its references looked up for it alone (MB-660)
         }
     }
 }
