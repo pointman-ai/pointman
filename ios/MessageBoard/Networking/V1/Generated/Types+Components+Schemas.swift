@@ -22092,6 +22092,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecord/version`.
             internal var version: Swift.String?
+            /// The workflow that put it there: a needs_you step's card, a draft waiting, or its failing (MB-657).
+            ///
+            /// - Remark: Generated from `#/components/schemas/NeedRecord/workflow`.
+            internal var workflow: Components.Schemas.WorkflowId?
             /// Creates a new `NeedRecord`.
             ///
             /// - Parameters:
@@ -22110,6 +22114,7 @@ extension Components {
             ///   - title: One line.
             ///   - updatedAt:
             ///   - version: Goes up each time it changes: give it when you acknowledge or dismiss it.
+            ///   - workflow: The workflow that put it there: a needs_you step's card, a draft waiting, or its failing (MB-657).
             internal init(
                 action: Components.Schemas.NeedRecordAction? = nil,
                 agent: Components.Schemas.MemberId? = nil,
@@ -22125,7 +22130,8 @@ extension Components {
                 thread: Components.Schemas.ThreadId? = nil,
                 title: Swift.String? = nil,
                 updatedAt: Foundation.Date? = nil,
-                version: Swift.String? = nil
+                version: Swift.String? = nil,
+                workflow: Components.Schemas.WorkflowId? = nil
             ) {
                 self.action = action
                 self.agent = agent
@@ -22142,6 +22148,7 @@ extension Components {
                 self.title = title
                 self.updatedAt = updatedAt
                 self.version = version
+                self.workflow = workflow
             }
             internal enum CodingKeys: String, CodingKey {
                 case action
@@ -22159,6 +22166,7 @@ extension Components {
                 case title
                 case updatedAt
                 case version
+                case workflow
             }
         }
         /// One button: it opens a link, or runs a node's command as the person who taps it.

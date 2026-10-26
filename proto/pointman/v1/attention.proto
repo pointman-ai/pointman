@@ -167,6 +167,8 @@ message NeedRecord {
   optional ThreadId thread = 14 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The post its button opens.
   optional PostId post = 15 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The workflow that put it there: a needs_you step's card, a draft waiting, or its failing (MB-657).
+  optional WorkflowId workflow = 16 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   enum State {
     STATE_UNSPECIFIED = 0;

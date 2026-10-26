@@ -3,12 +3,14 @@ back as one Ref, `{kind, id, label, url, state, image}`, resolved for the person
 what it names first (`want_*`), then `resolve()` looks them all up in a fixed number of queries, however many there
 are, and `get()` hands each back.
 
-- **States:** `open`; `done` for a closed item, an archived project or channel, a despawned agent; `missing` for one
-  that's gone; `no_access` for one in another workspace, or a thread, post or channel the reader can't see (a DM
-  they're not in; patchbay, thread 2141 [18970]), whose label is only what was written and which has no address.
-  Without a reader, every thread, post and channel is `no_access`.
+- **States:** `open`; `done` for a closed item, an archived project or channel, a despawned agent, a workflow run
+  that's over (done or failed: its summary in Linked says which); `missing` for one that's gone; `no_access` for one
+  in another workspace, or a thread, post or channel the reader can't see (a DM they're not in; patchbay, thread 2141
+  [18970]), whose label is only what was written and which has no address. Without a reader, every thread, post and
+  channel is `no_access`.
 - **Addresses** are the apps' (`AppModel.route(for:)`): member/<handle>, item/<ref>, project/<key>, thread/<n>,
-  channel/<n>, and project/<key>?milestone=|sprint=|label= for those."""
+  channel/<n>, project/<key>?milestone=|sprint=|label= for those, and workflow/flow_<n> (`?run=flowrun_<n>` for one
+  of its runs; MB-657)."""
 
 from __future__ import annotations
 
@@ -17,6 +19,7 @@ from urllib.parse import quote, urlsplit
 
 
 CLOSED = ("done", "dropped")
+OVER = ("done", "failed")          # a workflow run's states that end it (workflow_runs.state)
 GITHUB = re.compile(r"https://github\.com/([^/\s]+)/([^/\s]+)/(pull|issues|commit)/([0-9A-Za-z]+)")
 POINTMAN = re.compile(r"(?:pointman|messageboard|dailies)://(member|item|project|thread|channel|asset|node|machine|run|"
                       r"extension|workflow|secret)/([^?\s#]+)")
@@ -54,11 +57,15 @@ class Refs:
         self.thread_ids: set[int] = set()
         self.post_ids: set[int] = set()
         self.channel_ids: set[int] = set()
+        self.workflow_ids: set[int] = set()
+        self.run_ids: set[int] = set()
         self.members: dict[int, dict] = {}
         self.items: dict[int, dict] = {}
         self.threads: dict[int, dict] = {}
         self.posts: dict[int, dict] = {}
         self.channels: dict[int, dict] = {}
+        self.workflows: dict[int, dict] = {}
+        self.runs: dict[int, dict] = {}
 
     def want_member(self, mid: int | None) -> None:
         if mid:
@@ -80,11 +87,20 @@ class Refs:
         if pid:
             self.post_ids.add(pid)
 
+    def want_workflow(self, wid: int | None) -> None:
+        if wid:
+            self.workflow_ids.add(wid)
+
+    def want_workflow_run(self, rid: int | None) -> None:
+        if rid:
+            self.run_ids.add(rid)
+
     def want(self, kind: str, target: str) -> None:
         """One a text names (text_refs.py): its kind, and its id or name."""
         n = int(target) if target.isdigit() else None
         {"person": self.want_member, "agent": self.want_member, "item": self.want_item, "thread": self.want_thread,
-         "post": self.want_post, "channel": self.want_channel}.get(kind, lambda _: None)(n)
+         "post": self.want_post, "channel": self.want_channel, "workflow": self.want_workflow,
+         "workflow_run": self.want_workflow_run}.get(kind, lambda _: None)(n)
 
     def visible(self, channel_id: int) -> bool:
         """Whether the reader may read this channel (search.visible_channels: not deleted, and a channel or a DM
@@ -148,7 +164,32 @@ class Refs:
                     continue
                 self.channels[r["id"]] = ref("channel", f"ch_{r['id']}", f"#{r['name']}" if r["name"] else "a DM",
                                              f"pointman://channel/{r['id']}", "done" if r["archived"] else "open")
+        self._workflows()
         return self
+
+    def _workflows(self) -> None:
+        """Workflows and their runs (MB-657): a workspace's own, by its title."""
+        from .workflows import title
+
+        c = self.conn
+        runs = c.execute(f"""SELECT id, workflow_id, state FROM workflow_runs WHERE id IN ({marks(self.run_ids)})""",
+                         sorted(self.run_ids)).fetchall() if self.run_ids else []
+        self.workflow_ids |= {r["workflow_id"] for r in runs}
+        flows = {}
+        if ids := sorted(self.workflow_ids):
+            for r in c.execute(f"SELECT id, workspace_id, name, text FROM workflows WHERE id IN ({marks(ids)})", ids):
+                flows[r["id"]] = r
+                self.workflows[r["id"]] = (
+                    ref("workflow", f"flow_{r['id']}", r["name"], "", "no_access") if r["workspace_id"] != self.ws
+                    else ref("workflow", f"flow_{r['id']}", title(r), f"pointman://workflow/flow_{r['id']}"))
+        for r in runs:
+            w, rid = flows.get(r["workflow_id"]), f"flowrun_{r['id']}"
+            if w is None or w["workspace_id"] != self.ws:
+                self.runs[r["id"]] = ref("workflow_run", rid, rid, "", "no_access")
+                continue
+            self.runs[r["id"]] = ref("workflow_run", rid, f"{title(w)} · run {r['id']}",
+                                     f"pointman://workflow/flow_{w['id']}?run={rid}",
+                                     "done" if r["state"] in OVER else "open")
 
     # each one asked for, or a missing Ref when it's gone
     def member(self, mid: int | None) -> dict | None:
@@ -171,6 +212,16 @@ class Refs:
             return None
         return self.posts.get(pid) or ref("post", f"post_{pid}", f"[{pid}]", "", "missing")
 
+    def workflow(self, wid: int | None, written: str | None = None) -> dict | None:
+        if not wid:
+            return None
+        return self.workflows.get(wid) or ref("workflow", f"flow_{wid}", written or f"flow_{wid}", "", "missing")
+
+    def workflow_run(self, rid: int | None, written: str | None = None) -> dict | None:
+        if not rid:
+            return None
+        return self.runs.get(rid) or ref("workflow_run", f"flowrun_{rid}", written or f"flowrun_{rid}", "", "missing")
+
     def named(self, kind: str, target: str, written: str) -> dict:
         """What a text names, as its Ref (text_refs.py): looked up when it's one of these, else by its address. One
         the reader can't open is labelled with only what was written."""
@@ -189,6 +240,10 @@ class Refs:
             return self.post(n)
         if kind == "channel":
             return self.channel(n)
+        if kind == "workflow":     # (a name no workflow had when MB-657 converted them: missing)
+            return self.workflow(n, written) if n else ref("workflow", "", written, "", "missing")
+        if kind == "workflow_run":
+            return self.workflow_run(n, written)
         if kind == "link":
             return link(target)
         if kind == "file":

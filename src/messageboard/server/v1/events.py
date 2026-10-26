@@ -25,7 +25,7 @@ from .common import ApiError, Workspace, conn, decode, encode, iso, workspace
 from .conversations import (actor, follows_out, list_channels, needs_you_items, posts_out, present_out, side_out,
                             status_out, threads_out)
 from .models import EventCounts, EventOut, EventPage, PaneControl, ThemesVersion, TodayUpdated
-from .needs import record_out
+from .needs import records_out
 
 router = APIRouter()
 GAP_AFTER = 5000      # (runs' progress makes many events: an hour away mustn't mean a reload)
@@ -196,7 +196,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
         members |= {(ws, i): m for i, m in members_by_id(c, ctx, ws, who).items()}
     needs = {ws: needs_you_items(c, ctx, member_id, ws)      # the reader's, for a needs_you.changed (only theirs reach them)
              for ws in {r["workspace_id"] for r in rows if r["kind"] == "needs_you.changed"}}
-    records = {ws: [record_out(n) for n in needs_records.for_member(c, member_id, ws)] for ws in needs}
+    records = {ws: records_out(c, ws, needs_records.for_member(c, member_id, ws)) for ws in needs}
     extensions = {}     # each extension.updated's extension and how it changed (extension_changes)
     if changes := list({r["subject"] for r in rows if r["kind"] == "extension.updated"}):
         from .models import ExtensionChange

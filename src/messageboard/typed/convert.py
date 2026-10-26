@@ -1,9 +1,10 @@
 """What the conversation areas' typed calls share (TYPES-5): /v1's answers as the .proto's messages, and the Linked
 summaries a response carries beside them (common.proto; James, 5918 [19400]), found from the ids its messages hold.
 
-Linked is gathered by walking the response: every MemberId, ChannelId, ThreadId, PostId, FileId, TaskId, EpicId and
-ProjectId in it gets its summary, once, unless the response holds that post, thread, channel or member whole. Only what the
-reader can see is summarized (a post or thread in a channel of theirs, an item of the workspace)."""
+Linked is gathered by walking the response: every MemberId, ChannelId, ThreadId, PostId, FileId, TaskId, EpicId,
+ProjectId, WorkflowId and WorkflowRunId in it gets its summary, once, unless the response holds that post, thread,
+channel, member, workflow or run whole. Only what the reader can see is summarized (a post or thread in a channel of
+theirs, an item or workflow of the workspace)."""
 
 from __future__ import annotations
 
@@ -11,15 +12,17 @@ from collections import defaultdict
 
 from google.protobuf import duration_pb2, timestamp_pb2
 
-from pointman.v1 import common_pb2, conversations_pb2, files_pb2, ids_pb2, people_pb2, projects_pb2, text_pb2
+from pointman.v1 import (common_pb2, conversations_pb2, files_pb2, ids_pb2, people_pb2, projects_pb2, text_pb2,
+                         workflows_pb2)
 
 from ..server.v1.common import encode
 
 ID_KINDS = {"pointman.v1.MemberId": "member", "pointman.v1.ChannelId": "channel", "pointman.v1.ThreadId": "thread",
             "pointman.v1.PostId": "post", "pointman.v1.FileId": "file", "pointman.v1.TaskId": "item",
-            "pointman.v1.EpicId": "item", "pointman.v1.ProjectId": "item"}
+            "pointman.v1.EpicId": "item", "pointman.v1.ProjectId": "item", "pointman.v1.WorkflowId": "workflow",
+            "pointman.v1.WorkflowRunId": "workflow_run"}
 WHOLE = {"pointman.v1.Post": "post", "pointman.v1.Thread": "thread", "pointman.v1.Channel": "channel",
-         "pointman.v1.Member": "member"}
+         "pointman.v1.Member": "member", "pointman.v1.Workflow": "workflow", "pointman.v1.WorkflowRun": "workflow_run"}
 LEVELS = {"task": ("task", ids_pb2.TaskId, "task"), "epic": ("epic", ids_pb2.EpicId, "epic"),
           "project": ("project", ids_pb2.ProjectId, "project"), "initiative": ("initiative", ids_pb2.InitiativeId, "init")}
 # a member's kind as core keeps it (members.kind): a robot is automated, not an LLM (EXT-83): @board, a machine's node
@@ -183,7 +186,8 @@ def status_pb(outs) -> list[conversations_pb2.StatusLine]:
 OBJECTS = {"person": ("member", ids_pb2.MemberId), "agent": ("member", ids_pb2.MemberId),
            "channel": ("channel", ids_pb2.ChannelId), "thread": ("thread", ids_pb2.ThreadId),
            "post": ("post", ids_pb2.PostId), "file": ("file", ids_pb2.FileId), "run": ("run", ids_pb2.RunId),
-           "sprint": ("sprint", ids_pb2.SprintId), "machine": ("machine", ids_pb2.MachineId)}
+           "sprint": ("sprint", ids_pb2.SprintId), "machine": ("machine", ids_pb2.MachineId),
+           "workflow": ("workflow", ids_pb2.WorkflowId), "workflow_run": ("workflow_run", ids_pb2.WorkflowRunId)}
 STATES = {"open": text_pb2.TextRef.STATE_OPEN, "done": text_pb2.TextRef.STATE_DONE,
           "missing": text_pb2.TextRef.STATE_MISSING, "no_access": text_pb2.TextRef.STATE_NO_ACCESS}
 
@@ -381,4 +385,45 @@ def linked(x, *messages) -> common_pb2.Linked:
             out.epics.add(id=ids_pb2.EpicId(value=f"epic_{r['id']}"), ref=r["ref"] or "", title=r["title"], state=state)
         elif r["level"] == "project":
             out.projects.add(id=ids_pb2.ProjectId(value=f"project_{r['id']}"), key=r["ref"] or "", title=r["title"])
+    workflow_summaries(c, w.id, out, sorted({number(f) for f in found["workflow"] - present["workflow"]} - {None}),
+                       sorted({number(r) for r in found["workflow_run"] - present["workflow_run"]} - {None}))
     return out
+
+
+def workflow_summaries(c, ws: int, out: common_pb2.Linked, flows: list[int], runs: list[int]) -> None:
+    """What the chips of the workspace's workflows and runs draw (MB-657): a workflow's title, on or off, an agent's
+    draft waiting (the panel's rule: it's on, and its newest revision isn't the one that runs or one turned down), and
+    its last run; a run's workflow, title, state and when it last moved."""
+    from ..server.workflows import title
+
+    Run = workflows_pb2.WorkflowRun
+    for r in c.execute(f"""SELECT w.id, w.name, w.text, w.enabled, w.revision, w.live_revision, w.rejected_revision,
+                                  l.state AS last_state, l.started_at AS last_at
+                           FROM workflows w
+                           LEFT JOIN LATERAL (SELECT state, started_at FROM workflow_runs WHERE workflow_id = w.id
+                                              ORDER BY id DESC LIMIT 1) l ON true
+                           WHERE w.id IN ({marks(flows)}) AND w.workspace_id = ? ORDER BY w.id""",
+                       (*flows, ws)) if flows else []:
+        s = out.workflows.add(id=ids_pb2.WorkflowId(value=f"flow_{r['id']}"), name=r["name"], title=title(r),
+                              on=bool(r["enabled"]),
+                              draft=bool(r["enabled"]) and r["live_revision"] is not None
+                              and r["revision"] not in (r["live_revision"], r["rejected_revision"]))
+        if r["last_state"]:
+            s.last_run = state_of(Run.State, r["last_state"])
+            s.last_run_at.CopyFrom(stamp(r["last_at"]))
+    for r in c.execute(f"""SELECT r.id, r.workflow_id, r.state, r.updated_at, w.name, w.text FROM workflow_runs r
+                           JOIN workflows w ON w.id = r.workflow_id
+                           WHERE r.id IN ({marks(runs)}) AND w.workspace_id = ? ORDER BY r.id""",
+                       (*runs, ws)) if runs else []:
+        out.workflow_runs.add(id=ids_pb2.WorkflowRunId(value=f"flowrun_{r['id']}"),
+                              workflow=ids_pb2.WorkflowId(value=f"flow_{r['workflow_id']}"), title=title(r),
+                              state=state_of(Run.State, r["state"]), at=stamp(r["updated_at"]))
+
+
+def state_of(enum, word: str | None) -> int:
+    """A state core keeps as a word (waiting) as its enum's value (STATE_WAITING); unspecified for one it doesn't
+    know."""
+    try:
+        return enum.Value("STATE_" + (word or "").upper())
+    except ValueError:
+        return 0

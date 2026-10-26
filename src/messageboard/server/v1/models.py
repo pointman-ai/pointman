@@ -579,6 +579,9 @@ class NeedRecordOut(BaseModel):
     node: str | None = Field(None, examples=["mac-m4"], description="the node it's from (its name), from its source")
     thread: str | None = Field(None, description="the thread its button opens")
     post: str | None = Field(None, description="the post its button opens")
+    workflow: str | None = Field(None, examples=["flow_12"], description="the workflow that put it there: a "
+                                                                          "needs_you step's card, a draft waiting, or "
+                                                                          "its failing")
 
 
 class NeedSeen(BaseModel):
@@ -1885,7 +1888,8 @@ class Ref(BaseModel):
     resolved for whoever reads it."""
     kind: str = Field(examples=["agent"], description="person | agent | channel | thread | post | item | project | "
                                                       "milestone | sprint | label | file | node | machine | run | "
-                                                      "extension | pane | workflow | secret | link")
+                                                      "extension | pane | workflow | workflow_run | secret | "
+                                                      "link")
     id: str = Field(examples=["mem_7"], description="stable, while refs, handles and titles change")
     label: str = Field(examples=["@loupe"], description="what to show, as it is now; for no_access, only what was "
                                                        "written, never a title")

@@ -274,6 +274,10 @@ message ObjectId {
     SprintId sprint = 12;
     MachineId machine = 13;
     RunId run = 14;
+    // A workflow: pointman://workflow/flow_N (MB-657).
+    WorkflowId workflow = 15;
+    // One of a workflow's runs: pointman://workflow/flow_N?run=flowrun_N, which opens its log (MB-657).
+    WorkflowRunId workflow_run = 16;
     string url = 30;  // a link outside Pointman
   }
 }

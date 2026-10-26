@@ -8,6 +8,7 @@ import "pointman/v1/conversations.proto";
 import "pointman/v1/files.proto";
 import "pointman/v1/people.proto";
 import "pointman/v1/projects.proto";
+import "pointman/v1/workflows.proto";
 
 // One error shape for the API, MCP and the CLI: a code to act on, words to show, and where.
 message Error {
@@ -53,4 +54,6 @@ message Linked {
   repeated ProjectSummary projects = 6;
   repeated EpicSummary epics = 7;
   repeated TaskSummary tasks = 8;
+  repeated WorkflowSummary workflows = 9;
+  repeated WorkflowRunSummary workflow_runs = 10;
 }
