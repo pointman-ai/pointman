@@ -1,7 +1,11 @@
 import AVFoundation
 import CoreImage
 import XCTest
+#if os(macOS)
+@testable import Message_Board
+#else
 @testable import MessageBoard
+#endif
 
 /// The camera in a call (VOICE-36; Panes/CallCamera.swift): its pace, its size, its JPEG, and frames through its tap as a
 /// camera would hand them over. No camera here: the simulator has none, and the tests never ask for one.
@@ -34,8 +38,9 @@ final class CallCameraTests: XCTestCase {
             if pace.take(t) { kept.append(t) }
             t += 0.007 + Double(Int(t * 1000) % 33) / 1000
         }
-        for start in kept {
-            XCTAssertLessThanOrEqual(kept.filter { $0 >= start && $0 < start + 1 }.count, 5, "from \(start)")
+        XCTAssertGreaterThan(kept.count, 40, "and close to 5 a second")
+        for start in kept {                                                // within the 2 ms of jitter it allows for
+            XCTAssertLessThanOrEqual(kept.filter { $0 >= start && $0 < start + 1 - CallCameraPace.jitter }.count, 5, "from \(start)")
         }
     }
 
@@ -126,7 +131,12 @@ final class CallCameraTests: XCTestCase {
         let squeezed = try XCTUnwrap(CallCameraJPEG.encode(image, capturedMs: 1, context: context, most: best.jpeg.count - 1))
         XCTAssertLessThan(squeezed.jpeg.count, best.jpeg.count)
         XCTAssertTrue((squeezed.width, squeezed.height) == (1280, 720))
-        // none fits: nothing goes, rather than a frame that ends the path
+        // no quality fits at full size: it goes smaller rather than not at all
+        let smaller = try XCTUnwrap(CallCameraJPEG.encode(image, capturedMs: 1, context: context, most: best.jpeg.count / 6))
+        XCTAssertLessThan(smaller.width, 1280)
+        XCTAssertEqual(Double(smaller.width) / Double(smaller.height), 1280.0 / 720, accuracy: 0.02)
+        XCTAssertLessThanOrEqual(smaller.jpeg.count, best.jpeg.count / 6)
+        // nothing fits even at half: nothing goes, rather than a frame that ends the path
         XCTAssertNil(CallCameraJPEG.encode(image, capturedMs: 1, context: context, most: 1000))
     }
 
@@ -160,6 +170,13 @@ final class CallCameraTests: XCTestCase {
         CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: buffer, formatDescription: try XCTUnwrap(format),
                                                  sampleTiming: &timing, sampleBufferOut: &out)
         return try XCTUnwrap(out)
+    }
+
+    private final class Said: @unchecked Sendable {
+        let lock = NSLock()
+        var words: [String] = []
+        func add(_ w: String) { lock.withLock { words.append(w) } }
+        var all: [String] { lock.withLock { words } }
     }
 
     private final class Got: @unchecked Sendable {
@@ -215,13 +232,13 @@ final class CallCameraTests: XCTestCase {
         guard AVCaptureDevice.authorizationStatus(for: .video) != .authorized else { return }
         let camera = CallCamera(device: CallCameraDevice(id: "none", name: "Stand-in", facing: .front))
         let said = Got()
-        var why: [String] = []
-        camera.start({ said.add($0) }, failed: { w in MainActor.assumeIsolated { why.append(w) } })
-        XCTAssertEqual(why, [CallCameraProblem.refused.words])
+        let why = Said()
+        camera.start({ said.add($0) }, failed: { why.add($0) })
+        XCTAssertEqual(why.all, [CallCameraProblem.refused.words])
         XCTAssertFalse(camera.running)
         XCTAssertEqual(camera.problem, CallCameraProblem.refused.words)
         camera.stop()                                                             // stopping again says nothing more
-        XCTAssertEqual(why.count, 1)
+        XCTAssertEqual(why.all.count, 1)
         XCTAssertTrue(said.all.isEmpty)
     }
 

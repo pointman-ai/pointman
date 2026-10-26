@@ -27,24 +27,41 @@ struct CallCameraDevice: Identifiable, Equatable, Sendable {
 }
 
 /// At most `fps` frames a second, at a steady rate: a frame captured sooner than 1/fps after the last one kept is
-/// passed over. Times are seconds on any one clock.
+/// passed over, and so is one that would make `fps` + 1 within a second. Times are seconds on any one clock; 2 ms of a
+/// camera clock's jitter either way is allowed for.
 struct CallCameraPace {
     let every: Double
+    let fps: Int
     private(set) var last: Double?
+    /// the times of the last `fps` kept, oldest first
+    private var kept: [Double] = []
+
+    static let jitter = 0.002
 
     init(fps: Double = CallCameraJPEG.fps) {
         every = 1 / fps
+        self.fps = Int(fps.rounded())
     }
 
     /// whether the frame captured at `t` goes; one that goes is the last from then on
     mutating func take(_ t: Double) -> Bool {
-        // a hair under the period, so a 10-a-second camera's every other frame isn't lost to its clock's jitter
-        if let last, t - last < every - 0.002, t >= last { return false }
+        if let last, t >= last {
+            // a hair under the period, so a 10-a-second camera's every other frame isn't lost to its clock's jitter
+            if t - last < every - Self.jitter { return false }
+            if kept.count >= fps, t - kept[0] < 1 - Self.jitter { return false }
+        } else if last != nil {
+            kept = []                                                  // a clock that went back: start over
+        }
         last = t
+        kept.append(t)
+        if kept.count > fps { kept.removeFirst(kept.count - fps) }
         return true
     }
 
-    mutating func reset() { last = nil }
+    mutating func reset() {
+        last = nil
+        kept = []
+    }
 }
 
 /// A camera frame as it goes up (call-video.md, "The wire"): scaled so its long edge is at most 1280 px, one JPEG.
@@ -68,26 +85,34 @@ enum CallCameraJPEG {
         return scale >= 1 ? (w, h) : (even(Double(w) * scale), even(Double(h) * scale))
     }
 
-    /// `image` scaled to fit and encoded, the first quality whose JPEG fits a share frame; nil when none does
+    /// `image` scaled to fit and encoded, the first quality whose JPEG fits a share frame; a picture too dense to fit
+    /// at any quality goes again smaller, down to half its size; nil when nothing fits even then
     static func encode(_ image: CIImage, capturedMs: UInt64, context: CIContext, longest: Int = longest,
                        most: Int = most) -> CallShareImage? {
         let w = Int(image.extent.width.rounded()), h = Int(image.extent.height.rounded())
-        let size = fit(w, h, longest: longest)
-        guard size.width > 0 else { return nil }
-        var scaled = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
-        if size.width != w || size.height != h {
-            scaled = scaled.samplingLinear()
-                .transformed(by: CGAffineTransform(scaleX: CGFloat(size.width) / CGFloat(w), y: CGFloat(size.height) / CGFloat(h)))
-                .cropped(to: CGRect(x: 0, y: 0, width: size.width, height: size.height))
-        }
+        let full = fit(w, h, longest: longest)
+        guard full.width > 0 else { return nil }
+        let origin = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
         let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        for q in qualities {
-            let options = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): q]
-            guard let jpeg = context.jpegRepresentation(of: scaled, colorSpace: space, options: options) else { return nil }
-            if jpeg.count <= most { return CallShareImage(jpeg: jpeg, width: size.width, height: size.height, capturedMs: capturedMs) }
+        for shrink in smaller {
+            let size = fit(w, h, longest: Int(Double(max(full.width, full.height)) * shrink))
+            var scaled = origin
+            if size.width != w || size.height != h {
+                scaled = origin.samplingLinear()
+                    .transformed(by: CGAffineTransform(scaleX: CGFloat(size.width) / CGFloat(w), y: CGFloat(size.height) / CGFloat(h)))
+                    .cropped(to: CGRect(x: 0, y: 0, width: size.width, height: size.height))
+            }
+            for q in qualities {
+                let options = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): q]
+                guard let jpeg = context.jpegRepresentation(of: scaled, colorSpace: space, options: options) else { return nil }
+                if jpeg.count <= most { return CallShareImage(jpeg: jpeg, width: size.width, height: size.height, capturedMs: capturedMs) }
+            }
         }
         return nil
     }
+
+    /// the sizes tried in turn, of the fitted one, once no quality fits
+    static let smaller: [Double] = [1, 0.75, 0.5]
 }
 
 /// Why the camera couldn't start, or stopped: in words for the call's line.
