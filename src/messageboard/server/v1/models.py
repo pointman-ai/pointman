@@ -1341,8 +1341,12 @@ class NodeAgentRegistration(AgentRegistration):
 
 
 class NodeLiveSession(BaseModel):
-    """A node starting an agent's live session in a voice call (VOICE-6, docs/dev/call.md "Live sessions")."""
-    pane: str = Field(examples=["pane_40"], description="the open call pane on this machine the agent joins")
+    """A node starting an agent's live session in a voice call (VOICE-6, docs/dev/call.md "Live sessions"): in a call
+    pane on this machine, or in a call hosted on another machine, its words relayed (VOICE-23). Exactly one."""
+    pane: str | None = Field(None, examples=["pane_40"], description="the open call pane on this machine the agent joins")
+    call: str | None = Field(None, examples=["call_12"], pattern=r"^call_[1-9][0-9]*$",
+                             description="a live call hosted on another machine, which the agent was asked into "
+                                         "(VOICE-23): its words go through core's call relay")
     thread: int = Field(examples=[17032], ge=1, description="the thread the call is in: its first post, or any in it")
 
 

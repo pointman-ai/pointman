@@ -116,7 +116,8 @@ def test_start_posts_the_card_then_asks_the_node(core):
     assert card["call"]["value"] == cid and card["thread"]["value"] == thr
     [job] = jobs(core, "call.start")
     assert job["machine"] == "studio" and job["params"] == {"call": cid, "workspace": "ws_1", "thread": thr,
-                                                            "agents": ["cairn"], "started_by": "james"}
+                                                            "agents": ["cairn"], "started_by": "james",
+                                                            "wait_for_people": 60}     # a person's: 60 s (VOICE-25)
     # one live call a thread: the second is refused with the live one
     r = c.post(f"{WS}/calls:start", headers=core["james"], json={"thread": {"value": thr}})
     assert r.status_code == 409 and r.json()["error"]["call"]["id"]["value"] == cid

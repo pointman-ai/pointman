@@ -3292,6 +3292,8 @@ CREATE TABLE IF NOT EXISTS calls (
     transcript bigint,
     transcript_file bigint
 );
+-- an agent's own call (VOICE-25): its seat joins once the run it started the call from ends (calls.tick)
+ALTER TABLE calls ADD COLUMN IF NOT EXISTS starter_waits boolean NOT NULL DEFAULT false;
 CREATE UNIQUE INDEX IF NOT EXISTS calls_one_live ON calls(thread_id) WHERE state <> 'ended';
 CREATE INDEX IF NOT EXISTS calls_workspace ON calls(workspace_id, id);
 CREATE INDEX IF NOT EXISTS calls_open ON calls(machine) WHERE state <> 'ended';
