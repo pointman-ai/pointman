@@ -1137,6 +1137,14 @@ struct GanttNameRow: View, Equatable {
         return "\(prefix)_\(n)"
     }
 
+    /// What ⌥⌘L lists for a picked row on the Mac (MB-660; loupe, 22629 [22787]): the task or epic itself, then the
+    /// references its card's ⌥⌘L lists (a selected board card's), each that opens.
+    static func targets(_ row: GanttRow, _ model: AppModel) -> [RefTarget] {
+        guard let item = row.item else { return [] }
+        let own = row.ref.map { [RefTarget(model.look(task: $0), Ref.item($0))] } ?? []
+        return own + model.references(of: item.id).compactMap { r in r.url.map { RefTarget(r.name, $0, symbol: r.symbol) } }
+    }
+
     /// The same row needs no new body when only the zoom or the scroll changed (its actions are made anew each
     /// time, so SwiftUI can't tell they're the same); what's picked out reaches it through `focus`.
     static func == (a: GanttNameRow, b: GanttNameRow) -> Bool {
@@ -1252,6 +1260,7 @@ struct GanttNameRow: View, Equatable {
             .accessibilityLabel([row.ref, row.title].compactMap { $0 }.joined(separator: ", "))
             .accessibilityIdentifier("gantt-row-\(row.ref ?? row.id)")
             .contextMenu { if row.kind == .task, let item = row.item { TaskCloseItems(item: item) } }   // a task's menu (MB-627)
+            .refTargets(row.ref ?? row.title, Self.targets(row, model), live: focus.picked == row.id)   // ⌥⌘L on the picked row (MB-660)
         }
     }
 }
