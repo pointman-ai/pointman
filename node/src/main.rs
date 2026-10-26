@@ -1373,6 +1373,9 @@ async fn run(a: RunArgs) -> Result<()> {
         &socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),
     ));
     terminals.add_also(file_offers.also());
+    // agents' words in calls across machines, direct between the two nodes on it (callrelay.rs, VOICE-28)
+    call_relay.set_direct(callrelay::iroh::IrohDirect::new(terminals.clone()));
+    terminals.add_also(callrelay::iroh::also(std::sync::Arc::downgrade(&call_relay)));
     terminals.start();
     // video panes' frames go on terminals' direct paths (docs/dev/video.md)
     if let Some(x) = &extensions {

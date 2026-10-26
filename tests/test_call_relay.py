@@ -3,7 +3,10 @@ starting calls (VOICE-25). The call's node (studio) keeps every sound; an agent 
 on nixos) runs its live session on its own node, and only its words travel as `call_relay` frames through core,
 which checks each one and keeps none of them."""
 
+import base64
 import json
+import logging
+import os
 import time
 
 import pytest
@@ -154,6 +157,44 @@ def test_an_agent_node_takes_its_part_by_call_relay_not_call_start(core):  # noq
         got = received(host)
         assert (got["op"], got["reason"], got["error"]) == ("left", "unreachable", "nixos's node isn't on the stream")
     assert c.app.state.ctx.streams.calls.sessions == {}
+
+
+def test_core_passes_the_direct_path_and_secret_on_whole_keeps_neither_and_drops_hello_and_ack(core, caplog):  # noqa: F811
+    """VOICE-28: the host's join carries its direct path and the session's secret, and each frame its n. Core passes
+    them to the agent's node as sent and keeps none of them, in a log line or a row. hello and ack go on the direct
+    stream between the two nodes only: through core they're dropped with a log line, never answered with left (which
+    would end the session), and the session carries on."""
+    caplog.set_level(logging.DEBUG)
+    c = core["c"]
+    cid = far_call(core)
+    secret = os.urandom(32)
+    b64 = base64.b64encode(secret).decode()
+    direct = {"port": 7431, "addrs": ["192.168.1.20"], "iroh": "k3jd8s2l", "relay": "https://euw1-1.relay.iroh.network/"}
+    with stream(c, core["mac"], hosting(cid)) as host, stream(c, core["nixos"], FAR) as far:
+        host.send_json(relay(cid, "cairn", "join", n=1, effort="low", direct=direct, secret=b64))
+        assert received(far) == {"call": cid, "agent": "cairn", "op": "join", "n": 1, "effort": "low",
+                                 "direct": direct, "secret": b64}
+        far.send_json(relay(cid, "cairn", "joined", n=1, live="run_7"))
+        assert received(host) == {"call": cid, "agent": "cairn", "op": "joined", "n": 1, "live": "run_7"}
+        far.send_json(relay(cid, "cairn", "hello", secret=b64))                     # misrouted: dropped, no answer
+        far.send_json(relay(cid, "cairn", "ack", acked=1))
+        host.send_json(relay(cid, "cairn", "ack", acked=1))
+        host.send_json(relay(cid, "cairn", "say", n=2, text="Still there?"))       # no left came: it goes on, both ways
+        assert received(far) == {"call": cid, "agent": "cairn", "op": "say", "n": 2, "text": "Still there?"}
+        far.send_json(relay(cid, "cairn", "text", n=2, seq=0, text="Still here"))
+        assert received(host) == {"call": cid, "agent": "cairn", "op": "text", "n": 2, "seq": 0, "text": "Still here"}
+    dropped = [r.getMessage() for r in caplog.records if "through core: dropped" in r.getMessage()]
+    assert [m.split(" sent ")[1].split(" ")[0] for m in dropped] == ["hello", "ack", "ack"]
+    assert "connected as" in caplog.text                                               # the log was caught
+    assert b64 not in caplog.text and secret.hex() not in caplog.text
+    tables = sql(core, "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() "
+                       "AND table_type = 'BASE TABLE'")
+    assert len(tables) > 20
+    for t in tables:
+        name = t["table_name"]
+        kept = sql(core, f'SELECT count(*) AS n FROM "{name}" r WHERE r::text LIKE ? OR r::text LIKE ?',
+                   (f"%{b64}%", f"%{secret.hex()}%"))
+        assert kept[0]["n"] == 0, name
 
 
 def live(c, headers, handle, machine, **body):
