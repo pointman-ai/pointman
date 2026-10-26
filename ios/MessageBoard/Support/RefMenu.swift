@@ -26,8 +26,25 @@ struct RefTarget: Hashable {
 
     /// a channel's threads; a DM by its people's names
     static func channel(_ id: Int, name: String) -> RefTarget {
-        RefTarget(name.hasPrefix("#") || name.isEmpty ? (name.isEmpty ? "channel \(id)" : name) : name,
-                  URL(string: "pointman://channel/\(id)")!, symbol: "number")
+        RefTarget(name.isEmpty ? "channel \(id)" : name, URL(string: "pointman://channel/\(id)")!, symbol: "number")
+    }
+
+    /// a machine and its node, by name, with its state when the app knows it (Ref.machine once refchip's is in)
+    static func machine(_ name: String) -> RefTarget {
+        RefTarget(name, URL(string: "pointman://machine/\(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name)")!,
+                  symbol: "desktopcomputer")
+    }
+
+    /// a run, by its id (Ref.run once refchip's is in)
+    static func run(_ id: Int) -> RefTarget {
+        RefTarget("run_\(id)", URL(string: "pointman://run/run_\(id)")!, symbol: "figure.walk.motion")
+    }
+
+    /// an extension, by its id (Ref.ext once refchip's is in); a publisher's "jamescalam/youtube" by its own part
+    static func ext(_ id: String) -> RefTarget {
+        let own = id.split(separator: "/").last.map(String.init) ?? id
+        return RefTarget(own, URL(string: "pointman://extension/\(own.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? own)")!,
+                         symbol: "puzzlepiece.extension")
     }
 
     /// a thread, by its title
@@ -107,4 +124,26 @@ struct RefMenuItems: View {
             } label: { Label("Open \(target.title)", systemImage: target.symbol) }
         }
     }
+}
+
+/// Links in a sheet or a popover go where they say with it out of the way first, rather than opening behind it: a
+/// post's links (openURL) and RefLinks (closeCardSheet) alike (MB-660).
+struct LinksLeaveSheet: ViewModifier {
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.openURL, OpenURLAction { url in
+                dismiss()
+                openURL(url)
+                return .handled
+            })
+            .environment(\.closeCardSheet) { dismiss() }
+    }
+}
+
+extension View {
+    /// its links leave the sheet or popover it's in (LinksLeaveSheet)
+    func linksLeaveSheet() -> some View { modifier(LinksLeaveSheet()) }
 }

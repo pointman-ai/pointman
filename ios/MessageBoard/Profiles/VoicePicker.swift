@@ -188,12 +188,20 @@ struct VoicePicker: View {
                     row(v).contentShape(Rectangle()).onTapGesture { pick(v.id) }
                 }
             } header: {
-                Text("Voices on \(agent.machine ?? "its machine")")
+                Text(voicesOn).linksLeaveSheet()
             } footer: {
                 Text(readOnly ? "Owners and admins pick its voice." : "▶ plays a sample. Tap a voice to give it to @\(agent.handle).")
             }
         }
         #endif
+    }
+
+    /// "Voices on mac-m4", the machine opening its page (MB-660)
+    private var voicesOn: AttributedString {
+        guard let machine = agent.machine else { return AttributedString("Voices on its machine") }
+        var name = AttributedString(machine)
+        name.link = RefTarget.machine(machine).url
+        return AttributedString("Voices on ") + name
     }
 
     /// One voice: play, its name, accent and gender, then who has it, or a check for the agent's own.
@@ -209,7 +217,10 @@ struct VoicePicker: View {
             .opacity(owner == nil ? 1 : 0.5)
             Spacer(minLength: Space.s)
             if let owner {
-                Text("@\(owner) has it").font(.caption).foregroundStyle(.secondary)
+                RefLink(Ref.member(owner)) {          // who has it: their profile (MB-660)
+                    (Text("@\(owner)").foregroundStyle(Tone.new) + Text(" has it").foregroundStyle(.secondary)).font(.caption)
+                }
+                .linksLeaveSheet()
             } else if current {
                 Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(.tint).accessibilityLabel("Its voice now")
             }

@@ -450,7 +450,10 @@ struct TodayPaneSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.m) {
             HStack {
-                Text(section.title ?? pane.ext).font(.headline)
+                RefLink(RefTarget.ext(pane.ext).url) { Text(section.title ?? pane.ext).font(.headline) }   // its extension (MB-660)
+                    #if os(macOS)
+                    .help("Open the \(pane.ext) extension")
+                    #endif
                 Spacer()
                 Button("Open", action: open)
                     .font(.subheadline.weight(.semibold)).foregroundStyle(Tone.new)
@@ -486,7 +489,19 @@ struct TodayPaneSheet: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                if let ext = section.pane?.ext {           // the extension it's from, beside its title (MB-660)
+                    ToolbarItem(placement: .navigation) {
+                        RefLink(RefTarget.ext(ext).url) { Image(systemName: "puzzlepiece.extension") }
+                            .accessibilityLabel("Open the \(ext) extension")
+                            #if os(macOS)
+                            .help("Open the \(ext) extension")
+                            #endif
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .environment(\.closeCardSheet) { dismiss() }      // what it opens isn't behind it
         }
         #if os(macOS)
         .frame(minWidth: 520, minHeight: 480)
@@ -667,7 +682,14 @@ struct TodayDoneRow: View {
 
     var body: some View {
         HStack(spacing: Space.m) {
-            Avatar(member: face, size: 28)
+            if let face {                       // the agent's profile, a tap of its own inside the line's (MB-660)
+                RefLink(Ref.member(face.handle)) { Avatar(member: face, size: 28) }
+                    #if os(macOS)
+                    .help("Open \(face.name)'s profile")
+                    #endif
+            } else {
+                Avatar(member: face, size: 28)
+            }
             Text(title).font(.subheadline).lineLimit(1)
             Spacer(minLength: Space.s)
             if let at {
@@ -732,6 +754,11 @@ struct WorkingNowSheet: View {
         run.threadId.map { .thread($0, focus: run.triggerMessageId) } ?? .profile(run.handle.lowercased())
     }
 
+    /// What a row names, for its menu and the selection's references (MB-660): the agent, its run, its thread.
+    static func refs(_ run: AgentRun) -> [RefTarget] {
+        [.member(run.handle, name: run.name), .run(run.id)] + (run.threadId.map { [.thread($0, title: nil)] } ?? [])
+    }
+
     /// One run per agent at work, newest first.
     static func oneEach(_ runs: [AgentRun]) -> [AgentRun] {
         var seen = Set<String>()
@@ -749,19 +776,27 @@ struct WorkingNowSheet: View {
                         open(Self.route(run))
                     } label: {
                         HStack(spacing: Space.m) {
-                            Avatar(member: model.members.first { $0.handle == run.handle }, size: 34)
+                            // the agent, its face and name each opening its profile (MB-660); the row, its thread
+                            RefLink(Ref.member(run.handle)) { Avatar(member: model.members.first { $0.handle == run.handle }, size: 34) }
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(run.name).font(.body.weight(.semibold)).lineLimit(1)
+                                RefLink(Ref.member(run.handle)) { Text(run.name).font(.body.weight(.semibold)).lineLimit(1) }
                                 Text(run.headline).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                             }
                             Spacer(minLength: Space.s)
-                            Text(run.detail).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            RefLink(RefTarget.run(run.id).url) {      // how long and how far: the run itself
+                                Text(run.detail).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            }
+                            #if os(macOS)
+                            .help("Open the run")
+                            #endif
                         }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .contextMenu { RefMenuItems(Self.refs(run)) }
                 }
             }
+            .environment(\.closeCardSheet) { dismiss() }      // what a link opens isn't behind the sheet
             .navigationTitle("Agents at work")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
