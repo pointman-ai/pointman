@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 231)
+        XCTAssertEqual(keys.actions.count, 232)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -178,6 +178,8 @@ final class KeysTests: XCTestCase {
             // a channel's next mention of you, as its @N badge opens it (MB-610, thread 2141): @; a selected post's poster
             // (P for profile) and the post it answers (U for up, as ⌥⌘U goes up to a side thread's post)
             "sidebar.mention": ["shift+2"], "post.author": ["p"], "post.replied_to": ["u"],
+            // the workflow a selected post links to, as its chip opens it (MB-657, thread 22629): W for workflow
+            "post.workflow": ["w"],
             // an agent's voice picker (VOICE-8, thread 17032 [18842]): ⌥⌘V opens it from the agent's profile ([19139]); ↑↓ (and
             // Neovim's j/k) through the voices, Space plays, ↩ picks, ⌥←/→ the speed, Esc closes
             "profile.choose_voice": ["opt+cmd+v"],

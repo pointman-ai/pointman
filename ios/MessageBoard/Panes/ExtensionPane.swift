@@ -34,10 +34,10 @@ struct ExtensionPane: View {
                 Self.line(words)                        // core turned this app's stream down: it needs an update
             } else if showsPane, let pane {
                 PaneView(pane: pane, connected: hub?.connected ?? false)
-            } else if refused {
-                Self.line("The \(request.ext) extension can't show this.")
+            } else if refused {           // the extension named opens its page (MB-660)
+                Self.line(RefLinks.linked("The \(request.ext) extension can't show this.", [(request.ext, Ref.ext(request.ext))]))
             } else if failed || hub == nil || pane?.unopened == true {
-                Self.line("No node runs the \(request.ext) extension.")
+                Self.line(RefLinks.linked("No node runs the \(request.ext) extension.", [(request.ext, Ref.ext(request.ext))]))
             } else if let seen = hub?.preview(request) {
                 PaneView(pane: seen)                    // as it showed last here, inputs off, while core answers
             } else {
@@ -67,7 +67,9 @@ struct ExtensionPane: View {
     }
 
     /// The one plain line in place of a pane.
-    static func line(_ words: String) -> some View {
+    static func line(_ words: String) -> some View { line(AttributedString(words)) }
+
+    static func line(_ words: AttributedString) -> some View {
         Text(words)
             .font(.callout).foregroundStyle(.secondary)
             .multilineTextAlignment(.center)

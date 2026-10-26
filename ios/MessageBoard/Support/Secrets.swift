@@ -779,7 +779,14 @@ struct SecretRequestCard: View {
         let open = request.isOpen && !stored
         VStack(alignment: .leading, spacing: 6) {
             Label {
-                Text(request.name).font(.callout.monospaced().weight(.semibold)).textSelection(.enabled)
+                if open {
+                    Text(request.name).font(.callout.monospaced().weight(.semibold)).textSelection(.enabled)
+                } else {                                    // stored: the vault, at it (MB-660)
+                    RefLink(Ref.secret(request.name)) {
+                        Text(request.name).font(.callout.monospaced().weight(.semibold))
+                    }
+                    .help("Open \(request.name) in the vault")
+                }
             } icon: {
                 Image(systemName: open ? "key.fill" : "checkmark.seal.fill")
             }
@@ -789,7 +796,8 @@ struct SecretRequestCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !open {
-                Text("In the vault for @\(request.by)\(storer.map { ", stored by \($0)" } ?? "")")
+                Text(PeopleLinks.linked("In the vault for @\(request.by)\(storer.map { ", stored by \($0)" } ?? "")",
+                                        [("@\(request.by)", request.by)] + (storerHandle.map { [(storer ?? "", $0)] } ?? [])))
                     .font(.caption).foregroundStyle(.secondary)
             } else if model.me?.isAgent == false {           // people store secrets; agents ask
                 Button { draft = Self.draft(for: request, post: message.id, thread: message.threadId ?? message.id) } label: {
@@ -797,7 +805,7 @@ struct SecretRequestCard: View {
                 }
                 .buttonStyle(.borderedProminent).tint(Tone.warm)
                 .accessibilityIdentifier("secret-request-add")
-                Text("Sealed on this device. @\(request.by) never sees the value.")
+                Text(PeopleLinks.linked("Sealed on this device. @\(request.by) never sees the value.", [("@\(request.by)", request.by)]))
                     .font(.caption).foregroundStyle(.secondary)
             } else {
                 Text("Waiting for a person to add it").font(.caption).foregroundStyle(.secondary)
@@ -814,6 +822,12 @@ struct SecretRequestCard: View {
         if stored { return "you" }
         guard let by = request.storedBy else { return nil }
         return by == model.me?.handle ? "you" : "@" + by
+    }
+
+    /// whose profile "stored by @…" opens: not yours
+    private var storerHandle: String? {
+        guard !stored, let by = request.storedBy, by != model.me?.handle else { return nil }
+        return by
     }
 
     static func draft(for request: SecretRequest, post: Int, thread: Int) -> SecretDraft {

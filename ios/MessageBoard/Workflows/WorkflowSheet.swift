@@ -1028,16 +1028,16 @@ struct WorkflowSwitchOnSummary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.m) {
             Text("Switch on \(editor.title)?").font(.title3.weight(.semibold))
-            Text(editor.accepting
+            Text(WorkflowValueLinks.linked(editor.accepting
                  ? "This is @\(editor.savedBy ?? "an agent")'s draft. Every step, with a sample event; switched on, it runs as you."
-                 : "Every step, with a sample event. Switched on, it runs as you.")
+                 : "Every step, with a sample event. Switched on, it runs as you."))
                 .font(.callout).foregroundStyle(.secondary)
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.s) {
                     ForEach(Array(editor.stepLines.enumerated()), id: \.offset) { n, line in
                         HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                             Text("\(n + 1).").font(.callout.monospacedDigit()).foregroundStyle(.secondary).frame(width: 24, alignment: .trailing)
-                            Text(line).font(.callout).textSelection(.enabled)
+                            Text(WorkflowValueLinks.linked(line)).font(.callout).textSelection(.enabled)   // its @agents and ids open (MB-660)
                         }
                         .accessibilityIdentifier("workflow-summary-step-\(n + 1)")
                     }
@@ -1309,6 +1309,26 @@ struct WorkflowLogPage: View {
     @State private var graphState = WorkflowGraphState()
 
     var body: some View {
+        ScrollViewReader { proxy in
+            log
+                .onChange(of: shown, initial: true) { _, run in    // the run a link asked for (MB-657): there, unfolded
+                    guard let run else { return }
+                    open.insert(run)
+                    if editor.traces[run] != nil { picked = run }
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(150))      // laid out first
+                        withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo("workflow-run-\(run)", anchor: .top) }
+                    }
+                }
+        }
+    }
+
+    /// the run a link asked for, once the Log has it
+    private var shown: Int? {
+        editor.runShown.flatMap { n in editor.runs.contains { $0.id == n } ? n : nil }
+    }
+
+    private var log: some View {
         VStack(alignment: .leading, spacing: Space.m) {
             Text(summary).font(.callout).foregroundStyle(.secondary).accessibilityIdentifier("workflow-log-summary")
             if editor.runs.isEmpty {
@@ -1385,6 +1405,10 @@ struct WorkflowLogPage: View {
         .padding(Space.m)
         .background(.background.opacity(0.7), in: RoundedRectangle(cornerRadius: Radius.card))
         .overlay(alignment: .leading) { if run.failed { Rectangle().fill(Tone.needsYou).frame(width: 3) } }
+        .overlay {          // the run its link opened
+            if editor.runShown == run.id { RoundedRectangle(cornerRadius: Radius.card).stroke(Tone.working, lineWidth: 2) }
+        }
+        .id("workflow-run-\(run.id)")
         .accessibilityIdentifier("workflow-run-\(run.id)")
     }
 
