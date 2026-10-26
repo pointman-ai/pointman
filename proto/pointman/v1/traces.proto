@@ -65,6 +65,22 @@ message RunEvent {
   }
 }
 
+// A thread's (or a run's) agent work as a waterfall, from core (MB-669): GetTrace's answer.
+message Trace {
+  option (google.api.resource) = { type: "pointman.ai/Trace" pattern: "workspaces/{workspace}/trace" };
+  WaterfallView view = 1;
+}
+
+// A run's whole log, gzipped, kept in the workspace's bytes (MB-669): what its events' cut text leaves out.
+message RunLog {
+  option (google.api.resource) = { type: "pointman.ai/RunLog" pattern: "workspaces/{workspace}/runs/{run}/log" };
+  RunId run = 1;
+  string sha256 = 2 [(buf.validate.field).string.pattern = "^[0-9a-f]{64}$"];
+  // Its size, gzipped.
+  int64 bytes = 3 [(buf.validate.field).int64.gte = 0];
+  google.protobuf.Timestamp attached_at = 4;
+}
+
 message TracesView {
   // How far back it lists.
   int32 days = 1 [(buf.validate.field).int32 = {gte: 1, lte: 366}];
@@ -76,7 +92,9 @@ message TracesView {
   // id.
   repeated Row items = 4 [(buf.validate.field).repeated.max_items = 1000];
 
+  // A thread's trace in the list: core's routes for the traces list and search come from its pattern (MB-669).
   message Row {
+    option (google.api.resource) = { type: "pointman.ai/TraceRow" pattern: "workspaces/{workspace}/traces/{trace}" plural: "traces" };
     string id = 1 [(buf.validate.field).string = {min_len: 1, max_len: 128}];
     ThreadId thread = 2;
     string title = 3;

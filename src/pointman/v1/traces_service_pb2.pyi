@@ -6,7 +6,6 @@ from pointman.v1 import common_pb2 as _common_pb2
 from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
 from pointman.v1 import traces_pb2 as _traces_pb2
-from pointman.v1 import waterfall_pb2 as _waterfall_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import message as _message
@@ -62,10 +61,10 @@ class AttachRunLogRequest(_message.Message):
     def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., run: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., sha256: _Optional[str] = ...) -> None: ...
 
 class AttachRunLogResponse(_message.Message):
-    __slots__ = ("bytes",)
-    BYTES_FIELD_NUMBER: _ClassVar[int]
-    bytes: int
-    def __init__(self, bytes: _Optional[int] = ...) -> None: ...
+    __slots__ = ("log",)
+    LOG_FIELD_NUMBER: _ClassVar[int]
+    log: _traces_pb2.RunLog
+    def __init__(self, log: _Optional[_Union[_traces_pb2.RunLog, _Mapping]] = ...) -> None: ...
 
 class GetTraceRequest(_message.Message):
     __slots__ = ("workspace", "thread", "run", "since", "until", "compact")
@@ -86,8 +85,8 @@ class GetTraceRequest(_message.Message):
 class GetTraceResponse(_message.Message):
     __slots__ = ("trace",)
     TRACE_FIELD_NUMBER: _ClassVar[int]
-    trace: _waterfall_pb2.WaterfallView
-    def __init__(self, trace: _Optional[_Union[_waterfall_pb2.WaterfallView, _Mapping]] = ...) -> None: ...
+    trace: _traces_pb2.Trace
+    def __init__(self, trace: _Optional[_Union[_traces_pb2.Trace, _Mapping]] = ...) -> None: ...
 
 class ListTracesRequest(_message.Message):
     __slots__ = ("workspace", "days", "agent", "page")

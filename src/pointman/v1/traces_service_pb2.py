@@ -28,10 +28,9 @@ from pointman.v1 import common_pb2 as pointman_dot_v1_dot_common__pb2
 from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
 from pointman.v1 import options_pb2 as pointman_dot_v1_dot_options__pb2
 from pointman.v1 import traces_pb2 as pointman_dot_v1_dot_traces__pb2
-from pointman.v1 import waterfall_pb2 as pointman_dot_v1_dot_waterfall__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n pointman/v1/traces_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18pointman/v1/common.proto\x1a\x15pointman/v1/ids.proto\x1a\x19pointman/v1/options.proto\x1a\x18pointman/v1/traces.proto\x1a\x1bpointman/v1/waterfall.proto\"\xdf\x01\n\x14ListRunEventsRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\'\n\x03run\x18\x02 \x01(\x0b\x32\x12.pointman.v1.RunIdB\x06\xbaH\x03\xc8\x01\x01\x12<\n\x05kinds\x18\x04 \x03(\x0e\x32\x1a.pointman.v1.RunEvent.KindB\x11\xbaH\x0e\x92\x01\x0b\x10\x08\"\x07\x82\x01\x04\x10\x01 \x00\x12&\n\x04page\x18\x05 \x01(\x0b\x32\x18.pointman.v1.PageRequestJ\x04\x08\x03\x10\x04R\x05\x61\x66ter\"c\n\x15ListRunEventsResponse\x12%\n\x06\x65vents\x18\x01 \x03(\x0b\x32\x15.pointman.v1.RunEvent\x12#\n\x04page\x18\x02 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\xa2\x01\n\x16\x41ppendRunEventsRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\'\n\x03run\x18\x02 \x01(\x0b\x32\x12.pointman.v1.RunIdB\x06\xbaH\x03\xc8\x01\x01\x12\x32\n\x06\x65vents\x18\x03 \x03(\x0b\x32\x15.pointman.v1.RunEventB\x0b\xbaH\x08\x92\x01\x05\x08\x01\x10\xf4\x03\"\'\n\x17\x41ppendRunEventsResponse\x12\x0c\n\x04last\x18\x01 \x01(\x03\"\x92\x01\n\x13\x41ttachRunLogRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\'\n\x03run\x18\x02 \x01(\x0b\x32\x12.pointman.v1.RunIdB\x06\xbaH\x03\xc8\x01\x01\x12%\n\x06sha256\x18\x03 \x01(\tB\x15\xbaH\x12r\x10\x32\x0e^[0-9a-f]{64}$\"%\n\x14\x41ttachRunLogResponse\x12\r\n\x05\x62ytes\x18\x01 \x01(\x03\"\x9c\x02\n\x0fGetTraceRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\'\n\x06thread\x18\x02 \x01(\x0b\x32\x15.pointman.v1.ThreadIdH\x00\x12!\n\x03run\x18\x03 \x01(\x0b\x32\x12.pointman.v1.RunIdH\x00\x12.\n\x05since\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x01\x88\x01\x01\x12.\n\x05until\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x02\x88\x01\x01\x12\x0f\n\x07\x63ompact\x18\x06 \x01(\x08\x42\x0b\n\x02of\x12\x05\xbaH\x02\x08\x01\x42\x08\n\x06_sinceB\x08\n\x06_until\"=\n\x10GetTraceResponse\x12)\n\x05trace\x18\x01 \x01(\x0b\x32\x1a.pointman.v1.WaterfallView\"\xc5\x01\n\x11ListTracesRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x1d\n\x04\x64\x61ys\x18\x02 \x01(\x05\x42\n\xbaH\x07\x1a\x05\x18\xee\x02(\x01H\x00\x88\x01\x01\x12)\n\x05\x61gent\x18\x03 \x01(\x0b\x32\x15.pointman.v1.MemberIdH\x01\x88\x01\x01\x12&\n\x04page\x18\x04 \x01(\x0b\x32\x18.pointman.v1.PageRequestB\x07\n\x05_daysB\x08\n\x06_agent\"b\n\x12ListTracesResponse\x12\'\n\x06traces\x18\x01 \x01(\x0b\x32\x17.pointman.v1.TracesView\x12#\n\x04page\x18\x02 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\x85\x01\n\x13SearchTracesRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x19\n\x05query\x18\x02 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xf4\x03\x12&\n\x04page\x18\x03 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x8c\x03\n\x14SearchTracesResponse\x12\x33\n\x04hits\x18\x01 \x03(\x0b\x32%.pointman.v1.SearchTracesResponse.Hit\x12#\n\x04page\x18\x02 \x01(\x0b\x32\x15.pointman.v1.PageInfo\x1a\x99\x02\n\x03Hit\x12\x1f\n\x03run\x18\x01 \x01(\x0b\x32\x12.pointman.v1.RunId\x12\x0b\n\x03seq\x18\x02 \x01(\x03\x12$\n\x05\x61gent\x18\x03 \x01(\x0b\x32\x15.pointman.v1.MemberId\x12*\n\x06thread\x18\x04 \x01(\x0b\x32\x15.pointman.v1.ThreadIdH\x00\x88\x01\x01\x12&\n\x02\x61t\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12(\n\x04kind\x18\x06 \x01(\x0e\x32\x1a.pointman.v1.RunEvent.Kind\x12\x11\n\x04tool\x18\x07 \x01(\tH\x01\x88\x01\x01\x12\x19\n\x07snippet\x18\x08 \x01(\tB\x08\xbaH\x05r\x03\x18\xd8\x04\x42\t\n\x07_threadB\x07\n\x05_tool2\x9d\x04\n\x0cTraceService\x12_\n\rListRunEvents\x12!.pointman.v1.ListRunEventsRequest\x1a\".pointman.v1.ListRunEventsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12\x63\n\x0f\x41ppendRunEvents\x12#.pointman.v1.AppendRunEventsRequest\x1a$.pointman.v1.AppendRunEventsResponse\"\x05\x92\xf4\x18\x01\x03\x12Z\n\x0c\x41ttachRunLog\x12 .pointman.v1.AttachRunLogRequest\x1a!.pointman.v1.AttachRunLogResponse\"\x05\x92\xf4\x18\x01\x03\x12G\n\x08GetTrace\x12\x1c.pointman.v1.GetTraceRequest\x1a\x1d.pointman.v1.GetTraceResponse\x12M\n\nListTraces\x12\x1e.pointman.v1.ListTracesRequest\x1a\x1f.pointman.v1.ListTracesResponse\x12S\n\x0cSearchTraces\x12 .pointman.v1.SearchTracesRequest\x1a!.pointman.v1.SearchTracesResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n pointman/v1/traces_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18pointman/v1/common.proto\x1a\x15pointman/v1/ids.proto\x1a\x19pointman/v1/options.proto\x1a\x18pointman/v1/traces.proto\"\xdf\x01\n\x14ListRunEventsRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\'\n\x03run\x18\x02 \x01(\x0b\x32\x12.pointman.v1.RunIdB\x06\xbaH\x03\xc8\x01\x01\x12<\n\x05kinds\x18\x04 \x03(\x0e\x32\x1a.pointman.v1.RunEvent.KindB\x11\xbaH\x0e\x92\x01\x0b\x10\x08\"\x07\x82\x01\x04\x10\x01 \x00\x12&\n\x04page\x18\x05 \x01(\x0b\x32\x18.pointman.v1.PageRequestJ\x04\x08\x03\x10\x04R\x05\x61\x66ter\"c\n\x15ListRunEventsResponse\x12%\n\x06\x65vents\x18\x01 \x03(\x0b\x32\x15.pointman.v1.RunEvent\x12#\n\x04page\x18\x02 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\xa2\x01\n\x16\x41ppendRunEventsRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\'\n\x03run\x18\x02 \x01(\x0b\x32\x12.pointman.v1.RunIdB\x06\xbaH\x03\xc8\x01\x01\x12\x32\n\x06\x65vents\x18\x03 \x03(\x0b\x32\x15.pointman.v1.RunEventB\x0b\xbaH\x08\x92\x01\x05\x08\x01\x10\xf4\x03\"\'\n\x17\x41ppendRunEventsResponse\x12\x0c\n\x04last\x18\x01 \x01(\x03\"\x92\x01\n\x13\x41ttachRunLogRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\'\n\x03run\x18\x02 \x01(\x0b\x32\x12.pointman.v1.RunIdB\x06\xbaH\x03\xc8\x01\x01\x12%\n\x06sha256\x18\x03 \x01(\tB\x15\xbaH\x12r\x10\x32\x0e^[0-9a-f]{64}$\"8\n\x14\x41ttachRunLogResponse\x12 \n\x03log\x18\x01 \x01(\x0b\x32\x13.pointman.v1.RunLog\"\x9c\x02\n\x0fGetTraceRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\'\n\x06thread\x18\x02 \x01(\x0b\x32\x15.pointman.v1.ThreadIdH\x00\x12!\n\x03run\x18\x03 \x01(\x0b\x32\x12.pointman.v1.RunIdH\x00\x12.\n\x05since\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x01\x88\x01\x01\x12.\n\x05until\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x02\x88\x01\x01\x12\x0f\n\x07\x63ompact\x18\x06 \x01(\x08\x42\x0b\n\x02of\x12\x05\xbaH\x02\x08\x01\x42\x08\n\x06_sinceB\x08\n\x06_until\"5\n\x10GetTraceResponse\x12!\n\x05trace\x18\x01 \x01(\x0b\x32\x12.pointman.v1.Trace\"\xc5\x01\n\x11ListTracesRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x1d\n\x04\x64\x61ys\x18\x02 \x01(\x05\x42\n\xbaH\x07\x1a\x05\x18\xee\x02(\x01H\x00\x88\x01\x01\x12)\n\x05\x61gent\x18\x03 \x01(\x0b\x32\x15.pointman.v1.MemberIdH\x01\x88\x01\x01\x12&\n\x04page\x18\x04 \x01(\x0b\x32\x18.pointman.v1.PageRequestB\x07\n\x05_daysB\x08\n\x06_agent\"b\n\x12ListTracesResponse\x12\'\n\x06traces\x18\x01 \x01(\x0b\x32\x17.pointman.v1.TracesView\x12#\n\x04page\x18\x02 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\x85\x01\n\x13SearchTracesRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x19\n\x05query\x18\x02 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xf4\x03\x12&\n\x04page\x18\x03 \x01(\x0b\x32\x18.pointman.v1.PageRequest\"\x8c\x03\n\x14SearchTracesResponse\x12\x33\n\x04hits\x18\x01 \x03(\x0b\x32%.pointman.v1.SearchTracesResponse.Hit\x12#\n\x04page\x18\x02 \x01(\x0b\x32\x15.pointman.v1.PageInfo\x1a\x99\x02\n\x03Hit\x12\x1f\n\x03run\x18\x01 \x01(\x0b\x32\x12.pointman.v1.RunId\x12\x0b\n\x03seq\x18\x02 \x01(\x03\x12$\n\x05\x61gent\x18\x03 \x01(\x0b\x32\x15.pointman.v1.MemberId\x12*\n\x06thread\x18\x04 \x01(\x0b\x32\x15.pointman.v1.ThreadIdH\x00\x88\x01\x01\x12&\n\x02\x61t\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12(\n\x04kind\x18\x06 \x01(\x0e\x32\x1a.pointman.v1.RunEvent.Kind\x12\x11\n\x04tool\x18\x07 \x01(\tH\x01\x88\x01\x01\x12\x19\n\x07snippet\x18\x08 \x01(\tB\x08\xbaH\x05r\x03\x18\xd8\x04\x42\t\n\x07_threadB\x07\n\x05_tool2\x9d\x04\n\x0cTraceService\x12_\n\rListRunEvents\x12!.pointman.v1.ListRunEventsRequest\x1a\".pointman.v1.ListRunEventsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12\x63\n\x0f\x41ppendRunEvents\x12#.pointman.v1.AppendRunEventsRequest\x1a$.pointman.v1.AppendRunEventsResponse\"\x05\x92\xf4\x18\x01\x03\x12Z\n\x0c\x41ttachRunLog\x12 .pointman.v1.AttachRunLogRequest\x1a!.pointman.v1.AttachRunLogResponse\"\x05\x92\xf4\x18\x01\x03\x12G\n\x08GetTrace\x12\x1c.pointman.v1.GetTraceRequest\x1a\x1d.pointman.v1.GetTraceResponse\x12M\n\nListTraces\x12\x1e.pointman.v1.ListTracesRequest\x1a\x1f.pointman.v1.ListTracesResponse\x12S\n\x0cSearchTraces\x12 .pointman.v1.SearchTracesRequest\x1a!.pointman.v1.SearchTracesResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -64,32 +63,32 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_TRACESERVICE'].methods_by_name['AppendRunEvents']._serialized_options = b'\222\364\030\001\003'
   _globals['_TRACESERVICE'].methods_by_name['AttachRunLog']._loaded_options = None
   _globals['_TRACESERVICE'].methods_by_name['AttachRunLog']._serialized_options = b'\222\364\030\001\003'
-  _globals['_LISTRUNEVENTSREQUEST']._serialized_start=243
-  _globals['_LISTRUNEVENTSREQUEST']._serialized_end=466
-  _globals['_LISTRUNEVENTSRESPONSE']._serialized_start=468
-  _globals['_LISTRUNEVENTSRESPONSE']._serialized_end=567
-  _globals['_APPENDRUNEVENTSREQUEST']._serialized_start=570
-  _globals['_APPENDRUNEVENTSREQUEST']._serialized_end=732
-  _globals['_APPENDRUNEVENTSRESPONSE']._serialized_start=734
-  _globals['_APPENDRUNEVENTSRESPONSE']._serialized_end=773
-  _globals['_ATTACHRUNLOGREQUEST']._serialized_start=776
-  _globals['_ATTACHRUNLOGREQUEST']._serialized_end=922
-  _globals['_ATTACHRUNLOGRESPONSE']._serialized_start=924
-  _globals['_ATTACHRUNLOGRESPONSE']._serialized_end=961
-  _globals['_GETTRACEREQUEST']._serialized_start=964
-  _globals['_GETTRACEREQUEST']._serialized_end=1248
-  _globals['_GETTRACERESPONSE']._serialized_start=1250
-  _globals['_GETTRACERESPONSE']._serialized_end=1311
-  _globals['_LISTTRACESREQUEST']._serialized_start=1314
-  _globals['_LISTTRACESREQUEST']._serialized_end=1511
-  _globals['_LISTTRACESRESPONSE']._serialized_start=1513
-  _globals['_LISTTRACESRESPONSE']._serialized_end=1611
-  _globals['_SEARCHTRACESREQUEST']._serialized_start=1614
-  _globals['_SEARCHTRACESREQUEST']._serialized_end=1747
-  _globals['_SEARCHTRACESRESPONSE']._serialized_start=1750
-  _globals['_SEARCHTRACESRESPONSE']._serialized_end=2146
-  _globals['_SEARCHTRACESRESPONSE_HIT']._serialized_start=1865
-  _globals['_SEARCHTRACESRESPONSE_HIT']._serialized_end=2146
-  _globals['_TRACESERVICE']._serialized_start=2149
-  _globals['_TRACESERVICE']._serialized_end=2690
+  _globals['_LISTRUNEVENTSREQUEST']._serialized_start=214
+  _globals['_LISTRUNEVENTSREQUEST']._serialized_end=437
+  _globals['_LISTRUNEVENTSRESPONSE']._serialized_start=439
+  _globals['_LISTRUNEVENTSRESPONSE']._serialized_end=538
+  _globals['_APPENDRUNEVENTSREQUEST']._serialized_start=541
+  _globals['_APPENDRUNEVENTSREQUEST']._serialized_end=703
+  _globals['_APPENDRUNEVENTSRESPONSE']._serialized_start=705
+  _globals['_APPENDRUNEVENTSRESPONSE']._serialized_end=744
+  _globals['_ATTACHRUNLOGREQUEST']._serialized_start=747
+  _globals['_ATTACHRUNLOGREQUEST']._serialized_end=893
+  _globals['_ATTACHRUNLOGRESPONSE']._serialized_start=895
+  _globals['_ATTACHRUNLOGRESPONSE']._serialized_end=951
+  _globals['_GETTRACEREQUEST']._serialized_start=954
+  _globals['_GETTRACEREQUEST']._serialized_end=1238
+  _globals['_GETTRACERESPONSE']._serialized_start=1240
+  _globals['_GETTRACERESPONSE']._serialized_end=1293
+  _globals['_LISTTRACESREQUEST']._serialized_start=1296
+  _globals['_LISTTRACESREQUEST']._serialized_end=1493
+  _globals['_LISTTRACESRESPONSE']._serialized_start=1495
+  _globals['_LISTTRACESRESPONSE']._serialized_end=1593
+  _globals['_SEARCHTRACESREQUEST']._serialized_start=1596
+  _globals['_SEARCHTRACESREQUEST']._serialized_end=1729
+  _globals['_SEARCHTRACESRESPONSE']._serialized_start=1732
+  _globals['_SEARCHTRACESRESPONSE']._serialized_end=2128
+  _globals['_SEARCHTRACESRESPONSE_HIT']._serialized_start=1847
+  _globals['_SEARCHTRACESRESPONSE_HIT']._serialized_end=2128
+  _globals['_TRACESERVICE']._serialized_start=2131
+  _globals['_TRACESERVICE']._serialized_end=2672
 # @@protoc_insertion_point(module_scope)

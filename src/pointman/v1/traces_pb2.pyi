@@ -74,6 +74,24 @@ class RunEvent(_message.Message):
     withheld: bool
     def __init__(self, run: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., seq: _Optional[int] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., kind: _Optional[_Union[RunEvent.Kind, str]] = ..., model: _Optional[str] = ..., tool: _Optional[str] = ..., call: _Optional[str] = ..., parent_call: _Optional[str] = ..., text: _Optional[str] = ..., cut: _Optional[bool] = ..., error: _Optional[bool] = ..., tokens_in: _Optional[int] = ..., tokens_out: _Optional[int] = ..., tokens_cached: _Optional[int] = ..., cost_usd: _Optional[float] = ..., ms: _Optional[int] = ..., request: _Optional[str] = ..., withheld: _Optional[bool] = ...) -> None: ...
 
+class Trace(_message.Message):
+    __slots__ = ("view",)
+    VIEW_FIELD_NUMBER: _ClassVar[int]
+    view: _waterfall_pb2.WaterfallView
+    def __init__(self, view: _Optional[_Union[_waterfall_pb2.WaterfallView, _Mapping]] = ...) -> None: ...
+
+class RunLog(_message.Message):
+    __slots__ = ("run", "sha256", "bytes", "attached_at")
+    RUN_FIELD_NUMBER: _ClassVar[int]
+    SHA256_FIELD_NUMBER: _ClassVar[int]
+    BYTES_FIELD_NUMBER: _ClassVar[int]
+    ATTACHED_AT_FIELD_NUMBER: _ClassVar[int]
+    run: _ids_pb2.RunId
+    sha256: str
+    bytes: int
+    attached_at: _timestamp_pb2.Timestamp
+    def __init__(self, run: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., sha256: _Optional[str] = ..., bytes: _Optional[int] = ..., attached_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
 class TracesView(_message.Message):
     __slots__ = ("days", "more", "loading", "items")
     class Row(_message.Message):
