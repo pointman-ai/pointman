@@ -119,7 +119,8 @@ struct PaneInstructionsCard: View {
                 Image(systemName: "bolt.fill").foregroundStyle(Tone.warm).accessibilityHidden(true)
                 Text("Instructions").font(.subheadline.weight(.semibold))
                 if let by = instructions.by {
-                    Text("· from @\(by)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(RefLinks.linked("· from @\(by)", [("@" + by, Ref.member(by))]))   // who asked opens (MB-660)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             // as written: verbatim, so nothing in it is run as Markdown or made a link. As tall as the text, up to the cap,
