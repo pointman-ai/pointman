@@ -451,7 +451,7 @@ struct InboxListView: View {
                     FollowRow(follow: f)
                         .themedRow(f.id, selection: selection)
                         .itemProvider { PanelDrag.thread(f.thread.id) }
-                        .threadMenu(ThreadMenuRow(f))
+                        .threadMenu(ThreadMenuRow(f)) { FollowRow.refs(f) }      // and what it names (MB-660)
                 }
             } else {
                 if !model.shownApprovals().isEmpty {      // a command asking to act as you: its keys are in Needs you
@@ -1108,7 +1108,9 @@ struct SearchResultsView: View {
                     Section(hits.count == 1 ? "1 thread" : "\(hits.count) threads") {
                         ForEach(hits, id: \.self) { hit in
                             row(.thread(hit)) { SearchHitRow(hit: hit, words: words, channel: channel(hit.channelId), me: model.me) }
-                                .threadMenu(ThreadMenuRow(hit, known: model.known(hit)))   // MB-623
+                                .threadMenu(ThreadMenuRow(hit, known: model.known(hit))) {   // MB-623
+                                    SearchHitRow.refs(hit, channel: channel(hit.channelId))   // what it names (MB-660)
+                                }
                         }
                     }
                 }

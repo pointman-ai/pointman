@@ -46,6 +46,17 @@ struct PostPin: Identifiable, Hashable, Sendable {
         ([threadTitle, channelName].filter { !$0.isEmpty }.joined(separator: " · ")) + (side ? " · with its side thread" : "")
     }
 
+    /// What it names, for its row's menu and the selection's references (MB-660): its author, its thread, its channel
+    /// and the links in its text.
+    @MainActor
+    var refs: [RefTarget] {
+        var out: [RefTarget] = []
+        if let author { out.append(.member(author, name: authorName)) }
+        out.append(.thread(thread, title: threadTitle))
+        if let channel { out.append(.channel(channel, name: channelName)) }
+        return out + (missing ? [] : RefTargets.links(inPost: excerpt))
+    }
+
     /// For VoiceOver: what it is, by whom and where.
     var spoken: String {
         "\(missing ? "Deleted post" : excerpt), by \(authorName), in \(place), pinned \(Fmt.ago(pinnedAt))"
@@ -408,11 +419,11 @@ struct PinnedRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Avatar(member: pin.author.flatMap(Directory.shared.member), size: 30)
+            author { Avatar(member: pin.author.flatMap(Directory.shared.member), size: 30) }
             VStack(alignment: .leading, spacing: Space.xs) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Image(systemName: pin.side ? "pin.circle.fill" : "pin.fill").font(.caption2).foregroundStyle(Tone.pinned)
-                    Text(pin.authorName).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    author { Text(pin.authorName).font(.subheadline.weight(.semibold)).lineLimit(1) }
                     Spacer(minLength: 4)
                     Text(Fmt.ago(pin.pinnedAt)).font(.caption).foregroundStyle(.secondary).fixedSize()
                 }
@@ -422,7 +433,7 @@ struct PinnedRow: View {
                     Text(MessageText.attributed(BoardSearch.flatten(pin.excerpt))).lineLimit(3)
                 }
                 if !pin.place.isEmpty {
-                    Text(pin.place).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    place.font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
         }
@@ -430,6 +441,34 @@ struct PinnedRow: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(pin.spoken)
+    }
+
+    /// its author's face or name, opening their profile with a tap of its own inside the row's (MB-660)
+    @ViewBuilder private func author(@ViewBuilder _ label: () -> some View) -> some View {
+        if let handle = pin.author {
+            RefLink(Ref.member(handle)) { label() }
+                #if os(macOS)
+                .help("Open \(pin.authorName)'s profile")
+                #endif
+        } else {
+            label()
+        }
+    }
+
+    /// its thread (the row opens it), then its channel, which opens on its own
+    @ViewBuilder private var place: some View {
+        if let channel = pin.channel, !pin.channelName.isEmpty {
+            HStack(spacing: 0) {
+                if !pin.threadTitle.isEmpty { Text(pin.threadTitle + " · ") }
+                RefLink(RefTarget.channel(channel, name: pin.channelName).url) { Text(pin.channelName) }
+                    #if os(macOS)
+                    .help("Open \(pin.channelName)")
+                    #endif
+                if pin.side { Text(" · with its side thread") }
+            }
+        } else {
+            Text(pin.place)
+        }
     }
 }
 
@@ -470,6 +509,7 @@ struct PinnedView: View {
                     .contextMenu {
                         Button { open(pin) } label: { Label(pin.side ? "Open side thread" : "Open post", systemImage: "arrow.up.right") }
                         Button { model.unpin(pin) } label: { Label("Unpin", systemImage: "pin.slash") }
+                        Section { RefMenuItems(pin.refs) }      // what it names (MB-660)
                     }
                     .accessibilityIdentifier("pinned-\(pin.post)")
             }
