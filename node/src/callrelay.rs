@@ -265,7 +265,10 @@ impl Relay {
 
     /// One frame from core.
     pub fn take(self: Arc<Self>, f: pb::CallRelayFrame) {
-        if matches!(f.op, Some(cr::Op::Hello(_) | cr::Op::Ack(_))) {
+        // a direct stream's own frames, and what's shown in a call (VOICE-30), never go through core
+        if matches!(&f.op, Some(cr::Op::Hello(_) | cr::Op::Ack(_) | cr::Op::Look(_) | cr::Op::Looked(_)))
+            || matches!(&f.op, Some(cr::Op::Say(s)) if !s.shown.is_empty())
+        {
             return debug!("call relay {:?}: a direct stream's frame through core; dropped", key_of(&f));
         }
         for f in self.sequence(f) {
@@ -325,6 +328,8 @@ impl Relay {
                 tokio::spawn(async move { self.join_here(key, j.instructions.clone(), j.effort.clone()).await });
             }
             cr::Op::Hello(_) | cr::Op::Ack(_) => debug!("call relay {key:?}: a direct stream's frame out of place"),
+            // VOICE-33 (callsee): looking at what's shown, over the direct stream
+            cr::Op::Look(_) | cr::Op::Looked(_) => debug!("call relay {key:?}: look isn't taken yet"),
             cr::Op::Say(s) => self.here_do(&key, "say", move |local, live| {
                 Box::pin(async move { local.say(live, s.text.clone()).await })
             }),
