@@ -1298,6 +1298,8 @@ async fn run(a: RunArgs) -> Result<()> {
         w.start();
         w
     });
+    // the iroh endpoint's home relay, kept connected and in the health check (irohpaths.rs, VOICE-22)
+    let relay = std::sync::Arc::new(irohpaths::RelayWatch::default());
     let health = a.reports.then(|| {
         let h = health::report::Health::new(health::report::Options {
             machine: machine_name.clone(),
@@ -1330,8 +1332,11 @@ async fn run(a: RunArgs) -> Result<()> {
             fseventsd,
             folders,
             awake: Some(awake.clone()),
+            relay: Some(relay.clone()),
         });
         h.start();
+        let kick = h.clone();
+        relay.on_change(std::sync::Arc::new(move || kick.kick()));
         h
     });
     let nonces = std::sync::Arc::new(signed::Nonces::default());
@@ -1350,6 +1355,7 @@ async fn run(a: RunArgs) -> Result<()> {
             direct_listen,
             iroh: iroh_mode,
             iroh_key: irohpaths::key_file(),
+            relay: relay.clone(),
             keeper: std::env::current_exe()?,
             node_exe: termkeep::node_exe(),
         },
