@@ -15,39 +15,7 @@ struct MachinesSection: View {
                 Text("None yet").foregroundStyle(.secondary)
                     .settingStop(SettingsItem.machineKeys.id)
             }
-            ForEach(machines) { m in
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .firstTextBaseline) {
-                        // the machine, with its state, opening it among your machines (MB-660)
-                        RefChip(model.look(machine: m.machine), url: Ref.machine(m.machine))
-                            .settingRef(stop(m), Ref.machine(m.machine))
-                        Spacer()
-                        switch m.status {
-                        case "approved": Label("Approved", systemImage: "checkmark.seal.fill").foregroundStyle(Tone.done)
-                        case "changed": Label("New key", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Tone.warm)
-                        default: Label("Waiting", systemImage: "hourglass").foregroundStyle(Tone.warm)
-                        }
-                    }
-                    .font(.callout)
-                    Text(m.fingerprint).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
-                    if m.status == "changed", let old = m.approvedFingerprint {
-                        Text("Still using the approved key \(old) until you approve the new one.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    if m.status != "approved" {
-                        HStack {
-                            Button("Approve…") { asking = m }.inkButton()
-                            Button("Turn Down", role: .destructive) { Task { await reject(m) } }.buttonStyle(.bordered)
-                        }
-                        .font(.callout)
-                    }
-                }
-                .padding(.vertical, 2)
-                .settingStop(stop(m),
-                             activate: m.status == "approved" ? nil : { asking = m },
-                             delete: m.status == "approved" ? nil : { Task { await reject(m) } })
-                .accessibilityIdentifier("machine-\(m.machine)")
-            }
+            ForEach(machines) { m in row(m) }      // one row each: inline, it was too much for the type checker
             if let problem {
                 Text(problem).font(.caption).foregroundStyle(Tone.needsYou)
             }
@@ -65,6 +33,43 @@ struct MachinesSection: View {
         } message: { m in
             Text("Only if \(m.machine) shows \(m.fingerprint). Then secrets for its agents are sealed to its key.")
         }
+    }
+
+    /// A machine's key: its chip, its state, its fingerprint, and Approve or Turn Down while it waits.
+    @ViewBuilder private func row(_ m: MachineKey) -> some View {
+        // typed apart: as ternaries inside the call, they and the chip took the type checker too long
+        let waiting = m.status != "approved"
+        let approve: (() -> Void)? = waiting ? { asking = m } : nil
+        let turnDown: (() -> Void)? = waiting ? { Task { await reject(m) } } : nil
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                // the machine, with its state, opening it among your machines (MB-660)
+                RefChip(model.look(machine: m.machine), url: Ref.machine(m.machine))
+                    .settingRef(stop(m), Ref.machine(m.machine))
+                Spacer()
+                switch m.status {
+                case "approved": Label("Approved", systemImage: "checkmark.seal.fill").foregroundStyle(Tone.done)
+                case "changed": Label("New key", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Tone.warm)
+                default: Label("Waiting", systemImage: "hourglass").foregroundStyle(Tone.warm)
+                }
+            }
+            .font(.callout)
+            Text(m.fingerprint).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+            if m.status == "changed", let old = m.approvedFingerprint {
+                Text("Still using the approved key \(old) until you approve the new one.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if m.status != "approved" {
+                HStack {
+                    Button("Approve…") { asking = m }.inkButton()
+                    Button("Turn Down", role: .destructive) { Task { await reject(m) } }.buttonStyle(.bordered)
+                }
+                .font(.callout)
+            }
+        }
+        .padding(.vertical, 2)
+        .settingStop(stop(m), activate: approve, delete: turnDown)
+        .accessibilityIdentifier("machine-\(m.machine)")
     }
 
     /// a machine's row's stop on the Mac's page (its chip's is after it)
