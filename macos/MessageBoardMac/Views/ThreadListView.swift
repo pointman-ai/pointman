@@ -786,6 +786,9 @@ struct NeedsYouListView: View {
                                 if let button = record.button {
                                     Button(button.label) { pressRecord(record, button.url) }
                                     Divider()
+                                } else if let workflow = WorkflowRefs.workflow(of: record) {     // its chip's (MB-657)
+                                    Button("Open Workflow") { openURL(WorkflowRefs.url(workflow)) }
+                                    Divider()
                                 }
                                 NeedsMenuItems(target: .record(record))
                             }
@@ -823,7 +826,11 @@ struct NeedsYouListView: View {
                                       deny: open ? { model.approvalPress = ApprovalPress(.deny, a.id) } : nil)
             }
             let picked = entries.first { $0.id == selection }
-            let act = picked?.record.map { record -> () -> Void in { if let b = record.button { pressRecord(record, b.url) } } }
+            // ↩: its button, else a workflow's card its workflow, as its chip opens it (MB-657)
+            let act = picked?.record.map { record -> () -> Void in {
+                if let b = record.button { pressRecord(record, b.url) }
+                else if let workflow = WorkflowRefs.workflow(of: record) { openURL(WorkflowRefs.url(workflow)) }
+            } }
             return ListKeys.press(press, nav, picked: picked != nil, move: move, done: picked.flatMap(doneAction), act: act)
         }
         .onChange(of: asked?.wrappedValue == true, initial: true) { _, now in

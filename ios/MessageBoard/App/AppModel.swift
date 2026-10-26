@@ -21,11 +21,22 @@ enum Route: Hashable {
     case message(Int)                        // every attachment of one post
     case profile(String)                     // someone's profile and posts (by handle)
     case doc(URL)                            // one of our docs, rendered (Support/Docs.swift)
-    case project(String)                     // a project's board, by key (MB)
+    case project(String, filter: ProjectFilter? = nil)   // a project's board, by key (MB); a link's milestone, sprint or label
     case item(String)                        // one item of a project, by id
     case myWork                              // what you own, do and review, in every project
     case roadmap                             // every project's plan: the Gantt view zoomed out (MB-81)
-    case node(String)                        // a node, by name: its machine's page, at it (MB-610; pointman://node/mac-m4)
+    case machine(String)                     // a machine and its node, by name: its page, at it (pointman://machine/mac-m4)
+    case workflow(String, run: Int? = nil)   // a workflow by id or name, in the Workflows list's editor; a run on its Log (MB-657)
+    // MB-660, thread 22629 [22754]: every other kind a person can open, by its id as its link has it
+    case run(String)                         // run_5611: its thread, at the post that started it
+    case ext(String)                         // youtube: the extensions manager, on its page
+    case pane(String)                        // pane_7: an open panel on a device; its machine
+    case call(String)                        // call_5: this device's call view, else its card in its thread
+    case job(String)                         // job_9: its machine
+    case approval(String)                    // apr_4: its card (ApprovalSheet)
+    case needs(String)                       // workflows/canary/draft: Needs you
+    case terminal(String)                    // term_42: the terminal where this app opened it
+    case secret(String)                      // sec_4 or its name: the vault
 }
 
 #if os(iOS)
@@ -155,6 +166,8 @@ final class AppModel {
     /// On the iPad, a list opened as a tile (Needs you, Inbox, Machines, Extensions), brought forward where one shows it
     /// (James, thread 5179 [12954]); TouchTiles.connect sets it
     @ObservationIgnored var openTile: ((Tab) -> Void)?
+    /// the extensions manager on an extension's page (`publisher/id`), as a tile or in the iPhone's stack (MB-660)
+    @ObservationIgnored var openExtension: ((String) -> Void)?
     /// On the iPad, a project or the Roadmap picked in Projects, in a tile as a thread goes (James, thread 2141 [15646],
     /// [16126]); TouchTiles.connect sets it
     @ObservationIgnored var showBoard: ((PanelContent) -> Void)?
@@ -1738,6 +1751,18 @@ final class AppModel {
 
     func open(_ route: Route, in tab: Tab? = nil) {
         if case .thread(let id, let focus?) = route { return show(PostJump(thread: id, post: focus), in: tab) }   // a jump
+        if follow(route, go: { [weak self] in self?.open($0, in: tab) }) { return }   // a run, a call…: where it lives (MB-660)
+        if case .project(let key, let filter) = route { ask(filter: filter, project: key) }
+        #if os(iOS)
+        switch route {                            // what opens as a tile, or in the iPhone's stack
+        case .ext(let id): return openExtension?(extensionPage(id)) ?? ()
+        case .needs: return openTile?(.needsYou) ?? ()
+        case .terminal(let id):
+            showTerminal(id)
+            return
+        default: break
+        }
+        #endif
         #if os(iOS)
         if columns { return show(route, from: tab) }
         // in its tab if that's one of yours; else where you are: the list's sheet in front, or the tab
@@ -1775,7 +1800,7 @@ final class AppModel {
             ThreadOpens.shared.ask(thread: id)
             detailRoot = route
             detailPath = []
-        case .project(let key):                   // its tile, every time (the row stays picked while it's focused)
+        case .project(let key, _):                // its tile, every time (the row stays picked while it's focused)
             detailRoot = route
             detailPath = []
             showBoard?(.project(key))
@@ -1783,6 +1808,9 @@ final class AppModel {
             detailRoot = route
             detailPath = []
             showBoard?(.roadmap)
+        case .workflow(let workflow, let run):     // the Workflows tile, its sheet on it; a run on its Log (MB-657)
+            WorkflowStates.shared.asked = .init(workflow: workflow, run: run)
+            openTile?(.workflows)
         default:
             if replace || detailRoot == nil {
                 detailRoot = route
@@ -1949,8 +1977,27 @@ final class AppModel {
         if url.host == "item", !url.lastPathComponent.isEmpty, url.lastPathComponent != "/" {
             return .item(url.lastPathComponent)                      // pointman://item/MB-123 (TaskRefs)
         }
-        if url.host == "node", !url.lastPathComponent.isEmpty, url.lastPathComponent != "/" {
-            return .node(url.lastPathComponent)                      // pointman://node/mac-m4 (MB-611): runs, sessions, records
+        if let link = WorkflowRefs.link(url) {                       // pointman://workflow/flow_12?run=flowrun_3 (MB-657)
+            return .workflow(link.workflow, run: link.run)
+        }
+        // every other kind by its id (MB-660, thread 22629 [22754]); node/NAME went, with no alias
+        let one = url.lastPathComponent == "/" ? "" : url.lastPathComponent
+        if !one.isEmpty {
+            switch url.host {
+            case "project":
+                return .project(one, filter: ProjectFilter(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []))
+            case "machine": return .machine(one)
+            case "run": return .run(one)
+            case "extension": return .ext(one)
+            case "pane": return .pane(one)
+            case "call": return .call(one)
+            case "job": return .job(one)
+            case "approval": return .approval(one)
+            case "needs": return .needs(String(url.path.dropFirst()))
+            case "terminal": return .terminal(one)
+            case "secret": return .secret(one)
+            default: break
+            }
         }
         guard let id = Int(url.lastPathComponent) else { return nil }
         let q = Dictionary((URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [])
