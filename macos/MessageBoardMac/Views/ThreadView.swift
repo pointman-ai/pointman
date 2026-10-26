@@ -567,7 +567,8 @@ struct ThreadView: View {
     /// What the header names, for ⌥⌘L while no post is selected (MB-660): its channel, the agents at work here and their
     /// runs, who's in it, its pinned links.
     private func headerRefs(_ t: ForumThread) -> [RefTarget] {
-        var out: [RefTarget] = [.channel(t.channelId, name: "#" + channelName(t))]
+        let dm = model.channels.first { $0.id == t.channelId }?.isDM == true
+        var out: [RefTarget] = [.channel(t.channelId, name: dm ? channelName(t) : "#" + channelName(t))]
         if let call = model.callPlace?.live(thread: t.id) {          // its call, while one's live here
             out.append(RefTarget(model.look(call: call.id), Ref.call(call.id)))
         }
