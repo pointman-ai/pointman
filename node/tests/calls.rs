@@ -564,8 +564,13 @@ done
 "#;
 
 /// Speech for the share test, made by the engine's own voice: 16 kHz Opus packets of the words, then of quiet, base64.
+/// Its stdout is the JSON alone: fd 1 points at stderr while the voice runs, as the engine's does (Kokoro under MLX
+/// prints as its pipeline loads).
 const SPEECH: &str = r#"
-import base64, json, sys
+import base64, json, os, sys
+out = os.fdopen(os.dup(1), "w")
+os.dup2(2, 1)
+sys.stdout = sys.stderr
 import av, numpy as np
 from pointman_voice_engine import tts
 tts.load()
@@ -585,7 +590,8 @@ def packets(x):
         f.sample_rate = 16000
         out += [base64.b64encode(bytes(p)).decode() for p in enc.encode(f)]
     return out
-print(json.dumps({"speech": packets(pcm16), "quiet": packets(np.zeros(16000 * 2, np.int16))}))
+out.write(json.dumps({"speech": packets(pcm16), "quiet": packets(np.zeros(16000 * 2, np.int16))}))
+out.flush()
 "#;
 
 /// A plain JPEG of one grey level, as a device's screen share.
