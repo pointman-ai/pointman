@@ -98,6 +98,7 @@ struct NeedsYouRow: View {
 /// agent's face when it's an agent's. Shared with the Mac.
 struct NeedsRecordRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(AppModel.self) private var model: AppModel?
     let record: NeedRecord
     /// its button pressed: the link it opens (nil: the button isn't drawn)
     var open: ((URL) -> Void)? = nil
@@ -153,11 +154,15 @@ struct NeedsRecordRow: View {
         }
     }
 
-    /// the one button: a terminal's link opens that terminal, a page opens as links do
+    /// the one button: a terminal's link opens that terminal, a page opens as links do; an agent's call's Join joins it
+    /// too, beside its card (VOICE-25)
     @ViewBuilder private var buttonView: some View {
         if let button {
-            Button { open?(button.url) } label: {
-                Label(button.label, systemImage: record.opensTerminal ? "apple.terminal" : "arrow.up.right.square")
+            Button {
+                open?(button.url)
+                if let call = record.call, let model { CallToggle.join(call, model: model) }
+            } label: {
+                Label(button.label, systemImage: record.call != nil ? "phone.fill" : record.opensTerminal ? "apple.terminal" : "arrow.up.right.square")
                     .labelStyle(.titleAndIcon).lineLimit(1)
             }
             .buttonStyle(.bordered).controlSize(.small).fixedSize().clickable()
@@ -207,6 +212,7 @@ struct NeedsRecordRow: View {
     private var tint: Color { Self.tint(record) }
 
     static func symbol(_ r: NeedRecord) -> String {
+        if r.call != nil { return "phone.fill" }                 // an agent's call waiting for you (VOICE-29)
         switch r.state {
         case "done": return "checkmark.circle.fill"
         case "error": return "exclamationmark.triangle.fill"
@@ -222,8 +228,10 @@ struct NeedsRecordRow: View {
         }
     }
 
-    /// done is green; blocked and failed are what needs you (red), a decision the warm hand, as a post's is
+    /// done is green; blocked and failed are what needs you (red), a decision the warm hand, as a post's is; an
+    /// agent's call is calm green, as its card's Join (loupe, 21420 [22238]): it waits for you, nothing's wrong
     static func tint(_ r: NeedRecord) -> Color {
+        if r.call != nil { return Tone.done }
         switch r.state {
         case "done": return Tone.done
         case "blocked" where r.kind == "decision": return Tone.warm

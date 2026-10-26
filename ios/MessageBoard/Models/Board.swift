@@ -17,6 +17,8 @@ struct Member: Codable, Hashable, Identifiable {
     var avatar: FileRef? = nil
     /// a robot that's an extension's own account: the extension's id (EXT-83)
     var extensionId: String? = nil
+    /// an agent's: the machine its node runs it on (VOICE-23: a call takes agents from any machine)
+    var machine: String? = nil
 
     var isAgent: Bool { kind == "agent" }
     /// automated, not an LLM (EXT-83; James, thread 6914 [21169]): core's @board, a machine's node (@mac), an
@@ -616,9 +618,18 @@ struct NeedRecord: Codable, Hashable, Identifiable {
     /// a terminal's link, when its button opens one
     var opensTerminal: Bool { button.map { AppModel.terminalID(in: $0.url) != nil } ?? false }
 
-    /// "Blocked", "Error", "Done"
+    /// the call an agent started, waiting for a person (`core/calls/call_N`, VOICE-25): its Join joins it as well as
+    /// opening its card
+    var call: String? {
+        guard id.hasPrefix("core/calls/call_") else { return nil }
+        return String(id.dropFirst("core/calls/".count))
+    }
+
+    /// "Blocked", "Error", "Done"; an agent's call waiting for a person is "Call", not blocked (VOICE-29: core raises
+    /// it as blocked, having only blocked, error and done)
     var stateLabel: String {
-        switch state {
+        if call != nil { return "Call" }
+        return switch state {
         case "blocked": "Blocked"
         case "error": "Error"
         case "done": "Done"
@@ -884,6 +895,7 @@ enum Banners {
 
     /// A record's banner: who's blocked on what (or failed) and where, in its own words: "@scene on studio: sign in".
     static func content(for r: NeedRecord) -> (title: String, body: String) {
+        if r.call != nil { return (r.name, r.msg ?? "") }        // "@loupe started a call in “v1”" (VOICE-25)
         let who = (r.agent.map { "@\($0)" } ?? r.app ?? "Pointman") + (r.machine.map { " on \($0)" } ?? "")
         let what = r.kindWords ?? (r.state == "error" ? "failed" : r.stateLabel.lowercased())
         return ("\(who): \(what)", ([r.name] + [r.msg].compactMap { $0 }).joined(separator: " · "))

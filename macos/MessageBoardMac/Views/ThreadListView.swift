@@ -783,7 +783,7 @@ struct NeedsYouListView: View {
                         NeedsRecordRow(record: record) { openURL($0) }.themedRow(entry.id, selection: selection)
                             .contextMenu {
                                 if let button = record.button {
-                                    Button(button.label) { openURL(button.url) }
+                                    Button(button.label) { pressRecord(record, button.url) }
                                     Divider()
                                 }
                                 NeedsMenuItems(target: .record(record))
@@ -822,7 +822,7 @@ struct NeedsYouListView: View {
                                       deny: open ? { model.approvalPress = ApprovalPress(.deny, a.id) } : nil)
             }
             let picked = entries.first { $0.id == selection }
-            let act = picked?.record.map { record -> () -> Void in { if let b = record.button { openURL(b.url) } } }
+            let act = picked?.record.map { record -> () -> Void in { if let b = record.button { pressRecord(record, b.url) } } }
             return ListKeys.press(press, nav, picked: picked != nil, move: move, done: picked.flatMap(doneAction), act: act)
         }
         .onChange(of: asked?.wrappedValue == true, initial: true) { _, now in
@@ -867,6 +867,12 @@ struct NeedsYouListView: View {
 
     /// E on the selected row: Mark Complete for a post or a done record; nothing for a blocked or failed one (⌘⌫
     /// dismisses it).
+    /// a record's button by its menu or ↩: its link, and an agent's call's Join joins it too (VOICE-25)
+    private func pressRecord(_ record: NeedRecord, _ url: URL) {
+        openURL(url)
+        if let call = record.call { CallToggle.join(call, model: model) }
+    }
+
     private func doneAction(_ entry: NeedsEntry) -> (() -> Void)? {
         if case .record(let record) = entry, !record.isDone { return nil }
         return { model.needs(.complete, NeedsTarget(entry)) }

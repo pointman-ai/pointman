@@ -4053,7 +4053,7 @@ internal struct Client: APIProtocol {
             }
         )
     }
-    /// End a call for everyone in it (END_REASON_ENDED): someone in it, or whoever started it.
+    /// End a call for everyone in it (END_REASON_ENDED): someone in it, or whoever started it. An agent ends only a call it started (VOICE-25).
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:end`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:end/post(endCall)`.
@@ -4485,7 +4485,7 @@ internal struct Client: APIProtocol {
             }
         )
     }
-    /// Start a call in a thread you can post in (an archived one refuses), with the agents to bring in. Its node is the machine you name, else the first agent's, else the workspace's `calls.machine`. One live call a thread: a second is refused (409) with the live one in `more`. Core posts its card, then asks its node (call.start); it's live once the node takes it, and ends with END_REASON_ERROR if none does in 30 s.
+    /// Start a call in a thread you can post in (an archived one refuses), with the agents to bring in. Its node is the machine you name, else the first agent's, else the workspace's `calls.machine`. One live call a thread: a second is refused (409) with the live one in `more`. Core posts its card, then asks its node (call.start); it's live once the node takes it, and ends with END_REASON_ERROR if none does in 30 s. Its agents may be on any machine (VOICE-23). An agent starts one too, by the same rules, and one live call at a time (VOICE-25): its own seat joins once its current turn ends, and the call waits 10 minutes for a person before ending EMPTY.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls:start`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls:start/post(startCall)`.
@@ -6750,7 +6750,7 @@ internal struct Client: APIProtocol {
             }
         )
     }
-    /// Approve an agent profile's version that waits for an OK: served from now on, so nodes move to it at their next upgrade. Owners and admins.
+    /// Approve an agent profile's version that waits for an OK: served from now on, so nodes move to it at their next upgrade. Owners and admins, and the workspace's nodes (an agent's `pointman upgrade`).
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/extensions/{extension}:approve`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/extensions/{extension}:approve/post(approveExtension)`.

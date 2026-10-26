@@ -2032,6 +2032,163 @@
     ],
     "type": "object"
    },
+   "CallRelayFrame": {
+    "description": "An agent's live session in a call hosted on another machine (VOICE-23, docs/dev/calls.md \"Agents from other machines\"). The call's node keeps every sound and voice; the agent's own node runs its session; only these words travel between them, through core, which keeps none of them. They're the extension protocol's agents.* calls and notifications (call.md, \"Live sessions\"), carried across. join, say, interrupt and leave are the host's; joined, text, tool, turn and left the agent's node's; left is core's too. Core drops a frame from the wrong side, for a call that isn't live, or for an agent it wasn't asked to bring in, and answers the sender with left.",
+    "properties": {
+     "agent": {
+      "description": "The agent, by handle.",
+      "type": "string"
+     },
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "interrupt": {
+      "$ref": "#/components/schemas/CallRelayFrameInterrupt",
+      "description": "Stop what it's saying (agents.interrupt)."
+     },
+     "join": {
+      "$ref": "#/components/schemas/CallRelayFrameJoin",
+      "description": "Start its live session for this call (agents.join)."
+     },
+     "joined": {
+      "$ref": "#/components/schemas/CallRelayFrameJoined",
+      "description": "It's in: the run its node started, and its voice."
+     },
+     "leave": {
+      "$ref": "#/components/schemas/CallRelayFrameLeave",
+      "description": "End its session (agents.leave)."
+     },
+     "left": {
+      "$ref": "#/components/schemas/CallRelayFrameLeft",
+      "description": "Its session is gone: always the last for it. Core sends one when either node goes off the stream, or it dropped a frame."
+     },
+     "say": {
+      "$ref": "#/components/schemas/CallRelayFrameSay",
+      "description": "What it hears (agents.say)."
+     },
+     "text": {
+      "$ref": "#/components/schemas/CallRelayFrameText",
+      "description": "Its words as they stream (agents.text)."
+     },
+     "tool": {
+      "$ref": "#/components/schemas/CallRelayFrameTool",
+      "description": "A tool call began or ended (agents.tool)."
+     },
+     "turn": {
+      "$ref": "#/components/schemas/CallRelayFrameTurn",
+      "description": "A turn ended (agents.turn)."
+     }
+    },
+    "required": [
+     "call"
+    ],
+    "type": "object"
+   },
+   "CallRelayFrameInterrupt": {
+    "properties": {},
+    "type": "object"
+   },
+   "CallRelayFrameJoin": {
+    "properties": {
+     "effort": {
+      "description": "low, medium, high, xhigh or max: a string, so a later level reaches an older reader.",
+      "type": "string"
+     },
+     "instructions": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "CallRelayFrameJoined": {
+    "properties": {
+     "live": {
+      "$ref": "#/components/schemas/RunId"
+     },
+     "voice": {
+      "type": "string"
+     },
+     "voiceSpeed": {
+      "type": "number"
+     }
+    },
+    "required": [
+     "live"
+    ],
+    "type": "object"
+   },
+   "CallRelayFrameLeave": {
+    "properties": {},
+    "type": "object"
+   },
+   "CallRelayFrameLeft": {
+    "properties": {
+     "error": {
+      "type": "string"
+     },
+     "reason": {
+      "description": "left, stopped, limit, error or ended, as agents.left says; unreachable (a node off the stream, or the relay down) or refused (core or the agent's node turned the join down, saying why in error). A string, so a later reason reaches an older reader.",
+      "type": "string"
+     },
+     "seq": {
+      "format": "int64",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "CallRelayFrameSay": {
+    "properties": {
+     "text": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "CallRelayFrameText": {
+    "description": "text, tool, turn and left carry the session's own seq (one count for its notifications, from 0): the engine puts them back in order by it, so core passes each on as it comes.",
+    "properties": {
+     "seq": {
+      "format": "int64",
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "CallRelayFrameTool": {
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "seq": {
+      "format": "int64",
+      "type": "string"
+     },
+     "state": {
+      "description": "start or end.",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "CallRelayFrameTurn": {
+    "properties": {
+     "interrupted": {
+      "type": "boolean"
+     },
+     "seq": {
+      "format": "int64",
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "CallShowParams": {
     "description": "call.show: show something on every device in the call, under the face of whoever showed it (the `block` event).",
     "properties": {
@@ -2077,6 +2234,11 @@
      },
      "thread": {
       "$ref": "#/components/schemas/ThreadId"
+     },
+     "waitForPeople": {
+      "description": "How long it stays up with no person in it before the node closes it EMPTY: 60 s when a person started it, 10 minutes when an agent did (VOICE-25). Unset: 60 s.",
+      "pattern": "^-?\\d+(\\.\\d+)?s$",
+      "type": "string"
      },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceId",
@@ -3390,7 +3552,7 @@
    "CreateExtensionRequest": {
     "properties": {
      "allowUnverified": {
-      "description": "An owner or admin confirmed the marketplace's warning for a community publisher's extension.",
+      "description": "The marketplace's warning for a community publisher's extension, confirmed: by an owner, an admin or one of the workspace's nodes (an agent's `pointman add`).",
       "type": "boolean"
      },
      "repo": {
@@ -7532,6 +7694,10 @@
       "$ref": "#/components/schemas/CallFrame",
       "description": "node or app → core: one request to core's HTTP API."
      },
+     "callRelay": {
+      "$ref": "#/components/schemas/CallRelayFrame",
+      "description": "node ↔ node, through core (and core itself): an agent's live session in a call hosted on another machine."
+     },
      "cancel": {
       "$ref": "#/components/schemas/CancelFrame",
       "description": "core → node: one of its jobs was cancelled."
@@ -8955,7 +9121,7 @@
    "InstallExtensionRequest": {
     "properties": {
      "allowUnverified": {
-      "description": "An owner or admin confirmed the marketplace's warning for a required dependency from a community publisher.",
+      "description": "The marketplace's warning for a required dependency from a community publisher, confirmed: by an owner, an admin or one of the workspace's nodes.",
       "type": "boolean"
      },
      "extension": {
@@ -23935,7 +24101,7 @@
       "description": "EndCallResponse"
      }
     },
-    "summary": "End a call for everyone in it (END_REASON_ENDED): someone in it, or whoever started it.",
+    "summary": "End a call for everyone in it (END_REASON_ENDED): someone in it, or whoever started it. An agent ends only a call it started (VOICE-25).",
     "tags": [
      "CallService"
     ]
@@ -24221,7 +24387,7 @@
       "description": "StartCallResponse"
      }
     },
-    "summary": "Start a call in a thread you can post in (an archived one refuses), with the agents to bring in. Its node is the machine you name, else the first agent's, else the workspace's `calls.machine`. One live call a thread: a second is refused (409) with the live one in `more`. Core posts its card, then asks its node (call.start); it's live once the node takes it, and ends with END_REASON_ERROR if none does in 30 s.",
+    "summary": "Start a call in a thread you can post in (an archived one refuses), with the agents to bring in. Its node is the machine you name, else the first agent's, else the workspace's `calls.machine`. One live call a thread: a second is refused (409) with the live one in `more`. Core posts its card, then asks its node (call.start); it's live once the node takes it, and ends with END_REASON_ERROR if none does in 30 s. Its agents may be on any machine (VOICE-23). An agent starts one too, by the same rules, and one live call at a time (VOICE-25): its own seat joins once its current turn ends, and the call waits 10 minutes for a person before ending EMPTY.",
     "tags": [
      "CallService"
     ]
@@ -25721,7 +25887,7 @@
       "description": "ApproveExtensionResponse"
      }
     },
-    "summary": "Approve an agent profile's version that waits for an OK: served from now on, so nodes move to it at their next upgrade. Owners and admins.",
+    "summary": "Approve an agent profile's version that waits for an OK: served from now on, so nodes move to it at their next upgrade. Owners and admins, and the workspace's nodes (an agent's `pointman upgrade`).",
     "tags": [
      "ExtensionService"
     ]

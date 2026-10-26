@@ -42,8 +42,25 @@ struct CallLook: Hashable, Identifiable {
     var agents: [String] = []
     /// its card, a post in its thread
     var post: Int?
+    /// who started it (a handle), and whether that's an agent (VOICE-25): an agent's call waits up to 10 minutes for a
+    /// person, on its card and Needs you
+    var startedBy: String? = nil
+    var startedByAgent = false
+    /// a person was ever in it: an agent's call nobody joined ends EMPTY with none
+    var personJoined = true
 
     var isLive: Bool { phase != .ended }
+
+    /// an agent's call with no person in it yet: it waits for one (VOICE-25), then ends
+    var waiting: Bool { isLive && startedByAgent && !members.contains { !$0.agent } }
+
+    /// the agents asked in and not in yet, each once: an agent that started it among them (its seat joins once its turn
+    /// ends)
+    var asked: [String] {
+        var all = agents
+        if startedByAgent, let startedBy, !all.contains(startedBy) { all.insert(startedBy, at: 0) }
+        return all.filter { h in !members.contains { $0.handle == h } }
+    }
 
     /// How long it was, or has been: "6:12", "1:02:40".
     func length(now: Date = Date()) -> String {
@@ -126,10 +143,14 @@ final class CallStoreLooks: CallPlace {
         case .live: .live
         case .ended: .ended
         }
+        // a member the board doesn't know counts as a person: never say "nobody joined" of someone who did
+        let agent = { (id: String) in self.model.members.first { "mem_\($0.id)" == id }?.isAgent ?? false }
         return CallLook(id: c.id, thread: c.thread, phase: phase, machine: c.machine, startedAt: c.startedAt, endedAt: c.endedAt,
                         endReason: c.endReason?.rawValue, endedBy: c.endedBy.map(model.handle(ofMember:)),
                         members: c.members.map { .init(handle: model.handle(ofMember: $0.member), agent: $0.agent, muted: $0.muted, hand: $0.hand) },
-                        joined: c.joined.map(model.handle(ofMember:)), agents: c.agents.map(model.handle(ofMember:)), post: c.post)
+                        joined: c.joined.map(model.handle(ofMember:)), agents: c.agents.map(model.handle(ofMember:)), post: c.post,
+                        startedBy: c.startedBy.map(model.handle(ofMember:)), startedByAgent: c.startedBy.map(agent) ?? false,
+                        personJoined: c.joined.contains { !agent($0) })
     }
 
     func live(thread: Int) -> CallLook? { look(store.live(thread: thread)) }
@@ -176,6 +197,11 @@ enum CallStartList {
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             .map { Row(member: $0) }
         return here + others
+    }
+
+    /// "@loupe · mac-m4": an agent on any machine comes into a call (VOICE-23), so each row says where it runs
+    static func subtitle(_ m: Member) -> String {
+        (["@" + m.handle] + [m.machine ?? m.session?.machine].compactMap { $0 }).joined(separator: " · ")
     }
 
     /// The ones ticked as it opens: the thread's newest agents.
@@ -361,7 +387,7 @@ struct CallStartRow: View {
             Avatar(member: row.member, size: 22)
             VStack(alignment: .leading, spacing: 0) {
                 Text(row.member.name).lineLimit(1)
-                Text("@" + row.member.handle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(CallStartList.subtitle(row.member)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: Space.s)
             if let here = row.here {
