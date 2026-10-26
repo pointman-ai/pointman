@@ -67,9 +67,18 @@ service FilePostService {
 
 service UploadService {
   // Start sending bytes, or resume: done if the workspace has them already. `via` says how to send them.
-  rpc CreateUpload(CreateUploadRequest) returns (CreateUploadResponse);
+  rpc CreateUpload(CreateUploadRequest) returns (CreateUploadResponse) {
+    // a node sends a run's log to its machine's workspace (MB-669, thread 23172 [23269])
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
   // After the last part goes to the bucket: core checks them all, and the workspace has the bytes.
-  rpc CompleteUpload(CompleteUploadRequest) returns (CompleteUploadResponse);
+  rpc CompleteUpload(CompleteUploadRequest) returns (CompleteUploadResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
 }
 
 service NoteService {
