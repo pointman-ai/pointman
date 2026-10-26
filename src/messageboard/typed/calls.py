@@ -174,17 +174,47 @@ def live_conflict(row) -> ApiError:
 # ---------------------------------------------------------------- the transcript on its card
 
 
+SHOWN_AS = {"camera": "their camera", "screen": "their screen", "pane": "a video pane"}
+
+
+def span(seconds: float) -> str:
+    """How long a share was on, for its line: 40 s, 7 min, 1 h 5 min."""
+    s = max(0, round(seconds))
+    if s < 60:
+        return f"{s} s"
+    m = round(s / 60)
+    return f"{m} min" if m < 60 else f"{m // 60} h" + (f" {m % 60} min" if m % 60 else "")
+
+
 def transcript_items(c, call_id: int) -> tuple[list[blocks_pb2.List.Item], list[tuple[str, float, str]]]:
-    """Its captions as list items, `speaker: words`, oldest first: the latest that fit in CARD_BYTES; and every line,
-    (speaker, at, words), for the file when they don't all fit."""
+    """Its captions as list items, `speaker: words`, and its shares that went live as one line each, `James shared
+    their screen (Display 1)` at its start with how long (VOICE-32: a span, never an image), oldest first: the latest
+    that fit in CARD_BYTES; and every line, (who, at, words), for the file when they don't all fit (a share's with
+    no who: its words say who)."""
     rows = c.execute("""SELECT k.id, k.speaker, k.text, k.at, m.name, m.handle FROM call_captions k
                         JOIN members m ON m.id = k.speaker WHERE k.call_id = ? ORDER BY k.at, k.id""",
                      (call_id,)).fetchall()
-    lines = [(r["name"] or r["handle"], r["at"], r["text"]) for r in rows]
+    shares = c.execute("""SELECT s.*, m.name, m.handle, k.ended_at AS call_ended FROM call_shares s
+                          JOIN members m ON m.id = s.member_id JOIN calls k ON k.id = s.call_id
+                          WHERE s.call_id = ? AND s.live_at IS NOT NULL ORDER BY s.live_at, s.id""",
+                       (call_id,)).fetchall()
+    said = [(r["at"], 0, r["id"], blocks_pb2.List.Item(
+        id=f"cap_{r['id']}", title=f"{r['name'] or r['handle']}: {r['text']}", who=convert.member(r["speaker"]),
+        at=convert.stamp(r["at"])), (r["name"] or r["handle"], r["at"], r["text"])) for r in rows]
+    for s in shares:
+        who = s["name"] or s["handle"]
+        words = f"{who} shared {SHOWN_AS.get(s['kind'], 'something')} ({s['title']})"
+        until = s["ended_at"] or s["call_ended"]
+        item = blocks_pb2.List.Item(id=f"share_{s['id']}", title=words, who=convert.member(s["member_id"]),
+                                    at=convert.stamp(s["live_at"]))
+        if until is not None:
+            item.subtitle = span(until - s["live_at"])
+            words += f" until {time.strftime('%H:%M:%S', time.gmtime(until))}"
+        said.append((s["live_at"], 1, s["id"], item, ("", s["live_at"], words)))
+    said.sort(key=lambda t: t[:3])
+    lines = [t[4] for t in said]
     kept, size = [], 0
-    for r in reversed(rows):
-        item = blocks_pb2.List.Item(id=f"cap_{r['id']}", title=f"{r['name'] or r['handle']}: {r['text']}",
-                                    who=convert.member(r["speaker"]), at=convert.stamp(r["at"]))
+    for *_, item, _ in reversed(said):
         size += item.ByteSize() + 64       # (its JSON's names and quotes)
         if size > CARD_BYTES:
             break
@@ -203,7 +233,8 @@ def transcript_file(c, ctx, row, lines) -> tuple[int, int] | None:
 
     from ..server.v1.files import uploads_project
 
-    text = "".join(f"[{time.strftime('%H:%M:%S', time.gmtime(at))}] {who}: {words}\n" for who, at, words in lines)
+    text = "".join(f"[{time.strftime('%H:%M:%S', time.gmtime(at))}] {f'{who}: ' if who else ''}{words}\n"
+                   for who, at, words in lines)
     data = text.encode()
     sha = hashlib.sha256(data).hexdigest()
     name = f"call-{row['id']}-transcript.txt"
