@@ -53,16 +53,17 @@ struct DecisionCard: View {
         let canAnswer = d.isOpen && d.for?.contains(model.me?.id ?? -1) == true
         VStack(alignment: .leading, spacing: 6) {
             header(d, canAnswer: canAnswer)
-            if late, let a = d.answer {
-                Text(a.how == "asked_again" ? "It was asked again below, before your tap."
-                     : "Already \(d.isSettled ? "settled" : "answered") by \(who(a, capital: false)), before your tap.")
+            if late, let a = d.answer {                  // who answered opens their profile (MB-660)
+                Text(PeopleLinks.linked(a.how == "asked_again" ? "It was asked again below, before your tap."
+                                        : "Already \(d.isSettled ? "settled" : "answered") by \(who(a, capital: false)), before your tap.",
+                                        [(who(a, capital: false), a.memberId == model.me?.id ? nil : a.handle)]))
                     .font(.caption).foregroundStyle(.secondary)
             }
             ForEach(Array(d.options.enumerated()), id: \.offset) { i, label in
                 option(i + 1, label, d, canAnswer: canAnswer)
             }
             if let a = d.answer, a.choice == nil, let text = a.text, a.how != "asked_again" {
-                Text("“\(text)”").font(.callout.italic()).padding(.top, 2)
+                Text(RefText.attributed("“\(text)”")).font(.callout.italic()).padding(.top, 2)   // its refs and links open
             }
             whereLink(d)
             if canAnswer { yourWords(d) }
@@ -152,10 +153,12 @@ struct DecisionCard: View {
     private func option(_ n: Int, _ label: String, _ d: Decision, canAnswer: Bool) -> some View {
         let chosen = d.answer?.choice == n
         if canAnswer {
+            // a tap chooses it; what its words name opens from its menu (MB-660)
             Button { Task { await answer(choice: n) } } label: { optionRow(n, label, d, chosen: false, live: true) }
                 .buttonStyle(.plain).clickable()
                 .disabled(sending != nil)
                 .accessibilityLabel("Option \(n): \(label)\(n == d.pick ? ", recommended" : "")")
+                .contextMenu { RefMenuItems(RefTargets.links(in: RefText.attributed(label))) }
         } else {
             optionRow(n, label, d, chosen: chosen, live: false)
                 .opacity(d.answer != nil && !chosen ? 0.4 : d.answer == nil ? 0.75 : 1)
@@ -173,12 +176,12 @@ struct DecisionCard: View {
                 .background(Circle().fill(chosen ? Tone.done : warm ? Self.warm : Color.primary.opacity(0.1)))
             if typeSize.isAccessibilitySize {    // the largest sizes: the tag under the label, not beside it
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(label).multilineTextAlignment(.leading)
+                    Text(RefText.attributed(label)).multilineTextAlignment(.leading)     // its refs and links (MB-660)
                     if warm { recommendedTag }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                Text(label).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                Text(RefText.attributed(label)).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                 if warm && sending != n { recommendedTag }
             }
             if sending == n { MarkLoader().controlSize(.small) }

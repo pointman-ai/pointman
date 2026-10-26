@@ -80,6 +80,7 @@ struct ItemRef: Hashable, Codable {
             let s = linked.project(p)
             self.init(item: n, ref: nil, title: s.map { [$0.key, $0.title].compactMap { $0 }.joined(separator: " · ") },
                       category: nil, linked: s != nil)
+            if let key = s?.key { url = Ref.project(key) }       // a project it needs opens its board (MB-660)
         }
         else if let n = r.initiative?.number { self.init("item_\(n)") }
         else { return nil }

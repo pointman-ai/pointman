@@ -74,6 +74,30 @@ message Workflow {
   optional int32 rejected_revision = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
+// What a workflow's chip draws (MB-657; James, 22216 [22626]: "linkable with their current state visualised like
+// github links with their state"): its title, on or off, a draft waiting, and its last run.
+message WorkflowSummary {
+  WorkflowId id = 1;
+  string name = 2;
+  string title = 3;
+  bool on = 4;
+  // An agent's draft waits for a person to save it on or turn it down.
+  bool draft = 5;
+  // Its last run's state; unset before its first.
+  optional WorkflowRun.State last_run = 6;
+  optional google.protobuf.Timestamp last_run_at = 7;
+}
+
+// What a workflow run's chip draws (MB-657): its workflow, its state, and when it last moved.
+message WorkflowRunSummary {
+  WorkflowRunId id = 1;
+  WorkflowId workflow = 2;
+  // Its workflow's title.
+  string title = 3;
+  WorkflowRun.State state = 4;
+  google.protobuf.Timestamp at = 5;
+}
+
 // A workflow's file at one revision: the TOML it is (docs/dev/workflows.md), kept as written, and who saved it.
 message WorkflowFile {
   // Which revision: send it back as `revision` with your edit.

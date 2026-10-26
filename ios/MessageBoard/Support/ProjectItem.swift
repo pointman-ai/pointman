@@ -131,6 +131,7 @@ struct ProjectItemView: View {
             fields(item)
             if let rules = item.doneWhen, !rules.isEmpty { doneWhen(item, rules) }
             if !item.needRefs.isEmpty { section("Needs") { list(item.needRefs) } }
+            if !item.relateRefs.isEmpty { section("Related") { list(item.relateRefs, role: "Related") } }   // core's relates (MB-660)
             if !item.linkRefs.isEmpty || Self.canOpenIssue(item) {
                 section("Links and PRs") { linkList(item.linkRefs, openIssue: Self.canOpenIssue(item)) }
             }
@@ -253,14 +254,20 @@ struct ProjectItemView: View {
         }
     }
 
+    /// A sprint's or a milestone's name: a link to its cards when it has one.
+    @ViewBuilder private func plan(_ name: String, _ url: URL?) -> some View {
+        if let url { RefLink(name, url) } else { Text(name) }
+    }
+
     private func fields(_ item: BoardV1.Item) -> some View {
         VStack(spacing: 0) {
             if let owner = item.ownerRef { row("Owner") { person(owner) } }
             if !item.doerRefs.isEmpty { row("Doing it") { HStack { ForEach(item.doerRefs, id: \.self) { person($0) } } } }
             if !item.reviewerRefs.isEmpty { row("Reviewers") { HStack { ForEach(item.reviewerRefs, id: \.self) { person($0) } } } }
             if let parent = item.parentRef { row("Under") { under(parent) } }
-            if let sprint = item.sprintName { row("Sprint") { Text(sprint) } }
-            if let milestone = item.milestoneName { row("Milestone") { Text(milestone) } }
+            // its project's board, filtered to them (MB-660)
+            if let sprint = item.sprintName { row("Sprint") { plan(sprint, item.sprintRef?.url) } }
+            if let milestone = item.milestoneName { row("Milestone") { plan(milestone, item.milestoneRef?.url) } }
             if let priority = item.priority { row("Priority") { Text(priority.capitalized) } }
             if let target = item.deadline ?? item.target { row(item.deadline == nil ? "Target" : "Deadline") { Text(target) } }
             if !item.labelNames.isEmpty { row("Labels") { Text(item.labelNames.joined(separator: ", ")).lineLimit(2) } }
@@ -374,8 +381,8 @@ struct ProjectItemView: View {
 
     /// What it needs, each opening its card (MB-610): its state beside it; one that's done looks closed, and one core
     /// hasn't for you, or that isn't yours to see, says so.
-    private func list(_ refs: [ItemRef]) -> some View {
-        let needs = refs.map { refer("Needs", $0) }
+    private func list(_ refs: [ItemRef], role: String = "Needs") -> some View {
+        let needs = refs.map { refer(role, $0) }
         return VStack(spacing: 0) {
             ForEach(Array(needs.enumerated()), id: \.offset) { i, need in
                 opens(need) {
@@ -399,7 +406,7 @@ struct ProjectItemView: View {
                 #endif
                 .accessibilityLabel([need.name, need.title, need.stateWords ?? (need.title == nil ? need.note : nil)].compactMap { $0 }.joined(separator: ", "))
                 .accessibilityHint(need.url == nil ? "" : "Opens it")
-                .accessibilityIdentifier("task-needs-\(need.name)")
+                .accessibilityIdentifier("task-\(role.lowercased())-\(need.name)")
                 .overlay(alignment: .bottom) { if i < needs.count - 1 { Divider().padding(.leading, Space.m) } }
             }
         }
@@ -500,7 +507,7 @@ struct ProjectItemView: View {
                 .frame(width: Self.avatar)
             VStack(alignment: .leading, spacing: 1) {
                 Self.headline(m, linked: true).font(.subheadline).strikethrough(m.undoneAt != nil)
-                Text(MessageText.attributed(Self.why(m, undoneBy: undoneBy))).font(.caption).foregroundStyle(.secondary)
+                Text(Self.whyLinked(m, undoneBy: undoneBy)).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
             if latest, m.undoneAt == nil, m.toRef == nil {     // a move to another project is undone by moving it back
@@ -556,7 +563,9 @@ struct ProjectItemView: View {
     /// "pm moved it to In review", "Moved to Done on evidence", "james moved it to VOICE" (to another project, MB-627);
     /// `linked`, who moved it opens their profile (MB-610)
     static func headline(_ m: BoardV1.Move, linked: Bool = false) -> Text {
-        let to = Text(m.toRef.map(projectKey) ?? m.toState).fontWeight(.semibold)
+        var target = AttributedString(m.toRef.map(projectKey) ?? m.toState)
+        if linked, let key = m.toRef.map(projectKey) { target.link = Ref.project(key) }   // the project it went to (MB-660)
+        let to = Text(target).fontWeight(.semibold)
         if let by = m.by {
             var name = AttributedString(by)
             if linked { name.link = Ref.member(by) }
@@ -568,6 +577,16 @@ struct ProjectItemView: View {
     /// "VOICE-7" → "VOICE"
     static func projectKey(_ ref: String) -> String {
         ref.lastIndex(of: "-").map { String(ref[..<$0]) } ?? ref
+    }
+
+    /// `why` with its refs and @names linked, and who took it back opening their profile (MB-660).
+    static func whyLinked(_ m: BoardV1.Move, undoneBy: String? = nil) -> AttributedString {
+        var out = MessageText.attributed(why(m, undoneBy: undoneBy))
+        if let undoneBy, let r = out.range(of: "undone by " + undoneBy, options: .backwards),
+           let name = out[r].range(of: undoneBy) {
+            out[name].link = Ref.member(undoneBy)
+        }
+        return out
     }
 
     /// Where from, why (or the evidence), when, and who took it back.
@@ -867,6 +886,11 @@ struct TaskPostsSection: View {
         .accessibilityLabel("\(e.message.author?.name ?? "Someone") in \(e.threadTitle), \(Fmt.ago(e.message.createdAt)): \(Replies.quoteText(Replies.quote(of: e.message)))")
         .accessibilityHint("Opens the post in its thread")
         .accessibilityIdentifier("task-post-\(e.id)")
+        .contextMenu {                                   // who wrote it and its thread, past the row's own tap (MB-660)
+            RefMenuItems(((e.message.author).map { [RefTarget.member($0.handle, name: $0.name)] } ?? [])
+                         + [RefTarget.thread(e.message.threadId ?? e.message.id, title: e.threadTitle)]
+                         + RefTargets.links(inPost: e.message.body))
+        }
     }
 
     private func rowFill(_ e: TaskPosts.Entry) -> Color {
@@ -943,7 +967,7 @@ struct TaskReference: Identifiable, Equatable {
     /// not looked up)
     enum Standing: Equatable { case open, done, missing, noAccess, unknown }
 
-    /// "Needs", "Under", "Duplicate of", "In its words", "Owner", "Doing it", "Reviewer", "Link"
+    /// "Needs", "Related", "Under", "Duplicate of", "In its words", "Owner", "Doing it", "Reviewer", "Link"
     let role: String
     let kind: Kind
     /// "MB-12", "@shipwright", "pointman #42"; for one that's not yours to see, only what was written
@@ -989,7 +1013,7 @@ struct TaskReference: Identifiable, Equatable {
 }
 
 enum TaskReferences {
-    /// Everything `item` refers to, in its card's order: Needs, Under, Duplicate of, the tasks its words name, its
+    /// Everything `item` refers to, in its card's order: Needs, Related, Under, Duplicate of, the tasks its words name, its
     /// people, then its links. `find` gives a loaded task by ref or id, `missing` the ones core hasn't for you, and
     /// `name` a member's name by handle.
     static func of(_ item: BoardV1.Item, find: (String) -> BoardV1.Item? = { _ in nil }, missing: Set<String> = [],
@@ -1002,6 +1026,7 @@ enum TaskReferences {
             out.append(t)
         }
         for ref in item.needRefs { add("Needs", ref) }
+        for ref in item.relateRefs { add("Related", ref) }
         if let parent = item.parentRef { add("Under", parent) }
         for ref in item.duplicateRefs.prefix(1) { add("Duplicate of", ref) }
         for ref in TaskRefs.refs(in: item.body ?? "", keys: keys) { add("In its words", ItemRef(ref)) }

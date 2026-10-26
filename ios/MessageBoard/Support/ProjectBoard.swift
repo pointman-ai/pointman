@@ -1126,6 +1126,8 @@ struct CardStatus: Equatable {
     let tone: Tone
     /// what it names, which it opens (MB-610): the task it needs, who's working on it or who it waits on
     var link: URL? = nil
+    /// everyone it names, the first too: their profiles from its menu (MB-660, "loupe and 2 more at work")
+    var people: [String] = []
 
     static func of(_ item: BoardV1.Item, me: String?) -> CardStatus? {
         let attention = item.attention ?? []
@@ -1135,7 +1137,7 @@ struct CardStatus: Equatable {
         if let who = item.workingHandles.first {
             let more = item.workingHandles.count - 1
             return CardStatus(text: more > 0 ? "\(who) and \(more) more at work" : "\(who) is working", icon: "circle.fill", tone: .working,
-                              link: Ref.member(who))
+                              link: Ref.member(who), people: item.workingHandles)
         }
         if let held = item.held {
             return CardStatus(text: "Held: \(held)", icon: "pause.fill", tone: .quiet)
@@ -1174,6 +1176,9 @@ struct StatusChip: View {
                 .accessibilityLabel(status.text)
                 .accessibilityHint("Opens \(Self.named(status))")
                 .accessibilityIdentifier("status-chip-link")
+                .contextMenu {                                // everyone it names, the others too (MB-660)
+                    if status.people.count > 1 { RefMenuItems(status.people.map { RefTarget.member($0) }) }
+                }
         } else {
             chip
         }

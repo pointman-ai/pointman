@@ -27,6 +27,8 @@ extension BoardV1 {
         var hasSecret = false
         /// a draft a person turned down (RejectWorkflow): it stays a revision but no longer waits
         var rejectedRevision: Int? = nil
+        /// flow_12: what its links name it by (MB-657)
+        var id: String? = nil
     }
 
     /// A workflow's file, with what the editor shows beside it: who saved it (a handle) and whether it's on. (Its
@@ -149,7 +151,8 @@ extension BoardV1.WorkflowListed {
     init(_ w: Components.Schemas.Workflow) {
         self.init(name: w.name ?? "", title: w.title ?? "", on: w.on ?? false, trigger: BoardV1.word(w.trigger, "WORKFLOW_TRIGGER_KIND_") ?? "",
                   revision: Int(w.revision ?? 0), liveRevision: w.liveRevision.map(Int.init), lastRun: BoardV1.word(w.lastRun, "STATE_"),
-                  lastRunAt: BoardV1.seconds(w.lastRunAt), hasSecret: w.hasSecret ?? false, rejectedRevision: w.rejectedRevision.map(Int.init))
+                  lastRunAt: BoardV1.seconds(w.lastRunAt), hasSecret: w.hasSecret ?? false, rejectedRevision: w.rejectedRevision.map(Int.init),
+                  id: w.id?.value)
     }
 }
 

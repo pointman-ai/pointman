@@ -166,6 +166,12 @@ struct PaneCredential: View {
                 PaneEmpty(title: title ?? "Can't add one here yet",
                           note: "\(source?.machine ?? "Its machine") hasn't said what \(source?.ext ?? "the extension") needs yet.")
             }
+            if let source {                                  // whose form it is, and where: each opens its page (MB-660)
+                let machine = source.machine.map { " on \($0)" } ?? ""
+                Text(RefLinks.linked("For \(source.ext)\(machine)",
+                                     [(source.ext, Ref.ext(source.ext))] + (source.machine.map { [($0, Ref.machine($0))] } ?? [])))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .secretForm($draft, onStored: { send(.tap(block: id, value: .string("added"))) })
     }
@@ -548,6 +554,7 @@ private struct PaneList: View {
                         ForEach(enabled ? item.swipe : []) { a in
                             Button { send(.swipe(block: id, item: item.id, action: a.id)) } label: { Label(a.title, systemImage: TodayText.symbol(a.id)) }
                         }
+                        RefMenuItems(Self.refs(item))                 // what its words name, and whose face it is (MB-660)
                     }
                     #if os(iOS)
                     .modifier(SwipeToDone(on: enabled && !item.swipe.isEmpty, tint: item.swipe.first?.tone?.color ?? Tone.done,
@@ -580,17 +587,23 @@ private struct PaneList: View {
         else if tap { send(.tap(block: id, value: .string(item.id))) }
     }
 
+    /// What a row names, for its menu: its face's profile, then the links in its title and subtitle.
+    @MainActor static func refs(_ item: PaneBlock.Item) -> [RefTarget] {
+        (item.avatar.map { [RefTarget.member($0)] } ?? [])
+            + RefTargets.links(in: RefText.attributed(item.title + (item.subtitle.map { "\n" + $0 } ?? "")))
+    }
+
     private func row(_ item: PaneBlock.Item) -> some View {
         HStack(spacing: Space.m) {
             if let icon = item.icon {
                 Image(systemName: icon).foregroundStyle(item.tone?.color ?? .secondary).frame(width: 20)
             } else if let face = item.avatar {
-                HandleAvatar(handle: face, size: 28)
+                RefLink(Ref.member(face)) { HandleAvatar(handle: face, size: 28) }   // their profile (MB-660)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.title).font(.body).lineLimit(2)
+                Text(RefText.attributed(item.title)).font(.body).lineLimit(2)        // its refs and links (MB-660)
                 if let subtitle = item.subtitle {
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Text(RefText.attributed(subtitle)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
                 if let note = item.note {
                     Text(note).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
@@ -655,6 +668,11 @@ private struct PaneDiff: View {
 
 /// An image: a file on the board (`asset_12`, `file_12`) drawn as posts draw theirs, or a web image.
 private struct PaneImage: View {
+    /// a board file's number (`asset_12`, `file_12`, `12`); nil for a web image
+    static func boardFile(_ file: String) -> Int? {
+        Int(file.split(separator: "_").last.map(String.init) ?? file)
+    }
+
     @Environment(AppModel.self) private var model: AppModel?
     let file: String
     let alt: String?
@@ -673,8 +691,13 @@ private struct PaneImage: View {
                     }
                 }
             } else if let ref = ref ?? Self.known[file] {
-                RemoteImage(file: ref, maxPixel: (width ?? 640) * 2, contentMode: .fit)
+                let image = RemoteImage(file: ref, maxPixel: (width ?? 640) * 2, contentMode: .fit)
                     .aspectRatio(ref.aspect, contentMode: .fit)
+                if let n = Self.boardFile(file) {            // the file, as a post's opens (MB-660)
+                    RefLink(Ref.asset(n)) { image }
+                } else {
+                    image
+                }
             } else if failed {
                 missing
             } else {
