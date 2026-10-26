@@ -1,5 +1,6 @@
 import datetime
 
+from buf.validate import validate_pb2 as _validate_pb2
 from google.api import field_behavior_pb2 as _field_behavior_pb2
 from google.api import resource_pb2 as _resource_pb2
 from google.protobuf import duration_pb2 as _duration_pb2
@@ -19,16 +20,18 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class Workspace(_message.Message):
-    __slots__ = ("id", "slug", "name", "role")
+    __slots__ = ("id", "slug", "name", "role", "trace_days")
     ID_FIELD_NUMBER: _ClassVar[int]
     SLUG_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     ROLE_FIELD_NUMBER: _ClassVar[int]
+    TRACE_DAYS_FIELD_NUMBER: _ClassVar[int]
     id: _ids_pb2.WorkspaceId
     slug: str
     name: str
     role: _people_pb2.Member.Role
-    def __init__(self, id: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., slug: _Optional[str] = ..., name: _Optional[str] = ..., role: _Optional[_Union[_people_pb2.Member.Role, str]] = ...) -> None: ...
+    trace_days: int
+    def __init__(self, id: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., slug: _Optional[str] = ..., name: _Optional[str] = ..., role: _Optional[_Union[_people_pb2.Member.Role, str]] = ..., trace_days: _Optional[int] = ...) -> None: ...
 
 class Channel(_message.Message):
     __slots__ = ("id", "workspace", "kind", "name", "topic", "members", "last_post_at", "archived_at", "unread", "mentions", "thread_count", "latest_thread", "last_post")
