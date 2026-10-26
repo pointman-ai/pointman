@@ -11,6 +11,8 @@ mod awake;
 mod behaviors;
 mod bench;
 mod call;
+mod call_shares; // VOICE-33: a hosted call's shares and their recent frames, for its agents
+mod call_sight; // VOICE-33: what agents in calls see of what's shared
 mod callrelay; // VOICE-23: agents' live sessions in calls across machines, through core
 mod calls; // VOICE-16: the calls this node hosts
 mod claude;
@@ -1181,6 +1183,17 @@ async fn run(a: RunArgs) -> Result<()> {
         waker.clone(),
     );
     call_relay.start(&stream);
+    // what agents in calls see of what's shared (VOICE-33): their turns' frames, their look tool, those relayed in
+    let sight = call_sight::Sight::new();
+    call_relay.set_sight(sight.clone());
+    sight.set_away(call_relay.clone());
+    {
+        // a socket call's session (X-MB-Session), the agent the waker started as it, while its run is a live one
+        let (status, waker) = (status.clone(), waker.clone());
+        sight.set_sessions(std::sync::Arc::new(move |session: &str| {
+            status.agent_of(session).and_then(|handle| waker.runs.live_session(&handle))
+        }));
+    }
     let extensions = a.extensions.then(|| {
         // the node's own uv for Python extensions, fetched in the background when it's missing or another pin's
         // (uv.rs); never by a test's node
@@ -1212,6 +1225,7 @@ async fn run(a: RunArgs) -> Result<()> {
         x.set_agents(std::sync::Arc::new(move || woken.agent_sessions(&wake_toml)));
         // and agents join voice calls through it (VOICE-6), those on other machines through core (VOICE-23)
         x.set_live(call_relay.clone());
+        x.set_sight(sight.clone());
         // and it hosts calls, with the engine built into it (VOICE-16), warm from the start on a node of its own
         // config (a test's starts it at its first call)
         x.start_calls(own_config);
@@ -1492,6 +1506,7 @@ async fn run(a: RunArgs) -> Result<()> {
         restarts: Some(restarts),
         status,
         reports: gc_reports,
+        sight: Some(sight),
     });
     tokio::spawn(socket::serve(listener, socket_path.clone(), ctx));
 

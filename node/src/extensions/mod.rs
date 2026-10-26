@@ -184,7 +184,19 @@ pub trait LiveCalls: Send + Sync {
         j: crate::wakes::LiveJoin,
         out: crate::runs::LiveOut,
     ) -> BoxFuture<'_, Result<AgentsJoinResponse, String>>;
-    fn say(&self, live: i64, text: String) -> BoxFuture<'_, Result<(), String>>;
+    /// Its words, after what's shared in the call as it sees it (VOICE-33): each share's caption, with a frame or
+    /// without.
+    fn say(
+        &self,
+        live: i64,
+        text: String,
+        shown: Vec<crate::types::pointman::v1::call_relay_frame::Shown>,
+    ) -> BoxFuture<'_, Result<(), String>>;
+    /// Whether frames reach its session: this machine's own always; one on another machine only over a direct stream
+    /// to it, never through core (docs/dev/call-video.md).
+    fn sees(&self, _live: i64) -> bool {
+        true
+    }
     fn interrupt(&self, live: i64) -> BoxFuture<'_, Result<(), String>>;
     fn leave(&self, live: i64, why: String) -> BoxFuture<'_, Result<(), String>>;
 }
@@ -266,6 +278,8 @@ pub struct Extensions {
     /// agents' live sessions in calls ([`Extensions::set_live`]), and whose each is
     live: Mutex<Option<Arc<dyn LiveCalls>>>,
     lives: Lives,
+    /// what each agent in a call has seen of its shares, and its turns waiting for their frames (VOICE-33)
+    sight: std::sync::OnceLock<Arc<crate::call_sight::Sight>>,
     hosts: Mutex<BTreeMap<String, Arc<Host>>>,
     /// the version folder each was last tried from, so a version that won't start is tried once
     tried: Mutex<HashMap<String, PathBuf>>,
@@ -520,6 +534,7 @@ impl Extensions {
             agents: Mutex::new(None),
             live: Mutex::new(None),
             lives: Lives::default(),
+            sight: std::sync::OnceLock::new(),
             hosts: Mutex::new(BTreeMap::new()),
             tried: Mutex::new(HashMap::new()),
             have: Mutex::new(HashMap::new()),
@@ -602,6 +617,13 @@ impl Extensions {
             }
         }));
         self.panes.set_hosted(hosted.clone(), host.clone());
+        // its calls' shares, for what agents in them see (VOICE-33)
+        if let Some(sight) = self.sight.get() {
+            let h = Arc::downgrade(&hosted);
+            sight.set_stores(Arc::new(move |call: &str| {
+                h.upgrade()?.shares(call).map(|s| s as Arc<dyn crate::call_sight::Shares>)
+            }));
+        }
         let ids = Arc::downgrade(&hosted);
         self.stream.set_hosted_calls(Arc::new(move || ids.upgrade().map(|h| h.ids()).unwrap_or_default()));
         let _ = self.calls.set((hosted, host.clone()));
@@ -645,6 +667,11 @@ impl Extensions {
         *self.agents.lock().unwrap() = Some(agents);
     }
 
+    /// What agents see of the calls' shares (call_sight.rs): set before [`Extensions::start_calls`].
+    pub fn set_sight(&self, sight: Arc<crate::call_sight::Sight>) {
+        let _ = self.sight.set(sight);
+    }
+
     /// Agents' live sessions in calls (the waker's). A call pane that closes, whatever closes it (the app, the
     /// extension, the extension stopping, the node losing core), takes its agents' sessions with it, so none holds
     /// an agent's posts after its call (pick 6).
@@ -663,6 +690,12 @@ impl Extensions {
                 });
             }
         }));
+    }
+
+    /// The call a live session is in, when this node hosts it: by its pane.
+    fn call_of_live(&self, live: i64) -> Option<String> {
+        let pane = self.lives.lock().unwrap().get(&live).map(|(_, p)| p.clone())?;
+        self.calls.get().and_then(|(h, _)| h.call_of(&pane))
     }
 
     /// A live session of `ext`'s: refused for one it didn't join.
@@ -687,11 +720,22 @@ impl Extensions {
                 if said.len() > MAX_SAY {
                     return Err(format!("agents.say's text is over {} KiB", MAX_SAY >> 10));
                 }
-                return calls.say(live, said).await.map(|_| Reply::AgentsSay(Default::default()));
+                let Some(sight) = self.sight.get() else {
+                    return calls.say(live, said, vec![]).await.map(|_| Reply::AgentsSay(Default::default()));
+                };
+                // answered once it's queued: the frames are picked after, and go in before the words (call-video.md)
+                let store = self.call_of_live(live).and_then(|call| sight.store(&call));
+                sight.say(calls, live, said, r.to_ms, store);
+                return Ok(Reply::AgentsSay(Default::default()));
             }
             Call::AgentsInterrupt(r) => {
                 let (calls, live) = self.own_live(ext, &r.live)?;
-                return calls.interrupt(live).await.map(|_| Reply::AgentsInterrupt(Default::default()));
+                let done = match self.sight.get() {
+                    // after a turn still having its frames picked, so it stops the answer to that one
+                    Some(sight) => sight.interrupt(calls, live).await,
+                    None => calls.interrupt(live).await,
+                };
+                return done.map(|_| Reply::AgentsInterrupt(Default::default()));
             }
             Call::AgentsLeave(r) => {
                 let (calls, live) = self.own_live(ext, &r.live)?;
@@ -718,6 +762,7 @@ impl Extensions {
             None => self.hosts.lock().unwrap().get(ext).cloned().ok_or_else(|| format!("{ext} isn't running"))?,
         };
         let lives = self.lives.clone();
+        let sight = self.sight.get().cloned();
         let left_call = hosted.as_ref().map(|(h, _)| Arc::downgrade(h));
         let out: crate::runs::LiveOut = Arc::new(move |note: crate::runs::LiveNote| {
             use crate::runs::LiveNote;
@@ -728,6 +773,9 @@ impl Extensions {
                 LiveNote::Left(n) => {
                     if let Some(live) = wire::run_number(&n.live) {
                         lives.lock().unwrap().remove(&live);
+                        if let Some(s) = &sight {
+                            s.left(live);
+                        }
                         if let Some(h) = left_call.as_ref().and_then(|h| h.upgrade()) {
                             h.agent_left(live);
                         }
@@ -761,6 +809,9 @@ impl Extensions {
         if let Some(live) = wire::run_number(&joined.live) {
             if let Some((h, _)) = &hosted {
                 h.agent_joined(&pane, agent, live);
+                if let (Some(sight), Some(call)) = (self.sight.get(), h.call_of(&pane)) {
+                    sight.joined(live, &call);
+                }
             }
             self.lives.lock().unwrap().insert(live, (ext.to_string(), pane));
         }

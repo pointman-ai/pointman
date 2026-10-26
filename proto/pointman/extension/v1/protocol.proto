@@ -724,6 +724,11 @@ message AgentsJoinResponse {
 message AgentsSayRequest {
   pointman.v1.RunId live = 1;
   string text = 2 [(buf.validate.field).string = {min_len: 1, max_len: 16384}];
+  // When the person started and stopped speaking, as Unix ms on the node's own clock (VOICE-30,
+  // docs/dev/call-video.md): set on a person's turn, unset on a greeting. The node gives the agent what was shared
+  // as of `to_ms`; unset, as of the say.
+  optional int64 from_ms = 3;
+  optional int64 to_ms = 4;
 }
 
 message AgentsSayResponse {}

@@ -48,3 +48,4 @@ extension Components.Schemas.UploadId: TypedId { static let prefix: String? = "u
 extension Components.Schemas.ThemeId: TypedId { static let prefix: String? = nil }
 extension Components.Schemas.GithubWatchId: TypedId { static let prefix: String? = "ghw" }
 extension Components.Schemas.CallId: TypedId { static let prefix: String? = "call" }
+extension Components.Schemas.CallShareId: TypedId { static let prefix: String? = "share" }

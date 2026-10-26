@@ -1900,6 +1900,13 @@
       "$ref": "#/components/schemas/PostId",
       "description": "Its card: a post in its thread, live while the call is, then with its transcript once it has ended."
      },
+     "shares": {
+      "description": "Its shares (VOICE-30, docs/dev/call-video.md): the live ones while it's live, every one once it has ended. Core keeps who shared what and when, never a frame.",
+      "items": {
+       "$ref": "#/components/schemas/CallShare"
+      },
+      "type": "array"
+     },
      "startedAt": {
       "format": "date-time",
       "type": "string"
@@ -2058,14 +2065,22 @@
     "type": "object"
    },
    "CallRelayFrame": {
-    "description": "An agent's live session in a call hosted on another machine (VOICE-23, docs/dev/calls.md \"Agents from other machines\"). The call's node keeps every sound and voice; the agent's own node runs its session; only these words travel between them, through core, which keeps none of them. They're the extension protocol's agents.* calls and notifications (call.md, \"Live sessions\"), carried across. join, say, interrupt and leave are the host's; joined, text, tool, turn and left the agent's node's; left is core's too. Core drops a frame from the wrong side, for a call that isn't live, or for an agent it wasn't asked to bring in, and answers the sender with left.",
+    "description": "An agent's live session in a call hosted on another machine (VOICE-23, docs/dev/calls.md \"Agents from other machines\"). The call's node keeps every sound and voice; the agent's own node runs its session; only these words travel between them, through core, which keeps none of them. They're the extension protocol's agents.* calls and notifications (call.md, \"Live sessions\"), carried across. join, say, interrupt and leave are the host's; joined, text, tool, turn and left the agent's node's; left is core's too. Core drops a frame from the wrong side, for a call that isn't live, or for an agent it wasn't asked to bring in, and answers the sender with left. Direct first (VOICE-28, calls.md \"The direct path\"): the host's join carries its own direct path and a secret for the session. The agent's node dials it over iroh and opens one stream for the session, and from then on both send the session's frames there, as length-prefixed binary CallRelayFrames, not through core. Every frame a node sends is numbered (`n`) and kept until the other side acks it, so when a direct stream drops (or never comes up), each side resends what wasn't acked through core, and the receiver takes each frame once, in order.",
     "properties": {
+     "ack": {
+      "$ref": "#/components/schemas/CallRelayFrameAck",
+      "description": "On a direct stream only, either side: the highest n it has taken in order, at least every 200 ms while frames come. The sender lets go of every frame up to it."
+     },
      "agent": {
       "description": "The agent, by handle.",
       "type": "string"
      },
      "call": {
       "$ref": "#/components/schemas/CallId"
+     },
+     "hello": {
+      "$ref": "#/components/schemas/CallRelayFrameHello",
+      "description": "On a direct stream only, the agent's node's first: which session it's for (call, agent) and its secret."
      },
      "interrupt": {
       "$ref": "#/components/schemas/CallRelayFrameInterrupt",
@@ -2086,6 +2101,19 @@
      "left": {
       "$ref": "#/components/schemas/CallRelayFrameLeft",
       "description": "Its session is gone: always the last for it. Core sends one when either node goes off the stream, or it dropped a frame."
+     },
+     "look": {
+      "$ref": "#/components/schemas/CallRelayFrameLook",
+      "description": "On a direct stream only, the agent's node's: the agent asks to see what's shared now (its `look` tool)."
+     },
+     "looked": {
+      "$ref": "#/components/schemas/CallRelayFrameLooked",
+      "description": "On a direct stream only, the host's answer to a look."
+     },
+     "n": {
+      "description": "The sending node's count of its frames in this session, from 1, on whichever path it goes: a receiver takes each n once and in order, holding one that's ahead until the gap fills. 0 for core's own (its left).",
+      "format": "uint64",
+      "type": "string"
      },
      "say": {
       "$ref": "#/components/schemas/CallRelayFrameSay",
@@ -2109,17 +2137,44 @@
     ],
     "type": "object"
    },
+   "CallRelayFrameAck": {
+    "properties": {
+     "n": {
+      "format": "uint64",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "CallRelayFrameHello": {
+    "properties": {
+     "secret": {
+      "format": "byte",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "CallRelayFrameInterrupt": {
     "properties": {},
     "type": "object"
    },
    "CallRelayFrameJoin": {
     "properties": {
+     "direct": {
+      "$ref": "#/components/schemas/DirectPath",
+      "description": "The host's own direct path, for the agent's node to dial: its iroh id, addresses and relay. Unset: the session stays on core."
+     },
      "effort": {
       "description": "low, medium, high, xhigh or max: a string, so a later level reaches an older reader.",
       "type": "string"
      },
      "instructions": {
+      "type": "string"
+     },
+     "secret": {
+      "description": "32 random bytes the host makes for this session, which the agent's node presents in its hello. It travels only host → core → agent's node, on their streams to core; core passes it on and keeps none of it.",
+      "format": "byte",
       "type": "string"
      }
     },
@@ -2162,9 +2217,85 @@
     },
     "type": "object"
    },
+   "CallRelayFrameLook": {
+    "properties": {
+     "id": {
+      "description": "The asking frame's own number to answer: the Looked carries it back.",
+      "format": "uint64",
+      "type": "string"
+     },
+     "region": {
+      "$ref": "#/components/schemas/CallRelayFrameRegion",
+      "description": "A part of the newest full-size frame, as fractions of it, to read what's small; unset: the whole frame."
+     },
+     "share": {
+      "$ref": "#/components/schemas/CallShareId",
+      "description": "Only this share; unset: every live share."
+     }
+    },
+    "type": "object"
+   },
+   "CallRelayFrameLooked": {
+    "properties": {
+     "error": {
+      "description": "Why there's nothing to show: \"nothing is shared\", \"too soon: one look every 2 s\", \"no such share\".",
+      "type": "string"
+     },
+     "id": {
+      "description": "The look it answers.",
+      "format": "uint64",
+      "type": "string"
+     },
+     "shown": {
+      "items": {
+       "$ref": "#/components/schemas/CallRelayFrameShown"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "CallRelayFrameRegion": {
+    "properties": {
+     "h": {
+      "type": "number"
+     },
+     "w": {
+      "type": "number"
+     },
+     "x": {
+      "type": "number"
+     },
+     "y": {
+      "type": "number"
+     }
+    },
+    "type": "object"
+   },
    "CallRelayFrameSay": {
     "properties": {
+     "shown": {
+      "description": "What's shared in the call, before the words (VOICE-30, docs/dev/call-video.md): a caption for each share, with its frame when this agent hasn't seen it. On a direct stream only: the host never sends one with any through core, a resend after falling back included (it sends the words with one line instead), and core drops one that has any.",
+      "items": {
+       "$ref": "#/components/schemas/CallRelayFrameShown"
+      },
+      "type": "array"
+     },
      "text": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "CallRelayFrameShown": {
+    "description": "One share as the agent sees it: its caption (`[James's screen, \"Display 1\", as they spoke at 12:03:05]`, or `[James's screen: unchanged since you last saw it]`), and the frame, when one goes with it.",
+    "properties": {
+     "caption": {
+      "type": "string"
+     },
+     "jpeg": {
+      "description": "One JPEG, scaled to at most 1280 px on its long edge.",
+      "format": "byte",
       "type": "string"
      }
     },
@@ -2212,6 +2343,100 @@
       "type": "string"
      }
     },
+    "type": "object"
+   },
+   "CallShare": {
+    "description": "One share in a call: a person's camera, a screen or window of theirs, or a video pane they have open, shown on every device in it and to its agents (VOICE-30, docs/dev/call-video.md). Its frames go from the sharer's device up its call pane to the call's node, and from there to the call's other devices and agents; core never sees one.",
+    "properties": {
+     "endReason": {
+      "$ref": "#/components/schemas/CallShareEndReason",
+      "description": "Why it ended, once it has."
+     },
+     "endedAt": {
+      "description": "Unset while it's on.",
+      "format": "date-time",
+      "type": "string"
+     },
+     "id": {
+      "$ref": "#/components/schemas/CallShareId"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/CallShareKind"
+     },
+     "liveAt": {
+      "description": "When the call's node had its first frame (ReportCallShare). Unset until then.",
+      "format": "date-time",
+      "type": "string"
+     },
+     "member": {
+      "$ref": "#/components/schemas/MemberId",
+      "description": "Who shares it: a person in the call."
+     },
+     "no": {
+      "description": "Its number on the wire: a share frame's share_no, unique within its call, never used again in it.",
+      "format": "int64",
+      "type": "integer"
+     },
+     "pane": {
+      "$ref": "#/components/schemas/PaneId",
+      "description": "KIND_PANE: the video pane shown."
+     },
+     "startedAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "title": {
+      "description": "What it is, as the sharer's device names it: \"MacBook Pro Camera\", \"Display 1\", \"Safari: pointman.ai\".",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "CallShareEndReason": {
+    "description": "Known values: END_REASON_UNSPECIFIED, END_REASON_STOPPED, END_REASON_LEFT, END_REASON_PANE_CLOSED, END_REASON_CALL_ENDED, END_REASON_NO_FRAMES",
+    "type": "string"
+   },
+   "CallShareId": {
+    "description": "A share in a call: a person's camera, screen or video pane, shown to everyone in it and its agents (VOICE-30, docs/dev/call-video.md): call_shares' number.",
+    "properties": {
+     "value": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "CallShareKind": {
+    "description": "Known values: KIND_UNSPECIFIED, KIND_CAMERA, KIND_SCREEN, KIND_PANE",
+    "type": "string"
+   },
+   "CallShareParams": {
+    "description": "call.share: a person shares in a call it hosts (StartCallShare, VOICE-30, docs/dev/call-video.md). Their device's call pane then sends its frames under `no`; the node takes them only from that person's panes, sends the `share` event on the first, and reports it (ReportCallShare): live, or ended when none comes within 15 s.",
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/CallShareKind"
+     },
+     "member": {
+      "description": "Who shares it, by handle.",
+      "type": "string"
+     },
+     "no": {
+      "format": "int64",
+      "type": "integer"
+     },
+     "share": {
+      "$ref": "#/components/schemas/CallShareId"
+     },
+     "title": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "call",
+     "share"
+    ],
     "type": "object"
    },
    "CallShowParams": {
@@ -2312,6 +2537,22 @@
       "$ref": "#/components/schemas/ThreadId"
      }
     },
+    "type": "object"
+   },
+   "CallUnshareParams": {
+    "description": "call.unshare: a share in a call it hosts ended (stopped, its person left, its pane closed): the node drops its frames and sends the `share {on: false}` event.",
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "share": {
+      "$ref": "#/components/schemas/CallShareId"
+     }
+    },
+    "required": [
+     "call",
+     "share"
+    ],
     "type": "object"
    },
    "CancelFrame": {
@@ -9413,11 +9654,17 @@
      "callMember": {
       "$ref": "#/components/schemas/CallMemberParams"
      },
+     "callShare": {
+      "$ref": "#/components/schemas/CallShareParams"
+     },
      "callShow": {
       "$ref": "#/components/schemas/CallShowParams"
      },
      "callStart": {
       "$ref": "#/components/schemas/CallStartParams"
+     },
+     "callUnshare": {
+      "$ref": "#/components/schemas/CallUnshareParams"
      },
      "credentialCode": {
       "$ref": "#/components/schemas/CredentialCodeParams"
@@ -15987,6 +16234,41 @@
     },
     "type": "object"
    },
+   "ReportCallShareRequest": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "ended": {
+      "description": "The node ended it: no frame within 15 s of call.share, or its device stopped sending.",
+      "type": "boolean"
+     },
+     "liveAt": {
+      "description": "When its first frame reached the node: the share is live.",
+      "format": "date-time",
+      "type": "string"
+     },
+     "share": {
+      "$ref": "#/components/schemas/CallShareId"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "call",
+     "share"
+    ],
+    "type": "object"
+   },
+   "ReportCallShareResponse": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/Call"
+     }
+    },
+    "type": "object"
+   },
    "RescanParams": {
     "description": "rescan: the extension watching the dailies folder looks through it again.",
     "properties": {
@@ -17349,6 +17631,46 @@
     },
     "type": "object"
    },
+   "StartCallShareRequest": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/CallShareKind"
+     },
+     "pane": {
+      "$ref": "#/components/schemas/PaneId",
+      "description": "KIND_PANE: the video pane to show, one you opened and still have open. Only with KIND_PANE."
+     },
+     "title": {
+      "description": "What it is, as your device names it: \"MacBook Pro Camera\", \"Display 1\", \"Safari: pointman.ai\".",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "call"
+    ],
+    "type": "object"
+   },
+   "StartCallShareResponse": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/Call"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     },
+     "share": {
+      "$ref": "#/components/schemas/CallShare",
+      "description": "The new share: send its frames under `no`."
+     }
+    },
+    "type": "object"
+   },
    "State": {
     "description": "An item's state: one of its kind's.",
     "properties": {
@@ -17410,6 +17732,35 @@
    "StatusLineState": {
     "description": "Known values: STATE_UNSPECIFIED, STATE_WORKING, STATE_QUIET, STATE_WAITING, STATE_OVERDUE, STATE_OFFLINE",
     "type": "string"
+   },
+   "StopCallShareRequest": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "share": {
+      "$ref": "#/components/schemas/CallShareId"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceId"
+     }
+    },
+    "required": [
+     "call",
+     "share"
+    ],
+    "type": "object"
+   },
+   "StopCallShareResponse": {
+    "properties": {
+     "call": {
+      "$ref": "#/components/schemas/Call"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked"
+     }
+    },
+    "type": "object"
    },
    "StopRunRequest": {
     "properties": {
@@ -24466,6 +24817,153 @@
      }
     },
     "summary": "Your own mute or hand in a call you're in: every device and its node hear of it (call.member).",
+    "tags": [
+     "CallService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/calls/{call}/shares:report": {
+   "post": {
+    "operationId": "reportCallShare",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "call",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReportCallShareRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ReportCallShareResponse"
+        }
+       }
+      },
+      "description": "ReportCallShareResponse"
+     }
+    },
+    "summary": "A share's first frame reached the call's node, or the node ended it (no frame within 15 s of call.share, or its device stopped sending): only the call's node.",
+    "tags": [
+     "CallService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/calls/{call}/shares:start": {
+   "post": {
+    "operationId": "startCallShare",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "call",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StartCallShareRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StartCallShareResponse"
+        }
+       }
+      },
+      "description": "StartCallShareResponse"
+     }
+    },
+    "summary": "Share your camera, a screen or window, or a video pane you have open with everyone in a live call you're in, and its agents (VOICE-30, docs/dev/call-video.md). One camera and one screen each, and up to 4 panes a call: another is refused (409) with the one there in `more`. Core asks the call's node (call.share), then your device sends the frames up its call pane; core never sees one. It ends when you stop it, leave, or its pane closes, when the call ends, and when the node has no frame of it within 15 s.",
+    "tags": [
+     "CallService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace}/calls/{call}/shares:stop": {
+   "post": {
+    "operationId": "stopCallShare",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "call",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StopCallShareRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StopCallShareResponse"
+        }
+       }
+      },
+      "description": "StopCallShareResponse"
+     }
+    },
+    "summary": "Stop a share of yours.",
     "tags": [
      "CallService"
     ]

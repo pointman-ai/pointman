@@ -561,6 +561,10 @@ message CallRelayFrame {
     // On a direct stream only, either side: the highest n it has taken in order, at least every 200 ms while frames
     // come. The sender lets go of every frame up to it.
     Ack ack = 14;
+    // On a direct stream only, the agent's node's: the agent asks to see what's shared now (its `look` tool).
+    Look look = 15;
+    // On a direct stream only, the host's answer to a look.
+    Looked looked = 16;
   }
 
   message Join {
@@ -587,6 +591,39 @@ message CallRelayFrame {
   }
   message Say {
     string text = 1 [(buf.validate.field).string = {min_len: 1, max_len: 16384}];
+    // What's shared in the call, before the words (VOICE-30, docs/dev/call-video.md): a caption for each share, with
+    // its frame when this agent hasn't seen it. On a direct stream only: the host never sends one with any through
+    // core, a resend after falling back included (it sends the words with one line instead), and core drops one that
+    // has any.
+    repeated Shown shown = 2 [(buf.validate.field).repeated.max_items = 4];
+  }
+  // One share as the agent sees it: its caption (`[James's screen, "Display 1", as they spoke at 12:03:05]`, or
+  // `[James's screen: unchanged since you last saw it]`), and the frame, when one goes with it.
+  message Shown {
+    string caption = 1 [(buf.validate.field).string = {min_len: 1, max_len: 300}];
+    // One JPEG, scaled to at most 1280 px on its long edge.
+    optional bytes jpeg = 2 [(buf.validate.field).bytes.max_len = 524288];
+  }
+  message Look {
+    // The asking frame's own number to answer: the Looked carries it back.
+    uint64 id = 1 [(buf.validate.field).uint64 = {gte: 1, lte: 9007199254740992}];
+    // Only this share; unset: every live share.
+    optional CallShareId share = 2;
+    // A part of the newest full-size frame, as fractions of it, to read what's small; unset: the whole frame.
+    optional Region region = 3;
+  }
+  message Region {
+    double x = 1 [(buf.validate.field).double = {gte: 0, lte: 1}];
+    double y = 2 [(buf.validate.field).double = {gte: 0, lte: 1}];
+    double w = 3 [(buf.validate.field).double = {gt: 0, lte: 1}];
+    double h = 4 [(buf.validate.field).double = {gt: 0, lte: 1}];
+  }
+  message Looked {
+    // The look it answers.
+    uint64 id = 1 [(buf.validate.field).uint64 = {gte: 1, lte: 9007199254740992}];
+    repeated Shown shown = 2 [(buf.validate.field).repeated.max_items = 4];
+    // Why there's nothing to show: "nothing is shared", "too soon: one look every 2 s", "no such share".
+    optional string error = 3 [(buf.validate.field).string.max_len = 300];
   }
   message Interrupt {}
   message Leave {}

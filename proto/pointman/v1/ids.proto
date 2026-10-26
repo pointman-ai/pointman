@@ -309,3 +309,10 @@ message CallId {
   option (pointman.v1.id_prefix) = "call";
   string value = 1 [(buf.validate.field).string.pattern = "^call_[1-9][0-9]*$"];
 }
+
+// A share in a call: a person's camera, screen or video pane, shown to everyone in it and its agents (VOICE-30,
+// docs/dev/call-video.md): call_shares' number.
+message CallShareId {
+  option (pointman.v1.id_prefix) = "share";
+  string value = 1 [(buf.validate.field).string.pattern = "^share_[1-9][0-9]*$"];
+}

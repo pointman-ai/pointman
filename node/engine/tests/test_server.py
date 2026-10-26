@@ -111,8 +111,12 @@ class ServerTests(unittest.TestCase):
             self.node.tell("pane.mic", {"pane": {"value": "pane_4"}, "seq": seq, "capturedMs": 1000 + 20 * seq,
                                         "opus": quiet})
         self.assertTrue(wait(lambda: len(self.node.sent("agents.say")) == 2))
-        self.assertEqual(self.node.sent("agents.say")[1]["params"], {"live": {"value": "run_7"},
-                                                                     "text": "research what's next"})
+        say = self.node.sent("agents.say")[1]["params"]
+        frm, to = say.pop("fromMs"), say.pop("toMs")   # the turn on this machine's clock, not the device's
+        self.assertEqual(say, {"live": {"value": "run_7"}, "text": "research what's next"})
+        self.assertAlmostEqual(to - frm, 800, delta=60)
+        self.assertLess(abs(to - time.time() * 1000), 2000)
+        self.assertNotIn("fromMs", self.node.sent("agents.say")[0]["params"])   # a greeting has no span
         captions = [m["params"]["event"] for m in self.node.sent("pane.event") if m["params"]["event"]["kind"] == "caption"]
         self.assertTrue(any(c["handle"] == "james" and c["final"] for c in captions))
 

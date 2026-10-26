@@ -852,6 +852,34 @@ pub fn pane_ctl(v: &Value) -> Option<pb::PaneCtlFrame> {
 
 /// An agent's live session in a call hosted on another machine (VOICE-23, docs/dev/calls.md "Agents from other
 /// machines"): today's `{t: call_relay, call, agent, op, …its fields flat}`, as core's typed/stream.py reads it.
+/// What's shown with a say or a looked (VOICE-30): [{caption, jpeg}], each JPEG as base64.
+fn shown(d: &Obj) -> Option<Vec<call_relay_frame::Shown>> {
+    let Some(v) = given(d, "shown") else { return Some(Vec::new()) };
+    v.as_array()?
+        .iter()
+        .map(|s| {
+            let s = s.as_object()?;
+            let mut out = call_relay_frame::Shown { caption: text(s.get("caption")?)?, ..Default::default() };
+            if let Some(v) = given(s, "jpeg") {
+                out.jpeg = Some(bytes(v)?);
+            }
+            Some(out)
+        })
+        .collect()
+}
+
+fn shown_out(shown: &[call_relay_frame::Shown]) -> Value {
+    shown
+        .iter()
+        .map(|s| {
+            let mut o = Obj::new();
+            o.insert("caption".into(), s.caption.clone().into());
+            insert_some(&mut o, "jpeg", s.jpeg.as_ref().map(|j| B64.encode(j)));
+            Value::Object(o)
+        })
+        .collect()
+}
+
 pub fn call_relay(v: &Value) -> Option<pb::CallRelayFrame> {
     use call_relay_frame as cr;
     let d = v.as_object()?;
@@ -894,7 +922,27 @@ pub fn call_relay(v: &Value) -> Option<pb::CallRelayFrame> {
             }
             j.into()
         }
-        "say" => cr::Say { text: text(d.get("text")?)?, ..Default::default() }.into(),
+        "say" => cr::Say { text: text(d.get("text")?)?, shown: shown(d)?, ..Default::default() }.into(),
+        // VOICE-30: on a direct stream only
+        "look" => {
+            let mut l = cr::Look { id: int(d.get("id")?)?, ..Default::default() };
+            if let Some(v) = given(d, "share") {
+                l.share = id!(CallShareId, text(v)?).into();
+            }
+            if let Some(v) = given(d, "region") {
+                let r = v.as_object()?;
+                let f = |k: &str| r.get(k).and_then(Value::as_f64);
+                l.region = cr::Region { x: f("x")?, y: f("y")?, w: f("w")?, h: f("h")?, ..Default::default() }.into();
+            }
+            l.into()
+        }
+        "looked" => {
+            let mut l = cr::Looked { id: int(d.get("id")?)?, shown: shown(d)?, ..Default::default() };
+            if let Some(v) = given(d, "error") {
+                l.error = Some(text(v)?);
+            }
+            l.into()
+        }
         "interrupt" => cr::Interrupt::default().into(),
         "leave" => cr::Leave::default().into(),
         "text" => cr::Text { seq: seq()?, text: text_or(d, "text", "")?, ..Default::default() }.into(),
@@ -1168,7 +1216,26 @@ pub fn call_relay_out(r: &pb::CallRelayFrame) -> Option<Value> {
         }
         Op::Say(x) => {
             out.insert("text".into(), x.text.clone().into());
+            if !x.shown.is_empty() {
+                out.insert("shown".into(), shown_out(&x.shown));
+            }
             "say"
+        }
+        Op::Look(x) => {
+            out.insert("id".into(), x.id.into());
+            insert_some(&mut out, "share", x.share.as_option().map(|s| s.value.as_str()));
+            if let Some(r) = x.region.as_option() {
+                out.insert("region".into(), serde_json::json!({"x": r.x, "y": r.y, "w": r.w, "h": r.h}));
+            }
+            "look"
+        }
+        Op::Looked(x) => {
+            out.insert("id".into(), x.id.into());
+            if !x.shown.is_empty() {
+                out.insert("shown".into(), shown_out(&x.shown));
+            }
+            insert_some(&mut out, "error", x.error.clone());
+            "looked"
         }
         Op::Interrupt(_) => "interrupt",
         Op::Leave(_) => "leave",

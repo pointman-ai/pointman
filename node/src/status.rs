@@ -309,6 +309,11 @@ impl Status {
         self.sync(&[handle.to_string()]);
     }
 
+    /// The agent the waker started as session `session_id`.
+    pub fn agent_of(&self, session_id: &str) -> Option<String> {
+        self.inner.lock().unwrap().agents.get(session_id).map(|a| a.handle.clone())
+    }
+
     /// One hook's report (`session.report` on the socket).
     pub fn report(&self, r: Report) -> Result<SocketSessionReportAnswer, String> {
         if r.session_id.is_empty() || r.event.is_empty() {

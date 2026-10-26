@@ -1864,6 +1864,11 @@ class AgentsSayRequest(Message):
 
     live: RunId | None = None
     text: str = ""
+    # When the person started and stopped speaking, as Unix ms on the node's own clock (VOICE-30,
+    # docs/dev/call-video.md): set on a person's turn, unset on a greeting. The node gives the agent what was shared
+    # as of `to_ms`; unset, as of the say.
+    from_ms: int | None = None
+    to_ms: int | None = None
 
 
 @dataclass(kw_only=True)
@@ -2279,7 +2284,7 @@ OauthPeopleRequest._SPEC = ()
 OauthPeopleResponse._SPEC = (('people', 'people', 'message', MemberRef, 'rep', None),)
 AgentsJoinRequest._SPEC = (('agent', 'agent', 'message', MemberRef, 'opt', None), ('pane', 'pane', 'message', PaneId, 'opt', None), ('instructions', 'instructions', 'string', None, 'opt', None), ('effort', 'effort', 'enum', AgentsJoinRequest.Effort, 'opt', None))
 AgentsJoinResponse._SPEC = (('live', 'live', 'message', RunId, 'opt', None), ('voice', 'voice', 'string', None, 'opt', None), ('voice_speed', 'voiceSpeed', 'double', None, 'opt', None))
-AgentsSayRequest._SPEC = (('live', 'live', 'message', RunId, 'opt', None), ('text', 'text', 'string', None, 'one', None))
+AgentsSayRequest._SPEC = (('live', 'live', 'message', RunId, 'opt', None), ('text', 'text', 'string', None, 'one', None), ('from_ms', 'fromMs', 'int64', None, 'opt', None), ('to_ms', 'toMs', 'int64', None, 'opt', None))
 AgentsSayResponse._SPEC = ()
 AgentsInterruptRequest._SPEC = (('live', 'live', 'message', RunId, 'opt', None),)
 AgentsInterruptResponse._SPEC = ()

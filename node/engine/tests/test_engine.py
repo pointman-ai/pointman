@@ -19,6 +19,7 @@ class FakeHost:
         self.audio_n, self.flushes, self.events, self.said, self.interrupts, self.left_ = {}, [], [], [], [], []
         self.joined_ = []
         self.lines = []
+        self.spans = []
 
     def audio(self, pane, ms, opus):
         with self.lock:
@@ -35,8 +36,9 @@ class FakeHost:
         assert "voice call" in instructions and effort == "low"
         return {"live": f"run_{agent}", "voice": None, "voice_speed": 1.0}
 
-    def say(self, live, text):
+    def say(self, live, text, span=None):
         self.said.append((live, text))
+        self.spans.append(span)
 
     def interrupt(self, live):
         self.interrupts.append(live)
@@ -282,6 +284,116 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(m2.startswith(m1 + ".") and r1 != m1)
         self.assertEqual([t["text"] for t in eng.end("call-2")],
                          ["Hello, I'm maple.", "Hi, I'm river.", "Good to meet you."])
+
+    def test_a_turns_span_is_when_they_spoke_on_this_machines_clock(self):
+        # a device whose clock is 5 s behind: its packets map onto this machine's clock, the newest as least delayed
+        self.agent("Hi James.")
+        start = time.time() * 1000 - 5000
+        for i in range(75):                                   # 0.8 s of speech, then 0.7 s of quiet
+            self.engine.mic("pane_1", b"S" if i < 40 else b".", round(start + 20 * i))
+        sent = time.time() * 1000
+        self.assertTrue(wait(lambda: len(self.host.said) == 2))
+        frm, to = self.host.spans[-1]
+        self.assertAlmostEqual(to - frm, 800, delta=60)
+        # it ended 0.6 s of quiet before the packet that ended the turn (1.42 s in), which arrived as sent
+        self.assertAlmostEqual(to, sent - 610, delta=100)
+
+    def test_without_captured_times_a_turns_span_is_when_its_packets_came(self):
+        self.agent("Hi James.")
+        before = time.time() * 1000
+        self.talk(0.8)
+        self.talk(0.7, b".")
+        self.assertTrue(wait(lambda: len(self.host.said) == 2))
+        frm, to = self.host.spans[-1]
+        self.assertTrue(before - 200 <= frm <= to <= time.time() * 1000, (before, frm, to))
+        self.assertIsNone(self.host.spans[0])                 # a greeting isn't a person's turn
+
+    def test_an_agent_hears_what_was_said_since_its_last_turn_but_not_its_own_words(self):
+        host, now = FakeHost(), ["hi"]
+        eng = Engine(host, {}, tts=lambda t, v, s: np.zeros(480 * 2 * len(t.split()), dtype=np.int16),
+                     stt=lambda a: (now[0], 1.0), vad=Vad, decoder=Decoder, encoder=Encoder())
+        eng.start("call-2", "thr_2", ["maple", "river"])
+        eng.seat("call-2", "pane_1", "james")
+        self.assertTrue(wait(lambda: len(host.said) == 2))
+        c = eng.calls["call-2"]
+
+        def turn(words):
+            now[0] = words
+            n = len(host.said)
+            for i in range(75):
+                eng.mic("pane_1", b"S" if i < 40 else b".")
+            self.assertTrue(wait(lambda: len(host.said) == n + 1))
+            return host.said[-1]
+
+        def answer(live, words, seq):
+            n = len(c.transcript)
+            eng.agents_event(live, seq, "text", {"text": words})
+            eng.agents_event(live, seq + 1, "turn", {"text": words, "interrupted": False})
+            self.assertTrue(wait(lambda: len(c.transcript) == n + 1))
+
+        self.assertEqual(turn("maple, what's this test?"), ("run_maple", "maple, what's this test?"))
+        answer("run_maple", "It checks proration.", 0)
+        self.assertEqual(turn("river, do you agree?"), ("run_river", "[Said in the call since your last turn:\n"
+                                                                     "james: maple, what's this test?\n"
+                                                                     "maple: It checks proration.]\n"
+                                                                     "river, do you agree?"))
+        answer("run_river", "Yes, it does.", 0)
+        self.assertEqual(turn("maple, and you?"), ("run_maple", "[Said in the call since your last turn:\n"
+                                                                "james: river, do you agree?\n"
+                                                                "river: Yes, it does.]\n"
+                                                                "maple, and you?"))
+        eng.end("call-2")
+
+    def test_one_agent_alone_gets_only_the_words(self):
+        seq = self.agent("Hi James.")
+        self.assertTrue(wait(lambda: len(self.engine.calls["call-1"].transcript) == 1))
+        self.talk(0.8)
+        self.talk(0.7, b".")
+        self.assertTrue(wait(lambda: len(self.host.said) == 2))
+        self.assertEqual(self.host.said[1], ("run_research", self.spoken))
+        del seq
+
+    def test_a_slow_say_doesnt_hold_up_listening_to_the_next_turn(self):
+        gate, plain = threading.Event(), self.host.say
+
+        def slow(live, text, span=None):               # the node picking and scaling the turn's frames
+            plain(live, text, span)
+            gate.wait(5)
+        self.host.say = slow
+        self.talk(0.8)
+        self.talk(0.7, b".")
+        self.assertTrue(wait(lambda: len(self.host.said) == 2))
+        self.talk(0.8)
+        self.talk(0.7, b".")
+        finals = lambda: [e for e in self.host.kinds("caption") if e["handle"] == "james" and e["final"]]
+        self.assertTrue(wait(lambda: len(finals()) == 2, 2))   # heard while the first say still waits
+        self.assertEqual(len(self.host.said), 2)
+        gate.set()
+        self.assertTrue(wait(lambda: len(self.host.said) == 3))
+
+    def test_a_slow_say_to_one_agent_doesnt_hold_up_anothers(self):
+        host, now = FakeHost(), ["hi"]
+        eng = Engine(host, {}, tts=lambda t, v, s: np.zeros(480, dtype=np.int16), stt=lambda a: (now[0], 1.0),
+                     vad=Vad, decoder=Decoder, encoder=Encoder())
+        eng.start("call-2", "thr_2", ["maple", "river"])
+        eng.seat("call-2", "pane_1", "james")
+        self.assertTrue(wait(lambda: len(host.said) == 2))
+        gate, plain = threading.Event(), host.say
+
+        def slow(live, text, span=None):
+            plain(live, text, span)
+            if live == "run_maple":
+                gate.wait(5)
+        host.say = slow
+        for words in ("maple, look at this", "river, and you?"):
+            now[0] = words
+            n = len(host.said)
+            for i in range(75):
+                eng.mic("pane_1", b"S" if i < 40 else b".")
+            self.assertTrue(wait(lambda: len(host.said) == n + 1, 2))   # river's while maple's still waits
+        self.assertEqual([l for l, _ in host.said[2:]], ["run_maple", "run_river"])
+        gate.set()
+        eng.end("call-2")
 
     def test_the_call_ends_with_the_agents_out_and_its_transcript(self):
         self.agent("Hi James.")

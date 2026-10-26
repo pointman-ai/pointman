@@ -1,4 +1,7 @@
+import datetime
+
 from buf.validate import validate_pb2 as _validate_pb2
+from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import blocks_pb2 as _blocks_pb2
 from pointman.v1 import calls_pb2 as _calls_pb2
 from pointman.v1 import common_pb2 as _common_pb2
@@ -142,6 +145,48 @@ class EndCallResponse(_message.Message):
     linked: _common_pb2.Linked
     def __init__(self, call: _Optional[_Union[_calls_pb2.Call, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
 
+class StartCallShareRequest(_message.Message):
+    __slots__ = ("workspace", "call", "kind", "title", "pane")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    CALL_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    PANE_FIELD_NUMBER: _ClassVar[int]
+    workspace: _ids_pb2.WorkspaceId
+    call: _ids_pb2.CallId
+    kind: _calls_pb2.CallShare.Kind
+    title: str
+    pane: _ids_pb2.PaneId
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., call: _Optional[_Union[_ids_pb2.CallId, _Mapping]] = ..., kind: _Optional[_Union[_calls_pb2.CallShare.Kind, str]] = ..., title: _Optional[str] = ..., pane: _Optional[_Union[_ids_pb2.PaneId, _Mapping]] = ...) -> None: ...
+
+class StartCallShareResponse(_message.Message):
+    __slots__ = ("share", "call", "linked")
+    SHARE_FIELD_NUMBER: _ClassVar[int]
+    CALL_FIELD_NUMBER: _ClassVar[int]
+    LINKED_FIELD_NUMBER: _ClassVar[int]
+    share: _calls_pb2.CallShare
+    call: _calls_pb2.Call
+    linked: _common_pb2.Linked
+    def __init__(self, share: _Optional[_Union[_calls_pb2.CallShare, _Mapping]] = ..., call: _Optional[_Union[_calls_pb2.Call, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+
+class StopCallShareRequest(_message.Message):
+    __slots__ = ("workspace", "call", "share")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    CALL_FIELD_NUMBER: _ClassVar[int]
+    SHARE_FIELD_NUMBER: _ClassVar[int]
+    workspace: _ids_pb2.WorkspaceId
+    call: _ids_pb2.CallId
+    share: _ids_pb2.CallShareId
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., call: _Optional[_Union[_ids_pb2.CallId, _Mapping]] = ..., share: _Optional[_Union[_ids_pb2.CallShareId, _Mapping]] = ...) -> None: ...
+
+class StopCallShareResponse(_message.Message):
+    __slots__ = ("call", "linked")
+    CALL_FIELD_NUMBER: _ClassVar[int]
+    LINKED_FIELD_NUMBER: _ClassVar[int]
+    call: _calls_pb2.Call
+    linked: _common_pb2.Linked
+    def __init__(self, call: _Optional[_Union[_calls_pb2.Call, _Mapping]] = ..., linked: _Optional[_Union[_common_pb2.Linked, _Mapping]] = ...) -> None: ...
+
 class GetCallRequest(_message.Message):
     __slots__ = ("workspace", "call")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
@@ -191,6 +236,26 @@ class ReportCallRequest(_message.Message):
     def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., call: _Optional[_Union[_ids_pb2.CallId, _Mapping]] = ..., members: _Optional[_Iterable[_Union[_calls_pb2.CallMember, _Mapping]]] = ...) -> None: ...
 
 class ReportCallResponse(_message.Message):
+    __slots__ = ("call",)
+    CALL_FIELD_NUMBER: _ClassVar[int]
+    call: _calls_pb2.Call
+    def __init__(self, call: _Optional[_Union[_calls_pb2.Call, _Mapping]] = ...) -> None: ...
+
+class ReportCallShareRequest(_message.Message):
+    __slots__ = ("workspace", "call", "share", "live_at", "ended")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    CALL_FIELD_NUMBER: _ClassVar[int]
+    SHARE_FIELD_NUMBER: _ClassVar[int]
+    LIVE_AT_FIELD_NUMBER: _ClassVar[int]
+    ENDED_FIELD_NUMBER: _ClassVar[int]
+    workspace: _ids_pb2.WorkspaceId
+    call: _ids_pb2.CallId
+    share: _ids_pb2.CallShareId
+    live_at: _timestamp_pb2.Timestamp
+    ended: bool
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., call: _Optional[_Union[_ids_pb2.CallId, _Mapping]] = ..., share: _Optional[_Union[_ids_pb2.CallShareId, _Mapping]] = ..., live_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., ended: _Optional[bool] = ...) -> None: ...
+
+class ReportCallShareResponse(_message.Message):
     __slots__ = ("call",)
     CALL_FIELD_NUMBER: _ClassVar[int]
     call: _calls_pb2.Call

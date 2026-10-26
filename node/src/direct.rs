@@ -58,6 +58,9 @@ pub const IN_ALL: usize = 64;
 pub const MAX_ADDRS: usize = 8;
 /// The most one message on a path may be: an app's largest frame sealed, in base64 and JSON, with room.
 pub const MAX_MESSAGE: usize = 128 * 1024;
+/// A call pane's binary frame at most: a share frame's (directions 6 and 7, docs/dev/call-video.md), nonce and tag
+/// included. Text stays at [`MAX_MESSAGE`].
+pub const MAX_CALL_FRAME: usize = 256 * 1024;
 
 pub type Ws = WebSocketStream<TcpStream>;
 
@@ -369,6 +372,53 @@ impl<T> Latest<T> {
     }
 }
 
+/// The newest of each of several things, by key, and nothing older: a newer one for a key replaces the one waiting,
+/// in its place in line, and they go oldest first. A call pane's share frames wait in one on each path, one a share,
+/// so a slow path never queues them (docs/dev/call-video.md, "Newest wins").
+pub struct Newest<K, T> {
+    q: Mutex<VecDeque<(K, T)>>,
+    ready: Notify,
+}
+
+impl<K, T> Default for Newest<K, T> {
+    fn default() -> Self {
+        Newest { q: Mutex::new(VecDeque::new()), ready: Notify::new() }
+    }
+}
+
+impl<K: PartialEq, T> Newest<K, T> {
+    /// In, in place of the one waiting for its key: true when it replaced one.
+    pub fn put(&self, k: K, v: T) -> bool {
+        let mut q = self.q.lock().unwrap();
+        let replaced = match q.iter_mut().find(|(at, _)| *at == k) {
+            Some(slot) => {
+                slot.1 = v;
+                true
+            }
+            None => {
+                q.push_back((k, v));
+                false
+            }
+        };
+        self.ready.notify_one();
+        replaced
+    }
+
+    pub fn pop(&self) -> Option<T> {
+        self.q.lock().unwrap().pop_front().map(|(_, v)| v)
+    }
+
+    /// The one waiting for this key goes.
+    pub fn remove(&self, k: &K) {
+        self.q.lock().unwrap().retain(|(at, _)| at != k);
+    }
+
+    /// Until something's put in (at once when something was since the last wait).
+    pub async fn wait(&self) {
+        self.ready.notified().await
+    }
+}
+
 /// Things in order, none replaced, each with the time it's from (ms): a video pane's sound, where a gap is
 /// heard (docs/dev/video.md, "Sound"). Past a span of time, or a count, the oldest go.
 pub struct Ordered<T> {
@@ -415,14 +465,16 @@ impl<T> Ordered<T> {
 /// what it hears comes on `rx` (closed once it's gone), and what's sent on `tx` is written in order.
 /// Binary messages (a video pane's, a call pane's) are one binary WebSocket message each, or on a stream a
 /// 4-byte big-endian length and then the bytes: a call's events from `events`, in order, its sound from
-/// `sound`, in order, and a video's pictures from `frames`, newest wins. Text goes first, then events, then
-/// sound, then the newest picture. `sent` counts the binary bytes once written. Dropping it ends both ways.
+/// `sound`, in order, a video's pictures from `frames`, newest wins, and a call's share frames from `shares`, the
+/// newest of each share. Text goes first, then events, then sound, then the newest picture (or a call's ping),
+/// then share frames. `sent` counts the binary bytes once written. Dropping it ends both ways.
 pub struct Wire {
     pub rx: mpsc::Receiver<Heard>,
     pub tx: mpsc::UnboundedSender<Arc<str>>,
     pub frames: Arc<Latest<Bytes>>,
     pub events: Arc<Ordered<Bytes>>,
     pub sound: Arc<Ordered<Bytes>>,
+    pub shares: Arc<Newest<u16, Bytes>>,
     pub sent: Arc<AtomicU64>,
     /// Whether the far side pings (an app does on a WebSocket, every 5 s): only then is a silence it's gone.
     /// An iroh connection finds that out itself.
@@ -446,18 +498,20 @@ enum Out {
     Binary(Bytes),
 }
 
-/// What a path writes, binary: a call's events, sound, and a video's newest picture.
+/// What a path writes, binary: a call's events, sound, a video's newest picture, and a call's share frames.
 #[derive(Clone, Default)]
 struct Binary {
     events: Arc<Ordered<Bytes>>,
     sound: Arc<Ordered<Bytes>>,
     frames: Arc<Latest<Bytes>>,
+    shares: Arc<Newest<u16, Bytes>>,
 }
 
 /// The next thing to write on a path: text first (the attach's, which goes before anything else), then events
-/// and sound, each in order, then the newest picture. None once nothing more can be sent.
+/// and sound, each in order, then the newest picture, then share frames: video never holds up sound or events.
+/// None once nothing more can be sent.
 async fn next_out(out: &mut mpsc::UnboundedReceiver<Arc<str>>, b: &Binary) -> Option<Out> {
-    let Binary { events, sound, frames } = b;
+    let Binary { events, sound, frames, shares } = b;
     loop {
         if let Ok(t) = out.try_recv() {
             return Some(Out::Text(t));
@@ -468,22 +522,25 @@ async fn next_out(out: &mut mpsc::UnboundedReceiver<Arc<str>>, b: &Binary) -> Op
         if let Some(b) = sound.pop() {
             return Some(Out::Binary(b));
         }
+        if let Some(b) = frames.take() {
+            return Some(Out::Binary(b));
+        }
+        if let Some(b) = shares.pop() {
+            return Some(Out::Binary(b));
+        }
         tokio::select! {
             biased;
             t = out.recv() => return t.map(Out::Text),
             _ = events.wait() => {}
             _ = sound.wait() => {}
-            _ = frames.wait() => {
-                if let Some(b) = frames.take() {
-                    return Some(Out::Binary(b));
-                }
-            }
+            _ = frames.wait() => {}
+            _ = shares.wait() => {}
         }
     }
 }
 
 fn ws_config() -> WebSocketConfig {
-    WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE))
+    WebSocketConfig::default().max_message_size(Some(MAX_CALL_FRAME)).max_frame_size(Some(MAX_CALL_FRAME))
 }
 
 /// The WebSocket at `/term`, `/video` or `/call` on a new connection, and which. None for any other path, or a
@@ -528,6 +585,8 @@ pub fn ws_wire(ws: Ws) -> Wire {
         // a ping's pong goes as the next read starts (tungstenite's)
         while let Some(Ok(m)) = source.next().await {
             let h = match m {
+                // binary up to a call's share frame (only a call's app sends binary), text up to MAX_MESSAGE
+                Message::Text(t) if t.len() > MAX_MESSAGE => break,
                 Message::Text(t) => Heard::Text(t.as_str().to_string()),
                 Message::Binary(b) => Heard::Binary(b),
                 Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => Heard::Alive,
@@ -556,8 +615,8 @@ pub fn ws_wire(ws: Ws) -> Wire {
             }
         }
     });
-    let Binary { events, sound, frames } = binary;
-    Wire { rx, tx, frames, events, sound, sent, pings: true, on_attach: None, tasks: [reading, writing] }
+    let Binary { events, sound, frames, shares } = binary;
+    Wire { rx, tx, frames, events, sound, shares, sent, pings: true, on_attach: None, tasks: [reading, writing] }
 }
 
 /// A byte stream's lines as a path's, each one message (an iroh stream's): a line over [`MAX_MESSAGE`], or
@@ -572,7 +631,7 @@ where
 
 /// A call pane's stream as a path's (docs/dev/call.md, "On the direct paths"): lines until its attach (empty
 /// ones skipped: the app opens its stream with one), then frames both ways, each a 4-byte big-endian length and
-/// that many bytes; an empty one is a ping. One over [`MAX_MESSAGE`] ends it.
+/// that many bytes; an empty one is a ping. A line over [`MAX_MESSAGE`], or a frame over [`MAX_CALL_FRAME`], ends it.
 pub fn call_wire<R, W>(read: R, write: W) -> Wire
 where
     R: AsyncRead + Unpin + Send + 'static,
@@ -619,7 +678,7 @@ where
                 return;
             }
             let len = u32::from_be_bytes(len) as usize;
-            if len > MAX_MESSAGE {
+            if len > MAX_CALL_FRAME {
                 return;
             }
             let mut b = vec![0u8; len];
@@ -651,8 +710,8 @@ where
         }
         let _ = write.shutdown().await;
     });
-    let Binary { events, sound, frames } = binary;
-    Wire { rx, tx, frames, events, sound, sent, pings: false, on_attach: None, tasks: [reading, writing] }
+    let Binary { events, sound, frames, shares } = binary;
+    Wire { rx, tx, frames, events, sound, shares, sent, pings: false, on_attach: None, tasks: [reading, writing] }
 }
 
 // ------------------------------------------------------------------------------- one attach
@@ -713,6 +772,40 @@ mod tests {
 
     fn hex(b: &[u8]) -> String {
         b.iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    /// A call's path writes its events, then its sound, then a ping, then the newest frame of each share; and it
+    /// takes a frame up to a share frame's most (docs/dev/call-video.md), and ends on one over.
+    #[tokio::test]
+    async fn a_call_path_writes_events_sound_a_ping_then_each_shares_newest_and_reads_256_kib() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (node, mut app) = tokio::io::duplex(4 << 20);
+        let (r, w) = tokio::io::split(node);
+        let mut wire = call_wire(r, w);
+        // queued before the writer runs, in the reverse of the order they go
+        assert!(!wire.shares.put(1, Bytes::from_static(b"share 1, older")));
+        wire.shares.put(2, Bytes::from_static(b"share 2"));
+        assert!(wire.shares.put(1, Bytes::from_static(b"share 1, newest")), "newest wins, in its place");
+        wire.frames.put_if_empty(Bytes::new());
+        wire.sound.push(0, Bytes::from_static(b"sound"), u64::MAX, 8);
+        wire.events.push(0, Bytes::from_static(b"event"), u64::MAX, 8);
+        let mut got = vec![];
+        for _ in 0..5 {
+            let mut len = [0u8; 4];
+            app.read_exact(&mut len).await.unwrap();
+            let mut b = vec![0u8; u32::from_be_bytes(len) as usize];
+            app.read_exact(&mut b).await.unwrap();
+            got.push(String::from_utf8(b).unwrap());
+        }
+        assert_eq!(got, ["event", "sound", "", "share 1, newest", "share 2"]);
+        app.write_all(b"{\"t\":\"call_attach\"}\n").await.unwrap();
+        assert!(matches!(wire.rx.recv().await, Some(Heard::Text(_))));
+        for n in [MAX_CALL_FRAME, MAX_CALL_FRAME + 1] {
+            app.write_all(&(n as u32).to_be_bytes()).await.unwrap();
+            app.write_all(&vec![7u8; n]).await.unwrap();
+        }
+        assert!(matches!(wire.rx.recv().await, Some(Heard::Binary(b)) if b.len() == MAX_CALL_FRAME));
+        assert!(wire.rx.recv().await.is_none(), "one over ends it");
     }
 
     #[test]
