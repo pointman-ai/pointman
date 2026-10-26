@@ -337,9 +337,7 @@ struct AssetDetailView: View {
                     .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
-                .contextMenu {                               // a tap opens the post; who and what it names from here (MB-660)
-                    RefMenuItems(Self.refs(m))
-                }
+                .contextMenu { RefMenuItems(model.withStates(Self.refs(m))) }
             }
         }
     }
