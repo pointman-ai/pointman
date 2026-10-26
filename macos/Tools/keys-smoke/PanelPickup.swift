@@ -2,13 +2,17 @@ import AppKit
 import SwiftUI
 
 // Every panel kind picks up the same way (MB-645; James, 1018 [21907]: "there are many panels that I cannot drag for some
-// reason - can we standardise and fix please. I can't drag pinned or live trace panels"). Thread 100 on the left, each
-// kind in turn opened beside it on the right, then dragged through the app's own event queue as the mouse drags (down,
-// twelve drags, up) from its top: its strip with the bar shown (`app.panes.bar` always), its strip as it shows on hover
-// (the pointer moved there first), and its top band with the bar hidden, onto the thread's left half. Each passes when
-// it was picked up and the tree changed: the kind on the left of the thread. What the window hit where the drag started
-// is kept, for why one doesn't. `KEYS_SMOKE_ONLY=paneldrag` runs just these; they use window points, so the screen
-// must be unlocked.
+// reason - can we standardise and fix please. I can't drag pinned or live trace panels"). Thread 100 on the left (or on
+// top), each kind in turn opened beside it (or below), then dragged through the app's own event queue as the mouse drags
+// (down, twelve drags, up) from its top: its strip with the bar shown (`app.panes.bar` always), its strip as it shows on
+// hover (the app made active and the pointer moved there first: its hover bar must show), and its top band with the bar
+// hidden, onto the thread's half. Each passes when the tree changed: the kind beside the thread on that side. What the
+// window hit where the drag started is kept, for why one doesn't. Then what the band hands back (PanelPickup): a click
+// and a double-click on Pinned's first row and at a page's top, a click on the Live list's first trace, ⌥-drag at a
+// page's top (the page's), Inbox's For you / Followed and the terminal picker's field at once, right-, ⌘-, ⌃- and
+// ⇧-drags left alone, Esc, a zoomed panel and a lone one, the band's tooltip; with the bar shown, the strip's ⋯ and ×
+// up in the window's header. With KEYS_SMOKE_SHOTS set, paneldrag-pinned and paneldrag-trace mid-drag, by day and by
+// night. `KEYS_SMOKE_ONLY=paneldrag` runs just these; they use window points, so they hold with the screen locked.
 
 /// One drag: the kind, the bar, the view the window hit where it started, whether the panel was held mid-drag and
 /// whether it landed on the thread's left.
@@ -25,7 +29,8 @@ struct PanelPickupRun {
     guard let api = model.api else { check("paneldrag: an API", false); return }
     // a core of its own: four pins, so Pinned has rows from its top as James's has; nothing else
     @Sendable func json(_ value: Any) -> Data { TypedJSON.data(value) }
-    BoardV1.answer(api, with: SideLongStub(delay: .zero, sent: Locked([])) { method, path, _ in
+    let sent = Locked<[String]>([])                                 // what was asked of it, as "POST /v1/…"
+    BoardV1.answer(api, with: SideLongStub(delay: .zero, sent: sent) { method, path, _ in
         if path.hasSuffix("/me") { return (200, json(TypedJSON.me)) }
         if method == "GET", path.split(separator: "?").first.map(String.init) == TypedJSON.path("/pins") {
             return (200, json(["postPins": (0..<4).map { PinnedCore.pin(7603 - $0, side: false, minute: 50 - $0) }, "linked": PinnedCore.linked]))
@@ -105,15 +110,47 @@ struct PanelPickupRun {
         ("empty", nil),
     ]
 
+
     var pressNumber = 64_500
     @MainActor func inWindow(_ p: CGPoint) -> NSPoint { NSPoint(x: p.x, y: window.contentView!.bounds.height - p.y) }
-    @MainActor func mouse(_ type: NSEvent.EventType, _ p: CGPoint) {
-        if type == .leftMouseDown { pressNumber += 1 }
-        if let e = NSEvent.mouseEvent(with: type, location: inWindow(p), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                      windowNumber: window.windowNumber, context: nil, eventNumber: type == .mouseMoved ? 0 : pressNumber,
-                                      clickCount: type == .mouseMoved ? 0 : 1, pressure: type == .leftMouseDown || type == .leftMouseDragged ? 1 : 0) {
+    /// A mouse event as the mouse makes it, at a point in the content's top-left points, through the app's own queue.
+    @MainActor func mouse(_ type: NSEvent.EventType, _ p: CGPoint, _ flags: NSEvent.ModifierFlags = [], clicks: Int = 1) {
+        if [.leftMouseDown, .rightMouseDown].contains(type) { pressNumber += 1 }
+        let moved = type == .mouseMoved
+        if let e = NSEvent.mouseEvent(with: type, location: inWindow(p), modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                      windowNumber: window.windowNumber, context: nil, eventNumber: moved ? 0 : pressNumber,
+                                      clickCount: moved ? 0 : clicks,
+                                      pressure: [.leftMouseDown, .leftMouseDragged, .rightMouseDown, .rightMouseDragged].contains(type) ? 1 : 0) {
             NSApp.postEvent(e, atStart: false)
         }
+    }
+    /// A press at `from`, dragged in twelve steps to `to` and let go there; whether the panel was held just before
+    /// it was let go. `escape`: Esc pressed while it's held, before it's let go.
+    @MainActor func drag(_ id: UUID, _ from: CGPoint, _ to: CGPoint, _ flags: NSEvent.ModifierFlags = [], right: Bool = false,
+                         escape: Bool = false) async -> Bool {
+        mouse(right ? .rightMouseDown : .leftMouseDown, from, flags)
+        await settle(0.06)
+        for step in 1...12 {
+            let t = CGFloat(step) / 12
+            mouse(right ? .rightMouseDragged : .leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t), flags)
+            await settle(0.03)
+        }
+        await settle(0.2)
+        let held = nav.panels.moving.panel == id
+        if escape { await press("escape", window: window, gap: 0.2) }
+        mouse(right ? .rightMouseUp : .leftMouseUp, to, flags)
+        await settle(0.7)
+        return held
+    }
+    /// A click at `p` (a double-click with `twice`).
+    @MainActor func click(_ p: CGPoint, twice: Bool = false) async {
+        for n in twice ? [1, 2] : [1] {
+            mouse(.leftMouseDown, p, clicks: n)
+            await settle(0.05)
+            mouse(.leftMouseUp, p, clicks: n)
+            await settle(0.08)
+        }
+        await settle(0.6)
     }
     /// the views the window hits at `p`, from the one hit up, their names without generics, and how far above the
     /// panel's top (`top`) the one hit starts
@@ -138,63 +175,371 @@ struct PanelPickupRun {
         window.makeFirstResponder(nil)
         await settle(0.4)
     }
-
-    var runs: [PanelPickupRun] = []
-    for bar in [AppConfig.Bar.always, .hover, .hidden] {
-        model.config = AppConfig(values: [AppConfig.barKey: .string(bar.rawValue)])
-        for below in [false, true] {
-        for (name, content) in kinds {
-            await reset()
-            guard let main = nav.panels.tree.leaves.first(where: { $0.content == .thread(100) })?.id else {
-                check("paneldrag: thread 100's panel", false)
-                return
-            }
-            nav.panels.split(below ? .v : .h, content: content)
-            let id = nav.panels.focused
-            await settle(0.8)
-            if let leaf = nav.panels.tree.panel(id), leaf.content?.kind == .page, let open = nav.panels.webPage(leaf), open.page.held {
-                open.page.loadNow()
-            }
-            await settle(1.2)
-            guard let from = PanelKeys.frames[id], let to = PanelKeys.frames[main] else {
-                runs.append(PanelPickupRun(kind: name, bar: bar, below: below, hit: "no frames", picked: false, landed: false))
-                continue
-            }
-            // on its title's words in the strip (past its number and icon), where the band starts the strip's too
-            let start = CGPoint(x: from.minX + min(120, from.width / 3), y: from.minY + 12)
-            let end = below ? CGPoint(x: to.midX, y: to.minY + to.height * 0.2) : CGPoint(x: to.minX + to.width * 0.2, y: to.midY)
-            if bar == .hover {                                       // the pointer comes in from below, to the strip's place
-                for step in 0...4 { mouse(.mouseMoved, CGPoint(x: start.x, y: start.y + CGFloat(4 - step) * 20)) }
-                await settle(0.5)
-            }
-            let shown = bar == .hover ? (PanelHoverProbe.near.contains(id) ? " hover bar shown" : " hover bar not shown") : ""
-            let hit = hits(start, top: from.minY)
-            if let view = hit.view { FirstMouse.take(view) }
-            mouse(.leftMouseDown, start)
-            await settle(0.06)
-            for step in 1...12 {
-                let t = CGFloat(step) / 12
-                mouse(.leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t))
-                await settle(0.03)
-            }
-            await settle(0.2)
-            let picked = nav.panels.moving.panel == id
-            mouse(.leftMouseUp, end)
-            await settle(0.7)
-            let landed = nav.panels.tree.neighbour(of: id, below ? .down : .right) == main
-            runs.append(PanelPickupRun(kind: name, bar: bar, below: below, hit: hit.said + shown, picked: picked, landed: landed))
-            print("paneldrag:", bar.rawValue, below ? "below" : "beside", name, picked ? "picked up" : "not picked up", landed ? "landed" : "didn't land",
-                  "hit", hit.said + shown)
+    /// thread 100's panel on the left (or on top, `below`) and `content` opened beside it: their ids and rooms
+    @MainActor func open(_ content: PanelContent?, below: Bool = false) async -> (id: UUID, main: UUID, from: CGRect, to: CGRect)? {
+        await reset()
+        guard let main = nav.panels.tree.leaves.first(where: { $0.content == .thread(100) })?.id else { return nil }
+        nav.panels.split(below ? .v : .h, content: content)
+        let id = nav.panels.focused
+        await settle(0.8)
+        if let leaf = nav.panels.tree.panel(id), leaf.content?.kind == .page, let open = nav.panels.webPage(leaf), open.page.held {
+            open.page.loadNow()
         }
+        await settle(1.2)
+        guard let from = PanelKeys.frames[id], let to = PanelKeys.frames[main] else { return nil }
+        return (id, main, from, to)
+    }
+    func bar(_ b: AppConfig.Bar) { model.config = AppConfig(values: [AppConfig.barKey: .string(b.rawValue)]) }
+    /// The pointer in at `p`, as AppKit's tracking gives it to the views watching it: each tracking area there that
+    /// wants moves, its owner told the pointer came in and where it is. For when moves posted to the queue don't reach
+    /// them: SwiftUI's hover hears an active app's pointer only, and the app can't be made active with the screen locked.
+    @MainActor func trackIn(_ p: CGPoint, entering: Bool) {
+        let at = inWindow(p)
+        for view in allViews(window.contentView!) {
+            let local = view.convert(at, from: nil)
+            for area in view.trackingAreas where area.options.contains(.mouseMoved) {
+                guard (area.options.contains(.inVisibleRect) ? view.visibleRect : area.rect).contains(local),
+                      let owner = area.owner as? NSResponder else { continue }
+                let number = Int(bitPattern: Unmanaged.passUnretained(area).toOpaque())
+                if entering, let e = NSEvent.enterExitEvent(with: .mouseEntered, location: at, modifierFlags: [],
+                                                             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                             context: nil, eventNumber: 0, trackingNumber: number, userData: nil) {
+                    owner.mouseEntered(with: e)
+                }
+                if let e = NSEvent.mouseEvent(with: .mouseMoved, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0) {
+                    owner.mouseMoved(with: e)
+                }
+            }
+        }
+    }
+    @MainActor func order() -> [UUID] { nav.panels.tree.leaves.map(\.id) }
+
+    // 1. every kind, every bar, beside the thread and below it: picked up by its top and let go on the thread's half.
+    // On hover the app is made active and its window key, as for a person at it, so its hover bars hear the pointer
+    var runs: [PanelPickupRun] = []
+    for b in [AppConfig.Bar.always, .hover, .hidden] {
+        bar(b)
+        if b == .hover {
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKey()
+            window.acceptsMouseMovedEvents = true
+            await settle(0.6)
+            print("paneldrag: hover with the app active \(NSApp.isActive), its window key \(window.isKeyWindow)")
+        }
+        for below in [false, true] {
+            for (name, content) in kinds {
+                guard let o = await open(content, below: below) else {
+                    runs.append(PanelPickupRun(kind: name, bar: b, below: below, hit: "no frames", picked: false, landed: false))
+                    continue
+                }
+                // on its title's words in the strip (past its number and icon), where the band starts the strip's too
+                let start = CGPoint(x: o.from.minX + min(120, o.from.width / 3), y: o.from.minY + 12)
+                let end = below ? CGPoint(x: o.to.midX, y: o.to.minY + o.to.height * 0.2) : CGPoint(x: o.to.minX + o.to.width * 0.2, y: o.to.midY)
+                var shown = ""
+                if b == .hover {                                     // the pointer comes in from below, to the strip's place
+                    for step in 0...4 {
+                        mouse(.mouseMoved, CGPoint(x: start.x, y: start.y + CGFloat(4 - step) * 20))
+                        await settle(0.05)
+                    }
+                    await settle(0.5)
+                    if PanelHoverProbe.near.contains(o.id) {
+                        shown = "hover bar shown"
+                    } else {
+                        for step in 0...4 {
+                            trackIn(CGPoint(x: start.x, y: start.y + CGFloat(4 - step) * 20), entering: step == 0)
+                            await settle(0.05)
+                        }
+                        await settle(0.5)
+                        shown = PanelHoverProbe.near.contains(o.id) ? "hover bar shown (its tracking areas told)" : "hover bar not shown"
+                    }
+                }
+                let hit = hits(start, top: o.from.minY)
+                if let view = hit.view { FirstMouse.take(view) }
+                let picked = await drag(o.id, start, end)
+                let landed = nav.panels.tree.neighbour(of: o.id, below ? .down : .right) == o.main
+                let said = [hit.said, shown].filter { !$0.isEmpty }.joined(separator: ", ")
+                runs.append(PanelPickupRun(kind: name, bar: b, below: below, hit: said, picked: picked,
+                                           landed: landed && (b != .hover || shown.hasPrefix("hover bar shown"))))
+                print("paneldrag:", b.rawValue, below ? "below" : "beside", name, picked ? "picked up" : "not picked up",
+                      landed ? "landed" : "didn't land", "hit", said)
+            }
+        }
+        if b == .hover {
+            window.acceptsMouseMovedEvents = false
+            NSApp.deactivate()
+            await settle(0.4)
         }
     }
     await reset()
-
-    for bar in [AppConfig.Bar.always, .hover, .hidden] {
-        let mine = runs.filter { $0.bar == bar }
+    for b in [AppConfig.Bar.always, .hover, .hidden] {
+        let mine = runs.filter { $0.bar == b }
         let failed = mine.filter { !$0.landed }
-        check("paneldrag: with the bar \(bar.rawValue), every kind picked up by its \(bar == .hidden ? "top band" : "strip") lands on the thread's left half",
+        check("paneldrag: with the bar \(b.rawValue), every kind beside the thread and below it, picked up by its \(b == .hidden ? "top band" : "strip"), lands on the thread's half\(b == .hover ? ", its hover bar shown" : "")",
               failed.isEmpty && mine.count == 2 * kinds.count,
-              failed.isEmpty ? "\(mine.count) kinds" : failed.map { "\($0.kind)\($0.below ? " below" : "") (\($0.picked ? "picked up" : "not picked up"); hit \($0.hit))" }.joined(separator: ", "))
+              failed.isEmpty ? "\(mine.count) drags" : failed.map { "\($0.kind)\($0.below ? " below" : "") (\($0.picked ? "picked up" : "not picked up"); \($0.hit))" }.joined(separator: ", "))
     }
+
+    // 2. what the band hands back, with the bar hidden: clicks, double-clicks and press-taking controls there still work
+    bar(.hidden)
+    window.mice = []
+    defer { window.mice = nil }
+    @MainActor func reached() -> String {
+        (window.mice ?? []).map { "\($0.type == .leftMouseDown ? "down" : "up")\($0.clickCount > 1 ? "×\($0.clickCount)" : "")" }.joined(separator: " ")
+    }
+
+    // a list's first row: a click selects it, a double-click reaches it whole, and neither moves the panel
+    if let o = await open(.list(.pinned)) {
+        let table = tables(in: window.contentView!).first { t in
+            let r = t.convert(t.bounds, to: nil)
+            return r.intersects(CGRect(x: o.from.minX, y: window.contentView!.bounds.height - o.from.maxY, width: o.from.width, height: o.from.height))
+        }
+        let row = table.map { rowFrame($0, 0) } ?? .zero
+        let at = CGPoint(x: o.from.minX + 120, y: o.from.minY + 20)
+        let inRow = row.contains(inWindow(at))
+        let before = order()
+        // its row's own click opens the pin (no core here: it says it couldn't open post 7603), on a press of one click;
+        // a double-click's second press it leaves (RowClicks)
+        @MainActor func opened() async -> Bool {
+            for _ in 0..<15 where !(model.notice ?? "").contains("7603") { await settle(0.2) }
+            defer { model.notice = nil }
+            return (model.notice ?? "").contains("7603")
+        }
+        model.notice = nil
+        await click(at)
+        let one = await opened(), picked = table?.selectedRow ?? -1
+        await click(at, twice: true)
+        let two = await opened()
+        check("paneldrag: a click on Pinned's first row in the band selects it and opens its pin, a double-click there opens it again, and neither moves the panel",
+              inRow && picked == 0 && one && two && order() == before && nav.panels.moving.panel == nil,
+              "row \(inRow ? "under the press" : "not there: \(row)"), selected row \(picked); opened by the click \(one), by the double-click \(two)")
+    }
+
+    // a page's top is its own bar (PagePane): its Reload there (a SwiftUI button) reloads the page
+    if let o = await open(PanelContent(kind: .page, thread: 100, url: page)), let leaf = nav.panels.tree.panel(o.id),
+       let web = nav.panels.webPage(leaf)?.page.web {
+        for _ in 0..<20 where web.isLoading { await settle(0.2) }
+        let marked = (try? await web.evaluateJavaScript("window.mark = 7; String(window.mark)")) as? String ?? "-"
+        // its bar's buttons from the right: Open in Browser, then Reload, 24 points each, 4 apart, 12 in
+        let reload = CGPoint(x: o.from.maxX - 12 - 24 - 4 - 12, y: o.from.minY + 17)
+        saveShot(capture(window), "paneldrag-page-bar")
+        print("paneldrag: page panel \(o.from), Reload pressed at \(reload), page held \(nav.panels.webPage(leaf)?.page.held == true)")
+        let before = order()
+        if let view = hits(reload, top: o.from.minY).view { FirstMouse.take(view) }
+        await click(reload)
+        for _ in 0..<20 where web.isLoading { await settle(0.2) }
+        await settle(0.4)
+        let after = (try? await web.evaluateJavaScript("String(window.mark)")) as? String ?? "-"
+        check("paneldrag: a page's top is its bar: Reload there, in the band, reloads the page, and the panel stays",
+              marked == "7" && after == "undefined" && order() == before, "mark \(marked) before, \(after) after; hit \(hits(reload, top: o.from.minY).said)")
+    }
+
+    // ⌥ is the way past the band: ⌥-drag across a thread's title in it selects the title's words, the panel stays
+    if let o = await open(.thread(101)) {
+        let title = selectableTexts(window.contentView!).first { f in
+            let r = f.convert(f.bounds, to: nil), top = window.contentView!.bounds.height - r.maxY
+            return r.minX >= o.from.minX && r.maxX <= o.from.maxX && top - o.from.minY < PanelPickup.band && r.maxY > 0
+        }
+        if let f = title {
+            let r = f.convert(f.bounds, to: nil)
+            let from = CGPoint(x: r.minX + 3, y: window.contentView!.bounds.height - r.midY), to = CGPoint(x: r.maxX - 3, y: from.y)
+            let before = order()
+            FirstMouse.take(f)
+            window.makeFirstResponder(nil)
+            let held = await drag(o.id, from, to, .option)
+            let editor = window.firstResponder as? NSTextView
+            let picked = editor.map { ($0.string as NSString).substring(with: $0.selectedRange()) } ?? ""
+            check("paneldrag: ⌥-drag across a thread's title in the band selects its words and leaves the panel",
+                  !held && order() == before && !picked.isEmpty, "\(held ? "picked the panel up" : "left it"), selected \(picked.debugDescription) of \(f.stringValue.debugDescription)")
+        } else {
+            check("paneldrag: ⌥-drag across a thread's title", false, "no title in the band")
+        }
+    }
+
+    // the trace's Live list: a click on its first trace in the band opens it whole (its /trace command), the panel stays
+    if let o = await open(PanelContent(kind: .pane, pane: .ext("trace", open: "live", target: .object([:])))) {
+        let before = order(), asked = sent.withLock { $0.count }
+        await click(CGPoint(x: o.from.minX + 60, y: o.from.minY + 22))
+        await settle(0.6)
+        let calls = sent.withLock { Array($0.dropFirst(asked)) }
+        check("paneldrag: a click on the Live list's first trace in the band opens it whole (asks core for /trace), and the panel stays",
+              calls.contains { $0.hasPrefix("POST") && $0.contains("ommand") } && order() == before,
+              "core asked \(calls), the window gave its views [\(reached())]")
+    }
+
+    // what acts on a press does so at once: Inbox's For you / Followed (a segmented control), the terminal picker's field
+    if let o = await open(.list(.inbox)) {
+        let segmented = allViews(window.contentView!).compactMap { $0 as? NSSegmentedControl }.first { s in
+            let r = s.convert(s.bounds, to: nil)
+            return r.minX >= o.from.minX && r.maxX <= o.from.maxX + 1
+        }
+        if let s = segmented {
+            let r = s.convert(s.bounds, to: nil)
+            let p = NSPoint(x: r.minX + r.width * 0.75, y: r.midY)
+            let at = CGPoint(x: p.x, y: window.contentView!.bounds.height - p.y)
+            window.mice = []
+            mouse(.leftMouseDown, at)
+            await settle(0.3)
+            let atPress = reached()
+            mouse(.leftMouseUp, at)
+            await settle(0.6)
+            check("paneldrag: Inbox's For you / Followed in the band takes its press at once and picks Followed",
+                  atPress.hasPrefix("down") && s.selectedSegment == 1 && at.y - o.from.minY < PanelPickup.band,
+                  "at \(Int(at.y - o.from.minY)) pt into the panel, while pressed the window gave [\(atPress)], segment \(s.selectedSegment)")
+        } else {
+            check("paneldrag: Inbox's For you / Followed", false, "no segmented control in its panel")
+        }
+    }
+    let nodesBefore = model.nodes
+    model.nodes = [NodeInfo(node: "mac-m4", machine: "mac-m4", via: "stream", kinds: ["terminal.open"], online: true)]
+    defer { model.nodes = nodesBefore }
+    if let o = await open(PanelContent(kind: .terminal)) {
+        let field = allViews(window.contentView!).compactMap { $0 as? NSTextField }.first { f in
+            let r = f.convert(f.bounds, to: nil)
+            return f.isEditable && r.minX >= o.from.minX && r.maxX <= o.from.maxX + 1
+        }
+        if let f = field {
+            let r = f.convert(f.bounds, to: nil)
+            let at = CGPoint(x: r.midX, y: window.contentView!.bounds.height - r.midY)
+            window.mice = []
+            mouse(.leftMouseDown, at)
+            await settle(0.3)
+            let atPress = reached()
+            mouse(.leftMouseUp, at)
+            await settle(0.5)
+            let typing = (window.firstResponder as? NSTextView).map { $0.isFieldEditor && $0.delegate === f } ?? false
+            check("paneldrag: the terminal picker's field takes its press at once and has the keys",
+                  atPress.hasPrefix("down") && typing, "at \(Int(at.y - o.from.minY)) pt into the panel, while pressed [\(atPress)], typing in it \(typing)")
+        } else {
+            check("paneldrag: the terminal picker's field", false, "no field in its panel")
+        }
+    }
+
+    // only a plain left press is held: right-, ⌘-, ⌃- and ⇧-drags in the band don't move the panel; nor a drag Esc stopped
+    if let o = await open(.thread(101)) {
+        let before = order(), from = CGPoint(x: o.from.minX + 120, y: o.from.minY + 12)
+        let to = CGPoint(x: o.to.minX + o.to.width * 0.2, y: o.to.midY)
+        var moved: [String] = []
+        for (name, flags) in [("⌘", NSEvent.ModifierFlags.command), ("⌃", .control), ("⇧", .shift)] {
+            _ = await drag(o.id, from, to, flags)
+            if order() != before { moved.append(name); await reset(); break }
+        }
+        _ = await drag(o.id, from, to, right: true)
+        if order() != before { moved.append("right") }
+        let held = await drag(o.id, from, to, escape: true)
+        let stopped = order() == before && nav.panels.moving.panel == nil
+        check("paneldrag: right-, ⌘-, ⌃- and ⇧-drags in the band leave the panel, and one Esc stopped puts it back",
+              moved.isEmpty && held && stopped, "moved by \(moved), Esc's \(held ? "held" : "not held") and \(stopped ? "put back" : "dropped")")
+    }
+
+    // nothing held while nothing can move: a zoomed panel's band and one panel's give the press at once
+    if let o = await open(.thread(101)) {
+        nav.panels.toggleZoom()
+        await settle(0.6)
+        let at = CGPoint(x: o.from.minX + 120, y: o.from.minY + 12)
+        window.mice = []
+        mouse(.leftMouseDown, at)
+        await settle(0.3)
+        let zoomed = reached()
+        mouse(.leftMouseUp, at)
+        await settle(0.4)
+        await reset()
+        let lone = PanelKeys.frames.values.first ?? .zero
+        window.mice = []
+        mouse(.leftMouseDown, CGPoint(x: lone.minX + 120, y: lone.minY + 12))
+        await settle(0.3)
+        let one = reached()
+        mouse(.leftMouseUp, CGPoint(x: lone.minX + 120, y: lone.minY + 12))
+        await settle(0.4)
+        check("paneldrag: a zoomed panel's band and a lone panel's give the press to the views at once",
+              zoomed.hasPrefix("down") && one.hasPrefix("down"), "zoomed: [\(zoomed)], one panel: [\(one)]")
+    }
+
+    // the band says it moves the panel: a tooltip over each band, which takes no click
+    if let o = await open(.list(.pinned)) {
+        let at = inWindow(CGPoint(x: o.from.minX + 120, y: o.from.minY + 12))
+        let tip = allViews(window.contentView!).first { $0.toolTip == PanelPickup.tip && $0.convert($0.bounds, to: nil).contains(at) }
+        let hit = window.contentView?.superview?.hitTest(at)
+        check("paneldrag: with the bar hidden each band has its tooltip (\(PanelPickup.tip)), and the tooltip takes no click",
+              tip != nil && hit != nil && hit !== tip, "tooltip \(tip == nil ? "none" : "over the band"), the click goes to \(hit.map { "\(type(of: $0))" } ?? "nothing")")
+    }
+
+    // 3. the strip's buttons and menu, with the bar shown, beside the thread in the window's header: ⋯ opens its menu on
+    // the press, × closes the panel
+    bar(.always)
+    for (name, content) in [("thread", PanelContent.thread(101)), ("telemetry", .list(.usage))] {
+        guard let o = await open(content), let c = PanelPickup.controls[o.id] else {
+            saveShot(capture(window), "paneldrag-strip-\(name)")
+            check("paneldrag: \(name)'s strip's buttons", false,
+                  "no strip controls: the panels \(order()), focused \(nav.panels.focused), controls for \(Array(PanelPickup.controls.keys)), bar \((model.config ?? AppConfig()).panesBar)")
+            continue
+        }
+        // × is the last, 24 points; ⋯ before it
+        let close = CGPoint(x: o.from.minX + c.maxX - 12, y: o.from.minY + c.midY)
+        let more = CGPoint(x: close.x - 24 - Space.s, y: close.y)
+        let seen = PanelSeenMenu()
+        let began = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
+            MainActor.assumeIsolated {
+                guard seen.menu == nil, let menu = note.object as? NSMenu, menu.supermenu == nil else { return }
+                seen.menu = menu
+                RunLoop.main.add(Timer(timeInterval: 0.3, repeats: false) { _ in MainActor.assumeIsolated { menu.cancelTracking() } },
+                                 forMode: .eventTracking)
+            }
+        }
+        if let view = hits(more, top: o.from.minY).view { FirstMouse.take(view) }
+        mouse(.leftMouseDown, more)
+        for _ in 0..<10 where seen.menu == nil { await settle(0.1) }
+        let opened = seen.menu.map { $0.items.filter { !$0.isSeparatorItem }.map(\.title) } ?? []
+        mouse(.leftMouseUp, more)
+        await settle(0.6)
+        NotificationCenter.default.removeObserver(began)
+        if let view = hits(close, top: o.from.minY).view { FirstMouse.take(view) }
+        await click(close)
+        let closed = nav.panels.tree.panel(o.id) == nil
+        check("paneldrag: \(name)'s strip up in the header: ⋯ opens its menu on the press, × closes the panel",
+              opened.contains("Even Out") && closed, "menu \(opened), \(closed ? "closed" : "still open"); hit at ⋯ \(hits(more, top: o.from.minY).said)")
+    }
+
+    // 4. renders: a drag under way on Pinned and on a thread's trace, the thread's half it would take lit, by day and by night
+    bar(.hidden)
+    if let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"] {
+        for (name, content) in [("pinned", PanelContent.list(.pinned)),
+                                ("trace", PanelContent(kind: .pane, pane: .ext("trace", open: "trace", target: .object([:]))))] {
+            guard let o = await open(content) else { continue }
+            let from = CGPoint(x: o.from.minX + 120, y: o.from.minY + 12), to = CGPoint(x: o.to.minX + o.to.width * 0.25, y: o.to.midY)
+            mouse(.leftMouseDown, from)
+            await settle(0.06)
+            for step in 1...12 {
+                let t = CGFloat(step) / 12
+                mouse(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t))
+                await settle(0.03)
+            }
+            await settle(0.4)
+            let kept = UserDefaults.standard.string(forKey: Look.key)
+            for (look, appearance) in [("day", NSAppearance.Name.aqua), ("night", .darkAqua)] {
+                UserDefaults.standard.set(look, forKey: Look.key)
+                ActiveLook.shared.reload()
+                window.appearance = NSAppearance(named: appearance)
+                await settle(0.8)
+                if let image = capture(window), let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) {
+                    let url = URL(fileURLWithPath: dir).appending(path: "paneldrag-\(name)-\(look).png")
+                    try? png.write(to: url)
+                    print("shot:", url.path, nav.panels.moving.target.map { "over \($0.zone)" } ?? "over nothing")
+                }
+            }
+            UserDefaults.standard.set(kept, forKey: Look.key)
+            ActiveLook.shared.reload()
+            window.appearance = nil
+            await press("escape", window: window, gap: 0.2)
+            mouse(.leftMouseUp, to)
+            await settle(0.6)
+        }
+    }
+    await reset()
 }
+
+/// What the menu observer sees while it tracks (its closure is @Sendable: no captured vars).
+@MainActor private final class PanelSeenMenu { var menu: NSMenu? }
+
+/// Every view in a view, it first.
+@MainActor func allViews(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(allViews) }

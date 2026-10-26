@@ -685,6 +685,7 @@ struct RowClick: NSViewRepresentable {
             NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
                 MainActor.assumeIsolated { () -> NSEvent? in
                     guard !event.modifierFlags.contains(.control),                                // ⌃-click: its menu
+                          !PanelPickup.holds(event),             // in a panel's top band: PanelPickup's, then the row's (MB-645)
                           let probe = all.allObjects.first(where: { $0.owns(event) }) else { return event }
                     switch probe.when {
                     case .picked:

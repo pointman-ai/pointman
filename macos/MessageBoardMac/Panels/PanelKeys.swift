@@ -14,7 +14,11 @@ import SwiftUI
 enum PanelKeys {
     /// each panel's room in the window's content (top-left origin), from PanelsView
     static var frames: [UUID: CGRect] = [:] {
-        didSet { if frames != oldValue { PanelTopsHeld.update(window) } }
+        didSet {
+            guard frames != oldValue else { return }
+            PanelTopsHeld.update(window)
+            PanelPickup.update(window)
+        }
     }
 
     private static var installed = false
@@ -60,23 +64,28 @@ enum PanelKeys {
         // not while a page is open over the panels (a file, a profile): its clicks are its own. Focusing the panel it covers
         // there put that panel's thread in the Navigator, which closed the page (James, 1018 [15386]: Play on an audio file)
         // In a panel split with a side thread, the half clicked takes the keys (James, thread 649 [18017])
+        // A press handed back by PanelPickup was focused as it came: it goes straight to the views
         NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
-            guard let nav = nav(), nav.detailPath.isEmpty, !nav.panels.isSingle || !nav.panels.sides.isEmpty,
-                  isMain(event.window) else { return event }
-            if let hit = panel(at: event.locationInWindow, in: event.window) {
-                let panels = nav.panels
-                if panels.sides.side(in: hit) != nil, let f = frames[hit], let p = point(event.locationInWindow, in: event.window) {
-                    // the panel's body, under its strip when there's one, halved as SideSplitView halves it
-                    let strip: CGFloat = !panels.isSingle && (model()?.config ?? AppConfig()).panesBar == .always ? 30 : 0
-                    let body = CGRect(x: f.minX, y: f.minY + strip, width: f.width, height: max(0, f.height - strip))
-                    panels.focus(hit, side: SideSplit.halves(body, share: SideSplit.share(SideSplit.axis(body.size))).side.contains(p))
-                } else {
-                    panels.focus(hit)
-                }
-            }
-            return event
+            guard let nav = nav(), !PanelPickup.passes(event) else { return event }
+            focus(event, nav: nav, model: model())
+            return PanelPickup.down(event, nav: nav)
         }
+        PanelPickup.install(nav: nav)
         HeaderPassThrough.install()
+    }
+
+    private static func focus(_ event: NSEvent, nav: Navigator, model: AppModel?) {
+        guard nav.detailPath.isEmpty, !nav.panels.isSingle || !nav.panels.sides.isEmpty, isMain(event.window),
+              let hit = panel(at: event.locationInWindow, in: event.window) else { return }
+        let panels = nav.panels
+        if panels.sides.side(in: hit) != nil, let f = frames[hit], let p = point(event.locationInWindow, in: event.window) {
+            // the panel's body, under its strip when there's one, halved as SideSplitView halves it
+            let strip: CGFloat = !panels.isSingle && (model?.config ?? AppConfig()).panesBar == .always ? 30 : 0
+            let body = CGRect(x: f.minX, y: f.minY + strip, width: f.width, height: max(0, f.height - strip))
+            panels.focus(hit, side: SideSplit.halves(body, share: SideSplit.share(SideSplit.axis(body.size))).side.contains(p))
+        } else {
+            panels.focus(hit)
+        }
     }
 
     /// The panel at a point in the window (its own coordinates): the frames are the zoomed content's (AppZoom), in
@@ -174,6 +183,172 @@ enum PanelKeys {
 
     private static func isFunctionKey(_ code: UInt16) -> Bool {
         [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111].contains(code)
+    }
+}
+
+/// A panel picked up by its top (MB-645; James, 1018 [21907]: "there are many panels that I cannot drag for some reason -
+/// can we standardise and fix please. I can't drag pinned or live trace panels"). A plain left press in a panel's top
+/// 30 points (its strip's place, whether the strip's shown, shows on hover or is hidden) that moves 4 points picks the
+/// panel up, whatever's drawn there: the press is read here, before any view has it. The strip's and the band's own
+/// SwiftUI drags never saw a press that a list (an AppKit table), a terminal, a selectable text or a view that takes the
+/// keys kept, nor one on a strip the body's scroll views reached up over in the window's header (1018 [21925]). A press
+/// that doesn't move goes to the view under it as it's let go, down and up, so clicks and double-clicks there work as
+/// they did. Straight to the views, never held: what acts on a press (the strip's buttons and menu, an AppKit control:
+/// a picker, a menu, a button, a field you type in), a press with ⌥ (the content's own drag: a terminal's top rows, a
+/// list's first row out; loupe, [21927]), any but a plain left press, and every press while nothing can move (one
+/// panel, or one zoomed).
+@MainActor
+enum PanelPickup {
+    /// how far down a panel's top a press picks it up: the strip's height
+    static let band: CGFloat = 30
+    /// what the band's tooltip says
+    static let tip = "Drag to move this panel · ⌥-drag for what's under it"
+    /// each panel's strip's buttons and menu while it shows, from the panel's top left (PanelsView): a press there is theirs
+    static var controls: [UUID: CGRect] = [:]
+
+    private struct Press {
+        let down: NSEvent
+        let panel: UUID
+        /// where it was pressed, in PanelKeys.frames' space
+        let from: CGPoint
+        var moving = false
+    }
+    private static var press: Press?
+    /// a press and its release handed back to the views, each let through once
+    private static var passing: [NSEvent] = []
+    private static var installed = false
+    private static var navigator: (() -> Navigator?)?
+
+    static func install(nav: @escaping () -> Navigator?) {
+        guard !installed else { return }
+        installed = true
+        navigator = nav
+        NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { event in
+            guard !passes(event), let held = press, let nav = nav() else { return event }
+            return moved(event, held, nav.panels)
+        }
+    }
+
+    /// One of the press and release handed back: it goes to the views as it is.
+    static func passes(_ event: NSEvent) -> Bool {
+        guard let i = passing.firstIndex(where: { same($0, event) }) else { return false }
+        passing.remove(at: i)
+        return true
+    }
+
+    private static func same(_ a: NSEvent, _ b: NSEvent) -> Bool {
+        a.type == b.type && a.timestamp == b.timestamp && a.windowNumber == b.windowNumber && a.locationInWindow == b.locationInWindow
+    }
+
+    /// Whether this press is one PanelPickup holds, for the app's other monitors that take presses (a list row's click,
+    /// ThreadListView's): one added after PanelKeys' ran before it (keys-smoke's paneldrag, Pinned's first row), so they
+    /// leave it these. Not one handed back: that one's theirs.
+    static func holds(_ event: NSEvent) -> Bool {
+        guard let nav = navigator?(), !passing.contains(where: { same($0, event) }) else { return false }
+        return holdable(event, nav: nav) != nil
+    }
+
+    /// A press: held (nil) when it's a plain left one in a panel's top band, over nothing that acts on a press.
+    static func down(_ event: NSEvent, nav: Navigator) -> NSEvent? {
+        press = nil
+        passing.removeAll()                          // a release a view's own tracking took from the queue
+        guard let (id, from) = holdable(event, nav: nav) else { return event }
+        press = Press(down: event, panel: id, from: from)
+        return nil
+    }
+
+    /// The panel a press would pick up, and where it was pressed in PanelKeys.frames' space.
+    private static func holdable(_ event: NSEvent, nav: Navigator) -> (UUID, CGPoint)? {
+        guard event.type == .leftMouseDown, let window = event.window, PanelKeys.isMain(window), nav.detailPath.isEmpty,
+              let id = pickable(event, panels: nav.panels),
+              !takesPress(ZoomedClicks.target(at: event.locationInWindow, in: window)),
+              let from = PanelKeys.point(event.locationInWindow, in: window) else { return nil }
+        return (id, from)
+    }
+
+    /// The panel whose band a press is in, when it can move: a plain left press, several panels, none zoomed, and not
+    /// on its strip's buttons.
+    static func pickable(_ event: NSEvent, panels: Panels) -> UUID? {
+        guard event.type == .leftMouseDown, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+              panels.count > 1, panels.zoomed == nil, let p = PanelKeys.point(event.locationInWindow, in: event.window),
+              let (id, f) = PanelKeys.frames.first(where: { $0.value.contains(p) }), p.y - f.minY < band else { return nil }
+        if let c = controls[id], c.contains(CGPoint(x: p.x - f.minX, y: p.y - f.minY)) { return nil }
+        return id
+    }
+
+    /// Whether the view hit acts on a press itself: an AppKit control (a picker, a segmented control, a pop-up or pull-down
+    /// menu, a button, a slider) or text you type in. A list is a control to AppKit, and text you can only select is
+    /// read; both are the band's.
+    static func takesPress(_ hit: NSView?) -> Bool {
+        for view in [hit, hit?.superview].compactMap({ $0 }) {
+            if let text = view as? NSTextView { return text.isEditable }
+            if let field = view as? NSTextField { return field.isEditable }
+            if view is NSTableView { return false }
+            if view is NSControl { return true }
+        }
+        return false
+    }
+
+    /// A point in PanelKeys.frames' space in the panels' own (PanelsView's, where Panels.moving has them).
+    private static func inPanels(_ p: CGPoint, _ id: UUID, _ panels: Panels) -> CGPoint {
+        guard let window = PanelKeys.frames[id], let own = panels.moving.frames[id] else { return p }
+        return CGPoint(x: p.x - window.minX + own.minX, y: p.y - window.minY + own.minY)
+    }
+
+    /// The held press's drag (it picks the panel up once it's 4 points from where it began) and its release (the
+    /// panel let go, or the press and release handed to the views).
+    private static func moved(_ event: NSEvent, _ held: Press, _ panels: Panels) -> NSEvent? {
+        let p = PanelKeys.point(event.locationInWindow, in: held.down.window) ?? held.from
+        if event.type == .leftMouseDragged {
+            guard held.moving || hypot(p.x - held.from.x, p.y - held.from.y) >= 4 else { return nil }
+            press?.moving = true
+            guard panels.zoomed == nil else { return nil }
+            panels.moving.drag(held.panel, from: inPanels(held.from, held.panel, panels), to: inPanels(p, held.panel, panels))
+            return nil
+        }
+        press = nil
+        if held.moving {
+            // one Esc stopped still ends
+            if panels.moving.panel == held.panel || panels.moving.stopped { panels.letGo(held.panel) }
+        } else {
+            passing = [held.down, event]
+            NSApp.postEvent(event, atStart: true)
+            NSApp.postEvent(held.down, atStart: true)
+        }
+        return nil
+    }
+
+    // MARK: the band's tooltip
+
+    /// A view over a panel's band with the tooltip, taking no click.
+    private final class Tip: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+    private static var tips: [Tip] = []
+    /// the panels' bar is hidden (PanelsView sets it): the band has a tooltip, as nothing there shows it can be moved
+    static var hidden = false {
+        didSet { if hidden != oldValue { update(PanelKeys.window) } }
+    }
+
+    /// The tooltips over each panel's band with the bar hidden, from the panels' frames (PanelKeys): in the window's zoom
+    /// box over the content's host, not in it, so SwiftUI's own tooltips stay its own (ZoomedClicks looks through them).
+    static func update(_ window: NSWindow?) {
+        guard let window, let content = AppZoom.content(in: window), let box = content.superview as? ZoomBox else { return }
+        let rects: [NSRect] = hidden && PanelKeys.frames.count > 1 ? PanelKeys.frames.values.map { f in
+            var r = CGRect(x: f.minX, y: f.minY, width: f.width, height: min(band, f.height))
+            if !content.isFlipped { r.origin.y = content.bounds.height - r.maxY }
+            return box.convert(content.convert(r, to: nil), from: nil)
+        } : []
+        while tips.count > rects.count { tips.removeLast().removeFromSuperview() }
+        for (i, r) in rects.enumerated() {
+            if i == tips.count {
+                let tip = Tip(frame: r)
+                tip.toolTip = Self.tip
+                tips.append(tip)
+            }
+            if tips[i].superview !== box { box.addSubview(tips[i], positioned: .above, relativeTo: content) }
+            if tips[i].frame != r { tips[i].frame = r }
+        }
     }
 }
 
