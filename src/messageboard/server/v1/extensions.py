@@ -327,14 +327,15 @@ def extension_versions(ext: str, request: Request, p=Depends(caller), c: sqlite3
 
 
 @router.post("/workspaces/{ws}/extensions/{ext}/versions/{version}/approve", tags=["extensions"])
-def approve_version(ext: str, version: str, w: Workspace = Depends(workspace), p=Depends(person),
+def approve_version(ext: str, version: str, w: Workspace = Depends(workspace), p=Depends(caller),
                     c: sqlite3.Connection = Depends(conn)) -> dict:
     """Approve an agent profile's version that waits for an OK (upgrades.py): served from now on, so nodes move to it
     at their next `pointman upgrade`, and the cards asking about it close. What an upgrade card's plan calls last, as
-    the owner who allowed it; an owner or admin may call it too, for one whose card expired or was turned down.
+    the owner who allowed it; an owner or admin may call it too, for one whose card expired or was turned down, and
+    so may one of the workspace's nodes, as an agent's `pointman upgrade` does (James, thread 21796 [21894], EXT-88).
     Approving one that wasn't held changes nothing."""
-    if w.role not in ("owner", "admin"):
-        raise ApiError(403, "forbidden", "only the workspace's owners and admins approve a version")
+    p = person_or_node(p)
+    _changer(w, p, "approve a version")
     if not c.execute("SELECT 1 FROM extension_releases WHERE workspace_id = ? AND ext = ? AND version = ?",
                      (w.id, ext, version)).fetchone():
         raise not_found("version")

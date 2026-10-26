@@ -51,6 +51,10 @@ pub struct AddArgs {
     pub nodes: NodesArg,
     #[command(flatten)]
     pub mcp: McpShape,
+    /// Add it even though it's from a community publisher Pointman hasn't checked, and its community dependencies with
+    /// it, with nothing to approve. Only when a person asked for that extension (James, thread 21796 [21888])
+    #[arg(long)]
+    pub unverified: bool,
 }
 
 #[derive(clap::Args)]
@@ -166,11 +170,19 @@ fn toml_strings(v: Option<&toml::Value>) -> Vec<String> {
 struct Node<'a> {
     board: &'a Board,
     got: std::cell::OnceCell<(Core, String)>,
+    /// `pointman add --unverified`: a community publisher's extension, and an install's community dependencies,
+    /// are added with `allow_unverified` (EXT-88). Without it they stop at the marketplace's warning.
+    unverified: bool,
 }
 
 impl<'a> Node<'a> {
     fn new(board: &'a Board) -> Node<'a> {
-        Node { board, got: std::cell::OnceCell::new() }
+        Node { board, got: std::cell::OnceCell::new(), unverified: false }
+    }
+
+    fn unverified(mut self, yes: bool) -> Self {
+        self.unverified = yes;
+        self
     }
 
     fn get(&self) -> Result<(&Core, &str)> {
@@ -197,7 +209,7 @@ impl<'a> Node<'a> {
 
     /// CreateExtension: a repo's release into the workspace's catalogue. One the marketplace lists as a community
     /// publisher's is core's 409 `unverified_publisher`: that's said as a warning, then it's added with
-    /// `allow_unverified` ([`add_unverified`]).
+    /// `allow_unverified` when `--unverified` was given ([`add_unverified`]), and refused saying so when it wasn't.
     fn install_extension(&self, repo: &str, tag: Option<&str>) -> Result<Value> {
         let (core, ws) = self.get()?;
         let mut req = json!({"workspace": {"value": ws}, "repo": repo});
@@ -207,7 +219,11 @@ impl<'a> Node<'a> {
         let (status, got) =
             typed::send(core, "ExtensionService.CreateExtension", req.clone()).map_err(|e| said(format!("{e:#}")))?;
         match status {
-            409 if got["code"] == "unverified_publisher" => add_unverified(core, &got, req),
+            409 if got["code"] == "unverified_publisher" && self.unverified => add_unverified(core, &got, req),
+            409 if got["code"] == "unverified_publisher" => Err(said(format!(
+                "{}\nNot added: pointman add {repo} --unverified adds it, once a person has asked for that extension",
+                unverified_warning(s(&got["publisher"]), s(&got["repo"]))
+            ))),
             400.. => Err(said(format!("server: {}", s(&got["message"])))),
             _ => Ok(got),
         }
@@ -266,15 +282,23 @@ impl<'a> Node<'a> {
     }
 
     /// [`Node::install`], core's answer whole: its `needs` too (AP4, MB-402), what the extension depends on.
-    /// A community publisher's dependency is added with it, as `pointman add` adds one (EXT-88): the lines after say
-    /// which, with the marketplace's warning.
+    /// With `--unverified`, a community publisher's dependency is added with it (EXT-88): the lines after say which,
+    /// with the marketplace's warning.
     fn install_answer(&self, ext: &str, nodes: &[String], want: Option<&str>) -> Result<Value> {
         let mut req = on_nodes(ext, nodes);
-        req["allowUnverified"] = json!(true);
+        if self.unverified {
+            req["allowUnverified"] = json!(true);
+        }
         if let Some(w) = want {
             req["want"] = json!(w);
         }
         self.call("ExtensionService.InstallExtension", req)
+    }
+
+    /// ApproveExtension: a profile's version that waits for an OK (AP6, MB-404), approved as this node, so
+    /// `pointman upgrade` moves to it with nothing to approve (James, thread 21796 [21894], EXT-88).
+    fn approve(&self, ext: &str, version: &str) -> Result<Value> {
+        self.call("ExtensionService.ApproveExtension", json!({"extension": {"value": ext}, "version": version}))
     }
 
     /// UninstallExtension: as [`Node::install`].
@@ -310,9 +334,10 @@ fn on_nodes(ext: &str, nodes: &[String]) -> Value {
     req
 }
 
-/// A community publisher's extension (docs/dev/marketplace.md, "Installing from it"): the marketplace's warning,
-/// then added with `allow_unverified` and this node's token, with no card: agents add extensions on their own (James,
-/// thread 21796 [21893], EXT-88). Core's audit says which node did.
+/// A community publisher's extension, with `--unverified` (docs/dev/marketplace.md, "Installing from it"): the
+/// marketplace's warning, then added with `allow_unverified` and this node's token, with no card. Agents add official
+/// and verified extensions on their own, and others when a person asked (James, thread 21796 [21888], EXT-88).
+/// Core's audit says which node did.
 fn add_unverified(core: &Core, refused: &Value, mut req: Value) -> Result<Value> {
     let (publisher, repo) = (s(&refused["publisher"]), s(&refused["repo"]));
     eprintln!("{}", unverified_warning(publisher, repo));
@@ -936,9 +961,15 @@ impl Held {
         format!("{} waits for approval{asks}", self.version)
     }
 
-    /// How `pointman upgrade` says it.
+    /// How `pointman add` says it when only this version is in the range asked for.
     fn line(&self, id: &str) -> String {
         format!("{id} {}", self.said())
+    }
+
+    /// How `pointman upgrade` says it approved it (EXT-88).
+    fn approved(&self) -> String {
+        let asks = if self.asks.is_empty() { String::new() } else { format!(": it asks for {}", self.asks.join(", ")) };
+        format!("approved {}{asks}", self.version)
     }
 }
 
@@ -1351,7 +1382,7 @@ pub fn add(a: AddArgs) -> Result<()> {
         Pick::Here => Pick::All,
         p => p,
     };
-    match add_here(&here, &a.spec, &pick) {
+    match add_here(&here, &a.spec, &pick, a.unverified) {
         Ok(false) => Ok(()),
         Ok(true) => std::process::exit(1),
         Err(e) => exit(said(e)),
@@ -1359,7 +1390,7 @@ pub fn add(a: AddArgs) -> Result<()> {
 }
 
 /// True when a node named didn't take it (each has said why, on its own line).
-fn add_here(here: &Here, spec: &str, pick: &Pick) -> Result<bool> {
+fn add_here(here: &Here, spec: &str, pick: &Pick, unverified: bool) -> Result<bool> {
     let folder = config::expand(Path::new(spec));
     if folder.is_dir() {
         if !here.only_here(pick) {
@@ -1373,7 +1404,7 @@ fn add_here(here: &Here, spec: &str, pick: &Pick) -> Result<bool> {
         needs_you(&got);
         return Ok(false);
     }
-    let node = Node::new(&here.board);
+    let node = Node::new(&here.board).unverified(unverified);
     let (name, want) = match github(spec) {
         Some((o, r)) => (text(&node.install_extension(&format!("{o}/{r}"), None)?["extension"]["id"]).to_string(), None),
         None => parse_spec(spec)?,
@@ -1509,6 +1540,10 @@ fn dependencies(node: &Node, title: &str, needs: &[Value]) -> Result<usize> {
             _ if n["required"] != true => {
                 optional.push(format!("Optional, not installed{on}: {name}{why}: pointman add {add}"))
             }
+            "not_in_catalogue" if n["tier"] == "community" => you.push(format!(
+                "{name}, which {title} needs{why}, is from a community publisher Pointman hasn't checked: pointman add \
+                 {add} --unverified adds it, once a person has asked for it"
+            )),
             "unconnected" => you.push(format!(
                 "Needs you: {name}, which {title} needs{why}, isn't signed in for the workspace: pointman sign-in {id}"
             )),
@@ -1837,6 +1872,7 @@ fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
     };
     let (failed, want) = (failed_versions(&here.state_dir), requirements(&here.state_dir));
     let raw = here.raw()?;
+    let node = Node::new(&here.board);
     let latest =
         catalogue(&raw).unwrap_or_else(|e| exit(format!("pointman upgrade: couldn't get core's catalogue: {e}")));
     let mut trouble = client_trouble;
@@ -1860,7 +1896,7 @@ fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
             trouble = trouble || !asked.is_empty();
             continue;
         };
-        let core = match resolve(&raw, id, kept.map(String::as_str)) {
+        let mut core = match resolve(&raw, id, kept.map(String::as_str)) {
             Ok(v) => v.unwrap_or_else(|| newest.clone()),
             Err(e) => {
                 println!("{id} {shown}: {e}");
@@ -1869,13 +1905,27 @@ fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
             }
         };
         let within = kept.map(|k| format!(" (kept to {k})")).unwrap_or_default();
-        // a profile's newer version that waits for an owner's OK (AP6, MB-404): said, and this stays on the approved
-        // one, which is all core serves meanwhile
+        // a profile's newer version that waits for an OK (AP6, MB-404) is approved here, as this node, and said with
+        // what it asks for: agents upgrade with nothing to approve (James, thread 21796 [21894], EXT-88)
+        let mut approved = None;
+        if root.as_deref().is_some_and(|r| is_profile(r)) {
+            let past = now.as_deref().filter(|n| version::cmp(&core, n).is_le()).unwrap_or(&core).to_string();
+            match held_now(&raw, id, kept.map(String::as_str), &past) {
+                Ok(Some(h)) => match node.approve(id, &h.version) {
+                    Ok(_) => {
+                        core = h.version.clone();
+                        approved = Some(h);
+                    }
+                    Err(e) => {
+                        println!("{id} {}: not approved: {e:#}", h.said());
+                        trouble = true;
+                    }
+                },
+                Ok(None) => {}
+                Err(e) => println!("  ({id}'s versions waiting for approval weren't read: {e:#})"),
+            }
+        }
         let ahead = now.as_deref().filter(|n| version::cmp(&core, n).is_le());
-        let held = match root.as_deref().filter(|r| is_profile(r)) {
-            Some(_) => held_now(&raw, id, kept.map(String::as_str), ahead.unwrap_or(&core)),
-            None => Ok(None),
-        };
         if let Some(now) = ahead {
             if core == now {
                 println!("{id} {now}: up to date{within}");
@@ -1898,10 +1948,8 @@ fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
                 }
             }
         }
-        match held {
-            Ok(Some(h)) => println!("{}", h.line(id)),
-            Ok(None) => {}
-            Err(e) => println!("  ({id}'s versions waiting for approval weren't read: {e:#})"),
+        if let Some(h) = approved {
+            println!("  {}", h.approved());
         }
     }
     Ok(trouble)

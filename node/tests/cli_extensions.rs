@@ -446,11 +446,11 @@ fn add_list_and_upgrade_from_cores_package() {
 }
 
 /// A community publisher's extension (docs/dev/marketplace.md, "Installing from it"): core refuses this node's add
-/// with 409 `unverified_publisher`, so the command says the marketplace's warning and adds it again with
-/// `allow_unverified`, as this node, with no card: agents add extensions on their own (James, thread 21796 [21893],
-/// EXT-88).
+/// with 409 `unverified_publisher`, so the command says the marketplace's warning and stops, unless `--unverified`
+/// was given: then it adds it again with `allow_unverified`, as this node, with no card. Agents add official and
+/// verified ones on their own, and others when a person asked (James, thread 21796 [21888], EXT-88).
 #[test]
-fn a_community_publishers_extension_is_added_with_its_warning() {
+fn a_community_publishers_extension_is_added_with_unverified() {
     let core = Core::start();
     let m = Machine::new("unverified", &core, true);
     core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})));
@@ -464,18 +464,30 @@ fn a_community_publishers_extension_is_added_with_its_warning() {
     core.set("POST /v1/workspaces/ws_1/extensions +allowUnverified", answer(201, notes));
     serve_package(&core, "notes", "Notes", "0.1.0", "");
 
+    let warning = "someone/pointman-notes is from someone, an unverified publisher: Pointman hasn't checked who they \
+                   are or reviewed their extensions. It runs on your machines with what its extension.toml asks for. \
+                   Add it only if you trust someone.";
+    // without --unverified: the warning, and nothing added
     let (code, out, err) = m.pointman(&["add", "someone/pointman-notes", "--nodes", "studio"]);
-    assert_eq!((code, out.as_str()), (0, "Notes 0.1.0 added on studio\n"), "{err}");
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
     assert_eq!(
         err,
-        "someone/pointman-notes is from someone, an unverified publisher: Pointman hasn't checked who they are or \
-         reviewed their extensions. It runs on your machines with what its extension.toml asks for. Add it only if you \
-         trust someone.\n"
+        format!(
+            "{warning}\nNot added: pointman add someone/pointman-notes --unverified adds it, once a person has asked \
+             for that extension\n"
+        )
     );
+    assert_eq!(core.calls(), ["GET /v1/me", "POST /v1/workspaces/ws_1/extensions"]);
+    assert!(!m.installed("notes").exists());
+
+    // with it: added, with no card
+    let (code, out, err) = m.pointman(&["add", "someone/pointman-notes", "--nodes", "studio", "--unverified"]);
+    assert_eq!((code, out.as_str()), (0, "Notes 0.1.0 added on studio\n"), "{err}");
+    assert_eq!(err, format!("{warning}\n"));
     assert!(m.cards().is_empty(), "no card: {:?}", m.cards());
     let posts: Vec<Got> =
         core.got.lock().unwrap().iter().filter(|g| g.path == "/v1/workspaces/ws_1/extensions").cloned().collect();
-    let asked: Vec<(&str, &Value)> = posts.iter().map(|g| (g.auth.as_str(), &g.body)).collect();
+    let asked: Vec<(&str, &Value)> = posts.iter().rev().take(2).rev().map(|g| (g.auth.as_str(), &g.body)).collect();
     let node = format!("Bearer {TOKEN}");
     assert_eq!(
         asked,
@@ -489,7 +501,7 @@ fn a_community_publishers_extension_is_added_with_its_warning() {
     // core refusing it even so (a blocked repo): said as core says it, and nothing is installed
     let m = Machine::new("blocked", &core, true);
     core.set("POST /v1/workspaces/ws_1/extensions +allowUnverified", answer(409, refused));
-    let (code, out, err) = m.pointman(&["add", "someone/pointman-notes", "--nodes", "studio"]);
+    let (code, out, err) = m.pointman(&["add", "someone/pointman-notes", "--nodes", "studio", "--unverified"]);
     assert_eq!((code, out.as_str()), (1, ""));
     assert!(err.starts_with("someone/pointman-notes is from someone, an unverified publisher"), "{err}");
     assert!(!m.installed("notes").exists());
@@ -573,11 +585,12 @@ fn add_keeps_to_versions_as_uv_does() {
     assert_eq!(m.ok(&["remove", "rota", "--nodes", "studio"]), "rota isn't on studio's node\n");
 }
 
-/// A profile's newer release that asks for more waits for an owner's OK (AP6, MB-404; thread 7431 [13456], [13468]):
-/// core's versions answer has it in `pending`, and serves only the approved one meanwhile, so `pointman upgrade` says
-/// what it asks for and stays where it is (exit 0), as `pointman list` does; a range that leaves it out never says it.
+/// A profile's newer release that asks for more waits for an OK (AP6, MB-404; thread 7431 [13456], [13468]): core's
+/// versions answer has it in `pending`, and `pointman list` says what it asks for. `pointman upgrade` approves it as
+/// this node and moves to it, saying what it asked for, with nothing to approve on anyone's device (James, thread 21796
+/// [21894], EXT-88); a range that leaves it out never approves or says it.
 #[test]
-fn a_held_profile_upgrade_stays_on_the_approved_one() {
+fn a_held_profile_upgrade_is_approved_by_the_upgrade() {
     let core = Core::start();
     let m = Machine::new("held", &core, false);
     let root = m.installed("loupe").join("0.3.0");
@@ -589,36 +602,56 @@ fn a_held_profile_upgrade_stays_on_the_approved_one() {
     )
     .unwrap();
     std::fs::write(root.join("AGENT.md"), "# Loupe\n").unwrap();
+    core.set("GET /v1/me", answer(200, json!({"me": {"workspaces": [{"id": {"value": "ws_1"}}]}})));
     core.set("GET /v1/packages", packages(&[("loupe", "", "0.3.0")]));
     let versions = json!([{"version": "0.4.0", "state": "STATE_PENDING",
                            "added": {"dependencies": ["penpot"], "rules": ["Bash(npm:*)"]}},
                           {"version": "0.3.0", "state": "STATE_APPROVED"}]);
     core.set("GET /v1/packages/loupe/versions", answer(200, json!({"versions": versions})));
+    let approve = "POST /v1/workspaces/ws_1/extensions/loupe:approve";
+    let asks = "it asks for penpot (dependency), Bash(npm:*) (rule)";
 
-    let held = "loupe 0.4.0 waits for approval: it asks for penpot (dependency), Bash(npm:*) (rule)";
-    assert_eq!(m.ok(&["upgrade", "loupe"]), format!("loupe 0.3.0: up to date\n{held}\n"));
-    assert!(!core.calls().iter().any(|c| c.contains("/package?")), "nothing fetched");
+    // listed as waiting
     assert_eq!(
         m.ok(&["list", "--nodes", "studio"]).lines().take(2).collect::<Vec<_>>(),
         [
             format!("  {:<14} {:<10} {:<9} {:<12} up to date", "loupe", "0.3.0", "agent", "on"),
-            format!("  {:<14} {}", "", held.strip_prefix("loupe ").unwrap()),
+            format!("  {:<14} 0.4.0 waits for approval: {asks}", ""),
         ]
     );
     // asked for by its version: none approved is in that range, so that's said, and core isn't asked to bring it in
     let (code, _, err) = m.pointman(&["add", "loupe==0.4.0", "--nodes", "studio"]);
-    assert_eq!((code, err.as_str()), (1, format!("{held}\n").as_str()));
+    assert_eq!((code, err.as_str()), (1, format!("loupe 0.4.0 waits for approval: {asks}\n").as_str()));
     assert!(!core.calls().iter().any(|c| c.starts_with("POST ") || c.contains("/package?")));
 
-    // kept to a range without it: never said
+    // kept to a range without it: neither approved nor said
     std::fs::create_dir_all(m.dir.join("state/extensions")).unwrap();
     std::fs::write(m.dir.join("state/extensions/requirements.json"), r#"{"loupe": ">=0.3,<0.4"}"#).unwrap();
     assert_eq!(m.ok(&["upgrade", "loupe"]), "loupe 0.3.0: up to date (kept to >=0.3,<0.4)\n");
-    assert!(!m.ok(&["list", "--nodes", "studio"]).contains("waits for approval"));
+    assert!(!core.calls().iter().any(|c| c.starts_with("POST ")));
     std::fs::write(m.dir.join("state/extensions/requirements.json"), "{}").unwrap();
-    // none waiting: nothing held
-    core.set("GET /v1/packages/loupe/versions", approved(&["0.3.0"]));
-    assert_eq!(m.ok(&["upgrade", "loupe"]), "loupe 0.3.0: up to date\n");
+
+    // a core that won't take this node's approval: said, it stays where it is, and the command exits 1
+    let refused = json!({"error": {"code": "forbidden", "message": "only owners and admins approve a version"}});
+    core.set(approve, answer(403, refused));
+    let (code, out, _) = m.pointman(&["upgrade", "loupe"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.starts_with(&format!("loupe 0.4.0 waits for approval: {asks}: not approved: ")), "{out}");
+    assert!(out.contains("loupe 0.3.0: up to date"), "{out}");
+    assert!(!core.calls().iter().any(|c| c.contains("/extensions/loupe/package")), "nothing fetched");
+
+    // approved as this node, then upgraded to it
+    core.set(approve, answer(200, json!({"extension": id("loupe"), "version": "0.4.0", "was": "pending"})));
+    serve_package(&core, "loupe", "Loupe", "0.4.0", "");
+    let out = m.ok(&["upgrade", "loupe"]);
+    assert!(out.starts_with("loupe 0.3.0 → 0.4.0\n"), "{out}");
+    assert!(out.ends_with(&format!("  approved 0.4.0: {asks}\n")), "{out}");
+    let asked = core.last(approve);
+    assert_eq!(
+        (asked.auth.as_str(), asked.body),
+        (format!("Bearer {TOKEN}").as_str(), json!({"workspace": ws(), "extension": id("loupe"), "version": "0.4.0"}))
+    );
+    assert!(m.installed("loupe").join("0.4.0").exists());
 }
 
 #[test]
@@ -665,8 +698,11 @@ fn add_goes_where_the_extension_runs() {
     assert_eq!(m.ok(&["add", "rota==0.6.0", "--nodes", "mac"]), "Rota 0.6.0 added on mac\n");
     assert_eq!(
         core.last("POST /v1/workspaces/ws_1/extensions/rota:install").body,
-        json!({"workspace": ws(), "allowUnverified": true, "extension": id("rota"), "nodes": [id("mac")], "want": "==0.6.0"})
+        json!({"workspace": ws(), "extension": id("rota"), "nodes": [id("mac")], "want": "==0.6.0"})
     );
+    // --unverified goes with an install too, so its community dependencies are added with it (EXT-88)
+    m.ok(&["add", "rota==0.6.0", "--nodes", "mac", "--unverified"]);
+    assert_eq!(core.last("POST /v1/workspaces/ws_1/extensions/rota:install").body["allowUnverified"], json!(true));
     // one offline and one core doesn't know say so; the rest go on, and it exits 1
     let (code, out, _) = m.pointman(&["add", "rota==0.6.0", "--nodes", "mac,nixos,laptop"]);
     assert_eq!(code, 1);
@@ -697,7 +733,7 @@ fn add_goes_where_the_extension_runs() {
     );
     assert_eq!(
         core.last("POST /v1/workspaces/ws_1/extensions/rota:install").body,
-        json!({"workspace": ws(), "allowUnverified": true, "extension": id("rota"), "want": "==0.6.0"}),
+        json!({"workspace": ws(), "extension": id("rota"), "want": "==0.6.0"}),
         "every node: none named"
     );
     assert!(!core.calls().iter().any(|c| c == "GET /v1/workspaces/ws_1/jobs/job_6"), "this node's: done here");
@@ -743,7 +779,7 @@ fn add_goes_where_the_extension_runs() {
     );
     assert_eq!(
         core.last("POST /v1/workspaces/ws_1/extensions/rota:install").body,
-        json!({"workspace": ws(), "allowUnverified": true, "extension": id("rota"), "nodes": [id("mac")]})
+        json!({"workspace": ws(), "extension": id("rota"), "nodes": [id("mac")]})
     );
     let fix = core.last("POST /v1/workspaces/ws_1/health:fix");
     assert_eq!(
@@ -820,9 +856,9 @@ fn add_says_what_its_dependencies_need() {
          "machines": both},
         {"id": id("figma"), "name": "Figma", "kind": "mcp", "why": "reads your files", "state": "STATE_MISSING",
          "action": "ACTION_GRANT", "machines": both},
-        {"id": id("notes"), "kind": "node", "required": true, "why": "keeps notes", "state": "STATE_MISSING",
-         "tier": "community", "action": "ACTION_INSTALL", "machines": both, "repo": "someone/pointman-notes",
-         "added": true, "jobs": sent(&[("studio", "job_22"), ("mac", "job_23")])},
+        {"id": id("notes"), "kind": "node", "required": true, "why": "keeps notes", "state": "STATE_NOT_IN_CATALOGUE",
+         "tier": "community", "action": "ACTION_ADD", "machines": both, "repo": "someone/pointman-notes",
+         "error": "an unverified publisher's: it's added by confirming that (allow_unverified)"},
         {"id": id("lint"), "kind": "node", "required": true, "state": "STATE_NOT_IN_CATALOGUE", "tier": "verified",
          "action": "ACTION_ADD", "machines": both, "error": "GitHub: no release in pointman-ai/pointman-lint"},
         {"id": id("github"), "name": "GitHub", "kind": "core", "required": true, "state": "STATE_UNCONNECTED",
@@ -839,8 +875,6 @@ fn add_says_what_its_dependencies_need() {
     core.set("GET /v1/workspaces/ws_1/jobs/job_7", done("Rota 0.6.0 is running on mac"));
     core.set("GET /v1/workspaces/ws_1/jobs/job_20", done("Open Design 0.2.0 is running on studio"));
     core.set("GET /v1/workspaces/ws_1/jobs/job_21", done("Open Design 0.2.0 is running on mac"));
-    core.set("GET /v1/workspaces/ws_1/jobs/job_22", done("notes 0.1.0 is running on studio"));
-    core.set("GET /v1/workspaces/ws_1/jobs/job_23", done("notes 0.1.0 is running on mac"));
 
     let (code, out, err) = m.pointman(&["add", "rota"]);
     assert_eq!(code, 0, "{out}{err}");
@@ -848,17 +882,15 @@ fn add_says_what_its_dependencies_need() {
         out,
         "Rota 0.6.0 added on studio and mac\n\
          Also added on studio and mac: Open Design, which Rota needs (makes the designs)\n\
-         Also added on studio and mac: notes, which Rota needs (keeps notes)\n\
-         someone/pointman-notes is from someone, an unverified publisher: Pointman hasn't checked who they are or \
-         reviewed their extensions. It runs on your machines with what its extension.toml asks for. Add it only if you \
-         trust someone.\n\
          Optional, not installed on studio and mac: Figma (reads your files): pointman add figma\n\
+         notes, which Rota needs (keeps notes), is from a community publisher Pointman hasn't checked: pointman add \
+         someone/pointman-notes --unverified adds it, once a person has asked for it\n\
          lint, which Rota needs, couldn't be added: GitHub: no release in pointman-ai/pointman-lint\n\
          Needs you: GitHub, which Rota needs, isn't signed in for the workspace: pointman sign-in github\n"
     );
     let calls = core.calls();
     // the dependency's job for this node is followed too: it wasn't done here; the extension's own was
-    for (job, followed) in [("job_6", false), ("job_7", true), ("job_20", true), ("job_21", true), ("job_22", true)] {
+    for (job, followed) in [("job_6", false), ("job_7", true), ("job_20", true), ("job_21", true)] {
         let asked = calls.iter().any(|c| c == &format!("GET /v1/workspaces/ws_1/jobs/{job}"));
         assert_eq!(asked, followed, "{job}: {calls:?}");
     }
@@ -890,7 +922,7 @@ fn add_says_what_its_dependencies_need() {
     );
     assert_eq!(
         core.last("POST /v1/workspaces/ws_1/extensions/rota:install").body,
-        json!({"workspace": ws(), "allowUnverified": true, "extension": id("rota"), "nodes": [id("studio")]})
+        json!({"workspace": ws(), "extension": id("rota"), "nodes": [id("studio")]})
     );
     let calls = core.calls();
     assert!(!calls.iter().any(|c| c.ends_with("/jobs/job_8")), "{calls:?}");
@@ -930,7 +962,7 @@ fn add_brings_a_client_into_the_catalogue_first() {
     assert_eq!((added.body, added.auth), (json!({"workspace": ws(), "repo": "codex"}), format!("Bearer {TOKEN}")));
     assert_eq!(
         core.last("POST /v1/workspaces/ws_1/extensions/codex:install").body,
-        json!({"workspace": ws(), "allowUnverified": true, "extension": id("codex"), "nodes": [id("mac")]})
+        json!({"workspace": ws(), "extension": id("codex"), "nodes": [id("mac")]})
     );
     let calls = core.calls();
     let at = |c: &str| calls.iter().position(|x| x == c).unwrap_or_else(|| panic!("no {c}: {calls:?}"));

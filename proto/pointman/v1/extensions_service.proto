@@ -77,9 +77,10 @@ service ExtensionService {
     option (pointman.v1.callers) = CALLER_NODE;
   }
   // Approve an agent profile's version that waits for an OK: served from now on, so nodes move to it at their next
-  // upgrade. Owners and admins.
+  // upgrade. Owners and admins, and the workspace's nodes (an agent's `pointman upgrade`).
   rpc ApproveExtension(ApproveExtensionRequest) returns (ApproveExtensionResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_NODE;
   }
 }
 

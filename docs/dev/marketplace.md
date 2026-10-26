@@ -45,7 +45,8 @@ version and for us.
   - `official` and `verified`: one step for anyone who may change the catalogue (owners, admins, the
     workspace's nodes), as official ones are added now.
   - `community`: only once the "unverified publisher" warning is confirmed. An owner confirms it in the apps;
-    an agent's `pointman add` confirms it with its node's token, with no card (James, thread 21796 [21893], EXT-88).
+    `pointman add --unverified` confirms it with its node's token, with no card. Agents pass that only when a
+    person asked for the extension (James, thread 21796 [21888], EXT-88).
   - Repos the index doesn't list (or blocks) install only as `MB_EXTENSION_OWNERS` allows, as before.
 - **Official repos are public** (James, [12616]); 17 Oct, pointman-ai's extension repos went public after a
   scan of their whole history for secrets.
@@ -126,9 +127,10 @@ repo outside `MB_EXTENSION_OWNERS`, at `GET {MB_MARKETPLACE_URL}/v1/marketplace/
   list that `MB_EXTENSION_OWNERS` lets in. One the index stops listing (blocked) gets no more.
 - **In the apps:** Install, then the trust card; a community extension shows the warning, and its confirm sends
   `allow_unverified: true`. Then installing on nodes, as now. Update and Remove are core's existing calls.
-- **From the CLI:** `pointman add owner/repo`. On `unverified_publisher` it shows the warning, then adds it with
-  `allow_unverified` and its node's token, with no card: agents add extensions on their own (James, thread 21796
-  [21893], EXT-88). The audit says which node did.
+- **From the CLI:** `pointman add owner/repo`. On `unverified_publisher` it shows the warning and stops;
+  `pointman add owner/repo --unverified` adds it with `allow_unverified` and its node's token, with no card. Agents
+  pass it only when a person asked for that extension (James, thread 21796 [21888], EXT-88). The audit says which
+  node did.
 - **On the web:** each page shows the `pointman add owner/repo` line and an **Open in Pointman** button,
   `pointman://extensions/{publisher}/{id}`. The apps open it on that extension's page in the manager, ready
   to install.
