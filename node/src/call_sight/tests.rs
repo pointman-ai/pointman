@@ -74,7 +74,7 @@ fn noisy(p: &Picture, noise: u8) -> Picture {
     Picture { w: p.w, h: p.h, rgb }
 }
 
-fn jpeg(p: &Picture) -> Arc<[u8]> {
+fn jpeg(p: &Picture) -> Bytes {
     p.jpeg(90).unwrap().into()
 }
 

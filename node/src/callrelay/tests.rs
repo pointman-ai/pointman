@@ -771,7 +771,7 @@ async fn a_frame_for_a_session_that_is_over_is_dropped_never_answered() {
 // ------------------------------------------------------------------ what's shared (VOICE-33)
 
 /// A call's one share, a screen, with one small frame.
-struct OneShare(Vec<call_sight::Live>, Arc<[u8]>);
+struct OneShare(Vec<call_sight::Live>, tokio_tungstenite::tungstenite::Bytes);
 
 impl call_sight::Shares for OneShare {
     fn live(&self) -> Vec<call_sight::Live> {

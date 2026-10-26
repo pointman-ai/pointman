@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
+use tokio_tungstenite::tungstenite::Bytes;
 use tracing::debug;
 
 use crate::extensions::{BoxFuture, LiveCalls};
@@ -90,11 +91,12 @@ pub struct Live {
     pub changed_ms: Option<i64>,
 }
 
-/// One of a share's frames: when it was showing, on the node's clock, and the JPEG as it came.
+/// One of a share's frames: when it was showing, on the node's clock, and the JPEG as it came (a clone shares its
+/// bytes).
 #[derive(Clone)]
 pub struct Frame {
     pub ms: i64,
-    pub jpeg: Arc<[u8]>,
+    pub jpeg: Bytes,
 }
 
 /// A call's shares and their frames (call_shares.rs's store).
