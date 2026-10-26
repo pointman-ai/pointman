@@ -15,7 +15,7 @@ from tests.test_calls import WS, core, jobs, member, ok, report, sql, start, thr
 from tests.test_terminals import eventually, next_of, stream
 
 HOST = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
-        "kinds": ["pane.open", "call.start"]}
+        "kinds": ["pane.open", "call.start", "call.relay"]}
 FAR = {**HOST, "node": "nixos-rs", "machine": "nixos"}
 
 
@@ -128,6 +128,32 @@ def test_the_host_going_or_the_call_ending_leaves_each_agent(core):  # noqa: F81
             ok(c.post(f"{WS}/calls/{cid}:end", headers=core["james"]))
             assert received(far) == {"call": cid, "agent": "cairn", "op": "leave"}
             eventually(lambda: c.app.state.ctx.streams.calls.sessions == {})
+
+
+def test_an_agent_node_takes_its_part_by_call_relay_not_call_start(core):  # noqa: F811
+    """VOICE-27: an agent's node runs its relayed session by listing call.relay (no job), whether or not it hosts calls
+    itself; one that doesn't list it (an older node) is refused at once, saying why, not left to time out."""
+    c = core["c"]
+    cid = far_call(core)
+    relays_only = {**FAR, "kinds": ["call.relay"]}                    # no extensions, no engine: hosts no calls
+    older = {**FAR, "kinds": ["pane.open", "call.start"]}            # hosts calls, but runs no relayed sessions
+    with stream(c, core["mac"], hosting(cid)) as host:
+        with stream(c, core["nixos"], relays_only) as far:
+            host.send_json(relay(cid, "cairn", "join"))
+            assert received(far)["op"] == "join"
+            far.send_json(relay(cid, "cairn", "joined", live="run_7"))
+            assert received(host)["op"] == "joined"
+            far.send_json(relay(cid, "cairn", "left", seq=0, reason="left"))
+            assert received(host)["op"] == "left"
+        with stream(c, core["nixos"], older):
+            host.send_json(relay(cid, "cairn", "join"))
+            got = received(host)
+            assert (got["op"], got["reason"]) == ("left", "refused")
+            assert got["error"] == "nixos's node doesn't run relayed sessions (an older node): it doesn't list call.relay"
+        host.send_json(relay(cid, "cairn", "join"))
+        got = received(host)
+        assert (got["op"], got["reason"], got["error"]) == ("left", "unreachable", "nixos's node isn't on the stream")
+    assert c.app.state.ctx.streams.calls.sessions == {}
 
 
 def live(c, headers, handle, machine, **body):

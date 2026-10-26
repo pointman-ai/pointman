@@ -5,10 +5,13 @@ as panes.Relay is: core keeps none of the words, and a session doesn't survive a
 
 Each frame is checked before it's passed on: from a bound node of the call's workspace, for a live call, for an
 agent it was asked to bring in (StartCall, InviteCall), the host's ops (join, say, interrupt, leave) only from the
-call's machine's node and the agent's (joined, text, tool, turn, left) only from the agent's machine's node. A
+call's machine's node and the agent's (joined, text, tool, turn, left) only from the agent's machine's node. Frames
+go to a node of the call's machine that hosts calls (`call.start`) and to one of the agent's machine that runs relayed
+sessions (`call.relay`, a kind with no job: VOICE-27), whether or not it hosts calls itself. A
 `join` is checked against the database; the session it opens then carries the rest, so the words that follow cost
 no query. Anything else is dropped, and its sender gets `left {refused}` saying why. With no node on the stream at
-the other end, the sender gets `left {unreachable}`. Frames go on in the order core reads them from each stream;
+the other end, the sender gets `left {unreachable}`; with one there that can't take its part (an older node), `left
+{refused}`, saying which. Frames go on in the order core reads them from each stream;
 the engine orders a session's notifications by their `seq`."""
 
 from __future__ import annotations
@@ -23,7 +26,8 @@ log = logging.getLogger(__name__)
 
 HOST_OPS = ("join", "say", "interrupt", "leave")
 AGENT_OPS = ("joined", "text", "tool", "turn", "left")
-CALL_KIND = "call.start"        # a node that takes it hosts calls and runs relayed sessions (VOICE-16/23)
+HOST_KIND = "call.start"        # a node that takes it hosts calls (VOICE-16)
+RELAY_KIND = "call.relay"       # no job: the node runs its agents' sessions for calls hosted elsewhere (VOICE-23/27)
 
 
 @dataclass
@@ -56,13 +60,21 @@ class Relay:
 
     # ---------------------------------------------------------------- the nodes at each end
 
-    def node_on(self, machine: str | None, workspace_id: int | None):
-        """A node on the stream now that hosts calls on `machine` (bound to it, the workspace's), else None."""
-        for n in list(self.streams.nodes.values()):
-            if n.machine and n.machine == machine and n.bound and n.workspace_id == workspace_id \
-                    and CALL_KIND in n.kinds and n.send is not None:
-                return n
-        return None
+    def nodes_on(self, machine: str | None, workspace_id: int | None) -> list:
+        """The nodes on the stream now bound to `machine`, the workspace's."""
+        return [n for n in list(self.streams.nodes.values()) if n.machine and n.machine == machine and n.bound
+                and n.workspace_id == workspace_id and n.send is not None]
+
+    def node_on(self, machine: str | None, workspace_id: int | None, kind: str):
+        """One of them that takes `kind` (HOST_KIND for the call's end, RELAY_KIND for an agent's), else None."""
+        return next((n for n in self.nodes_on(machine, workspace_id) if kind in n.kinds), None)
+
+    def missing(self, machine: str, workspace_id: int | None, kind: str) -> tuple[str, str]:
+        """Why no node of `machine` takes `kind`: (the `left` reason, its error)."""
+        if not self.nodes_on(machine, workspace_id):
+            return "unreachable", f"{machine}'s node isn't on the stream"
+        what = "hosts no calls" if kind == HOST_KIND else "doesn't run relayed sessions (an older node)"
+        return "refused", f"{machine}'s node {what}: it doesn't list {kind}"
 
     async def send(self, node, frame: dict) -> bool:
         try:
@@ -134,25 +146,30 @@ class Relay:
             conn.close()
 
     async def to_agent(self, session: Session, msg: dict) -> None:
-        """A host's frame on to the agent's node; with none on the stream, the session ends for the host."""
-        target = self.node_on(session.agent_machine, session.workspace_id)
-        if target is None or not await self.send(target, msg):
-            self.sessions.pop((session.call, session.agent), None)
-            host = self.node_on(session.host_machine, session.workspace_id)
-            if host is not None:
-                await self.send(host, left(session.call, session.agent, "unreachable",
-                                           f"{session.agent_machine}'s node isn't on the stream"))
+        """A host's frame on to the agent's node; with none there to take it, the session ends for the host."""
+        target = self.node_on(session.agent_machine, session.workspace_id, RELAY_KIND)
+        if target is not None and await self.send(target, msg):
+            return
+        self.sessions.pop((session.call, session.agent), None)
+        reason, error = self.missing(session.agent_machine, session.workspace_id, RELAY_KIND) if target is None \
+            else ("unreachable", f"{session.agent_machine}'s node went off the stream")
+        host = self.node_on(session.host_machine, session.workspace_id, HOST_KIND)
+        if host is not None:
+            await self.send(host, left(session.call, session.agent, reason, error))
 
     async def to_host(self, session: Session, msg: dict) -> None:
-        """An agent's frame on to the call's node; with none on the stream, the session ends for the agent's node."""
-        target = self.node_on(session.host_machine, session.workspace_id)
-        if target is None or not await self.send(target, msg):
-            self.sessions.pop((session.call, session.agent), None)
-            if msg.get("op") != "left":
-                agent_node = self.node_on(session.agent_machine, session.workspace_id)
-                if agent_node is not None:
-                    await self.send(agent_node, left(session.call, session.agent, "unreachable",
-                                                     f"{session.host_machine}'s node isn't on the stream"))
+        """An agent's frame on to the call's node; with none there to take it, the session ends for the agent's node."""
+        target = self.node_on(session.host_machine, session.workspace_id, HOST_KIND)
+        if target is not None and await self.send(target, msg):
+            return
+        self.sessions.pop((session.call, session.agent), None)
+        if msg.get("op") == "left":
+            return
+        reason, error = self.missing(session.host_machine, session.workspace_id, HOST_KIND) if target is None \
+            else ("unreachable", f"{session.host_machine}'s node went off the stream")
+        agent_node = self.node_on(session.agent_machine, session.workspace_id, RELAY_KIND)
+        if agent_node is not None:
+            await self.send(agent_node, left(session.call, session.agent, reason, error))
 
     # ---------------------------------------------------------------- nodes going, calls ending
 
@@ -161,20 +178,21 @@ class Relay:
         relayed sessions for their hosts (`left {unreachable}`), and a host's leaves its agents' nodes (`leave`)."""
         if not node.machine:
             return
-        if self.node_on(node.machine, node.workspace_id) is not None:
-            return          # another node of that machine is still on the stream
+        # another node of that machine still on the stream keeps its side's sessions
+        relays = self.node_on(node.machine, node.workspace_id, RELAY_KIND) is not None
+        hosts = self.node_on(node.machine, node.workspace_id, HOST_KIND) is not None
         for key, s in list(self.sessions.items()):
             if s.workspace_id != node.workspace_id:
                 continue
-            if s.agent_machine == node.machine:
+            if s.agent_machine == node.machine and not relays:
                 self.sessions.pop(key, None)
-                host = self.node_on(s.host_machine, s.workspace_id)
+                host = self.node_on(s.host_machine, s.workspace_id, HOST_KIND)
                 if host is not None:
                     await self.send(host, left(s.call, s.agent, "unreachable",
                                                f"{s.agent_machine}'s node went off the stream"))
-            elif s.host_machine == node.machine:
+            elif s.host_machine == node.machine and not hosts:
                 self.sessions.pop(key, None)
-                agent_node = self.node_on(s.agent_machine, s.workspace_id)
+                agent_node = self.node_on(s.agent_machine, s.workspace_id, RELAY_KIND)
                 if agent_node is not None:
                     await self.send(agent_node, {"t": "call_relay", "call": s.call, "agent": s.agent, "op": "leave"})
 
@@ -189,6 +207,6 @@ class Relay:
             if key[0] != call:
                 continue
             self.sessions.pop(key, None)
-            agent_node = self.node_on(s.agent_machine, s.workspace_id)
+            agent_node = self.node_on(s.agent_machine, s.workspace_id, RELAY_KIND)
             if agent_node is not None:
                 await self.send(agent_node, {"t": "call_relay", "call": s.call, "agent": s.agent, "op": "leave"})

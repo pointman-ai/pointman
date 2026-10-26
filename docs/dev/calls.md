@@ -123,7 +123,7 @@ session on its own node, and only its words travel, as `CallRelayFrame`s (stream
 |---|---|---|
 | 1 | host's engine | `agents.join` for an agent whose machine (its registry entry) isn't the host's |
 | 2 | host node | `call_relay {call, agent, join {instructions, effort}}` up its stream |
-| 3 | core | checks the frame (below), sends it down the agent's machine's node stream; none there: `left {unreachable}` back |
+| 3 | core | checks the frame (below), sends it down the stream of the agent's machine's node that lists `call.relay`; none on the stream: `left {unreachable}` back; one that doesn't list it (an older node): `left {refused}` |
 | 4 | agent's node | starts the live session as VOICE-6 does, with `POST /v1/node/agents/{handle}/live` naming the `call` instead of a `pane`; answers `joined {live, voice, voice_speed}`, or `left {refused, error}` |
 | 5 | both | host → agent: `say`, `interrupt`, `leave`; agent → host: `text`, `tool`, `turn`, `left`, each with the session's own `seq` |
 | 6 | host node | gives the engine what came back as the agent's live session: `joined` answers its `agents.join`, the rest are its `agents.*` notifications |
@@ -133,6 +133,10 @@ session on its own node, and only its words travel, as `CallRelayFrame`s (stream
   the call's machine's node, the rest only from the agent's machine's node. Anything else is dropped, and the
   sender gets `left {refused, error}`. Core keeps none of the words: the host's captions are the transcript,
   as for any agent.
+- **Which node** (VOICE-27): the host's side goes to a node of the call's machine that hosts calls (`call.start`);
+  the agent's side to one of the agent's machine that lists `call.relay`, a kind with no job that every node since
+  VOICE-27 lists, engine or not. With a node there that doesn't list the kind, the sender gets `left {refused}`
+  naming it, not `unreachable`.
 - **Order:** core passes frames on in the order it reads them from each node's stream. The engine also puts a
   session's notifications back in order by `seq` (voicelab, [21960]), so core doesn't buffer or reorder.
 - **Barge-in** doesn't wait for the relay: the host cuts the agent's sound at once, and the engine drops the rest
