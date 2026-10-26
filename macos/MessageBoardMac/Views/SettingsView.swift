@@ -13,6 +13,9 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    /// the main window's, where a page's links open (MB-660); none in keys-smoke's and the tests' windows
+    @Environment(Navigator.self) private var nav: Navigator?
+    @Environment(\.openWindow) private var openWindow
     @Environment(\.colorScheme) private var scheme
     @Bindable private var nav = SettingsNav.shared
     @State private var query = ""
@@ -77,6 +80,7 @@ struct SettingsView: View {
         }
         .onChange(of: side) { follow() }
         .onChange(of: stop) { follow() }
+        .environment(\.openURL, OpenURLAction { open($0) })
         .accessibilityIdentifier("settings-window")
     }
 
@@ -238,6 +242,22 @@ struct SettingsView: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(picked ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("settings-page-\(page.rawValue)")
+    }
+
+    /// A link on a page (a machine, an agent, an extension: MB-660) opens where the main window's links do, that window
+    /// brought forward; Settings' own (a page, the vault for a secret) land here. A web link the main window doesn't take
+    /// opens in the browser.
+    private func open(_ url: URL) -> OpenURLAction.Result {
+        guard let nav, nav.handle(url, links: (model.config ?? AppConfig()).linksOpen) else { return .systemAction }
+        if !Self.landsHere(url) { openWindow(id: "main") }
+        return .handled
+    }
+
+    /// Whether a link opens in Settings itself: a settings link, or a secret (the vault).
+    nonisolated static func landsHere(_ url: URL) -> Bool {
+        if SettingsNav.link(url) != nil { return true }
+        if case .secret? = AppModel.route(for: url) { return true }
+        return false
     }
 
     /// what's waiting on you on a page: devices to let in, machines to approve

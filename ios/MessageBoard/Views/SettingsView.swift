@@ -25,6 +25,9 @@ struct SettingsView: View {
                 }
             }
         }
+        // a page's link (a machine, an agent, an extension: MB-660) closes Settings first, so what it opens isn't behind
+        // it; one Settings opens itself (the vault, for a secret) brings it back there
+        .environment(\.closeCardSheet, { nav.shown = false })
     }
 
     @ViewBuilder private var pages: some View {

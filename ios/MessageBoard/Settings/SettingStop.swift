@@ -39,10 +39,14 @@ final class SettingStopOrder {
     /// set as each row draws, so they act on what it shows now; never observed
     @ObservationIgnored private var actions: [String: SettingStopActions] = [:]
 
-    /// The stops top to bottom, then left to right.
+    /// The stops top to bottom, then left to right; on a row's line, the row before its own links (`<row>.ref.…`, which
+    /// may start where it does).
     var ids: [String] {
         places.sorted { a, b in
-            abs(a.value.y - b.value.y) > 2 ? a.value.y < b.value.y : a.value.x < b.value.x
+            if abs(a.value.y - b.value.y) > 2 { return a.value.y < b.value.y }
+            if b.key.hasPrefix(a.key + ".") { return true }
+            if a.key.hasPrefix(b.key + ".") { return false }
+            return a.value.x < b.value.x
         }.map(\.key)
     }
 

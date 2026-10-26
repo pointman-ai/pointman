@@ -34,7 +34,13 @@ struct AgentSettingsSection: View {
                     AgentProfileRow(id: profile)
                 }
                 ForEach(AgentSettings.rows(agent), id: \.0) { label, value in
-                    LabeledContent(label, value: value)
+                    if label == "Machine", let machine = agent.machine, !machine.isEmpty {
+                        LabeledContent(label) {                         // its machine, with its state (MB-660)
+                            RefChip(model.look(machine: machine), url: Ref.machine(machine))
+                        }
+                    } else {
+                        LabeledContent(label, value: value)
+                    }
                 }
                 AgentVoiceRow(agent: agent, canEdit: canEdit) { pickingVoice = true }
                 if agent.resident == true, let machine = agent.machine, model.canOpenTerminals {
@@ -74,8 +80,18 @@ struct AgentSettingsSection: View {
         } header: {
             Text("How it runs")
         } footer: {
-            if let agent { Text(AgentSettings.source(agent)) }
+            if let agent {
+                if let by = agent.updatedBy, agent.source == "core" {     // who edited it opens their profile (MB-660)
+                    RefWords(AgentSettings.sourceParts(agent, by: by))
+                } else {
+                    Text(AgentSettings.source(agent))
+                }
+            }
         }
+        // ⌥⌘L on the Mac: its machine, its profile, who last edited it and the extensions it has
+        .refTargets("How @\(handle) runs", (agent.map(AgentSettings.targets) ?? [])
+                    + AgentExtensions.granted(to: handle, in: model.extensions ?? []).map { RefTarget(model.look(extension: $0.id), Ref.ext($0.id)) },
+                    level: .header)
         .task(id: handle) { await load() }
         .onChange(of: model.agentUpdated) { _, a in if let a, a.handle == handle { agent = a } }
         .onReceive(NotificationCenter.default.publisher(for: .chooseVoice)) { note in      // the Mac's Choose Voice…
@@ -308,7 +324,11 @@ struct AgentExtensionsSection: View {
         HStack(spacing: Space.m) {
             Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 24).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(name)
+                if id.hasPrefix(AgentExtensions.connector) {
+                    Text(name)                                          // a claude.ai connector: nothing here to open
+                } else {
+                    RefLink(name, Ref.ext(id))                          // the workspace's extension, on its page (MB-660)
+                }
                 Text(kind).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: Space.s)
@@ -441,6 +461,22 @@ enum AgentSettings {
         if let r = l?.maxRunsPerHour, r > 0 { bits.append("\(Int(r)) runs an hour") }
         if let b = l?.maxBudgetUsd, b > 0 { bits.append(String(format: "$%g a run", b)) }
         return bits.isEmpty ? "No limits" : bits.joined(separator: " · ")
+    }
+
+    /// `source` for one edited here, "@who" opening their profile.
+    static func sourceParts(_ a: BoardV1.Agent, by: String) -> [RefWords.Part] {
+        let words = source(a), who = "@\(by)"
+        guard let at = words.range(of: who) else { return [.words(words)] }
+        return [.words(String(words[..<at.lowerBound])), .ref(who, Ref.member(by)), .words(String(words[at.upperBound...]))]
+    }
+
+    /// What "How it runs" names: its machine, its profile and who edited it last.
+    static func targets(_ a: BoardV1.Agent) -> [RefTarget] {
+        var out: [RefTarget] = []
+        if let m = a.machine, !m.isEmpty { out.append(RefTarget(m, Ref.machine(m), symbol: RefKind.machine.glyph)) }
+        if let p = a.profile, !p.isEmpty { out.append(RefTarget(p, Ref.ext(p), symbol: RefKind.ext.glyph)) }
+        if a.source == "core", let by = a.updatedBy { out.append(.member(by)) }
+        return out
     }
 
     /// Where its settings came from.
