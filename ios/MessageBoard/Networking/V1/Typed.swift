@@ -86,6 +86,8 @@ struct Linked {
     /// workflows and their runs (MB-657): their pills' state, which also goes to WorkflowStates for every pill
     let workflows: [String: Components.Schemas.WorkflowSummary]
     let workflowRuns: [String: Components.Schemas.WorkflowRunSummary]
+    /// every other kind a reference names, each with its state (MB-659): what PostRefs draws them with
+    let refs: Components.Schemas.Linked?
 
     init(_ l: Components.Schemas.Linked?) {
         func byId<T>(_ list: [T]?, _ id: (T) -> String?) -> [String: T] {
@@ -102,15 +104,20 @@ struct Linked {
         fileVersions = Dictionary(grouping: (l?.files ?? []).filter { $0.id?.value != nil }) { $0.id?.value ?? "" }
         workflows = byId(l?.workflows) { $0.id?.value }
         workflowRuns = byId(l?.workflowRuns) { $0.id?.value }
+        refs = l
         WorkflowStates.note(l)
     }
 
     /// Several pages' summaries as one (a list read a page at a time).
     init(merging pages: [Components.Schemas.Linked]) {
         func all<T>(_ list: (Components.Schemas.Linked) -> [T]?) -> [T] { pages.flatMap { list($0) ?? [] } }
-        self.init(Components.Schemas.Linked(channels: all(\.channels), epics: all(\.epics), files: all(\.files),
-                                            members: all(\.members), posts: all(\.posts), projects: all(\.projects),
-                                            tasks: all(\.tasks), threads: all(\.threads), workflowRuns: all(\.workflowRuns),
+        self.init(Components.Schemas.Linked(approvals: all(\.approvals), calls: all(\.calls), channels: all(\.channels),
+                                            epics: all(\.epics), extensions: all(\.extensions), files: all(\.files),
+                                            initiatives: all(\.initiatives), jobs: all(\.jobs), machines: all(\.machines),
+                                            members: all(\.members), milestones: all(\.milestones), needRecords: all(\.needRecords),
+                                            panes: all(\.panes), posts: all(\.posts), projects: all(\.projects), runs: all(\.runs),
+                                            secrets: all(\.secrets), sprints: all(\.sprints), tasks: all(\.tasks),
+                                            terminals: all(\.terminals), threads: all(\.threads), workflowRuns: all(\.workflowRuns),
                                             workflows: all(\.workflows)))
     }
 
@@ -123,10 +130,13 @@ struct Linked {
         guard !more.isEmpty || !held.isEmpty else { return self }
         func preview(_ p: Components.Schemas.Post) -> String? { (p.blocks ?? []).lazy.compactMap { $0.text?.markdown }.first }
         return Linked(Components.Schemas.Linked(
-            channels: Array(channels.values), epics: Array(epics.values), files: fileVersions.values.flatMap { $0 },
-            members: Array(members.values),
+            approvals: refs?.approvals, calls: refs?.calls,
+            channels: Array(channels.values), epics: Array(epics.values), extensions: refs?.extensions,
+            files: fileVersions.values.flatMap { $0 }, initiatives: refs?.initiatives, jobs: refs?.jobs, machines: refs?.machines,
+            members: Array(members.values), milestones: refs?.milestones, needRecords: refs?.needRecords, panes: refs?.panes,
             posts: Array(posts.values) + held.map { .init(author: $0.author, createdAt: $0.createdAt, id: $0.id, preview: preview($0), thread: $0.thread) },
-            projects: Array(projects.values), tasks: Array(tasks.values),
+            projects: Array(projects.values), runs: refs?.runs, secrets: refs?.secrets, sprints: refs?.sprints, tasks: Array(tasks.values),
+            terminals: refs?.terminals,
             threads: Array(threads.values) + more.map { .init(channel: $0.channel, id: $0.id, title: $0.title) },
             workflowRuns: Array(workflowRuns.values), workflows: Array(workflows.values)))
     }
