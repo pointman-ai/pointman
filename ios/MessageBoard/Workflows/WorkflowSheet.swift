@@ -1097,7 +1097,15 @@ struct WorkflowDraftDiff: View {
         VStack(alignment: .leading, spacing: Space.m) {
             HStack(spacing: Space.s) {
                 Image(systemName: "doc.badge.ellipsis").foregroundStyle(Tone.warm)
-                Text("@\(editor.savedBy ?? "an agent")'s draft, revision \(editor.revision ?? 0)").font(.headline)
+                HStack(spacing: 0) {
+                    if let by = editor.savedBy {        // who saved it: their profile (MB-657)
+                        RefLink("@\(by)", Ref.member(by))
+                    } else {
+                        Text("@an agent")
+                    }
+                    Text("'s draft, revision \(editor.revision ?? 0)")
+                }
+                .font(.headline)
                 Text("revision \(editor.liveRevision ?? 0) runs").font(.callout).foregroundStyle(.secondary)
             }
             if let graphDiff = editor.graphDiff {
@@ -1379,7 +1387,14 @@ struct WorkflowLogPage: View {
                     .foregroundStyle(run.failed ? Tone.needsYou : run.done ? Tone.done : Tone.warm).fontWeight(.bold)
                 Text(when(run.startedAt)).font(.callout.weight(.semibold))
                 Text("\(Workflows.runState(run.state)) · revision \(run.revision)").font(.callout).foregroundStyle(.secondary)
-                if let w = run.waitingOn { Text("· \(w)").font(.callout).foregroundStyle(Tone.warm) }
+                if let w = run.waitingOn {
+                    if let post = run.waitingPost {     // the ask or the post it waits on (MB-657)
+                        RefLink(URL(string: "pointman://message/\(post)")!) { Text("· \(w)").foregroundStyle(Tone.warm).underline() }
+                            .font(.callout)
+                    } else {
+                        Text("· \(w)").font(.callout).foregroundStyle(Tone.warm)
+                    }
+                }
                 if run.skipped > 0 { Text("· \(run.skipped) skipped over the limit").font(.callout).foregroundStyle(.secondary) }
                 Spacer()
                 if editor.graph != nil, editor.traces[run.id] != nil {
@@ -1406,7 +1421,7 @@ struct WorkflowLogPage: View {
                     Image(systemName: e.error == nil ? "checkmark" : "xmark").font(.caption)
                         .foregroundStyle(e.error == nil ? Tone.done : Tone.needsYou)
                     Text(e.step).font(.callout.monospaced()).foregroundStyle(.secondary)
-                    Text(Workflows.stepLine(e.error ?? e.did ?? Workflows.stepName(e.kind)))
+                    Text(WorkflowLogLinks.linked(Workflows.stepLine(e.error ?? e.did ?? Workflows.stepName(e.kind))))
                         .font(.callout).foregroundStyle(e.error == nil ? .primary : Tone.needsYou)
                     Spacer(minLength: 0)
                     if let at = e.at { Text(Fmt.time(Date(timeIntervalSince1970: at))).font(.caption).foregroundStyle(.tertiary) }
@@ -1435,6 +1450,26 @@ struct WorkflowLogPage: View {
     private func when(_ t: Double) -> String {
         let d = Date(timeIntervalSince1970: t)
         return Calendar.current.isDateInToday(d) ? Fmt.time(d) : "\(Fmt.day(d)) \(Fmt.time(d))"
+    }
+}
+
+/// What a step of a run did, with what it names opening it (MB-657): "posted post 123" that post, "@scene" (its @ broken by
+/// Workflows.name, so it can't read as a mention) their profile.
+enum WorkflowLogLinks {
+    private static let refs = try! NSRegularExpression(pattern: #"\bpost (\d+)\b|@\x{2060}?([a-z0-9][a-z0-9_-]*)"#)
+
+    static func linked(_ line: String) -> AttributedString {
+        var out = AttributedString(line)
+        let ns = line as NSString
+        for m in refs.matches(in: line, range: NSRange(location: 0, length: ns.length)) {
+            guard let r = Range(m.range, in: line), let at = Range<AttributedString.Index>(r, in: out) else { continue }
+            if m.range(at: 1).location != NSNotFound {
+                out[at].link = URL(string: "pointman://message/\(ns.substring(with: m.range(at: 1)))")
+            } else if m.range(at: 2).location != NSNotFound {
+                out[at].link = Ref.member(ns.substring(with: m.range(at: 2)))
+            }
+        }
+        return out
     }
 }
 
