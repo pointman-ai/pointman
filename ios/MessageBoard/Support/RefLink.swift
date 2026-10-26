@@ -404,8 +404,10 @@ enum RefTargets {
     }
 }
 
-/// The menu items that open each thing a row names, after the row's own: one "Open …" each, the first `limit`.
+/// The menu items that open each thing a row names, after the row's own: one "Open …" each, the first `limit`, each
+/// with what it is now when the app knows (AppModel.withStates).
 struct RefMenuItems: View {
+    @Environment(AppModel.self) private var model: AppModel?
     @Environment(\.openURL) private var openURL
     /// in a card's sheet on iOS (CardSheet): it goes first, so what's opened isn't behind it
     @Environment(\.closeCardSheet) private var closeCardSheet
@@ -417,7 +419,7 @@ struct RefMenuItems: View {
     }
 
     var body: some View {
-        ForEach(targets, id: \.url) { target in
+        ForEach(model?.withStates(targets) ?? targets, id: \.url) { target in
             Button {
                 closeCardSheet?()
                 openURL(target.url)
