@@ -1,9 +1,10 @@
 """Where Linux finds the native libraries the voice models load, set before anything imports them.
 
-The dynamic loader reads LD_LIBRARY_PATH once, when a process starts, so the extension starts itself again
+The dynamic loader reads LD_LIBRARY_PATH once, when a process starts, so the engine starts itself again
 with it set (os.execve keeps its pid, stdin and stdout, so the node sees nothing). On any Linux that's the
 CUDA libraries pip put in the environment (cuBLAS, cuDNN, the CUDA runtime), which faster-whisper's
-CTranslate2 opens by name. On NixOS also the GPU driver's folder and a libstdc++, which NixOS keeps out of
+CTranslate2 opens by name. Those are CUDA 12's (nvidia/cublas/lib, nvidia/cudnn/lib), beside torch's CUDA 13
+(nvidia/cu13/lib): CTranslate2 4 is built for CUDA 12 and cuDNN 9. On NixOS also the GPU driver's folder and a libstdc++, which NixOS keeps out of
 the usual places, and certifi's certificates for the model fetch.
 """
 
@@ -65,5 +66,6 @@ def ensure() -> None:
     env = wanted(Path("/etc/NIXOS").exists())
     if not env:
         return
-    os.execve(sys.executable, [sys.executable, "-m", "pointman_voice", *sys.argv[1:]],
+    # the package this is, as it was started (`python -m pointman_voice_engine`), not a name written here
+    os.execve(sys.executable, [sys.executable, "-m", __package__, *sys.argv[1:]],
               {**os.environ, **env, DONE: "1"})

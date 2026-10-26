@@ -21,6 +21,9 @@ dependencies = [
     # Linux: Kokoro on PyTorch, Whisper turbo on CTranslate2
     "kokoro>=0.9.4; sys_platform == 'linux'",
     "faster-whisper>=1.1; sys_platform == 'linux'",
+    # CTranslate2 (faster-whisper's) is built for CUDA 12 and cuDNN 9; torch brings CUDA 13's, which it can't use
+    "nvidia-cublas-cu12>=12.4,<13; sys_platform == 'linux'",
+    "nvidia-cudnn-cu12>=9.1,<10; sys_platform == 'linux'",
 ]
 
 [tool.uv]
