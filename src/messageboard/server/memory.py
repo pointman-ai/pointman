@@ -198,9 +198,11 @@ def update(conn, member_id: int, memory_id: int, text: str | None = None, kind: 
 
 
 def forget(conn, member_id: int, memory_id: int):
-    """Forget a memory: it's found no more (the outbox takes it out of the service). Returns it."""
+    """Forget a memory: it's found no more (the outbox takes it out of the service), and its words go (MB-649;
+    pointman.ai/privacy): the row keeps whose it was and when. Returns it as it was."""
     row = get(conn, member_id, memory_id)
-    conn.execute("UPDATE memories SET deleted = 1, updated_at = ? WHERE id = ?", (db.now(), memory_id))
+    conn.execute("UPDATE memories SET deleted = 1, body = '', about = NULL, updated_at = ? WHERE id = ?",
+                 (db.now(), memory_id))
     return row
 
 
