@@ -324,7 +324,7 @@ def test_the_inbox_pages_newest_first_and_counts_unread(env):
     assert got == ids[::-1]
 
 
-def test_the_audit_keeps_what_was_edited_and_deleted(env):
+def test_the_audit_keeps_who_edited_and_deleted(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     t = new_thread(c, james, "T", "first")
     pid = new_post(c, scene, t["id"]["value"], "the plan is A")["id"]["value"]
@@ -339,7 +339,8 @@ def test_the_audit_keeps_what_was_edited_and_deleted(env):
     handles = {m["id"]["value"]: m["handle"] for m in audit["linked"]["members"]}
     actions = [(e["action"], handles[e["by"]["value"]]) for e in log]
     assert actions[:3] == [("app.sign_out", "james"), ("post.delete", "james"), ("post.edit", "scene")]
-    assert log[1]["detail"]["was"] == "the plan was always B" and log[2]["detail"]["was"] == "the plan is A"
+    # a deleted post's words leave it, its edits' too (MB-647, test_retention.py): who did what, and when, stays
+    assert "was" not in log[1]["detail"] and "detail" not in log[2]
     assert log[0]["byKind"] == "TOKEN_KIND_APP" and log[0]["detail"] == {"name": "old phone"}
     # only owners and admins read it
     olive = make_token(env["data"], "olive", "member", "human")
