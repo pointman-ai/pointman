@@ -79,6 +79,10 @@ struct AgentSettingsSection: View {
             }
         } header: {
             Text("How it runs")
+                // ⌥⌘L on the Mac: its machine, its profile, who last edited it and the extensions it has (MB-660)
+                .refTargets("How @\(handle) runs", (agent.map(AgentSettings.targets) ?? [])
+                            + AgentExtensions.granted(to: handle, in: model.extensions ?? []).map { RefTarget(model.look(extension: $0.id), Ref.ext($0.id)) },
+                            level: .header)
         } footer: {
             if let agent {
                 if let by = agent.updatedBy, agent.source == "core" {     // who edited it opens their profile (MB-660)
@@ -88,10 +92,6 @@ struct AgentSettingsSection: View {
                 }
             }
         }
-        // ⌥⌘L on the Mac: its machine, its profile, who last edited it and the extensions it has
-        .refTargets("How @\(handle) runs", (agent.map(AgentSettings.targets) ?? [])
-                    + AgentExtensions.granted(to: handle, in: model.extensions ?? []).map { RefTarget(model.look(extension: $0.id), Ref.ext($0.id)) },
-                    level: .header)
         .task(id: handle) { await load() }
         .onChange(of: model.agentUpdated) { _, a in if let a, a.handle == handle { agent = a } }
         .onReceive(NotificationCenter.default.publisher(for: .chooseVoice)) { note in      // the Mac's Choose Voice…
