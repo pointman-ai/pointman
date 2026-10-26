@@ -75,6 +75,9 @@ struct TelemetryView: View {
                             ForEach(row, id: \.panel) { p in
                                 ChartCard(spec: p.spec, height: height(p))
                                     .environment(\.chartPick, p.drill.map { drill in { day in picked = DrillPick(events: drill.events, day: day) } })
+                                    .environment(\.chartCellLink) { field, words in       // a machine's name opens it (MB-660)
+                                        field == "machine" && !words.isEmpty && words != "–" ? Ref.machine(words) : nil
+                                    }
                                     .overlay(alignment: .bottomTrailing) {
                                         if p.drill != nil {
                                             Text(tapHint).font(.caption2).foregroundStyle(.secondary).padding(8)
