@@ -318,7 +318,7 @@ struct AssetDetailView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
                                 authorLink(m) { Text(m.author?.name ?? "Someone").font(.subheadline.weight(.semibold)) }
-                                RefLink(URL(string: "pointman://channel/\(m.channelId)")!) {
+                                RefLink(Ref.channel(m.channelId)) {
                                     Text(m.channelTitle ?? "").font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
@@ -337,7 +337,7 @@ struct AssetDetailView: View {
                     .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
-                .contextMenu { RefMenuItems(Self.refs(m)) }
+                .contextMenu { RefMenuItems(model.withStates(Self.refs(m))) }
             }
         }
     }

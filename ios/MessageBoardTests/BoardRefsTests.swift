@@ -81,7 +81,8 @@ final class BoardRefsTests: XCTestCase {
 
     func testAgentsAtWorkNameTheAgentAndItsRun() throws {
         let run = try decode(AgentRun.self, ["id": 812, "handle": "scene", "name": "Scene", "status": "running", "started_at": 1])
-        XCTAssertEqual(WorkingRow.refs(run).map(\.url), [Ref.member("scene"), URL(string: "pointman://run/run_812")])
+        XCTAssertEqual(WorkingRow.refs(run).map(\.url), [Ref.member("scene"), Ref.run("812")])
+        XCTAssertEqual(WorkingRow.refs(run).last?.state, "running")
     }
 
     func testAPostAFileIsOnNamesItsAuthorChannelAndLinks() throws {

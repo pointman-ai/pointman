@@ -1019,7 +1019,7 @@ struct ThreadView: View {
                 .neonGlow(.titles)
                 .accessibilityIdentifier("thread-title")
             let meta = Group {
-                RefLink(URL(string: "pointman://channel/\(t.channelId)")!) {                // its channel (MB-660)
+                RefLink(Ref.channel(t.channelId)) {                // its channel (MB-660)
                     Text(model.channels.first { $0.id == t.channelId }?.title ?? "").foregroundStyle(Tone.new)
                 }
                 Text("·")
@@ -1676,7 +1676,7 @@ struct InboxView: View {
                             .needsSwipe(.post(item.id))
                             .contextMenu {
                                 NeedsMenuItems(target: .post(item.id))
-                                Section { RefMenuItems(NeedsYouRow.refs(item)) }     // what it names (MB-660)
+                                Section { RefMenuItems(model.withStates(NeedsYouRow.refs(item))) }     // what it names (MB-660)
                             }
                     case .record(let record):
                         NeedsRecordRow(record: record) { openURL($0) }
@@ -1684,7 +1684,7 @@ struct InboxView: View {
                             .needsSwipe(.record(record))
                             .contextMenu {
                                 NeedsMenuItems(target: .record(record))
-                                Section { RefMenuItems(NeedsRecordRow.refs(record)) }
+                                Section { RefMenuItems(model.withStates(NeedsRecordRow.refs(record))) }
                             }
                     }
                 }
@@ -1797,7 +1797,7 @@ struct NeedsYouView: View {
                         .needsSwipe(.post(item.id))
                         .contextMenu {
                             NeedsMenuItems(target: .post(item.id))
-                            Section { RefMenuItems(NeedsYouRow.refs(item)) }     // what it names (MB-660)
+                            Section { RefMenuItems(model.withStates(NeedsYouRow.refs(item))) }     // what it names (MB-660)
                         }
                 case .record(let record):
                     NeedsRecordRow(record: record) { openURL($0) }
@@ -1805,7 +1805,7 @@ struct NeedsYouView: View {
                         .needsSwipe(.record(record))
                         .contextMenu {
                             NeedsMenuItems(target: .record(record))
-                            Section { RefMenuItems(NeedsRecordRow.refs(record)) }
+                            Section { RefMenuItems(model.withStates(NeedsRecordRow.refs(record))) }
                         }
                 }
             }

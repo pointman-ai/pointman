@@ -144,7 +144,7 @@ struct ThreadMenuItems: View {
         if read != nil || !needs.isEmpty { Divider() }
         CallMenuItem(thread: row.thread, archived: row.archived == true)  // Start a Call…, Join or Leave (VOICE-16, CallStart.swift)
         ArchiveItem(thread: row.thread, channel: row.channel, archived: row.archived)
-        let targets = refs()
+        let targets = model.withStates(refs())               // a machine online, a task done (MB-660)
         if !targets.isEmpty { Section { RefMenuItems(targets) } }
         Button {
             ThreadMenuItems.copy(PostActions.thread(row.thread))
@@ -192,7 +192,7 @@ struct ChannelReadItem: View {
                 Label(Keys.shared.action("thread.mark_channel_read")?.name ?? "Mark Channel Read", systemImage: "envelope.open")
             }
         }
-        let targets = refs()
+        let targets = model.withStates(refs())               // a machine online, a task done (MB-660)
         if !targets.isEmpty { Section { RefMenuItems(targets) } }
     }
 }

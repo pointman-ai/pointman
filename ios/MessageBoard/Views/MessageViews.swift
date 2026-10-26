@@ -441,8 +441,11 @@ struct MessageRow: View {
                 Button(role: .destructive) { onDelete() } label: { Label("Delete…", systemImage: "trash") }
             }
         }
-        if let machine = message.machine {                  // the machine it came from (MB-660)
-            Button { openURL(RefTarget.machine(machine).url) } label: { Label("Posted from \(machine)", systemImage: "desktopcomputer") }
+        if let machine = message.machine {                  // the machine it came from, and whether it's online (MB-660)
+            let look = model.look(machine: machine)
+            Button { openURL(Ref.machine(machine)) } label: {
+                Label("Posted from \(machine)" + (look.state.map { " · \($0)" } ?? ""), systemImage: RefKind.machine.glyph)
+            }
         }
     }
 
@@ -1189,7 +1192,11 @@ struct WorkingRow: View {
     }
 
     /// What the row names (MB-660): the agent, and its run.
-    static func refs(_ run: AgentRun) -> [RefTarget] { [.member(run.handle, name: run.name), .run(run.id)] }
+    static func refs(_ run: AgentRun) -> [RefTarget] {
+        var mine = RefTarget.run(run.id)
+        mine.state = RefLook.word(run.status)                   // running, cancelling, done
+        return [.member(run.handle, name: run.name), mine]
+    }
 
     /// "14 of ~40 min · 29 steps" against its estimate, else "7:12 · 29 steps".
     private func detail(_ pace: RunPace?) -> String {
