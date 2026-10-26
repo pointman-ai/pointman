@@ -667,31 +667,44 @@ pub async fn attach<T>(
     proto: Proto,
     find: impl FnOnce(&str) -> Option<(T, [u8; 32])>,
 ) -> Option<(T, String)> {
+    attach_or_why(wire, proto, find).await.ok()
+}
+
+/// [`attach`], saying why a path didn't attach: what the app sent, or didn't (a call's paths log it, VOICE-22).
+pub async fn attach_or_why<T>(
+    wire: &mut Wire,
+    proto: Proto,
+    find: impl FnOnce(&str) -> Option<(T, [u8; 32])>,
+) -> Result<(T, String), String> {
     let ours = challenge();
     let hello = json!({"t": "hello", "v": 1, "challenge": B64.encode(ours)}).to_string();
-    wire.tx.send(hello.into()).ok()?;
+    wire.tx.send(hello.into()).map_err(|_| "it went before the hello".to_string())?;
     let text = loop {
-        match wire.rx.recv().await? {
+        match wire.rx.recv().await.ok_or("it closed before its attach line")? {
             Heard::Text(t) if t.trim().is_empty() => continue,
             Heard::Text(t) => break t,
             Heard::Alive => continue,
-            Heard::Binary(_) => return None,
+            Heard::Binary(_) => return Err("it sent a binary frame before attaching".into()),
         }
     };
-    let v: Value = serde_json::from_str(&text).ok()?;
-    if v["t"].as_str() != Some(&format!("{}_attach", proto.name())) {
-        return None;
+    let v: Value = serde_json::from_str(&text).map_err(|_| "its attach line isn't JSON".to_string())?;
+    let want = format!("{}_attach", proto.name());
+    if v["t"].as_str() != Some(&want) {
+        return Err(format!("its first line is {:?}, not {want}", v["t"].as_str().unwrap_or("")));
     }
-    let id = v["id"].as_str().filter(|i| proto.valid_id(i))?;
+    let id = v["id"].as_str().filter(|i| proto.valid_id(i)).ok_or("its attach names no pane id")?;
     let bytes = |k: &str, n: usize| v[k].as_str().and_then(|s| B64.decode(s).ok()).filter(|b| b.len() == n);
-    let (theirs, given) = (bytes("challenge", 16)?, bytes("proof", 32)?);
-    let (found, attach) = find(id)?;
+    let (theirs, given) = match (bytes("challenge", 16), bytes("proof", 32)) {
+        (Some(c), Some(p)) => (c, p),
+        _ => return Err(format!("{id}: its attach has no 16-byte challenge or 32-byte proof")),
+    };
+    let (found, attach) = find(id).ok_or_else(|| format!("{id} isn't open here"))?;
     if !proof_checks(&attach, "app", &ours, id, &given) {
-        return None;
+        return Err(format!("{id}: its proof doesn't check (another key, or another pane's)"));
     }
     let reply = json!({"t": format!("{}_attached", proto.name()), "id": id,
                        "proof": B64.encode(proof(&attach, "node", &theirs, id))});
-    Some((found, reply.to_string()))
+    Ok((found, reply.to_string()))
 }
 
 #[cfg(test)]

@@ -281,7 +281,8 @@ impl Iroh {
                     let _slot = slot;
                     let conn = match incoming.await {
                         Ok(c) => c,
-                        Err(e) => return debug!("iroh: a connection that didn't come: {e}"),
+                        // a device's dial that failed: info, as a call's device may be the one (VOICE-22)
+                        Err(e) => return info!("iroh: a connection that didn't come: {e}"),
                     };
                     let peer = format!("iroh {}", conn.remote_id().fmt_short());
                     if let Some((alpn, serve)) = also.iter().find(|(alpn, _)| conn.alpn() == *alpn) {
@@ -292,8 +293,14 @@ impl Iroh {
                         a if a == ALPN => Proto::Term,
                         a if a == VIDEO_ALPN => Proto::Video,
                         a if a == CALL_ALPN => Proto::Call,
-                        _ => return conn.close(VarInt::from_u32(0), b""),
+                        a => {
+                            info!("{peer}: an ALPN this node doesn't take ({}); closed", String::from_utf8_lossy(a));
+                            return conn.close(VarInt::from_u32(0), b"");
+                        }
                     };
+                    if proto == Proto::Call {
+                        info!("{peer}: a call's connection");
+                    }
                     // a connection none of whose streams has attached by then goes, and its streams with it
                     let attached = Arc::new(AtomicBool::new(false));
                     {
@@ -301,7 +308,11 @@ impl Iroh {
                         tokio::spawn(async move {
                             tokio::time::sleep(direct::ATTACH_WITHIN).await;
                             if !attached.load(Ordering::SeqCst) {
-                                debug!("{peer}: nothing attached; closed");
+                                if proto == Proto::Call {
+                                    info!("{peer}: nothing attached; closed");
+                                } else {
+                                    debug!("{peer}: nothing attached; closed");
+                                }
                                 conn.close(VarInt::from_u32(0), b"");
                             }
                         });

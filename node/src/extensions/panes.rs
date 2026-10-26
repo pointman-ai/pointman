@@ -492,6 +492,24 @@ fn video_shape(v: Option<&wire::pane_open_response::Video>) -> Result<Value, Str
     Ok(shape)
 }
 
+/// Where a video or call pane's `opened` says the node can be reached, in a line for the log (VOICE-22: James's first
+/// call couldn't say what his phone was given).
+fn reach_line(d: &Value) -> String {
+    if d.is_null() {
+        return "nowhere: no listener and no iroh".into();
+    }
+    let addrs: Vec<&str> =
+        d["addrs"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let iroh = d["iroh"].as_str().map(|i| i.chars().take(10).collect::<String>());
+    format!(
+        "port {}, addresses [{}], iroh {}, relay {}",
+        d["port"].as_u64().map_or("none".into(), |p| p.to_string()),
+        addrs.join(", "),
+        iroh.as_deref().unwrap_or("none"),
+        d["relay"].as_str().unwrap_or("none")
+    )
+}
+
 /// A call pane's `call`, as its extension answered `pane.open`, for core: `{down, up}`, each `{codec: "opus", rate,
 /// channels}` with a rate Opus takes (8, 12, 16, 24 or 48 kHz) and 1 or 2 channels, nothing else passed on.
 fn call_shape(v: Option<&wire::pane_open_response::Call>) -> Result<Value, String> {
@@ -1328,7 +1346,12 @@ impl Panes {
                     }
                 }
             }
-            video::Event::Reach(direct) => self.ctl_of(live, "direct", json!({"direct": direct})),
+            video::Event::Reach(direct) => {
+                if live.format == Format::Call {
+                    info!("pane {}: reachable now: {}", live.id, reach_line(&direct));
+                }
+                self.ctl_of(live, "direct", json!({"direct": direct}))
+            }
             video::Event::Mic(mic) => {
                 if let Err(e) = live.host.notify(&mic) {
                     debug!("pane {}: the mic not sent to {}: {e}", live.id, live.ext);
@@ -1498,6 +1521,7 @@ impl Panes {
             if let Some(d) = terminals.pane_opened(sound.clone()).await {
                 opened["direct"] = d;
             }
+            info!("pane {}: opened for {call}: {}", live.id, reach_line(&opened["direct"]));
             self.ctl_of(live, "opened", opened);
             return Ok(());
         }
@@ -1581,6 +1605,7 @@ impl Panes {
             if let Some(d) = terminals.pane_opened(call.clone()).await {
                 opened["direct"] = d;
             }
+            info!("pane {}: opened as a call: {}", live.id, reach_line(&opened["direct"]));
             self.ctl_of(live, "opened", opened);
             return Ok(());
         }
@@ -2047,6 +2072,17 @@ mod tests {
         panes.close("pane_40", "closed", true, true);
         assert!(!told.load(Ordering::Relaxed), "a hosted call's agents leave when it ends, not with a pane");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_call_panes_reach_is_said_in_a_line() {
+        let d = json!({"port": 7744, "addrs": ["192.168.1.20", "fd00::5"], "iroh": "e103f87a203379491b9d", "relay": "https://sin1.relay.pointman.network/"});
+        assert_eq!(
+            reach_line(&d),
+            "port 7744, addresses [192.168.1.20, fd00::5], iroh e103f87a20, relay https://sin1.relay.pointman.network/"
+        );
+        assert_eq!(reach_line(&json!({"iroh": "abc"})), "port none, addresses [], iroh abc, relay none");
+        assert_eq!(reach_line(&Value::Null), "nowhere: no listener and no iroh");
     }
 
     #[test]
