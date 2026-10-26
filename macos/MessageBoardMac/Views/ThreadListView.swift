@@ -779,10 +779,7 @@ struct NeedsYouListView: View {
                     switch entry {
                     case .post(let item):
                         NeedsYouRow(item: item).themedRow(entry.id, selection: selection, again: { open(item) })
-                            .contextMenu {
-                                NeedsMenuItems(target: .post(item.id))
-                                Section { RefMenuItems(NeedsYouRow.refs(item)) }     // what it names (MB-660)
-                            }
+                            .contextMenu { NeedsMenuItems(target: .post(item.id)) }
                     case .record(let record):
                         NeedsRecordRow(record: record) { openURL($0) }.themedRow(entry.id, selection: selection)
                             .contextMenu {
@@ -794,7 +791,6 @@ struct NeedsYouListView: View {
                                     Divider()
                                 }
                                 NeedsMenuItems(target: .record(record))
-                                Section { RefMenuItems(NeedsRecordRow.refs(record)) }
                             }
                     }
                 }
