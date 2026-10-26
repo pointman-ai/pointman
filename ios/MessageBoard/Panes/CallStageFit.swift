@@ -15,6 +15,8 @@ struct CallStageFit: Equatable {
 
     /// under the share in `.below`: the other shares' row and the faces' row, with their gaps
     static let belowRows: CGFloat = 63 + 64 + 2 * 8
+    /// beside the share in `.beside`: the column of other shares and faces
+    static let besideColumn: CGFloat = 132
     /// what the status line and the controls take, about, around the stage
     static let around: CGFloat = 150
     /// the captions keep at least this
@@ -31,8 +33,12 @@ struct CallStageFit: Equatable {
             return CallStageFit(layout: .beside, height: room, captionsBeside: true)
         }
         if w >= 520 {
-            // an iPad tile, a Mac panel: the faces beside the share, the captions under
-            return CallStageFit(layout: .beside, height: min(room - captions, max(200, h * 0.58)), captionsBeside: false)
+            // an iPad tile, a Mac panel: the faces beside the share, the captions under; no taller than the picture is at
+            // the width it has, so a wide picture doesn't sit in bars and the captions get the rest
+            let most = min(room - captions, max(200, h * 0.58))
+            guard let aspect, aspect > 0 else { return CallStageFit(layout: .beside, height: most, captionsBeside: false) }
+            let picture = (w - 2 * 16 - besideColumn - 12) / aspect
+            return CallStageFit(layout: .beside, height: max(200, min(most, picture)), captionsBeside: false)
         }
         // upright: the share as tall as its picture is at this width, and its rows under it, leaving the captions theirs
         let most = max(220, min(room - captions, h * 0.68))

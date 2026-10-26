@@ -455,17 +455,21 @@ struct CallControls: View {
     var stopSharing: (() -> Void)? = nil
 
     var body: some View {
-        // one row while it fits (a Mac panel, the iPad); else yours, wrapped onto as many centred rows as they need (your
-        // mic, hand, share and invite: with Stop Sharing too, more than an iPhone's or a narrow panel's row holds), then
-        // leave and end. Each holds its words on one line, so a row that doesn't fit is never squeezed into letters, nor
-        // pushes the call wider than its panel.
+        // one row while it fits (a Mac panel, the iPad); else two, as on the iPhone: your mic, hand, sharing and invite,
+        // then leave and end; narrower still (an iPhone while you share, VOICE-36), they wrap onto as many centred rows
+        // as they need, sharing last. Each holds its words on one line, so a row that doesn't fit is never squeezed into
+        // letters, nor pushes the call wider than its panel.
         ViewThatFits(in: .horizontal) {
             HStack(spacing: Space.m) {
-                if !ended { yours }                          // ended: only Close (loupe [21612])
+                if !ended { yours; sharingControls; inviteControl }    // ended: only Close (loupe [21612])
                 leaving
             }
             VStack(spacing: Space.s) {
-                if !ended { CallControlRows(spacing: Space.s) { yours } }
+                if !ended { HStack(spacing: Space.s) { yours; sharingControls; inviteControl } }
+                HStack(spacing: Space.m) { leaving }
+            }
+            VStack(spacing: Space.s) {
+                if !ended { CallControlRows(spacing: Space.s) { yours; inviteControl; sharingControls } }
                 HStack(spacing: Space.m) { leaving }
             }
         }
@@ -479,6 +483,10 @@ struct CallControls: View {
         control(hand ? "Lower Hand" : "Raise Hand", hand ? "hand.raised.fill" : "hand.raised", on: hand, key: "call.hand", action: raise)
             .disabled(!live)
             .accessibilityIdentifier("call-hand")
+    }
+
+    /// Share (or Share Camera), and Stop Sharing while something of yours is shared
+    @ViewBuilder private var sharingControls: some View {
         if let share {
             control(Self.shareTitle, "rectangle.inset.filled.and.person.filled", on: false, key: Self.shareKey, action: share)
                 .disabled(!live)
@@ -500,6 +508,9 @@ struct CallControls: View {
             .help(help("Stop sharing everything of yours", "call.stop_sharing"))
             .accessibilityIdentifier("call-stop-sharing")
         }
+    }
+
+    @ViewBuilder private var inviteControl: some View {
         if let invite {
             control("Invite", "person.badge.plus", on: false, key: "call.invite", action: invite)
                 .disabled(!live)
