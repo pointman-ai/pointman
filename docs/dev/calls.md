@@ -172,7 +172,11 @@ too". One nixos to mac-m4 leg added 78 ms to a reply (callprobe, [22260]), again
   the join core vouched for. The host knows the dialer is the agent's node because only it got the secret.
 - **Every frame counted:** each node numbers its frames in a session (`n`, from 1) on whichever path they go,
   and keeps each until the other side `ack`s it (on the stream, at least every 200 ms while frames come). A
-  receiver takes each n once and in order, holding one that's ahead until the gap fills.
+  receiver takes each n once and in order, holding one that's ahead until the gap fills. A frame sent through
+  core is let go as soon as it's sent, with no ack: core's streams keep order, and one that drops ends the
+  session (`left {unreachable}`), so there's nothing to resend.
+- **Core and the direct stream's own frames:** `hello` and `ack` never go through core. One that does is dropped
+  and logged, not answered with `left`, so a misrouted control frame never ends a live session.
 - **Falling back:** if the stream isn't up within 3 s of `joined`, or drops mid-call, both sides go on through
   core and first resend there every frame not yet acked. Nothing is lost, and nothing is taken twice. The agent's
   node may dial again later; the host takes a new hello for a live session.
