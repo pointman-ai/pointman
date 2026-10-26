@@ -167,8 +167,8 @@ struct PaneCredential: View {
                           note: "\(source?.machine ?? "Its machine") hasn't said what \(source?.ext ?? "the extension") needs yet.")
             }
             if let source {                                  // whose form it is, and where: each opens its page (MB-660)
-                Text(RefLinks.linked("For \(source.ext) on \(source.machine)",
-                                     [(source.ext, Ref.ext(source.ext)), (source.machine, Ref.machine(source.machine))]))
+                Text(RefLinks.linked(source.machine.map { "For \(source.ext) on \($0)" } ?? "For \(source.ext)",
+                                     [(source.ext, Ref.ext(source.ext))] + (source.machine.map { [($0, Ref.machine($0))] } ?? [])))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
