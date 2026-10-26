@@ -713,6 +713,8 @@ pub struct Runs {
     costs: Mutex<Option<HashMap<String, f64>>>,
     /// When each agent's run was last stopped.
     stops: Mutex<HashMap<String, std::time::Instant>>,
+    /// Each run's events to core as it goes (MB-669).
+    traces: Arc<crate::traces::Traces>,
 }
 
 pub struct Start<'a> {
@@ -737,9 +739,11 @@ pub struct Start<'a> {
 impl Runs {
     pub fn new(stream: Arc<Stream>, logs: PathBuf) -> Arc<Runs> {
         let keeper = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("pointman-node"));
+        let traces = crate::traces::Traces::new(logs.clone());
         Arc::new(Runs {
             stream,
             logs,
+            traces,
             keeper,
             live: Mutex::default(),
             hooks: Mutex::default(),
@@ -747,6 +751,21 @@ impl Runs {
             costs: Mutex::default(),
             stops: Mutex::default(),
         })
+    }
+
+    /// The runs' traces: the node gives them their way to core once it has it.
+    pub fn traces(&self) -> &Arc<crate::traces::Traces> {
+        &self.traces
+    }
+
+    /// The secrets in what a run's part runs with, noted for its trace to hide (a client whose logs it reads): the
+    /// node's env, which it inherits, its own and the hooks'.
+    fn note_env(&self, spec: &dyn ClientSpec, run_id: i64, env: &[(String, String)], prepared: &[(String, String)]) {
+        if spec.traced() {
+            let all: Vec<(String, String)> =
+                std::env::vars().chain(env.iter().cloned()).chain(prepared.iter().cloned()).collect();
+            self.traces.note_env(run_id, &all);
+        }
     }
 
     /// The session hooks (the extension host), once it's running.
@@ -815,9 +834,15 @@ impl Runs {
             } else {
                 Keeper::Pid(pid as i32)
             };
+            if spec.traced() {
+                self.note_env(spec, meta.run_id, launch.as_ref().map(|l| l.env.as_slice()).unwrap_or_default(), &[]);
+                self.traces.follow(meta.run_id, meta.cost_before);
+            }
             // a live session's extension went with the node that started it: it ends at its turn's end
             self.follow(spec, meta, keeper, stopped, launch, None);
         }
+        // and the traces of runs that ended before the node that ran them had them all in core
+        self.traces.finish_left();
     }
 
     /// Starts one; it reports its own progress and end to core.
@@ -873,6 +898,9 @@ impl Runs {
             live: s.live.is_some(),
         };
         let _ = std::fs::write(p("meta.json"), serde_json::to_vec(&meta).unwrap_or_default());
+        if spec.traced() {
+            self.traces.follow(s.run_id, meta.cost_before);
+        }
         self.follow(spec, meta, Keeper::Child(child), false, Some(launch), s.live.map(Out::new));
         Ok(pid.unwrap_or_default())
     }
@@ -919,6 +947,11 @@ impl Runs {
         cmd.envs(prepared.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         // an agent's plain `pm` prints help, whatever its client runs it in (cli/view.rs)
         cmd.env(crate::cli::view::OFF.0, crate::cli::view::OFF.1);
+        // where `pointman secrets run` notes what it gives the run, for its trace to hide (traces.rs)
+        if spec.traced() {
+            cmd.env("MB_RUN_LOGS", &self.logs);
+            self.note_env(spec, run_id, env, prepared);
+        }
         cmd.spawn().map_err(|e| format!("starting {}: {e}", argv.first().map(String::as_str).unwrap_or("?")))
     }
 
@@ -1040,6 +1073,7 @@ impl Runs {
             }
             me.ended_now(run_id);
             me.live.lock().unwrap().remove(&run_id);
+            me.traces.ended(run_id); // what's left of its trace goes, then its log
             if let Some(out) = &out {
                 // the extension hears it's gone, and why, last
                 let stopped = stop.load(std::sync::atomic::Ordering::Relaxed);
@@ -1749,6 +1783,25 @@ mod tests {
         seen.take(r#"{"type":"result","is_error":false,"result":"Checked the PR."}"#);
         assert!(seen.done());
         assert_eq!(seen.ending(false, ""), ("done", Some("Checked the PR.".into()), None, None));
+    }
+
+    /// `--replay-user-messages` (MB-669) echoes each prompt into the log: it's no step, no activity and no turn, and a
+    /// turn that's over stays over until the session answers it.
+    #[test]
+    fn a_replayed_prompt_is_no_step_or_turn() {
+        let replay = r#"{"type":"user","message":{"role":"user","content":"Also the sky."},"session_id":"s1","parent_tool_use_id":null,"uuid":"u1","timestamp":"2026-10-27T10:00:00.000Z","isReplay":true}"#;
+        let shown = r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Look"},{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"AAAA"}}]},"parent_tool_use_id":null,"isReplay":true}"#;
+        let mut seen = Seen::new(&crate::claude::Claude);
+        for line in [replay, shown] {
+            assert!(!seen.take(line), "nothing for core");
+        }
+        assert_eq!((seen.steps, seen.activity.as_deref(), seen.result.is_none()), (0, None, true));
+        seen.take(r#"{"type":"result","is_error":false,"result":"Done."}"#);
+        assert!(seen.done());
+        // the next prompt's echo comes before the session answers it: the turn is still over, its input closing
+        assert!(!seen.take(replay));
+        assert!(seen.done() && seen.idle);
+        assert_eq!(seen.steps, 0);
     }
 
     #[test]

@@ -225,6 +225,12 @@ pub trait ClientSpec: Sync {
         false
     }
 
+    /// Whether its runs' logs are Claude Code's stream-json, which traces.rs maps to a run's events for core (MB-669).
+    /// Codex's and Gemini's are their own formats: not traced.
+    fn traced(&self) -> bool {
+        false
+    }
+
     /// Whether its agents can join a voice call (docs/dev/call.md): their live session takes words mid-turn, streams
     /// its text and stops when asked (AGC-69). Claude Code's stream mode does all three; Codex's exec is a process a
     /// turn. The voice extension's live sessions (VOICE-6) ask it.

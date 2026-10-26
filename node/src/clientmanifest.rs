@@ -591,6 +591,10 @@ impl ClientSpec for ManifestClient {
         self.m.protocol
     }
 
+    fn traced(&self) -> bool {
+        self.m.protocol == Protocol::ClaudeStream
+    }
+
     fn said_limit(&self, words: &str) -> bool {
         self.words.iter().any(|w| w.is_match(words))
     }

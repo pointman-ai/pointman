@@ -1,0 +1,48 @@
+{
+ "kind": "traces_held",
+ "frames": [
+  {
+   "name": "traces_held",
+   "from": "app",
+   "today": {
+    "t": "traces_held",
+    "runs": [
+     "run_8096"
+    ],
+    "threads": [
+     "thr_23172",
+     "thr_649"
+    ]
+   },
+   "typed": {
+    "tracesHeld": {
+     "runs": [
+      {
+       "value": "run_8096"
+      }
+     ],
+     "threads": [
+      {
+       "value": "thr_23172"
+      },
+      {
+       "value": "thr_649"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "none",
+   "from": "app",
+   "today": {
+    "t": "traces_held",
+    "runs": [],
+    "threads": []
+   },
+   "typed": {
+    "tracesHeld": {}
+   }
+  }
+ ]
+}

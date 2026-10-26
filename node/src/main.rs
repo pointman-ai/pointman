@@ -78,6 +78,7 @@ mod stream;
 mod terminals;
 mod termkeep;
 mod themes;
+mod traces; // MB-669: each run's events to core as it works, its log at its end, and backfill
 mod types; // TYPES-4: core's API as Rust types, from proto/
 mod usage;
 mod uv;
@@ -87,7 +88,7 @@ mod wakes;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use tokio::sync::{mpsc, watch};
 use tracing::{info, warn};
@@ -205,6 +206,8 @@ enum Cmd {
     Init(InitArgs),
     /// The node, in the foreground (its background service runs this)
     Run(Box<RunArgs>),
+    /// Runs' traces in core (MB-669): `backfill` sends the run logs already on this machine
+    Traces(TracesArgs),
     /// Collect what agents left behind now, as the node does every 6 hours: a gone session's processes and
     /// scratch folder, builds untouched for a day (in scratch folders, /tmp, agents' worktrees and beside them),
     /// despawned agents' worktrees, builds and simulators, and `uv cache prune`
@@ -515,6 +518,26 @@ enum MachineCmd {
 }
 
 #[derive(Args)]
+struct TracesArgs {
+    #[command(subcommand)]
+    cmd: TracesCmd,
+}
+
+#[derive(Subcommand)]
+enum TracesCmd {
+    /// Send the run logs already on this machine to core, oldest first: each run's events, masked, then its log.
+    /// Paced, and resumable: runs core has already are skipped
+    Backfill {
+        /// Only runs whose logs changed on or after this day (YYYY-MM-DD, UTC)
+        #[arg(long)]
+        since: Option<String>,
+        /// Milliseconds between batches
+        #[arg(long, default_value_t = 200)]
+        pause_ms: u64,
+    },
+}
+
+#[derive(Args)]
 struct VaultArgs {
     #[command(subcommand)]
     cmd: VaultCmd,
@@ -747,6 +770,38 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
     tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build()
 }
 
+/// `pointman traces backfill`: this machine's run logs to core, as its node (its token), printing each run as it goes.
+fn backfill_here(since: Option<String>, pause_ms: u64) -> Result<()> {
+    let since = match since.as_deref() {
+        Some(day) => {
+            let secs = usage::when(&format!("{day}T00:00:00Z")).with_context(|| format!("--since {day}: YYYY-MM-DD"))?;
+            Some((secs * 1000.0) as i64)
+        }
+        None => None,
+    };
+    let board = cli::board()?;
+    let state_dir = config::default_socket().parent().map(PathBuf::from).unwrap_or_else(config::home);
+    let logs = wakes::run_logs(&state_dir);
+    let files = files::Files::over_https(board.token.clone(), board.server.clone(), 4, files::PART_SIZE);
+    let rt = runtime()?;
+    let say = |line: &str| println!("{line}");
+    let done = rt.block_on(traces::backfill(
+        files.as_ref(),
+        &logs,
+        since,
+        std::time::Duration::from_millis(pause_ms),
+        &say,
+    ));
+    println!(
+        "{} runs sent ({} events), {} skipped (sent before, going on, or not Claude Code's), {} not sent",
+        done.runs, done.events, done.skipped, done.failed
+    );
+    if done.failed > 0 {
+        bail!("{} runs weren't sent: run it again to try them again", done.failed);
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     types::install_registry(); // TYPES-6: an Any (a Custom block's value) reads and writes in the standard JSON
     // PT-4: plain `pm` on a terminal opens the view (cli/view.rs); anywhere else it prints help, as before
@@ -855,6 +910,7 @@ fn main() -> Result<()> {
         }
         Cmd::Node(NodeArgs { cmd: NodeCmd::Service { action } }) => cli::setup::service_here(&action),
         Cmd::Gc { dry_run } => cli::agents::gc_here(dry_run),
+        Cmd::Traces(TracesArgs { cmd: TracesCmd::Backfill { since, pause_ms } }) => backfill_here(since, pause_ms),
         Cmd::Restart { nodes } => cli::setup::restart_here(&nodes.nodes),
         Cmd::Status { nodes } => cli::setup::status_here(&nodes.nodes),
         Cmd::Agents(AgentsArgs { cmd: AgentsCmd::Export { name, folder, publisher, id } }) => {
@@ -1177,6 +1233,8 @@ async fn run(a: RunArgs) -> Result<()> {
         stream.clone(),
         Some(waker.clone()),
     );
+    // each run's trace to core (MB-669): its events over the stream, its log's bytes over HTTPS with the token
+    waker.runs.traces().set_core(files::Files::new(stream.clone(), Some(token.clone()), server.clone()));
     // agents' live sessions in calls hosted on other machines, and other machines' agents in the calls hosted here
     let call_relay = callrelay::Relay::new(
         std::sync::Arc::new(callrelay::CoreWire { stream: stream.clone(), machine: machine_name.clone() }),
