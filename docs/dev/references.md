@@ -31,7 +31,7 @@ Every kind has an address the apps open (`AppModel.route(for:)`), the CLI prints
 | `run` | `pointman://run/<n>` | `run_5611` |
 | `extension` | `pointman://extension/<id>` | its id |
 | `pane` | `pointman://extension/<id>/pane/<pane>` (`?target=` its target, JSON) | `<id>/<pane>` |
-| `workflow` | `pointman://workflow/flow_<n>` (an older link's `workflow/<name>` still finds it) | `flow_12` |
+| `workflow` | `pointman://workflow/flow_<n>` (its only address: a name there isn't one) | `flow_12` |
 | `workflow_run` | `pointman://workflow/flow_<n>?run=flowrun_<n>`: opens its log | `flowrun_40` |
 | `secret` | `pointman://secret/<name>` (its name only, never its value) | its name |
 | `link` | the `https://` address itself (a PR, an issue, a commit, a page) | the address |
