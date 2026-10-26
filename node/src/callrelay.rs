@@ -13,10 +13,20 @@
 //!   run ends it as any run, and its `left` says `stopped`.
 //! - **A stream drop** ends every relayed session on both sides: the engine hears `left` (unreachable), and the agent's
 //!   node stops its sessions. None survives a reconnect; the host can invite the agent again.
+//! - **Direct first** (VOICE-28, calls.md "The direct path"): the host's `join` carries its own direct path and a
+//!   32-byte secret. After `joined`, the agent's node dials it over iroh (ALPN [`ALPN`], one connection per host node,
+//!   one stream per session, [`iroh`]) and says `hello` with the secret; the host takes the stream for that session
+//!   only with that secret, and acks. From then on the session's frames go on the stream, each kept until acked.
+//!   Every frame is numbered (`n`) on whichever path it goes, and taken once and in order. A stream that isn't up within
+//!   [`DIRECT_WITHIN`] of `joined` is let go; one that drops sends what it hadn't had acked through core, and the
+//!   session carries on there. Until a stream is up, frames go through core, as before.
 
-use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex};
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+
+use rand_core::{OsRng, RngCore};
 
 use serde_json::{json, Map};
 use tokio::sync::{mpsc, oneshot};
@@ -34,6 +44,14 @@ use crate::wakes::LiveJoin;
 
 /// How long the call's node waits for an agent's machine to start its session.
 const JOIN_WAIT: Duration = Duration::from_secs(120);
+/// The direct stream's ALPN on the node's iroh endpoint (VOICE-28).
+pub const ALPN: &[u8] = b"pointman/call-relay/1";
+/// How long a direct stream has to come up after `joined`, or after it's dialed: past it, the session stays on core.
+pub const DIRECT_WITHIN: Duration = Duration::from_secs(3);
+/// How often a node acks what it has taken on a direct stream (at least every 200 ms while frames come).
+const ACK_EVERY: Duration = Duration::from_millis(100);
+/// A session's secret, in bytes.
+const SECRET: usize = 32;
 
 /// A call and an agent in it, by handle: one relayed session.
 type Key = (String, String);
@@ -74,10 +92,28 @@ impl Wire for CoreWire {
     }
 }
 
+/// One direct stream as frames: what goes out on it, and what comes in (None once it's gone).
+pub struct Pipe {
+    pub tx: mpsc::UnboundedSender<pb::CallRelayFrame>,
+    pub rx: mpsc::UnboundedReceiver<pb::CallRelayFrame>,
+}
+
+/// The direct path between nodes (VOICE-28): this node's own, for a join, and a stream to another's ([`iroh`]).
+pub trait Direct: Send + Sync {
+    /// This node's own direct path; none without an iroh endpoint.
+    fn path(&self) -> BoxFuture<'_, Option<pb::DirectPath>>;
+    /// A new stream to the node at `to`, on the one connection kept to it.
+    fn dial<'a>(&'a self, to: &'a pb::DirectPath) -> BoxFuture<'a, Result<Pipe, String>>;
+}
+
 pub struct Relay {
     wire: Arc<dyn Wire>,
     /// This machine's own live sessions (the waker's).
     local: Arc<dyn LiveCalls>,
+    /// The direct path, once the node's iroh endpoint is there to carry it (VOICE-28).
+    direct: OnceLock<Arc<dyn Direct>>,
+    /// Each direct stream's number, so one that's gone can't touch the one after it.
+    streams: AtomicU64,
     state: Mutex<State>,
 }
 
@@ -89,6 +125,37 @@ struct State {
     away: HashMap<i64, Away>,
     /// The agent's node: its sessions for calls hosted elsewhere.
     here: HashMap<Key, Here>,
+    /// Both: each session's frames either way, and its direct stream.
+    links: HashMap<Key, Link>,
+}
+
+/// One relayed session's frames, either way (VOICE-28): numbered, kept until acked while they go on the direct
+/// stream, and taken once and in order whichever path they came on.
+#[derive(Default)]
+struct Link {
+    /// The last n this node sent.
+    sent: u64,
+    /// Frames sent on the direct stream it hasn't acked yet, oldest first.
+    unacked: VecDeque<pb::CallRelayFrame>,
+    /// The last n taken in order, and frames that came ahead of it.
+    taken: u64,
+    ahead: BTreeMap<u64, pb::CallRelayFrame>,
+    /// The last n this node acked.
+    told: u64,
+    /// The direct stream while it's up: where frames go, and its number.
+    direct: Option<(mpsc::UnboundedSender<pb::CallRelayFrame>, u64)>,
+    /// The session's secret: the host's own, or the one its join brought the agent's node.
+    secret: Vec<u8>,
+    /// The agent's node's: the host's direct path, from the join.
+    path: Option<pb::DirectPath>,
+}
+
+impl Link {
+    /// The direct stream's gone: it's let go, and what it hadn't acked goes again (through core).
+    fn fall_back(&mut self) -> Vec<pb::CallRelayFrame> {
+        self.direct = None;
+        self.unacked.drain(..).collect()
+    }
 }
 
 struct Asked {
@@ -110,6 +177,15 @@ enum Here {
         leave: bool,
     },
     Live(i64),
+}
+
+fn key_of(f: &pb::CallRelayFrame) -> Key {
+    (f.call.value.clone(), f.agent.clone())
+}
+
+/// Two secrets the same, in time that doesn't depend on where they differ.
+fn same_secret(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.len() == SECRET && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
 
 fn frame(key: &Key, op: impl Into<cr::Op>) -> pb::CallRelayFrame {
@@ -156,7 +232,12 @@ fn reason_word(r: Option<agents_left_request::Reason>) -> &'static str {
 
 impl Relay {
     pub fn new(wire: Arc<dyn Wire>, local: Arc<dyn LiveCalls>) -> Arc<Relay> {
-        Arc::new(Relay { wire, local, state: Mutex::default() })
+        Arc::new(Relay { wire, local, direct: OnceLock::new(), streams: AtomicU64::new(0), state: Mutex::default() })
+    }
+
+    /// Sessions go direct from now on, over `direct` (VOICE-28).
+    pub fn set_direct(&self, direct: Arc<dyn Direct>) {
+        let _ = self.direct.set(direct);
     }
 
     /// Takes the stream's `call_relay` frames, and ends every relayed session when it drops.
@@ -184,13 +265,60 @@ impl Relay {
 
     /// One frame from core.
     pub fn take(self: Arc<Self>, f: pb::CallRelayFrame) {
-        let key: Key = (f.call.value.clone(), f.agent.clone());
+        if matches!(f.op, Some(cr::Op::Hello(_) | cr::Op::Ack(_))) {
+            return debug!("call relay {:?}: a direct stream's frame through core; dropped", key_of(&f));
+        }
+        for f in self.sequence(f) {
+            self.clone().act(f);
+        }
+    }
+
+    /// A numbered frame, from either path, taken once and in order: those ready now, in order. One that's ahead
+    /// waits for the gap to fill; one taken before is dropped. Core's own (n 0) and an older node's go at once.
+    fn sequence(&self, f: pb::CallRelayFrame) -> Vec<pb::CallRelayFrame> {
+        if f.n == 0 {
+            return vec![f];
+        }
+        let key = key_of(&f);
+        let mut st = self.state.lock().unwrap();
+        let link = match f.op {
+            // a join starts the session's count on the agent's node
+            Some(cr::Op::Join(_)) => Some(st.links.entry(key.clone()).or_default()),
+            _ => st.links.get_mut(&key),
+        };
+        let Some(link) = link else { return vec![f] };
+        if f.n <= link.taken {
+            debug!("call relay {key:?}: frame {} again; taken already", f.n);
+            return vec![];
+        }
+        if f.n > link.taken + 1 {
+            link.ahead.insert(f.n, f);
+            return vec![];
+        }
+        link.taken = f.n;
+        let mut ready = vec![f];
+        while let Some(next) = link.ahead.remove(&(link.taken + 1)) {
+            link.taken += 1;
+            ready.push(next);
+        }
+        ready
+    }
+
+    /// One of a session's frames, in its turn.
+    fn act(self: Arc<Self>, f: pb::CallRelayFrame) {
+        let key = key_of(&f);
         let Some(op) = f.op else { return debug!("call relay {key:?}: a frame with no op") };
         match op {
             // the agent's node
             cr::Op::Join(j) => {
+                // the host's direct path and the session's secret, for the stream after joined (VOICE-28)
+                if let Some(link) = self.state.lock().unwrap().links.get_mut(&key) {
+                    link.path = j.direct.as_option().cloned();
+                    link.secret = j.secret.clone().unwrap_or_default();
+                }
                 tokio::spawn(async move { self.join_here(key, j.instructions.clone(), j.effort.clone()).await });
             }
+            cr::Op::Hello(_) | cr::Op::Ack(_) => debug!("call relay {key:?}: a direct stream's frame out of place"),
             cr::Op::Say(s) => self.here_do(&key, "say", move |local, live| {
                 Box::pin(async move { local.say(live, s.text.clone()).await })
             }),
@@ -238,15 +366,30 @@ impl Relay {
         let agent = j.agent.trim_start_matches('@').to_lowercase();
         let key: Key = (call, agent);
         let (answer, answered) = oneshot::channel();
+        // this node's direct path and a fresh secret for the session, for the agent's node to dial (VOICE-28)
+        let path = match self.direct.get() {
+            Some(d) => d.path().await,
+            None => None,
+        };
+        let mut secret = vec![0u8; SECRET];
+        OsRng.fill_bytes(&mut secret);
         {
             let mut st = self.state.lock().unwrap();
             if st.asked.contains_key(&key) || st.away.values().any(|a| a.key == key) {
                 return Err(format!("@{} is in {} already, or joining it", key.1, key.0));
             }
             st.asked.insert(key.clone(), Asked { out, answer });
+            let secret = if path.is_some() { secret.clone() } else { vec![] };
+            st.links.insert(key.clone(), Link { secret, ..Default::default() });
         }
-        let join = cr::Join { instructions: j.instructions.clone(), effort: j.effort.clone(), ..Default::default() };
-        if !self.wire.send(frame(&key, join)) {
+        let mut join =
+            cr::Join { instructions: j.instructions.clone(), effort: j.effort.clone(), ..Default::default() };
+        if let Some(path) = path {
+            join.direct = path.into();
+            join.secret = Some(secret);
+        }
+        if !self.send(&key, join) {
+            self.end_link(&key);
             self.state.lock().unwrap().asked.remove(&key);
             return Err(format!("@{} runs on another machine, and this node isn't connected to core", key.1));
         }
@@ -256,7 +399,8 @@ impl Relay {
             Ok(Err(_)) => Err(format!("@{}'s join ended before its machine answered", key.1)),
             Err(_) => {
                 self.state.lock().unwrap().asked.remove(&key);
-                self.wire.send(frame(&key, cr::Leave::default()));
+                self.send(&key, cr::Leave::default());
+                self.end_link(&key);
                 Err(format!("@{}'s machine didn't start its session in {} s", key.1, JOIN_WAIT.as_secs()))
             }
         }
@@ -268,7 +412,8 @@ impl Relay {
         let (Some(asked), Some(live)) = (asked, live) else {
             // nobody's waiting (the join timed out, or the call ended): its session goes
             debug!("call relay {key:?}: joined, but no join is waiting for it");
-            self.wire.send(frame(&key, cr::Leave::default()));
+            self.send(&key, cr::Leave::default());
+            self.end_link(&key);
             return;
         };
         let answer = AgentsJoinResponse {
@@ -281,7 +426,8 @@ impl Relay {
         info!("call {}: @{} joined from its own machine (live {live})", key.0, key.1);
         if asked.answer.send(Ok(answer)).is_err() {
             self.state.lock().unwrap().away.remove(&live);
-            self.wire.send(frame(&key, cr::Leave::default()));
+            self.send(&key, cr::Leave::default());
+            self.end_link(&key);
         }
     }
 
@@ -319,6 +465,7 @@ impl Relay {
             info!("call {}: @{} left from its own machine ({reason})", key.0, key.1);
             (a.out)(left_note(live, seq.max(a.next), reason, error));
         }
+        self.end_link(&key);
     }
 
     fn away(&self, live: i64) -> Option<Key> {
@@ -327,7 +474,7 @@ impl Relay {
 
     /// One of the host's ops to a relayed session.
     fn relayed(&self, key: &Key, op: impl Into<cr::Op>) -> Result<(), String> {
-        if self.wire.send(frame(key, op)) {
+        if self.send(key, op) {
             Ok(())
         } else {
             Err(format!("@{}'s machine is reached through core, and this node isn't connected to it", key.1))
@@ -366,7 +513,12 @@ impl Relay {
                     cr::Left { seq: n.seq, reason: reason.into(), error: n.error, ..Default::default() }.into()
                 }
             };
-            me.wire.send(frame(&k, op))
+            let last = matches!(op, cr::Op::Left(_));
+            let sent = me.send(&k, op);
+            if last {
+                me.end_link(&k);
+            }
+            sent
         });
         let j = LiveJoin {
             agent: key.1.clone(),
@@ -400,16 +552,19 @@ impl Relay {
                     voice_speed: joined.voice_speed,
                     ..Default::default()
                 };
-                self.wire.send(frame(&key, j));
+                self.send(&key, j);
                 if leave {
                     let _ = self.local.leave(live, "the call took it out as it joined".into()).await;
+                } else {
+                    self.go_direct(key.clone());
                 }
             }
             Err(why) => {
                 self.state.lock().unwrap().here.remove(&key);
                 info!("call {}: @{} couldn't join from here: {why}", key.0, key.1);
                 let left = cr::Left { reason: "refused".into(), error: Some(why), ..Default::default() };
-                self.wire.send(frame(&key, left));
+                self.send(&key, left);
+                self.end_link(&key);
             }
         }
     }
@@ -461,10 +616,215 @@ impl Relay {
 
     // ------------------------------------------------------------------ both
 
+    /// One of this node's frames in a session: numbered, then on the direct stream while it's up (kept there until
+    /// it's acked), else through core. A session with no count (gone, or an older host's) sends through core, unnumbered.
+    /// False when nothing took it.
+    fn send(&self, key: &Key, op: impl Into<cr::Op>) -> bool {
+        let mut f = frame(key, op);
+        let again = {
+            let mut st = self.state.lock().unwrap();
+            match st.links.get_mut(key) {
+                None => vec![],
+                Some(link) => {
+                    link.sent += 1;
+                    f.n = link.sent;
+                    let went = link.direct.as_ref().map(|(tx, _)| tx.send(f.clone()).is_ok());
+                    match went {
+                        Some(true) => {
+                            link.unacked.push_back(f);
+                            return true;
+                        }
+                        Some(false) => link.fall_back(),
+                        None => vec![],
+                    }
+                }
+            }
+        };
+        if !again.is_empty() {
+            info!("call {}: @{}'s direct stream is gone; {} frame(s) again through core", key.0, key.1, again.len());
+        }
+        for g in again {
+            self.wire.send(g);
+        }
+        self.wire.send(f)
+    }
+
+    /// The session's over: its count goes, and its direct stream closes with it.
+    fn end_link(&self, key: &Key) {
+        self.state.lock().unwrap().links.remove(key);
+    }
+
+    // ------------------------------------------------------------------ the direct path (VOICE-28)
+
+    /// The agent's node, after `joined`: the host's path dialed, `hello` said with the session's secret, and the stream
+    /// taken once the host acks it, all within DIRECT_WITHIN. Else the session stays on core.
+    fn go_direct(self: &Arc<Self>, key: Key) {
+        let Some(direct) = self.direct.get().cloned() else { return };
+        let (path, secret) = match self.state.lock().unwrap().links.get(&key) {
+            Some(l) if l.secret.len() == SECRET => match l.path.clone().filter(|p| p.iroh.is_some()) {
+                Some(path) => (path, l.secret.clone()),
+                None => return,
+            },
+            _ => return,
+        };
+        let me = self.clone();
+        tokio::spawn(async move {
+            let hello = frame(&key, cr::Hello { secret, ..Default::default() });
+            let up = tokio::time::timeout(DIRECT_WITHIN, async {
+                let mut pipe = direct.dial(&path).await?;
+                pipe.tx.send(hello).map_err(|_| "the stream closed at once".to_string())?;
+                match pipe.rx.recv().await {
+                    Some(f) => match f.op {
+                        Some(cr::Op::Ack(a)) => Ok((pipe, a.n)),
+                        _ => Err("the call's node didn't ack its hello".to_string()),
+                    },
+                    None => Err("the call's node closed it".to_string()),
+                }
+            })
+            .await;
+            match up {
+                Ok(Ok((pipe, acked))) => {
+                    if me.attach(&key, pipe) {
+                        me.acked(&key, acked);
+                        info!("call {}: @{}'s words go direct to the call's node", key.0, key.1);
+                    }
+                }
+                Ok(Err(why)) => info!("call {}: @{}'s words stay on core: {why}", key.0, key.1),
+                Err(_) => info!(
+                    "call {}: @{}'s words stay on core: no direct stream within {} s",
+                    key.0,
+                    key.1,
+                    DIRECT_WITHIN.as_secs()
+                ),
+            }
+        });
+    }
+
+    /// The call's node: a stream an agent's node opened. Its first frame must come within DIRECT_WITHIN and be `hello`
+    /// with the secret of a session this node hosts; then the session's frames go on it (a new hello takes over from a
+    /// stream before it), and the host acks at once. Else it's closed.
+    pub fn accept(self: &Arc<Self>, mut pipe: Pipe) {
+        let me = self.clone();
+        tokio::spawn(async move {
+            let Ok(Some(f)) = tokio::time::timeout(DIRECT_WITHIN, pipe.rx.recv()).await else {
+                return debug!("call relay: a direct stream that said nothing; closed");
+            };
+            let key = key_of(&f);
+            let Some(cr::Op::Hello(h)) = &f.op else {
+                return info!("call {}: a direct stream for @{} that didn't start with hello; closed", key.0, key.1);
+            };
+            let ok = {
+                let st = me.state.lock().unwrap();
+                let hosted = st.asked.contains_key(&key) || st.away.values().any(|a| a.key == key);
+                hosted && st.links.get(&key).is_some_and(|l| same_secret(&l.secret, &h.secret))
+            };
+            if !ok {
+                return info!(
+                    "call {}: a direct stream for @{} with no session here or the wrong secret; closed",
+                    key.0, key.1
+                );
+            }
+            if me.attach(&key, pipe) {
+                me.ack(&key, None);
+                info!("call {}: @{}'s words come direct from its machine", key.0, key.1);
+            }
+        });
+    }
+
+    /// The session's frames go on `pipe` from now on: what wasn't acked before goes again on it, and its reader and
+    /// acks start. False when the session's gone.
+    fn attach(self: &Arc<Self>, key: &Key, pipe: Pipe) -> bool {
+        let stream = self.streams.fetch_add(1, Ordering::Relaxed) + 1;
+        {
+            let mut st = self.state.lock().unwrap();
+            let Some(link) = st.links.get_mut(key) else { return false };
+            for f in &link.unacked {
+                let _ = pipe.tx.send(f.clone());
+            }
+            link.direct = Some((pipe.tx, stream));
+        }
+        let (me, k, mut rx) = (self.clone(), key.clone(), pipe.rx);
+        tokio::spawn(async move {
+            while let Some(f) = rx.recv().await {
+                if key_of(&f) != k {
+                    debug!("call relay {k:?}: a frame for {:?} on its direct stream; dropped", key_of(&f));
+                    continue;
+                }
+                match f.op {
+                    Some(cr::Op::Ack(a)) => me.acked(&k, a.n),
+                    Some(cr::Op::Hello(_)) => debug!("call relay {k:?}: hello again on its stream"),
+                    _ => {
+                        for g in me.sequence(f) {
+                            me.clone().act(g);
+                        }
+                    }
+                }
+            }
+            me.direct_gone(&k, stream);
+        });
+        let (me, k) = (Arc::downgrade(self), key.clone());
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(ACK_EVERY);
+            loop {
+                every.tick().await;
+                match me.upgrade() {
+                    Some(me) if me.ack(&k, Some(stream)) => {}
+                    _ => return,
+                }
+            }
+        });
+        true
+    }
+
+    /// Acks on the direct stream what's been taken since the last ack: on stream `only`, or (None) on whichever is up,
+    /// even with nothing new. False once that stream's gone.
+    fn ack(&self, key: &Key, only: Option<u64>) -> bool {
+        let mut st = self.state.lock().unwrap();
+        let Some(link) = st.links.get_mut(key) else { return false };
+        let Some((tx, stream)) = &link.direct else { return false };
+        if only.is_some_and(|o| o != *stream) {
+            return false;
+        }
+        if only.is_none() || link.taken > link.told {
+            if tx.send(frame(key, cr::Ack { n: link.taken, ..Default::default() })).is_err() {
+                return false;
+            }
+            link.told = link.taken;
+        }
+        true
+    }
+
+    /// The other side took every frame up to `n`: they're let go.
+    fn acked(&self, key: &Key, n: u64) {
+        if let Some(link) = self.state.lock().unwrap().links.get_mut(key) {
+            while link.unacked.front().is_some_and(|f| f.n <= n) {
+                link.unacked.pop_front();
+            }
+        }
+    }
+
+    /// Direct stream `stream` closed: if it's still the session's, what it hadn't acked goes again through core, and
+    /// the session carries on there.
+    fn direct_gone(&self, key: &Key, stream: u64) {
+        let again = {
+            let mut st = self.state.lock().unwrap();
+            match st.links.get_mut(key) {
+                Some(link) if link.direct.as_ref().is_some_and(|(_, s)| *s == stream) => link.fall_back(),
+                _ => return,
+            }
+        };
+        info!("call {}: @{}'s direct stream closed; on core now, {} frame(s) again", key.0, key.1, again.len());
+        for f in again {
+            self.wire.send(f);
+        }
+    }
+
     /// The stream dropped: every relayed session ends, here and there.
     pub fn dropped(&self, why: &str) {
         let (asked, away, here) = {
             let mut st = self.state.lock().unwrap();
+            // their direct streams go with them
+            st.links.clear();
             (std::mem::take(&mut st.asked), std::mem::take(&mut st.away), std::mem::take(&mut st.here))
         };
         if asked.is_empty() && away.is_empty() && here.is_empty() {
@@ -521,9 +881,10 @@ impl LiveCalls for Relay {
     fn leave(&self, live: i64, why: String) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async move {
             let Some(key) = self.away(live) else { return self.local.leave(live, why).await };
-            if !self.wire.send(frame(&key, cr::Leave::default())) {
+            if !self.send(&key, cr::Leave::default()) {
                 // nobody to say it: it's gone from here now
                 let a = self.state.lock().unwrap().away.remove(&live);
+                self.end_link(&key);
                 if let Some(a) = a {
                     (a.out)(left_note(live, a.next, "left", Some(format!("{why}; its machine wasn't reached"))));
                 }
@@ -532,6 +893,8 @@ impl LiveCalls for Relay {
         })
     }
 }
+
+pub mod iroh;
 
 #[cfg(test)]
 mod tests;
