@@ -65,8 +65,8 @@ struct StatusLine: Codable, Hashable, Identifiable {
         var rest = AttributedString(" " + words(now: now, machine: machine) + more)
         rest.foregroundColor = Color.secondary
         for (i, who) in waitingOn.enumerated() {
-            guard let handle = handle(waiting: i) ?? find(who), let r = rest.range(of: who) else { continue }
-            rest[r].link = Ref.member(handle)
+            guard let h = handle(waiting: i) ?? find(who), let r = rest.range(of: who) else { continue }
+            rest[r].link = Ref.member(h)
             rest[r].foregroundColor = Tone.new          // as a post's links
         }
         if let machine, let r = rest.range(of: machine) {      // offline's words name nothing else
