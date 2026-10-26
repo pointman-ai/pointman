@@ -29,8 +29,8 @@ struct StatusLine: Codable, Hashable, Identifiable {
     /// someone may need to look: stuck, late, or its machine gone
     var warm: Bool { state == "quiet" || state == "overdue" || state == "offline" }
 
-    /// "waiting for Gantt since 06:28", "quiet for 25 min: may be stuck"
-    func words(now: Double = Date().timeIntervalSince1970) -> String {
+    /// "waiting for Gantt since 06:28", "quiet for 25 min: may be stuck"; `machine` names the one gone offline
+    func words(now: Double = Date().timeIntervalSince1970, machine: String? = nil) -> String {
         switch state {
         case "working":
             let ago = lastActiveAt.map { Fmt.ago($0) }
@@ -44,7 +44,7 @@ struct StatusLine: Codable, Hashable, Identifiable {
             guard let expectBy else { return "late with what it said it'd report" }
             return "\(Self.span(now - expectBy)) late: said it'd report by \(Self.clock(expectBy))"
         case "offline":
-            return "its machine is offline, since \(Self.clock(since))"
+            return "its machine\(machine.map { " " + $0 } ?? "") is offline, since \(Self.clock(since))"
         default:
             return state
         }
@@ -54,19 +54,45 @@ struct StatusLine: Codable, Hashable, Identifiable {
     var label: String { "\(name), \(words())" }
 
     /// Its line as drawn: the agent's name and those it's waiting for each a link to their profile (MB-610), in its
-    /// own weight; the rest as `words`.
-    func linked(now: Double, more: String = "") -> AttributedString {
+    /// own weight; the rest as `words`. Those core sent no handle for are found by name (`handle`), and an offline
+    /// machine is named and opens (MB-660).
+    func linked(now: Double, more: String = "", machine: String? = nil,
+                handle find: (String) -> String? = { _ in nil }) -> AttributedString {
         var name = AttributedString(self.name)
         name.inlinePresentationIntent = .stronglyEmphasized
         name.link = Ref.member(handle)
-        var rest = AttributedString(" " + words(now: now) + more)
+        let machine = state == "offline" ? machine : nil
+        var rest = AttributedString(" " + words(now: now, machine: machine) + more)
         rest.foregroundColor = Color.secondary
-        for (who, handle) in zip(waitingOn, waitingOnHandles ?? []) {
-            guard let r = rest.range(of: who) else { continue }
+        for (i, who) in waitingOn.enumerated() {
+            guard let handle = handle(waiting: i) ?? find(who), let r = rest.range(of: who) else { continue }
             rest[r].link = Ref.member(handle)
             rest[r].foregroundColor = Tone.new          // as a post's links
         }
+        if let machine, let r = rest.range(of: machine) {      // offline's words name nothing else
+            rest[r].link = RefTarget.machine(machine).url
+            rest[r].foregroundColor = Tone.new
+        }
         return name + rest
+    }
+
+    /// the handle core sent for the i'th one it's waiting for
+    private func handle(waiting i: Int) -> String? {
+        guard let hs = waitingOnHandles, hs.indices.contains(i) else { return nil }
+        return hs[i]
+    }
+
+    /// What it names, for its menu and the selection's references (MB-660): the agent, those it waits for, its run,
+    /// the thread it's in when that's another, its machine.
+    func refs(here: Int?, machine: String?, handle find: (String) -> String?) -> [RefTarget] {
+        var out: [RefTarget] = [.member(handle, name: name)]
+        for (i, who) in waitingOn.enumerated() {
+            if let h = handle(waiting: i) ?? find(who) { out.append(.member(h, name: who)) }
+        }
+        if let run { out.append(.run(run)) }
+        if let thread, thread != here { out.append(.thread(thread, title: nil)) }
+        if let machine { out.append(.machine(machine)) }
+        return out
     }
 
     /// "25 min", "1 h 5 min", "under a minute"
@@ -376,9 +402,11 @@ struct ThreadStatusLines: View {
     private func row(_ line: StatusLine, now: Double) -> some View {
         let elsewhere = line.thread.map { $0 != here } ?? false
         let tappable = elsewhere || line.run != nil
+        let member = model.members.first { $0.handle == line.handle }
+        let machine = member?.session?.machine
         return HStack(spacing: 8) {
-            RefLink(Ref.member(line.handle)) { Avatar(member: model.members.first { $0.handle == line.handle }, size: 20) }
-            Text(line.linked(now: now, more: elsewhere ? ", in another thread" : ""))
+            RefLink(Ref.member(line.handle)) { Avatar(member: member, size: 20) }
+            Text(line.linked(now: now, more: elsewhere ? ", in another thread" : "", machine: machine, handle: handle(named:)))
                 .font(.caption)
                 .lineLimit(2)
             Spacer(minLength: 0)
@@ -406,11 +434,17 @@ struct ThreadStatusLines: View {
                     TerminalButtonLabel(title: "Open session", symbol: "apple.terminal")
                 }
             }
+            Section { RefMenuItems(line.refs(here: here, machine: machine, handle: handle(named:))) }
         }
         .popover(item: Binding(get: { history?.id == line.id ? history : nil }, set: { history = $0 })) { l in
-            if let run = l.run { RunHistory(run: run, name: l.name) }
+            if let run = l.run { RunHistory(run: run, name: l.name, handle: l.handle) }
         }
         .transition(.opacity)
+    }
+
+    /// someone named in a line that core sent no handle for, by their name as the board has it
+    private func handle(named name: String) -> String? {
+        model.members.first { $0.name == name }?.handle
     }
 
     private func open(_ line: StatusLine, elsewhere: Bool) {
@@ -433,20 +467,44 @@ struct RunStep: Hashable {
 /// run history, 57e774e). Kept current while it's open.
 struct RunHistory: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
     let run: Int
     let name: String
+    /// the agent's, so its name opens its profile (MB-660)
+    var handle: String? = nil
     @State private var steps: [RunStep]?
     @State private var failure: LoadFailure?
 
-    init(run: Int, name: String, steps: [RunStep]? = nil) {
+    init(run: Int, name: String, handle: String? = nil, steps: [RunStep]? = nil) {
         self.run = run
         self.name = name
+        self.handle = handle
         _steps = State(initialValue: steps)
+    }
+
+    /// "What Gantt has been doing", Gantt opening its profile
+    private var title: AttributedString {
+        var who = AttributedString(name)
+        if let handle {
+            who.link = Ref.member(handle)
+            who.foregroundColor = Tone.new
+        }
+        return AttributedString("What ") + who + AttributedString(" has been doing")
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("What \(name) has been doing").font(.headline)
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.headline)
+                Spacer(minLength: Space.s)
+                RefLink(RefTarget.run(run).url) {         // the run itself (MB-660)
+                    Text(RefTarget.run(run).title).font(.caption.monospaced()).foregroundStyle(Tone.new)
+                }
+                #if os(macOS)
+                .help("Open the run")
+                #endif
+            }
                 .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 8)
             if let steps, !steps.isEmpty {
                 ScrollView {
@@ -468,6 +526,12 @@ struct RunHistory: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // a link in it goes where it says, the popover (a sheet on the iPhone) out of its way first
+        .environment(\.openURL, OpenURLAction { url in
+            dismiss()
+            openURL(url)
+            return .handled
+        })
         #if os(macOS)
         .frame(width: 380, height: 420)
         #else
@@ -489,7 +553,8 @@ struct RunHistory: View {
             Text(Fmt.time(Date(timeIntervalSince1970: step.at))).font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary).frame(width: 48, alignment: .leading)
             VStack(alignment: .leading, spacing: 1) {
-                Text(step.activity).font(.callout.weight(latest ? .semibold : .regular))
+                // what it names (a task, a thread, a file, a page) opens (MB-660)
+                Text(TextMemo.attributed(step.activity)).font(.callout.weight(latest ? .semibold : .regular))
                 if let n = step.steps, n > 0 {
                     Text(n == 1 ? "1 step" : "\(n) steps").font(.caption).foregroundStyle(.secondary)
                 }

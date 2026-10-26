@@ -35,6 +35,11 @@ struct RefTarget: Hashable {
                   symbol: "desktopcomputer")
     }
 
+    /// a run, by its id (Ref.run once refchip's is in)
+    static func run(_ id: Int) -> RefTarget {
+        RefTarget("run_\(id)", URL(string: "pointman://run/run_\(id)")!, symbol: "figure.walk.motion")
+    }
+
     /// a thread, by its title
     static func thread(_ id: Int, title: String?) -> RefTarget {
         RefTarget(title.map { $0.isEmpty ? "thread \(id)" : "“\($0)”" } ?? "thread \(id)", Ref.thread(id),
