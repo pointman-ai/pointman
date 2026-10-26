@@ -56,6 +56,12 @@ final class WorkflowLinksTests: XCTestCase {
                        "[flowrun_5](pointman://workflow/flow_12?run=flowrun_5) failed", "a run whose workflow a Linked gave")
     }
 
+    func testPreviewsShortenTheirAddresses() {
+        XCTAssertEqual(PostLinks.shorten("Failed: pointman://workflow/flow_12?run=flowrun_9."), "Failed: flow_12 · run 9.")
+        XCTAssertEqual(PostLinks.shorten("see [it](pointman://workflow/flow_12)"), "see [it](pointman://workflow/flow_12)",
+                       "a link's own words stay as they are")
+    }
+
     func testAPostsTextDrawsThemAsPills() {
         let attributed = MessageText.attributed("Canary flow_12 failed, see pointman://workflow/flow_12?run=flowrun_3")
         XCTAssertTrue(PillText.has(attributed))

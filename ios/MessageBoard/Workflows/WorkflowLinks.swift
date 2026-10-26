@@ -152,6 +152,17 @@ enum WorkflowRefs {
         return out
     }
 
+    /// The same, as plain text for one-line previews: a bare address reads as its id ("flow_12 · run 9").
+    static func shorten(_ text: String) -> String {
+        guard text.contains("://workflow/") else { return text }
+        return replace(text, address, skip: skipLinks) { written in
+            var s = written
+            while let last = s.last, ".,;:!?".contains(last) { s.removeLast() }
+            guard let url = URL(string: s), let link = link(url) else { return nil }
+            return (s, link.workflow + (link.run.map { " · run \($0)" } ?? ""))
+        }
+    }
+
     /// Each match, last first, that's outside `skip`'s: `make` gives what of it to replace and with what (nil: left).
     private static func replace(_ text: String, _ re: NSRegularExpression, skip: NSRegularExpression,
                                 make: (String) -> (String, String)?) -> String {
