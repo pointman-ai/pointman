@@ -29,8 +29,8 @@ struct WorkflowLook: Equatable, Sendable {
     /// The pill's tint (PillText.color): On green, Off grey; a run's alone, the link's own colour.
     var tone: String { runOnly ? "workflow" : on ? "open" : "off" }
 
-    /// it says it's off, in a word beside the colour
-    var saysOff: Bool { !runOnly && !on }
+    /// On or Off in a word beside the colour, as every reference's chip says its state (RefChip); a run's alone, none
+    var stateWord: String? { runOnly ? nil : on ? "on" : "off" }
 
     /// The last run's mark: done ✓ green, failed ✗ red, queued or running a spinner, waiting an hourglass.
     var run: Mark? { lastRun.flatMap(Mark.run) }
@@ -352,8 +352,8 @@ struct WorkflowChip: View {
         return HStack(spacing: 4) {
             Image(systemName: "arrow.triangle.branch").font(.callout.weight(.semibold))
             Text(look?.title ?? written).font(.body.weight(.medium)).lineLimit(1)
-            if look?.saysOff == true {
-                Text("off").font(.caption.weight(.semibold)).foregroundStyle(tint.opacity(0.8))
+            if let word = look?.stateWord {
+                Text(word).font(.caption.weight(.semibold)).foregroundStyle(tint.opacity(0.8))
             }
             if look?.draft == true { mark(WorkflowLook.draftMark, dark: dark) }
             if let run = look?.run { mark(run, dark: dark) }
