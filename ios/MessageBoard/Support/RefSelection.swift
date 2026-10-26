@@ -122,12 +122,14 @@ private struct FocusedPanel<Content: View>: View {
 
 /// Open a Reference… for what has the keys: what it names, to type to find one, ↑↓ and Return to open it (KeyPicker).
 struct SelectionRefPicker: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     let entry: RefSelection.Entry
 
     var body: some View {
-        KeyPicker(title: Self.title(entry), prompt: "Find a reference", rows: Self.rows(entry), numbered: true,
+        // each with what it is now, where the app knows (AppModel.withStates)
+        KeyPicker(title: Self.title(entry), prompt: "Find a reference", rows: Self.rows(model.withStates(entry.targets)), numbered: true,
                   pick: { row, _ in
                       guard let target = entry.targets.first(where: { $0.url.absoluteString == row.id }) else { return }
                       dismiss()
@@ -143,8 +145,8 @@ struct SelectionRefPicker: View {
 
     /// One row a reference: its words, its kind's glyph, its state where the app knows it ("online"); typing finds it by
     /// its link too ("machine", "mac-m4").
-    static func rows(_ entry: RefSelection.Entry) -> [KeyPick] {
-        entry.targets.map {
+    static func rows(_ targets: [RefTarget]) -> [KeyPick] {
+        targets.map {
             KeyPick(id: $0.url.absoluteString, title: $0.title, detail: $0.state, mark: .symbol($0.symbol), also: $0.url.absoluteString)
         }
     }

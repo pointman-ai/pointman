@@ -629,6 +629,9 @@ struct MachinesListView: View {
                             MachineProblemRow(problem: p).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain).clickable().help("Open Settings › Privacy & Security")
+                    } else if let machine = p.machine {  // offline, a full disk, files that didn't publish: the machine (MB-660)
+                        RefLink(Ref.machine(machine)) { MachineProblemRow(problem: p).contentShape(Rectangle()) }
+                            .help("Go to \(machine)")
                     } else {
                         MachineProblemRow(problem: p)
                     }
@@ -662,6 +665,9 @@ struct MachinesListView: View {
             NewAgentsSection { nav.show(thread: $0) }
         }
         .listStyle(.inset)
+        // every machine with its state, for ⌥⌘L (MB-660)
+        .refTargets("Machines", model.machines.map { RefTarget(model.look(machine: $0.machine), Ref.machine($0.machine)) },
+                    level: .header)
         .safeAreaInset(edge: .top, spacing: 0) {
             if model.status != nil, let error = model.statusError {
                 StaleBanner(failure: error) { await model.refreshStatus() }
@@ -803,6 +809,32 @@ struct NeedsYouListView: View {
     /// the approvals' rows, above them
     private var approvals: [Approval] { model.shownApprovals() }
     private static func row(_ a: Approval) -> String { "approval:\(a.id)" }
+
+    /// What each row names, for ⌥⌘L and its menu (MB-660). An approval: itself, the machine it acts on, the one that asked.
+    private static func refs(_ a: Approval) -> [RefTarget] {
+        var out = [RefTarget("The approval", Ref.approval(a.id), symbol: "checkmark.shield"),
+                   RefTarget(a.machine, Ref.machine(a.machine), symbol: "desktopcomputer")]
+        if a.askedBy != a.machine, !a.askedBy.isEmpty { out.append(RefTarget(a.askedBy, Ref.machine(a.askedBy), symbol: "desktopcomputer")) }
+        return out
+    }
+
+    /// A post that asks you: the post, then what it names, its thread and channel.
+    private static func refs(_ item: NeedsYouItem) -> [RefTarget] {
+        [RefTarget("The post", Ref.post(item.message.id, thread: item.thread.id), symbol: "text.bubble")]
+            + RefTargets.post(item.message, thread: (item.thread.id, item.thread.title),
+                              channel: (item.channel.id, item.channel.name.map { "#" + $0 } ?? "the channel"))
+    }
+
+    /// A record: what its button opens, the machine it's on, the agent it's about, the thread it opens.
+    private static func refs(_ r: NeedRecord) -> [RefTarget] {
+        var out: [RefTarget] = []
+        if let button = r.button { out.append(RefTarget(button.label, button.url)) }
+        if let machine = r.machine { out.append(RefTarget(machine, Ref.machine(machine), symbol: "desktopcomputer")) }
+        if let agent = r.agent { out.append(.member(agent)) }
+        if let thread = r.thread { out.append(.thread(thread, title: nil)) }
+        var seen = Set<URL>()
+        return out.filter { seen.insert($0.url).inserted }
+    }
     /// every row's id, in order
     private var ids: [String] { approvals.map(Self.row) + entries.map(\.id) }
     /// what still waits on you: the posts and records, and the approvals not decided yet
@@ -821,6 +853,7 @@ struct NeedsYouListView: View {
                 ApprovalCard(approval: a, selected: selection == Self.row(a) && listFocused)
                     .tag(Self.row(a))
                     .listRowSeparator(.hidden)
+                    .refTargets("The approval", Self.refs(a), live: selection == Self.row(a))
                     .contextMenu {
                         if a.isOpen() {
                             Button("Approve") { model.approvalPress = ApprovalPress(.approve, a.id); selection = Self.row(a) }
@@ -828,6 +861,8 @@ struct NeedsYouListView: View {
                         } else {
                             Button("Dismiss") { model.dismissApproval(a.id) }
                         }
+                        Divider()
+                        RefMenuItems(model.withStates(Array(Self.refs(a).dropFirst())))   // its machines (MB-660)
                     }
             }
             ForEach(entries) { entry in
@@ -835,9 +870,11 @@ struct NeedsYouListView: View {
                     switch entry {
                     case .post(let item):
                         NeedsYouRow(item: item).themedRow(entry.id, selection: selection, again: { open(item) })
+                            .refTargets("\(item.message.author?.name ?? "Someone")'s post", Self.refs(item), live: selection == entry.id)
                             .contextMenu { NeedsMenuItems(target: .post(item.id)) }
                     case .record(let record):
                         NeedsRecordRow(record: record) { openURL($0) }.themedRow(entry.id, selection: selection)
+                            .refTargets(record.title ?? "The record", Self.refs(record), live: selection == entry.id)
                             .contextMenu {
                                 if let button = record.button {
                                     Button(button.label) { pressRecord(record, button.url) }
@@ -847,6 +884,8 @@ struct NeedsYouListView: View {
                                     Divider()
                                 }
                                 NeedsMenuItems(target: .record(record))
+                                Divider()
+                                RefMenuItems(model.withStates(Self.refs(record)))     // its machine, agent, thread (MB-660)
                             }
                     }
                 }
