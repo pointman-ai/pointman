@@ -41,6 +41,7 @@ final class RefCardsTests: XCTestCase {
             (Ref.needs("workflows/canary/draft"), "pointman://needs/workflows/canary/draft", .needs("workflows/canary/draft")),
             (Ref.terminal("term_42"), "pointman://terminal/term_42", .terminal("term_42")),
             (Ref.secret("github-token"), "pointman://secret/github-token", .secret("github-token")),
+            (Ref.secret("2024"), "pointman://secret/2024", .secret("2024")),      // a numeric name stays a name
             (Ref.channel(3), "pointman://channel/3", .channel(3)),
         ]
         for (url, address, route) in cases {
