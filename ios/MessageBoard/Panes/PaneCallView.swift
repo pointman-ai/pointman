@@ -264,12 +264,12 @@ struct CallStatus: View {
                 HStack(spacing: Space.s) {
                     line(context.date)
                     if feed.room.ended == nil { CallSharingPill(shares: sharing, stop: stopSharing).fixedSize() }
-                    badge
+                    badge.fixedSize()
                 }
                 VStack(alignment: .leading, spacing: Space.xs) {
                     HStack(spacing: Space.s) {
                         line(context.date)
-                        badge
+                        badge.fixedSize()                    // whole, as the pill: never "Tran-scribed"
                     }
                     if feed.room.ended == nil { CallSharingPill(shares: sharing, stop: stopSharing) }
                 }
