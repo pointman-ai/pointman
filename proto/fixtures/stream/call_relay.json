@@ -1,0 +1,260 @@
+{
+ "kind": "call_relay",
+ "frames": [
+  {
+   "name": "join",
+   "from": "node",
+   "today": {
+    "t": "call_relay",
+    "call": "call_2",
+    "agent": "irohnix",
+    "op": "join",
+    "instructions": "You're in a call in #pm-voice with James.",
+    "effort": "low"
+   },
+   "typed": {
+    "callRelay": {
+     "call": {
+      "value": "call_2"
+     },
+     "agent": "irohnix",
+     "join": {
+      "instructions": "You're in a call in #pm-voice with James.",
+      "effort": "low"
+     }
+    }
+   }
+  },
+  {
+   "name": "join, nothing more",
+   "from": "node",
+   "today": {
+    "t": "call_relay",
+    "call": "call_2",
+    "agent": "irohnix",
+    "op": "join"
+   },
+   "typed": {
+    "callRelay": {
+     "call": {
+      "value": "call_2"
+     },
+     "agent": "irohnix",
+     "join": {}
+    }
+   }
+  },
+  {
+   "name": "joined",
+   "from": "node",
+   "today": {
+    "t": "call_relay",
+    "call": "call_2",
+    "agent": "irohnix",
+    "op": "joined",
+    "live": "run_812",
+    "voice": "am_michael",
+    "voice_speed": 1.1
+   },
+   "typed": {
+    "callRelay": {
+     "call": {
+      "value": "call_2"
+     },
+     "agent": "irohnix",
+     "joined": {
+      "live": {
+       "value": "run_812"
+      },
+      "voice": "am_michael",
+      "voiceSpeed": 1.1
+     }
+    }
+   }
+  },
+  {
+   "name": "say",
+   "from": "node",
+   "today": {
+    "t": "call_relay",
+    "call": "call_2",
+    "agent": "irohnix",
+    "op": "say",
+    "text": "What did the build say?"
+   },
+   "typed": {
+    "callRelay": {
+     "call": {
+      "value": "call_2"
+     },
+     "agent": "irohnix",
+     "say": {
+      "text": "What did the build say?"
+     }
+    }
+   }
+  },
+  {
+   "name": "interrupt",
+   "from": "node",
+   "today": {
+    "t": "call_relay",
+    "call": "call_2",
+    "agent": "irohnix",
+    "op": "interrupt"
+   },
+   "typed": {
+    "callRelay": {
+     "call": {
+      "value": "call_2"
+     },
+     "agent": "irohnix",
+     "interrupt": {}
+    }
+   }
+  },
+  {
+   "name": "leave",
+   "from": "node",
+   "today": {
+    "t": "call_relay",
+    "call": "call_2",
+    "agent": "irohnix",
+    "op": "leave"
+   },
+   "typed": {
+    "callRelay": {
+     "call": {
+      "value": "call_2"
+     },
+     "agent": "irohnix",
+     "leave": {}
+    }
+   }
+  },
+  {
+   "name": "text",
+   "from": "node",
+   "today": {
+    "t": "call_relay",
+    "call": "call_2",
+    "agent": "irohnix",
+    "op": "text",
+    "seq": 3,
+    "text": "It passed, "
+   },
+   "typed": {
+    "callRelay": {
+     "call": {
+      "value": "call_2"
+     },
+     "agent": "irohnix",
+     "text": {
+      "seq": "3",
+      "text": "It passed, "
+     }
+    }
+   }
+  },
+  {
+   "name": "tool",
+   "from": "node",
+   "today": {
+    "t": "call_relay",
+    "call": "call_2",
+    "agent": "irohnix",
+    "op": "tool",
+    "seq": 4,
+    "name": "get_run",
+    "state": "start"
+   },
+   "typed": {
+    "callRelay": {
+     "call": {
+      "value": "call_2"
+     },
+     "agent": "irohnix",
+     "tool": {
+      "seq": "4",
+      "name": "get_run",
+      "state": "start"
+     }
+    }
+   }
+  },
+  {
+   "name": "turn",
+   "from": "node",
+   "today": {
+    "t": "call_relay",
+    "call": "call_2",
+    "agent": "irohnix",
+    "op": "turn",
+    "seq": 6,
+    "text": "It passed, all 32.",
+    "interrupted": false
+   },
+   "typed": {
+    "callRelay": {
+     "call": {
+      "value": "call_2"
+     },
+     "agent": "irohnix",
+     "turn": {
+      "seq": "6",
+      "text": "It passed, all 32."
+     }
+    }
+   }
+  },
+  {
+   "name": "left",
+   "from": "node",
+   "today": {
+    "t": "call_relay",
+    "call": "call_2",
+    "agent": "irohnix",
+    "op": "left",
+    "seq": 7,
+    "reason": "stopped"
+   },
+   "typed": {
+    "callRelay": {
+     "call": {
+      "value": "call_2"
+     },
+     "agent": "irohnix",
+     "left": {
+      "seq": "7",
+      "reason": "stopped"
+     }
+    }
+   }
+  },
+  {
+   "name": "left from core",
+   "from": "core",
+   "today": {
+    "t": "call_relay",
+    "call": "call_2",
+    "agent": "irohnix",
+    "op": "left",
+    "seq": 0,
+    "reason": "unreachable",
+    "error": "nixos's node isn't on the stream"
+   },
+   "typed": {
+    "callRelay": {
+     "call": {
+      "value": "call_2"
+     },
+     "agent": "irohnix",
+     "left": {
+      "reason": "unreachable",
+      "error": "nixos's node isn't on the stream"
+     }
+    }
+   }
+  }
+ ]
+}
