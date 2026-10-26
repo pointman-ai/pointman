@@ -7,7 +7,8 @@
 //!   machine 404s) by sending `join` and waiting for `joined`, its answer to the engine's `agents.join`, or `left`
 //!   (refused, unreachable). Its `say`, `interrupt` and `leave` go the same way, and `text`, `tool`, `turn` and
 //!   `left` come back as the engine's `agents.*` notifications, with the session's own `seq`.
-//! - **The agent's node** starts the session as VOICE-6 does, with core's live route naming the call, answers
+//! - **The agent's node** says it takes them with the no-job kind `call.relay` (`--kinds all`; VOICE-27: core relays
+//!   only to a node that says so), starts the session as VOICE-6 does, with core's live route naming the call, answers
 //!   `joined` or `left {refused}`, relays its notifications, and takes `say`, `interrupt` and `leave`. Stop on its
 //!   run ends it as any run, and its `left` says `stopped`.
 //! - **A stream drop** ends every relayed session on both sides: the engine hears `left` (unreachable), and the agent's
