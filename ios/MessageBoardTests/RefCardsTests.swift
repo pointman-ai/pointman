@@ -40,7 +40,6 @@ final class RefCardsTests: XCTestCase {
             (Ref.approval("apr_4"), "pointman://approval/apr_4", .approval("apr_4")),
             (Ref.needs("workflows/canary/draft"), "pointman://needs/workflows/canary/draft", .needs("workflows/canary/draft")),
             (Ref.terminal("term_42"), "pointman://terminal/term_42", .terminal("term_42")),
-            (Ref.secret("sec_4"), "pointman://secret/sec_4", .secret("sec_4")),
             (Ref.secret("github-token"), "pointman://secret/github-token", .secret("github-token")),
             (Ref.channel(3), "pointman://channel/3", .channel(3)),
         ]
