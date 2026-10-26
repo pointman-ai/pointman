@@ -2,7 +2,7 @@
 note's file in its workspace finds it (404), a guest changes none, only its author changes its words, and only its
 author or the workspace's owners and admins delete it (403). GET /api/notes and POST /api/assets/{id}/notes (MB-653):
 the list holds only notes on files the caller can see in their workspaces, and a note goes only on such a file (404),
-never by a guest (403)."""
+never by a guest (403); a node sees every file in its workspace (test_workspace_walls: and none outside it)."""
 
 from messageboard.server import db
 from tests.test_board import env  # noqa: F401  (a fixture)
@@ -104,10 +104,12 @@ def test_the_list_holds_only_notes_on_files_the_caller_can_see(env):
     assert listed(james) == listed(scene) == {shown, hidden}
     assert listed(editor) == {shown}
     assert listed(editor, asset_id=asset(dm_file)) == set() and listed(scene, asset_id=asset(dm_file)) == {hidden}
-    # a node reads it as /v1/node/notes (the Resolve and dailies extensions), deleted ones too: its machine's view
+    # a node reads it as /v1/node/notes (the Resolve and dailies extensions), deleted ones too: its whole workspace's,
+    # the DM's file's too (its markers in Resolve)
+    assert listed(mac, "/v1/node/notes") == {shown, hidden}
     assert c.delete(f"/api/notes/{shown}", headers=scene).status_code == 200
-    assert listed(mac, "/v1/node/notes", since=0, include_deleted=True) == {shown}
-    assert listed(mac, "/v1/node/notes") == set()
+    assert listed(mac, "/v1/node/notes", since=0, include_deleted=True) == {shown, hidden}
+    assert listed(mac, "/v1/node/notes") == {hidden}
 
 
 def test_a_note_goes_only_on_a_file_the_caller_can_see_and_never_by_a_guest(env):
@@ -118,4 +120,5 @@ def test_a_note_goes_only_on_a_file_the_caller_can_see_and_never_by_a_guest(env)
         assert r.status_code == status, r.text
     assert c.post(f"/api/assets/{open_file}/notes", json={"body": "fine"}, headers=editor).json()["body"] == "fine"
     assert c.post(f"/api/assets/{dm_file}/notes", json={"body": "fine"}, headers=scene).json()["body"] == "fine"
+    assert c.post(f"/api/assets/{dm_file}/notes", json={"body": "fine"}, headers=env["mac"]).status_code == 200
     assert {n["body"] for n in c.get("/api/notes", headers=james).json()} == {"fine"}

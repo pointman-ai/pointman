@@ -382,6 +382,15 @@ def test_b_cant_note_as_file_through_api(walls, a_media):
     assert not sql(walls, "SELECT 1 FROM notes WHERE asset_id = ? AND body LIKE '%bravo%'", (a_media["asset"],))
 
 
+def test_bs_node_cant_read_or_note_as_notes_through_api(walls, a_media):
+    """MB-653: a node sees every note in its own workspace (as its machine's extensions need) and none outside it."""
+    listed = lambda node: [n["id"] for n in made(walls["c"].get("/v1/node/notes", headers=walls[node]))]
+    assert listed("anode") == [a_media["note"]] and listed("bnode") == []
+    r = walls["c"].post(f"/api/assets/{a_media['asset']}/notes", headers=walls["bnode"], json={"body": "bravo was here"})
+    assert r.status_code == 404
+    assert not sql(walls, "SELECT 1 FROM notes WHERE asset_id = ? AND body LIKE '%bravo%'", (a_media["asset"],))
+
+
 def test_b_cant_edit_or_delete_as_note_through_api(walls, a_media):
     """MB-650: the old note routes check its workspace and author, as /v1's do."""
     r = walls["c"].patch(f"/api/notes/{a_media['note']}", headers=walls["bea"], json={"body": "bravo was here"})

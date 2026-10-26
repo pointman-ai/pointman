@@ -2046,14 +2046,17 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     ctx.note_select = NOTE_SELECT
 
     def seen_files(conn, p: Principal) -> tuple[str, list]:
-        """SQL over assets `a` and projects `p` for the files `p` may see (MB-653): in a workspace they're in, and seen
-        there as /v1's file and note routes see them (v1/files.py's seen_where), workspace by workspace."""
+        """SQL over assets `a` and projects `p` for the files `p` may see (MB-653), in the workspaces they're in: a
+        person's or agent's as /v1's file and note routes see them (v1/files.py's seen_where); a node's, every file in
+        its workspace, since it acts for its machine and its extensions (Resolve's markers, the dailies' notes), not as
+        one viewer (shipwright, thread 2650 [22414])."""
         from .v1.files import seen_where
 
+        node = node_binding.is_node(p)
         conds, args = [], []
         for (ws,) in conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ? ORDER BY workspace_id",
                                   (p.member_id,)):
-            cond, more = seen_where(SimpleNamespace(id=ws), p)
+            cond, more = ("p.workspace_id = ?", (ws,)) if node else seen_where(SimpleNamespace(id=ws), p)
             conds.append(f"({cond})")
             args += more
         return "(" + (" OR ".join(conds) or "false") + ")", args
