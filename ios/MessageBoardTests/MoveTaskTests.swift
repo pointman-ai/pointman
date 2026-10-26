@@ -207,6 +207,18 @@ final class MoveTaskTests: XCTestCase {
         XCTAssertEqual(Ref.project("MB").absoluteString, "pointman://project/MB")
     }
 
+    /// The Roadmap's initiative heading opens its initiative from its menu, by core's id as a post's link to it has it;
+    /// Other projects isn't one, so it has none (loupe, thread 22629 [23054]).
+    func testTheRoadmapsInitiativeHeadingHasItsLink() {
+        let growth = GanttRow(id: "initiative:item_7", kind: .initiative, title: "Growth")
+        XCTAssertEqual(GanttNameRow.initiative(growth), "init_7")
+        XCTAssertEqual(ProjectLinkItems(initiative: "init_7", name: "Growth").url, Ref.item("init_7"))
+        XCTAssertEqual(ProjectLinkItems(initiative: "init_7", name: "Growth").title, "Open Growth")
+        XCTAssertNil(GanttNameRow.initiative(GanttRow(id: "initiative:", kind: .initiative, title: "Other projects")))
+        XCTAssertNil(GanttNameRow.initiative(GanttRow(id: "MB", kind: .project, title: "Message Board")))
+        XCTAssertEqual(ProjectLinkItems(key: "MB").url, Ref.project("MB"))
+    }
+
     /// The pickers' rows name what they'd pick, so each has its link for its menu (Open, Copy Link): Duplicate of…'s tasks,
     /// Move to Project's projects and epics (None has none), and the project chooser's projects.
     func testThePickersRowsHaveTheirLinks() async throws {

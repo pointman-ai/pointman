@@ -1122,11 +1122,20 @@ struct GanttNames: View {
 
 struct GanttNameRow: View, Equatable {
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
     let row: GanttRow
     let refsOnly: Bool
     let focus: GanttFocus
     let open: (GanttRow) -> Void
     let toggle: (GanttRow) -> Void
+
+    /// An initiative heading's initiative, by core's id (`init_3`: what a post's link to it carries), from the app's key
+    /// in its row's id (`initiative:item_3`); nil for Other projects, which isn't one.
+    static func initiative(_ row: GanttRow) -> String? {
+        guard row.kind == .initiative, let n = BoardV1.idNumber(String(row.id.dropFirst("initiative:".count))),
+              let prefix = BoardV1.idPrefix("initiative") else { return nil }
+        return "\(prefix)_\(n)"
+    }
 
     /// The same row needs no new body when only the zoom or the scroll changed (its actions are made anew each
     /// time, so SwiftUI can't tell they're the same); what's picked out reaches it through `focus`.
@@ -1142,7 +1151,14 @@ struct GanttNameRow: View, Equatable {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 .padding(.horizontal, refsOnly ? Space.s : Space.m).padding(.bottom, 4)
+                .contentShape(Rectangle())
+                .contextMenu {                                  // its card, its link; a tap does nothing, as before (MB-660)
+                    if let id = Self.initiative(row) { ProjectLinkItems(initiative: id, name: row.title) }
+                }
                 .accessibilityAddTraits(.isHeader)
+                .accessibilityActions {
+                    if let id = Self.initiative(row) { Button("Open \(row.title)") { openURL(Ref.item(id)) } }
+                }
         case .unscheduled:
             Button { toggle(row) } label: {
                 HStack(spacing: 6) {
@@ -1240,15 +1256,30 @@ struct GanttNameRow: View, Equatable {
     }
 }
 
-/// A project's lane or bar on the Roadmap, where a tap zooms into its Timeline: its menu opens its board, or copies its
-/// link (MB-660).
+/// A project's lane or bar on the Roadmap, where a tap zooms into its Timeline, and an initiative's heading over its
+/// projects: the menu opens it (the project's board, the initiative's card), or copies its link (MB-660).
 struct ProjectLinkItems: View {
     @Environment(\.openURL) private var openURL
-    let key: String
+    let title: String
+    let symbol: String
+    let url: URL
+
+    init(key: String) {
+        title = "Open \(key)'s Board"
+        symbol = "square.grid.3x1.below.line.grid.1x2"
+        url = Ref.project(key)
+    }
+
+    /// an initiative, by core's id (`init_3`), as a post's link to it opens it (RefLink.swift); loupe, 22629 [23054]
+    init(initiative id: String, name: String) {
+        title = "Open \(name)"
+        symbol = "arrow.up.forward.square"
+        url = Ref.item(id)
+    }
 
     var body: some View {
-        Button { openURL(Ref.project(key)) } label: { Label("Open \(key)'s Board", systemImage: "square.grid.3x1.below.line.grid.1x2") }
-        Button { ThreadMenuItems.copy(Ref.project(key).absoluteString) } label: { Label("Copy Link", systemImage: "link") }
+        Button { openURL(url) } label: { Label(title, systemImage: symbol) }
+        Button { ThreadMenuItems.copy(url.absoluteString) } label: { Label("Copy Link", systemImage: "link") }
     }
 }
 
