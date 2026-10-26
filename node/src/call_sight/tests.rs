@@ -83,8 +83,8 @@ fn jpeg(p: &Picture) -> Bytes {
 struct Store {
     live: Mutex<Vec<Live>>,
     frames: Mutex<HashMap<String, Vec<Frame>>>,
-    /// Held: `live` waits for it (a turn that's still being worked on).
-    gate: Mutex<()>,
+    /// While it's set, `live` waits (a turn that's still being worked on).
+    hold: AtomicBool,
 }
 
 impl Store {
@@ -108,7 +108,9 @@ impl Store {
 
 impl Shares for Store {
     fn live(&self) -> Vec<Live> {
-        let _wait = self.gate.lock().unwrap();
+        while self.hold.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
         self.live.lock().unwrap().clone()
     }
 
@@ -458,7 +460,7 @@ async fn a_say_is_answered_at_once_and_its_turns_go_in_order() {
     store.frame("share_1", 1000, &page(&text(4)));
     let session = Arc::new(Session::default());
     let sight = Sight::new();
-    let held = store.gate.lock().unwrap();
+    store.hold.store(true, Ordering::SeqCst);
     let calls: Arc<dyn LiveCalls> = session.clone();
     let shares: Arc<dyn Shares> = store.clone();
     sight.say(calls.clone(), 7, "james: what's this?".into(), Some(1000), Some(shares.clone()));
@@ -466,7 +468,7 @@ async fn a_say_is_answered_at_once_and_its_turns_go_in_order() {
     // both answered while the first's frame is still being picked
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(session.said.lock().unwrap().is_empty());
-    drop(held);
+    store.hold.store(false, Ordering::SeqCst);
     until("both said", || session.said.lock().unwrap().len() == 2).await;
     let said = session.said.lock().unwrap().clone();
     assert_eq!(said[0].0, "james: what's this?");

@@ -439,6 +439,9 @@ impl Sight {
         tokio::spawn(async move {
             while let Some(t) = rx.recv().await {
                 let Some(sight) = me.upgrade() else { return };
+                if !sight.queues.lock().unwrap().contains_key(&live) {
+                    return; // it left: its turns go with it
+                }
                 let shown = match t.store {
                     None => vec![],
                     Some(store) => {
@@ -628,11 +631,13 @@ impl Sight {
             let look = move || me.look(live, store.as_deref(), share.as_deref(), region, Instant::now());
             return tokio::task::spawn_blocking(look).await.map_err(|e| format!("looking: {e}"))?;
         }
-        let ask = cr::Look {
-            share: share.map(|v| crate::types::pointman::v1::CallShareId { value: v, ..Default::default() }).into(),
-            region: region.map(|r| cr::Region { x: r.x, y: r.y, w: r.w, h: r.h, ..Default::default() }).into(),
-            ..Default::default()
-        };
+        let mut ask = cr::Look::default();
+        if let Some(value) = share {
+            ask.share = crate::types::pointman::v1::CallShareId { value, ..Default::default() }.into();
+        }
+        if let Some(r) = region {
+            ask.region = cr::Region { x: r.x, y: r.y, w: r.w, h: r.h, ..Default::default() }.into();
+        }
         match self.away.get().and_then(|a| a.look(live, ask)) {
             Some(asked) => asked.await,
             None => Err("you aren't in a call yet".into()),
