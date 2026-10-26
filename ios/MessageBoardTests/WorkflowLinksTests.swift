@@ -191,6 +191,11 @@ final class WorkflowLinksTests: XCTestCase {
         XCTAssertEqual(WorkflowRefs.workflow(of: record("workflows/canary/draft")), "canary", "an agent's draft")
         XCTAssertNil(WorkflowRefs.workflow(of: record("agents/scene/ask")))
         XCTAssertNil(WorkflowRefs.workflow(of: record("workflows/canary", app: "claude-code")), "another program's")
+        // core sends no node for its own cards: "workflows" isn't a machine (MB-677)
+        XCTAssertNil(record("workflows/canary").machine)
+        XCTAssertNil(record("workflows/canary/draft", app: nil).machine)
+        XCTAssertTrue(NeedsRecordRow.refs(record("workflows/canary")).isEmpty, "its chip opens it; nothing else named")
+        XCTAssertEqual(record("workflows/canary", app: "claude-code").machine, "workflows", "another program's, on a machine of that name")
     }
 
     // MARK: opening
