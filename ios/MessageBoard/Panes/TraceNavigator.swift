@@ -242,6 +242,7 @@ struct TraceNavigator: View {
                                     .contentShape(Rectangle())
                                     .onTapGesture { selected = item.id; open(item) }
                                     .contextMenu { RefMenuItems(Self.refs(item)) }    // its thread, agents, machines (MB-660)
+                                    .refTargets(item.title.isEmpty ? "This trace" : item.title, Self.refs(item), live: item.id == sel)
                             }
                         }
                         if items.isEmpty && link == nil {

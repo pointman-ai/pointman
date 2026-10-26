@@ -1471,6 +1471,9 @@ struct TerminalLiveBanner: View {
             }
             if session.isOpen {
                 Button("End") { session.close() }.buttonStyle(.bordered).clickable()
+                    .refTargets(session.target.title, session.target.named.compactMap { n in      // ⌥⌘L (MB-660)
+                        n.url.map { RefTarget(n.name, $0, symbol: RefTargets.symbol($0)) }
+                    }, level: .header)
                     .accessibilityHint("Closes the terminal")
                     .accessibilityIdentifier("terminal-end")
             } else if show != nil {

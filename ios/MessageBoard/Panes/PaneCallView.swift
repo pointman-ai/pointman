@@ -71,6 +71,8 @@ struct PaneCallView: View {
             }
         }
         .background(.background)
+        .refTargets("The call", named.compactMap { n in n.url.map { RefTarget(n.name, $0, symbol: RefTargets.symbol($0)) } },
+                    level: .header)                     // ⌥⌘L on the Mac: who's in it, its machine (MB-660)
         .onAppear { feed.me = me }
         .onChange(of: feed.room.speaking) { _, now in if callID == model?.calls.mine?.id { model?.calls.heard(speaking: now) } }
         // its pane let go from the other side (you switched to another device, or left from one): not in it here
