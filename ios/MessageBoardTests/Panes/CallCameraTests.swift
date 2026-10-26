@@ -34,8 +34,9 @@ final class CallCameraTests: XCTestCase {
             if pace.take(t) { kept.append(t) }
             t += 0.007 + Double(Int(t * 1000) % 33) / 1000
         }
-        for start in kept {
-            XCTAssertLessThanOrEqual(kept.filter { $0 >= start && $0 < start + 1 }.count, 5, "from \(start)")
+        XCTAssertGreaterThan(kept.count, 40, "and close to 5 a second")
+        for start in kept {                                                // within the 2 ms of jitter it allows for
+            XCTAssertLessThanOrEqual(kept.filter { $0 >= start && $0 < start + 1 - CallCameraPace.jitter }.count, 5, "from \(start)")
         }
     }
 
