@@ -22,6 +22,9 @@ struct MainWindow: View {
                 _ = nav.handle(url, links: (model.config ?? AppConfig()).linksOpen)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .openBoardLink)) { note in   // one a terminal printed (MB-660)
+            if let url = note.object as? URL { _ = nav.handle(url, links: (model.config ?? AppConfig()).linksOpen) }
+        }
         .onAppear {                                       // a terminal's link: that terminal, where this app has it
             nav.terminalLink = { [weak model, weak nav] id in if let model { nav?.show(terminal: id, in: model) } }
         }

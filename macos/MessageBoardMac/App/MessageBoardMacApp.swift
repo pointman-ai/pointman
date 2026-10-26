@@ -52,7 +52,7 @@ struct MessageBoardMacApp: App {
         .defaultSize(width: 980, height: 760)
 
         WindowGroup("Chart", id: "chart", for: ChartWindowRef.self) { $ref in
-            if let ref { ChartWindowView(ref: ref).environment(model).lookScheme() }
+            if let ref { ChartWindowView(ref: ref).environment(model).environment(nav).lookScheme() }
         }
         .defaultSize(width: 860, height: 720)
 
@@ -113,7 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let thread = int("thread_id"), message = int("message_id")
         let device = info["device"] as? String          // "Let James's iPad in?" (8284 [8608])
         let approval = info["approval"] as? String      // "mac-m4 asks to act as you" (thread 10562)
-        let need = info["need"] != nil                  // a Needs you record's (MB-547)
+        let need = info["need"] as? String              // a Needs you record's (MB-547)
         await MainActor.run {
             NSApp.activate()
             if let device { model?.letInAsked = LetInAsked(id: device) }
@@ -125,7 +125,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     if let jump = await board.place(of: message, thread: thread) { navigator.go(jump) }
                     else { navigator.open(.thread(thread)) }
                 }
-            } else if need { nav?.openList(.needsYou) }     // where it waits on you
+            } else if let need {                            // what it's about: its button's link, else it in Needs you (MB-660)
+                let url = model?.needsRecords.first { $0.id == need }?.button?.url ?? Ref.needs(need)
+                if nav?.handle(url, links: (model?.config ?? AppConfig()).linksOpen) != true { nav?.openList(.needsYou) }
+            }
             else { nav?.openList(.inbox) }                  // its panel (James, thread 5179 [12954])
         }
     }

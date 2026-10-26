@@ -862,7 +862,7 @@ struct NeedsYouListView: View {
                             Button("Dismiss") { model.dismissApproval(a.id) }
                         }
                         Divider()
-                        RefMenuItems(model.withStates(Array(Self.refs(a).dropFirst())))   // its machines (MB-660)
+                        RefMenuItems(Array(Self.refs(a).dropFirst()))   // its machines (MB-660)
                     }
             }
             ForEach(entries) { entry in
@@ -885,7 +885,7 @@ struct NeedsYouListView: View {
                                 }
                                 NeedsMenuItems(target: .record(record))
                                 Divider()
-                                RefMenuItems(model.withStates(Self.refs(record)))     // its machine, agent, thread (MB-660)
+                                RefMenuItems(Self.refs(record))     // its machine, agent, thread (MB-660)
                             }
                     }
                 }
