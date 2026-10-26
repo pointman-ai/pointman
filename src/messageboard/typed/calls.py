@@ -115,7 +115,7 @@ def calls_pb(c, rows) -> list[calls_pb2.Call]:
     """Calls as the .proto's, their members, who joined and their shares (the live ones while a call is, all once
     it has ended) in three lookups however many."""
     ids = [r["id"] for r in rows]
-    members, joined, shares = {}, {}, {}
+    members, joined, shares, waiting = {}, {}, {}, {}
     if ids:
         for m in c.execute(f"SELECT * FROM call_members WHERE call_id IN ({convert.marks(ids)}) "
                            "ORDER BY joined_at, member_id", ids):
@@ -127,6 +127,13 @@ def calls_pb(c, rows) -> list[calls_pb2.Call]:
                                WHERE s.call_id IN ({convert.marks(ids)}) AND (s.ended_at IS NULL OR k.state = 'ended')
                                ORDER BY s.id""", ids):
             shares.setdefault(s["call_id"], []).append(s)
+        for w in c.execute(f"""SELECT w.call_id, w.member_id, w.since, r.id AS run, r.thread_id
+                               FROM call_waits w JOIN calls k ON k.id = w.call_id AND k.state = 'live'
+                               LEFT JOIN LATERAL (SELECT id, thread_id FROM agent_runs WHERE member_id = w.member_id
+                                                  AND status IN ('running', 'cancelling') ORDER BY id DESC LIMIT 1) r
+                                 ON true
+                               WHERE w.call_id IN ({convert.marks(ids)}) ORDER BY w.since, w.member_id""", ids):
+            waiting.setdefault(w["call_id"], []).append(w)
     out = []
     for r in rows:
         call = C(id=ids_pb2.CallId(value=call_id(r["id"])), thread=ids_pb2.ThreadId(value=encode("thread", r["thread_id"])),
@@ -143,6 +150,11 @@ def calls_pb(c, rows) -> list[calls_pb2.Call]:
         call.joined.extend(convert.member(i) for i in joined.get(r["id"], []))
         call.agents.extend(convert.member(i) for i in json.loads(r["agents"] or "[]"))
         call.shares.extend(share_pb(s) for s in shares.get(r["id"], []))
+        for w in waiting.get(r["id"], []):
+            out_w = call.waiting.add(agent=convert.member(w["member_id"]), since=convert.stamp(w["since"]))
+            if w["run"] is not None:
+                out_w.run.value = encode("run", w["run"])
+                out_w.thread.value = encode("thread", w["thread_id"])
         if r["post_id"] is not None:
             call.post.value = encode("post", r["post_id"])
         out.append(call)
@@ -665,6 +677,11 @@ def UpdateCallMember(req: cs.UpdateCallMemberRequest, x: Call) -> cs.UpdateCallM
 
 
 def InviteCall(req: cs.InviteCallRequest, x: Call) -> cs.InviteCallResponse:
+    """Bring agents in: each joins now, or once its run ends when it's busy (VOICE-39). With `force` (VOICE-40), a busy
+    one's run is stopped as the person's Stop would (only a run they can see), it's told why in that run's thread, and
+    it joins once the run has ended."""
+    if req.force:
+        force_in(req, x)
     with core_db.transaction(x.c):
         row = seen(x, req.call.value)
         if row["state"] != "live":
@@ -680,6 +697,36 @@ def InviteCall(req: cs.InviteCallRequest, x: Call) -> cs.InviteCallResponse:
                 call=ids_pb2.CallId(value=call_id(row["id"])), agents=[a["handle"] for a in new]),
                 x.p.member_id, x.p.handle)
     return answer(x, cs.InviteCallResponse, row)
+
+
+def force_in(req: cs.InviteCallRequest, x: Call) -> None:
+    """InviteCall's `force` (VOICE-40; James, 22556 [23219]): for each agent named with a run going, a post in that
+    run's thread saying who stopped it and why (an @mention, so it reads it once the call is over), then the run stopped
+    as a person's Stop does, and the agent waiting for its run to end, as VOICE-39's wait."""
+    from ..server import waking
+    from ..server.v1 import agents as v1_agents
+    from .posts import CreatePost
+
+    row = seen(x, req.call.value)
+    if row["state"] != "live":
+        raise ended_conflict(row) if row["state"] == "ended" else live_conflict(row)
+    if not in_call(x.c, row["id"], x.p.member_id):
+        raise ApiError(409, "conflict", "you're not in this call: join it first", more={"field": "call"})
+    for a in agents_of(x, req.agents, "agents"):
+        going = x.c.execute("""SELECT id, thread_id FROM agent_runs WHERE member_id = ?
+                               AND status = 'running' ORDER BY id DESC LIMIT 1""", (a["id"],)).fetchone()
+        if going is None:
+            continue
+        v1_agents.run_row(x.c, x.w, x.p, encode("run", going["id"]))     # a run they can see, else 404
+        who = name_of(x.c, x.p.member_id)
+        words = (f"@{a['handle']} {who} stopped this run to bring you into a call "
+                 f"(pointman://thread/{row['thread_id']}). Pick it up again once the call is over.")
+        CreatePost(posts_service_request({"thread_id": going["thread_id"], "workspace_id": row["workspace_id"]},
+                                         words, []), x)
+        with core_db.transaction(x.c):
+            if waking.stop_run(x.c, going["id"]) is not None:
+                audit.by(x.c, x.p, "run.stop", encode("run", going["id"]), {"call": call_id(row["id"])}, x.w.id)
+        wait_for_run(x.c, row["id"], a["id"])
 
 
 def ShowCall(req: cs.ShowCallRequest, x: Call) -> cs.ShowCallResponse:
