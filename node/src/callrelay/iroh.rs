@@ -49,7 +49,7 @@ async fn serve(relay: Weak<Relay>, conn: Connection) {
 }
 
 /// A stream as frames: one task writes what goes out, one reads what comes in; either ending ends the pipe.
-fn pipe(mut send: SendStream, mut recv: RecvStream) -> Pipe {
+pub(super) fn pipe(mut send: SendStream, mut recv: RecvStream) -> Pipe {
     let (tx, mut out) = mpsc::unbounded_channel::<pb::CallRelayFrame>();
     let (came, rx) = mpsc::unbounded_channel();
     tokio::spawn(async move {

@@ -668,3 +668,60 @@ async fn agents_on_two_machines_go_direct_at_once() {
     let core: Vec<String> = net.went("core").into_iter().map(|(_, op, ..)| op).collect();
     assert_eq!(core.iter().filter(|op| *op == "say" || *op == "text").count(), 0, "none of it through core: {core:?}");
 }
+
+/// The stream over real iroh endpoints on this machine: the host's ALPN takes an agent's node's connection, frames go
+/// length-prefixed both ways, the session's hello is acked, the host's say comes on it, and a word sent back on it
+/// reaches the engine and is acked.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_direct_stream_works_over_iroh() {
+    use crate::irohpaths::{Iroh, Mode};
+    let net = Net::new(&[("irohnix", "nixos")], &[("call_2", "mac")]);
+    let host = node(&net, "mac", Arc::new(Local0::default()), true);
+    // the agent's node dials by hand below, over iroh
+    let _agent = node(&net, "nixos", Arc::new(Local0::default()), false);
+    let (out, heard) = engine();
+    host.join(host_join("irohnix"), out).await.unwrap();
+    let secret = match crate::frames::call_relay(&net.core_frame("join")).unwrap().op {
+        Some(cr::Op::Join(j)) => j.secret.clone().unwrap(),
+        other => panic!("{other:?}"),
+    };
+    let start = |also: Vec<crate::irohpaths::Also>| async move {
+        let local = Mode::Local(std::net::SocketAddr::from(([127, 0, 0, 1], 0)));
+        let on: Arc<dyn Fn(crate::direct::Wire, String, crate::direct::Conn, crate::direct::Proto) + Send + Sync> =
+            Arc::new(|_, _, _, _| {});
+        Iroh::start(&local, ::iroh::SecretKey::generate(), Arc::default(), on, Arc::new(|| {}), also).await.unwrap()
+    };
+    let h = start(vec![super::iroh::also(Arc::downgrade(&host))]).await;
+    let a = start(vec![]).await;
+    let addr = ::iroh::EndpointAddr::new(h.endpoint.id()).with_ip_addr(h.endpoint.bound_sockets()[0]);
+    let conn = a.endpoint.connect(addr, ALPN).await.unwrap();
+    let (send, recv) = conn.open_bi().await.unwrap();
+    let mut pipe = super::iroh::pipe(send, recv);
+    let key: Key = ("call_2".into(), "irohnix".into());
+    pipe.tx.send(frame(&key, cr::Hello { secret, ..Default::default() })).unwrap();
+    let within = Duration::from_secs(5);
+    let ack = tokio::time::timeout(within, pipe.rx.recv()).await.unwrap().unwrap();
+    assert!(matches!(ack.op, Some(cr::Op::Ack(_))), "{ack:?}");
+
+    host.say(900, "Over iroh?".into()).await.unwrap();
+    let say = tokio::time::timeout(within, pipe.rx.recv()).await.unwrap().unwrap();
+    assert_eq!(
+        crate::frames::call_relay_out(&say).unwrap(),
+        json!({"t": "call_relay", "call": "call_2", "agent": "irohnix", "n": 2, "op": "say", "text": "Over iroh?"})
+    );
+    // the agent's node's joined was its 1, through core: its next goes on the stream
+    let mut text = frame(&key, cr::Text { seq: 0, text: "Yes.".into(), ..Default::default() });
+    text.n = 2;
+    pipe.tx.send(text).unwrap();
+    until("heard over iroh", || texts(&heard).len() == 1).await;
+    assert_eq!(texts(&heard)[0].1, "Yes.");
+    let acked = loop {
+        let f = tokio::time::timeout(within, pipe.rx.recv()).await.unwrap().unwrap();
+        if let Some(cr::Op::Ack(a)) = f.op {
+            if a.n == 2 {
+                break a.n;
+            }
+        }
+    };
+    assert_eq!(acked, 2, "the host acks what it took");
+}
