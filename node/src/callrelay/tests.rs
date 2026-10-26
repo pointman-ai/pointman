@@ -725,3 +725,41 @@ async fn the_direct_stream_works_over_iroh() {
     };
     assert_eq!(acked, 2, "the host acks what it took");
 }
+
+/// A frame for a session the node no longer has is dropped and never answered, on both sides: a late joined, word or
+/// left at the host, a late say or leave at the agent's node.
+#[tokio::test]
+async fn a_frame_for_a_session_that_is_over_is_dropped_never_answered() {
+    let net = Net::new(&[("irohnix", "nixos")], &[("call_2", "mac")]);
+    let host = node(&net, "mac", Arc::new(Local0::default()), false);
+    let local = Arc::new(Local0::default());
+    let agent = node(&net, "nixos", local.clone(), false);
+    let (out, heard) = engine();
+    host.join(host_join("irohnix"), out).await.unwrap();
+    // it ends: the host takes it out, and the agent's node leaves and says so
+    host.leave(900, "done".into()).await.unwrap();
+    until("leave taken", || local.did().len() == 2).await;
+    local.out(900)(LiveNote::Left(AgentsLeftRequest {
+        live: wire::run_id(900).into(),
+        seq: 0,
+        reason: agents_left_request::Reason::REASON_LEFT.into(),
+        ..Default::default()
+    }));
+    until("left heard", || heard.lock().unwrap().iter().any(|(k, ..)| k == "left")).await;
+    let (sent, did, heard_n) = (net.went("core").len(), local.did().len(), heard.lock().unwrap().len());
+
+    let late = |op: Value, n: u64| {
+        let mut f = from_core(op);
+        f.n = n;
+        f
+    };
+    host.clone().take(late(json!({"op": "joined", "live": "run_900"}), 1));
+    host.clone().take(late(json!({"op": "text", "seq": 9, "text": "late"}), 7));
+    host.clone().take(late(json!({"op": "left", "seq": 10, "reason": "left"}), 8));
+    agent.clone().take(late(json!({"op": "say", "text": "late"}), 5));
+    agent.clone().take(late(json!({"op": "leave"}), 6));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(net.went("core").len(), sent, "nothing answered");
+    assert_eq!(local.did().len(), did, "the agent's node did nothing");
+    assert_eq!(heard.lock().unwrap().len(), heard_n, "the engine heard nothing");
+}
