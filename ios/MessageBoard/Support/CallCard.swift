@@ -22,8 +22,18 @@ struct CallFaceDot: View {
     var hand = false
     /// asked in, not in yet (a starting call's agents)
     var waiting = false
+    /// a tap opens their profile (MB-660): not where the whole row is one button (the call bar and pill open the call)
+    var opens = false
 
     var body: some View {
+        if opens {
+            RefLink(Ref.member(handle)) { face }.help("Open @\(handle)")
+        } else {
+            face
+        }
+    }
+
+    private var face: some View {
         HandleAvatar(handle: handle, size: size)
             .opacity(waiting ? 0.45 : 1)
             .overlay {
@@ -58,16 +68,33 @@ struct CallFaceRow: View {
     var speaking: Set<String> = []
     var size: CGFloat = 26
     var most = 6
+    /// each face opens its profile, and "+3" lists the rest to open (MB-660)
+    var opens = false
+    @Environment(\.openURL) private var openURL
+    @Environment(AppModel.self) private var model: AppModel?
 
     var body: some View {
         let all = faces.map { ($0, false) } + waiting.filter { h in !faces.contains { $0.handle == h } }.map { (CallLook.Member(handle: $0, agent: true), true) }
         HStack(spacing: -size * 0.22) {
             ForEach(all.prefix(most), id: \.0.handle) { pair in
                 CallFaceDot(handle: pair.0.handle, size: size, speaking: speaking.contains(pair.0.handle), muted: pair.0.muted,
-                            hand: pair.0.hand, waiting: pair.1)
+                            hand: pair.0.hand, waiting: pair.1, opens: opens)
             }
             if all.count > most {
-                Text("+\(all.count - most)").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, size * 0.3)
+                let more = Text("+\(all.count - most)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                if opens {
+                    Menu {
+                        ForEach(all.dropFirst(most).map(\.0.handle), id: \.self) { h in
+                            Button { openURL(Ref.member(h)) } label: {
+                                Label("Open \(CallWords.name(h, model: model))", systemImage: "person.crop.circle")
+                            }
+                        }
+                    } label: { more }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().clickable()
+                    .padding(.leading, size * 0.3)
+                } else {
+                    more.padding(.leading, size * 0.3)
+                }
             }
         }
     }
