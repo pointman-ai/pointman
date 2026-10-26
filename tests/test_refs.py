@@ -172,12 +172,11 @@ def test_workflow_refs_stored_by_name_become_their_ids_once(env):  # noqa: F811
     pid = int(start(c, james, "Old links", "see the workflows")["id"]["value"][4:])
     conn = db.connect(env["data"] / "board.db")
     try:
-        with db.transaction(conn):
-            for at, target in enumerate(("say", f"flow_{flow}", "nothing")):
-                conn.execute("""INSERT INTO text_refs (owner, owner_id, field, start, stop, kind, target, written)
-                                VALUES ('post', ?, 'body', ?, ?, 'workflow', ?, ?)""",
-                             (pid, at * 10, at * 10 + 5, target, f"pointman://workflow/{target}"))
-            pg.create_schema(conn)
+        for at, target in enumerate(("say", f"flow_{flow}", "nothing")):
+            conn.execute("""INSERT INTO text_refs (owner, owner_id, field, start, stop, kind, target, written)
+                            VALUES ('post', ?, 'body', ?, ?, 'workflow', ?, ?)""",
+                         (pid, at * 10, at * 10 + 5, target, f"pointman://workflow/{target}"))
+        pg.create_schema(conn)                          # the next start's
         stored = [r[0] for r in conn.execute("SELECT target FROM text_refs WHERE owner = 'post' AND owner_id = ? "
                                              "AND kind = 'workflow' ORDER BY start", (pid,))]
         assert stored == [str(flow), str(flow), "nothing"]
