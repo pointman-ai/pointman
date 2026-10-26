@@ -189,23 +189,12 @@ struct ProjectItemView: View {
         }
     }
 
-    /// The project it's in, which opens its board (MB-660), and says so while it's archived.
+    /// The project it's in, which opens its board (MB-660): a chip that says so while it's archived.
     private func project(_ key: String) -> some View {
         let name = model.projects.projects.first { $0.ref == key }?.title ?? model.connectedProjects.project(key)?.name ?? key
         let archived = model.connectedProjects.archivedProject(key) != nil
-        return HStack(spacing: 4) {
-            Text("in").foregroundStyle(.secondary)
-            RefLink(name, Ref.project(key)).lineLimit(1)
-                #if os(macOS)
-                .help("Open \(key)'s board")
-                #endif
-            if archived { Text("· archived").foregroundStyle(.secondary) }
-        }
-        .font(.caption.weight(.semibold))
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("In project \(name)\(archived ? ", archived" : "")")
-        .accessibilityAddTraits(.isLink)
-        .accessibilityIdentifier("task-project")
+        return RefChip(RefLook(.project, name, state: archived ? "archived" : "open"), url: Ref.project(key), small: true)
+            .accessibilityIdentifier("task-project")
     }
 
     /// Its ⋯: Move to Project… (MB-627), Close as and Delete… (MB-576), and its ref to copy.
