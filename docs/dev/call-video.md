@@ -134,7 +134,8 @@ speaking, and sends it if that agent hasn't seen it:
 
 - **One clock:** the speaker and the sharer can be on different devices whose clocks differ by seconds. The node
   maps each path's `captured_ms` onto its own clock first (by the smallest arrival-minus-captured it has seen on
-  that path), then compares (shipwright, [22581]).
+  that path), then compares (shipwright, [22581]). The engine does the same for the mic, so `from_ms` and `to_ms`
+  come already on the node's clock, as Unix ms, both always set on a person's turn (voicelab, [22583]).
 
 - **Seen** compares the frame with the last frame of that share sent to that agent. A share it has never seen
   always goes.
