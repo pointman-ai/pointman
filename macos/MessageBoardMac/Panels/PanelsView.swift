@@ -213,6 +213,14 @@ enum PanelTitles {
         }
     }
 
+    /// A panel's name on its strip and under the pointer as it's moved: an Inbox panel's list by its own name (Pinned,
+    /// Workflows, Needs you: they all said Inbox; MB-654). The window's title keeps `title`'s.
+    @MainActor
+    static func label(_ content: PanelContent?, model: AppModel) -> String {
+        if let content, content.kind == .inbox { return content.label }
+        return title(content, model: model)
+    }
+
     /// an extension's pane: its title from its node once open, else the extension's name
     @MainActor
     private static func paneTitle(_ content: PanelContent, model: AppModel) -> String {
@@ -347,7 +355,7 @@ private struct PanelFrame: View {
                 .frame(minWidth: 16, minHeight: 16)
                 .background(RoundedRectangle(cornerRadius: 4).fill(focused ? AnyShapeStyle(Tone.working) : AnyShapeStyle(Color.primary.opacity(0.08))))
             Image(systemName: panel.content?.symbol ?? "plus.square.dashed").foregroundStyle(.secondary)
-            Text(PanelTitles.title(panel.content, model: model)).font(.callout.weight(.semibold)).lineLimit(1)
+            Text(PanelTitles.label(panel.content, model: model)).font(.callout.weight(.semibold)).lineLimit(1)
             if let sub = PanelTitles.subtitle(panel.content, model: model) {
                 Text(sub).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -829,7 +837,7 @@ private struct PanelMoveOverlay: View {
     var body: some View {
         let m = panels.moving
         if let id = m.panel, let p = panels.tree.panel(id), let from = frames[id] {
-            let title = PanelTitles.title(p.content, model: model)
+            let title = PanelTitles.label(p.content, model: model)
             let symbol = p.content?.symbol ?? "plus.square.dashed"
             let width = min(from.width, 300)
             ZStack(alignment: .topLeading) {
