@@ -96,8 +96,8 @@ struct PanelsView: View {
                     if let held = panels.moving.panel, now[held] == nil { panels.moving.end() }
                 }
                 .onChange(of: room.size, initial: true) { _, size in panels.room = size }   // where a new panel goes
-                // the bands' tooltips while there's no strip to say a panel moves (PanelPickup)
-                .onChange(of: multi && (model.config ?? AppConfig()).panesBar == .hidden, initial: true) { _, now in PanelPickup.hidden = now }
+                // where a press picks a panel up and where it's the strip's buttons', and the bands' tooltips (PanelPickup)
+                .onChange(of: multi ? (model.config ?? AppConfig()).panesBar : .hidden, initial: true) { _, now in PanelPickup.bar = now }
             }
             // several panels go up into the window's header, empty over them (James, 5827 [6509])
             .ignoresSafeArea(.container, edges: multi && reachTop ? .top : [])
@@ -310,7 +310,7 @@ private struct PanelFrame: View {
                 case .ended: near = false
                 }
                 if near != nearTop { withAnimation(.easeOut(duration: 0.12)) { nearTop = near } }
-                if near { PanelHoverProbe.near.insert(panel.id) } else { PanelHoverProbe.near.remove(panel.id) }
+                if near { PanelPickup.near.insert(panel.id) } else { PanelPickup.near.remove(panel.id) }
             }
             .environment(\.panelFocused, focused)
             .environment(\.inPanel, chrome)
@@ -359,7 +359,6 @@ private struct PanelFrame: View {
                         Color.clear
                             .onAppear { PanelPickup.controls[id] = at }
                             .onChange(of: at) { _, now in PanelPickup.controls[id] = now }
-                            .onDisappear { PanelPickup.controls[id] = nil }
                     }
                 }
         }
@@ -444,9 +443,6 @@ private struct PanelFrame: View {
             }
     }
 }
-
-/// The panels the pointer's near the top of, as their hover bars have it (keys-smoke's paneldrag reads it).
-@MainActor enum PanelHoverProbe { static var near: Set<UUID> = [] }
 
 extension Panels {
     /// The panel held by its strip let go: it springs to the half it's over, or stays where it was.

@@ -203,8 +203,16 @@ enum PanelPickup {
     static let band: CGFloat = 30
     /// what the band's tooltip says
     static let tip = "Drag to move this panel · ⌥-drag for what's under it"
-    /// each panel's strip's buttons and menu while it shows, from the panel's top left (PanelsView): a press there is theirs
+    /// where each panel's strip has its buttons and menu, from the panel's top left (PanelsView): a press there is
+    /// theirs while the strip shows. Kept as last said, not taken away as a strip goes: the panels' views are made
+    /// again now and then, the new strips there before the old ones go, and the old ones going emptied it
     static var controls: [UUID: CGRect] = [:]
+    /// the panels' bar (`app.panes.bar`; PanelsView sets it, .hidden with one panel)
+    static var bar: AppConfig.Bar = .hidden {
+        didSet { if bar != oldValue { update(PanelKeys.window) } }
+    }
+    /// the panels the pointer's near the top of, their hover bars showing (PanelsView)
+    static var near: Set<UUID> = []
 
     private struct Press {
         let down: NSEvent
@@ -229,11 +237,11 @@ enum PanelPickup {
         }
     }
 
-    /// One of the press and release handed back: it goes to the views as it is.
+    /// One of the press and release handed back: it goes to the views as it is. They stay handed back till the next
+    /// press, so a monitor that asks after this one's seen them (`holds`) hears the same: AppKit doesn't keep the
+    /// monitors in one order (RowClicks' ran before PanelKeys' on one press and after it on the next).
     static func passes(_ event: NSEvent) -> Bool {
-        guard let i = passing.firstIndex(where: { same($0, event) }) else { return false }
-        passing.remove(at: i)
-        return true
+        passing.contains { same($0, event) }
     }
 
     private static func same(_ a: NSEvent, _ b: NSEvent) -> Bool {
@@ -251,7 +259,7 @@ enum PanelPickup {
     /// A press: held (nil) when it's a plain left one in a panel's top band, over nothing that acts on a press.
     static func down(_ event: NSEvent, nav: Navigator) -> NSEvent? {
         press = nil
-        passing.removeAll()                          // a release a view's own tracking took from the queue
+        passing.removeAll()                          // the last one handed back is the views' now
         guard let (id, from) = holdable(event, nav: nav) else { return event }
         press = Press(down: event, panel: id, from: from)
         return nil
@@ -272,8 +280,17 @@ enum PanelPickup {
         guard event.type == .leftMouseDown, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
               panels.count > 1, panels.zoomed == nil, let p = PanelKeys.point(event.locationInWindow, in: event.window),
               let (id, f) = PanelKeys.frames.first(where: { $0.value.contains(p) }), p.y - f.minY < band else { return nil }
-        if let c = controls[id], c.contains(CGPoint(x: p.x - f.minX, y: p.y - f.minY)) { return nil }
+        if stripShows(id, panels), let c = controls[id], c.contains(CGPoint(x: p.x - f.minX, y: p.y - f.minY)) { return nil }
         return id
+    }
+
+    /// Whether a panel's strip is on screen: always, or on hover while the pointer's near (an empty panel's always).
+    private static func stripShows(_ id: UUID, _ panels: Panels) -> Bool {
+        switch bar {
+        case .always: true
+        case .hover: near.contains(id) || panels.tree.panel(id)?.content == nil || panels.moving.panel == id
+        case .hidden: false
+        }
     }
 
     /// Whether the view hit acts on a press itself: an AppKit control (a picker, a segmented control, a pop-up or pull-down
@@ -325,16 +342,15 @@ enum PanelPickup {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
     private static var tips: [Tip] = []
-    /// the panels' bar is hidden (PanelsView sets it): the band has a tooltip, as nothing there shows it can be moved
-    static var hidden = false {
-        didSet { if hidden != oldValue { update(PanelKeys.window) } }
-    }
 
-    /// The tooltips over each panel's band with the bar hidden, from the panels' frames (PanelKeys): in the window's zoom
+    /// The tooltips over each panel's band with the bar hidden, from the panels' frames (PanelKeys), and the strips'
+    /// buttons of panels that are gone let go of: in the window's zoom
     /// box over the content's host, not in it, so SwiftUI's own tooltips stay its own (ZoomedClicks looks through them).
     static func update(_ window: NSWindow?) {
         guard let window, let content = AppZoom.content(in: window), let box = content.superview as? ZoomBox else { return }
-        let rects: [NSRect] = hidden && PanelKeys.frames.count > 1 ? PanelKeys.frames.values.map { f in
+        controls = controls.filter { PanelKeys.frames[$0.key] != nil || PanelKeys.frames.count == 1 }   // a closed panel's go
+        // with the bar hidden, nothing there shows a panel can be moved: the band says so
+        let rects: [NSRect] = bar == .hidden && PanelKeys.frames.count > 1 ? PanelKeys.frames.values.map { f in
             var r = CGRect(x: f.minX, y: f.minY, width: f.width, height: min(band, f.height))
             if !content.isFlipped { r.origin.y = content.bounds.height - r.maxY }
             return box.convert(content.convert(r, to: nil), from: nil)

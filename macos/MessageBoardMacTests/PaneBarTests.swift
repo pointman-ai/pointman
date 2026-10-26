@@ -104,6 +104,7 @@ final class PanelPickupTests: XCTestCase {
         XCTAssertNil(PanelPickup.pickable(press(100, 12), panels: panels), "zoomed")
         panels.toggleZoom()
         XCTAssertNotNil(PanelPickup.pickable(press(100, 12), panels: panels))
+        UserDefaults.standard.removeObject(forKey: Panels.key)             // the two above were saved
         let one = Panels()
         one.show(thread: 1)
         XCTAssertNil(PanelPickup.pickable(press(100, 12), panels: one), "one panel")
@@ -112,8 +113,13 @@ final class PanelPickupTests: XCTestCase {
     func testTheStripsButtonsAreTheirOwn() {
         let (panels, _, right) = two()
         PanelPickup.controls[right] = CGRect(x: 300, y: 3, width: 100, height: 24)     // from the panel's top left
+        let kept = PanelPickup.bar
+        defer { PanelPickup.bar = kept }
+        PanelPickup.bar = .always
         XCTAssertNil(PanelPickup.pickable(press(406 + 350, 12), panels: panels))
         XCTAssertEqual(PanelPickup.pickable(press(406 + 250, 12), panels: panels), right)
+        PanelPickup.bar = .hidden
+        XCTAssertEqual(PanelPickup.pickable(press(406 + 350, 12), panels: panels), right, "no strip: its place is the band's")
     }
 
     func testWhatActsOnAPressIsntHeld() {
