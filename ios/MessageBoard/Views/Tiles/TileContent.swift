@@ -146,6 +146,38 @@ extension TileTitles {
         default: return nil
         }
     }
+
+    /// What its title and subtitle name besides the panel itself, for its menu (MB-660): a thread's channel, the agent
+    /// and machine of a terminal, who opened a pane, its machine and extension, the extension a project comes from.
+    @MainActor
+    static func refs(_ content: PanelContent?, model: AppModel) -> [RefTarget] {
+        guard let content else { return [] }
+        var out: [RefTarget] = []
+        func machine(_ name: String?) {
+            if let name, !name.isEmpty { out.append(RefTarget(model.look(machine: name), Ref.machine(name))) }
+        }
+        func ext(_ id: String?) {
+            if let id, !id.isEmpty { out.append(RefTarget(model.look(extension: id), Ref.ext(id))) }
+        }
+        switch content.kind {
+        case .thread:
+            guard let t = content.thread, let id = model.knownThread(t)?.channel,
+                  let c = model.channels.first(where: { $0.id == id }) else { break }
+            out.append(.channel(id, name: c.isDM ? c.title : "#\(c.name ?? c.title)"))
+        case .pane, .terminal:
+            if case .object(let t)? = content.pane?.raw["terminal"] {
+                if let h = t["handle"]?.string { out.append(.member(h)) }
+                machine(t["machine"]?.string)
+            }
+            if let by = content.pane?.raw["opened_by"]?.string, by != model.me?.handle { out.append(.member(by)) }
+            machine(model.paneHub?.panes.values.first { $0.request == content.pane?.request() }?.machine)
+            ext(content.pane?.raw["extension"]?.string)
+        case .project:
+            ext(content.project.flatMap { model.connectedProjects.project($0)?.ext })
+        default: break
+        }
+        return out
+    }
 }
 
 /// A new panel: what goes in it, by tap or by a keyboard's keys (KeyPicker: type, ↑/↓, Return, a number).
@@ -241,8 +273,12 @@ struct PaneTile: View {
                     .toolbar(session.format == .call && tiles.stacked ? .hidden : .automatic, for: .tabBar)
                     .safeAreaInset(edge: .top, spacing: 0) {
                         if let by = session.openedBy, by != model.me?.handle {
-                            Text("opened by @\(by)").font(.caption).foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity).padding(.vertical, 4).background(.bar)
+                            HStack(spacing: 0) {            // who opened it: their profile (MB-660)
+                                Text("opened by ").foregroundStyle(.secondary)
+                                RefLink("@\(by)", Ref.member(by))
+                            }
+                            .font(.caption)
+                            .frame(maxWidth: .infinity).padding(.vertical, 4).background(.bar)
                         }
                     }
                     .transition(.opacity)
@@ -466,7 +502,7 @@ struct TerminalMachines: View {
         } else {
             ForEach(model.machines) { m in
                 VStack(alignment: .leading, spacing: Space.xs) {
-                    Text(m.machine).font(.callout.weight(.semibold))
+                    RefChip(model.look(machine: m.machine), url: Ref.machine(m.machine))   // its page, with its state (MB-660)
                     OpenTerminalRow(machine: m, opened: opened)
                 }
             }

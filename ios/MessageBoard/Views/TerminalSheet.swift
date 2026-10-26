@@ -50,6 +50,7 @@ struct TerminalSheet: View {
                                 TerminalHandOverItems(session: session, agents: model.handOverAgents())
                             }
                             TerminalSwitchItems(session: session) { withAnimation(.snappy(duration: 0.2)) { picking = true } }
+                            Section { RefMenuItems(named) }               // the agent and machine its title names (MB-660)
                             if session.isOpen {
                                 Button(role: .destructive) { session.close() } label: { Label("End", systemImage: "xmark.circle") }
                             }
@@ -61,6 +62,7 @@ struct TerminalSheet: View {
                 }
             }
         }
+        .environment(\.closeCardSheet) { dismiss() }      // a link in it puts it away first: what opens isn't behind it (MB-660)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .onChange(of: session.ended, initial: true) { _, ended in
@@ -71,6 +73,13 @@ struct TerminalSheet: View {
             }
         }
         .onDisappear { if choosing { model.dismissTerminal(session) } }   // put away, or another opened
+    }
+
+    /// what its title names: the agent whose session it is, and its machine
+    private var named: [RefTarget] {
+        let machine = session.target.machine
+        return (session.target.handle.map { [RefTarget.member($0)] } ?? [])
+            + (machine.isEmpty ? [] : [RefTarget(model.look(machine: machine), Ref.machine(machine))])
     }
 
     private var terminal: some View {
@@ -210,6 +219,7 @@ struct ZoomingPane: UIViewRepresentable {
     }
 
     func updateUIView(_ scroll: PaneScrollView, context: Context) {
+        TerminalScreen.follow(context.coordinator, context.environment)
         guard let tv = scroll.terminal else { return }
         TerminalEngine.apply(look)
         tv.matchOpacity()
@@ -386,6 +396,15 @@ struct TerminalScreen: UIViewRepresentable {
         Self.attach(session: session, box: box, coordinator: context.coordinator, look: look)
     }
 
+    /// The output's board links (pointman://…) open where this terminal is: the app's openURL, the sheet put away first.
+    static func follow(_ coordinator: Coordinator, _ environment: EnvironmentValues) {
+        let openURL = environment.openURL, close = environment.closeCardSheet
+        coordinator.openLink = { url in
+            close?()
+            openURL(url)
+        }
+    }
+
     /// The session's Ghostty view (made once, then taken back from wherever it was), wired to this host:
     /// its delegate, its keys, the cell size and the key bar's Ctrl.
     static func attach(session: TerminalSession, box: TerminalScreenBox, coordinator: Coordinator,
@@ -406,6 +425,7 @@ struct TerminalScreen: UIViewRepresentable {
     }
 
     func updateUIView(_ tv: KeyedTerminalView, context: Context) {
+        Self.follow(context.coordinator, context.environment)
         TerminalEngine.apply(look)
         tv.matchOpacity()
         if tv.acceptsKeys != session.keysOn { tv.acceptsKeys = session.keysOn }
@@ -440,8 +460,16 @@ struct TerminalScreen: UIViewRepresentable {
         func terminalDidRingBell() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
 
         func terminalDidRequestOpenURL(_ url: String, kind: TerminalOpenURLKind) {
-            if let url = URL(string: url), ["http", "https"].contains(url.scheme) { UIApplication.shared.open(url) }
+            guard let url = URL(string: url) else { return }
+            if ["http", "https"].contains(url.scheme) {
+                UIApplication.shared.open(url)
+            } else if AppModel.schemes.contains(url.scheme ?? "") {
+                openLink?(url)                      // a board link: in the app, as a post's links open (MB-660)
+            }
         }
+
+        /// opens a board link as the app does, the phone's sheet put away first (TerminalScreen.follow)
+        var openLink: ((URL) -> Void)?
     }
 }
 
@@ -637,6 +665,7 @@ struct TerminalSwitchItems: View {
 /// machine away. The phone's sheet and the iPad's terminal tiles both: a tile showed only the empty terminal, so a
 /// shell core refused (an app not paired as a device, James, 1018 [10359]) sat there with its cursor and nothing else.
 struct TerminalPhaseOverlay: View {
+    @Environment(AppModel.self) private var model
     let session: TerminalSession
     var reopen: () -> Void
     var done: () -> Void
@@ -646,8 +675,15 @@ struct TerminalPhaseOverlay: View {
         case .connecting, .opening:
             VStack(spacing: Space.s) {
                 MarkLoader(scheme: .dark)
-                Text(session.phase == .connecting ? "Connecting to the board…" : "Opening on \(session.target.machine)…")
-                    .font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                if session.phase == .connecting || session.target.machine.isEmpty {
+                    Text(session.phase == .connecting ? "Connecting to the board…" : "Opening…")
+                        .font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                } else {
+                    HStack(spacing: Space.xs) {             // the machine, with its state, opens it (MB-660)
+                        Text("Opening on").font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                        RefChip(model.look(machine: session.target.machine), url: Ref.machine(session.target.machine), small: true)
+                    }
+                }
             }
         case .closed(let why):
             VStack(spacing: Space.m) {
