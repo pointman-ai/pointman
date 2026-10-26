@@ -274,7 +274,8 @@ impl Relay {
     }
 
     /// A numbered frame, from either path, taken once and in order: those ready now, in order. One that's ahead
-    /// waits for the gap to fill; one taken before is dropped. Core's own (n 0) and an older node's go at once.
+    /// waits for the gap to fill; one taken before, or for a session that's over, is dropped. Core's own (n 0) and an
+    /// older node's go at once.
     fn sequence(&self, f: pb::CallRelayFrame) -> Vec<pb::CallRelayFrame> {
         if f.n == 0 {
             return vec![f];
@@ -286,7 +287,12 @@ impl Relay {
             Some(cr::Op::Join(_)) => Some(st.links.entry(key.clone()).or_default()),
             _ => st.links.get_mut(&key),
         };
-        let Some(link) = link else { return vec![f] };
+        // a numbered frame for a session this node no longer has: dropped, never answered (a late leave would
+        // otherwise end, or a late left start, something of a newer session of the same agent)
+        let Some(link) = link else {
+            debug!("call relay {key:?}: frame {} for a session that's over; dropped", f.n);
+            return vec![];
+        };
         if f.n <= link.taken {
             debug!("call relay {key:?}: frame {} again; taken already", f.n);
             return vec![];
@@ -410,10 +416,9 @@ impl Relay {
         let live = wire::run_number(&j.live);
         let asked = self.state.lock().unwrap().asked.remove(&key);
         let (Some(asked), Some(live)) = (asked, live) else {
-            // nobody's waiting (the join timed out, or the call ended): its session goes
-            debug!("call relay {key:?}: joined, but no join is waiting for it");
-            self.send(&key, cr::Leave::default());
-            self.end_link(&key);
+            // nobody's waiting (the join timed out, or the call ended): dropped, never answered. The timeout said
+            // leave already, which a session still starting takes as soon as it's up.
+            debug!("call relay {key:?}: joined, but no join is waiting for it; dropped");
             return;
         };
         let answer = AgentsJoinResponse {
