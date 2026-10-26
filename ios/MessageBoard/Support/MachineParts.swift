@@ -558,3 +558,32 @@ struct PartRow: View {
         }
     }
 }
+
+// MB-660 part C: stand-ins for refchip's Ref builders (the addresses of thread 22629 [22754]), so the places that
+// name these kinds link now; they go when refchip's head is merged and its own builders take their place.
+extension Ref {
+    /// pointman://machine/mac-m4: a machine and its node, by name
+    static func machine(_ name: String) -> URL { stand("machine", name) }
+    /// pointman://project/MB: a project's board, by key
+    static func project(_ key: String) -> URL { stand("project", key) }
+    /// pointman://run/run_5611
+    static func run(_ id: String) -> URL { stand("run", id) }
+    /// pointman://extension/youtube: an extension, by its bare id
+    static func ext(_ id: String) -> URL { stand("extension", id) }
+    /// pointman://pane/pane_12: an open panel on a device
+    static func pane(_ id: String) -> URL { stand("pane", id) }
+    /// pointman://call/call_5
+    static func call(_ id: String) -> URL { stand("call", id) }
+    /// pointman://terminal/term_3
+    static func terminal(_ id: String) -> URL { stand("terminal", id) }
+    /// pointman://secret/sec_4: a vault item (its name is the label, never its value)
+    static func secret(_ id: String) -> URL { stand("secret", id) }
+
+    private static func stand(_ kind: String, _ id: String) -> URL {
+        var c = URLComponents()
+        c.scheme = "pointman"
+        c.host = kind
+        c.percentEncodedPath = "/" + (id.addingPercentEncoding(withAllowedCharacters: CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? id)
+        return c.url ?? URL(string: "pointman://\(kind)")!
+    }
+}
