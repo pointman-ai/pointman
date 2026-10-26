@@ -206,7 +206,7 @@ struct CallCard: View {
             if look.phase == .ended {
                 if !look.joined.isEmpty {
                     HStack(spacing: Space.s) {
-                        CallFaceRow(faces: look.joined.map { CallLook.Member(handle: $0) }, size: 22)
+                        CallFaceRow(faces: look.joined.map { CallLook.Member(handle: $0) }, size: 22, opens: true)
                         Text(CallWords.linked("\(CallWords.names(look.joined, model: model)) \(look.joined.count == 1 && look.joined[0] != model.me?.handle ? "was" : "were") in",
                                               look.joined, model: model))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(2)
@@ -214,7 +214,7 @@ struct CallCard: View {
                 }
             } else {
                 HStack(spacing: Space.s) {
-                    CallFaceRow(faces: look.members, waiting: look.asked, speaking: mine ? calls?.speaking ?? [] : [])
+                    CallFaceRow(faces: look.members, waiting: look.asked, speaking: mine ? calls?.speaking ?? [] : [], opens: true)
                     if look.waiting {                                   // an agent's call, no person in it yet (VOICE-25)
                         Text(CallWords.linked(CallWords.waiting(look, model: model), [look.startedBy].compactMap { $0 }, model: model))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(2)
