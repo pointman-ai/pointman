@@ -648,9 +648,40 @@ final class CallPaneTests: XCTestCase {
         let net = FakeCallNet(key: Self.key, pane: "pane_40")
         let feed = feed(net)
         feed.opened(Self.opened(addrs: ["10.9.9.9"]))
-        try await waitFor { feed.noPath }
-        XCTAssertTrue(feed.line().hasPrefix("No direct path to mac-m4"), feed.line())
+        try await waitFor { feed.noPath && feed.pathProblem != nil }
+        XCTAssertTrue(feed.line().hasPrefix("No direct path to mac-m4 · 10.9.9.9: "), "and why each place failed (VOICE-22): \(feed.line())")
         feed.stop()
+    }
+
+    /// Each place that didn't attach says why (VOICE-22: James's first call said only "No direct path"): no answer by its
+    /// deadline, not connecting, or its node turning the attach away. Another place's win says nothing.
+    func testEachPlaceSaysWhyItFailed() async throws {
+        struct Down: LocalizedError { var errorDescription: String? { "Could not connect to the server." } }
+        let reasons = CallReasons()
+        let places = [
+            TermAttach.Place(path: .home, timeout: .milliseconds(150), label: "10.0.0.2") {
+                try await Task.sleep(for: .seconds(30))
+                throw Down()
+            },
+            TermAttach.Place(path: .home, timeout: .seconds(2), label: "10.0.0.3") { throw Down() },
+            TermAttach.Place(path: .relayed, timeout: .seconds(2), label: "iroh") {
+                FakeCallPath(url: "iroh:abc", node: .refuses, key: TermAttach.key(Self.key, .call), pane: "pane_40", pingsItself: false)
+            },
+        ]
+        let won = await TermAttach.first(places, id: "pane_40", key: TermAttach.key(Self.key, .call), .call, why: { reasons.add($0) })
+        XCTAssertNil(won)
+        XCTAssertEqual(Set(reasons.all.map { String($0.prefix { $0 != ":" }) }), ["10.0.0.2", "10.0.0.3", "iroh"], "\(reasons.all)")
+        XCTAssertTrue(reasons.all.contains("10.0.0.2: no answer in 150 ms"), "\(reasons.all)")
+        XCTAssertTrue(reasons.all.contains("10.0.0.3: couldn't connect: Could not connect to the server."), "\(reasons.all)")
+        XCTAssertTrue(reasons.all.contains { $0.hasPrefix("iroh: ") && $0.contains("at the attach") }, "\(reasons.all)")
+
+        let quiet = CallReasons(), net = FakeCallNet(key: Self.key, pane: "pane_40")
+        net.set("10.0.0.4", .attaches)
+        let attached = await TermAttach.race(DirectInfo(port: 7744, addrs: ["10.0.0.4"]), id: "pane_40", key: TermAttach.key(Self.key, .call),
+                                             .call, mine: [], dial: net.dial, iroh: net.iroh, why: { quiet.add($0) })
+        XCTAssertNotNil(attached)
+        XCTAssertEqual(quiet.all, [], "a path that attached says nothing")
+        attached?.socket.close()
     }
 
     // MARK: - a stand-in node speaking call.md
