@@ -16,7 +16,8 @@
 //!   for anyone talking. Captions and `speaking` are the engine's.
 //! - **To core**, in order, one call at a time: ReportCall with everyone in at each change (the first, with nobody,
 //!   makes the call live), CaptionCall with each final caption once (the engine sends one to every seat), and
-//!   CloseCall with EMPTY when its last person goes or none has come 60 s after the start ([21524]), ERROR when the
+//!   CloseCall with EMPTY when its last person goes or none has come by call.start's `wait_for_people` (60 s unset;
+//!   [21524], VOICE-25), ERROR when the
 //!   engine can't host it, and SHUTDOWN when the node stops. Members are MemberIds, each handle's looked up once
 //!   (GetMember). The hello names the calls hosted here; core ends the rest.
 
@@ -460,7 +461,13 @@ impl Hosted {
         let _ = tx.send(Report::State); // live
         self.mark(&id);
         let me = self.clone();
-        let alone = self.alone;
+        // how long it waits for a person: core's say (10 minutes for an agent's call, VOICE-25), else 60 s
+        let alone = p
+            .wait_for_people
+            .as_option()
+            .map(|d| Duration::from_secs_f64(crate::frames::secs(d).clamp(0.0, 86_400.0)))
+            .filter(|d| !d.is_zero())
+            .unwrap_or(self.alone);
         let waiting = id.clone();
         tokio::spawn(async move {
             tokio::time::sleep(alone).await;
@@ -736,6 +743,11 @@ impl Hosted {
     }
 
     // ------------------------------------------------------------------ agents and the engine
+
+    /// The hosted call a pane is a seat of.
+    pub fn call_of(&self, pane: &str) -> Option<String> {
+        self.panes.lock().unwrap().get(pane).cloned()
+    }
 
     /// An agent's live session joined, on a hosted call's pane (the engine's `agents.join`).
     pub fn agent_joined(&self, pane: &str, handle: &str, live: i64) {
@@ -1359,6 +1371,28 @@ mod tests {
         assert_eq!(close["reason"], json!("END_REASON_ERROR"));
         assert!(close["detail"].as_str().is_some_and(|d| d.contains("no models")), "{close}");
         assert!(r.core.of("CallService.ReportCall").is_empty(), "never live");
+    }
+
+    /// VOICE-25: call.start's wait_for_people is how long a call waits for a person (an agent's call, 10 minutes),
+    /// over the node's own 60 s.
+    #[tokio::test]
+    async fn a_call_waits_for_people_as_long_as_its_start_says() {
+        let r = rig(ALONE);
+        let mut start = start_job();
+        start.params["waitForPeople"] = json!("0.200s");
+        let t = std::time::Instant::now();
+        r.hosted.perform(&start).await;
+        until("empty", || r.core.of("CallService.CloseCall").len() == 1).await;
+        assert!(t.elapsed() >= Duration::from_millis(200), "{:?}", t.elapsed());
+        assert_eq!(r.core.of("CallService.CloseCall")[0]["reason"], json!("END_REASON_EMPTY"));
+
+        let r = rig(Duration::from_millis(50));
+        let mut start = start_job();
+        start.params["waitForPeople"] = json!("600s");
+        r.hosted.perform(&start).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(r.core.of("CallService.CloseCall").is_empty(), "still waiting for a person");
+        assert_eq!(r.hosted.ids(), ["call_7"]);
     }
 
     #[tokio::test]

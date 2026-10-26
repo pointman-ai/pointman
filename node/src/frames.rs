@@ -31,7 +31,9 @@ use serde_json::{json, Map, Value};
 use buffa_types::google::protobuf::{value::Kind as PbKind, Duration, ListValue, Struct, Timestamp};
 
 use crate::proto::{Call, Command, Extension, Hello, Update};
-use crate::types::pointman::v1::{self as pb, frame, node_offer, pane_ctl_frame, pane_frame, term_ctl_frame};
+use crate::types::pointman::v1::{
+    self as pb, call_relay_frame, frame, node_offer, pane_ctl_frame, pane_frame, term_ctl_frame,
+};
 
 type Obj = Map<String, Value>;
 type PbValue = buffa_types::google::protobuf::Value;
@@ -344,6 +346,7 @@ pub fn typed(v: &Value) -> Option<pb::Frame> {
             ..Default::default()
         }
         .into(),
+        "call_relay" => call_relay(v)?.into(),
         _ => return None,
     };
     Some(pb::Frame { kind: Some(kind), ..Default::default() })
@@ -847,6 +850,69 @@ pub fn pane_ctl(v: &Value) -> Option<pb::PaneCtlFrame> {
     Some(out)
 }
 
+/// An agent's live session in a call hosted on another machine (VOICE-23, docs/dev/calls.md "Agents from other
+/// machines"): today's `{t: call_relay, call, agent, op, …its fields flat}`, as core's typed/stream.py reads it.
+pub fn call_relay(v: &Value) -> Option<pb::CallRelayFrame> {
+    use call_relay_frame as cr;
+    let d = v.as_object()?;
+    let mut out = pb::CallRelayFrame {
+        call: id!(CallId, text(d.get("call")?)?).into(),
+        agent: text(d.get("agent")?)?,
+        ..Default::default()
+    };
+    let seq = || int::<i64>(d.get("seq")?);
+    let op: cr::Op = match d.get("op").and_then(Value::as_str)? {
+        "join" => {
+            let mut j = cr::Join::default();
+            if let Some(v) = given(d, "instructions") {
+                j.instructions = Some(text(v)?);
+            }
+            if let Some(v) = given(d, "effort") {
+                j.effort = Some(text(v)?);
+            }
+            j.into()
+        }
+        "joined" => {
+            let mut j = cr::Joined { live: id!(RunId, text(d.get("live")?)?).into(), ..Default::default() };
+            if let Some(v) = given(d, "voice") {
+                j.voice = Some(text(v)?);
+            }
+            if let Some(v) = given(d, "voice_speed") {
+                j.voice_speed = Some(v.as_f64()?);
+            }
+            j.into()
+        }
+        "say" => cr::Say { text: text(d.get("text")?)?, ..Default::default() }.into(),
+        "interrupt" => cr::Interrupt::default().into(),
+        "leave" => cr::Leave::default().into(),
+        "text" => cr::Text { seq: seq()?, text: text_or(d, "text", "")?, ..Default::default() }.into(),
+        "tool" => {
+            cr::Tool { seq: seq()?, name: text(d.get("name")?)?, state: text(d.get("state")?)?, ..Default::default() }
+                .into()
+        }
+        "turn" => cr::Turn {
+            seq: seq()?,
+            text: text_or(d, "text", "")?,
+            interrupted: match d.get("interrupted") {
+                None => false,
+                Some(v) => boolean(v)?,
+            },
+            ..Default::default()
+        }
+        .into(),
+        "left" => {
+            let mut l = cr::Left { seq: seq()?, reason: text(d.get("reason")?)?, ..Default::default() };
+            if let Some(v) = given(d, "error") {
+                l.error = Some(text(v)?);
+            }
+            l.into()
+        }
+        _ => return None,
+    };
+    out.op = Some(op);
+    Some(out)
+}
+
 // ---------------------------------------------------------------- the way out
 
 /// A Frame as today's frame, its fields as today's senders write them; None for a kind or an op this side doesn't
@@ -910,6 +976,7 @@ pub fn today(f: &pb::Frame) -> Option<Value> {
         K::PanesHeld(p) => {
             json!({"t": "panes_held", "ids": p.ids.iter().map(|i| i.value.as_str()).collect::<Vec<_>>()})
         }
+        K::CallRelay(r) => call_relay_out(r)?,
         K::Event(_) => return None,
     })
 }
@@ -1050,6 +1117,60 @@ fn pane_out(f: &pb::PaneFrame) -> Option<Value> {
 
 fn audio_out(a: &pane_ctl_frame::opened::Audio) -> Value {
     json!({"codec": a.codec, "rate": a.rate, "channels": a.channels})
+}
+
+/// A call_relay frame as today's object, as core's typed/stream.py writes it.
+pub fn call_relay_out(r: &pb::CallRelayFrame) -> Option<Value> {
+    use call_relay_frame::Op;
+    let op = r.op.as_ref()?;
+    let mut out = Obj::new();
+    out.insert("t".into(), "call_relay".into());
+    out.insert("call".into(), r.call.value.clone().into());
+    out.insert("agent".into(), r.agent.clone().into());
+    let word = match op {
+        Op::Join(j) => {
+            insert_some(&mut out, "instructions", j.instructions.clone());
+            insert_some(&mut out, "effort", j.effort.clone());
+            "join"
+        }
+        Op::Joined(j) => {
+            out.insert("live".into(), j.live.value.clone().into());
+            insert_some(&mut out, "voice", j.voice.clone());
+            insert_some(&mut out, "voice_speed", j.voice_speed);
+            "joined"
+        }
+        Op::Say(x) => {
+            out.insert("text".into(), x.text.clone().into());
+            "say"
+        }
+        Op::Interrupt(_) => "interrupt",
+        Op::Leave(_) => "leave",
+        Op::Text(x) => {
+            out.insert("seq".into(), x.seq.into());
+            out.insert("text".into(), x.text.clone().into());
+            "text"
+        }
+        Op::Tool(x) => {
+            out.insert("seq".into(), x.seq.into());
+            out.insert("name".into(), x.name.clone().into());
+            out.insert("state".into(), x.state.clone().into());
+            "tool"
+        }
+        Op::Turn(x) => {
+            out.insert("seq".into(), x.seq.into());
+            out.insert("text".into(), x.text.clone().into());
+            out.insert("interrupted".into(), x.interrupted.into());
+            "turn"
+        }
+        Op::Left(x) => {
+            out.insert("seq".into(), x.seq.into());
+            out.insert("reason".into(), x.reason.clone().into());
+            insert_some(&mut out, "error", x.error.clone());
+            "left"
+        }
+    };
+    out.insert("op".into(), word.into());
+    Some(Value::Object(out))
 }
 
 fn pane_ctl_out(f: &pb::PaneCtlFrame) -> Option<Value> {

@@ -15,21 +15,23 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import tempfile
 import time
 from pathlib import Path
 
-from google.protobuf import json_format
+from google.protobuf import duration_pb2, json_format
 
 from pointman.v1 import blocks_pb2, calls_pb2, calls_service_pb2 as cs, ids_pb2, jobs_pb2
 
 from ..env import env
-from ..server import board, node_binding, permissions
+from ..server import audit, board, node_binding, permissions
 from ..server import db as core_db
 from ..server.v1.common import ApiError, encode
 from . import blockrows, convert, jobparams
-from .routes import Call
+from .routes import Call, kind_of
 
+log = logging.getLogger(__name__)
 C = calls_pb2.Call
 STATES = {"starting": C.STATE_STARTING, "live": C.STATE_LIVE, "ended": C.STATE_ENDED}
 REASONS = {"ended": C.END_REASON_ENDED, "empty": C.END_REASON_EMPTY, "error": C.END_REASON_ERROR,
@@ -41,6 +43,8 @@ CAPTION_GRACE = 60      # seconds after its end a call still takes captions, int
 CARD_BYTES = 32_000     # the transcript's lines on the card at most (a post is at most 64 KiB): the latest that fit
 CARD_SHOWN = 12         # lines shown before "Show all"
 DEFAULT_MACHINE = "mac-m4"
+PERSON_WAIT = 60        # seconds a call waits with no person in it before its node closes it EMPTY (call.start)
+AGENT_WAIT = 600        # an agent's call waits longer for a person to come (VOICE-25)
 
 
 def call_id(n: int) -> str:
@@ -153,6 +157,10 @@ def end(c, row, reason: str, *, by: int | None = None, detail: str | None = None
         c.execute("UPDATE requests SET status = 'cancelled', message = ?, updated_at = ? WHERE id = ? AND status = 'queued'",
                   (f"the call ended ({reason})", t, row["start_job"]))
     transcript(c, row["id"], ctx)
+    unasked(c, row)
+    relay = getattr(getattr(ctx, "streams", None), "calls", None) if ctx is not None else None
+    if relay is not None:
+        relay.ended(call_id(row["id"]))     # its relayed agents' sessions leave (call_relay.py, VOICE-23)
 
 
 def ended_conflict(row) -> ApiError:
@@ -295,6 +303,13 @@ def tick(c, off_since, ctx=None) -> int:
     rows = c.execute("""SELECT k.*, r.status AS job_status, r.message AS job_message FROM calls k
                         LEFT JOIN requests r ON r.id = k.start_job WHERE k.state <> 'ended'""").fetchall()
     for row in rows:
+        if row["state"] == "live" and row["starter_waits"] and not running(c, row["started_by"]):
+            with core_db.transaction(c):     # an agent's own call: its seat joins now its run has ended (VOICE-25)
+                if c.execute("UPDATE calls SET starter_waits = false WHERE id = ? AND starter_waits RETURNING id",
+                             (row["id"],)).fetchone() is not None:
+                    queue(c, row, "call.invite", jobs_pb2.CallInviteParams(
+                        call=ids_pb2.CallId(value=call_id(row["id"])), agents=[handle_of(c, row["started_by"])]),
+                        row["started_by"], handle_of(c, row["started_by"]))
         reason = detail = None
         if row["state"] == "starting" and row["job_status"] in ("queued", None) and now - row["started_at"] >= START_WAIT:
             reason, detail = "error", f"no node on {row['machine']} took the call in {START_WAIT} s"
@@ -365,23 +380,93 @@ def StartCall(req: cs.StartCallRequest, x: Call) -> cs.StartCallResponse:
             raise ApiError(409, "conflict", "this thread has a call going: join it",
                            more={"call": json_format.MessageToDict(calls_pb(c, [live])[0])})
         agents = agents_of(x, req.agents, "agents")
+        by_agent = kind_of(x.p) == 2
+        waits = False
+        if by_agent:     # an agent's own call (VOICE-25): one at a time, and its own seat first
+            own = c.execute("SELECT * FROM calls WHERE started_by = ? AND state <> 'ended' ORDER BY id DESC LIMIT 1",
+                            (x.p.member_id,)).fetchone()
+            if own is not None:
+                raise ApiError(409, "conflict", "you have a call going: end it first",
+                               more={"call": json_format.MessageToDict(calls_pb(c, [own])[0])})
+            me = c.execute("SELECT * FROM members WHERE id = ?", (x.p.member_id,)).fetchone()
+            agents = [me, *(a for a in agents if a["id"] != me["id"])]
+            waits = running(c, me["id"])     # it joins once the run it's in now ends (tick sends call.invite)
         machine = (req.machine.value if req.HasField("machine") else None) \
             or next((m for a in agents if (m := permissions.machine_of(a))), None) or machine_default()
         t = core_db.now()
         cid = c.execute("""INSERT INTO calls (workspace_id, thread_id, channel_id, machine, started_by, started_at,
-                                              updated_at, agents) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                                              updated_at, agents, starter_waits)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS BIGINT) <> 0) RETURNING id""",
                         (x.w.id, root["id"], root["channel_id"], machine, x.p.member_id, t, t,
-                         json.dumps([a["id"] for a in agents]))).fetchone()[0]
+                         json.dumps([a["id"] for a in agents]), waits)).fetchone()[0]
         mid = board.post(c, root["channel_id"], x.p.member_id, f"📞 {name_of(c, x.p.member_id)} started a call",
                          thread_id=root["id"])
         c.execute("INSERT INTO call_posts (post_id, call_id) VALUES (?, ?)", (mid, cid))
         row = c.execute("SELECT * FROM calls WHERE id = ?", (cid,)).fetchone()
+        joining = [a["handle"] for a in agents if not (waits and a["id"] == x.p.member_id)]
         job = queue(c, row, "call.start", jobs_pb2.CallStartParams(
             call=ids_pb2.CallId(value=call_id(cid)), workspace=ids_pb2.WorkspaceId(value=encode("workspace", x.w.id)),
-            thread=ids_pb2.ThreadId(value=encode("thread", root["id"])), agents=[a["handle"] for a in agents],
-            started_by=x.p.handle), x.p.member_id, x.p.handle)
+            thread=ids_pb2.ThreadId(value=encode("thread", root["id"])), agents=joining, started_by=x.p.handle,
+            wait_for_people=duration_pb2.Duration(seconds=AGENT_WAIT if by_agent else PERSON_WAIT)),
+            x.p.member_id, x.p.handle)
         c.execute("UPDATE calls SET post_id = ?, start_job = ? WHERE id = ?", (mid, job, cid))
+        audit.by(c, x.p, "call.start", call_id(cid), {"thread": encode("thread", root["id"]), "machine": machine,
+                                                       "agents": [a["handle"] for a in agents],
+                                                       "by": "agent" if by_agent else "person"}, x.w.id)
+        if by_agent:
+            asked(c, row, root, mid)
     return answer(x, cs.StartCallResponse, row)
+
+
+def running(c, member_id: int) -> bool:
+    """A run of theirs going now: an agent in one joins a call only once it ends (a live session is a run too)."""
+    return c.execute("SELECT 1 FROM agent_runs WHERE member_id = ? AND status IN ('running', 'cancelling') LIMIT 1",
+                     (member_id,)).fetchone() is not None
+
+
+def handle_of(c, member_id: int) -> str:
+    return c.execute("SELECT handle FROM members WHERE id = ?", (member_id,)).fetchone()[0]
+
+
+def record_id(call: int) -> str:
+    """An agent's call's line on Needs you (needs.py's core prefix)."""
+    return f"core/calls/call_{call}"
+
+
+def asked(c, row, root, card: int) -> None:
+    """An agent's call on Needs you for the thread's people (VOICE-25), with Join: the people in a DM, else those who
+    posted in the thread, else the workspace's owners. Gone when the call ends."""
+    from ..server import decisions, needs
+
+    ch = c.execute("SELECT * FROM channels WHERE id = ?", (row["channel_id"],)).fetchone()
+    if ch["kind"] == "dm":
+        people = [r[0] for r in c.execute("""SELECT m.handle FROM channel_members cm JOIN members m ON m.id = cm.member_id
+                                             WHERE cm.channel_id = ? AND m.kind = 'human' ORDER BY m.handle""", (ch["id"],))]
+    else:
+        people = [r[0] for r in c.execute("""SELECT DISTINCT m.handle FROM messages p JOIN members m ON m.id = p.author_id
+                                             WHERE (p.id = ? OR p.thread_id = ?) AND p.deleted = 0 AND m.kind = 'human'
+                                             ORDER BY m.handle""", (root["id"], root["id"]))]
+        people = people or [o["handle"] for o in permissions.owners(c, row["workspace_id"])]
+    if not people:
+        return
+    title = (root["title"] or "").strip() or "a thread"
+    raw = {"id": record_id(row["id"]), "state": "blocked", "app": "pointman",
+           "title": f"@{handle_of(c, row['started_by'])} started a call in “{title}”"[:180],
+           "msg": "Join it from its card in the thread.", "for": people[:64],
+           "action": {"label": "Join", "open": f"pointman://thread/{root['id']}?post={card}"}}
+    try:
+        decisions.refresh(c, sorted(needs.put_one(c, row["workspace_id"], "core", raw, "core")))
+    except needs.Refused as e:          # the call goes on: only its line on Needs you is missing
+        log.warning("calls: call_%d isn't on Needs you: %s", row["id"], e.message)
+
+
+def unasked(c, row) -> None:
+    """Its line on Needs you, gone with the call."""
+    from ..server import decisions, needs
+
+    rid = record_id(row["id"])
+    if c.execute("SELECT 1 FROM needs_records WHERE workspace_id = ? AND id = ?", (row["workspace_id"], rid)).fetchone():
+        decisions.refresh(c, sorted(needs.clear(c, row["workspace_id"], rid, "core")))
 
 
 def JoinCall(req: cs.JoinCallRequest, x: Call) -> cs.JoinCallResponse:
@@ -489,7 +574,10 @@ def EndCall(req: cs.EndCallRequest, x: Call) -> cs.EndCallResponse:
         row = seen(x, req.call.value)
         if row["state"] == "ended":
             raise ended_conflict(row)
-        if row["started_by"] != x.p.member_id and x.c.execute(
+        if kind_of(x.p) == 2:      # an agent ends only its own call (VOICE-25)
+            if row["started_by"] != x.p.member_id:
+                raise ApiError(403, "forbidden", "an agent ends only a call it started")
+        elif row["started_by"] != x.p.member_id and x.c.execute(
                 "SELECT 1 FROM call_members WHERE call_id = ? AND member_id = ?", (row["id"], x.p.member_id)).fetchone() is None:
             raise ApiError(403, "forbidden", "only someone in the call, or whoever started it, ends it")
         end(x.c, row, "ended", by=x.p.member_id, ctx=x.ctx)

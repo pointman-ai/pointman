@@ -135,6 +135,8 @@ struct State {
     config: Option<mpsc::UnboundedSender<Value>>,
     /// Where `themes` frames go: the person's own themes changed (themes.rs, MB-382).
     themes: Option<mpsc::UnboundedSender<Value>>,
+    /// Where `call_relay` frames go: agents' live sessions in calls across machines (callrelay.rs, VOICE-23).
+    call_relay: Option<mpsc::UnboundedSender<pb::CallRelayFrame>>,
 }
 
 /// Who this node is, and where core is.
@@ -261,6 +263,24 @@ impl Stream {
     /// From now on `pane` and `pane_ctl` frames from core go to `sink`.
     pub fn take_pane_frames(&self, sink: mpsc::UnboundedSender<Value>) {
         self.state.lock().unwrap().panes = Some(sink);
+    }
+
+    /// From now on `call_relay` frames from core go to `sink` (callrelay.rs, VOICE-23).
+    pub fn take_call_relay(&self, sink: mpsc::UnboundedSender<pb::CallRelayFrame>) {
+        self.state.lock().unwrap().call_relay = Some(sink);
+    }
+
+    /// A `call_relay` frame up to core, when the stream is up; false when it isn't.
+    pub fn send_call_relay(&self, f: pb::CallRelayFrame) -> bool {
+        let frame = encode(f);
+        let st = self.state.lock().unwrap();
+        let Some(tx) = st.tx.as_ref() else { return false };
+        let n = frame.len();
+        let sent = tx.send(frame).is_ok();
+        if sent {
+            self.queued.fetch_add(n, Ordering::Relaxed);
+        }
+        sent
     }
 
     /// From now on `config` frames from core (the person's app settings changed) go to `sink`.
@@ -709,6 +729,15 @@ impl Stream {
                 }
                 None => warn!("a cancel whose id ({}) isn't a job's", c.id.value),
             },
+            K::CallRelay(r) => {
+                let sink = self.state.lock().unwrap().call_relay.clone();
+                match sink {
+                    Some(sink) => {
+                        let _ = sink.send(pb::CallRelayFrame::clone(r));
+                    }
+                    None => debug!("a call_relay frame, but nobody here takes them"),
+                }
+            }
             K::Error(e) => warn!("core: {}", e.message),
             K::NodeWelcome(_) => debug!("a second welcome"),
             _ => debug!("ignoring a frame that isn't the node's"),

@@ -533,6 +533,9 @@ pub struct LiveJoin {
     pub agent: String,
     pub pane: String,
     pub thread: u64,
+    /// The call: a hosted call's, beside its pane; alone, a call hosted on another machine (VOICE-23), whose
+    /// session core's live route makes for the call instead of a pane.
+    pub call: Option<String>,
     pub instructions: Option<String>,
     pub effort: Option<String>,
 }
@@ -1564,7 +1567,7 @@ impl Waker {
         if let Some(run) = self.runs.has(&handle) {
             return Err(format!("@{handle} has run {run} going: it can join once that ends"));
         }
-        let answer = self.live_run(&handle, &j.pane, j.thread).await?;
+        let answer = self.live_run(&handle, &j).await?;
         let voice = answer["voice"].as_str().filter(|v| !v.is_empty()).map(str::to_string);
         let voice_speed = answer["voice_speed"].as_f64();
         let wake = parse_live(&answer)?;
@@ -1579,8 +1582,13 @@ impl Waker {
     }
 
     /// Core's run for the agent's live session, and what a wake for it carries.
-    async fn live_run(&self, handle: &str, pane: &str, thread: u64) -> Result<Value, String> {
-        let body = serde_json::value::to_raw_value(&json!({"pane": pane, "thread": thread})).expect("always encodes");
+    async fn live_run(&self, handle: &str, j: &LiveJoin) -> Result<Value, String> {
+        // a call hosted on another machine names the call alone (VOICE-23): a pane and a call together are refused
+        let ask = match (&j.call, j.pane.is_empty()) {
+            (Some(call), true) => json!({"call": call}),
+            _ => json!({"pane": j.pane, "thread": j.thread}),
+        };
+        let body = serde_json::value::to_raw_value(&ask).expect("always encodes");
         let mut query = Map::new();
         query.insert("machine".into(), json!(self.opts.relay.machine));
         let path = format!("/v1/node/agents/{handle}/live");
@@ -1664,9 +1672,10 @@ impl Waker {
         self.started(&wake.handle, &wake.session_id, &wake.client, wake.thread, &folder);
         self.keep();
         let how = if wake.resume { "resumed" } else { "new" };
+        let place = if j.pane.is_empty() { j.call.clone().unwrap_or_default() } else { j.pane.clone() };
         info!(
-            "agents.join: @{} ({how}) joined the call in {} as {}, pid {pid} (run {}, thread {})",
-            wake.handle, j.pane, wake.client, wake.run_id, wake.thread
+            "agents.join: @{} ({how}) joined the call in {place} as {}, pid {pid} (run {}, thread {})",
+            wake.handle, wake.client, wake.run_id, wake.thread
         );
         Ok(())
     }

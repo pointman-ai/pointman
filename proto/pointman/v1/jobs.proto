@@ -1009,6 +1009,9 @@ message CallStartParams {
   repeated string agents = 3;
   // Who started it, by handle.
   string started_by = 4;
+  // How long it stays up with no person in it before the node closes it EMPTY: 60 s when a person started it,
+  // 10 minutes when an agent did (VOICE-25). Unset: 60 s.
+  optional google.protobuf.Duration wait_for_people = 6;
 }
 
 // call.invite: bring more agents into a call it hosts.
