@@ -358,7 +358,8 @@ struct TraceNavigator: View {
             }
             Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1).monospacedDigit()
             if !agents.isEmpty, bars == nil {                              // a running row's bars name its agents
-                Text(agents.map { "@\($0)" }.joined(separator: " ")).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                Text(NamedLinks.linked(agents.map { "@\($0)" }.joined(separator: " "), agents.map { ("@" + $0, Ref.member($0)) }))   // each opens (MB-660)
+                    .font(.caption).foregroundStyle(.tertiary).lineLimit(1)
             }
             if let bars {
                 TraceBars(trace: bars, width: wide && opened != nil ? 320 : max(width - Space.m * 2, 200)).padding(.top, 2)

@@ -1028,16 +1028,16 @@ struct WorkflowSwitchOnSummary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.m) {
             Text("Switch on \(editor.title)?").font(.title3.weight(.semibold))
-            Text(editor.accepting
+            Text(WorkflowValueLinks.linked(editor.accepting
                  ? "This is @\(editor.savedBy ?? "an agent")'s draft. Every step, with a sample event; switched on, it runs as you."
-                 : "Every step, with a sample event. Switched on, it runs as you.")
+                 : "Every step, with a sample event. Switched on, it runs as you."))
                 .font(.callout).foregroundStyle(.secondary)
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.s) {
                     ForEach(Array(editor.stepLines.enumerated()), id: \.offset) { n, line in
                         HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                             Text("\(n + 1).").font(.callout.monospacedDigit()).foregroundStyle(.secondary).frame(width: 24, alignment: .trailing)
-                            Text(line).font(.callout).textSelection(.enabled)
+                            Text(WorkflowValueLinks.linked(line)).font(.callout).textSelection(.enabled)   // its @agents and ids open (MB-660)
                         }
                         .accessibilityIdentifier("workflow-summary-step-\(n + 1)")
                     }

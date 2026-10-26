@@ -59,7 +59,7 @@ struct PaneCallView: View {
                     }
                 }
                 if let note {
-                    Text(note).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Text(NamedLinks.linked(note, named)).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity).padding(.vertical, Space.xs).padding(.horizontal, Space.l)
                         .accessibilityIdentifier("call-note")
                 }
@@ -120,6 +120,12 @@ struct PaneCallView: View {
         return nil
     }
 
+    /// the people in it and its machine, as its note names them, each opening its own (MB-660)
+    private var named: [(String, URL)] {
+        faces.map { (TodayText.member($0.handle, in: model)?.name ?? "@" + $0.handle, Ref.member($0.handle)) }
+            + [(feed.machine, Ref.machine(feed.machine))]
+    }
+
     /// Mute and hand: on the direct path at once (the node hears it first), and on core (UpdateCallMember), so every
     /// device and the call's card know.
     private func mute() {
@@ -172,7 +178,7 @@ struct CallStatus: View {
             HStack(spacing: Space.s) {
                 Circle().fill(dot).frame(width: 8, height: 8)
                 Text(feed.room.ended == nil ? (feed.path == nil ? "Call" : "Live") : "Ended").font(.callout.weight(.semibold))
-                Text(feed.room.ended == nil ? feed.line(now: context.date) : "")
+                Text(feed.room.ended == nil ? NamedLinks.linked(feed.line(now: context.date), [(feed.machine, Ref.machine(feed.machine))]) : AttributedString())
                     .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 if transcribed, feed.room.ended != nil {      // ended: no dot that says it's recording (loupe [21612])
@@ -272,9 +278,11 @@ struct CallFace: View {
                 .scaleEffect(member.speaking ? 1.04 : 1)
                 .animation(.smooth(duration: 0.2), value: member.speaking)
                 .animation(.smooth(duration: 0.2), value: hand)
-            Text(isMe ? "You" : name).font(.caption.weight(member.speaking ? .semibold : .regular))
-                .foregroundStyle(member.speaking ? .primary : .secondary)
-                .lineLimit(1)
+            RefLink(Ref.member(member.handle)) {                    // their profile (MB-660)
+                Text(isMe ? "You" : name).font(.caption.weight(member.speaking ? .semibold : .regular))
+                    .foregroundStyle(member.speaking ? .primary : .secondary)
+                    .lineLimit(1)
+            }
                 .frame(maxWidth: size + 24)
         }
         .accessibilityElement(children: .combine)
@@ -315,7 +323,8 @@ struct CallCaptions: View {
     }
 
     private func line(_ c: CallRoom.Caption) -> some View {
-        let who = c.handle == me ? "You" : (TodayText.member(c.handle, in: model)?.name ?? c.handle)
+        var who = AttributedString(c.handle == me ? "You" : (TodayText.member(c.handle, in: model)?.name ?? c.handle))
+        who.link = Ref.member(c.handle)                             // the speaker's profile (MB-660)
         return (Text(who).fontWeight(.semibold).foregroundStyle(.primary) + Text("  ")
                 + Text(c.text + (c.cut ? " —" : "")).foregroundStyle(c.final ? .primary : .secondary))
             .font(.body)
@@ -338,7 +347,8 @@ struct CallShown: View {
                     ForEach(shown) { s in
                         VStack(alignment: .leading, spacing: Space.xs) {
                             if let by = s.handle {
-                                Text(by == me ? "You showed" : "\(TodayText.member(by, in: model)?.name ?? by) is showing")
+                                let name = by == me ? "You" : TodayText.member(by, in: model)?.name ?? by
+                                Text(NamedLinks.linked(by == me ? "You showed" : "\(name) is showing", [(name, Ref.member(by))]))
                                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                             }
                             PaneBlocksView(blocks: PaneBlocks.decode(.array([s.block])).blocks, enabled: true) { _ in }
@@ -542,7 +552,7 @@ struct CallTranscript: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.m) {
                 if let card {
-                    if !card.body.isEmpty { Text(LocalizedStringKey(card.body)).font(.body).textSelection(.enabled) }
+                    if !card.body.isEmpty { MessageText(text: card.body, channel: card.channelId) }     // its refs open, as a post's (MB-660)
                     if let components = card.components { PostComponentsView(components: components) }
                 }
                 if card?.components == nil {

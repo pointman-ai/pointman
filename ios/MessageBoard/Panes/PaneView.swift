@@ -25,7 +25,7 @@ struct PaneView: View {
                 .opacity(dim && pane.format != .blocks ? 0.6 : 1)
                 .allowsHitTesting(live || pane.format == .blocks)
             if let note {
-                Text(note)
+                Text(NamedLinks.linked(note, pane.machine.map { [($0, Ref.machine($0))] } ?? []))   // its machine opens (MB-660)
                     .font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
@@ -74,7 +74,8 @@ struct PaneView: View {
     private var opening: some View {
         VStack(spacing: 8) {
             MarkLoader()
-            Text(pane.title ?? "Opening \(pane.ext)…").font(.callout).foregroundStyle(.secondary)
+            Text(pane.title.map(AttributedString.init) ?? NamedLinks.linked("Opening \(pane.ext)…", [(pane.ext, Ref.ext(pane.ext))]))
+                .font(.callout).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .transition(.opacity)
@@ -171,8 +172,15 @@ struct PaneGroupView: View {
                         ForEach(read.indices, id: \.self) { i in                // an away machine's pane has no id
                             let r = read[i]
                             VStack(alignment: .leading, spacing: Space.s) {
-                                Label(r.pane.machine ?? "A machine", systemImage: "desktopcomputer")
-                                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                if let machine = r.pane.machine {                   // its machine's page (MB-660)
+                                    RefLink(Ref.machine(machine)) {
+                                        Label(machine, systemImage: "desktopcomputer")
+                                            .font(.caption.weight(.semibold)).foregroundStyle(Tone.new)
+                                    }
+                                } else {
+                                    Label("A machine", systemImage: "desktopcomputer")
+                                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                }
                                 PaneBlocksView(blocks: r.blocks, enabled: enabled && r.pane.phase.takesInput, revision: r.pane.revision,
                                                refusal: r.pane.refusal) { [pane = r.pane] in pane.send($0) }
                                     .environment(\.paneScrolls, false)

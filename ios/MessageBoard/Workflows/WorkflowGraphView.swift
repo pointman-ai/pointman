@@ -686,7 +686,8 @@ struct WorkflowNodeDetails: View {
                 Text(kind(p)).font(.caption).foregroundStyle(.secondary)
             }
             ForEach(Array(fills(p).enumerated()), id: \.offset) { _, line in
-                Text(line).font(.callout).foregroundStyle(.secondary).padding(.leading, 14)
+                Text(WorkflowValueLinks.linked(line, handle: p.type == "handle"))
+                    .font(.callout).foregroundStyle(.secondary).padding(.leading, 14)
             }
         }
         .accessibilityElement(children: .combine)
@@ -976,4 +977,43 @@ struct WorkflowGraphPanel: View {
 
     static var on = false
     static var seen: Seen?
+}
+
+/// What a node's details name opens it (MB-660): a run, a post, a thread, a call, a job, a terminal, a pane or an
+/// approval by its id, someone by their @handle, and a handle field's value as written ("= james").
+enum WorkflowValueLinks {
+    private static let ids = /\b(run|post|thr|call|job|term|pane|apr)_\d+\b/
+    private static let handles = /@[A-Za-z0-9][A-Za-z0-9_-]*/
+
+    static func linked(_ line: String, handle: Bool = false) -> AttributedString {
+        var names: [(String, URL)] = []
+        for m in line.matches(of: ids) {
+            let id = String(m.output.0)
+            if let url = url(id) { names.append((id, url)) }
+        }
+        for m in line.matches(of: handles) { names.append((String(m.output), Ref.member(String(m.output)))) }
+        if handle, line.hasPrefix("= ") {
+            let value = line.dropFirst(2).trimmingCharacters(in: .whitespaces)
+            if !value.isEmpty, !value.hasPrefix("@"), value.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9_-]*/) != nil {
+                names.append((value, Ref.member(value)))
+            }
+        }
+        return NamedLinks.linked(line, names)
+    }
+
+    /// an id's address, as the board's links have them (thread 22629 [22754])
+    static func url(_ id: String) -> URL? {
+        guard let cut = id.firstIndex(of: "_"), let n = Int(id[id.index(after: cut)...]) else { return nil }
+        switch id[..<cut] {
+        case "run": return Ref.run(id)
+        case "post": return URL(string: "pointman://message/\(n)")
+        case "thr": return Ref.thread(n)
+        case "call": return Ref.call(id)
+        case "term": return Ref.terminal(id)
+        case "pane": return Ref.pane(id)
+        case "job": return URL(string: "pointman://job/\(id)")
+        case "apr": return URL(string: "pointman://approval/\(id)")
+        default: return nil
+        }
+    }
 }

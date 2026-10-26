@@ -142,7 +142,7 @@ struct PaneTraceView: View {
         VStack(alignment: .leading, spacing: Space.m) {
             HStack(spacing: Space.s) {
                 Image(systemName: "sparkle").foregroundStyle(Tone.working)
-                (Text("Trace ").fontWeight(.semibold) + Text(trace.title).foregroundStyle(.secondary))
+                (Text("Trace ").fontWeight(.semibold) + Text(trace.titleLinked).foregroundStyle(.secondary))
                     .lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: Space.s)
                 TraceStatePill(live: trace.state == .live)
@@ -843,7 +843,8 @@ struct TraceRowView: View, Equatable {
     @ViewBuilder private var icon: some View {
         let l = look
         if let agent = l.agent {
-            HandleAvatar(handle: agent, size: 20)
+            RefLink(Ref.member(agent)) { HandleAvatar(handle: agent, size: 20) }     // the agent's profile (MB-660)
+                .help("Open @\(agent)")
         } else {
             Image(systemName: l.symbol)
                 .font(.caption.weight(.semibold))
@@ -984,8 +985,12 @@ private struct TraceCard: View {
                     .background(LookSurface(), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(LookEdge()))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(span.name).font(.headline).lineLimit(1)
-                    Text(TraceText.kind(span)).font(.caption).foregroundStyle(.secondary)
+                    if let url = span.link {                        // the run's page, the agent's profile (MB-660)
+                        RefLink(url) { Text(span.name).font(.headline).foregroundColor(Tone.new).lineLimit(1) }
+                    } else {
+                        Text(span.name).font(.headline).lineLimit(1)
+                    }
+                    Text(NamedLinks.linked(TraceText.kind(span), span.named)).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: Space.s)
                 state(running)
@@ -1175,5 +1180,39 @@ private struct TraceCompact: View {
         .buttonStyle(.plain).clickable()
         .disabled(trace.thread == nil)
         .accessibilityIdentifier("trace-compact")
+    }
+}
+
+// MB-660: what a trace names opens it: its thread, a run's page, an agent's profile, the machine it ran on.
+extension PaneTrace {
+    /// its thread's number: `thr_21420` or `21420`
+    var threadNumber: Int? { thread.flatMap { Int($0.drop(while: { !$0.isNumber })) } }
+
+    /// its title, a link to its thread when it has one
+    var titleLinked: AttributedString {
+        var out = AttributedString(title)
+        if let n = threadNumber { out.link = Ref.thread(n) }
+        return out
+    }
+}
+
+extension PaneTrace.Span {
+    /// what its name opens: a run's page (span `r:5220` is run_5220), an agent's or a sub-agent's profile
+    var link: URL? {
+        switch kind {
+        case .run:
+            guard id.hasPrefix("r:"), let n = Int(id.dropFirst(2)) else { return nil }
+            return Ref.run("run_\(n)")
+        case .agent, .task: return agent.map { Ref.member($0) }
+        case .llm, .tool: return nil
+        }
+    }
+
+    /// the agent and the machine its kind line names ("Run · @pm-cli · on mac-m4"), each opening its own
+    var named: [(String, URL)] {
+        var out: [(String, URL)] = []
+        if let agent { out.append(("@" + agent, Ref.member(agent))) }
+        if let machine { out.append((machine, Ref.machine(machine))) }
+        return out
     }
 }
