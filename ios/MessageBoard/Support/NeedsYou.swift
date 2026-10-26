@@ -147,7 +147,10 @@ struct NeedsRecordRow: View {
     }
 
     @ViewBuilder private var placeLabel: some View {
-        if !place.isEmpty {
+        if let workflow = WorkflowRefs.workflow(of: record) {      // a workflow's card: its chip, which opens it (MB-657)
+            WorkflowChip(look: WorkflowStates.shared.look(workflow), written: workflow, url: WorkflowRefs.url(workflow))
+                .task { await WorkflowStates.shared.refresh(model?.api) }
+        } else if !place.isEmpty {
             Label(place, systemImage: record.machine == nil ? "person.crop.circle" : "desktopcomputer")
                 .labelStyle(.titleAndIcon)
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)

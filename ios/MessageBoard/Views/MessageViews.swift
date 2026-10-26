@@ -88,7 +88,8 @@ struct MessageText: View {
                            tasks: Set<String> = TaskRefs.keys,
                            channel: (Int) -> String? = BoardLinks.channelName,
                            person: (String) -> Bool = MentionLinks.known) -> AttributedString {
-        let board = BoardLinks.linkify(linkify(text, titles: titles), thread: thread, here: here, channel: channel)
+        let board = WorkflowRefs.linkify(BoardLinks.linkify(linkify(text, titles: titles), thread: thread, here: here, channel: channel),
+                                         run: WorkflowStates.workflow(ofRun:))     // flow_12 and its links as its pill (MB-657)
         let linked = TaskRefs.linkify(ThreadRefs.linkify(GitHubLinks.linkify(ExtensionLinks.linkify(BareLinks.linkify(board), rules: links))),
                                       keys: tasks)
         let bolded = MentionLinks.linkify(linked, known: person)     // @names bold, opening their profiles (MB-610)

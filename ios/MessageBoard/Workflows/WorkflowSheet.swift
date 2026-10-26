@@ -1309,6 +1309,26 @@ struct WorkflowLogPage: View {
     @State private var graphState = WorkflowGraphState()
 
     var body: some View {
+        ScrollViewReader { proxy in
+            log
+                .onChange(of: shown, initial: true) { _, run in    // the run a link asked for (MB-657): there, unfolded
+                    guard let run else { return }
+                    open.insert(run)
+                    if editor.traces[run] != nil { picked = run }
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(150))      // laid out first
+                        withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo("workflow-run-\(run)", anchor: .top) }
+                    }
+                }
+        }
+    }
+
+    /// the run a link asked for, once the Log has it
+    private var shown: Int? {
+        editor.runShown.flatMap { n in editor.runs.contains { $0.id == n } ? n : nil }
+    }
+
+    private var log: some View {
         VStack(alignment: .leading, spacing: Space.m) {
             Text(summary).font(.callout).foregroundStyle(.secondary).accessibilityIdentifier("workflow-log-summary")
             if editor.runs.isEmpty {
@@ -1385,6 +1405,10 @@ struct WorkflowLogPage: View {
         .padding(Space.m)
         .background(.background.opacity(0.7), in: RoundedRectangle(cornerRadius: Radius.card))
         .overlay(alignment: .leading) { if run.failed { Rectangle().fill(Tone.needsYou).frame(width: 3) } }
+        .overlay {          // the run its link opened
+            if editor.runShown == run.id { RoundedRectangle(cornerRadius: Radius.card).stroke(Tone.working, lineWidth: 2) }
+        }
+        .id("workflow-run-\(run.id)")
         .accessibilityIdentifier("workflow-run-\(run.id)")
     }
 

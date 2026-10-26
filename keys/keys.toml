@@ -799,6 +799,13 @@ doc = "Open the selected post's task card, when it's about one (its chip says wh
 on = ["mac"]
 
 [[action]]
+id = "post.workflow"
+name = "Open Its Workflow"
+keys = ["w"]
+doc = "Open the workflow the selected post links to (its first, when it links several) in the Workflows panel, as a click on its chip does"
+on = ["mac"]
+
+[[action]]
 id = "post.author"
 name = "Open Its Author"
 keys = ["p"]

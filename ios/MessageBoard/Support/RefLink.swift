@@ -5,6 +5,11 @@ import SwiftUI
 // object", and [18717]). `Ref` gives each kind its pointman:// link, the ones AppModel.route(for:) reads,
 // and RefLink opens one as the app opens any link: through openURL, so a task, a person, a post, a
 // thread or a file goes where a post's link to it goes, on every device. Shared with the Mac.
+//
+// MB-660 (James, thread 22216 [22626]: "every place in the ui that references an object, including in chat messages,
+// should be clickable to go to that thing"): every kind a person can open has one address (thread 22629 [22754]), a
+// RefChip draws one with its state (a glyph, its label, a word, a tint), and a RefTarget is one in a row's menu or in
+// the selection's ⌥⌘L (refTargets, RefSelection.swift). AppModel.look(…) says what each is now, from what the app holds.
 
 /// The board's links to its objects, as AppModel.route(for:) reads them.
 enum Ref {
@@ -25,15 +30,71 @@ enum Ref {
     /// pointman://asset/12: a file, at its latest version.
     static func asset(_ id: Int) -> URL { link("asset", String(id)) }
 
+    /// pointman://channel/3: a channel's threads.
+    static func channel(_ id: Int) -> URL { link("channel", String(id)) }
+
+    /// pointman://project/MB: a project's board, by its key; ?milestone=milestone_3, ?sprint=sprint_2 or ?label=NAME,
+    /// its board filtered to them (ProjectFilter).
+    static func project(_ key: String, milestone: String? = nil, sprint: String? = nil, label: String? = nil) -> URL {
+        link("project", key, query: ProjectFilter(milestone: milestone, sprint: sprint, label: label).query)
+    }
+
+    /// pointman://machine/mac-m4: a machine and its node, by the machine's name (`node/NAME` went, with no alias).
+    static func machine(_ name: String) -> URL { link("machine", name) }
+
+    /// pointman://run/run_5611: an agent's run (never run/5611).
+    static func run(_ id: String) -> URL { link("run", prefixed("run", id)) }
+
+    /// pointman://extension/youtube: an extension, by its bare id (ExtensionId; no publisher).
+    static func ext(_ id: String) -> URL { link("extension", id) }
+
+    /// pointman://pane/pane_7: an open panel on a device.
+    static func pane(_ id: String) -> URL { link("pane", prefixed("pane", id)) }
+
+    /// pointman://workflow/flow_12, a run of it with ?run=flowrun_3 (WorkflowRefs, MB-657).
+    static func workflow(_ id: String, run: Int? = nil) -> URL { WorkflowRefs.url(id, run: run) }
+
+    /// pointman://call/call_5
+    static func call(_ id: String) -> URL { link("call", prefixed("call", id)) }
+
+    /// pointman://job/job_9
+    static func job(_ id: String) -> URL { link("job", prefixed("job", id)) }
+
+    /// pointman://approval/apr_4
+    static func approval(_ id: String) -> URL { link("approval", prefixed("apr", id)) }
+
+    /// pointman://needs/workflows/canary/draft: a Needs you record, by its path (its "/"s kept).
+    static func needs(_ path: String) -> URL {
+        var c = URLComponents()
+        c.scheme = "pointman"
+        c.host = "needs"
+        c.percentEncodedPath = "/" + path.split(separator: "/").map { $0.addingPercentEncoding(withAllowedCharacters: segment) ?? String($0) }
+            .joined(separator: "/")
+        return c.url ?? URL(string: "pointman://needs")!
+    }
+
+    /// pointman://terminal/term_42
+    static func terminal(_ id: String) -> URL { link("terminal", prefixed("term", id)) }
+
+    /// pointman://secret/sec_4, or by its name (pointman://secret/github-token, as posts' pointers have it): a vault
+    /// secret, its name as the label (never a value).
+    static func secret(_ id: String) -> URL { link("secret", prefixed("sec", id)) }
+
+    /// an id as its kind writes it: a bare number gets the kind's prefix (`5611` -> `run_5611`), anything else as it is
+    private static func prefixed(_ prefix: String, _ id: String) -> String {
+        !id.isEmpty && id.allSatisfy(\.isNumber) ? "\(prefix)_\(id)" : id
+    }
+
     /// one path segment's characters: a space or a "/" in an id is escaped, so it stays one segment
     private static let segment = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
 
-    private static func link(_ kind: String, _ id: String, post: Int? = nil) -> URL {
+    private static func link(_ kind: String, _ id: String, post: Int? = nil, query: [URLQueryItem] = []) -> URL {
         var c = URLComponents()
         c.scheme = "pointman"
         c.host = kind
         c.percentEncodedPath = "/" + (id.addingPercentEncoding(withAllowedCharacters: segment) ?? id)
-        if let post { c.queryItems = [URLQueryItem(name: "post", value: String(post))] }
+        let items = (post.map { [URLQueryItem(name: "post", value: String($0))] } ?? []) + query
+        if !items.isEmpty { c.queryItems = items }
         return c.url ?? URL(string: "pointman://\(kind)")!
     }
 }
@@ -68,4 +129,490 @@ extension RefLink where Label == Text {
     init(_ title: some StringProtocol, _ url: URL) {
         self.init(url) { Text(title).foregroundColor(Tone.new) }
     }
+}
+
+// MARK: kinds and what each is now (MB-660)
+
+/// Each kind of thing a person can open, as its link names it (thread 22629 [22754]).
+enum RefKind: String, CaseIterable, Hashable, Sendable {
+    case task, member, thread, post, channel, file, project, machine, run
+    case ext = "extension"
+    case pane, workflow
+    case workflowRun = "workflow run"
+    case call, job, approval, needs, terminal, secret
+
+    /// The kind a board link opens; nil for any other link.
+    init?(_ url: URL) {
+        guard AppModel.schemes.contains(url.scheme?.lowercased() ?? "") else { return nil }
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        switch url.host?.lowercased() {
+        case "item": self = .task
+        case "member": self = .member
+        case "thread": self = query.contains { $0.name == "post" } ? .post : .thread
+        case "message": self = .post
+        case "channel": self = .channel
+        case "asset": self = .file
+        case "project": self = .project
+        case "machine": self = .machine
+        case "run": self = .run
+        case "extension": self = .ext
+        case "pane": self = .pane
+        case "workflow": self = query.contains { $0.name == "run" } ? .workflowRun : .workflow
+        case "call": self = .call
+        case "job": self = .job
+        case "approval": self = .approval
+        case "needs": self = .needs
+        case "terminal": self = .terminal
+        case "secret": self = .secret
+        default: return nil
+        }
+    }
+
+    /// its glyph, as the app's own places for it have it (the tabs, the sidebar)
+    var glyph: String {
+        switch self {
+        case .task: "checklist"
+        case .member: "person.crop.circle"
+        case .thread: "bubble.left.and.bubble.right"
+        case .post: "text.bubble"
+        case .channel: "number"
+        case .file: "doc"
+        case .project: "rectangle.split.3x1"
+        case .machine: "desktopcomputer"
+        case .run: "play.circle"
+        case .ext: "puzzlepiece.extension"
+        case .pane: "rectangle.on.rectangle"
+        case .workflow, .workflowRun: "arrow.triangle.branch"
+        case .call: "phone"
+        case .job: "gearshape.2"
+        case .approval: "checkmark.shield"
+        case .needs: "hand.point.up.left"
+        case .terminal: "terminal"
+        case .secret: "key"
+        }
+    }
+
+    /// "Machine": what VoiceOver says before its label
+    var name: String {
+        switch self {
+        case .ext: "Extension"
+        case .workflowRun: "Workflow run"
+        case .needs: "Needs you"
+        default: rawValue.prefix(1).uppercased() + rawValue.dropFirst()
+        }
+    }
+}
+
+/// What a reference shows: its kind, its label and what it is now, in the interface's words (thread 22629 [22754]).
+struct RefLook: Hashable, Sendable {
+    let kind: RefKind
+    var label: String
+    /// online, running, update waiting…; nil while the app doesn't know (the chip shows its label alone)
+    var state: String?
+    /// more after the state: a workflow's draft waiting, how its last run went
+    var marks: [Mark] = []
+
+    init(_ kind: RefKind, _ label: String, state: String? = nil, marks: [Mark] = []) {
+        self.kind = kind
+        self.label = label
+        self.state = Self.word(state)
+        self.marks = marks
+    }
+
+    struct Mark: Hashable, Sendable {
+        let icon: String
+        /// PillText.color's tone: open, closed, pending, off
+        let tone: String
+        let words: String
+    }
+
+    /// A state as core or the app has it, in the interface's words: `STATE_UPDATE_WAITING` and `update_waiting` read
+    /// "update waiting", `On` "on"; empty is none.
+    static func word(_ state: String?) -> String? {
+        guard var s = state?.trimmingCharacters(in: .whitespaces), !s.isEmpty else { return nil }
+        if s.hasPrefix("STATE_") { s.removeFirst("STATE_".count) }
+        s = s.lowercased().replacingOccurrences(of: "_", with: " ")
+        return s == "unspecified" ? nil : s
+    }
+
+    /// Its tint, by its state (PillText.color): what's working green, what's under way amber, what went wrong red, what's
+    /// off or over grey; nil while its state isn't known (the accent).
+    var tone: String? {
+        guard let state else { return nil }
+        switch state {
+        case "online", "on", "live", "done", "approved", "stored", "open", "passed": return "open"
+        case "running", "waiting", "queued", "updating", "update waiting", "draft waiting", "starting": return "pending"
+        case "failed", "denied", "missed": return "closed"
+        default: return "off"     // archived, asleep, offline, off, ended, stopped, closed, dismissed, expired, not installed…
+        }
+    }
+
+    /// Whether the chip says its state in a word: not where it's what the kind is anyway (an open project or post, a
+    /// stored secret), where the tint says enough.
+    var says: Bool {
+        guard let state else { return false }
+        return !(state == "open" || (kind == .secret && state == "stored"))
+    }
+
+    /// "Machine mac-m4, online": what VoiceOver and the chip's help say.
+    var words: String {
+        ([kind.name + " " + label] + [state].compactMap { $0 } + marks.map(\.words)).joined(separator: ", ")
+    }
+}
+
+extension RefLook {
+    /// A workflow's or a run's look (MB-657's WorkflowLook): on or off, a draft waiting and its last run as marks; a
+    /// run's own summary alone, the run's state.
+    init(_ w: WorkflowLook, run: Bool = false) {
+        let marks = (w.draft ? [WorkflowLook.draftMark] : []) + [w.run].compactMap { $0 }
+        self.init(run ? .workflowRun : .workflow, w.title, state: w.runOnly ? w.lastRun : w.on ? "on" : "off",
+                  marks: marks.map { Mark(icon: $0.icon, tone: $0.tone, words: $0.words) })
+    }
+}
+
+// MARK: the chip
+
+/// A reference with its state (MB-660): its kind's glyph, its label and a word for what it is now, in a capsule of its
+/// state's tint (as a GitHub link's pill in a post). With a link it opens it. RefLink stays for plain inline names.
+struct RefChip: View {
+    @Environment(\.colorScheme) private var scheme
+    let look: RefLook
+    /// what a tap opens; nil where the row it's in opens it
+    var url: URL?
+    /// in a card's line or a list's row: the caption's size
+    var small = false
+
+    init(_ look: RefLook, url: URL? = nil, small: Bool = false) {
+        self.look = look
+        self.url = url
+        self.small = small
+    }
+
+    var body: some View {
+        if let url {
+            RefLink(url) { chip }
+                .help(look.words)
+        } else {
+            chip
+        }
+    }
+
+    private var chip: some View {
+        let dark = scheme == .dark
+        let tint = look.tone.map { PillText.color($0, dark: dark) } ?? Tone.new
+        return HStack(spacing: small ? 3 : 4) {
+            Image(systemName: look.kind.glyph).font((small ? Font.caption2 : .callout).weight(.semibold))
+            Text(look.label).font((small ? Font.caption : .body).weight(.medium)).lineLimit(1)
+            if look.says, let state = look.state {
+                Text(state).font((small ? Font.caption2 : .caption).weight(.semibold)).foregroundStyle(tint.opacity(0.8))
+                    .lineLimit(1)
+            }
+            ForEach(look.marks, id: \.self) { mark in
+                Image(systemName: mark.icon).font((small ? Font.caption2 : .caption).weight(.heavy))
+                    .foregroundStyle(PillText.color(mark.tone, dark: dark))
+            }
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, small ? 6 : 8).padding(.vertical, small ? 1 : 2)
+        .background(Capsule().fill(tint.opacity(0.16)))
+        .overlay(Capsule().stroke(tint.opacity(0.35), lineWidth: 0.75))
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(look.words)
+        .accessibilityIdentifier("ref-chip-\(look.kind.rawValue)-\(look.label)")
+    }
+}
+
+// MARK: a row's references (from refconvo's d8988aa3)
+
+// A row that opens one thing as a whole (a post, a thread, a run) names others too: who wrote it, its channel,
+// the tasks, people and links in its text. A face or a name drawn as its own view is a RefLink, which takes its own tap
+// inside the row. Links inside a run of text can't: the row's button takes the tap. So the row's menu (a long press, a
+// right click) opens each thing it names, and the Mac's ⌥⌘L lists them for the selection (refmac's).
+
+/// One thing a row names, as its menu offers it: "Open @loupe", "Open #board-eng", "Open MB-12".
+struct RefTarget: Hashable {
+    let title: String
+    let url: URL
+    let symbol: String
+    /// what it is now, when the app knows (RefLook's word): "online", "running"
+    var state: String? = nil
+
+    init(_ title: String, _ url: URL, symbol: String = "arrow.up.forward.square", state: String? = nil) {
+        self.title = title
+        self.url = url
+        self.symbol = symbol
+        self.state = state
+    }
+
+    /// A chip's: its label, its kind's glyph, its state when it says one.
+    init(_ look: RefLook, _ url: URL) {
+        self.init(look.label, url, symbol: look.kind.glyph, state: look.says ? look.state : nil)
+    }
+
+    /// someone's profile, by handle
+    static func member(_ handle: String, name: String? = nil) -> RefTarget {
+        let at = handle.hasPrefix("@") ? handle : "@" + handle
+        return RefTarget(name.map { $0.isEmpty ? at : $0 } ?? at, Ref.member(handle), symbol: RefKind.member.glyph)
+    }
+
+    /// a channel's threads; a DM by its people's names
+    static func channel(_ id: Int, name: String) -> RefTarget {
+        RefTarget(name.isEmpty ? "channel \(id)" : name, Ref.channel(id), symbol: RefKind.channel.glyph)
+    }
+
+    /// a thread, by its title
+    static func thread(_ id: Int, title: String?) -> RefTarget {
+        RefTarget(title.map { $0.isEmpty ? "thread \(id)" : "“\($0)”" } ?? "thread \(id)", Ref.thread(id),
+                  symbol: RefKind.thread.glyph)
+    }
+}
+
+enum RefTargets {
+    /// how many of a text's links a menu offers
+    static let limit = 8
+
+    /// Every link in a text as the app draws it (TextMemo), once each, in order: tasks, people, threads, posts,
+    /// files and web pages. A link's words are its title ("MB-12", "@loupe", "↗ cut.mp4"); a web link's, its host.
+    static func links(in text: AttributedString, limit: Int = limit) -> [RefTarget] {
+        var out: [RefTarget] = []
+        var seen = Set<URL>()
+        for run in text.runs {
+            guard let url = run.link, !seen.contains(url) else { continue }
+            seen.insert(url)
+            var words = String(text[run.range].characters).trimmingCharacters(in: .whitespacesAndNewlines)
+            if words.hasPrefix("↗") { words = String(words.dropFirst()).trimmingCharacters(in: .whitespaces) }
+            if words.count > 40 { words = String(words.prefix(39)) + "…" }
+            let web = url.scheme == "http" || url.scheme == "https"
+            if words.isEmpty || (web && words.hasPrefix("http")) { words = url.host() ?? url.absoluteString }
+            out.append(RefTarget(words, url, symbol: symbol(url)))
+            if out.count == limit { break }
+        }
+        return out
+    }
+
+    /// A post's text, as a list's preview of it draws it (TextMemo.attributed).
+    @MainActor
+    static func links(inPost body: String, limit: Int = limit) -> [RefTarget] {
+        body.isEmpty ? [] : links(in: TextMemo.attributed(body), limit: limit)
+    }
+
+    /// the menu's glyph for a link, by what it opens
+    static func symbol(_ url: URL) -> String {
+        guard AppModel.schemes.contains(url.scheme ?? "") else { return "safari" }
+        return RefKind(url)?.glyph ?? "arrow.up.forward.square"
+    }
+}
+
+/// The menu items that open each thing a row names, after the row's own: one "Open …" each, the first `limit`.
+struct RefMenuItems: View {
+    @Environment(\.openURL) private var openURL
+    /// in a card's sheet on iOS (CardSheet): it goes first, so what's opened isn't behind it
+    @Environment(\.closeCardSheet) private var closeCardSheet
+    let targets: [RefTarget]
+
+    init(_ targets: [RefTarget]) {
+        var seen = Set<URL>()
+        self.targets = targets.filter { seen.insert($0.url).inserted }
+    }
+
+    var body: some View {
+        ForEach(targets, id: \.url) { target in
+            Button {
+                closeCardSheet?()
+                openURL(target.url)
+            } label: { Label("Open \(target.title)" + (target.state.map { " · \($0)" } ?? ""), systemImage: target.symbol) }
+        }
+    }
+}
+
+// MARK: what each is now, from what the app holds
+
+extension AppModel {
+    /// A machine: online while a node of it is, else offline; its name alone before Machines has loaded.
+    func look(machine name: String) -> RefLook {
+        let mine = (nodes ?? []).filter { $0.machine == name || $0.node == name }
+        return RefLook(.machine, mine.first?.machine ?? name,
+                       state: nodes == nil || mine.isEmpty ? nil : mine.contains(where: \.online) ? "online" : "offline")
+    }
+
+    /// A terminal this app opened: live, or ended; one it didn't open, its id alone (only the app that opened one knows).
+    func look(terminal id: String) -> RefLook {
+        guard let session = terminals.last(where: { $0.terminalID == id }) else { return RefLook(.terminal, id) }
+        return RefLook(.terminal, session.target.title, state: session.ended || !session.phase.isOpen ? "ended" : "live")
+    }
+
+    /// A call: live with who's in it, or ended, as the calls this app watched say; its id alone otherwise.
+    func look(call id: String) -> RefLook {
+        if let live = calls.mine?.id == id ? calls.mine : calls.liveByThread.values.first(where: { $0.id == id }), live.live {
+            let n = live.peopleIn.count + live.agentsIn.count
+            return RefLook(.call, n > 0 ? "Call · \(n) in" : "Call", state: "live")
+        }
+        if calls.ended[id] != nil { return RefLook(.call, "Call", state: "ended") }
+        return RefLook(.call, id)
+    }
+
+    /// A workflow (by its id or name), or a run of it: as every Linked and the Workflows list say (MB-657).
+    func look(workflow ref: String, run: Int? = nil) -> RefLook {
+        guard let w = WorkflowStates.shared.look(for: Ref.workflow(ref, run: run)) else {
+            return RefLook(run == nil ? .workflow : .workflowRun, run.map { "\(ref) · run \($0)" } ?? ref)
+        }
+        return RefLook(w, run: run != nil)
+    }
+
+    /// An extension, by its id: on or off in your workspace, or not installed once the workspace's list has loaded.
+    func look(extension id: String) -> RefLook {
+        guard let extensions else { return RefLook(.ext, id) }
+        guard let e = extensions.first(where: { $0.id == id }) else { return RefLook(.ext, id, state: "not installed") }
+        let off = ["off", "disabled", "stopped"].contains(e.state?.lowercased() ?? "")
+        return RefLook(.ext, e.name.isEmpty ? id : e.name, state: off ? "off" : "on")
+    }
+
+    /// A task: its state's word as its project has it (done, or what column it's in).
+    func look(task ref: String) -> RefLook {
+        guard let item = projects.item(ref) else { return RefLook(.task, ref) }
+        return RefLook(.task, item.ref ?? ref, state: ProjectsModel.closed(item.category) ? "done" : "open")
+    }
+
+    /// Whatever a board link names, by its kind: what the app knows of it now; `label` as written otherwise.
+    func look(_ url: URL, label: String) -> RefLook? {
+        guard let kind = RefKind(url), let route = AppModel.route(for: url) else { return nil }
+        switch route {
+        case .machine(let name): return look(machine: name)
+        case .terminal(let id): return look(terminal: id)
+        case .call(let id): return look(call: id)
+        case .workflow(let ref, let run): return look(workflow: ref, run: run)
+        case .ext(let id): return look(extension: id)
+        case .item(let ref): return look(task: ref)
+        default: return RefLook(kind, label)
+        }
+    }
+
+    /// A row's targets with what each is now.
+    func withStates(_ targets: [RefTarget]) -> [RefTarget] {
+        targets.map { t in
+            guard t.state == nil, let look = look(t.url, label: t.title), look.says else { return t }
+            return RefTarget(t.title, t.url, symbol: t.symbol, state: look.state)
+        }
+    }
+}
+
+// MARK: where a link to each opens
+
+extension AppModel {
+    /// A link to something without a page of its own: where it lives, once core says (a run's thread at the post that
+    /// started it, a job's or a pane's machine, a call's card), or the vault for a secret, with `go` opening that route. True
+    /// when it's taken here; the platforms open the rest (their panels and tiles).
+    func follow(_ route: Route, go: @escaping (Route) -> Void) -> Bool {
+        switch route {
+        case .approval(let id):
+            approvalAsked = ApprovalAsked(id: id)
+        case .call(let id):
+            if let mine = calls.mine, mine.id == id, mine.live { calls.open(); return true }
+            if let known = calls.liveByThread.values.first(where: { $0.id == id }) ?? calls.ended[id] {
+                go(.thread(known.thread, focus: known.post))
+                return true
+            }
+            place(of: "call", id, go: go) { v1, ws in
+                guard case .ok(let ok) = try await v1.client.getCall(path: .init(workspace: ws, call: id)),
+                      let call = try ok.body.json.call, let thread = call.thread?.number else { return nil }
+                return .thread(thread, focus: call.post?.number)
+            }
+        case .run(let id):
+            place(of: "run", id, go: go) { v1, ws in
+                guard case .ok(let ok) = try await v1.client.getRun(path: .init(workspace: ws, run: id)),
+                      let run = try ok.body.json.run, let thread = run.thread?.number else { return nil }
+                return .thread(thread, focus: run.trigger?.number)
+            }
+        case .job(let id):
+            place(of: "job", id, go: go) { v1, ws in
+                guard case .ok(let ok) = try await v1.client.getJob(path: .init(workspace: ws, job: id)),
+                      let machine = try ok.body.json.job?.machine?.value else { return nil }
+                return .machine(machine)
+            }
+        case .pane(let id):
+            place(of: "pane", id, go: go) { [weak self] v1, ws in
+                guard case .ok(let ok) = try await v1.client.getPane(path: .init(workspace: ws, pane: id)),
+                      let pane = try ok.body.json.pane else { return nil }
+                if pane.closedAt != nil { await MainActor.run { self?.notice = "That pane is closed" } }
+                return pane.machine?.value.map { .machine($0) }
+            }
+        case .secret:                                         // by name (or sec_N): the vault, where secrets are
+            SettingsNav.shared.open(.security, item: SettingsItem.vault.id)
+        default:
+            return false
+        }
+        return true
+    }
+
+    /// The extensions manager's page for an extension's id (`publisher/id`): its publisher from the workspace's list, else
+    /// ours.
+    func extensionPage(_ id: String) -> String {
+        extensions?.first { $0.id == id }.flatMap(Marketplace.path(of:)) ?? "pointman-ai/\(id.lowercased())"
+    }
+
+    /// A project link's filter for its board, nil for the whole board (the board takes it: ProjectFilter.asked).
+    func ask(filter: ProjectFilter?, project key: String) {
+        ProjectFilter.asked[key] = filter
+    }
+
+    /// Asks core where something is, then goes there; says so in one line when it isn't there or isn't yours to see.
+    private func place(of kind: String, _ id: String, go: @escaping (Route) -> Void,
+                       ask: @escaping (BoardV1, String) async throws -> Route?) {
+        guard let api else { return }
+        Task {
+            do {
+                let v1 = BoardV1(api)
+                let ws = try await v1.workspace().id
+                if let route = try await ask(v1, ws) {
+                    go(route)
+                } else {
+                    notice = "That \(kind) isn't there, or isn't yours to see"
+                }
+            } catch {
+                notice = LoadFailure.line("Couldn't open that \(kind)", error)
+            }
+        }
+    }
+}
+
+/// A project link's filter (pointman://project/MB?milestone=milestone_3): the board shows only those cards.
+struct ProjectFilter: Hashable, Sendable {
+    var milestone: String? = nil
+    var sprint: String? = nil
+    var label: String? = nil
+
+    /// none of the three: the whole board
+    var isEmpty: Bool { milestone == nil && sprint == nil && label == nil }
+
+    var query: [URLQueryItem] {
+        [("milestone", milestone), ("sprint", sprint), ("label", label)].compactMap { name, value in
+            value.flatMap { $0.isEmpty ? nil : URLQueryItem(name: name, value: $0) }
+        }
+    }
+
+    /// A link's, nil when it has none.
+    init?(_ items: [URLQueryItem]) {
+        func value(_ name: String) -> String? { items.first { $0.name == name }?.value.flatMap { $0.isEmpty ? nil : $0 } }
+        self.init(milestone: value("milestone"), sprint: value("sprint"), label: value("label"))
+        if isEmpty { return nil }
+    }
+
+    /// the filter each project's link asked for, by key, until its board takes it (nil: the whole board)
+    @MainActor static var asked: [String: ProjectFilter] {
+        get { ProjectFilterAsks.shared.byKey }
+        set { ProjectFilterAsks.shared.byKey = newValue }
+    }
+
+    init(milestone: String? = nil, sprint: String? = nil, label: String? = nil) {
+        self.milestone = milestone
+        self.sprint = sprint
+        self.label = label
+    }
+}
+
+/// The filters project links asked for, by key: observed, so a board on screen takes a new one (ProjectFilter.asked).
+@MainActor @Observable final class ProjectFilterAsks {
+    static let shared = ProjectFilterAsks()
+    var byKey: [String: ProjectFilter] = [:]
 }

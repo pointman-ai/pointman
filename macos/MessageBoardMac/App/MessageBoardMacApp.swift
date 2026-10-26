@@ -32,6 +32,7 @@ struct MessageBoardMacApp: App {
                 nav.placeOf = { [weak model] in await model?.place(of: $0, thread: $1) }   // a link to a post finds where it is
                 nav.workspaceLink = { [weak model] in model?.openWorkspace($0) }   // a workspace's signs in to it
                 nav.engagements = model.engagements
+                nav.model = model                                          // a run's, a call's… link finds where it lives
             }
         }
         .defaultSize(width: 1280, height: 820)
