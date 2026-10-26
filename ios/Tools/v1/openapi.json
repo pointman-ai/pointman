@@ -1108,6 +1108,31 @@
     "description": "Known values: STATE_UNSPECIFIED, STATE_PENDING, STATE_APPROVED, STATE_DENIED, STATE_EXPIRED, STATE_DONE",
     "type": "string"
    },
+   "ApprovalSummary": {
+    "description": "What an approval's chip draws (MB-659): what it asks, whose it is, its state and when it expires. Only its person sees it.",
+    "properties": {
+     "expiresAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "id": {
+      "$ref": "#/components/schemas/ApprovalId"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/ApprovalKind"
+     },
+     "person": {
+      "$ref": "#/components/schemas/MemberId"
+     },
+     "state": {
+      "$ref": "#/components/schemas/ApprovalState"
+     },
+     "summary": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "ApprovalTier": {
     "description": "Known values: TIER_UNSPECIFIED, TIER_OFFICIAL, TIER_VERIFIED, TIER_COMMUNITY",
     "type": "string"
@@ -2255,6 +2280,39 @@
    "CallState": {
     "description": "Known values: STATE_UNSPECIFIED, STATE_STARTING, STATE_LIVE, STATE_ENDED",
     "type": "string"
+   },
+   "CallSummary": {
+    "description": "What a call's chip draws (MB-659): its thread, its state, who's in it now (or was, once it's ended) and when.",
+    "properties": {
+     "endReason": {
+      "$ref": "#/components/schemas/CallEndReason"
+     },
+     "endedAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "id": {
+      "$ref": "#/components/schemas/CallId"
+     },
+     "members": {
+      "description": "Who's in it now while it's live; everyone who was, once it's ended (an ended call nobody joined was missed).",
+      "items": {
+       "$ref": "#/components/schemas/MemberId"
+      },
+      "type": "array"
+     },
+     "startedAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "state": {
+      "$ref": "#/components/schemas/CallState"
+     },
+     "thread": {
+      "$ref": "#/components/schemas/ThreadId"
+     }
+    },
+    "type": "object"
    },
    "CancelFrame": {
     "properties": {
@@ -6921,6 +6979,28 @@
     "description": "Known values: STATE_UNSPECIFIED, STATE_READY, STATE_AVAILABLE, STATE_NEEDS_SIGN_IN",
     "type": "string"
    },
+   "ExtensionSummary": {
+    "description": "What an extension's chip draws (MB-659): its name, its state in the reader's workspace (ready: on; available: not added), its version, and a newer one waiting.",
+    "properties": {
+     "id": {
+      "$ref": "#/components/schemas/ExtensionId"
+     },
+     "name": {
+      "type": "string"
+     },
+     "state": {
+      "$ref": "#/components/schemas/ExtensionState"
+     },
+     "update": {
+      "description": "A newer version waiting to be installed; unset when it has the newest.",
+      "type": "string"
+     },
+     "version": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "File": {
     "properties": {
      "audio": {
@@ -8939,6 +9019,24 @@
     },
     "type": "object"
    },
+   "InitiativeSummary": {
+    "description": "What an initiative's chip draws (MB-659), as an epic's: its ref, title and state.",
+    "properties": {
+     "id": {
+      "$ref": "#/components/schemas/InitiativeId"
+     },
+     "ref": {
+      "type": "string"
+     },
+     "state": {
+      "$ref": "#/components/schemas/State"
+     },
+     "title": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "Input": {
     "properties": {
      "actions": {
@@ -9531,6 +9629,34 @@
     "description": "Known values: STATE_UNSPECIFIED, STATE_QUEUED, STATE_RUNNING, STATE_DONE, STATE_FAILED, STATE_CANCELLED",
     "type": "string"
    },
+   "JobSummary": {
+    "description": "What a job's chip draws (MB-659): its kind, state and progress, and where it runs.",
+    "properties": {
+     "id": {
+      "$ref": "#/components/schemas/JobId"
+     },
+     "kind": {
+      "type": "string"
+     },
+     "machine": {
+      "$ref": "#/components/schemas/MachineId"
+     },
+     "message": {
+      "type": "string"
+     },
+     "progress": {
+      "type": "number"
+     },
+     "state": {
+      "$ref": "#/components/schemas/JobState"
+     },
+     "updatedAt": {
+      "format": "date-time",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "JoinCallRequest": {
     "properties": {
      "call": {
@@ -9805,6 +9931,18 @@
    "Linked": {
     "description": "The summaries of everything a response's messages link, once each (James, 5918 [19400]): the app draws pills from these with no second request, and keeps them by id.",
     "properties": {
+     "approvals": {
+      "items": {
+       "$ref": "#/components/schemas/ApprovalSummary"
+      },
+      "type": "array"
+     },
+     "calls": {
+      "items": {
+       "$ref": "#/components/schemas/CallSummary"
+      },
+      "type": "array"
+     },
      "channels": {
       "items": {
        "$ref": "#/components/schemas/ChannelSummary"
@@ -9817,15 +9955,58 @@
       },
       "type": "array"
      },
+     "extensions": {
+      "items": {
+       "$ref": "#/components/schemas/ExtensionSummary"
+      },
+      "type": "array"
+     },
      "files": {
       "items": {
        "$ref": "#/components/schemas/FileSummary"
       },
       "type": "array"
      },
+     "initiatives": {
+      "description": "MB-659: every other kind a person can open, each with its resource's own state.",
+      "items": {
+       "$ref": "#/components/schemas/InitiativeSummary"
+      },
+      "type": "array"
+     },
+     "jobs": {
+      "items": {
+       "$ref": "#/components/schemas/JobSummary"
+      },
+      "type": "array"
+     },
+     "machines": {
+      "items": {
+       "$ref": "#/components/schemas/MachineSummary"
+      },
+      "type": "array"
+     },
      "members": {
       "items": {
        "$ref": "#/components/schemas/MemberSummary"
+      },
+      "type": "array"
+     },
+     "milestones": {
+      "items": {
+       "$ref": "#/components/schemas/MilestoneSummary"
+      },
+      "type": "array"
+     },
+     "needRecords": {
+      "items": {
+       "$ref": "#/components/schemas/NeedRecordSummary"
+      },
+      "type": "array"
+     },
+     "panes": {
+      "items": {
+       "$ref": "#/components/schemas/PaneSummary"
       },
       "type": "array"
      },
@@ -9841,9 +10022,33 @@
       },
       "type": "array"
      },
+     "runs": {
+      "items": {
+       "$ref": "#/components/schemas/RunSummary"
+      },
+      "type": "array"
+     },
+     "secrets": {
+      "items": {
+       "$ref": "#/components/schemas/SecretSummary"
+      },
+      "type": "array"
+     },
+     "sprints": {
+      "items": {
+       "$ref": "#/components/schemas/SprintSummary"
+      },
+      "type": "array"
+     },
      "tasks": {
       "items": {
        "$ref": "#/components/schemas/TaskSummary"
+      },
+      "type": "array"
+     },
+     "terminals": {
+      "items": {
+       "$ref": "#/components/schemas/TerminalSummary"
       },
       "type": "array"
      },
@@ -11059,6 +11264,28 @@
     "description": "Known values: STATE_UNSPECIFIED, STATE_APPROVED, STATE_PENDING, STATE_CHANGED, STATE_REJECTED",
     "type": "string"
    },
+   "MachineSummary": {
+    "description": "What a machine's chip draws (MB-659): its name, its key's approval, and whether its node is there. Core can't tell a Mac asleep from one switched off, or know a node is mid-update: both are offline, with when it was last seen.",
+    "properties": {
+     "lastSeenAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "name": {
+      "$ref": "#/components/schemas/MachineId"
+     },
+     "online": {
+      "type": "boolean"
+     },
+     "platform": {
+      "type": "string"
+     },
+     "state": {
+      "$ref": "#/components/schemas/MachineState"
+     }
+    },
+    "type": "object"
+   },
    "McpChangedParams": {
     "description": "mcp.changed: the workspace's MCP servers changed for these agents: the node fetches them again.",
     "properties": {
@@ -11520,6 +11747,27 @@
     },
     "type": "object"
    },
+   "MilestoneSummary": {
+    "description": "What a milestone's chip draws (MB-659): pointman://project/KEY?milestone=N opens its project's board at it.",
+    "properties": {
+     "deadline": {
+      "$ref": "#/components/schemas/Date"
+     },
+     "id": {
+      "$ref": "#/components/schemas/MilestoneId"
+     },
+     "project": {
+      "$ref": "#/components/schemas/ProjectId"
+     },
+     "target": {
+      "$ref": "#/components/schemas/Date"
+     },
+     "title": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "MissingDependency": {
     "description": "An extension an agent's profile needs that isn't on its machine.",
     "properties": {
@@ -11958,6 +12206,27 @@
    "NeedRecordState": {
     "description": "Known values: STATE_UNSPECIFIED, STATE_IDLE, STATE_WORKING, STATE_DONE, STATE_BLOCKED, STATE_ERROR",
     "type": "string"
+   },
+   "NeedRecordSummary": {
+    "description": "What a Needs you record's chip draws (MB-659): its title, state and app, and whether the reader took it off their Needs you (dismissed at this version, or a done one seen). Only those it's for see it.",
+    "properties": {
+     "app": {
+      "type": "string"
+     },
+     "dismissed": {
+      "type": "boolean"
+     },
+     "id": {
+      "$ref": "#/components/schemas/NeedRecordId"
+     },
+     "state": {
+      "$ref": "#/components/schemas/NeedRecordState"
+     },
+     "title": {
+      "type": "string"
+     }
+    },
+    "type": "object"
    },
    "NeedsYouItem": {
     "description": "What's waiting on you: a decision put to you, an agent's question or request, or a run your post woke that's stuck or lost its machine. What Needs you lists, newest first, beside its records.",
@@ -12596,17 +12865,33 @@
    "ObjectId": {
     "description": "A link to any object: in text, \"waiting on\", search results. Replaces today's Ref kind and id strings.",
     "properties": {
+     "approval": {
+      "$ref": "#/components/schemas/ApprovalId",
+      "description": "An approval: pointman://approval/apr_N."
+     },
+     "call": {
+      "$ref": "#/components/schemas/CallId",
+      "description": "A call: pointman://call/call_N."
+     },
      "channel": {
       "$ref": "#/components/schemas/ChannelId"
      },
      "epic": {
       "$ref": "#/components/schemas/EpicId"
      },
+     "extension": {
+      "$ref": "#/components/schemas/ExtensionId",
+      "description": "An extension, by its bare id (youtube): pointman://extension/ID (MB-659)."
+     },
      "file": {
       "$ref": "#/components/schemas/FileId"
      },
      "initiative": {
       "$ref": "#/components/schemas/InitiativeId"
+     },
+     "job": {
+      "$ref": "#/components/schemas/JobId",
+      "description": "A job: pointman://job/job_N."
      },
      "machine": {
       "$ref": "#/components/schemas/MachineId"
@@ -12617,6 +12902,14 @@
      "milestone": {
       "$ref": "#/components/schemas/MilestoneId"
      },
+     "needRecord": {
+      "$ref": "#/components/schemas/NeedRecordId",
+      "description": "A record in Needs you: pointman://needs/PATH."
+     },
+     "pane": {
+      "$ref": "#/components/schemas/PaneId",
+      "description": "A pane open on a device: pointman://pane/pane_N."
+     },
      "post": {
       "$ref": "#/components/schemas/PostId"
      },
@@ -12626,11 +12919,19 @@
      "run": {
       "$ref": "#/components/schemas/RunId"
      },
+     "secret": {
+      "$ref": "#/components/schemas/SecretName",
+      "description": "A vault item, by its name: pointman://secret/NAME (never its value)."
+     },
      "sprint": {
       "$ref": "#/components/schemas/SprintId"
      },
      "task": {
       "$ref": "#/components/schemas/TaskId"
+     },
+     "terminal": {
+      "$ref": "#/components/schemas/TerminalId",
+      "description": "A terminal: pointman://terminal/term_N."
      },
      "thread": {
       "$ref": "#/components/schemas/ThreadId"
@@ -13924,6 +14225,31 @@
     "description": "Known values: STATE_UNSPECIFIED, STATE_OPENING, STATE_OPEN, STATE_AWAY, STATE_CLOSED",
     "type": "string"
    },
+   "PaneSummary": {
+    "description": "What a pane's chip draws (MB-659): which extension's pane it is, its title, its state and where it's open.",
+    "properties": {
+     "extension": {
+      "$ref": "#/components/schemas/ExtensionId"
+     },
+     "id": {
+      "$ref": "#/components/schemas/PaneId"
+     },
+     "machine": {
+      "$ref": "#/components/schemas/MachineId"
+     },
+     "open": {
+      "description": "Which of its panes.",
+      "type": "string"
+     },
+     "state": {
+      "$ref": "#/components/schemas/PaneState"
+     },
+     "title": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "PanelPlace": {
     "description": "A panel's place on the telemetry board.",
     "properties": {
@@ -14540,6 +14866,10 @@
    },
    "ProjectSummary": {
     "properties": {
+     "archived": {
+      "description": "Archived: it shows as done (MB-659; a project has no State of its own, only archived_at).",
+      "type": "boolean"
+     },
      "id": {
       "$ref": "#/components/schemas/ProjectId"
      },
@@ -15985,6 +16315,36 @@
     "description": "Known values: STATE_UNSPECIFIED, STATE_RUNNING, STATE_CANCELLING, STATE_DONE, STATE_FAILED, STATE_CANCELLED",
     "type": "string"
    },
+   "RunSummary": {
+    "description": "What an agent run's chip draws (MB-659): whose it is, its state, what it's doing, and when.",
+    "properties": {
+     "activity": {
+      "description": "What it's doing now, while it runs.",
+      "type": "string"
+     },
+     "agent": {
+      "$ref": "#/components/schemas/MemberId"
+     },
+     "finishedAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "id": {
+      "$ref": "#/components/schemas/RunId"
+     },
+     "startedAt": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "state": {
+      "$ref": "#/components/schemas/RunState"
+     },
+     "thread": {
+      "$ref": "#/components/schemas/ThreadId"
+     }
+    },
+    "type": "object"
+   },
    "SaveWorkflowRequest": {
     "properties": {
      "dryRun": {
@@ -16313,6 +16673,15 @@
     "description": "Known values: KIND_UNSPECIFIED, KIND_VALUE, KIND_ENV, KIND_FILE",
     "type": "string"
    },
+   "SecretName": {
+    "description": "A vault item by its name (GRAFANA_API_KEY), the Secret's identifier, as the vault names it (vault.ITEM_NAME): what a reference to a secret names, since a version's id (SecretId) goes stale at its first rotation (MB-659).",
+    "properties": {
+     "value": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
    "SecretReadParams": {
     "description": "secret_read: the machine reads a file (or some of its .env keys) and seals it for the machines that may hold it.",
     "properties": {
@@ -16448,6 +16817,30 @@
      "path": {
       "description": "Where it went, absolute.",
       "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "SecretSummary": {
+    "description": "What a secret's chip draws (MB-659): its name (never a value), its current version's status, whether the reader may use it, and whether it's expired.",
+    "properties": {
+     "expired": {
+      "type": "boolean"
+     },
+     "name": {
+      "$ref": "#/components/schemas/SecretName"
+     },
+     "shared": {
+      "description": "Yours, or shared with you.",
+      "type": "boolean"
+     },
+     "status": {
+      "$ref": "#/components/schemas/SecretVersionStatus"
+     },
+     "version": {
+      "description": "Its current version; unset before one is ready.",
+      "format": "int32",
+      "type": "integer"
      }
     },
     "type": "object"
@@ -16881,6 +17274,24 @@
     "properties": {
      "value": {
       "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "SprintSummary": {
+    "description": "What a sprint's chip draws (MB-659): pointman://project/KEY?sprint=N opens its project's board at it. Planned, active or closed is its dates against today, as the board says it.",
+    "properties": {
+     "finish": {
+      "$ref": "#/components/schemas/Date"
+     },
+     "id": {
+      "$ref": "#/components/schemas/SprintId"
+     },
+     "name": {
+      "type": "string"
+     },
+     "start": {
+      "$ref": "#/components/schemas/Date"
      }
     },
     "type": "object"
@@ -17785,6 +18196,33 @@
     },
     "type": "object"
    },
+   "TerminalSummary": {
+    "description": "What a terminal's chip draws (MB-659): its machine, an agent's session or a shell, whether it's live, and the device holding it (current: the reader's). A terminal has no State of its own: live is open on its machine.",
+    "properties": {
+     "agent": {
+      "$ref": "#/components/schemas/MemberId"
+     },
+     "device": {
+      "$ref": "#/components/schemas/TerminalDevice"
+     },
+     "folder": {
+      "type": "string"
+     },
+     "id": {
+      "$ref": "#/components/schemas/TerminalId"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/TerminalKind"
+     },
+     "live": {
+      "type": "boolean"
+     },
+     "machine": {
+      "$ref": "#/components/schemas/MachineId"
+     }
+    },
+    "type": "object"
+   },
    "TestWorkflowRequest": {
     "properties": {
      "event": {
@@ -17897,7 +18335,7 @@
      },
      "object": {
       "$ref": "#/components/schemas/ObjectId",
-      "description": "What it names; unset when you can't see it, or when its kind has no id type yet (a label, a node, an extension, a pane, a workflow, a secret): then only `written` shows."
+      "description": "What it names; unset when you can't see it, or when its kind has no id type in ObjectId (a label): then only `written` shows. A node is named by its machine (MB-659)."
      },
      "start": {
       "description": "Where it starts, in UTF-16 code units, as NSRange and JavaScript count.",

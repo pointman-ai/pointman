@@ -65,6 +65,8 @@ class Refs:
         self.posts: dict[int, dict] = {}
         self.channels: dict[int, dict] = {}
         self.workflows: dict[int, dict] = {}
+        self.other_keys: dict[str, set[str]] = {}       # refkinds' (MB-659): calls, runs, jobs, machines…
+        self.other: dict[str, dict[str, dict]] = {}
         self.runs: dict[int, dict] = {}
 
     def want_member(self, mid: int | None) -> None:
@@ -97,6 +99,10 @@ class Refs:
 
     def want(self, kind: str, target: str) -> None:
         """One a text names (text_refs.py): its kind, and its id or name."""
+        from . import refkinds
+        if kind in refkinds.KINDS:
+            self.other_keys.setdefault(kind, set()).add(target)
+            return
         n = int(target) if target.isdigit() else None
         {"person": self.want_member, "agent": self.want_member, "item": self.want_item, "thread": self.want_thread,
          "post": self.want_post, "channel": self.want_channel, "workflow": self.want_workflow,
@@ -165,7 +171,18 @@ class Refs:
                 self.channels[r["id"]] = ref("channel", f"ch_{r['id']}", f"#{r['name']}" if r["name"] else "a DM",
                                              f"pointman://channel/{r['id']}", "done" if r["archived"] else "open")
         self._workflows()
+        self._others()
         return self
+
+    def _others(self) -> None:
+        """refkinds' kinds (MB-659): one statement a kind, each seen one's Ref, no_access for the rest."""
+        from . import refkinds
+        for kind, keys in self.other_keys.items():
+            rows = refkinds.load(self.conn, self.ws, kind, keys)
+            self.other[kind] = {
+                k: refkinds.ref_of(kind, k, r)
+                if refkinds.sees(self.conn, kind, r, self.ws, self.reader, self.visible)
+                else refkinds.unseen(kind, k, "", "no_access") for k, r in rows.items()}
 
     def _workflows(self) -> None:
         """Workflows and their runs (MB-657): a workspace's own, by its title."""
@@ -244,6 +261,12 @@ class Refs:
             return self.workflow(n, written) if n else ref("workflow", "", written, "", "missing")
         if kind == "workflow_run":
             return self.workflow_run(n, written)
+        from . import refkinds
+        if kind in refkinds.KINDS:
+            return self.other.get(kind, {}).get(target) or refkinds.unseen(kind, target, written, "missing")
+        if kind == "label":
+            key, _, name = target.partition("/")
+            return label(key, name)
         if kind == "link":
             return link(target)
         if kind == "file":

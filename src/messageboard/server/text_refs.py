@@ -13,9 +13,9 @@ people write it, and core finds what it names when it's written or edited, store
 from __future__ import annotations
 
 import re
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import board, db, projects
+from . import board, db, projects, refkinds
 
 FENCE = re.compile(r"```[\s\S]*?(?:```|$)|(`+)[^`\n][\s\S]*?\1")
 MDLINK = re.compile(r"\[([^\]\n]{1,300})\]\(((?:pointman|messageboard|dailies)://[^)\s]+|https://[^)\s]+)\)")
@@ -26,12 +26,11 @@ ITEM = re.compile(r"(?<![\w/\[#=?&.:-])([A-Z][A-Z0-9]{0,9})-([1-9]\d{0,5})(?![\w
 # three digits at least: [1]–[99] are a list's citations far more often than a post (patchbay, 2141 [18970])
 POST = re.compile(r"(?<![\w\\\[\]])\[([1-9]\d{2,11})\](?![(\[\]])")
 ADDRESS = re.compile(r"(?:pointman|messageboard|dailies)://([a-z]+)/([^?#\s]*)(?:\?([^#\s]*))?")
-NAMED = {"node", "machine", "extension", "secret", "run", "project"}
 # a bare id (`flow_12`; MB-657): its prefix's kind, and the statement that says it's this workspace's (id, workspace)
 IDS = {"flow": ("workflow", "SELECT 1 FROM workflows WHERE id = ? AND workspace_id = ?"),
        "flowrun": ("workflow_run", """SELECT 1 FROM workflow_runs r JOIN workflows w ON w.id = r.workflow_id
                                       WHERE r.id = ? AND w.workspace_id = ?""")}
-BARE = re.compile(r"(?<![\w/=?&.:#-])(" + "|".join(IDS) + r")_([1-9]\d{0,17})(?![\w-])")
+BARE = re.compile(r"(?<![\w/=?&.:#-])(" + "|".join([*IDS, *refkinds.PREFIXED]) + r")_([1-9]\d{0,17})(?![\w-])")
 
 
 def utf16(text: str, i: int) -> int:
@@ -64,9 +63,32 @@ def _address(conn, ws: int, url: str) -> tuple[str, str] | None:
         return ("file", path)
     if host == "workflow" and path:
         return _workflow(conn, ws, path, (query.get("run") or [""])[0])
-    if host in NAMED and path:
-        return (host, path)
+    if host == "project" and path:
+        return _project(conn, ws, path, query)
+    if host in refkinds.HOSTS:            # pointman://call/call_5: its id, with its prefix (never call/5)
+        head, _, n = path.partition("_")
+        return refkinds.here(conn, ws, refkinds.PREFIXED[head], n) if head == refkinds.HOSTS[host] else None
+    if host in refkinds.NAMED and path:   # machine/NAME, extension/ID, secret/NAME, needs/PATH
+        return refkinds.here(conn, ws, refkinds.NAMED[host], unquote(path))
     return None
+
+
+def _project(conn, ws: int, key: str, query: dict) -> tuple[str, str] | None:
+    """pointman://project/KEY, or its board at a milestone, a sprint or a label (`?milestone=N`, `?sprint=N`,
+    `?label=NAME`), which a reference keeps (MB-659)."""
+    row = conn.execute("SELECT id FROM items WHERE workspace_id = ? AND level = 'project' AND ref = ?",
+                       (ws, key.upper())).fetchone()
+    if row is None:
+        return None
+    if ms := (query.get("milestone") or [""])[0]:
+        got = refkinds.here(conn, ws, "milestone", ms)
+        return got if got and conn.execute("SELECT 1 FROM milestones WHERE id = ? AND project_id = ?",
+                                           (int(got[1]), row[0])).fetchone() else None
+    if sprint := (query.get("sprint") or [""])[0]:
+        return refkinds.here(conn, ws, "sprint", sprint)
+    if name := (query.get("label") or [""])[0]:
+        return ("label", f"{key.upper()}/{name}")
+    return ("item", str(row[0]))
 
 
 def _workflow(conn, ws: int, path: str, run: str) -> tuple[str, str] | None:
@@ -141,9 +163,14 @@ def find(conn, workspace_id: int, text: str) -> list[dict]:
         if free(*m.span()) and _message(conn, ws, int(m[1])):
             add(m.start(), m.end(), "post", m[1])
     for m in BARE.finditer(text):
-        kind, here = IDS[m[1]]
-        if free(*m.span()) and conn.execute(here, (int(m[2]), ws)).fetchone():
-            add(m.start(), m.end(), kind, m[2])
+        if not free(*m.span()):
+            continue
+        if m[1] in IDS:
+            kind, here = IDS[m[1]]
+            if conn.execute(here, (int(m[2]), ws)).fetchone():
+                add(m.start(), m.end(), kind, m[2])
+        elif got := refkinds.here(conn, ws, refkinds.PREFIXED[m[1]], m[0] if m[1] == "node" else m[2]):
+            add(m.start(), m.end(), *got)
     out.sort()
     return [{"start": utf16(text, a), "stop": utf16(text, b), "kind": k, "target": t, "written": text[a:b]}
             for a, b, k, t in out]
