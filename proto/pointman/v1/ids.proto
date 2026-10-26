@@ -151,6 +151,12 @@ message SecretId {
   string value = 1 [(buf.validate.field).string.pattern = "^sec_[1-9][0-9]*$"];
 }
 
+// A vault item by its name (GRAFANA_API_KEY), the Secret's identifier, as the vault names it (vault.ITEM_NAME): what a
+// reference to a secret names, since a version's id (SecretId) goes stale at its first rotation (MB-659).
+message SecretName {
+  string value = 1 [(buf.validate.field).string.pattern = "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"];
+}
+
 // A sign-in waiting for its account.
 message SignInId {
   option (pointman.v1.id_prefix) = "sgn";
@@ -292,8 +298,8 @@ message ObjectId {
     NeedRecordId need_record = 22;
     // A terminal: pointman://terminal/term_N.
     TerminalId terminal = 23;
-    // One stored version of a vault item: pointman://secret/sec_N, labelled with its item's name (never a value).
-    SecretId secret = 24;
+    // A vault item, by its name: pointman://secret/NAME (never its value).
+    SecretName secret = 24;
     string url = 30;  // a link outside Pointman
   }
 }

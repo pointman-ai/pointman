@@ -98,12 +98,12 @@ class PaneSummary(_message.Message):
     STATE_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     id: _ids_pb2.PaneId
-    extension: str
+    extension: _ids_pb2.ExtensionId
     open: str
     title: str
     state: Pane.State
     machine: _ids_pb2.MachineId
-    def __init__(self, id: _Optional[_Union[_ids_pb2.PaneId, _Mapping]] = ..., extension: _Optional[str] = ..., open: _Optional[str] = ..., title: _Optional[str] = ..., state: _Optional[_Union[Pane.State, str]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[_Union[_ids_pb2.PaneId, _Mapping]] = ..., extension: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., open: _Optional[str] = ..., title: _Optional[str] = ..., state: _Optional[_Union[Pane.State, str]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ...) -> None: ...
 
 class PaneContext(_message.Message):
     __slots__ = ("thread", "item", "agent", "post", "file", "path", "line", "end")

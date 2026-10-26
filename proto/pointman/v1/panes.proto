@@ -75,7 +75,7 @@ message Pane {
 // What a pane's chip draws (MB-659): which extension's pane it is, its title, its state and where it's open.
 message PaneSummary {
   PaneId id = 1;
-  string extension = 2;
+  ExtensionId extension = 2;
   // Which of its panes.
   string open = 3;
   optional string title = 4;
