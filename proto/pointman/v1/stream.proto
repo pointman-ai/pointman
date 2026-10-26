@@ -59,6 +59,8 @@ message Frame {
     PaneCtlFrame pane_ctl = 18;
     // app → core: the panes it shows now.
     PanesHeldFrame panes_held = 19;
+    // node ↔ node, through core (and core itself): an agent's live session in a call hosted on another machine.
+    CallRelayFrame call_relay = 20;
   }
 }
 
@@ -513,4 +515,78 @@ message PaneCtlFrame {
 // The panes an app shows now, once per stream connection: core closes the others its token opened ("app let go").
 message PanesHeldFrame {
   repeated PaneId ids = 1;
+}
+
+// An agent's live session in a call hosted on another machine (VOICE-23, docs/dev/calls.md "Agents from other
+// machines"). The call's node keeps every sound and voice; the agent's own node runs its session; only these words
+// travel between them, through core, which keeps none of them. They're the extension protocol's agents.* calls and
+// notifications (call.md, "Live sessions"), carried across. join, say, interrupt and leave are the host's; joined,
+// text, tool, turn and left the agent's node's; left is core's too. Core drops a frame from the wrong side, for a
+// call that isn't live, or for an agent it wasn't asked to bring in, and answers the sender with left.
+message CallRelayFrame {
+  CallId call = 1 [(buf.validate.field).required = true];
+  // The agent, by handle.
+  string agent = 2 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  oneof op {
+    // Start its live session for this call (agents.join).
+    Join join = 3;
+    // It's in: the run its node started, and its voice.
+    Joined joined = 4;
+    // What it hears (agents.say).
+    Say say = 5;
+    // Stop what it's saying (agents.interrupt).
+    Interrupt interrupt = 6;
+    // End its session (agents.leave).
+    Leave leave = 7;
+    // Its words as they stream (agents.text).
+    Text text = 8;
+    // A tool call began or ended (agents.tool).
+    Tool tool = 9;
+    // A turn ended (agents.turn).
+    Turn turn = 10;
+    // Its session is gone: always the last for it. Core sends one when either node goes off the stream, or it
+    // dropped a frame.
+    Left left = 11;
+  }
+
+  message Join {
+    optional string instructions = 1 [(buf.validate.field).string.max_len = 16384];
+    // low, medium, high, xhigh or max: a string, so a later level reaches an older reader.
+    optional string effort = 2 [(buf.validate.field).string.max_len = 16];
+  }
+  message Joined {
+    RunId live = 1 [(buf.validate.field).required = true];
+    optional string voice = 2;
+    optional double voice_speed = 3 [(buf.validate.field).double = {gte: 0.5, lte: 2}];
+  }
+  message Say {
+    string text = 1 [(buf.validate.field).string = {min_len: 1, max_len: 16384}];
+  }
+  message Interrupt {}
+  message Leave {}
+  // text, tool, turn and left carry the session's own seq (one count for its notifications, from 0): the engine
+  // puts them back in order by it, so core passes each on as it comes.
+  message Text {
+    int64 seq = 1;
+    string text = 2;
+  }
+  message Tool {
+    int64 seq = 1;
+    string name = 2;
+    // start or end.
+    string state = 3 [(buf.validate.field).string.max_len = 16];
+  }
+  message Turn {
+    int64 seq = 1;
+    string text = 2;
+    bool interrupted = 3;
+  }
+  message Left {
+    int64 seq = 1;
+    // left, stopped, limit, error or ended, as agents.left says; unreachable (a node off the stream, or the relay
+    // down) or refused (core or the agent's node turned the join down, saying why in error). A string, so a later
+    // reason reaches an older reader.
+    string reason = 2 [(buf.validate.field).string = {min_len: 1, max_len: 32}];
+    optional string error = 3 [(buf.validate.field).string.max_len = 1000];
+  }
 }

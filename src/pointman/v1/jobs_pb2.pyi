@@ -1482,18 +1482,20 @@ class FileUploadResult(_message.Message):
     def __init__(self, sha256: _Optional[str] = ..., size: _Optional[int] = ..., seconds: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., relay: _Optional[bool] = ...) -> None: ...
 
 class CallStartParams(_message.Message):
-    __slots__ = ("call", "workspace", "thread", "agents", "started_by")
+    __slots__ = ("call", "workspace", "thread", "agents", "started_by", "wait_for_people")
     CALL_FIELD_NUMBER: _ClassVar[int]
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     THREAD_FIELD_NUMBER: _ClassVar[int]
     AGENTS_FIELD_NUMBER: _ClassVar[int]
     STARTED_BY_FIELD_NUMBER: _ClassVar[int]
+    WAIT_FOR_PEOPLE_FIELD_NUMBER: _ClassVar[int]
     call: _ids_pb2.CallId
     workspace: _ids_pb2.WorkspaceId
     thread: _ids_pb2.ThreadId
     agents: _containers.RepeatedScalarFieldContainer[str]
     started_by: str
-    def __init__(self, call: _Optional[_Union[_ids_pb2.CallId, _Mapping]] = ..., workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., agents: _Optional[_Iterable[str]] = ..., started_by: _Optional[str] = ...) -> None: ...
+    wait_for_people: _duration_pb2.Duration
+    def __init__(self, call: _Optional[_Union[_ids_pb2.CallId, _Mapping]] = ..., workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., agents: _Optional[_Iterable[str]] = ..., started_by: _Optional[str] = ..., wait_for_people: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
 
 class CallInviteParams(_message.Message):
     __slots__ = ("call", "agents")

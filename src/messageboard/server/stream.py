@@ -27,7 +27,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from .. import __version__
 from ..typed import jsonout
 from ..typed import stream as wire
-from . import audit, board, db, ext_scope, node_binding, numbers, otel, panes, terminals
+from . import audit, board, call_relay, db, ext_scope, node_binding, numbers, otel, panes, terminals
 from .v1 import events as v1_events
 from .v1.common import decode
 
@@ -114,6 +114,7 @@ class Streams:
         self.gone: dict[str, float] = {}                  # machine -> when its last node's stream went
         self.terminals: terminals.Relay | None = None     # set by router(): term frames between apps and nodes
         self.panes: panes.Relay | None = None             # and pane frames (panes.py)
+        self.calls: call_relay.Relay | None = None        # and relayed agents' words in calls (call_relay.py)
 
     def count(self, token_name: str) -> int:
         """Streams open now with this token (nodes and apps)."""
@@ -280,6 +281,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
     streams = Streams()
     streams.terminals = terminals.Relay(streams, db_path)
     streams.panes = panes.Relay(streams, db_path)
+    streams.calls = call_relay.Relay(streams, db_path)
     r = APIRouter()
 
     def nodes_changed(workspace_id: int | None) -> None:
@@ -665,6 +667,12 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     except Exception:  # noqa: BLE001 - one bad frame mustn't drop the node's stream
                         log.exception("stream: a pane frame from %s failed", node.name)
                     continue
+                if isinstance(msg, dict) and msg.get("t") == "call_relay":
+                    try:
+                        await streams.calls.from_node(node, msg)   # an agent's words between machines (call_relay.py)
+                    except Exception:  # noqa: BLE001 - one bad frame mustn't drop the node's stream
+                        log.exception("stream: a call_relay frame from %s failed", node.name)
+                    continue
                 if isinstance(msg, dict) and msg.get("t") == "update":
                     # what it takes changed (an extension started or stopped), without reconnecting
                     if "kinds" in msg:
@@ -704,6 +712,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             try:
                 await streams.terminals.node_gone(conn_id)      # the terminals it held close with it
                 await streams.panes.node_gone(conn_id)          # and its panes, their snapshots kept
+                await streams.calls.node_gone(node)             # and the calls' sessions relayed through it
             except Exception:  # noqa: BLE001 - shutting down
                 log.exception("stream: closing %s's terminals and panes failed", node.name)
 
