@@ -222,6 +222,9 @@ final class VideoFeed {
     /// what the node last heard of the sound on this path (nil: nothing, which it takes as on)
     @ObservationIgnored private var toldSound: Bool?
     @ObservationIgnored private var decoder: VideoDecoder?
+    /// Show in Call (call-video.md, VOICE-35): each picture as it's decoded, forwarded up a call's pane while that
+    /// share is on
+    @ObservationIgnored var forward: ((VideoFrame.Opened, CGImage) -> Void)?
     @ObservationIgnored private var drawn: [Date] = []
     /// what the view wants (its width in pixels, and whether it's in sight), and what the node was told last
     @ObservationIgnored private var wanted: (width: Int, visible: Bool)?
@@ -396,6 +399,7 @@ final class VideoFeed {
     /// A decoded picture: drawn now, or with sound, when its moment comes up in what's heard (pacing).
     private func show(_ frame: VideoFrame.Opened, _ image: CGImage) {
         guard !stopped else { return }
+        forward?(frame, image)                                            // shown in a call too (call-video.md)
         if sink.output != nil {
             pictures.add(frame.shown, image)
         } else {

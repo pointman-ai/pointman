@@ -290,6 +290,7 @@
 		DB0D18581F5C71FF04F92858 /* EstimateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 259BFD7671E53A9B8CC3DB48 /* EstimateTests.swift */; };
 		DBF3EFC49395003D03637835 /* TodayBefore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70BCF88443FFF55145726E11 /* TodayBefore.swift */; };
 		DE0E10B67EAB8774B8CD0991 /* PaneCallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76BB4FFDE3537B8FF94C8648 /* PaneCallView.swift */; };
+		B355E297EF7ED6B800E78B2C /* PaneCallStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = B94A92DD2068E57B5E99966C /* PaneCallStage.swift */; };
 		DE328F6BDE9C146A3BB7BE1A /* TileContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A79CF81EFD9DAA7E02F3FE01 /* TileContent.swift */; };
 		E02884DBB58E1A1A4B5D9D61 /* SideThread.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60F14198466F794F54ACA3C /* SideThread.swift */; };
 		E07D165CB34B49829941AB92 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DCD8683C169F0CBE444F59F /* Models.swift */; };
@@ -313,6 +314,7 @@
 		F396FE2218513D35C2CA6B28 /* OpenAPIRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = 7F75D317C09359BD2357F33F /* OpenAPIRuntime */; };
 		F46F874EA28822439027B512 /* SettingsNav.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4692BA4DB2FB5DCFDC205FCC /* SettingsNav.swift */; };
 		F52091180D2E57FC4434102F /* CallStart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2085E88406EB5C8230A31F2D /* CallStart.swift */; };
+		8B529A81D59A2DF6EF520D04 /* CallShares.swift in Sources */ = {isa = PBXBuildFile; fileRef = 439C528279478F5DF141F367 /* CallShares.swift */; };
 		F5A83A18A3637DE8178D3024 /* EngagementsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73112C636D4182EDCE9C9C78 /* EngagementsTests.swift */; };
 		F6AC5640298DB45F15F389A9 /* TimelineStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C1D84E546F0AEF26B47D9E /* TimelineStrip.swift */; };
 		F6BACF3F0BF13EE7781455A9 /* SignInUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D0DDE44F6750CB7EDC74878 /* SignInUITests.swift */; };
@@ -409,6 +411,7 @@
 		1E9635D047130CE729093FDC /* Looks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Looks.swift; sourceTree = "<group>"; };
 		05F3A20475CC05A3601B663D /* TodayScrollUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayScrollUITests.swift; sourceTree = "<group>"; };
 		2085E88406EB5C8230A31F2D /* CallStart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallStart.swift; sourceTree = "<group>"; };
+		439C528279478F5DF141F367 /* CallShares.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallShares.swift; sourceTree = "<group>"; };
 		21558FACB97058E4C882EE4A /* SceneKindsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneKindsTests.swift; sourceTree = "<group>"; };
 		22A417118B0305EB73AA2CAB /* MarketplaceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarketplaceStore.swift; sourceTree = "<group>"; };
 		234F48BAA6DA5818E290CA73 /* PaneTraceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneTraceView.swift; sourceTree = "<group>"; };
@@ -502,6 +505,7 @@
 		7507A14BE6659E2398F8A6AC /* ThreadStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadStatus.swift; sourceTree = "<group>"; };
 		75AFB6ED6648C45CEDCCBBD4 /* PaneLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneLayoutTests.swift; sourceTree = "<group>"; };
 		76BB4FFDE3537B8FF94C8648 /* PaneCallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneCallView.swift; sourceTree = "<group>"; };
+		B94A92DD2068E57B5E99966C /* PaneCallStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneCallStage.swift; sourceTree = "<group>"; };
 		76C702E44AEF4F0E2D7D488F /* settings */ = {isa = PBXFileReference; lastKnownFileType = folder; name = settings; path = ../settings; sourceTree = SOURCE_ROOT; };
 		76F887E1511EDD8A0AC0F969 /* Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Extensions.swift; sourceTree = "<group>"; };
 		78376CE72D7CDD87742D148A /* MessageBoardUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MessageBoardUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -846,6 +850,7 @@
 				9ABB581F8D20C112D43632A9 /* PaneBoard.swift */,
 				B50BB0265999DEA0D9ADB6F5 /* PaneCall.swift */,
 				76BB4FFDE3537B8FF94C8648 /* PaneCallView.swift */,
+				B94A92DD2068E57B5E99966C /* PaneCallStage.swift */,
 				A69ED535F29B8A8BB64AF136 /* PaneCard.swift */,
 				AF44A13B878F0F4CAF383481 /* PaneControl.swift */,
 				92E2E0EA3EF71D6E86A5B966 /* PaneControlView.swift */,
@@ -984,6 +989,7 @@
 				50FFD7B692033B941B2D64B2 /* BrandLogo.swift */,
 				D1250F83D54F415747295AD2 /* CallCard.swift */,
 				2085E88406EB5C8230A31F2D /* CallStart.swift */,
+				439C528279478F5DF141F367 /* CallShares.swift */,
 				98C533312F34E7DC8A92A33F /* Calls.swift */,
 				4F40EEBA03BAEA2998285292 /* Commands.swift */,
 				6FFAE2F57D79DD8A2380641E /* DecisionCard.swift */,
@@ -1423,6 +1429,7 @@
 				176FED82A7052138EB5A6153 /* CallCard.swift in Sources */,
 				FBC32FD84C88A5112CB3701C /* CallSound.swift in Sources */,
 				F52091180D2E57FC4434102F /* CallStart.swift in Sources */,
+				8B529A81D59A2DF6EF520D04 /* CallShares.swift in Sources */,
 				0FAF2E13F0D1F28A706B959E /* Calls.swift in Sources */,
 				75FD6EEEFB49152266B06EFB /* CardDeck.swift in Sources */,
 				363351CF9942BD8DC2602CD3 /* ChartSpec.swift in Sources */,
@@ -1491,6 +1498,7 @@
 				FA23AB5E4E5490AF82622D3F /* PaneBoard.swift in Sources */,
 				E719988156289A57C69347D5 /* PaneCall.swift in Sources */,
 				DE0E10B67EAB8774B8CD0991 /* PaneCallView.swift in Sources */,
+				B355E297EF7ED6B800E78B2C /* PaneCallStage.swift in Sources */,
 				6517604E0984ABBD758724D4 /* PaneCard.swift in Sources */,
 				EFC3C6E62C122C26A57E4F89 /* PaneControl.swift in Sources */,
 				C62B3EC05E3382C8EDE1A38F /* PaneControlView.swift in Sources */,

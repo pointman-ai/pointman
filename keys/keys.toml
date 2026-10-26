@@ -1472,6 +1472,34 @@ doc = "Pick an agent to bring into the call: it joins and says hello"
 on = ["mac"]
 
 [[action]]
+id = "call.share_screen"
+name = "Share Screen or Window"
+keys = ["s"]
+doc = "Share a display or one window in the call, picked in macOS's own picker: everyone in it and its agents see it (VOICE-35)"
+on = ["mac"]
+
+[[action]]
+id = "call.share_camera"
+name = "Share Camera"
+keys = ["c"]
+doc = "Share this Mac's camera in the call: everyone in it and its agents see it"
+on = ["mac"]
+
+[[action]]
+id = "call.stop_sharing"
+name = "Stop Sharing"
+keys = ["shift+s"]
+doc = "Stop everything of yours shared in the call, at once"
+on = ["mac"]
+
+[[action]]
+id = "call.next_share"
+name = "Next Share on the Stage"
+keys = ["]"]
+doc = "With two or more things shared in the call, show the next one large"
+on = ["mac"]
+
+[[action]]
 id = "trace.pop_out"
 name = "Open in a Panel"
 keys = ["opt+enter"]

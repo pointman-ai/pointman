@@ -25,6 +25,8 @@ struct PaneCallView: View {
     #endif
 
     @State private var inviting = false
+    /// the Mac's share picker: a screen or a window, the camera, a video pane
+    @State private var picking = false
     @Environment(\.openURL) private var openURL
 
     private var me: String? { model?.me?.handle }
@@ -38,10 +40,16 @@ struct PaneCallView: View {
         GeometryReader { geo in
             let wide = geo.size.width >= 640 && !feed.room.shown.isEmpty
             VStack(spacing: 0) {
-                CallStatus(feed: feed, transcribed: callID != nil, card: openCard)
+                CallStatus(feed: feed, transcribed: callID != nil, card: openCard, sharing: myShares, stopSharing: stopSharing)
                     .padding(.horizontal, Space.l).padding(.top, Space.m)
-                CallFaces(members: faces, me: me, muted: feed.muted && live, hand: feed.hand && live)
-                    .padding(.vertical, Space.m)
+                if staged {                                  // something's shared: it large, the faces beside or under it
+                    CallStage(feed: feed, layout: geo.size.width >= 520 ? .beside : .below, stop: stopOne)
+                        .frame(height: max(180, geo.size.height * 0.56))
+                        .padding(.horizontal, Space.l).padding(.vertical, Space.m)
+                } else {
+                    CallFaces(members: faces, me: me, muted: feed.muted && live, hand: feed.hand && live)
+                        .padding(.vertical, Space.m)
+                }
                 Divider().opacity(0.5)
                 if feed.ended, let post = call?.post {
                     CallTranscript(post: post)                       // the card, with its transcript once core has it
@@ -65,13 +73,20 @@ struct PaneCallView: View {
                 }
                 CallControls(muted: feed.muted, hand: feed.hand, live: live, ended: !live, mute: mute, raise: raise,
                              leave: leave, end: callID == nil ? nil : endForAll,
-                             invite: callID == nil ? nil : { inviting.toggle() })
+                             invite: callID == nil ? nil : { inviting.toggle() },
+                             sharing: !myShares.isEmpty, share: shareAction, stopSharing: stopSharing)
                     .popover(isPresented: $inviting) { CallInvite(call: call, done: { inviting = false }) }
+                    #if os(macOS)
+                    .popover(isPresented: $picking) { CallSharePicker(feed: feed, done: { picking = false }) }
+                    #endif
                     .padding(Space.m)
             }
         }
         .background(.background)
-        .onAppear { feed.me = me }
+        .onAppear {
+            feed.me = me
+            if let callID, callID == model?.calls.mine?.id { model?.calls.attach(feed) }   // your shares go up this pane
+        }
         .onChange(of: feed.room.speaking) { _, now in if callID == model?.calls.mine?.id { model?.calls.heard(speaking: now) } }
         // its pane let go from the other side (you switched to another device, or left from one): not in it here
         .onChange(of: closed) { _, now in if now, let callID { model?.calls.dropped(callID) } }
@@ -93,6 +108,10 @@ struct PaneCallView: View {
             case .act("call.leave"): leave()
             case .act("call.end"): if live, callID != nil { endForAll() }
             case .act("call.invite"): if live, callID != nil { inviting.toggle() }
+            case .act("call.share_screen"): if live, mine { CallSharePicker.shareScreen(model) }
+            case .act("call.share_camera"): if live, mine { CallSharePicker.shareCamera(model) }
+            case .act("call.stop_sharing"): stopSharing()
+            case .act("call.next_share"): feed.nextOnStage()
             case .hold: return .handled
             default: return .ignored
             }
@@ -100,6 +119,34 @@ struct PaneCallView: View {
         }
         #endif
         .accessibilityIdentifier("call")
+    }
+
+    /// this pane is this device's call: what it shares goes up it
+    private var mine: Bool { callID != nil && callID == model?.calls.mine?.id }
+
+    /// what this device shares in this call
+    private var myShares: [CallShare] { mine ? model?.calls.myShares ?? [] : [] }
+
+    /// something's shared in the call, and it hasn't ended: the stage
+    private var staged: Bool { !feed.room.shares.isEmpty && !feed.ended }
+
+    /// Share: the Mac's picker; on the iPhone and iPad, the camera (VOICE-36's)
+    private var shareAction: (() -> Void)? {
+        guard mine else { return nil }
+        #if os(macOS)
+        return { picking.toggle() }
+        #else
+        return nil
+        #endif
+    }
+
+    /// Stop Sharing: everything of yours, at once
+    private func stopSharing() { model?.calls.stopAllShares() }
+
+    /// one share of yours, from its card on the stage
+    private func stopOne(_ id: String) {
+        guard let share = feed.room.shares.first(where: { $0.id == id }), share.handle == me else { return }
+        Task { await model?.calls.stopShare(id) }
     }
 
     /// who's in it, as the call says; this person first, in case the call hasn't said yet
@@ -166,6 +213,9 @@ struct CallStatus: View {
     var transcribed = false
     /// opens the call's card in its thread, where its transcript goes once it has ended
     var card: (() -> Void)? = nil
+    /// what this device shares in the call: the red Sharing pill, its tap stopping them
+    var sharing: [CallShare] = []
+    var stopSharing: (() -> Void)? = nil
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -175,6 +225,7 @@ struct CallStatus: View {
                 Text(feed.room.ended == nil ? feed.line(now: context.date) : "")
                     .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
+                if feed.room.ended == nil { CallSharingPill(shares: sharing, stop: stopSharing) }
                 if transcribed, feed.room.ended != nil {      // ended: no dot that says it's recording (loupe [21612])
                     Button { card?() } label: {
                         Label("Transcript in the thread", systemImage: "text.bubble").font(.caption.weight(.medium))
@@ -369,6 +420,11 @@ struct CallControls: View {
     let leave: () -> Void
     var end: (() -> Void)? = nil
     var invite: (() -> Void)? = nil
+    /// something of yours is shared now (call-video.md): Stop Sharing shows, red
+    var sharing = false
+    /// share your screen, a window, the camera or a video pane (the Mac's picker; the iPhone's and iPad's camera)
+    var share: (() -> Void)? = nil
+    var stopSharing: (() -> Void)? = nil
 
     var body: some View {
         // one row while it fits (a Mac panel, the iPad); else two, as on the iPhone: your mic, hand and invite, then
@@ -393,12 +449,42 @@ struct CallControls: View {
         control(hand ? "Lower Hand" : "Raise Hand", hand ? "hand.raised.fill" : "hand.raised", on: hand, key: "call.hand", action: raise)
             .disabled(!live)
             .accessibilityIdentifier("call-hand")
+        if let share {
+            control(Self.shareTitle, "rectangle.inset.filled.and.person.filled", on: false, key: Self.shareKey, action: share)
+                .disabled(!live)
+                .accessibilityIdentifier("call-share")
+        }
+        if sharing, let stopSharing {
+            Button(action: stopSharing) {
+                Label("Stop Sharing", systemImage: "stop.fill")
+                    .labelStyle(.titleAndIcon)
+                    .font(.callout.weight(.semibold))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .frame(minHeight: 34)
+                    .padding(.horizontal, Space.m)
+                    .foregroundStyle(.white)
+                    .background(Color.red, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .help(help("Stop sharing everything of yours", "call.stop_sharing"))
+            .accessibilityIdentifier("call-stop-sharing")
+        }
         if let invite {
             control("Invite", "person.badge.plus", on: false, key: "call.invite", action: invite)
                 .disabled(!live)
                 .accessibilityIdentifier("call-invite")
         }
     }
+
+    /// the Mac's picks a screen, a window, the camera or a video pane; the iPhone's and iPad's, the camera
+    #if os(macOS)
+    static let shareTitle = "Share…"
+    static let shareKey = "call.share_screen"
+    #else
+    static let shareTitle = "Share Camera"
+    static let shareKey = "call.share_camera"
+    #endif
 
     @ViewBuilder private var leaving: some View {
         Button(role: .destructive, action: leave) {
