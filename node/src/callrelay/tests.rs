@@ -184,7 +184,7 @@ async fn an_agent_on_another_machine_joins_and_talks_through_core() {
     );
     assert!(local.did().is_empty(), "nothing ran here: {:?}", local.did());
 
-    relay.say(812, "What did the build say?".into()).await.unwrap();
+    relay.say(812, "What did the build say?".into(), vec![]).await.unwrap();
     relay.interrupt(812).await.unwrap();
     for f in [
         json!({"op": "text", "seq": 0, "text": "It passed, "}),
@@ -213,7 +213,7 @@ async fn an_agent_on_another_machine_joins_and_talks_through_core() {
         ]
     );
     // gone: what's said to it now is this machine's to refuse, and its words go nowhere
-    relay.say(812, "still there?".into()).await.unwrap();
+    relay.say(812, "still there?".into(), vec![]).await.unwrap();
     assert_eq!(local.did(), ["say 812 still there?"]);
     relay.clone().take(from_core(json!({"op": "text", "seq": 5, "text": "late"})));
     assert_eq!(heard.lock().unwrap().len(), 5);
@@ -563,7 +563,7 @@ async fn a_session_goes_direct_once_joined() {
     assert_eq!(net.core_frame("joined")["n"], 1);
     until("direct", || net.direct_for("irohnix")).await;
 
-    host.say(900, "And the tests?".into()).await.unwrap();
+    host.say(900, "And the tests?".into(), vec![]).await.unwrap();
     until("said", || local.did().len() == 2).await;
     assert_eq!(local.did()[1], "say 900 And the tests?");
     let out = local.out(900);
@@ -598,14 +598,14 @@ async fn a_dropped_stream_falls_back_to_core_with_nothing_lost_or_doubled() {
     for seq in 0..5 {
         say(note_text(900, seq, &format!("w{seq} ")));
     }
-    host.say(900, "One".into()).await.unwrap();
+    host.say(900, "One".into(), vec![]).await.unwrap();
     // the stream drops with those still in it
     net.cut();
     for seq in 5..10 {
         say(note_text(900, seq, &format!("w{seq} ")));
         tokio::task::yield_now().await;
     }
-    host.say(900, "Two".into()).await.unwrap();
+    host.say(900, "Two".into(), vec![]).await.unwrap();
     until("all heard", || texts(&heard).len() >= 10).await;
     until("both said", || local.did().len() >= 3).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -640,7 +640,7 @@ async fn a_hello_with_the_wrong_secret_is_refused() {
         let answer = tokio::time::timeout(Duration::from_secs(1), back.recv()).await.expect("closed at once");
         assert!(answer.is_none(), "no ack for {who:?}: {answer:?}");
     }
-    host.say(900, "Still there?".into()).await.unwrap();
+    host.say(900, "Still there?".into(), vec![]).await.unwrap();
     until("said through core", || local.did().len() == 2).await;
     local.out(900)(note_text(900, 0, "Yes."));
     until("heard through core", || texts(&heard).len() == 1).await;
@@ -661,8 +661,8 @@ async fn agents_on_two_machines_go_direct_at_once() {
     let (a, b) = tokio::join!(host.join(host_join("irohnix"), out_a), host.join(host_join("nixbot"), out_b));
     assert_eq!((a.unwrap().live.value.clone(), b.unwrap().live.value.clone()), ("run_900".into(), "run_910".into()));
     until("both direct", || net.direct_for("irohnix") && net.direct_for("nixbot")).await;
-    host.say(900, "To nixos".into()).await.unwrap();
-    host.say(910, "To the Air".into()).await.unwrap();
+    host.say(900, "To nixos".into(), vec![]).await.unwrap();
+    host.say(910, "To the Air".into(), vec![]).await.unwrap();
     until("each said", || nixos.did().len() == 2 && air.did().len() == 2).await;
     assert_eq!((nixos.did()[1].as_str(), air.did()[1].as_str()), ("say 900 To nixos", "say 910 To the Air"));
     nixos.out(900)(note_text(900, 0, "From nixos"));
@@ -707,7 +707,7 @@ async fn the_direct_stream_works_over_iroh() {
     let ack = tokio::time::timeout(within, pipe.rx.recv()).await.unwrap().unwrap();
     assert!(matches!(ack.op, Some(cr::Op::Ack(_))), "{ack:?}");
 
-    host.say(900, "Over iroh?".into()).await.unwrap();
+    host.say(900, "Over iroh?".into(), vec![]).await.unwrap();
     let say = tokio::time::timeout(within, pipe.rx.recv()).await.unwrap().unwrap();
     assert_eq!(
         crate::frames::call_relay_out(&say).unwrap(),
@@ -766,4 +766,162 @@ async fn a_frame_for_a_session_that_is_over_is_dropped_never_answered() {
     assert_eq!(net.went("core").len(), sent, "nothing answered");
     assert_eq!(local.did().len(), did, "the agent's node did nothing");
     assert_eq!(heard.lock().unwrap().len(), heard_n, "the engine heard nothing");
+}
+
+// ------------------------------------------------------------------ what's shared (VOICE-33)
+
+/// A call's one share, a screen, with one small frame.
+struct OneShare(Vec<call_sight::Live>, Arc<[u8]>);
+
+impl call_sight::Shares for OneShare {
+    fn live(&self) -> Vec<call_sight::Live> {
+        self.0.clone()
+    }
+    fn at_or_before(&self, share: &str, _: i64) -> Option<call_sight::Frame> {
+        self.newest(share)
+    }
+    fn newest(&self, _: &str) -> Option<call_sight::Frame> {
+        Some(call_sight::Frame { ms: 1000, jpeg: self.1.clone() })
+    }
+}
+
+/// What agents see on the call's node, with `call`'s one share.
+fn sight_for(call: &str) -> Arc<Sight> {
+    let pic = call_sight::Picture { w: 64, h: 36, rgb: vec![128; 64 * 36 * 3] };
+    let live = call_sight::Live {
+        id: "share_1".into(),
+        handle: "james".into(),
+        kind: call_sight::Kind::Screen,
+        title: "Display 1".into(),
+        changed_ms: Some(1000),
+    };
+    let store: Arc<dyn call_sight::Shares> = Arc::new(OneShare(vec![live], pic.jpeg(90).unwrap().into()));
+    let (sight, call) = (Sight::new(), call.to_string());
+    sight.set_stores(Arc::new(move |c: &str| (c == call).then(|| store.clone())));
+    sight
+}
+
+const CAPTION: &str = "[james's screen, \"Display 1\" (share_1), as they spoke at 12:03:05]";
+
+fn shown() -> Vec<cr::Shown> {
+    vec![cr::Shown { caption: CAPTION.into(), jpeg: Some(vec![0xff, 0xd8, 0xff, 0xd9]), ..Default::default() }]
+}
+
+/// Whether a frame through core carried anything of what's shared.
+fn core_shows(net: &Net) -> Vec<Value> {
+    let log = net.log.lock().unwrap();
+    log.iter()
+        .filter(|(p, _, v)| *p == "core" && (v.get("shown").is_some() || v["op"] == "look" || v["op"] == "looked"))
+        .map(|(_, _, v)| v.clone())
+        .collect()
+}
+
+/// A say's frames go to an agent on another machine on the direct stream, and never through core.
+#[tokio::test]
+async fn a_say_s_frames_go_on_the_direct_stream_only() {
+    let net = Net::new(&[("irohnix", "nixos")], &[("call_2", "mac")]);
+    let host = node(&net, "mac", Arc::new(Local0::default()), true);
+    let local = Arc::new(Local0::default());
+    let _agent = node(&net, "nixos", local.clone(), true);
+    let (out, _heard) = engine();
+    host.join(host_join("irohnix"), out).await.unwrap();
+    until("direct", || net.direct_for("irohnix")).await;
+    assert!(host.sees(900));
+    host.say(900, "james: what's this?".into(), shown()).await.unwrap();
+    until("said", || local.did().len() == 2).await;
+    assert_eq!(local.did()[1], format!("say 900 james: what's this? | {CAPTION} +jpeg"));
+    let core: Vec<String> = net.went("core").into_iter().map(|(_, op, ..)| op).collect();
+    assert_eq!(core, ["join", "joined"]);
+}
+
+/// With no direct stream, a say goes through core without its frames: the line that they can't reach the agent comes
+/// before its words.
+#[tokio::test]
+async fn through_core_a_say_s_frames_become_a_line() {
+    let net = Net::new(&[("irohnix", "nixos")], &[("call_2", "mac")]);
+    let host = node(&net, "mac", Arc::new(Local0::default()), true);
+    let local = Arc::new(Local0::default());
+    let _agent = node(&net, "nixos", local.clone(), false);
+    let (out, _heard) = engine();
+    host.join(host_join("irohnix"), out).await.unwrap();
+    assert!(!host.sees(900), "no direct stream: frames can't reach it");
+    host.say(900, "james: what's this?".into(), shown()).await.unwrap();
+    until("said", || local.did().len() == 2).await;
+    let line = "[james is sharing their screen, but it can't reach you right now]";
+    assert_eq!(local.did()[1], format!("say 900 {line}\njames: what's this?"));
+    assert_eq!(core_shows(&net), Vec::<Value>::new());
+}
+
+/// A stream that drops with a say and its frame in it: the resend through core carries the words with the line, never
+/// the frame, and the agent takes the say once.
+#[tokio::test]
+async fn a_dropped_stream_s_resend_carries_no_frames() {
+    let net = Net::new(&[("irohnix", "nixos")], &[("call_2", "mac")]);
+    let host = node(&net, "mac", Arc::new(Local0::default()), true);
+    let local = Arc::new(Local0::default());
+    let _agent = node(&net, "nixos", local.clone(), true);
+    let (out, _heard) = engine();
+    host.join(host_join("irohnix"), out).await.unwrap();
+    until("direct", || net.direct_for("irohnix")).await;
+    host.say(900, "james: what's this?".into(), shown()).await.unwrap();
+    net.cut();
+    host.say(900, "james: and now?".into(), shown()).await.unwrap();
+    until("both said", || local.did().len() >= 3).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let did = local.did();
+    assert_eq!(did.len(), 3, "each once: {did:?}");
+    assert!(did[1].starts_with("say 900 ") && did[1].contains("james: what's this?"), "{did:?}");
+    assert_eq!(did[2], "say 900 [james is sharing their screen, but it can't reach you right now]\njames: and now?");
+    assert_eq!(core_shows(&net), Vec::<Value>::new());
+    assert!(!host.sees(900), "on core from now on");
+}
+
+/// An agent on another machine looks on the direct stream: the call's node answers from the call's shares, both
+/// unnumbered, and neither goes through core; a second look inside 2 s is too soon.
+#[tokio::test]
+async fn a_relayed_agent_looks_on_the_direct_stream() {
+    let net = Net::new(&[("irohnix", "nixos")], &[("call_2", "mac")]);
+    let host = node(&net, "mac", Arc::new(Local0::default()), true);
+    host.set_sight(sight_for("call_2"));
+    let agent = node(&net, "nixos", Arc::new(Local0::default()), true);
+    let (out, _heard) = engine();
+    host.join(host_join("irohnix"), out).await.unwrap();
+    until("direct", || net.direct_for("irohnix")).await;
+    let away: &dyn call_sight::Away = &*agent;
+    assert!(away.look(901, cr::Look::default()).is_none(), "no such session here");
+    let got = away.look(900, cr::Look::default()).unwrap().await.unwrap();
+    assert_eq!(got.len(), 1);
+    assert!(got[0].caption.starts_with("[james's screen, \"Display 1\" (share_1), at "), "{}", got[0].caption);
+    let pic = call_sight::Picture::decode(got[0].jpeg.as_ref().unwrap()).unwrap();
+    assert_eq!((pic.w, pic.h), (64, 36));
+    let again = away.look(900, cr::Look::default()).unwrap().await;
+    assert_eq!(again.map(|s| s.len()), Err(call_sight::TOO_SOON.to_string()));
+    let looks: Vec<(String, String, u64)> = net
+        .went("direct")
+        .into_iter()
+        .filter(|(_, op, ..)| op.starts_with("look"))
+        .map(|(from, op, _, n)| (from, op, n))
+        .collect();
+    let want: Vec<(String, String, u64)> = [("nixos", "look"), ("mac", "looked")]
+        .repeat(2)
+        .into_iter()
+        .map(|(f, op)| (f.to_string(), op.to_string(), 0))
+        .collect();
+    assert_eq!(looks, want);
+    assert_eq!(core_shows(&net), Vec::<Value>::new());
+}
+
+/// With no direct stream, a look is answered at once that what's shared can't reach it, and nothing goes through core.
+#[tokio::test]
+async fn a_look_with_no_direct_stream_can_t_reach() {
+    let net = Net::new(&[("irohnix", "nixos")], &[("call_2", "mac")]);
+    let host = node(&net, "mac", Arc::new(Local0::default()), true);
+    host.set_sight(sight_for("call_2"));
+    let agent = node(&net, "nixos", Arc::new(Local0::default()), false);
+    let (out, _heard) = engine();
+    host.join(host_join("irohnix"), out).await.unwrap();
+    let away: &dyn call_sight::Away = &*agent;
+    let got = away.look(900, cr::Look::default()).unwrap().await;
+    assert!(got.unwrap_err().contains("can't reach you"));
+    assert_eq!(core_shows(&net), Vec::<Value>::new());
 }

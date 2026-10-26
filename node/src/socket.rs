@@ -50,6 +50,8 @@ pub struct Ctx {
     pub status: Arc<crate::status::Status>,
     /// The node's reports, whose garbage collection `node.gc` runs now (`pointman gc`).
     pub reports: Option<Arc<crate::reports::Reports>>,
+    /// What agents in calls see (VOICE-33): a live session's `look` tool, the node's own beside core's.
+    pub sight: Option<Arc<crate::call_sight::Sight>>,
 }
 
 /// Binds the socket: its directory made if needed (0700), a stale file from an earlier run removed,
@@ -210,16 +212,54 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
         }
     };
     let _ = vault;
+    // a live session in a call (VOICE-33): its `look` is the node's own, listed after core's tools
+    let in_call = ctx.sight.as_ref().zip(headers.get("x-mb-session")).filter(|(s, id)| s.in_call(id).is_some());
+    let rpc = in_call.as_ref().and_then(|_| body.as_deref()).and_then(|b| serde_json::from_str::<Rpc>(b.get()).ok());
+    if let (Some((sight, session)), Some(rpc)) = (&in_call, &rpc) {
+        if rpc.method.as_deref() == Some("tools/call") && rpc.params["name"] == crate::call_sight::LOOK {
+            let got = match crate::call_sight::look_args(&rpc.params["arguments"]) {
+                Ok((share, region)) => sight.look_for(session, share, region).await,
+                Err(why) => Err(why),
+            };
+            let answer = serde_json::json!({"jsonrpc": "2.0", "id": rpc.id, "result": crate::call_sight::look_answer(got)});
+            let answer = serde_json::value::to_raw_value(&answer).expect("always encodes");
+            return encode(&req.id, 200, Some(&answer), None);
+        }
+    }
     match stream.call("POST", "/mcp", &serde_json::Map::new(), &headers, body.as_deref()).await {
         Ok(reply) => {
             let said = match &stored {
                 Some(name) => crate::secret_posts::told(reply.body, name),
                 None => reply.body,
             };
+            let said = match &rpc {
+                Some(rpc) if rpc.method.as_deref() == Some("tools/list") => with_look(said),
+                _ => said,
+            };
             encode(&req.id, reply.status, said.as_deref(), None)
         }
         Err(e) => encode(&req.id, e.status(), None, Some(e.message().to_string())),
     }
+}
+
+/// The JSON-RPC request in a session's call, as far as the node's own tools need it.
+#[derive(serde::Deserialize)]
+struct Rpc {
+    #[serde(default)]
+    id: Value,
+    #[serde(default)]
+    method: Option<String>,
+    #[serde(default)]
+    params: Value,
+}
+
+/// Core's tool list with `look` after its own (a session in a call); as it is when it isn't a list.
+fn with_look(body: Option<Box<RawValue>>) -> Option<Box<RawValue>> {
+    let Some(mut v) = body.as_deref().and_then(|b| serde_json::from_str::<Value>(b.get()).ok()) else { return body };
+    let Some(tools) = v.pointer_mut("/result/tools").and_then(Value::as_array_mut) else { return body };
+    tools.retain(|t| t["name"] != crate::call_sight::LOOK);
+    tools.push(crate::call_sight::look_tool());
+    serde_json::value::to_raw_value(&v).ok().or(body)
 }
 
 /// A call line, as the node works on it: its id and body as JSON text.
@@ -406,6 +446,69 @@ mod tests {
     use serde_json::Value;
     use std::time::Duration;
 
+    /// A live session in a call (VOICE-33): its `look` is answered by the node, never sent to core, and its tool list
+    /// gains `look` after core's tools. Any other session's call to `look` is core's, as any tool.
+    #[tokio::test]
+    async fn a_session_in_a_call_looks_on_its_node() {
+        let s = Stream::with_wait(Duration::from_millis(50), crate::proto::Offer::default());
+        let dir = std::env::temp_dir().join(format!("pointman-node-sock-look-{}", std::process::id()));
+        let sessions = Sessions::new(sessions::Options {
+            state_dir: dir.clone(),
+            exe: "pointman-node".into(),
+            node_exe: "pointman-node".into(),
+            shell: "/bin/sh".into(),
+            settle: Duration::from_secs(1),
+            alone: Duration::from_secs(5),
+        });
+        let sight = crate::call_sight::Sight::new();
+        sight.set_sessions(Arc::new(|session: &str| (session == "sess-1").then_some(7)));
+        sight.joined(7, "call_2");
+        let ctx = Ctx {
+            stream: s.clone(),
+            vault: Vault::new(dir.join("k"), "studio".into(), dir.clone()),
+            sessions,
+            machine: "studio".into(),
+            extensions: None,
+            added_kinds: vec![],
+            moves: None,
+            restarts: None,
+            status: crate::status::Status::new(None),
+            reports: None,
+            sight: Some(sight),
+        };
+        let call = |session: &str| {
+            let body = serde_json::json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                                          "params": {"name": "look", "arguments": {}}});
+            serde_json::json!({"id": 9, "headers": {"Authorization": "Bearer s", "X-MB-Session": session}, "body": body})
+                .to_string()
+        };
+        let v: Value = serde_json::from_str(&answer(&call("sess-1"), &ctx).await).unwrap();
+        assert_eq!((v["id"].clone(), v["status"].clone()), (serde_json::json!(9), serde_json::json!(200)));
+        assert_eq!(
+            v["body"],
+            serde_json::json!({"jsonrpc": "2.0", "id": 4,
+                               "result": {"content": [{"type": "text", "text": "nothing is shared"}], "isError": false}})
+        );
+        // not in a call: core's (which isn't connected here)
+        let v: Value = serde_json::from_str(&answer(&call("sess-2"), &ctx).await).unwrap();
+        assert_eq!(v["status"], 503);
+    }
+
+    #[test]
+    fn look_goes_after_core_s_tools() {
+        let raw = |v: Value| serde_json::value::to_raw_value(&v).unwrap();
+        let core = raw(serde_json::json!({"jsonrpc": "2.0", "id": 3,
+                                          "result": {"tools": [{"name": "create_post"}, {"name": "look"}]}}));
+        let got: Value = serde_json::from_str(with_look(Some(core)).unwrap().get()).unwrap();
+        let tools = got["result"]["tools"].as_array().unwrap();
+        let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["create_post", "look"]);
+        assert_eq!(tools[1], crate::call_sight::look_tool());
+        let error = raw(serde_json::json!({"jsonrpc": "2.0", "id": 3, "error": {"code": -1, "message": "no"}}));
+        assert_eq!(with_look(Some(error.clone())).unwrap().get(), error.get());
+        assert!(with_look(None).is_none());
+    }
+
     #[tokio::test]
     async fn bad_lines_and_down_streams_get_answers() {
         let s = Stream::with_wait(Duration::from_millis(50), crate::proto::Offer::default());
@@ -431,6 +534,7 @@ mod tests {
             restarts: None,
             status,
             reports: None,
+            sight: None,
         };
         let v: Value = serde_json::from_str(&answer("nope", &ctx).await).unwrap();
         assert_eq!((v["status"].as_u64(), v["id"].is_null()), (Some(400), true));
