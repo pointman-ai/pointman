@@ -703,6 +703,7 @@ extension BoardV1.Item {
         parentRef = t.parentTask.map { ItemRef(task: $0, linked) } ?? t.epic.map { ItemRef(epic: $0, linked) }
         sprintRef = plans.sprint(t.sprint)
         milestoneRef = plans.milestone(t.milestone)
+        plansLink(sprint: t.sprint?.value, milestone: t.milestone?.value)
         duplicateRefs = t.duplicateOf.map { [ItemRef(task: $0, linked)] } ?? []
         priority = BoardV1.word(t.priority, "PRIORITY_")
         estimate = t.estimate
@@ -717,6 +718,7 @@ extension BoardV1.Item {
         parentRef = e.parentEpic.map { ItemRef(epic: $0, linked) }
         sprintRef = plans.sprint(e.sprint)
         milestoneRef = plans.milestone(e.milestone)
+        plansLink(sprint: e.sprint?.value, milestone: e.milestone?.value)
         priority = BoardV1.word(e.priority, "PRIORITY_")
         estimate = e.estimate
         progress = Self.counts(e.progress)
@@ -782,6 +784,13 @@ extension BoardV1.Item {
     }
 
     /// the project it's in, by its key (MB), as the boards key them
+    /// Its sprint's and milestone's links: its project's board filtered to them (MB-660, ProjectFilter).
+    private mutating func plansLink(sprint: String?, milestone: String?) {
+        guard let key = projectKey else { return }
+        if let sprint { sprintRef?.url = Ref.project(key, sprint: sprint) }
+        if let milestone { milestoneRef?.url = Ref.project(key, milestone: milestone) }
+    }
+
     private static func project(_ id: Components.Schemas.ProjectId?, _ linked: Linked) -> ItemRef? {
         guard let id else { return nil }
         return (linked.project(id)?.key ?? id.value).map(ItemRef.init)

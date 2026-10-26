@@ -122,12 +122,14 @@ private struct FocusedPanel<Content: View>: View {
 
 /// Open a Reference… for what has the keys: what it names, to type to find one, ↑↓ and Return to open it (KeyPicker).
 struct SelectionRefPicker: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     let entry: RefSelection.Entry
 
     var body: some View {
-        KeyPicker(title: Self.title(entry), prompt: "Find a reference", rows: Self.rows(entry), numbered: true,
+        // each with what it is now, where the app knows (AppModel.withStates)
+        KeyPicker(title: Self.title(entry), prompt: "Find a reference", rows: Self.rows(model.withStates(entry.targets)), numbered: true,
                   pick: { row, _ in
                       guard let target = entry.targets.first(where: { $0.url.absoluteString == row.id }) else { return }
                       dismiss()
@@ -141,8 +143,38 @@ struct SelectionRefPicker: View {
     /// "#board-eng refers to…", as a task's picker says it
     static func title(_ entry: RefSelection.Entry) -> String { "\(entry.title) refers to…" }
 
-    /// One row a reference: its words, its kind's glyph; typing finds it by its link too ("machine", "mac-m4").
-    static func rows(_ entry: RefSelection.Entry) -> [KeyPick] {
-        entry.targets.map { KeyPick(id: $0.url.absoluteString, title: $0.title, mark: .symbol($0.symbol), also: $0.url.absoluteString) }
+    /// One row a reference: its words, its kind's glyph, its state where the app knows it ("online"); typing finds it by
+    /// its link too ("machine", "mac-m4").
+    static func rows(_ targets: [RefTarget]) -> [KeyPick] {
+        targets.map {
+            KeyPick(id: $0.url.absoluteString, title: $0.title, detail: $0.state, mark: .symbol($0.symbol), also: $0.url.absoluteString)
+        }
+    }
+}
+
+extension RefTargets {
+    /// What a post names, for ⌥⌘L on it (MB-660): who wrote it and the machine it came from, the post it answers, its
+    /// tasks, what its words link, its files, its side thread, and where it is (its thread and channel, when asked).
+    @MainActor
+    static func post(_ m: Message, thread: (id: Int, title: String?)? = nil, channel: (id: Int, name: String)? = nil) -> [RefTarget] {
+        var out: [RefTarget] = []
+        if let a = m.author, !a.handle.isEmpty { out.append(.member(a.handle, name: a.name)) }
+        if let machine = m.machine, !machine.isEmpty { out.append(RefTarget(machine, Ref.machine(machine), symbol: "desktopcomputer")) }
+        if let to = m.replyTo, let t = m.threadId { out.append(RefTarget("The post it answers", Ref.post(to, thread: t), symbol: "arrowshape.turn.up.left")) }
+        for t in m.tasks {
+            if let url = t.link { out.append(RefTarget([t.ref, t.title].compactMap { $0 }.joined(separator: " "), url, symbol: "checklist")) }
+        }
+        for link in m.links ?? [] {                       // its pages outside Pointman, as its chips show them (EXT-83)
+            if let url = URL(string: link) { out.append(RefTarget(PostLinkChip.fullWords(link), url, symbol: "safari")) }
+        }
+        out += links(inPost: m.body, limit: 12)
+        for a in m.attachments { out.append(RefTarget(a.asset.title, Ref.asset(a.asset.id), symbol: "doc")) }
+        if m.replyCount > 0, let t = m.threadId ?? thread?.id {
+            out.append(RefTarget("Its side thread", URL(string: "pointman://thread/\(t)?post=\(m.id)&side=1")!, symbol: "bubble.left"))
+        }
+        if let thread { out.append(.thread(thread.id, title: thread.title)) }
+        if let channel { out.append(.channel(channel.id, name: channel.name)) }
+        var seen = Set<URL>()
+        return out.filter { seen.insert($0.url).inserted }
     }
 }

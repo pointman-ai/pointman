@@ -227,7 +227,7 @@ struct PaneCardView: View {
                 Text("⌘Return saves it to \(PaneBoardSource.toolName(board?.project.leadingTool)), Esc puts it back.")
                     .font(.caption).foregroundStyle(.tertiary)
             } else if let text = string("body") ?? detail?.body, !text.isEmpty {
-                Text((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text))
+                Text(RefText.attributed(text))              // its refs, @names and bare links too, as a post's (MB-660)
                     .textSelection(.enabled)
             } else if detail?.body == nil && detail?.comments == nil && !waited {
                 HStack(spacing: 6) { MarkLoader().controlSize(.small); Text("Asking \(PaneBoardSource.toolName(board?.project.leadingTool))…") }
@@ -264,14 +264,14 @@ struct PaneCardView: View {
             Text("Sub-issues").font(.headline)
             ForEach(refs, id: \.self) { ref in
                 let child = board?.items.first { $0.ref == ref }
-                Button { if let child { source.open(child.id) } } label: {
+                // its card here, else the task itself where the board has it (MB-660)
+                Button { if let child { source.open(child.id) } else { openURL(Ref.item(ref)) } } label: {
                     HStack(spacing: 6) {
                         Text(ref).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                         Text(child?.title ?? "").font(.callout).lineLimit(1)
                     }
                 }
                 .buttonStyle(.plain)
-                .disabled(child == nil)
             }
         }
     }
@@ -319,7 +319,7 @@ struct PaneCardView: View {
                 if let at { Text(at.prefix(16).replacingOccurrences(of: "T", with: " ")).font(.caption).foregroundStyle(.tertiary) }
                 if sending { Text("Sending…").font(.caption).foregroundStyle(.tertiary) }
             }
-            Text((try? AttributedString(markdown: body, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(body))
+            Text(RefText.attributed(body))                  // as a post's words (MB-660)
                 .font(.callout)
                 .textSelection(.enabled)
         }

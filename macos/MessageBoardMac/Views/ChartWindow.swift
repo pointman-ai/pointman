@@ -10,6 +10,7 @@ struct ChartWindowRef: Codable, Hashable {
 /// agent keeps updating (update_block) redraws here too.
 struct ChartWindowView: View {
     @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
     let ref: ChartWindowRef
     @State private var message: Message?
     @State private var error: String?
@@ -45,6 +46,12 @@ struct ChartWindowView: View {
                 .help("Copy the chart's data as CSV")
                 .disabled(message?.chart == nil)
             }
+            ToolbarItem {                               // the post it's in, in the main window (MB-660)
+                Button { open(Ref.post(ref.message, thread: message?.threadId ?? ref.message)) } label: {
+                    Label("Open the Post", systemImage: "text.bubble")
+                }
+                .help("Open the chart's post in its thread")
+            }
             ToolbarItem {
                 Button { Pasteboard.copy(PostActions.thread(message?.threadId ?? ref.message)) } label: {
                     Label("Copy Link", systemImage: "link")
@@ -54,6 +61,14 @@ struct ChartWindowView: View {
         }
         .task { await load() }
         .onChange(of: model.channelRevs[ref.channel]) { _, _ in Task { await load() } }
+        // its caption's links open in the main window, as the file window's do
+        .environment(\.openURL, OpenURLAction { url in open(url) ? .handled : .systemAction })
+    }
+
+    @discardableResult private func open(_ url: URL) -> Bool {
+        let handled = nav.handle(url, links: (model.config ?? AppConfig()).linksOpen)
+        if handled { NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }?.makeKeyAndOrderFront(nil) }
+        return handled
     }
 
     private func load() async {

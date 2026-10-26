@@ -319,6 +319,9 @@ struct TodoHistoryRow: View {
                 .frame(width: 28, height: 28)
             Text(TodoText.attributed(todo.text, model: model)).font(.subheadline).foregroundStyle(todo.done ? .secondary : .primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if let own = todo.link.flatMap(URL.init(string:)) {
+                TodoLinkMark(url: own)            // its own link opens from history too (MB-660)
+            }
             if let at = TodayText.date(todo.doneAt) {
                 Text(at.formatted(date: .omitted, time: .shortened)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }

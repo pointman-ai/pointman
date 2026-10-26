@@ -26,7 +26,7 @@ struct PresenceRow: View {
                             .help(p.label)
                         }
                     }
-                    Text(summary(here))
+                    Text(linked(summary(here), here))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 .accessibilityElement(children: .ignore)
@@ -36,6 +36,16 @@ struct PresenceRow: View {
             }
         }
         .animation(.easeInOut(duration: 0.3), value: present)
+    }
+
+    /// the summary with each name in it opening their profile, as the faces do (MB-660)
+    private func linked(_ summary: String, _ here: [Presence]) -> AttributedString {
+        var out = AttributedString(summary)
+        for p in here {
+            guard let r = out.range(of: p.name), out[r].link == nil else { continue }
+            out[r].link = Ref.member(p.handle)
+        }
+        return out
     }
 
     private func summary(_ here: [Presence]) -> String {

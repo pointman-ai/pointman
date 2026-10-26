@@ -115,6 +115,7 @@ struct ControlledBannerView: View {
                 Text(ControlledHere.words(grant, name: name) + (others > 0 ? " (and \(others) more)" : ""))
                     .font(.callout.weight(.semibold)).lineLimit(1)
                     .accessibilityIdentifier("controlled-banner-words")
+                    .modifier(OpensProfile(person: grant.person))
                 if let problem { Text(problem).font(.caption).lineLimit(2) }
             }
             Spacer(minLength: Space.s)
@@ -141,5 +142,26 @@ struct ControlledBannerView: View {
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("controlled-banner")
+    }
+}
+
+/// Who's controlling this Mac opens their profile in the main window (MB-660): the banner is a panel of its own, with no
+/// openURL of the app's, so it goes the way a terminal's links do.
+private struct OpensProfile: ViewModifier {
+    let person: String?
+
+    func body(content: Content) -> some View {
+        if let person, !person.isEmpty {
+            content
+                .clickable()
+                .help("@\(person)'s profile")
+                .onTapGesture {
+                    NSApp.activate()
+                    NotificationCenter.default.post(name: .openBoardLink, object: Ref.member(person))
+                }
+                .accessibilityAddTraits(.isLink)
+        } else {
+            content
+        }
     }
 }

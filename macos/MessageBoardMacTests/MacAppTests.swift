@@ -3094,8 +3094,8 @@ final class PostTextMenuTests: XCTestCase {
         XCTAssertEqual(texts.count, 3, "the posts' text, and the second's code")
         for text in texts {
             let (menu, _) = try XCTUnwrap(PostTextMenus.menu(for: rightClick(text)), "\(text.stringValue)")
-            // Pin is the post's own (MB-624), after React and before the copies
-            XCTAssertEqual(menu.items.map(\.title).filter { !$0.isEmpty }, ["React", "Pin", "Copy Text", "Copy Link"])
+            // Pin is the post's own (MB-624), after React and before the copies; its author opens (MB-660)
+            XCTAssertEqual(menu.items.map(\.title).filter { !$0.isEmpty }, ["React", "Open @patchbay", "Pin", "Copy Text", "Copy Link"])
         }
         let reply = try XCTUnwrap(fields.first { $0.isEditable })
         XCTAssertNil(PostTextMenus.menu(for: rightClick(reply)), "the reply box keeps its text menu")
@@ -3786,6 +3786,89 @@ final class LinkChipsMacTests: XCTestCase {
         }
     }
 }
+
+/// Open a Reference… (⌥⌘L) on what has the keys (MB-660): each surface says what it names, and the place with the keys
+/// (the sidebar, the thread list, the focused panel) is what the picker lists, its selection before its header.
+@MainActor
+final class SelectionRefsTests: XCTestCase {
+    override func setUp() { RefSelection.shared.clear() }
+    override func tearDown() { RefSelection.shared.clear() }
+
+    private func entry(_ title: String, _ urls: [String], _ level: RefLevel, _ scope: RefScope, focused: Bool = true) -> RefSelection.Entry {
+        RefSelection.Entry(title: title, targets: urls.map { RefTarget($0, URL(string: $0)!) }, level: level, scope: scope, focused: focused)
+    }
+
+    func testTheNearestLevelOfThePlaceWithTheKeysWins() {
+        let s = RefSelection.shared
+        let header = entry("Relay", ["pointman://channel/3"], .header, .panel)
+        let post = entry("Loupe's post", ["pointman://member/loupe"], .selection, .panel)
+        let other = entry("Another panel's post", ["pointman://member/james"], .selection, .panel, focused: false)
+        let row = entry("Relay", ["pointman://thread/160"], .selection, .list)
+        let (h, p, o, r) = (UUID(), UUID(), UUID(), UUID())
+        s.set(h, header); s.set(o, other); s.set(r, row)
+        XCTAssertEqual(s.current(in: .panel), header, "no post selected: the header; never an unfocused panel's")
+        s.set(p, post)
+        XCTAssertEqual(s.current(in: .panel), post, "a selected post comes before its header")
+        XCTAssertEqual(s.current(in: .list), row)
+        XCTAssertNil(s.current(in: .sidebar))
+        s.set(p, nil)                                               // the post's no longer selected
+        XCTAssertEqual(s.current(in: .panel), header)
+        s.set(h, entry("Relay", [], .header, .panel))                // naming nothing is the same as not saying
+        XCTAssertNil(s.current(in: .panel))
+    }
+
+    func testOfTwoAtTheSameLevelTheLatestSaidWins() {
+        let s = RefSelection.shared
+        let a = entry("First", ["pointman://thread/1"], .selection, .list), b = entry("Second", ["pointman://thread/2"], .selection, .list)
+        let (x, y) = (UUID(), UUID())
+        s.set(x, a); s.set(y, b)
+        XCTAssertEqual(s.current(in: .list), b)
+        s.set(x, entry("First again", ["pointman://thread/1"], .selection, .list))
+        XCTAssertEqual(s.current(in: .list)?.title, "First again")
+    }
+
+    func testOptCmdLOpensThePickerForThePlaceWithTheKeys() {
+        let model = AppModel(), nav = Navigator()
+        let act = MacActions(model: model, nav: nav)
+        XCTAssertFalse(act.can("task.references"), "nothing selected names anything")
+        XCTAssertFalse(act.run("task.references"))
+        let row = entry("#board-eng", ["pointman://channel/5", "pointman://member/james"], .selection, .sidebar)
+        RefSelection.shared.set(UUID(), row)
+        XCTAssertFalse(act.can("task.references"), "the sidebar's, while the keys are elsewhere")
+        nav.keys(in: .sidebar, true)
+        XCTAssertTrue(act.can("task.references"))
+        XCTAssertTrue(act.run("task.references"))
+        XCTAssertEqual(RefSelection.shared.asked, row)
+        nav.keys(in: .sidebar, false)
+    }
+
+    func testThePickersRowsSayEachOnesStateAndFindItByItsLink() {
+        let e = RefSelection.Entry(title: "Loupe's post", targets: [
+            RefTarget("studio", URL(string: "pointman://machine/studio")!, symbol: "desktopcomputer", state: "online"),
+            RefTarget("PFE-13 Relay numbers", URL(string: "pointman://item/PFE-13")!, symbol: "checklist")], level: .selection, scope: .panel)
+        let rows = SelectionRefPicker.rows(e.targets)
+        XCTAssertEqual(rows.map(\.title), ["studio", "PFE-13 Relay numbers"])
+        XCTAssertEqual(rows.map(\.detail), ["online", nil])
+        XCTAssertEqual(SelectionRefPicker.title(e), "Loupe's post refers to…")
+        XCTAssertEqual(KeyPicks.filtered(rows, "machine").map(\.title), ["studio"], "typing what it is finds it")
+        XCTAssertEqual(KeyPicks.filtered(rows, "num").map(\.title), ["PFE-13 Relay numbers"])
+    }
+
+    func testAPostsReferencesAreItsAuthorMachineAnswerTasksLinksFilesAndPlace() {
+        let loupe = Member(id: 6, handle: "loupe", name: "Loupe", kind: "agent", description: nil, lastSeen: nil, wake: nil)
+        var m = Message(id: 1601, channelId: 3, threadId: 160, author: loupe, body: "See MB-12 and https://example.com/a",
+                        kind: "message", meta: [:], createdAt: 1_790_000_000, editedAt: nil, deleted: false, replyCount: 2,
+                        lastReplyAt: nil, attachments: [], attachmentCount: 0, reactions: [], mentions: [])
+        m.machine = "studio"
+        m.replyTo = 1600
+        m.items = [PostTask(id: "task_13", ref: "PFE-13", title: "Relay numbers", state: "Done", category: "done")]
+        let urls = RefTargets.post(m, thread: (160, "Relay"), channel: (3, "#ops")).map(\.url.absoluteString)
+        XCTAssertEqual(Array(urls.prefix(4)), ["pointman://member/loupe", "pointman://machine/studio",
+                                               "pointman://thread/160?post=1600", "pointman://item/PFE-13"])
+        XCTAssertTrue(urls.contains("https://example.com/a"), "\(urls)")
+        XCTAssertTrue(urls.contains("pointman://thread/160?post=1601&side=1"), "its side thread: \(urls)")
+        XCTAssertEqual(Array(urls.suffix(2)), ["pointman://thread/160", "pointman://channel/3"])
+        XCTAssertEqual(Set(urls).count, urls.count, "each once")
 
 // MARK: MB-660 in Settings: what a row names opens it
 
