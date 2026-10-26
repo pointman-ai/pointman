@@ -2947,10 +2947,18 @@ for line in sys.stdin:
         assert!(x.host("demo").unwrap().started(Duration::from_secs(10)).await);
         x.offer();
         assert!(!x.offer_if_changed(), "nothing new to offer");
+        let before = x.last_offered.lock().unwrap().clone();
         assert_eq!(x.restart("demo").await, ["started demo 0.1.0 again"]);
+        // what the restart's own offer says when it goes while the new process starts (MB-666's log: no demo kinds,
+        // demo not running), whichever way this run's timing fell
+        let mut starting = before.clone();
+        starting.0.iter_mut().filter(|e| e.id == "demo").for_each(|e| e.state = "starting".into());
+        let theirs = Extensions::kinds_of(&[x.host("demo").unwrap()]);
+        starting.1.retain(|k| !theirs.contains(k));
+        *x.last_offered.lock().unwrap() = starting;
         let new = x.host("demo").unwrap();
         assert!(new.started(Duration::from_secs(10)).await, "{:?}", new.error());
-        x.offer_if_changed(); // the look after it: offers when the restart's offer said it was starting
+        assert!(x.offer_if_changed(), "the look after it offers again: what it sees isn't what was last offered");
         let (said, kinds) = x.last_offered.lock().unwrap().clone();
         assert_eq!((said, kinds), (x.offered(), Extensions::kinds_of(&x.running())));
         let demo = x.offered().into_iter().find(|e| e.id == "demo").expect("demo offered");
