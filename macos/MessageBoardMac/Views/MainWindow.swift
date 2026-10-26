@@ -677,7 +677,7 @@ struct Sidebar: View {
         case .panel(.list(.machines))?:
             title = "Machines"
             for name in Set(model.machineProblems.compactMap(\.machine)).sorted() {
-                targets.append(RefTarget(name, Ref.machine(name), symbol: "desktopcomputer"))
+                targets.append(RefTarget(model.look(machine: name), Ref.machine(name)))
             }
         case .item(.channel(let id))?:
             if let c = model.channels.first(where: { $0.id == id }) {
@@ -692,7 +692,7 @@ struct Sidebar: View {
             break
         }
         if let me = model.me { targets.append(.member(me.handle, name: "You (@\(me.handle))")) }
-        if let mac = MacStatusFooter.machine { targets.append(RefTarget(mac, Ref.machine(mac), symbol: "desktopcomputer")) }
+        if let mac = MacStatusFooter.machine { targets.append(RefTarget(model.look(machine: mac), Ref.machine(mac))) }
         return (title, targets)
     }
 

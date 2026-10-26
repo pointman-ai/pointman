@@ -141,9 +141,12 @@ struct SelectionRefPicker: View {
     /// "#board-eng refers to…", as a task's picker says it
     static func title(_ entry: RefSelection.Entry) -> String { "\(entry.title) refers to…" }
 
-    /// One row a reference: its words, its kind's glyph; typing finds it by its link too ("machine", "mac-m4").
+    /// One row a reference: its words, its kind's glyph, its state where the app knows it ("online"); typing finds it by
+    /// its link too ("machine", "mac-m4").
     static func rows(_ entry: RefSelection.Entry) -> [KeyPick] {
-        entry.targets.map { KeyPick(id: $0.url.absoluteString, title: $0.title, mark: .symbol($0.symbol), also: $0.url.absoluteString) }
+        entry.targets.map {
+            KeyPick(id: $0.url.absoluteString, title: $0.title, detail: $0.state, mark: .symbol($0.symbol), also: $0.url.absoluteString)
+        }
     }
 }
 
