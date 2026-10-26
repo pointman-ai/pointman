@@ -51,7 +51,10 @@ The exact .proto is shipwright's, in proto/pointman/v1/calls.proto
 - **PANE:** the pane is a video pane the caller has open (its opener), on any machine.
 - **Then:** core sends the call's node `call.share {call, share, no, member (a handle), kind, title}`, and
   `call.unshare {call, share}` when it ends. The node reports `live_at` with `ReportCallShare` on the share's first
-  frame. No frame within 15 s of `call.share`: the node reports it ended (`no_frames`).
+  frame. No frame within 15 s of `call.share`: the node reports it ended (`no_frames`). That's the only time
+  silence ends a share: once live, a share never ends for want of frames, since a still screen sends none for
+  minutes. The app needn't resend, as the node keeps each share's newest frame for the stage and for agents. A
+  device that's gone ends its shares anyway: its pane closes after 60 s with no path (callshare, callsee, [22714]).
 - **A share ends** on `StopCallShare` (stopped), when its person leaves (left) or the shown pane closes
   (pane_closed), when the call ends (call_ended), and when the node reports it ended. `call.updated` carries the
   shares each time.
