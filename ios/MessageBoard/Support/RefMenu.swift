@@ -35,6 +35,18 @@ struct RefTarget: Hashable {
                   symbol: "desktopcomputer")
     }
 
+    /// a run, by its id (Ref.run once refchip's is in)
+    static func run(_ id: Int) -> RefTarget {
+        RefTarget("run_\(id)", URL(string: "pointman://run/run_\(id)")!, symbol: "figure.walk.motion")
+    }
+
+    /// an extension, by its id (Ref.ext once refchip's is in); a publisher's "jamescalam/youtube" by its own part
+    static func ext(_ id: String) -> RefTarget {
+        let own = id.split(separator: "/").last.map(String.init) ?? id
+        return RefTarget(own, URL(string: "pointman://extension/\(own.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? own)")!,
+                         symbol: "puzzlepiece.extension")
+    }
+
     /// a thread, by its title
     static func thread(_ id: Int, title: String?) -> RefTarget {
         RefTarget(title.map { $0.isEmpty ? "thread \(id)" : "“\($0)”" } ?? "thread \(id)", Ref.thread(id),

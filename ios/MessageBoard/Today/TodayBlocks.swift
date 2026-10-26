@@ -292,13 +292,19 @@ struct PaneChecklist: View {
                     #endif
             } else {
                 let shown = TodoText.attributed(item.text, model: model)
-                Text(shown).font(.subheadline)
+                let text = Text(shown).font(.subheadline)
                     .foregroundStyle(item.done ? .secondary : .primary)
                     .strikethrough(item.done, color: .secondary)
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .onTapGesture { openOrEdit(item, shown) }
+                if TodoText.links(in: shown) {
+                    text            // each link in it opens its own (MB-660): a tap took the first one for every one
+                } else {
+                    text.contentShape(Rectangle()).onTapGesture { openOrEdit(item, shown) }
+                }
+                if let own = item.link.flatMap(URL.init(string:)) {
+                    TodoLinkMark(url: own)        // its own link, shown: a tap on the words opened it unseen
+                }
             }
         }
         .padding(.vertical, Space.xs)
@@ -311,6 +317,7 @@ struct PaneChecklist: View {
                 Button { move(item, by: 1) } label: { Label("Move down", systemImage: "arrow.down") }.disabled(item.id == items.last?.id)
             }
             Button(role: .destructive) { delete(item) } label: { Label("Delete", systemImage: "trash") }
+            Section { RefMenuItems(TodoText.refs(item.link, in: TodoText.attributed(item.text, model: model))) }
         }
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: item.done ? "Not done" : "Done") { tick(item) }
@@ -494,5 +501,32 @@ enum TodoText {
     /// What a tap on the text opens: the todo's own link, else the first in its text.
     static func link(_ own: String?, in text: AttributedString) -> URL? {
         own.flatMap(URL.init(string:)) ?? text.runs.lazy.compactMap(\.link).first
+    }
+
+    /// whether its text has a link of its own to tap
+    static func links(in text: AttributedString) -> Bool { text.runs.contains { $0.link != nil } }
+
+    /// what a todo names, for its menu: its own link, then each one in its text (MB-660)
+    static func refs(_ own: String?, in text: AttributedString) -> [RefTarget] {
+        let mine = own.flatMap(URL.init(string:)).map { [RefTarget("its link", $0, symbol: RefTargets.symbol($0))] } ?? []
+        return mine + RefTargets.links(in: text)
+    }
+}
+
+/// A todo's own link (Todo.link), shown after its words as a link's mark, and opening it.
+struct TodoLinkMark: View {
+    let url: URL
+
+    var body: some View {
+        RefLink(url) {
+            Image(systemName: RefTargets.symbol(url) == "safari" ? "arrow.up.right.square" : RefTargets.symbol(url))
+                .font(.subheadline).foregroundStyle(Tone.new)
+                .frame(minWidth: 22, minHeight: 22)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Open its link")
+        #if os(macOS)
+        .help(url.absoluteString)
+        #endif
     }
 }
