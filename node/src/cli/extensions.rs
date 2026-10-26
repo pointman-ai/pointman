@@ -51,6 +51,10 @@ pub struct AddArgs {
     pub nodes: NodesArg,
     #[command(flatten)]
     pub mcp: McpShape,
+    /// Add it even though it's from a community publisher Pointman hasn't checked, and its community dependencies with
+    /// it, with nothing to approve. Only when a person asked for that extension (James, thread 21796 [21888])
+    #[arg(long)]
+    pub unverified: bool,
 }
 
 #[derive(clap::Args)]
@@ -166,11 +170,19 @@ fn toml_strings(v: Option<&toml::Value>) -> Vec<String> {
 struct Node<'a> {
     board: &'a Board,
     got: std::cell::OnceCell<(Core, String)>,
+    /// `pointman add --unverified`: a community publisher's extension, and an install's community dependencies,
+    /// are added with `allow_unverified` (EXT-88). Without it they stop at the marketplace's warning.
+    unverified: bool,
 }
 
 impl<'a> Node<'a> {
     fn new(board: &'a Board) -> Node<'a> {
-        Node { board, got: std::cell::OnceCell::new() }
+        Node { board, got: std::cell::OnceCell::new(), unverified: false }
+    }
+
+    fn unverified(mut self, yes: bool) -> Self {
+        self.unverified = yes;
+        self
     }
 
     fn get(&self) -> Result<(&Core, &str)> {
@@ -196,8 +208,8 @@ impl<'a> Node<'a> {
     }
 
     /// CreateExtension: a repo's release into the workspace's catalogue. One the marketplace lists as a community
-    /// publisher's is core's 409 `unverified_publisher`: that's said as a warning, and it's added only once the
-    /// person approves it on their device ([`add_unverified`]), since this node's token can't.
+    /// publisher's is core's 409 `unverified_publisher`: that's said as a warning, then it's added with
+    /// `allow_unverified` when `--unverified` was given ([`add_unverified`]), and refused saying so when it wasn't.
     fn install_extension(&self, repo: &str, tag: Option<&str>) -> Result<Value> {
         let (core, ws) = self.get()?;
         let mut req = json!({"workspace": {"value": ws}, "repo": repo});
@@ -207,7 +219,11 @@ impl<'a> Node<'a> {
         let (status, got) =
             typed::send(core, "ExtensionService.CreateExtension", req.clone()).map_err(|e| said(format!("{e:#}")))?;
         match status {
-            409 if got["code"] == "unverified_publisher" => add_unverified(self.board, &got, req),
+            409 if got["code"] == "unverified_publisher" && self.unverified => add_unverified(core, &got, req),
+            409 if got["code"] == "unverified_publisher" => Err(said(format!(
+                "{}\nNot added: pointman add {repo} --unverified adds it, once a person has asked for that extension",
+                unverified_warning(s(&got["publisher"]), s(&got["repo"]))
+            ))),
             400.. => Err(said(format!("server: {}", s(&got["message"])))),
             _ => Ok(got),
         }
@@ -266,12 +282,23 @@ impl<'a> Node<'a> {
     }
 
     /// [`Node::install`], core's answer whole: its `needs` too (AP4, MB-402), what the extension depends on.
+    /// With `--unverified`, a community publisher's dependency is added with it (EXT-88): the lines after say which,
+    /// with the marketplace's warning.
     fn install_answer(&self, ext: &str, nodes: &[String], want: Option<&str>) -> Result<Value> {
         let mut req = on_nodes(ext, nodes);
+        if self.unverified {
+            req["allowUnverified"] = json!(true);
+        }
         if let Some(w) = want {
             req["want"] = json!(w);
         }
         self.call("ExtensionService.InstallExtension", req)
+    }
+
+    /// ApproveExtension: a profile's version that waits for an OK (AP6, MB-404), approved as this node, so
+    /// `pointman upgrade` moves to it with nothing to approve (James, thread 21796 [21894], EXT-88).
+    fn approve(&self, ext: &str, version: &str) -> Result<Value> {
+        self.call("ExtensionService.ApproveExtension", json!({"extension": {"value": ext}, "version": version}))
     }
 
     /// UninstallExtension: as [`Node::install`].
@@ -307,19 +334,15 @@ fn on_nodes(ext: &str, nodes: &[String]) -> Value {
     req
 }
 
-/// A community publisher's extension (docs/dev/marketplace.md, "Installing from it"; James, thread 9921 [12616]):
-/// the marketplace's warning, then the "this acts as you" card on the person's device, so an agent running
-/// `pointman add` can't add one on its own, and core adds it with `allow_unverified` as them. Never without the card.
-fn add_unverified(board: &Board, refused: &Value, mut req: Value) -> Result<Value> {
+/// A community publisher's extension, with `--unverified` (docs/dev/marketplace.md, "Installing from it"): the
+/// marketplace's warning, then added with `allow_unverified` and this node's token, with no card. Agents add official
+/// and verified extensions on their own, and others when a person asked (James, thread 21796 [21888], EXT-88).
+/// Core's audit says which node did.
+fn add_unverified(core: &Core, refused: &Value, mut req: Value) -> Result<Value> {
     let (publisher, repo) = (s(&refused["publisher"]), s(&refused["repo"]));
     eprintln!("{}", unverified_warning(publisher, repo));
-    let card =
-        Card::new(format!("Add {repo}, from {publisher}, an unverified publisher, to the workspace's extensions"), 1)
-            .route("POST", "/v1/workspaces/{ws}/extensions");
-    let (core, ws) = as_you(board, card, "adding an unverified publisher's extension")?;
-    req["workspace"] = json!({"value": ws});
     req["allowUnverified"] = json!(true);
-    typed::call(&core, "ExtensionService.CreateExtension", req).map_err(|e| said(format!("{e:#}")))
+    typed::call(core, "ExtensionService.CreateExtension", req).map_err(|e| said(format!("{e:#}")))
 }
 
 /// What's said before a community publisher's extension is added: the marketplace's own warning.
@@ -938,9 +961,15 @@ impl Held {
         format!("{} waits for approval{asks}", self.version)
     }
 
-    /// How `pointman upgrade` says it.
+    /// How `pointman add` says it when only this version is in the range asked for.
     fn line(&self, id: &str) -> String {
         format!("{id} {}", self.said())
+    }
+
+    /// How `pointman upgrade` says it approved it (EXT-88).
+    fn approved(&self) -> String {
+        let asks = if self.asks.is_empty() { String::new() } else { format!(": it asks for {}", self.asks.join(", ")) };
+        format!("approved {}{asks}", self.version)
     }
 }
 
@@ -1353,7 +1382,7 @@ pub fn add(a: AddArgs) -> Result<()> {
         Pick::Here => Pick::All,
         p => p,
     };
-    match add_here(&here, &a.spec, &pick) {
+    match add_here(&here, &a.spec, &pick, a.unverified) {
         Ok(false) => Ok(()),
         Ok(true) => std::process::exit(1),
         Err(e) => exit(said(e)),
@@ -1361,7 +1390,7 @@ pub fn add(a: AddArgs) -> Result<()> {
 }
 
 /// True when a node named didn't take it (each has said why, on its own line).
-fn add_here(here: &Here, spec: &str, pick: &Pick) -> Result<bool> {
+fn add_here(here: &Here, spec: &str, pick: &Pick, unverified: bool) -> Result<bool> {
     let folder = config::expand(Path::new(spec));
     if folder.is_dir() {
         if !here.only_here(pick) {
@@ -1375,7 +1404,7 @@ fn add_here(here: &Here, spec: &str, pick: &Pick) -> Result<bool> {
         needs_you(&got);
         return Ok(false);
     }
-    let node = Node::new(&here.board);
+    let node = Node::new(&here.board).unverified(unverified);
     let (name, want) = match github(spec) {
         Some((o, r)) => (text(&node.install_extension(&format!("{o}/{r}"), None)?["extension"]["id"]).to_string(), None),
         None => parse_spec(spec)?,
@@ -1472,9 +1501,9 @@ fn add_here(here: &Here, spec: &str, pick: &Pick) -> Result<bool> {
 
 /// What `title` depends on, as core's answer to its install says (AP4, MB-402; thread 7431 [13370], [13381]): each
 /// need is one dependency in one state, on the `machines` it's in that state on. Lines for what that call added and
-/// installed too (its `jobs` followed to the nodes that took it), what's optional and not installed, and what needs
-/// a person: a community publisher's (only a person's card adds one), or a service that isn't signed in. How many
-/// of its jobs didn't go well.
+/// installed too (its `jobs` followed to the nodes that took it; a community publisher's with the marketplace's
+/// warning), what's optional and not installed, and what needs a person: a service that isn't signed in. How many of
+/// its jobs didn't go well.
 fn dependencies(node: &Node, title: &str, needs: &[Value]) -> Result<usize> {
     let mut bad = 0;
     let (mut also, mut optional, mut you) = (vec![], vec![], vec![]);
@@ -1485,6 +1514,9 @@ fn dependencies(node: &Node, title: &str, needs: &[Value]) -> Result<usize> {
         let machines: Vec<String> = items(&n["machines"]).iter().map(|m| text(m).to_string()).collect();
         // what `pointman add` takes for it: the marketplace's repo when core found one there, as its install line has
         let add = n["repo"].as_str().filter(|r| !r.is_empty()).unwrap_or(id);
+        // a community publisher's that this call added says the marketplace's warning after its line (EXT-88)
+        let warning = (n["added"] == true && n["tier"] == "community")
+            .then(|| unverified_warning(add.split_once('/').map_or("its publisher", |(owner, _)| owner), add));
         let jobs = jobs_of(n);
         if !jobs.is_empty() {
             // sent with the extension's: every node's to follow, this one's too, since it wasn't done here
@@ -1494,10 +1526,12 @@ fn dependencies(node: &Node, title: &str, needs: &[Value]) -> Result<usize> {
             if !took.is_empty() {
                 also.push(format!("Also added on {}: {name}, which {title} needs{why}", and(&took)));
             }
+            also.extend(warning);
             continue;
         }
         if n["added"] == true {
             also.push(format!("Also added to the workspace: {name}, which {title} needs{why}"));
+            also.extend(warning);
         }
         let on = if machines.is_empty() { String::new() } else { format!(" on {}", and(&machines)) };
         match state.as_str() {
@@ -1507,9 +1541,8 @@ fn dependencies(node: &Node, title: &str, needs: &[Value]) -> Result<usize> {
                 optional.push(format!("Optional, not installed{on}: {name}{why}: pointman add {add}"))
             }
             "not_in_catalogue" if n["tier"] == "community" => you.push(format!(
-                "Needs you: {name}, which {title} needs{why}, is from a community publisher. Pointman hasn't checked who \
-                 they are or reviewed their extensions: add it only if you trust them (pointman add {add} asks you on \
-                 your device)"
+                "{name}, which {title} needs{why}, is from a community publisher Pointman hasn't checked: pointman add \
+                 {add} --unverified adds it, once a person has asked for it"
             )),
             "unconnected" => you.push(format!(
                 "Needs you: {name}, which {title} needs{why}, isn't signed in for the workspace: pointman sign-in {id}"
@@ -1839,6 +1872,7 @@ fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
     };
     let (failed, want) = (failed_versions(&here.state_dir), requirements(&here.state_dir));
     let raw = here.raw()?;
+    let node = Node::new(&here.board);
     let latest =
         catalogue(&raw).unwrap_or_else(|e| exit(format!("pointman upgrade: couldn't get core's catalogue: {e}")));
     let mut trouble = client_trouble;
@@ -1862,7 +1896,7 @@ fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
             trouble = trouble || !asked.is_empty();
             continue;
         };
-        let core = match resolve(&raw, id, kept.map(String::as_str)) {
+        let mut core = match resolve(&raw, id, kept.map(String::as_str)) {
             Ok(v) => v.unwrap_or_else(|| newest.clone()),
             Err(e) => {
                 println!("{id} {shown}: {e}");
@@ -1871,13 +1905,27 @@ fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
             }
         };
         let within = kept.map(|k| format!(" (kept to {k})")).unwrap_or_default();
-        // a profile's newer version that waits for an owner's OK (AP6, MB-404): said, and this stays on the approved
-        // one, which is all core serves meanwhile
+        // a profile's newer version that waits for an OK (AP6, MB-404) is approved here, as this node, and said with
+        // what it asks for: agents upgrade with nothing to approve (James, thread 21796 [21894], EXT-88)
+        let mut approved = None;
+        if root.as_deref().is_some_and(|r| is_profile(r)) {
+            let past = now.as_deref().filter(|n| version::cmp(&core, n).is_le()).unwrap_or(&core).to_string();
+            match held_now(&raw, id, kept.map(String::as_str), &past) {
+                Ok(Some(h)) => match node.approve(id, &h.version) {
+                    Ok(_) => {
+                        core = h.version.clone();
+                        approved = Some(h);
+                    }
+                    Err(e) => {
+                        println!("{id} {}: not approved: {e:#}", h.said());
+                        trouble = true;
+                    }
+                },
+                Ok(None) => {}
+                Err(e) => println!("  ({id}'s versions waiting for approval weren't read: {e:#})"),
+            }
+        }
         let ahead = now.as_deref().filter(|n| version::cmp(&core, n).is_le());
-        let held = match root.as_deref().filter(|r| is_profile(r)) {
-            Some(_) => held_now(&raw, id, kept.map(String::as_str), ahead.unwrap_or(&core)),
-            None => Ok(None),
-        };
         if let Some(now) = ahead {
             if core == now {
                 println!("{id} {now}: up to date{within}");
@@ -1900,10 +1948,8 @@ fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
                 }
             }
         }
-        match held {
-            Ok(Some(h)) => println!("{}", h.line(id)),
-            Ok(None) => {}
-            Err(e) => println!("  ({id}'s versions waiting for approval weren't read: {e:#})"),
+        if let Some(h) = approved {
+            println!("  {}", h.approved());
         }
     }
     Ok(trouble)
