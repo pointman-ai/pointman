@@ -302,7 +302,10 @@ impl Relay {
 
     /// One frame from core.
     pub fn take(self: Arc<Self>, f: pb::CallRelayFrame) {
-        if matches!(f.op, Some(cr::Op::Hello(_) | cr::Op::Ack(_) | cr::Op::Look(_) | cr::Op::Looked(_))) {
+        // a direct stream's own frames, and what's shown in a call (VOICE-30), never go through core
+        if matches!(&f.op, Some(cr::Op::Hello(_) | cr::Op::Ack(_) | cr::Op::Look(_) | cr::Op::Looked(_)))
+            || matches!(&f.op, Some(cr::Op::Say(s)) if !s.shown.is_empty())
+        {
             return debug!("call relay {:?}: a direct stream's frame through core; dropped", key_of(&f));
         }
         for f in self.sequence(f) {

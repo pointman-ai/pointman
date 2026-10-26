@@ -72,9 +72,13 @@ impl LiveCalls for Local0 {
         })
     }
 
-    fn say(&self, live: i64, text: String) -> BoxFuture<'_, Result<(), String>> {
+    fn say(&self, live: i64, text: String, shown: Vec<cr::Shown>) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async move {
-            self.did.lock().unwrap().push(format!("say {live} {text}"));
+            let mut did = format!("say {live} {text}");
+            for s in shown {
+                did.push_str(&format!(" | {}{}", s.caption, if s.jpeg.is_some() { " +jpeg" } else { "" }));
+            }
+            self.did.lock().unwrap().push(did);
             Ok(())
         })
     }
