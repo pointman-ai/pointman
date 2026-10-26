@@ -1033,7 +1033,7 @@ struct GanttAxis: View, Animatable {
                                 .clickable()
                                 .help("\(sp.name): show only its tasks")
                                 #endif
-                                .contextMenu { Self.menu("Sprint \(sp.name)", project, ProjectFilter(sprint: sp.id), show) }
+                                .contextMenu { Self.menu(sp.name, project, ProjectFilter(sprint: sp.id), show) }
                                 .accessibilityElement()
                                 .accessibilityLabel("Sprint \(sp.name), \(a.formatted(.dateTime.day().month(.wide))) to \(b.formatted(.dateTime.day().month(.wide)))")
                                 .accessibilityHint("Shows only its tasks")

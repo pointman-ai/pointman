@@ -1244,15 +1244,26 @@ struct MoveToast: View {
 /// only what's in it, on the Board, the Timeline and the Schedule alike, until the chip's × or Esc clears it. The link's
 /// route puts it in ProjectFilter.asked by the project's key (RefLink.swift), where every board of that project reads it.
 extension ProjectFilter {
+    /// one thing it names, as its chip says it
+    struct Part: Hashable {
+        let symbol: String
+        /// milestone, sprint or label
+        let kind: String
+        let name: String
+    }
+
     /// What its chip says, a glyph for each: the milestone's title (a diamond, as the Timeline marks it), the sprint's
     /// name, the label. One not loaded yet says its id until it is.
-    @MainActor func parts(in projects: ProjectsModel) -> [(symbol: String, kind: String, name: String)] {
-        var out: [(symbol: String, kind: String, name: String)] = []
+    @MainActor func parts(in projects: ProjectsModel) -> [Part] {
+        var out: [Part] = []
         if let milestone {
-            out.append(("diamond.fill", "milestone", projects.milestones.first { $0.id == milestone }?.title ?? milestone))
+            out.append(Part(symbol: "diamond.fill", kind: "milestone",
+                            name: projects.milestones.first { $0.id == milestone }?.title ?? milestone))
         }
-        if let sprint { out.append(("calendar", "sprint", projects.sprints.first { $0.id == sprint }?.name ?? sprint)) }
-        if let label { out.append(("tag", "label", label)) }
+        if let sprint {
+            out.append(Part(symbol: "calendar", kind: "sprint", name: projects.sprints.first { $0.id == sprint }?.name ?? sprint))
+        }
+        if let label { out.append(Part(symbol: "tag", kind: "label", name: label)) }
         return out
     }
 }

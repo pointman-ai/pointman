@@ -146,7 +146,7 @@ final class ProjectsModel {
     /// its filter while it has one.
     func cards(_ key: String, in column: ProjectColumn, filter: ProjectFilter? = nil) -> [BoardV1.Item] {
         (boards[key] ?? []).compactMap { items[$0] }
-            .filter { $0.level == "task" && $0.category == column.rawValue && (filter.map { f in holds($0, f) } ?? true) }
+            .filter { it in it.level == "task" && it.category == column.rawValue && (filter.map { holds(it, $0) } ?? true) }
             .sorted { $0.rank < $1.rank }
     }
 
