@@ -641,6 +641,7 @@ async fn a_shared_screen_reaches_the_agent_as_it_was_when_the_person_finished_sp
     std::fs::write(dir.path("agents/scene.token"), "scene-token\n").unwrap();
     std::fs::write(dir.path("claude.json"), "{}").unwrap();
     let opts = Opts::default();
+    opts.here.lock().unwrap().push("scene".into()); // its session runs here, on the call's node
     opts.live.lock().unwrap().push_back((
         201,
         json!({"run_id": 501, "handle": "scene", "thread": 1, "folder": dir.path("scene").to_string_lossy(),
