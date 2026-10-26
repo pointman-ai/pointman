@@ -23,27 +23,59 @@ _sym_db = _symbol_database.Default()
 
 
 from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
+from google.api import field_behavior_pb2 as google_dot_api_dot_field__behavior__pb2
+from google.api import resource_pb2 as google_dot_api_dot_resource__pb2
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
 from pointman.v1 import people_pb2 as pointman_dot_v1_dot_people__pb2
 from pointman.v1 import waterfall_pb2 as pointman_dot_v1_dot_waterfall__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x18pointman/v1/traces.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15pointman/v1/ids.proto\x1a\x18pointman/v1/people.proto\x1a\x1bpointman/v1/waterfall.proto\"\xe9\x03\n\nTracesView\x12\x18\n\x04\x64\x61ys\x18\x01 \x01(\x05\x42\n\xbaH\x07\x1a\x05\x18\xee\x02(\x01\x12\x0c\n\x04more\x18\x02 \x01(\x08\x12\x0f\n\x07loading\x18\x03 \x01(\x08\x12\x35\n\x05items\x18\x04 \x03(\x0b\x32\x1b.pointman.v1.TracesView.RowB\t\xbaH\x06\x92\x01\x03\x10\xe8\x07\x1a\xea\x02\n\x03Row\x12\x16\n\x02id\x18\x01 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\x80\x01\x12%\n\x06thread\x18\x02 \x01(\x0b\x32\x15.pointman.v1.ThreadId\x12\r\n\x05title\x18\x03 \x01(\t\x12/\n\x05state\x18\x04 \x01(\x0e\x32 .pointman.v1.WaterfallView.State\x12)\n\x05start\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12,\n\x03\x65nd\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x00\x88\x01\x01\x12&\n\x06\x61gents\x18\x07 \x03(\x0b\x32\x16.pointman.v1.MemberRef\x12(\n\x08machines\x18\x08 \x03(\x0b\x32\x16.pointman.v1.MachineId\x12\x31\n\x06totals\x18\t \x01(\x0b\x32!.pointman.v1.WaterfallView.TotalsB\x06\n\x04_endb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x18pointman/v1/traces.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15pointman/v1/ids.proto\x1a\x18pointman/v1/people.proto\x1a\x1bpointman/v1/waterfall.proto\"\xe7\x06\n\x08RunEvent\x12\x1f\n\x03run\x18\x01 \x01(\x0b\x32\x12.pointman.v1.RunId\x12\x18\n\x03seq\x18\x02 \x01(\x03\x42\x0b\xe2\x41\x01\x08\xbaH\x04\"\x02(\x00\x12&\n\x02\x61t\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\x34\n\x04kind\x18\x04 \x01(\x0e\x32\x1a.pointman.v1.RunEvent.KindB\n\xbaH\x07\x82\x01\x04\x10\x01 \x00\x12\x1c\n\x05model\x18\x05 \x01(\tB\x08\xbaH\x05r\x03\x18\x80\x01H\x00\x88\x01\x01\x12\x1b\n\x04tool\x18\x06 \x01(\tB\x08\xbaH\x05r\x03\x18\x80\x02H\x01\x88\x01\x01\x12\x1b\n\x04\x63\x61ll\x18\x07 \x01(\tB\x08\xbaH\x05r\x03\x18\x80\x01H\x02\x88\x01\x01\x12\"\n\x0bparent_call\x18\x08 \x01(\tB\x08\xbaH\x05r\x03\x18\x80\x01H\x03\x88\x01\x01\x12\x1c\n\x04text\x18\t \x01(\tB\t\xbaH\x06r\x04\x18\x80\x80\x01H\x04\x88\x01\x01\x12\x0b\n\x03\x63ut\x18\n \x01(\x08\x12\r\n\x05\x65rror\x18\x0b \x01(\x08\x12\x1f\n\ttokens_in\x18\x0c \x01(\x03\x42\x07\xbaH\x04\"\x02(\x00H\x05\x88\x01\x01\x12 \n\ntokens_out\x18\r \x01(\x03\x42\x07\xbaH\x04\"\x02(\x00H\x06\x88\x01\x01\x12#\n\rtokens_cached\x18\x0e \x01(\x03\x42\x07\xbaH\x04\"\x02(\x00H\x07\x88\x01\x01\x12%\n\x08\x63ost_usd\x18\x0f \x01(\x01\x42\x0e\xbaH\x0b\x12\t)\x00\x00\x00\x00\x00\x00\x00\x00H\x08\x88\x01\x01\x12\x18\n\x02ms\x18\x10 \x01(\x03\x42\x07\xbaH\x04\"\x02(\x00H\t\x88\x01\x01\"\x9d\x01\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\x0f\n\x0bKIND_PROMPT\x10\x01\x12\r\n\tKIND_TEXT\x10\x02\x12\x11\n\rKIND_THINKING\x10\x03\x12\x12\n\x0eKIND_TOOL_CALL\x10\x04\x12\x14\n\x10KIND_TOOL_RESULT\x10\x05\x12\x11\n\rKIND_TURN_END\x10\x06\x12\x0f\n\x0bKIND_SYSTEM\x10\x07:K\xea\x41H\n\x14pointman.ai/RunEvent\x12\x30workspaces/{workspace}/runs/{run}/events/{event}B\x08\n\x06_modelB\x07\n\x05_toolB\x07\n\x05_callB\x0e\n\x0c_parent_callB\x07\n\x05_textB\x0c\n\n_tokens_inB\r\n\x0b_tokens_outB\x10\n\x0e_tokens_cachedB\x0b\n\t_cost_usdB\x05\n\x03_ms\"\xe9\x03\n\nTracesView\x12\x18\n\x04\x64\x61ys\x18\x01 \x01(\x05\x42\n\xbaH\x07\x1a\x05\x18\xee\x02(\x01\x12\x0c\n\x04more\x18\x02 \x01(\x08\x12\x0f\n\x07loading\x18\x03 \x01(\x08\x12\x35\n\x05items\x18\x04 \x03(\x0b\x32\x1b.pointman.v1.TracesView.RowB\t\xbaH\x06\x92\x01\x03\x10\xe8\x07\x1a\xea\x02\n\x03Row\x12\x16\n\x02id\x18\x01 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\x80\x01\x12%\n\x06thread\x18\x02 \x01(\x0b\x32\x15.pointman.v1.ThreadId\x12\r\n\x05title\x18\x03 \x01(\t\x12/\n\x05state\x18\x04 \x01(\x0e\x32 .pointman.v1.WaterfallView.State\x12)\n\x05start\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12,\n\x03\x65nd\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x00\x88\x01\x01\x12&\n\x06\x61gents\x18\x07 \x03(\x0b\x32\x16.pointman.v1.MemberRef\x12(\n\x08machines\x18\x08 \x03(\x0b\x32\x16.pointman.v1.MachineId\x12\x31\n\x06totals\x18\t \x01(\x0b\x32!.pointman.v1.WaterfallView.TotalsB\x06\n\x04_endb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'pointman.v1.traces_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
+  _globals['_RUNEVENT'].fields_by_name['seq']._loaded_options = None
+  _globals['_RUNEVENT'].fields_by_name['seq']._serialized_options = b'\342A\001\010\272H\004\"\002(\000'
+  _globals['_RUNEVENT'].fields_by_name['kind']._loaded_options = None
+  _globals['_RUNEVENT'].fields_by_name['kind']._serialized_options = b'\272H\007\202\001\004\020\001 \000'
+  _globals['_RUNEVENT'].fields_by_name['model']._loaded_options = None
+  _globals['_RUNEVENT'].fields_by_name['model']._serialized_options = b'\272H\005r\003\030\200\001'
+  _globals['_RUNEVENT'].fields_by_name['tool']._loaded_options = None
+  _globals['_RUNEVENT'].fields_by_name['tool']._serialized_options = b'\272H\005r\003\030\200\002'
+  _globals['_RUNEVENT'].fields_by_name['call']._loaded_options = None
+  _globals['_RUNEVENT'].fields_by_name['call']._serialized_options = b'\272H\005r\003\030\200\001'
+  _globals['_RUNEVENT'].fields_by_name['parent_call']._loaded_options = None
+  _globals['_RUNEVENT'].fields_by_name['parent_call']._serialized_options = b'\272H\005r\003\030\200\001'
+  _globals['_RUNEVENT'].fields_by_name['text']._loaded_options = None
+  _globals['_RUNEVENT'].fields_by_name['text']._serialized_options = b'\272H\006r\004\030\200\200\001'
+  _globals['_RUNEVENT'].fields_by_name['tokens_in']._loaded_options = None
+  _globals['_RUNEVENT'].fields_by_name['tokens_in']._serialized_options = b'\272H\004\"\002(\000'
+  _globals['_RUNEVENT'].fields_by_name['tokens_out']._loaded_options = None
+  _globals['_RUNEVENT'].fields_by_name['tokens_out']._serialized_options = b'\272H\004\"\002(\000'
+  _globals['_RUNEVENT'].fields_by_name['tokens_cached']._loaded_options = None
+  _globals['_RUNEVENT'].fields_by_name['tokens_cached']._serialized_options = b'\272H\004\"\002(\000'
+  _globals['_RUNEVENT'].fields_by_name['cost_usd']._loaded_options = None
+  _globals['_RUNEVENT'].fields_by_name['cost_usd']._serialized_options = b'\272H\013\022\t)\000\000\000\000\000\000\000\000'
+  _globals['_RUNEVENT'].fields_by_name['ms']._loaded_options = None
+  _globals['_RUNEVENT'].fields_by_name['ms']._serialized_options = b'\272H\004\"\002(\000'
+  _globals['_RUNEVENT']._loaded_options = None
+  _globals['_RUNEVENT']._serialized_options = b'\352AH\n\024pointman.ai/RunEvent\0220workspaces/{workspace}/runs/{run}/events/{event}'
   _globals['_TRACESVIEW_ROW'].fields_by_name['id']._loaded_options = None
   _globals['_TRACESVIEW_ROW'].fields_by_name['id']._serialized_options = b'\272H\007r\005\020\001\030\200\001'
   _globals['_TRACESVIEW'].fields_by_name['days']._loaded_options = None
   _globals['_TRACESVIEW'].fields_by_name['days']._serialized_options = b'\272H\007\032\005\030\356\002(\001'
   _globals['_TRACESVIEW'].fields_by_name['items']._loaded_options = None
   _globals['_TRACESVIEW'].fields_by_name['items']._serialized_options = b'\272H\006\222\001\003\020\350\007'
-  _globals['_TRACESVIEW']._serialized_start=182
-  _globals['_TRACESVIEW']._serialized_end=671
-  _globals['_TRACESVIEW_ROW']._serialized_start=309
-  _globals['_TRACESVIEW_ROW']._serialized_end=671
+  _globals['_RUNEVENT']._serialized_start=242
+  _globals['_RUNEVENT']._serialized_end=1113
+  _globals['_RUNEVENT_KIND']._serialized_start=759
+  _globals['_RUNEVENT_KIND']._serialized_end=916
+  _globals['_TRACESVIEW']._serialized_start=1116
+  _globals['_TRACESVIEW']._serialized_end=1605
+  _globals['_TRACESVIEW_ROW']._serialized_start=1243
+  _globals['_TRACESVIEW_ROW']._serialized_end=1605
 # @@protoc_insertion_point(module_scope)

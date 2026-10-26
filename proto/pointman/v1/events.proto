@@ -25,6 +25,7 @@ import "pointman/v1/people.proto";
 import "pointman/v1/permissions.proto";
 import "pointman/v1/projects.proto";
 import "pointman/v1/terminals.proto";
+import "pointman/v1/traces.proto";
 
 // Something that happened: pass its id back as `after` to follow on from it.
 message Event {
@@ -83,6 +84,7 @@ message Event {
     CallStarted call_started = 52;
     CallUpdated call_updated = 53;
     CallEnded call_ended = 54;
+    RunEvents run_events = 55;
   }
 
   // Your badges after a post came, went or was read, so an app needn't ask.
@@ -236,6 +238,13 @@ message Event {
   // An agent's run started, changed or finished: as it is now.
   message RunUpdated {
     Run run = 1;
+  }
+
+  // A run's node sent more of its events (MB-669): a live trace adds them. Each event's text is cut to 2 KB here;
+  // ListRunEvents has the 16 KB.
+  message RunEvents {
+    RunId run = 1;
+    repeated RunEvent events = 2;
   }
 
   // An agent's settings changed: as they are now.

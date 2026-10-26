@@ -1,0 +1,142 @@
+// Traces' calls (MB-669; James, thread 23172 [23222], [23223]): every agent run's events, kept in core from the
+// node that ran it, read as a run's list, a thread's waterfall or the traces list, searched, and followed live
+// (Event.run_events). Trace was an extension that read one machine's run logs; core now has every machine's.
+//
+//   ListRunEvents    GET   /v1/workspaces/{workspace}/runs/{run}/events
+//   AppendRunEvents  POST  /v1/workspaces/{workspace}/runs/{run}/events:append
+//   AttachRunLog     POST  /v1/workspaces/{workspace}/runs/{run}:attachLog
+//   GetTrace         GET   /v1/workspaces/{workspace}/trace
+//   ListTraces       GET   /v1/workspaces/{workspace}/traces
+//   SearchTraces     POST  /v1/workspaces/{workspace}/traces:search
+syntax = "proto3";
+
+package pointman.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "pointman/v1/common.proto";
+import "pointman/v1/ids.proto";
+import "pointman/v1/options.proto";
+import "pointman/v1/traces.proto";
+import "pointman/v1/waterfall.proto";
+
+service TraceService {
+  // A run's events in order: what its agent wrote and thought, each tool call and its result, and what it cost.
+  // Whoever can see the run's thread.
+  rpc ListRunEvents(ListRunEventsRequest) returns (ListRunEventsResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+    option (pointman.v1.callers) = CALLER_AGENT;
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // The node that runs a run sends its events as they happen, secrets already masked. Sending the same seq again
+  // keeps the first: a retry is safe.
+  rpc AppendRunEvents(AppendRunEventsRequest) returns (AppendRunEventsResponse) {
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // The run's whole log, gzipped, once it ends: what the events' cut text leaves out.
+  rpc AttachRunLog(AttachRunLogRequest) returns (AttachRunLogResponse) {
+    option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // A thread's agent work as a waterfall (or one run's): agents, their runs, and each run's model and tool calls,
+  // from every machine.
+  rpc GetTrace(GetTraceRequest) returns (GetTraceResponse);
+  // The traces list: a row per thread agents worked in, running ones first, then the last days'.
+  rpc ListTraces(ListTracesRequest) returns (ListTracesResponse);
+  // Run events whose words match, best first: words and meaning, over the runs you can see. Filters in the query as
+  // in search (from:@agent, in:#channel, before:, after:), and is:<kind> (is:tool_result).
+  rpc SearchTraces(SearchTracesRequest) returns (SearchTracesResponse);
+}
+
+message ListRunEventsRequest {
+  WorkspaceId workspace = 1;
+  RunId run = 2 [(buf.validate.field).required = true];
+  // Only those after this seq: how a reader follows on.
+  optional int64 after = 3 [(buf.validate.field).int64.gte = -1];
+  // Only these kinds.
+  repeated RunEvent.Kind kinds = 4 [(buf.validate.field).repeated = {max_items: 8, items: {enum: {defined_only: true, not_in: [0]}}}];
+  // At most 1000 a page; 200 unless you say.
+  PageRequest page = 5;
+}
+message ListRunEventsResponse {
+  repeated RunEvent events = 1;
+  PageInfo page = 2;
+}
+
+message AppendRunEventsRequest {
+  WorkspaceId workspace = 1;
+  RunId run = 2 [(buf.validate.field).required = true];
+  // In seq order, each run's from 0 with no gaps: core refuses a batch that starts past its last seq + 1.
+  repeated RunEvent events = 3 [(buf.validate.field).repeated = {min_items: 1, max_items: 500}];
+}
+message AppendRunEventsResponse {
+  // The run's last seq core has now.
+  int64 last = 1;
+}
+
+message AttachRunLogRequest {
+  WorkspaceId workspace = 1;
+  RunId run = 2 [(buf.validate.field).required = true];
+  // The gzipped log's bytes, sent first with CreateUpload and CompleteUpload.
+  UploadId upload = 3 [(buf.validate.field).required = true];
+}
+message AttachRunLogResponse {
+  // Its size, gzipped.
+  int64 bytes = 1;
+}
+
+message GetTraceRequest {
+  WorkspaceId workspace = 1;
+  oneof of {
+    option (buf.validate.oneof).required = true;
+    // A thread's agent work: each run woken in it, and the helpers they spawned.
+    ThreadId thread = 2;
+    // One run.
+    RunId run = 3;
+  }
+  // A thread's: only work from then on, and until then. Unset: its last day of agent work.
+  optional google.protobuf.Timestamp since = 4;
+  optional google.protobuf.Timestamp until = 5;
+  // The Live pane's short form: no stat tiles, folded to agents.
+  bool compact = 6;
+}
+message GetTraceResponse {
+  WaterfallView trace = 1;
+}
+
+message ListTracesRequest {
+  WorkspaceId workspace = 1;
+  // How far back: 7 days unless you say.
+  optional int32 days = 2 [(buf.validate.field).int32 = {gte: 1, lte: 366}];
+  // Only threads this agent worked in.
+  optional MemberId agent = 3;
+  PageRequest page = 4;
+}
+message ListTracesResponse {
+  TracesView traces = 1;
+  PageInfo page = 2;
+}
+
+message SearchTracesRequest {
+  WorkspaceId workspace = 1;
+  // Words, with filters.
+  string query = 2 [(buf.validate.field).string = {min_len: 1, max_len: 500}];
+  // At most 100 a page; 20 unless you say.
+  PageRequest page = 3;
+}
+message SearchTracesResponse {
+  repeated Hit hits = 1;
+  PageInfo page = 2;
+
+  message Hit {
+    RunId run = 1;
+    int64 seq = 2;
+    // Its run's agent, thread and when.
+    MemberId agent = 3;
+    optional ThreadId thread = 4;
+    google.protobuf.Timestamp at = 5;
+    RunEvent.Kind kind = 6;
+    optional string tool = 7;
+    // The matching words, with a little either side.
+    string snippet = 8 [(buf.validate.field).string.max_len = 600];
+  }
+}

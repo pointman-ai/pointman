@@ -1,17 +1,74 @@
 import datetime
 
 from buf.validate import validate_pb2 as _validate_pb2
+from google.api import field_behavior_pb2 as _field_behavior_pb2
+from google.api import resource_pb2 as _resource_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import people_pb2 as _people_pb2
 from pointman.v1 import waterfall_pb2 as _waterfall_pb2
 from google.protobuf.internal import containers as _containers
+from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import message as _message
 from collections.abc import Iterable as _Iterable, Mapping as _Mapping
 from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 
 DESCRIPTOR: _descriptor.FileDescriptor
+
+class RunEvent(_message.Message):
+    __slots__ = ("run", "seq", "at", "kind", "model", "tool", "call", "parent_call", "text", "cut", "error", "tokens_in", "tokens_out", "tokens_cached", "cost_usd", "ms")
+    class Kind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        KIND_UNSPECIFIED: _ClassVar[RunEvent.Kind]
+        KIND_PROMPT: _ClassVar[RunEvent.Kind]
+        KIND_TEXT: _ClassVar[RunEvent.Kind]
+        KIND_THINKING: _ClassVar[RunEvent.Kind]
+        KIND_TOOL_CALL: _ClassVar[RunEvent.Kind]
+        KIND_TOOL_RESULT: _ClassVar[RunEvent.Kind]
+        KIND_TURN_END: _ClassVar[RunEvent.Kind]
+        KIND_SYSTEM: _ClassVar[RunEvent.Kind]
+    KIND_UNSPECIFIED: RunEvent.Kind
+    KIND_PROMPT: RunEvent.Kind
+    KIND_TEXT: RunEvent.Kind
+    KIND_THINKING: RunEvent.Kind
+    KIND_TOOL_CALL: RunEvent.Kind
+    KIND_TOOL_RESULT: RunEvent.Kind
+    KIND_TURN_END: RunEvent.Kind
+    KIND_SYSTEM: RunEvent.Kind
+    RUN_FIELD_NUMBER: _ClassVar[int]
+    SEQ_FIELD_NUMBER: _ClassVar[int]
+    AT_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    MODEL_FIELD_NUMBER: _ClassVar[int]
+    TOOL_FIELD_NUMBER: _ClassVar[int]
+    CALL_FIELD_NUMBER: _ClassVar[int]
+    PARENT_CALL_FIELD_NUMBER: _ClassVar[int]
+    TEXT_FIELD_NUMBER: _ClassVar[int]
+    CUT_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    TOKENS_IN_FIELD_NUMBER: _ClassVar[int]
+    TOKENS_OUT_FIELD_NUMBER: _ClassVar[int]
+    TOKENS_CACHED_FIELD_NUMBER: _ClassVar[int]
+    COST_USD_FIELD_NUMBER: _ClassVar[int]
+    MS_FIELD_NUMBER: _ClassVar[int]
+    run: _ids_pb2.RunId
+    seq: int
+    at: _timestamp_pb2.Timestamp
+    kind: RunEvent.Kind
+    model: str
+    tool: str
+    call: str
+    parent_call: str
+    text: str
+    cut: bool
+    error: bool
+    tokens_in: int
+    tokens_out: int
+    tokens_cached: int
+    cost_usd: float
+    ms: int
+    def __init__(self, run: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., seq: _Optional[int] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., kind: _Optional[_Union[RunEvent.Kind, str]] = ..., model: _Optional[str] = ..., tool: _Optional[str] = ..., call: _Optional[str] = ..., parent_call: _Optional[str] = ..., text: _Optional[str] = ..., cut: _Optional[bool] = ..., error: _Optional[bool] = ..., tokens_in: _Optional[int] = ..., tokens_out: _Optional[int] = ..., tokens_cached: _Optional[int] = ..., cost_usd: _Optional[float] = ..., ms: _Optional[int] = ...) -> None: ...
 
 class TracesView(_message.Message):
     __slots__ = ("days", "more", "loading", "items")

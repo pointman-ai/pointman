@@ -1,14 +1,60 @@
-// The traces block's view (docs/dev/panes.md, "The traces block"; EXT-70, typed in TYPES-9): a row per thread agents
-// worked in on a machine over the last days, for the trace navigator. A pane's only, never a post's.
+// A run's events, kept in core (MB-669), and the traces block's view (docs/dev/panes.md, "The traces block"; EXT-70,
+// typed in TYPES-9): a row per thread agents worked in over the last days, for the trace navigator.
 syntax = "proto3";
 
 package pointman.v1;
 
 import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/ids.proto";
 import "pointman/v1/people.proto";
 import "pointman/v1/waterfall.proto";
+
+// One thing that happened in an agent's run, as its node read it from the agent's client (MB-669): the prompt, what
+// the agent wrote and thought, each tool call and its result, and each turn's end with what it cost. Its node masks
+// secrets before sending it: vault values the run used, the run's environment, and known key shapes.
+message RunEvent {
+  option (google.api.resource) = { type: "pointman.ai/RunEvent" pattern: "workspaces/{workspace}/runs/{run}/events/{event}" };
+  RunId run = 1;
+  // Its place in the run, from 0 with no gaps.
+  int64 seq = 2 [(google.api.field_behavior) = IDENTIFIER, (buf.validate.field).int64.gte = 0];
+  google.protobuf.Timestamp at = 3;
+  Kind kind = 4 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  // The model that wrote it: text, thinking, a tool call and a turn's end.
+  optional string model = 5 [(buf.validate.field).string.max_len = 128];
+  // A tool call's and its result's: the tool's name, and the id that pairs them.
+  optional string tool = 6 [(buf.validate.field).string.max_len = 256];
+  optional string call = 7 [(buf.validate.field).string.max_len = 128];
+  // A sub-agent's events: the tool call that started it.
+  optional string parent_call = 8 [(buf.validate.field).string.max_len = 128];
+  // The words: the prompt, the text or thinking, a tool call's input (JSON) or its result. At most 16 KB here; the
+  // run's log (AttachRunLog) keeps the whole of it.
+  optional string text = 9 [(buf.validate.field).string.max_len = 16384];
+  // The words were longer and were cut.
+  bool cut = 10;
+  // A tool result or a turn that failed.
+  bool error = 11;
+  // A turn's end: its tokens and what it cost.
+  optional int64 tokens_in = 12 [(buf.validate.field).int64.gte = 0];
+  optional int64 tokens_out = 13 [(buf.validate.field).int64.gte = 0];
+  optional int64 tokens_cached = 14 [(buf.validate.field).int64.gte = 0];
+  optional double cost_usd = 15 [(buf.validate.field).double.gte = 0];
+  // How long it took: a tool call's, from call to result; a turn's, from its prompt.
+  optional int64 ms = 16 [(buf.validate.field).int64.gte = 0];
+
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_PROMPT = 1;       // what the run was given: the posts that woke it, or a message mid-run
+    KIND_TEXT = 2;
+    KIND_THINKING = 3;
+    KIND_TOOL_CALL = 4;
+    KIND_TOOL_RESULT = 5;
+    KIND_TURN_END = 6;     // tokens, cost and time
+    KIND_SYSTEM = 7;       // the client's own notes: a session started, a rate limit, a hook
+  }
+}
 
 message TracesView {
   // How far back it lists.
