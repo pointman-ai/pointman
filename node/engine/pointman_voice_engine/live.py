@@ -595,20 +595,24 @@ class Call:
         if a is None:
             return
         words = text if len({l.person for l in self.listeners.values()}) < 2 else f"{person}: {text}"
-        words = self.since_last_turn(a) + words
+        words = self.since_last_turn(a, person, text) + words
         a.said_at, a.turn, a.first_text_at = ended_at, True, 0.0
         self.host.log("timing " + json.dumps({"call": self.id, "agent": a.handle, "mark": "said",
                                               "stt_ms": round(stt_ms),
                                               "since_end_ms": round((time.monotonic() - ended_at) * 1000)}))
         self._out.put((a, words, span))
 
-    def since_last_turn(self, a: Agent) -> str:
+    def since_last_turn(self, a: Agent, person: str, text: str) -> str:
         """What others said in the call since this agent's last turn (people to other agents, the other agents'
         answers), so two agents build on each other rather than repeat it: the last few lines, before its words.
         Nothing when it's the only agent, as every turn is its own then."""
         with self.lock:
             others = len(self.agents) > 1
-        lines, a.heard_to = self.transcript[a.heard_to:-1], len(self.transcript)
+        lines, a.heard_to = self.transcript[a.heard_to:], len(self.transcript)
+        for i in range(len(lines) - 1, -1, -1):        # this turn's own line: its words follow anyway
+            if lines[i]["handle"] == person and lines[i]["text"] == text:
+                del lines[i]
+                break
         lines = [f"{l['handle']}: {l['text']}" for l in lines if l["handle"] != a.handle][-CONTEXT_LINES:]
         if not others or not lines:
             return ""
