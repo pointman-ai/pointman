@@ -127,7 +127,23 @@ import SwiftUI
         await settle(0.4)
     }
 
-    // 3. a selected post: its author, its machine, its tasks; typing num (PFE-13's "Relay numbers") and Return opens its
+    // 3. a selected post's machine: the Machines panel, at it. Before the card step, which leaves nothing in the window
+    // holding the keys (an app gap: a card opened from the picker over the posts; the posts can't take the keys back)
+    nav.detailPath = []
+    nav.show(thread: 160)
+    window.makeFirstResponder(nil)
+    await settle(1.0)
+    await onPost(1)
+    _ = await openPicker()
+    await send("s", "t", "u", "d", "i", "o")
+    await send("enter", gap: 1.0)
+    for _ in 0..<12 where !nav.panels.tree.leaves.contains(where: { $0.content == .list(.machines) }) { await settle(0.25) }
+    let machines = nav.panels.tree.leaves.first { $0.content == .list(.machines) }
+    check("typing its machine's name and Return opens the Machines panel at it", machines != nil, said())
+    if let machines { nav.panels.close(machines.id) }
+    await backOut()
+
+    // 4. the same post: its author, its machine, its tasks; typing num (PFE-13's "Relay numbers") and Return opens its
     // card. Letters first: a digit with nothing typed picks that row
     await onPost(1)                                             // 1601, Loupe's
     let can = act.can("task.references")
@@ -142,22 +158,6 @@ import SwiftUI
     for _ in 0..<12 where nav.detailPath.last != .item("PFE-13") { await settle(0.25) }
     check("⌥⌘L on a selected post lists its author, its machine and its tasks; typing num and Return opens PFE-13's card",
           can && onPostAsked?.title == "Loupe's post" && postNames && nav.detailPath.last == .item("PFE-13"), said())
-    await backOut()
-
-    // 4. the same post's machine: the Machines panel, at it. From the thread as step 3 starts (shown, the window's keys
-    // let go), not from what step 3 left: its card was popped by setting detailPath, not by Esc as a person closes it
-    nav.detailPath = []
-    nav.show(thread: 160)
-    window.makeFirstResponder(nil)
-    await settle(1.0)
-    await onPost(1)
-    _ = await openPicker()
-    await send("s", "t", "u", "d", "i", "o")
-    await send("enter", gap: 1.0)
-    for _ in 0..<12 where !nav.panels.tree.leaves.contains(where: { $0.content == .list(.machines) }) { await settle(0.25) }
-    let machines = nav.panels.tree.leaves.first { $0.content == .list(.machines) }
-    check("typing its machine's name and Return opens the Machines panel at it", machines != nil, said())
-    if let machines { nav.panels.close(machines.id) }
     await backOut()
 
     // 5. no post selected, the reply box with the keys: the thread's header, its channel first; Return opens the channel
