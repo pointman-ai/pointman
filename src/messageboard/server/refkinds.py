@@ -87,10 +87,16 @@ def numbers(keys) -> list[int]:
 
 
 LOAD = {
+    # (a call's and a run's: whether the reader reads its channel, as convert.seen says, in the same statement)
     "call": """SELECT k.id, k.workspace_id, k.channel_id, k.thread_id, k.state, k.end_reason, k.started_at, k.ended_at,
-                      t.title FROM calls k LEFT JOIN messages t ON t.id = k.thread_id WHERE k.id IN ({})""",
-    "run": """SELECT r.id, c.workspace_id, r.channel_id, r.thread_id, r.member_id, r.status, r.activity, r.started_at,
-                     r.finished_at, m.handle FROM agent_runs r JOIN channels c ON c.id = r.channel_id
+                      t.title, (ch.deleted_at IS NULL AND (ch.kind = 'channel' OR EXISTS (SELECT 1 FROM channel_members cm
+                      WHERE cm.channel_id = ch.id AND cm.member_id = ?))) AS readable
+               FROM calls k JOIN channels ch ON ch.id = k.channel_id LEFT JOIN messages t ON t.id = k.thread_id
+               WHERE k.id IN ({})""",
+    "run": """SELECT r.id, ch.workspace_id, r.channel_id, r.thread_id, r.member_id, r.status, r.activity, r.started_at,
+                     r.finished_at, m.handle, (ch.deleted_at IS NULL AND (ch.kind = 'channel' OR EXISTS (SELECT 1 FROM channel_members cm
+                      WHERE cm.channel_id = ch.id AND cm.member_id = ?))) AS readable
+              FROM agent_runs r JOIN channels ch ON ch.id = r.channel_id
               JOIN members m ON m.id = r.member_id WHERE r.id IN ({})""",
     "job": """SELECT id, workspace_id, kind, status, progress, message, machine, updated_at FROM requests
               WHERE id IN ({})""",
@@ -107,7 +113,7 @@ LOAD = {
 }
 
 
-def load(conn, ws: int, kind: str, keys) -> dict[str, dict]:
+def load(conn, ws: int, kind: str, keys, reader: int | None = None) -> dict[str, dict]:
     """The rows of these (by the key text stores), in one statement a kind (a secret's versions and access: one
     more each)."""
     keys = sorted(set(keys))
@@ -115,7 +121,8 @@ def load(conn, ws: int, kind: str, keys) -> dict[str, dict]:
         return {}
     if kind in LOAD:
         ids = numbers(keys)
-        return {str(r["id"]): dict(r) for r in conn.execute(LOAD[kind].format(marks(ids)), ids)} if ids else {}
+        args = (reader or 0, *ids) if kind in ("call", "run") else ids
+        return {str(r["id"]): dict(r) for r in conn.execute(LOAD[kind].format(marks(ids)), args)} if ids else {}
     if kind == "need_record":
         return {r["id"]: dict(r) for r in conn.execute(
             f"""SELECT workspace_id, id, state, title, app, members, version FROM needs_records
@@ -155,12 +162,12 @@ def load(conn, ws: int, kind: str, keys) -> dict[str, dict]:
 
 
 def sees(conn, kind: str, row: dict, ws: int, reader: int | None, visible) -> bool:
-    """Whether the reader may see this one: `visible(channel)` says a channel is theirs to read."""
+    """Whether the reader may see this one (a call's or a run's channel: load() read it, `readable`)."""
     if row.get("workspace_id") != ws or reader is None and kind not in ("machine", "extension", "milestone",
                                                                          "sprint", "job"):
         return False
     if kind in ("call", "run"):
-        return visible(row["channel_id"])
+        return bool(row["readable"])
     if kind == "approval":
         return row["person_id"] == reader
     if kind in ("pane", "terminal"):

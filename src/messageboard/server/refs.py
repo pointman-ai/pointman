@@ -178,7 +178,7 @@ class Refs:
         """refkinds' kinds (MB-659): one statement a kind, each seen one's Ref, no_access for the rest."""
         from . import refkinds
         for kind, keys in self.other_keys.items():
-            rows = refkinds.load(self.conn, self.ws, kind, keys)
+            rows = refkinds.load(self.conn, self.ws, kind, keys, self.reader)
             self.other[kind] = {
                 k: refkinds.ref_of(kind, k, r)
                 if refkinds.sees(self.conn, kind, r, self.ws, self.reader, self.visible)

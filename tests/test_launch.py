@@ -207,5 +207,6 @@ def test_it_stays_quick_as_the_board_grows(env):
     assert big <= small, (small, big)
     # typed GetLaunch's fixed cost, however many posts: 147 (/v1's launch was 104: 100, and 2 for its posts' references,
     # MB-613, and 2 for whether you pinned them, MB-624), and 1 for each of its 2 post reads' given tasks and links
-    # (EXT-83); TYPES-15 brings it back down
-    assert big <= 149, big
+    # (EXT-83), and 1 for its runs' summaries in Linked (MB-659: one statement for all of them); TYPES-15 brings it
+    # back down
+    assert big <= 150, big
