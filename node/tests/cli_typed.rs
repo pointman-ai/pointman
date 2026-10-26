@@ -96,7 +96,7 @@ fn pointman(dir: &Path, token: Option<&str>, args: &[&str]) -> std::process::Out
     let mut c = Command::new(env!("CARGO_BIN_EXE_pointman"));
     c.args(args).env("HOME", dir).env("POINTMAN_AGENT_CONFIG", dir.join("agent.toml"));
     for p in ["POINTMAN_", "MB_", "DAILIES_"] {
-        for k in ["TOKEN", "SERVER"] {
+        for k in ["TOKEN", "SERVER", "RUN_ID"] {
             c.env_remove(format!("{p}{k}"));
         }
     }
@@ -251,4 +251,35 @@ fn help_is_read_from_the_proto() {
     let out = pointman(&dir, Some(AGENT), &["posts", "create", "--thread", "1"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(core.got().is_empty());
+}
+
+#[test]
+fn an_agents_run_never_acts_as_the_person() {
+    // a run (MB_RUN_ID) with no token given puts no card on the person's phone (TYPES-24; shipwright, thread 4555
+    // [22025]): a call nodes may make goes as this machine, the rest are refused before anything is sent
+    let core = Core::start(vec![me(), (200, json!({"post": post("post_9", "hi"), "linked": {}}))]);
+    let dir = scratch("run", &core, Some(AGENT));
+    let in_run = |args: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_pointman"));
+        c.args(args).env("HOME", &dir).env("POINTMAN_AGENT_CONFIG", dir.join("agent.toml"));
+        for p in ["POINTMAN_", "MB_", "DAILIES_"] {
+            for k in ["TOKEN", "SERVER", "RUN_ID"] {
+                c.env_remove(format!("{p}{k}"));
+            }
+        }
+        c.env_remove("MB_AGENT_CONFIG").env("MB_RUN_ID", "run_77");
+        c.output().unwrap()
+    };
+    for args in [&["posts", "delete", "19443"][..], &["tasks", "create", "Fix it", "--project", "MB"]] {
+        let out = in_run(args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert!(text(&out.stderr).contains("which an agent's run never does"), "{args:?}: {}", text(&out.stderr));
+        assert!(!text(&out.stderr).contains("acts as you"), "no card: {}", text(&out.stderr));
+    }
+    assert!(core.got().is_empty(), "nothing sent before");
+    let out = in_run(&["posts", "create", "hi", "--thread", "1"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let got = core.got();
+    assert_eq!(got.iter().map(|g| g.method.as_str()).collect::<Vec<_>>(), ["GET", "POST"]);
+    assert!(got.iter().all(|g| g.auth == format!("Bearer {MACHINE}")), "this machine's own: {got:?}");
 }

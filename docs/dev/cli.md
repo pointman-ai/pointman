@@ -650,11 +650,13 @@ pointman posts get 19443                                                        
   ref, each word of a post a text block and `@file.json` a block from that file (an `@mention` in words stays
   words).
 - **The answer** is printed as core sends it, protobuf's standard JSON, read as the call's response first.
-- **Who it calls as** (TYPES-24): the token you give (`--token`, else `$POINTMAN_TOKEN`), so in an agent's run
-  it's the agent. With none, a read that machines may make (`extensions list`, `posts list`) goes with this machine's
-  own token, and anything else as you, approved on your device first ("Acting as you", below), so a write from your
-  terminal is yours. A call only people may make (`posts delete`) is always approved on your device. agent.toml's
-  `projects_token` is never used here: core lets it reach the project files alone.
+- **Who it calls as** (TYPES-24): the token you give (`--token`, else `$POINTMAN_TOKEN`). With none, in your
+  terminal, a read that machines may make (`extensions list`, `posts list`) goes with this machine's own token, and
+  anything else as you, approved on your device first ("Acting as you", below), so a write from your terminal is
+  yours; a call only people may make (`posts delete`) always is. In an agent's run (`MB_RUN_ID`, which carries no
+  token) a command never acts as you: a call machines may make goes with this machine's token, and any other is
+  refused before anything is sent, saying to give the agent's token. agent.toml's `projects_token` is never used
+  here: core lets it reach the project files alone.
 - They call core's `/v1/…` routes, which are the typed ones since the switch (TYPES-12). The commands written in
   the CLI call them too, through `typed::call(core, "Service.Method", request)`: the request in standard JSON,
   checked against its message before it's sent, the workspace filled in, and the answer read as the response. Only
