@@ -2161,7 +2161,7 @@ final class MarketSmoke: URLProtocol {
     }
     /// the extensions manager's search has the keys (not the board's search, nor the sidebar)
     func inSearch() -> Bool {
-        ((window.firstResponder as? NSTextView)?.delegate as? NSTextField)?.placeholderString == "Search extensions"
+        ((window.firstResponder as? NSTextView)?.delegate as? NSTextField)?.placeholderString == "Search the marketplace"
     }
     func said() -> String {
         let r = window.firstResponder
