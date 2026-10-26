@@ -1176,11 +1176,11 @@ async fn run(a: RunArgs) -> Result<()> {
         Some(waker.clone()),
     );
     // agents' live sessions in calls hosted on other machines, and other machines' agents in the calls hosted here
-    let relay = callrelay::Relay::new(
+    let call_relay = callrelay::Relay::new(
         std::sync::Arc::new(callrelay::CoreWire { stream: stream.clone(), machine: machine_name.clone() }),
         waker.clone(),
     );
-    relay.start(&stream);
+    call_relay.start(&stream);
     let extensions = a.extensions.then(|| {
         // the node's own uv for Python extensions, fetched in the background when it's missing or another pin's
         // (uv.rs); never by a test's node
@@ -1211,7 +1211,7 @@ async fn run(a: RunArgs) -> Result<()> {
         let (woken, wake_toml) = (waker.clone(), cli::setup::wake_path());
         x.set_agents(std::sync::Arc::new(move || woken.agent_sessions(&wake_toml)));
         // and agents join voice calls through it (VOICE-6), those on other machines through core (VOICE-23)
-        x.set_live(relay.clone());
+        x.set_live(call_relay.clone());
         // and it hosts calls, with the engine built into it (VOICE-16), warm from the start on a node of its own
         // config (a test's starts it at its first call)
         x.start_calls(own_config);
