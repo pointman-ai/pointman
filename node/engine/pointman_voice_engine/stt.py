@@ -6,6 +6,7 @@ and the GPU is shared with the voices.
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 
@@ -37,7 +38,8 @@ def _load() -> None:
             path = str(models.folder(models.model("listen")))
             try:
                 _model = WhisperModel(path, device="cuda", compute_type="float16")
-            except Exception:  # noqa: BLE001 - no GPU: the CPU, slower
+            except Exception as e:  # noqa: BLE001 - no GPU: the CPU, slower
+                print(f"whisper on cpu: cuda failed: {e}", file=sys.stderr, flush=True)
                 _model = WhisperModel(path, device="cpu", compute_type="int8")
 
 
