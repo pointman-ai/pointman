@@ -185,6 +185,9 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Calls.swift
         group: Shared
+      # shares in a call: the store's side, the pill (VOICE-35, docs/dev/call-video.md)
+      - path: ../ios/MessageBoard/Support/CallShares.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/Search.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Engagements.swift
@@ -334,7 +337,7 @@ targets:
         MBAuthURL: https://auth.pointman.ai
         # this Mac's node, inside the app (macos/Node, thread 9927 [11581]): macOS asks for what agents and terminals
         # there use in the app's name, with these words (the node's entitlements are in macos/Node/node.entitlements)
-        NSCameraUsageDescription: Agents and terminals on this Mac run in Pointman, so a camera one of them uses is asked for here.
+        NSCameraUsageDescription: Pointman uses the camera when you share it in a call, and for agents and terminals on this Mac that use one.
         # and a voice call's mic (docs/dev/call.md, VOICE-10), the app's own: the entitlements give it audio input
         NSMicrophoneUsageDescription: Pointman uses the microphone in voice calls with your agents, and for agents and terminals on this Mac that use one.
         NSAppleEventsUsageDescription: Agents and terminals on this Mac run in Pointman, so another app one of them scripts is asked for here.
@@ -345,14 +348,15 @@ targets:
             UTTypeConformsTo: [public.data]
     # no App Sandbox (James, thread 1018 [13712], [13731]): macOS refuses a sandboxed app's SMAppService register of
     # a job that isn't sandboxed ("Operation not permitted"), and This Mac's node can't be: it runs agents and
-    # terminals with your access. Pointman is a Developer ID download, not the Mac App Store's, so it needs none. One
-    # entitlement: audio input, which the hardened runtime needs for a call's mic (VOICE-10; release.sh signs with the
-    # file). xcodegen writes `properties` over the file when they differ (it emptied it once), and leaves it, comment
-    # and all, while they match: keep the two the same. LeftTheSandbox carries the old container's settings over
+    # terminals with your access. Pointman is a Developer ID download, not the Mac App Store's, so it needs none. Two
+    # entitlements, which the hardened runtime needs: audio input for a call's mic (VOICE-10), and the camera for one
+    # shared in a call (VOICE-35); release.sh signs with the file. xcodegen writes `properties` over the file when they
+    # differ (it emptied it once), and leaves it, comment and all, while they match: keep the two the same. LeftTheSandbox carries the old container's settings over
     entitlements:
       path: MessageBoardMac/MessageBoardMac.entitlements
       properties:
         com.apple.security.device.audio-input: true
+        com.apple.security.device.camera: true
   MessageBoardMacTests:
     # talks to a running board: TEST_RUNNER_MB_SERVER / TEST_RUNNER_MB_TOKEN (skipped otherwise)
     type: bundle.unit-test

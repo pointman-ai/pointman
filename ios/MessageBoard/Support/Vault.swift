@@ -93,7 +93,7 @@ struct VaultItemSheet: View {
                                     HStack(spacing: Space.xs) {
                                         ForEach(item.machines, id: \.self) { RefChip(model.look(machine: $0), url: Ref.machine($0), small: true) }
                                     }
-                                    Text(VaultText.machines(item.machines))
+                                    RefWords(RefWords.list(item.machines.map { ($0, Ref.machine($0)) }))
                                 }
                             }
                         }
@@ -121,7 +121,8 @@ struct VaultItemSheet: View {
                         ForEach(item.log) { entry in
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(alignment: .firstTextBaseline) {
-                                    Label { Text(VaultText.linked(entry)) } icon: { Image(systemName: VaultText.icon(entry.action)) }
+                                    // who and where open, as the Vault row's line has them (refset's parts)
+                                    Label { RefWords(VaultText.actionParts(entry)) } icon: { Image(systemName: VaultText.icon(entry.action)) }
                                         .font(.callout)
                                     Spacer()
                                     Text(Fmt.ago(entry.at)).font(.caption).foregroundStyle(.secondary)
@@ -270,17 +271,6 @@ enum VaultText {
         case "revoked": return "Revoked"
         default: return "\(by) \(e.action)\(v)\(on)"
         }
-    }
-
-    /// A use's line with who did it opening their profile and the machine its page (MB-660).
-    static func linked(_ e: VaultLogEntry) -> AttributedString {
-        RefLinks.linked(action(e), [(e.by.map { "@\($0)" } ?? "", e.by.map(Ref.member)),
-                                    (e.machine ?? "", e.machine.map(Ref.machine))])
-    }
-
-    /// "mac-m4, nixos": each machine opening its page.
-    static func machines(_ names: [String]) -> AttributedString {
-        RefLinks.linked(names.joined(separator: ", "), names.map { ($0, Ref.machine($0) as URL?) })
     }
 
     static func icon(_ action: String) -> String {

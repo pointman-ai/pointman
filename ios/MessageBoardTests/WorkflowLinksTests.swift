@@ -105,7 +105,7 @@ final class WorkflowLinksTests: XCTestCase {
         XCTAssertEqual(run.title, "Nightly digest")
         XCTAssertEqual(run.lastRun, "waiting")
         XCTAssertEqual(run.tone, "workflow")
-        XCTAssertFalse(run.saysOff)
+        XCTAssertNil(run.stateWord, "neither on nor off")
         XCTAssertEqual(run.words, "last run waiting")
         XCTAssertNil(WorkflowStates.shared.look(for: URL(string: "pointman://workflow/flow_20")!), "the workflow alone: not known")
     }
@@ -114,7 +114,7 @@ final class WorkflowLinksTests: XCTestCase {
         let s = try BoardV1.decode(Components.Schemas.WorkflowSummary.self,
                                    from: Data(#"{"id": {"value": "flow_4"}, "name": "ci-failed", "title": "", "on": false}"#.utf8))
         XCTAssertEqual(WorkflowLook(s)?.title, "ci-failed")
-        XCTAssertEqual(WorkflowLook(s)?.saysOff, true)
+        XCTAssertEqual(WorkflowLook(s)?.stateWord, "off")
     }
 
     /// An older core: a text's ref with no object, no summaries. The written id still links, and its pill shows it as
@@ -167,6 +167,18 @@ final class WorkflowLinksTests: XCTestCase {
         look.lastRun = "failed"
         XCTAssertEqual(look.tone, "off")
         XCTAssertEqual(look.words, "off, draft waiting, last run failed")
+    }
+
+    // MARK: the Log
+
+    func testALogsLinesOpenWhatTheyName() {
+        let line = WorkflowLogLinks.linked(Workflows.stepLine("posted post 1234 and woke @scene"))
+        let links = line.runs.compactMap { run in run.link.map { ($0.absoluteString, String(line[run.range].characters)) } }
+        XCTAssertEqual(links.map(\.0), ["pointman://message/1234", "pointman://member/scene"])
+        XCTAssertEqual(links.first?.1, "post 1234")
+        let waiting = WorkflowRun(id: 3, state: "waiting", startedAt: 0, waiting: .object(["ask": .string("post_77"), "step": .string("ask_1")]))
+        XCTAssertEqual(waiting.waitingPost, 77)
+        XCTAssertNil(WorkflowRun(id: 4, state: "done", startedAt: 0).waitingPost)
     }
 
     // MARK: Needs you

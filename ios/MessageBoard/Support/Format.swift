@@ -669,7 +669,7 @@ enum PillText {
     }
 
     /// A link to a workflow (MB-657), as GitHub's are: the workflow glyph, then its title (or the words its author gave it),
-    /// "off" when it's off, then a draft's pencil and its last run's mark (✓, ✗, running, waiting), in its tint: On green,
+    /// "on" or "off", then a draft's pencil and its last run's mark (✓, ✗, running, waiting), in its tint: On green,
     /// Off grey, the link's own colour until the app knows. A run's link shows that run's mark.
     static func workflowPill(_ written: String, _ link: WorkflowRefs.Link, look: WorkflowLook?, url: URL, id: Int, dark: Bool) -> Text {
         let pill = Pill(id: id, kind: look?.tone ?? "workflow")
@@ -691,12 +691,12 @@ enum PillText {
                 .font(.caption2.weight(.heavy)).foregroundStyle(color(m.tone, dark: dark)).customAttribute(pill)
         }
         if let look {
-            if look.saysOff {
-                var off = AttributedString("\u{00A0}off")
-                off.link = url
-                off.foregroundColor = tint
-                off.font = .caption.weight(.semibold)
-                out = out + Text(off).accessibilityLabel(", off").customAttribute(pill)
+            if let word = look.stateWord {          // On or Off in a word, as every reference's chip says its state
+                var said = AttributedString("\u{00A0}" + word)
+                said.link = url
+                said.foregroundColor = tint.opacity(0.8)
+                said.font = .caption.weight(.semibold)
+                out = out + Text(said).accessibilityLabel(", " + word).customAttribute(pill)
             }
             if look.draft { out = out + mark(WorkflowLook.draftMark) }
             if let run = look.run { out = out + mark(run) }

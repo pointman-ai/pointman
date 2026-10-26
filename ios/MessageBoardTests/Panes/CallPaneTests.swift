@@ -1019,6 +1019,33 @@ class FakeCallPath: CallSocket, @unchecked Sendable {
 
     func sendFrame(_ wire: Data) { lock.withLock { if !_closed { _frames.append(wire) } } }
 
+    /// a frame that says when it has gone (a share's picture): at once, or held until releaseSends while holdSends
+    func sendFrame(_ wire: Data, sent: @escaping @Sendable () -> Void) {
+        sendFrame(wire)
+        let hold = lock.withLock { () -> Bool in
+            if _holdSends { _held.append(sent) }
+            return _holdSends
+        }
+        if !hold { sent() }
+    }
+
+    /// the share pictures the app sent (direction 6)
+    var shares: [Data] { frames.filter { CallFrame.place($0)?.direction == CallFrame.shareUp } }
+    /// a slow path: what's sent stays on it until releaseSends
+    var holdSends: Bool {
+        get { lock.withLock { _holdSends } }
+        set { lock.withLock { _holdSends = newValue } }
+    }
+    func releaseSends() {
+        let held = lock.withLock { () -> [@Sendable () -> Void] in
+            defer { _held = [] }
+            return _held
+        }
+        held.forEach { $0() }
+    }
+    private var _holdSends = false
+    private var _held: [@Sendable () -> Void] = []
+
     /// the node sends a frame (an empty one is iroh's pong)
     func push(_ frame: Data) { deliver(.success(frame)) }
 

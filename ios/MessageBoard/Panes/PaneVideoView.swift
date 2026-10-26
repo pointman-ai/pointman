@@ -60,6 +60,9 @@ struct PaneVideoView: View {
                     PaneControlLayer(pane: pane, control: control, picture: feed.image.map { CGSize(width: $0.width, height: $0.height) }
                                      ?? feed.info.map { CGSize(width: $0.width, height: $0.height) })
                 }
+                #if os(macOS)
+                if feed.image != nil { ShowVideoInCall(pane: pane) }           // in your call, its frames forwarded (VOICE-35)
+                #endif
             }
             .onAppear {
                 width = geo.size.width

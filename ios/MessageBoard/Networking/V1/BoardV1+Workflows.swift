@@ -337,6 +337,19 @@ struct WorkflowRun: Equatable, Identifiable {
         if case .number(let until)? = waiting.at("until") { return "waits until \(Fmt.time(Date(timeIntervalSince1970: until)))" }
         return "waiting"
     }
+
+    /// The post it waits on: the ask's, or the one a reply is to (MB-657: it opens).
+    var waitingPost: Int? {
+        guard let waiting, state == "waiting" else { return nil }
+        for key in ["ask", "reply"] {
+            switch waiting.at(key) {
+            case .string(let s)?: if let n = Int(s.hasPrefix("post_") ? String(s.dropFirst(5)) : s) { return n }
+            case .number(let n)?: return Int(n)
+            default: continue
+            }
+        }
+        return nil
+    }
 }
 
 /// What a save, a dry run or a secret came back with, and core's words when it refused.

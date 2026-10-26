@@ -97,7 +97,7 @@ targets:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
         NSLocalNetworkUsageDescription: Pointman connects to a board on your Mac, and straight to your machines on the same Wi-Fi so their terminals answer faster.
-        NSCameraUsageDescription: Scan the pairing QR code that `pointman pair` shows on your Mac.
+        NSCameraUsageDescription: Scan the pairing QR code that `pointman pair` shows on your Mac, and share your camera in a call when you choose Share Camera.
         # a voice call with your agents (docs/dev/call.md, VOICE-10): the mic goes to your own machine, never to core
         NSMicrophoneUsageDescription: Pointman uses the microphone in voice calls with your agents. What you say goes straight to your own machine.
         NSFaceIDUsageDescription: Pointman asks for Face ID when you approve a command that acts as you, when you let a device in or remove one, and once when it replaces this device's old key.

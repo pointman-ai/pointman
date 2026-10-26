@@ -25,6 +25,8 @@ struct PaneCallView: View {
     #endif
 
     @State private var inviting = false
+    /// the Mac's share picker: a screen or a window, the camera, a video pane
+    @State private var picking = false
     @Environment(\.openURL) private var openURL
 
     private var me: String? { model?.me?.handle }
@@ -37,25 +39,50 @@ struct PaneCallView: View {
     var body: some View {
         GeometryReader { geo in
             let wide = geo.size.width >= 640 && !feed.room.shown.isEmpty
+            // something's shared: it large, the faces beside or under it, as the room allows (CallStageFit, VOICE-36)
+            let fit = CallStageFit.fit(geo.size, aspect: stageAspect)
             VStack(spacing: 0) {
-                CallStatus(feed: feed, transcribed: callID != nil, card: openCard)
+                CallStatus(feed: feed, transcribed: callID != nil, card: openCard, sharing: myShares, stopSharing: stopSharing)
                     .padding(.horizontal, Space.l).padding(.top, Space.m)
-                CallFaces(members: faces, me: me, muted: feed.muted && live, hand: feed.hand && live)
-                    .padding(.vertical, Space.m)
-                Divider().opacity(0.5)
-                if feed.ended, let post = call?.post {
-                    CallTranscript(post: post)                       // the card, with its transcript once core has it
-                } else if wide {
+                if staged, fit.captionsBeside {              // a phone on its side: the stage the whole height, captions beside
                     HStack(alignment: .top, spacing: 0) {
-                        CallCaptions(captions: feed.room.captions, me: me)
+                        CallStage(feed: feed, layout: fit.layout, stop: stopOne)
+                            .padding(.horizontal, Space.l).padding(.vertical, Space.m)
                         Divider().opacity(0.5)
-                        CallShown(shown: feed.room.shown, me: me).frame(width: min(420, geo.size.width * 0.45))
+                        VStack(spacing: 0) {
+                            CallCaptions(captions: feed.room.captions, me: me)
+                            if !feed.room.shown.isEmpty {
+                                Divider().opacity(0.5)
+                                CallShown(shown: feed.room.shown, me: me).frame(maxHeight: geo.size.height * 0.4)
+                            }
+                        }
+                        .frame(width: CallStageFit.captionsWidth)
                     }
+                    .frame(maxHeight: .infinity)
                 } else {
-                    CallCaptions(captions: feed.room.captions, me: me)
-                    if !feed.room.shown.isEmpty {
-                        Divider().opacity(0.5)
-                        CallShown(shown: feed.room.shown, me: me).frame(maxHeight: geo.size.height * 0.4)
+                    if staged {
+                        CallStage(feed: feed, layout: fit.layout, stop: stopOne)
+                            .frame(height: fit.height)
+                            .padding(.horizontal, Space.l).padding(.vertical, Space.m)
+                    } else {
+                        CallFaces(members: faces, me: me, muted: feed.muted && live, hand: feed.hand && live)
+                            .padding(.vertical, Space.m)
+                    }
+                    Divider().opacity(0.5)
+                    if feed.ended, let post = call?.post {
+                        CallTranscript(post: post)                       // the card, with its transcript once core has it
+                    } else if wide {
+                        HStack(alignment: .top, spacing: 0) {
+                            CallCaptions(captions: feed.room.captions, me: me)
+                            Divider().opacity(0.5)
+                            CallShown(shown: feed.room.shown, me: me).frame(width: min(420, geo.size.width * 0.45))
+                        }
+                    } else {
+                        CallCaptions(captions: feed.room.captions, me: me)
+                        if !feed.room.shown.isEmpty {
+                            Divider().opacity(0.5)
+                            CallShown(shown: feed.room.shown, me: me).frame(maxHeight: geo.size.height * 0.4)
+                        }
                     }
                 }
                 if let note {
@@ -65,15 +92,24 @@ struct PaneCallView: View {
                 }
                 CallControls(muted: feed.muted, hand: feed.hand, live: live, ended: !live, mute: mute, raise: raise,
                              leave: leave, end: callID == nil ? nil : endForAll,
-                             invite: callID == nil ? nil : { inviting.toggle() })
+                             invite: callID == nil ? nil : { inviting.toggle() },
+                             sharing: !myShares.isEmpty, share: shareAction, stopSharing: stopSharing)
                     .popover(isPresented: $inviting) { CallInvite(call: call, done: { inviting = false }) }
+                    #if os(macOS)
+                    .background {                             // a popover of its own: two on one view, one shows
+                        Color.clear.popover(isPresented: $picking) { CallSharePicker(feed: feed, done: { picking = false }) }
+                    }
+                    #endif
                     .padding(Space.m)
             }
         }
         .background(.background)
         .refTargets("The call", named.compactMap { n in n.url.map { RefTarget(n.name, $0, symbol: RefTargets.symbol($0)) } },
                     level: .header)                     // ⌥⌘L on the Mac: who's in it, its machine (MB-660)
-        .onAppear { feed.me = me }
+        .onAppear {
+            feed.me = me
+            if let callID, callID == model?.calls.mine?.id { model?.calls.attach(feed) }   // your shares go up this pane
+        }
         .onChange(of: feed.room.speaking) { _, now in if callID == model?.calls.mine?.id { model?.calls.heard(speaking: now) } }
         // its pane let go from the other side (you switched to another device, or left from one): not in it here
         .onChange(of: closed) { _, now in if now, let callID { model?.calls.dropped(callID) } }
@@ -95,6 +131,10 @@ struct PaneCallView: View {
             case .act("call.leave"): leave()
             case .act("call.end"): if live, callID != nil { endForAll() }
             case .act("call.invite"): if live, callID != nil { inviting.toggle() }
+            case .act("call.share_screen"): if live, mine { CallSharePicker.shareScreen(model) }
+            case .act("call.share_camera"): if live, mine { CallSharePicker.shareCamera(model) }
+            case .act("call.stop_sharing"): stopSharing()
+            case .act("call.next_share"): feed.nextOnStage()
             case .hold: return .handled
             default: return .ignored
             }
@@ -102,6 +142,41 @@ struct PaneCallView: View {
         }
         #endif
         .accessibilityIdentifier("call")
+    }
+
+    /// this pane is this device's call: what it shares goes up it
+    private var mine: Bool { callID != nil && callID == model?.calls.mine?.id }
+
+    /// what this device shares in this call
+    private var myShares: [CallShare] { mine ? model?.calls.myShares ?? [] : [] }
+
+    /// something's shared in the call, and it hasn't ended: the stage
+    private var staged: Bool { !feed.room.shares.isEmpty && !feed.ended }
+
+    /// the stage's picture, wide to high, once one has come: the iPhone's stage is as tall as it needs
+    private var stageAspect: CGFloat? {
+        guard let share = feed.stageShare, let f = feed.frames[share.no], f.width > 0, f.height > 0 else { return nil }
+        return CGFloat(f.width) / CGFloat(f.height)
+    }
+
+    /// Share: the Mac's picker; on the iPhone and iPad, the camera (VOICE-36's)
+    private var shareAction: (() -> Void)? {
+        guard mine else { return nil }
+        #if os(macOS)
+        return { picking.toggle() }
+        #else
+        // the camera, once: while it's shared, Stop Sharing takes its place
+        return CallCameraShare.sharing(model) ? nil : { Task { await CallCameraShare.start(model) } }
+        #endif
+    }
+
+    /// Stop Sharing: everything of yours, at once
+    private func stopSharing() { model?.calls.stopAllShares() }
+
+    /// one share of yours, from its card on the stage
+    private func stopOne(_ id: String) {
+        guard let share = feed.room.shares.first(where: { $0.id == id }), share.handle == me else { return }
+        Task { await model?.calls.stopShare(id) }
     }
 
     /// who's in it, as the call says; this person first, in case the call hasn't said yet
@@ -177,6 +252,9 @@ struct CallStatus: View {
     var transcribed = false
     /// opens the call's card in its thread, where its transcript goes once it has ended
     var card: (() -> Void)? = nil
+    /// what this device shares in the call: the red Sharing pill, its tap stopping them
+    var sharing: [CallShare] = []
+    var stopSharing: (() -> Void)? = nil
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -186,6 +264,7 @@ struct CallStatus: View {
                 Text(feed.room.ended == nil ? RefLinks.linked(feed.line(now: context.date), [(feed.machine, Ref.machine(feed.machine))]) : AttributedString())
                     .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
+                if feed.room.ended == nil { CallSharingPill(shares: sharing, stop: stopSharing) }
                 if transcribed, feed.room.ended != nil {      // ended: no dot that says it's recording (loupe [21612])
                     Button { card?() } label: {
                         Label("Transcript in the thread", systemImage: "text.bubble").font(.caption.weight(.medium))
@@ -384,17 +463,28 @@ struct CallControls: View {
     let leave: () -> Void
     var end: (() -> Void)? = nil
     var invite: (() -> Void)? = nil
+    /// something of yours is shared now (call-video.md): Stop Sharing shows, red
+    var sharing = false
+    /// share your screen, a window, the camera or a video pane (the Mac's picker; the iPhone's and iPad's camera)
+    var share: (() -> Void)? = nil
+    var stopSharing: (() -> Void)? = nil
 
     var body: some View {
-        // one row while it fits (a Mac panel, the iPad); else two, as on the iPhone: your mic, hand and invite, then
-        // leave and end. Each holds its words on one line, so a row that doesn't fit is never squeezed into letters.
+        // one row while it fits (a Mac panel, the iPad); else two, as on the iPhone: your mic, hand, sharing and invite,
+        // then leave and end; narrower still (an iPhone while you share, VOICE-36), they wrap onto as many centred rows
+        // as they need, sharing last. Each holds its words on one line, so a row that doesn't fit is never squeezed into
+        // letters, nor pushes the call wider than its panel.
         ViewThatFits(in: .horizontal) {
             HStack(spacing: Space.m) {
-                if !ended { yours }                          // ended: only Close (loupe [21612])
+                if !ended { yours; sharingControls; inviteControl }    // ended: only Close (loupe [21612])
                 leaving
             }
             VStack(spacing: Space.s) {
-                if !ended { HStack(spacing: Space.s) { yours } }
+                if !ended { HStack(spacing: Space.s) { yours; sharingControls; inviteControl } }
+                HStack(spacing: Space.m) { leaving }
+            }
+            VStack(spacing: Space.s) {
+                if !ended { CallControlRows(spacing: Space.s) { yours; inviteControl; sharingControls } }
                 HStack(spacing: Space.m) { leaving }
             }
         }
@@ -408,12 +498,49 @@ struct CallControls: View {
         control(hand ? "Lower Hand" : "Raise Hand", hand ? "hand.raised.fill" : "hand.raised", on: hand, key: "call.hand", action: raise)
             .disabled(!live)
             .accessibilityIdentifier("call-hand")
+    }
+
+    /// Share (or Share Camera), and Stop Sharing while something of yours is shared
+    @ViewBuilder private var sharingControls: some View {
+        if let share {
+            control(Self.shareTitle, "rectangle.inset.filled.and.person.filled", on: false, key: Self.shareKey, action: share)
+                .disabled(!live)
+                .accessibilityIdentifier("call-share")
+        }
+        if sharing, let stopSharing {
+            Button(action: stopSharing) {
+                Label("Stop Sharing", systemImage: "stop.fill")
+                    .labelStyle(.titleAndIcon)
+                    .font(.callout.weight(.semibold))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .frame(minHeight: 34)
+                    .padding(.horizontal, Space.m)
+                    .foregroundStyle(.white)
+                    .background(Color.red, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .help(help("Stop sharing everything of yours", "call.stop_sharing"))
+            .accessibilityIdentifier("call-stop-sharing")
+        }
+    }
+
+    @ViewBuilder private var inviteControl: some View {
         if let invite {
             control("Invite", "person.badge.plus", on: false, key: "call.invite", action: invite)
                 .disabled(!live)
                 .accessibilityIdentifier("call-invite")
         }
     }
+
+    /// the Mac's picks a screen, a window, the camera or a video pane; the iPhone's and iPad's, the camera
+    #if os(macOS)
+    static let shareTitle = "Share…"
+    static let shareKey = "call.share_screen"
+    #else
+    static let shareTitle = "Share Camera"
+    static let shareKey = "call.share_camera"
+    #endif
 
     @ViewBuilder private var leaving: some View {
         Button(role: .destructive, action: leave) {
@@ -466,6 +593,45 @@ struct CallControls: View {
         if let key = Keys.shared.keys(id).first?.symbol { return "\(title) (\(key))" }
         #endif
         return title
+    }
+}
+
+/// Buttons in rows as wide as the room, each row centred, the next one starting where the last ran out.
+struct CallControlRows: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = rows(subviews, width: proposal.width ?? .infinity)
+        let width = rows.map { $0.width }.max() ?? 0
+        let height = rows.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(0, rows.count - 1))
+        return CGSize(width: proposal.width.map { min($0, width) } ?? width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in rows(subviews, width: bounds.width) {
+            var x = bounds.midX - row.width / 2
+            for i in row.items {
+                let size = subviews[i].sizeThatFits(.unspecified)
+                subviews[i].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+
+    /// which subviews go in each row, and its width and height
+    private func rows(_ subviews: Subviews, width: CGFloat) -> [(items: [Int], width: CGFloat, height: CGFloat)] {
+        var rows: [(items: [Int], width: CGFloat, height: CGFloat)] = []
+        for (i, view) in subviews.enumerated() {
+            let size = view.sizeThatFits(.unspecified)
+            if let last = rows.last, !last.items.isEmpty, last.width + spacing + size.width <= width {
+                rows[rows.count - 1] = (last.items + [i], last.width + spacing + size.width, max(last.height, size.height))
+            } else {
+                rows.append(([i], size.width, size.height))
+            }
+        }
+        return rows
     }
 }
 

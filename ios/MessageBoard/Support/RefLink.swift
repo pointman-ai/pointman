@@ -76,9 +76,8 @@ enum Ref {
     /// pointman://terminal/term_42
     static func terminal(_ id: String) -> URL { link("terminal", prefixed("term", id)) }
 
-    /// pointman://secret/sec_4, or by its name (pointman://secret/github-token, as posts' pointers have it): a vault
-    /// secret, its name as the label (never a value).
-    static func secret(_ id: String) -> URL { link("secret", prefixed("sec", id)) }
+    /// pointman://secret/github-token: a vault secret by its name (SecretName; posts' pointers have it so), never a value.
+    static func secret(_ name: String) -> URL { link("secret", name) }
 
     /// an id as its kind writes it: a bare number gets the kind's prefix (`5611` -> `run_5611`), anything else as it is
     private static func prefixed(_ prefix: String, _ id: String) -> String {
@@ -275,7 +274,8 @@ struct RefLook: Hashable, Sendable {
         guard let state else { return nil }
         switch state {
         case "online", "on", "live", "done", "approved", "stored", "open", "passed": return "open"
-        case "running", "waiting", "queued", "updating", "update waiting", "draft waiting", "starting": return "pending"
+        case "running", "waiting", "queued", "updating", "update waiting", "draft waiting", "starting", "stopping", "opening",
+             "needs sign-in": return "pending"
         case "failed", "denied", "missed": return "closed"
         default: return "off"     // archived, asleep, offline, off, ended, stopped, closed, dismissed, expired, not installed…
         }
@@ -573,7 +573,7 @@ extension AppModel {
                 if pane.closedAt != nil { await MainActor.run { self?.notice = "That pane is closed" } }
                 return pane.machine?.value.map { .machine($0) }
             }
-        case .secret:                                         // by name (or sec_N): the vault, where secrets are
+        case .secret:                                         // by its name: the vault, where secrets are
             SettingsNav.shared.open(.security, item: SettingsItem.vault.id)
         default:
             return false
@@ -683,22 +683,105 @@ enum PostRefs {
         let said = BoardV1.word(r.state, "STATE_")
         guard said != "no_access" else { return nil }                 // only the words as written
         let state = said == "missing" ? "missing" : said == "done" ? "done" : said == "open" ? "open" : nil
-        func made(_ url: URL, _ kind: RefKind, _ label: String, _ state: String? = state) -> PostRef {
-            PostRef(start: start, end: end, written: written, url: url, look: RefLook(kind, label, state: state))
+        func made(_ url: URL, _ kind: RefKind, _ label: String, _ now: String?) -> PostRef {
+            PostRef(start: start, end: end, written: written, url: url, look: RefLook(kind, label, state: now))
         }
         if let id = o.task?.value {
             let ref = linked.task(o.task)?.ref ?? id
-            return made(Ref.item(ref), .task, ref)
+            return made(Ref.item(ref), .task, ref, state)
         }
         if let id = o.epic?.value {
             let ref = linked.epic(o.epic)?.ref ?? id
-            return made(Ref.item(ref), .task, ref)
+            return made(Ref.item(ref), .task, ref, state)
         }
-        if let id = o.initiative?.value { return made(Ref.item(id), .task, r.label ?? written) }
-        if o.project != nil, let key = linked.project(o.project)?.key { return made(Ref.project(key), .project, key) }
-        if let name = o.machine?.value { return made(Ref.machine(name), .machine, name, nil) }
-        if let id = o.run?.value { return made(Ref.run(id), .run, r.label ?? written, nil) }
+        if let id = o.initiative?.value { return made(Ref.item(id), .task, r.label ?? written, state) }
+        let l = linked.refs
+        func first<T>(_ list: [T]?, _ id: (T) -> String?, _ value: String) -> T? { list?.first { id($0) == value } }
+        if o.project != nil, let key = linked.project(o.project)?.key {
+            let archived = first(l?.projects, { $0.id?.value }, o.project?.value ?? "")?.archived == true
+            return made(Ref.project(key), .project, key, archived ? "archived" : state)
+        }
+        if let name = o.machine?.value {
+            let m = first(l?.machines, { $0.name?.value }, name)
+            return made(Ref.machine(name), .machine, name, m?.online.map { $0 ? "online" : "offline" })
+        }
+        if let id = o.run?.value {
+            let run = first(l?.runs, { $0.id?.value }, id)
+            return made(Ref.run(id), .run, r.label ?? written, States.run(run?.state))
+        }
+        // the kinds MB-659 adds, each by its proto id and with its resource's own state
+        if let id = o._extension?.value {
+            let e = first(l?.extensions, { $0.id?.value }, id)
+            return made(Ref.ext(id), .ext, e?.name ?? r.label ?? written, States.ext(e))
+        }
+        if let id = o.pane?.value {
+            let p = first(l?.panes, { $0.id?.value }, id)
+            return made(Ref.pane(id), .pane, p?.title ?? r.label ?? written, BoardV1.word(p?.state, "STATE_"))
+        }
+        if let id = o.call?.value {
+            let c = first(l?.calls, { $0.id?.value }, id)
+            let live = c?.state == "STATE_LIVE", n = c?.members?.count ?? 0
+            return made(Ref.call(id), .call, live && n > 0 ? "Call · \(n) in" : r.label ?? written, BoardV1.word(c?.state, "STATE_"))
+        }
+        if let id = o.job?.value {
+            let j = first(l?.jobs, { $0.id?.value }, id)
+            return made(Ref.job(id), .job, j?.kind ?? r.label ?? written, States.job(j?.state))
+        }
+        if let id = o.approval?.value {
+            let a = first(l?.approvals, { $0.id?.value }, id)
+            return made(Ref.approval(id), .approval, a?.summary ?? r.label ?? written, States.approval(a?.state))
+        }
+        if let path = o.needRecord?.value {
+            let n = first(l?.needRecords, { $0.id?.value }, path)
+            return made(Ref.needs(path), .needs, n?.title ?? r.label ?? written, States.needs(n))
+        }
+        if let id = o.terminal?.value {
+            let t = first(l?.terminals, { $0.id?.value }, id)
+            return made(Ref.terminal(id), .terminal, r.label ?? written, t?.live.map { $0 ? "live" : "ended" })
+        }
+        if let name = o.secret?.value {                    // a name only, never a value
+            let sec = first(l?.secrets, { $0.name?.value }, name)
+            return made(Ref.secret(name), .secret, name, States.secret(sec))
+        }
         return nil
+    }
+
+    /// Core's states in the interface's words (thread 22629 [22754]).
+    enum States {
+        static func run(_ s: String?) -> String? {
+            BoardV1.word(s, "STATE_").map { $0 == "cancelling" ? "stopping" : $0 == "cancelled" ? "stopped" : $0 }
+        }
+
+        static func job(_ s: String?) -> String? {
+            BoardV1.word(s, "STATE_").map { $0 == "cancelled" ? "stopped" : $0 }
+        }
+
+        static func approval(_ s: String?) -> String? {
+            BoardV1.word(s, "STATE_").map { $0 == "pending" ? "waiting" : $0 }
+        }
+
+        /// on (ready) or not installed (available) in your workspace, an update waiting, a sign-in it needs
+        static func ext(_ e: Components.Schemas.ExtensionSummary?) -> String? {
+            guard let e else { return nil }
+            if let update = e.update, !update.isEmpty { return "update waiting" }
+            let words = ["ready": "on", "available": "not installed", "needs_sign_in": "needs sign-in"]
+            return BoardV1.word(e.state, "STATE_").map { words[$0] ?? $0 }
+        }
+
+        /// done, dismissed by you, else open (idle, working, blocked or in error: still yours to look at)
+        static func needs(_ n: Components.Schemas.NeedRecordSummary?) -> String? {
+            guard let n else { return nil }
+            if n.dismissed == true { return "dismissed" }
+            return BoardV1.word(n.state, "STATE_") == "done" ? "done" : "open"
+        }
+
+        /// stored (shared with you), not shared with you, or expired
+        static func secret(_ s: Components.Schemas.SecretSummary?) -> String? {
+            guard let s else { return nil }
+            if s.expired == true { return "expired" }
+            if s.shared == false { return "not shared with you" }
+            return "stored"
+        }
     }
 
     /// The texts core marked, by text: MessageText draws a post's body from them wherever it shows. Kept off the main

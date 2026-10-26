@@ -40,8 +40,8 @@ final class RefCardsTests: XCTestCase {
             (Ref.approval("apr_4"), "pointman://approval/apr_4", .approval("apr_4")),
             (Ref.needs("workflows/canary/draft"), "pointman://needs/workflows/canary/draft", .needs("workflows/canary/draft")),
             (Ref.terminal("term_42"), "pointman://terminal/term_42", .terminal("term_42")),
-            (Ref.secret("sec_4"), "pointman://secret/sec_4", .secret("sec_4")),
             (Ref.secret("github-token"), "pointman://secret/github-token", .secret("github-token")),
+            (Ref.secret("2024"), "pointman://secret/2024", .secret("2024")),      // a numeric name stays a name
             (Ref.channel(3), "pointman://channel/3", .channel(3)),
         ]
         for (url, address, route) in cases {
@@ -167,6 +167,43 @@ final class RefCardsTests: XCTestCase {
         XCTAssertTrue(urls.contains("pointman://run/run_5611"))
         XCTAssertTrue(PillText.has(attributed))
         PostRefs.note([], for: text)
+    }
+
+    /// MB-659's kinds: each by its proto id, with its summary's state in the interface's words; a secret by its name.
+    func testMB659KindsLinkWithTheirState() throws {
+        func ref(_ written: String, _ object: [String: Any]) throws -> Components.Schemas.TextRef {
+            try BoardV1.decode(Components.Schemas.TextRef.self, from: Typed.json(
+                ["start": 0, "end": (written as NSString).length, "written": written, "object": object, "state": "STATE_OPEN"]))
+        }
+        let linked = Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json([
+            "extensions": [["id": ["value": "youtube"], "name": "YouTube", "state": "STATE_READY", "update": "0.4.1"]],
+            "calls": [["id": ["value": "call_5"], "state": "STATE_LIVE", "members": [["value": "mem_1"], ["value": "mem_2"]]]],
+            "jobs": [["id": ["value": "job_9"], "kind": "youtube.upload", "state": "STATE_CANCELLED"]],
+            "approvals": [["id": ["value": "apr_4"], "summary": "Run deploy.sh", "state": "STATE_PENDING"]],
+            "needRecords": [["id": ["value": "workflows/canary/draft"], "title": "Canary's draft", "state": "STATE_BLOCKED"]],
+            "secrets": [["name": ["value": "github-token"], "shared": false]],
+            "machines": [["name": ["value": "nixos"], "online": false]],
+            "runs": [["id": ["value": "run_5611"], "state": "STATE_CANCELLING"]],
+            "projects": [["id": ["value": "proj_2"], "key": "OLD", "archived": true]]])))
+        let refs = PostRefs.of([
+            try ref("youtube", ["extension": ["value": "youtube"]]),
+            try ref("call_5", ["call": ["value": "call_5"]]),
+            try ref("job_9", ["job": ["value": "job_9"]]),
+            try ref("apr_4", ["approval": ["value": "apr_4"]]),
+            try ref("the draft", ["needRecord": ["value": "workflows/canary/draft"]]),
+            try ref("github-token", ["secret": ["value": "github-token"]]),
+            try ref("nixos", ["machine": ["value": "nixos"]]),
+            try ref("run_5611", ["run": ["value": "run_5611"]]),
+            try ref("OLD", ["project": ["value": "proj_2"]]),
+        ], block: nil, linked: linked)
+        XCTAssertEqual(refs.map(\.url.absoluteString), [
+            "pointman://extension/youtube", "pointman://call/call_5", "pointman://job/job_9", "pointman://approval/apr_4",
+            "pointman://needs/workflows/canary/draft", "pointman://secret/github-token", "pointman://machine/nixos",
+            "pointman://run/run_5611", "pointman://project/OLD"])
+        XCTAssertEqual(refs.map(\.look.label), ["YouTube", "Call · 2 in", "youtube.upload", "Run deploy.sh", "Canary's draft",
+                                                "github-token", "nixos", "run_5611", "OLD"])
+        XCTAssertEqual(refs.map(\.look.state), ["update waiting", "live", "stopped", "waiting", "open", "not shared with you",
+                                                "offline", "stopping", "archived"])
     }
 
     /// A board link pasted bare reads as what it names, for every kind (BoardLinks); a secret's pointer stays its chip.
