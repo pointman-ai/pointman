@@ -144,8 +144,10 @@ def test_start_needs_a_thread_you_can_post_in(core):
     dm_thread = thread(core, channel=dm["channel"]["id"]["value"])
     r = c.post(f"{WS}/calls:start", headers=core["rose"], json={"thread": {"value": dm_thread}})
     assert r.status_code == 404
-    # people start calls; an agent can't, and a person isn't an agent to bring in
-    assert c.post(f"{WS}/calls:start", headers=core["cairn"], json={"thread": {"value": thr}}).status_code == 403
+    # an agent starts calls by the same rules as a person (VOICE-25): not in an archived thread either; and a person
+    # isn't an agent to bring in
+    r = c.post(f"{WS}/calls:start", headers=core["cairn"], json={"thread": {"value": thr}})
+    assert r.status_code == 409 and "archived" in r.json()["error"]["message"]
     r = c.post(f"{WS}/calls:start", headers=core["james"], json={"thread": {"value": thread(core)},
                                                                 "agents": [{"handle": "@rose"}]})
     assert r.status_code == 422 and "isn't an agent" in r.text

@@ -105,11 +105,50 @@ service CallsService {
   and the engine, so voicelab's engine moves over unchanged. The seam (voicelab, 21420 [21468], shipwright to
   answer): the extension protocol's JSON-RPC on stdio plus four `engine.*` requests; the node owns who's in the
   call, the engine owns the sound; the engine is a uv project in `node/engine/` (`pointman_voice_engine`).
-- **Agents** join as live sessions, as today (call.md, "Live sessions"), on `call.start` and `call.invite`.
+- **Agents** join as live sessions, as today (call.md, "Live sessions"), on `call.start` and `call.invite`: one
+  on the call's own machine there, one on another machine through its own node (below).
 - **To core:** `UpdateCallState` when anyone joins or leaves, `AddCaptions` with each final caption, and
   `CloseCall` with a reason. On the node stopping: SHUTDOWN for every call it hosts.
 - **The voice extension retires** in the same release: it's removed from every node (mac-m4, nixos, the Air),
   and `/voice call` goes with it. No alias is kept (James: no legacy aliases, full switchovers).
+
+### Agents from other machines (VOICE-23)
+
+James (#pm-voice 21260 [21953]): "we should support multi machine from the get go". A call takes any agent in
+the workspace, wherever it runs. No sound moves between machines: the call's node keeps people's audio,
+listening, turn-taking, every agent's voice, barge-in and captions. An agent on another machine runs its live
+session on its own node, and only its words travel, as `CallRelayFrame`s (stream.proto) through core.
+
+| Step | Who | What |
+|---|---|---|
+| 1 | host's engine | `agents.join` for an agent whose machine (its registry entry) isn't the host's |
+| 2 | host node | `call_relay {call, agent, join {instructions, effort}}` up its stream |
+| 3 | core | checks the frame (below), sends it down the agent's machine's node stream; none there: `left {unreachable}` back |
+| 4 | agent's node | starts the live session as VOICE-6 does, with `POST /v1/node/agents/{handle}/live` naming the `call` instead of a `pane`; answers `joined {live, voice, voice_speed}`, or `left {refused, error}` |
+| 5 | both | host → agent: `say`, `interrupt`, `leave`; agent → host: `text`, `tool`, `turn`, `left`, each with the session's own `seq` |
+| 6 | host node | gives the engine what came back as the agent's live session: `joined` answers its `agents.join`, the rest are its `agents.*` notifications |
+
+- **Core's checks** on every `call_relay`: from a bound node of the call's workspace; the call is live; the agent
+  is one it was asked to bring in (StartCall or InviteCall); `join`, `say`, `interrupt` and `leave` only from
+  the call's machine's node, the rest only from the agent's machine's node. Anything else is dropped, and the
+  sender gets `left {refused, error}`. Core keeps none of the words: the host's captions are the transcript,
+  as for any agent.
+- **Order:** core passes frames on in the order it reads them from each node's stream. The engine also puts a
+  session's notifications back in order by `seq` (voicelab, [21960]), so core doesn't buffer or reorder.
+- **Barge-in** doesn't wait for the relay: the host cuts the agent's sound at once, and the engine drops the rest
+  of that turn's words. A late `interrupt` only stops the far session writing a little later.
+- **Going away:** an agent's node off the stream, or its stream dropping, ends every relayed session on that
+  machine: core sends the host `left {unreachable}` for each, and the call carries on. The host's node going away
+  ends the call SHUTDOWN, as today, and core sends each agent's node `leave`. A relayed session doesn't survive a
+  reconnect on either side; the host can invite the agent again.
+- **The agent's run** is on its own machine, "In a call in #thread", for the call's starter, so the apps show it
+  and Stop works there as for a local one (Stop sends `left {stopped}`).
+- **`/v1/node/agents/{handle}/live` with `call`:** only that agent's own machine's node; the call live and hosted
+  on another machine; the agent asked into it; its starter able to see the thread. Else 404 or 403, as with a
+  pane today. A `pane` and a `call` together are refused.
+- **Latency:** the relay adds to each reply once, between the `say` and the first words. callprobe measures it
+  through core; it should stay under about 150 ms. A direct path over iroh is added only if it doesn't.
+- **The apps:** nothing to group or refuse. The start sheet lists every agent, its machine as a subtitle (loupe).
 
 ## The apps (Mac, iPad, iPhone)
 

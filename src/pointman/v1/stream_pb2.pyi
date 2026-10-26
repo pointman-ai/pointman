@@ -21,7 +21,7 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class Frame(_message.Message):
-    __slots__ = ("node_hello", "app_hello", "node_welcome", "app_welcome", "call", "reply", "command", "cancel", "update", "error", "config", "themes", "event", "gap", "term", "term_ctl", "pane", "pane_ctl", "panes_held")
+    __slots__ = ("node_hello", "app_hello", "node_welcome", "app_welcome", "call", "reply", "command", "cancel", "update", "error", "config", "themes", "event", "gap", "term", "term_ctl", "pane", "pane_ctl", "panes_held", "call_relay")
     NODE_HELLO_FIELD_NUMBER: _ClassVar[int]
     APP_HELLO_FIELD_NUMBER: _ClassVar[int]
     NODE_WELCOME_FIELD_NUMBER: _ClassVar[int]
@@ -41,6 +41,7 @@ class Frame(_message.Message):
     PANE_FIELD_NUMBER: _ClassVar[int]
     PANE_CTL_FIELD_NUMBER: _ClassVar[int]
     PANES_HELD_FIELD_NUMBER: _ClassVar[int]
+    CALL_RELAY_FIELD_NUMBER: _ClassVar[int]
     node_hello: NodeHelloFrame
     app_hello: AppHelloFrame
     node_welcome: NodeWelcomeFrame
@@ -60,7 +61,8 @@ class Frame(_message.Message):
     pane: PaneFrame
     pane_ctl: PaneCtlFrame
     panes_held: PanesHeldFrame
-    def __init__(self, node_hello: _Optional[_Union[NodeHelloFrame, _Mapping]] = ..., app_hello: _Optional[_Union[AppHelloFrame, _Mapping]] = ..., node_welcome: _Optional[_Union[NodeWelcomeFrame, _Mapping]] = ..., app_welcome: _Optional[_Union[AppWelcomeFrame, _Mapping]] = ..., call: _Optional[_Union[CallFrame, _Mapping]] = ..., reply: _Optional[_Union[ReplyFrame, _Mapping]] = ..., command: _Optional[_Union[CommandFrame, _Mapping]] = ..., cancel: _Optional[_Union[CancelFrame, _Mapping]] = ..., update: _Optional[_Union[UpdateFrame, _Mapping]] = ..., error: _Optional[_Union[ErrorFrame, _Mapping]] = ..., config: _Optional[_Union[ConfigFrame, _Mapping]] = ..., themes: _Optional[_Union[ThemesFrame, _Mapping]] = ..., event: _Optional[_Union[EventFrame, _Mapping]] = ..., gap: _Optional[_Union[GapFrame, _Mapping]] = ..., term: _Optional[_Union[TermFrame, _Mapping]] = ..., term_ctl: _Optional[_Union[TermCtlFrame, _Mapping]] = ..., pane: _Optional[_Union[PaneFrame, _Mapping]] = ..., pane_ctl: _Optional[_Union[PaneCtlFrame, _Mapping]] = ..., panes_held: _Optional[_Union[PanesHeldFrame, _Mapping]] = ...) -> None: ...
+    call_relay: CallRelayFrame
+    def __init__(self, node_hello: _Optional[_Union[NodeHelloFrame, _Mapping]] = ..., app_hello: _Optional[_Union[AppHelloFrame, _Mapping]] = ..., node_welcome: _Optional[_Union[NodeWelcomeFrame, _Mapping]] = ..., app_welcome: _Optional[_Union[AppWelcomeFrame, _Mapping]] = ..., call: _Optional[_Union[CallFrame, _Mapping]] = ..., reply: _Optional[_Union[ReplyFrame, _Mapping]] = ..., command: _Optional[_Union[CommandFrame, _Mapping]] = ..., cancel: _Optional[_Union[CancelFrame, _Mapping]] = ..., update: _Optional[_Union[UpdateFrame, _Mapping]] = ..., error: _Optional[_Union[ErrorFrame, _Mapping]] = ..., config: _Optional[_Union[ConfigFrame, _Mapping]] = ..., themes: _Optional[_Union[ThemesFrame, _Mapping]] = ..., event: _Optional[_Union[EventFrame, _Mapping]] = ..., gap: _Optional[_Union[GapFrame, _Mapping]] = ..., term: _Optional[_Union[TermFrame, _Mapping]] = ..., term_ctl: _Optional[_Union[TermCtlFrame, _Mapping]] = ..., pane: _Optional[_Union[PaneFrame, _Mapping]] = ..., pane_ctl: _Optional[_Union[PaneCtlFrame, _Mapping]] = ..., panes_held: _Optional[_Union[PanesHeldFrame, _Mapping]] = ..., call_relay: _Optional[_Union[CallRelayFrame, _Mapping]] = ...) -> None: ...
 
 class NodeOffer(_message.Message):
     __slots__ = ("kinds", "extensions", "clients")
@@ -592,3 +594,90 @@ class PanesHeldFrame(_message.Message):
     IDS_FIELD_NUMBER: _ClassVar[int]
     ids: _containers.RepeatedCompositeFieldContainer[_ids_pb2.PaneId]
     def __init__(self, ids: _Optional[_Iterable[_Union[_ids_pb2.PaneId, _Mapping]]] = ...) -> None: ...
+
+class CallRelayFrame(_message.Message):
+    __slots__ = ("call", "agent", "join", "joined", "say", "interrupt", "leave", "text", "tool", "turn", "left")
+    class Join(_message.Message):
+        __slots__ = ("instructions", "effort")
+        INSTRUCTIONS_FIELD_NUMBER: _ClassVar[int]
+        EFFORT_FIELD_NUMBER: _ClassVar[int]
+        instructions: str
+        effort: str
+        def __init__(self, instructions: _Optional[str] = ..., effort: _Optional[str] = ...) -> None: ...
+    class Joined(_message.Message):
+        __slots__ = ("live", "voice", "voice_speed")
+        LIVE_FIELD_NUMBER: _ClassVar[int]
+        VOICE_FIELD_NUMBER: _ClassVar[int]
+        VOICE_SPEED_FIELD_NUMBER: _ClassVar[int]
+        live: _ids_pb2.RunId
+        voice: str
+        voice_speed: float
+        def __init__(self, live: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., voice: _Optional[str] = ..., voice_speed: _Optional[float] = ...) -> None: ...
+    class Say(_message.Message):
+        __slots__ = ("text",)
+        TEXT_FIELD_NUMBER: _ClassVar[int]
+        text: str
+        def __init__(self, text: _Optional[str] = ...) -> None: ...
+    class Interrupt(_message.Message):
+        __slots__ = ()
+        def __init__(self) -> None: ...
+    class Leave(_message.Message):
+        __slots__ = ()
+        def __init__(self) -> None: ...
+    class Text(_message.Message):
+        __slots__ = ("seq", "text")
+        SEQ_FIELD_NUMBER: _ClassVar[int]
+        TEXT_FIELD_NUMBER: _ClassVar[int]
+        seq: int
+        text: str
+        def __init__(self, seq: _Optional[int] = ..., text: _Optional[str] = ...) -> None: ...
+    class Tool(_message.Message):
+        __slots__ = ("seq", "name", "state")
+        SEQ_FIELD_NUMBER: _ClassVar[int]
+        NAME_FIELD_NUMBER: _ClassVar[int]
+        STATE_FIELD_NUMBER: _ClassVar[int]
+        seq: int
+        name: str
+        state: str
+        def __init__(self, seq: _Optional[int] = ..., name: _Optional[str] = ..., state: _Optional[str] = ...) -> None: ...
+    class Turn(_message.Message):
+        __slots__ = ("seq", "text", "interrupted")
+        SEQ_FIELD_NUMBER: _ClassVar[int]
+        TEXT_FIELD_NUMBER: _ClassVar[int]
+        INTERRUPTED_FIELD_NUMBER: _ClassVar[int]
+        seq: int
+        text: str
+        interrupted: bool
+        def __init__(self, seq: _Optional[int] = ..., text: _Optional[str] = ..., interrupted: _Optional[bool] = ...) -> None: ...
+    class Left(_message.Message):
+        __slots__ = ("seq", "reason", "error")
+        SEQ_FIELD_NUMBER: _ClassVar[int]
+        REASON_FIELD_NUMBER: _ClassVar[int]
+        ERROR_FIELD_NUMBER: _ClassVar[int]
+        seq: int
+        reason: str
+        error: str
+        def __init__(self, seq: _Optional[int] = ..., reason: _Optional[str] = ..., error: _Optional[str] = ...) -> None: ...
+    CALL_FIELD_NUMBER: _ClassVar[int]
+    AGENT_FIELD_NUMBER: _ClassVar[int]
+    JOIN_FIELD_NUMBER: _ClassVar[int]
+    JOINED_FIELD_NUMBER: _ClassVar[int]
+    SAY_FIELD_NUMBER: _ClassVar[int]
+    INTERRUPT_FIELD_NUMBER: _ClassVar[int]
+    LEAVE_FIELD_NUMBER: _ClassVar[int]
+    TEXT_FIELD_NUMBER: _ClassVar[int]
+    TOOL_FIELD_NUMBER: _ClassVar[int]
+    TURN_FIELD_NUMBER: _ClassVar[int]
+    LEFT_FIELD_NUMBER: _ClassVar[int]
+    call: _ids_pb2.CallId
+    agent: str
+    join: CallRelayFrame.Join
+    joined: CallRelayFrame.Joined
+    say: CallRelayFrame.Say
+    interrupt: CallRelayFrame.Interrupt
+    leave: CallRelayFrame.Leave
+    text: CallRelayFrame.Text
+    tool: CallRelayFrame.Tool
+    turn: CallRelayFrame.Turn
+    left: CallRelayFrame.Left
+    def __init__(self, call: _Optional[_Union[_ids_pb2.CallId, _Mapping]] = ..., agent: _Optional[str] = ..., join: _Optional[_Union[CallRelayFrame.Join, _Mapping]] = ..., joined: _Optional[_Union[CallRelayFrame.Joined, _Mapping]] = ..., say: _Optional[_Union[CallRelayFrame.Say, _Mapping]] = ..., interrupt: _Optional[_Union[CallRelayFrame.Interrupt, _Mapping]] = ..., leave: _Optional[_Union[CallRelayFrame.Leave, _Mapping]] = ..., text: _Optional[_Union[CallRelayFrame.Text, _Mapping]] = ..., tool: _Optional[_Union[CallRelayFrame.Tool, _Mapping]] = ..., turn: _Optional[_Union[CallRelayFrame.Turn, _Mapping]] = ..., left: _Optional[_Union[CallRelayFrame.Left, _Mapping]] = ...) -> None: ...
