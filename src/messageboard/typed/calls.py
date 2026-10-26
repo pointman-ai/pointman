@@ -184,6 +184,7 @@ def end(c, row, reason: str, *, by: int | None = None, detail: str | None = None
                  updated_at = ? WHERE id = ?""", (reason, by, t, (detail or "")[:300] or None, t, row["id"]))
     c.execute("DELETE FROM call_members WHERE call_id = ?", (row["id"],))
     c.execute("DELETE FROM call_joins WHERE call_id = ?", (row["id"],))
+    c.execute("DELETE FROM call_waits WHERE call_id = ?", (row["id"],))
     c.execute("UPDATE call_shares SET ended_at = ?, end_reason = 'call_ended' WHERE call_id = ? AND ended_at IS NULL",
               (t, row["id"]))     # (no call.unshare: its node ends them with it)
     if row["start_job"] is not None:
@@ -427,6 +428,17 @@ def tick(c, off_since, ctx=None) -> int:
                     queue(c, row, "call.invite", jobs_pb2.CallInviteParams(
                         call=ids_pb2.CallId(value=call_id(row["id"])), agents=[handle_of(c, row["started_by"])]),
                         row["started_by"], handle_of(c, row["started_by"]))
+        if row["state"] == "live":
+            for w in c.execute("SELECT member_id FROM call_waits WHERE call_id = ? ORDER BY since",
+                               (row["id"],)).fetchall():
+                if running(c, w["member_id"]):
+                    continue
+                with core_db.transaction(c):     # an agent asked in mid-run joins now that run has ended (VOICE-39)
+                    if c.execute("DELETE FROM call_waits WHERE call_id = ? AND member_id = ? RETURNING member_id",
+                                 (row["id"], w["member_id"])).fetchone() is not None:
+                        queue(c, row, "call.invite", jobs_pb2.CallInviteParams(
+                            call=ids_pb2.CallId(value=call_id(row["id"])), agents=[handle_of(c, w["member_id"])]),
+                            row["started_by"], handle_of(c, row["started_by"]))
         reason = detail = None
         if row["state"] == "starting" and row["job_status"] in ("queued", None) and now - row["started_at"] >= START_WAIT:
             reason, detail = "error", f"no node on {row['machine']} took the call in {START_WAIT} s"
@@ -533,6 +545,28 @@ def StartCall(req: cs.StartCallRequest, x: Call) -> cs.StartCallResponse:
         if by_agent:
             asked(c, row, root, mid)
     return answer(x, cs.StartCallResponse, row)
+
+
+def call_of_pane(c, pane: str | None) -> int | None:
+    """The live call a call pane is in, by its target ({call: call_N}); None for one that names none."""
+    row = c.execute("SELECT target FROM panes WHERE id = ? AND format = 'call'",
+                    (convert.number(pane),)).fetchone() if pane and pane.startswith("pane_") else None
+    try:
+        n = convert.number(str(json.loads(row["target"] or "{}").get("call") or "")) if row else None
+    except (ValueError, AttributeError):
+        return None
+    return n or None
+
+
+def wait_for_run(c, call: int | None, member_id: int) -> None:
+    """An agent asked into a live call has a run going: it waits, and core's tick invites it once that run ends
+    (VOICE-39). Its own transaction, since the join that found the run is refused."""
+    if call is None:
+        return
+    with core_db.transaction(c):
+        c.execute("""INSERT INTO call_waits (call_id, member_id, since)
+                     SELECT id, ?, ? FROM calls WHERE id = ? AND state = 'live'
+                     ON CONFLICT (call_id, member_id) DO NOTHING""", (member_id, core_db.now(), call))
 
 
 def running(c, member_id: int) -> bool:

@@ -3383,6 +3383,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS call_shares_one ON call_shares(call_id, member
     WHERE ended_at IS NULL AND kind <> 'pane';
 CREATE INDEX IF NOT EXISTS call_shares_live ON call_shares(call_id) WHERE ended_at IS NULL;
 CREATE INDEX IF NOT EXISTS call_shares_pane ON call_shares(pane_id) WHERE ended_at IS NULL AND pane_id IS NOT NULL;
+-- an agent asked into a live call while it had a run going (VOICE-39): core's tick invites it once that run ends
+CREATE TABLE IF NOT EXISTS call_waits (
+    call_id bigint NOT NULL REFERENCES calls(id) ON DELETE CASCADE,
+    member_id bigint NOT NULL REFERENCES members(id),
+    since double precision NOT NULL,
+    PRIMARY KEY (call_id, member_id)
+);
 -- the posts about a call (Post.call): its card, and what was shown in it (ShowCall)
 CREATE TABLE IF NOT EXISTS call_posts (
     post_id bigint PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
