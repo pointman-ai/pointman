@@ -306,6 +306,7 @@ private struct PanelFrame: View {
             case .ended: near = false
             }
             if near != nearTop { withAnimation(.easeOut(duration: 0.12)) { nearTop = near } }
+            if near { PanelHoverProbe.near.insert(panel.id) } else { PanelHoverProbe.near.remove(panel.id) }
         }
         .environment(\.panelFocused, focused)
         .environment(\.inPanel, chrome)
@@ -440,6 +441,9 @@ private struct PanelFrame: View {
             }
     }
 }
+
+/// The panels the pointer's near the top of, as their hover bars have it (keys-smoke's paneldrag reads it).
+@MainActor enum PanelHoverProbe { static var near: Set<UUID> = [] }
 
 extension Panels {
     /// The panel held by its strip let go: it springs to the half it's over, or stays where it was.
