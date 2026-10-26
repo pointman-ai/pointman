@@ -30,6 +30,7 @@ use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, info, warn};
 
 use crate::call::Call as CallPane;
+use crate::call_shares::ShareStore;
 use crate::extensions::wire;
 use crate::extensions::BoxFuture;
 use crate::jobparams;
@@ -213,6 +214,8 @@ struct Hosting {
     captioned: HashSet<String>,
     /// a person has been in it
     ever: bool,
+    /// its shares and their recent frames (call_shares.rs)
+    shares: Arc<ShareStore>,
     reports: mpsc::UnboundedSender<Report>,
     asks: mpsc::UnboundedSender<Ask>,
 }
@@ -442,6 +445,7 @@ impl Hosted {
                     speaking: BTreeSet::new(),
                     captioned: HashSet::new(),
                     ever: false,
+                    shares: Arc::default(),
                     reports: tx.clone(),
                     asks: asks.clone(),
                 },
@@ -747,6 +751,16 @@ impl Hosted {
     /// The hosted call a pane is a seat of.
     pub fn call_of(&self, pane: &str) -> Option<String> {
         self.panes.lock().unwrap().get(pane).cloned()
+    }
+
+    /// A hosted call's shares and their recent frames (call_shares.rs), for its agents.
+    pub fn shares(&self, call: &str) -> Option<Arc<ShareStore>> {
+        self.calls.lock().unwrap().get(call).map(|c| c.shares.clone())
+    }
+
+    /// The shares of the hosted call a pane is a seat of (a live session's pane).
+    pub fn shares_of_pane(&self, pane: &str) -> Option<Arc<ShareStore>> {
+        self.shares(&self.call_of(pane)?)
     }
 
     /// An agent's live session joined, on a hosted call's pane (the engine's `agents.join`).

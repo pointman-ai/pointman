@@ -11,6 +11,7 @@ mod awake;
 mod behaviors;
 mod bench;
 mod call;
+mod call_shares; // VOICE-33: a hosted call's shares and their recent frames, for its agents
 mod callrelay; // VOICE-23: agents' live sessions in calls across machines, through core
 mod calls; // VOICE-16: the calls this node hosts
 mod claude;
