@@ -175,8 +175,8 @@ post = { channel = "#general", text = "hello" }
 
 def test_workflows_and_their_runs_are_references_with_their_live_state(env):  # noqa: F811
     """MB-657 (James, 22216 [22626]: "workflows should be linkable with their current state visualised like github
-    links with their state"): `flow_N`, `flowrun_N` and their pointman:// addresses (an older link's name too) are
-    references, each a WorkflowSummary or WorkflowRunSummary in Linked: on, a draft waiting, its last run. A workflow
+    links with their state"): `flow_N`, `flowrun_N` and their pointman:// addresses are references (a name there
+    isn't: one address a workflow), each a WorkflowSummary or WorkflowRunSummary in Linked: on, a draft waiting, its last run. A workflow
     deleted is missing, and its runs with it."""
     from messageboard.server import db, workflow_runs
     from messageboard.server import workflows as wf
@@ -196,16 +196,15 @@ def test_workflows_and_their_runs_are_references_with_their_live_state(env):  # 
     run_at = f"pointman://workflow/{ci}?run=flowrun_{waiting}"
     t = start(c, scene, "Flows", "start")
     p = say(c, james, t["id"], f"{hello} ran as flowrun_{done}; {ci} waits: {run_at}, [the CI flow](pointman://workflow/"
-                               f"{ci}) and pointman://workflow/say (its name). Not `{ci}`, flow_999999, x/{ci}, "
+                               f"{ci}). Not pointman://workflow/say (a name), `{ci}`, flow_999999, x/{ci}, "
                                f"pointman://workflow/{ci}?run=flowrun_{done} (another's run) or pointman://workflow/no")
     got = read(c, james, p)
     refs = got["activity"]["refs"]
     assert [(r["written"], kind(r), r["state"]) for r in refs] == [
         (hello, "workflow", "STATE_OPEN"), (f"flowrun_{done}", "workflowRun", "STATE_DONE"),
         (ci, "workflow", "STATE_OPEN"), (run_at, "workflowRun", "STATE_OPEN"),
-        (f"[the CI flow](pointman://workflow/{ci})", "workflow", "STATE_OPEN"),
-        ("pointman://workflow/say", "workflow", "STATE_OPEN")], refs
-    assert refs[0]["object"] == {"workflow": {"value": hello}} and refs[5]["object"] == refs[0]["object"]
+        (f"[the CI flow](pointman://workflow/{ci})", "workflow", "STATE_OPEN")], refs
+    assert refs[0]["object"] == {"workflow": {"value": hello}} and refs[4]["object"] == refs[2]["object"]
     assert refs[3]["object"] == {"workflowRun": {"value": f"flowrun_{waiting}"}}
     assert not any("label" in r for r in refs)          # their words are in Linked
     flows, runs = got["linked"]["workflows"], got["linked"]["workflowRuns"]
@@ -232,6 +231,6 @@ def test_workflows_and_their_runs_are_references_with_their_live_state(env):  # 
     assert c.delete(f"{FLOWS}/say", headers=james).status_code == 200
     got = read(c, james, p)
     assert [(r["written"], r["state"]) for r in got["activity"]["refs"] if r["state"] != "STATE_OPEN"] == [
-        (hello, "STATE_MISSING"), (f"flowrun_{done}", "STATE_MISSING"), ("pointman://workflow/say", "STATE_MISSING")]
+        (hello, "STATE_MISSING"), (f"flowrun_{done}", "STATE_MISSING")]
     assert [f["name"] for f in got["linked"]["workflows"]] == ["ci"]
     assert [x["id"]["value"] for x in got["linked"]["workflowRuns"]] == [f"flowrun_{waiting}"]

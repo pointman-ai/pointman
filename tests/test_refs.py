@@ -126,17 +126,13 @@ def test_workflows_and_runs_resolve_for_the_reader(env):  # noqa: F811
             run = wf.saw(conn, wf.get(conn, 1, "say"), {})
         r = refs.Refs(conn, 1)
         r.want("workflow", str(flow))
-        r.want("workflow", "say")                       # stored before MB-657 as an older link had it: its name
-        r.want("workflow", f"flow_{flow}")              # or its id as written
-        r.want("workflow", "nothing")
+        r.want("workflow", "nothing")                   # a name no workflow had when they were converted
         r.want("workflow_run", str(run))
         r.want("workflow_run", "999999")
         r.resolve()
         assert r.named("workflow", str(flow), f"flow_{flow}") == {
             "kind": "workflow", "id": f"flow_{flow}", "label": "Say hello", "url": f"pointman://workflow/flow_{flow}",
             "state": "open", "image": None}
-        assert r.named("workflow", "say", "pointman://workflow/say") == r.named("workflow", str(flow), "")
-        assert r.named("workflow", f"flow_{flow}", "") == r.named("workflow", str(flow), "")
         nothing = r.named("workflow", "nothing", "pointman://workflow/nothing")    # no id to give it
         assert (nothing["id"], nothing["state"], nothing["label"]) == ("", "missing", "pointman://workflow/nothing")
         queued = r.named("workflow_run", str(run), f"flowrun_{run}")
@@ -159,5 +155,39 @@ def test_workflows_and_runs_resolve_for_the_reader(env):  # noqa: F811
             "image": None}
         assert other.named("workflow_run", str(run), f"flowrun_{run}")["state"] == "no_access"
         assert "Say" not in str(other.workflows) + str(other.runs)
+    finally:
+        conn.close()
+
+
+def test_workflow_refs_stored_by_name_become_their_ids_once(env):  # noqa: F811
+    """MB-657 (shipwright, 22629 [23006]): a workflow's one address is pointman://workflow/flow_N. What text named
+    before, as written (flow_12) or by an older link's name, becomes its number once, by name within the text's own
+    workspace; a name no workflow has stays, and reads as missing."""
+    from messageboard.server import pg
+    from tests.test_text_refs import SAY
+    from tests.test_typed_workflows import save
+
+    c, james = env["client"], env["james"]
+    flow = int(ok(save(c, james, "say", SAY))["workflow"]["id"]["value"][5:])
+    pid = int(start(c, james, "Old links", "see the workflows")["id"]["value"][4:])
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        with db.transaction(conn):
+            for at, target in enumerate(("say", f"flow_{flow}", "nothing")):
+                conn.execute("""INSERT INTO text_refs (owner, owner_id, field, start, stop, kind, target, written)
+                                VALUES ('post', ?, 'body', ?, ?, 'workflow', ?, ?)""",
+                             (pid, at * 10, at * 10 + 5, target, f"pointman://workflow/{target}"))
+            pg.create_schema(conn)
+        stored = [r[0] for r in conn.execute("SELECT target FROM text_refs WHERE owner = 'post' AND owner_id = ? "
+                                             "AND kind = 'workflow' ORDER BY start", (pid,))]
+        assert stored == [str(flow), str(flow), "nothing"]
+        pg.create_schema(conn)                          # once: again changes nothing
+        assert [r[0] for r in conn.execute("SELECT target FROM text_refs WHERE owner = 'post' AND owner_id = ? "
+                                           "AND kind = 'workflow' ORDER BY start", (pid,))] == stored
+        r = refs.Refs(conn, 1)
+        for target in stored:
+            r.want("workflow", target)
+        r.resolve()
+        assert [r.named("workflow", t, "w")["state"] for t in stored] == ["open", "open", "missing"]
     finally:
         conn.close()

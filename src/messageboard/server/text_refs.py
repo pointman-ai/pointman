@@ -70,10 +70,11 @@ def _address(conn, ws: int, url: str) -> tuple[str, str] | None:
 
 
 def _workflow(conn, ws: int, path: str, run: str) -> tuple[str, str] | None:
-    """pointman://workflow/flow_N (or an older link's name), and `?run=flowrun_N` for one of its runs (MB-657)."""
+    """pointman://workflow/flow_N, and `?run=flowrun_N` for one of its runs (MB-657): its one address, so a name
+    there isn't one (shipwright, 22629 [23006])."""
     m = re.fullmatch(r"flow_([1-9]\d{0,17})", path)
-    row = conn.execute(f"SELECT id FROM workflows WHERE workspace_id = ? AND {'id' if m else 'name'} = ?",
-                       (ws, int(m[1]) if m else path)).fetchone()
+    row = conn.execute("SELECT id FROM workflows WHERE workspace_id = ? AND id = ?",
+                       (ws, int(m[1]))).fetchone() if m else None
     if row is None:
         return None
     if not run:

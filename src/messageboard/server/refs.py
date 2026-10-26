@@ -20,7 +20,6 @@ from urllib.parse import quote, urlsplit
 
 CLOSED = ("done", "dropped")
 OVER = ("done", "failed")          # a workflow run's states that end it (workflow_runs.state)
-FLOW = re.compile(r"flow_([1-9]\d{0,17})")
 GITHUB = re.compile(r"https://github\.com/([^/\s]+)/([^/\s]+)/(pull|issues|commit)/([0-9A-Za-z]+)")
 POINTMAN = re.compile(r"(?:pointman|messageboard|dailies)://(member|item|project|thread|channel|asset|node|machine|run|"
                       r"extension|workflow|secret)/([^?\s#]+)")
@@ -59,7 +58,6 @@ class Refs:
         self.post_ids: set[int] = set()
         self.channel_ids: set[int] = set()
         self.workflow_ids: set[int] = set()
-        self.workflow_names: set[str] = set()     # an older link's (pointman://workflow/<name>)
         self.run_ids: set[int] = set()
         self.members: dict[int, dict] = {}
         self.items: dict[int, dict] = {}
@@ -67,7 +65,6 @@ class Refs:
         self.posts: dict[int, dict] = {}
         self.channels: dict[int, dict] = {}
         self.workflows: dict[int, dict] = {}
-        self.workflow_named: dict[str, int] = {}
         self.runs: dict[int, dict] = {}
 
     def want_member(self, mid: int | None) -> None:
@@ -101,12 +98,6 @@ class Refs:
     def want(self, kind: str, target: str) -> None:
         """One a text names (text_refs.py): its kind, and its id or name."""
         n = int(target) if target.isdigit() else None
-        if kind == "workflow" and n is None:     # stored before MB-657 as its link had it: flow_12, or a name
-            if m := FLOW.fullmatch(target):
-                n = int(m[1])
-            else:
-                self.workflow_names.add(target)
-                return
         {"person": self.want_member, "agent": self.want_member, "item": self.want_item, "thread": self.want_thread,
          "post": self.want_post, "channel": self.want_channel, "workflow": self.want_workflow,
          "workflow_run": self.want_workflow_run}.get(kind, lambda _: None)(n)
@@ -177,15 +168,10 @@ class Refs:
         return self
 
     def _workflows(self) -> None:
-        """Workflows and their runs (MB-657): a workspace's own, by its title; an older link's by its name."""
+        """Workflows and their runs (MB-657): a workspace's own, by its title."""
         from .workflows import title
 
         c = self.conn
-        if names := sorted(self.workflow_names):
-            for r in c.execute(f"SELECT id, name FROM workflows WHERE workspace_id = ? AND name IN ({marks(names)})",
-                               (self.ws, *names)):
-                self.workflow_named[r["name"]] = r["id"]
-                self.workflow_ids.add(r["id"])
         runs = c.execute(f"""SELECT id, workflow_id, state FROM workflow_runs WHERE id IN ({marks(self.run_ids)})""",
                          sorted(self.run_ids)).fetchall() if self.run_ids else []
         self.workflow_ids |= {r["workflow_id"] for r in runs}
@@ -254,10 +240,7 @@ class Refs:
             return self.post(n)
         if kind == "channel":
             return self.channel(n)
-        if kind == "workflow":
-            if not n:
-                m = FLOW.fullmatch(target)
-                n = int(m[1]) if m else self.workflow_named.get(target)
+        if kind == "workflow":     # (a name no workflow had when MB-657 converted them: missing)
             return self.workflow(n, written) if n else ref("workflow", "", written, "", "missing")
         if kind == "workflow_run":
             return self.workflow_run(n, written)
