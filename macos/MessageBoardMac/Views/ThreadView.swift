@@ -568,6 +568,9 @@ struct ThreadView: View {
     /// runs, who's in it, its pinned links.
     private func headerRefs(_ t: ForumThread) -> [RefTarget] {
         var out: [RefTarget] = [.channel(t.channelId, name: "#" + channelName(t))]
+        if let call = model.callPlace?.live(thread: t.id) {          // its call, while one's live here
+            out.append(RefTarget(model.look(call: call.id), Ref.call(call.id)))
+        }
         for run in runs where run.status == "running" || run.status == "waiting" {
             out.append(RefTarget("\(run.name)'s run", Ref.run(String(run.id)), symbol: "figure.walk.motion"))
         }
@@ -637,6 +640,12 @@ struct ThreadView: View {
                     .textSelection(.enabled)
             }
             Spacer()
+            if FileManager.default.fileExists(atPath: (sync.path as NSString).expandingTildeInPath) {   // where it is (MB-660)
+                Button("Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: (sync.path as NSString).expandingTildeInPath)])
+                }
+                .controlSize(.small)
+            }
             Button("Stop") { Task { await stopSync(sync) } }.controlSize(.small)
         }
         .padding(10)
