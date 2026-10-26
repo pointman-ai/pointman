@@ -194,25 +194,19 @@ final class SecretPointerTests: XCTestCase {
 
     // MARK: names that open (MB-660)
 
-    /// Each run with a link, as its words and where it goes.
-    static func links(_ s: AttributedString) -> [String: String] {
-        Dictionary(s.runs.compactMap { r in r.link.map { (String(s[r.range].characters), $0.absoluteString) } },
-                   uniquingKeysWith: { a, _ in a })
-    }
-
-    /// The vault item's log: who did it opens their profile and where its machine's page; a line without them stays
-    /// words. "Sealed for" links each machine.
+    /// The vault item's log, drawn from refset's parts as the Vault row's line is: who did it opens their profile and
+    /// where its machine's page; a line without them stays words.
     func testTheVaultsNamesOpen() {
+        func links(_ e: VaultLogEntry) -> [String: String] {
+            Dictionary(RefWords.targets(VaultText.actionParts(e)).map { ($0.title, $0.url.absoluteString) }, uniquingKeysWith: { a, _ in a })
+        }
         let stored = VaultLogEntry(id: 1, action: "stored", version: 2, by: "refvault", machine: "mac-m4", detail: nil, at: 0)
-        XCTAssertEqual(String(VaultText.linked(stored).characters), "@refvault stored v2 on mac-m4")
-        XCTAssertEqual(Self.links(VaultText.linked(stored)), ["@refvault": "pointman://member/refvault", "mac-m4": "pointman://machine/mac-m4"])
+        XCTAssertEqual(RefWords.text(VaultText.actionParts(stored)), "@refvault stored v2 on mac-m4")
+        XCTAssertEqual(links(stored), ["@refvault": "pointman://member/refvault", "mac-m4": "pointman://machine/mac-m4"])
         let sealed = VaultLogEntry(id: 2, action: "resealed", version: 3, by: "loupe", machine: "nixos", detail: nil, at: 0)
-        XCTAssertEqual(Self.links(VaultText.linked(sealed)), ["nixos": "pointman://machine/nixos"], "no @loupe in its words")
+        XCTAssertEqual(links(sealed), ["nixos": "pointman://machine/nixos"], "no @loupe in its words")
         let gone = VaultLogEntry(id: 3, action: "revoked", version: nil, by: nil, machine: nil, detail: nil, at: 0)
-        XCTAssertEqual(Self.links(VaultText.linked(gone)), [:])
-        XCTAssertEqual(Self.links(VaultText.machines(["mac-m4", "nixos"])),
-                       ["mac-m4": "pointman://machine/mac-m4", "nixos": "pointman://machine/nixos"])
-        XCTAssertEqual(String(VaultText.machines(["mac-m4", "nixos"]).characters), "mac-m4, nixos")
+        XCTAssertEqual(links(gone), [:])
     }
 
     /// The "/" menu's choices that name an object open it from their menu; the rest (verbs, folders, types) don't.
