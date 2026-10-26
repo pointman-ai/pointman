@@ -982,12 +982,6 @@ struct SidebarChannelRow: View {
     }
 }
 
-extension MachineProblem {
-    /// the machine it's about: an offline one's, a full disk's, files that didn't publish (its id after its kind); nil
-    /// for failed runs and machines waiting for approval
-    var machine: String? { machineLink ? id.split(separator: "-", maxSplits: 1).last.map(String.init) : nil }
-}
-
 /// Whether the Mac agent (proxies, Resolve, waking agents) is online, and live updates.
 struct MacStatusFooter: View {
     @Environment(AppModel.self) private var model
