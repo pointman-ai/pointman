@@ -119,11 +119,19 @@ struct CallShareView: View {
 
     private var mine: Bool { share.handle == me }
 
+    /// your camera itself while it's shared from here (VOICE-36): its live preview rather than the pictures that go up
+    private var camera: CallCamera? {
+        guard share.kind == .camera else { return nil }
+        return model?.calls.shareSources[share.id] as? CallCamera
+    }
+
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             RoundedRectangle(cornerRadius: small ? 8 : 12).fill(Color.black.opacity(0.88))
             if mine, share.kind != .camera {
                 yours
+            } else if mine, let camera {                            // your camera live, as a mirror while it faces you
+                CallCameraPreview(camera: camera, flips: !small)
             } else if let frame {
                 Image(decorative: frame.image, scale: 1)
                     .resizable()

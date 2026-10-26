@@ -39,31 +39,50 @@ struct PaneCallView: View {
     var body: some View {
         GeometryReader { geo in
             let wide = geo.size.width >= 640 && !feed.room.shown.isEmpty
+            // something's shared: it large, the faces beside or under it, as the room allows (CallStageFit, VOICE-36)
+            let fit = CallStageFit.fit(geo.size, aspect: stageAspect)
             VStack(spacing: 0) {
                 CallStatus(feed: feed, transcribed: callID != nil, card: openCard, sharing: myShares, stopSharing: stopSharing)
                     .padding(.horizontal, Space.l).padding(.top, Space.m)
-                if staged {                                  // something's shared: it large, the faces beside or under it
-                    CallStage(feed: feed, layout: geo.size.width >= 520 ? .beside : .below, stop: stopOne)
-                        .frame(height: max(180, geo.size.height * 0.56))
-                        .padding(.horizontal, Space.l).padding(.vertical, Space.m)
-                } else {
-                    CallFaces(members: faces, me: me, muted: feed.muted && live, hand: feed.hand && live)
-                        .padding(.vertical, Space.m)
-                }
-                Divider().opacity(0.5)
-                if feed.ended, let post = call?.post {
-                    CallTranscript(post: post)                       // the card, with its transcript once core has it
-                } else if wide {
+                if staged, fit.captionsBeside {              // a phone on its side: the stage the whole height, captions beside
                     HStack(alignment: .top, spacing: 0) {
-                        CallCaptions(captions: feed.room.captions, me: me)
+                        CallStage(feed: feed, layout: fit.layout, stop: stopOne)
+                            .padding(.horizontal, Space.l).padding(.vertical, Space.m)
                         Divider().opacity(0.5)
-                        CallShown(shown: feed.room.shown, me: me).frame(width: min(420, geo.size.width * 0.45))
+                        VStack(spacing: 0) {
+                            CallCaptions(captions: feed.room.captions, me: me)
+                            if !feed.room.shown.isEmpty {
+                                Divider().opacity(0.5)
+                                CallShown(shown: feed.room.shown, me: me).frame(maxHeight: geo.size.height * 0.4)
+                            }
+                        }
+                        .frame(width: CallStageFit.captionsWidth)
                     }
+                    .frame(maxHeight: .infinity)
                 } else {
-                    CallCaptions(captions: feed.room.captions, me: me)
-                    if !feed.room.shown.isEmpty {
-                        Divider().opacity(0.5)
-                        CallShown(shown: feed.room.shown, me: me).frame(maxHeight: geo.size.height * 0.4)
+                    if staged {
+                        CallStage(feed: feed, layout: fit.layout, stop: stopOne)
+                            .frame(height: fit.height)
+                            .padding(.horizontal, Space.l).padding(.vertical, Space.m)
+                    } else {
+                        CallFaces(members: faces, me: me, muted: feed.muted && live, hand: feed.hand && live)
+                            .padding(.vertical, Space.m)
+                    }
+                    Divider().opacity(0.5)
+                    if feed.ended, let post = call?.post {
+                        CallTranscript(post: post)                       // the card, with its transcript once core has it
+                    } else if wide {
+                        HStack(alignment: .top, spacing: 0) {
+                            CallCaptions(captions: feed.room.captions, me: me)
+                            Divider().opacity(0.5)
+                            CallShown(shown: feed.room.shown, me: me).frame(width: min(420, geo.size.width * 0.45))
+                        }
+                    } else {
+                        CallCaptions(captions: feed.room.captions, me: me)
+                        if !feed.room.shown.isEmpty {
+                            Divider().opacity(0.5)
+                            CallShown(shown: feed.room.shown, me: me).frame(maxHeight: geo.size.height * 0.4)
+                        }
                     }
                 }
                 if let note {
@@ -132,13 +151,20 @@ struct PaneCallView: View {
     /// something's shared in the call, and it hasn't ended: the stage
     private var staged: Bool { !feed.room.shares.isEmpty && !feed.ended }
 
+    /// the stage's picture, wide to high, once one has come: the iPhone's stage is as tall as it needs
+    private var stageAspect: CGFloat? {
+        guard let share = feed.stageShare, let f = feed.frames[share.no], f.width > 0, f.height > 0 else { return nil }
+        return CGFloat(f.width) / CGFloat(f.height)
+    }
+
     /// Share: the Mac's picker; on the iPhone and iPad, the camera (VOICE-36's)
     private var shareAction: (() -> Void)? {
         guard mine else { return nil }
         #if os(macOS)
         return { picking.toggle() }
         #else
-        return nil
+        // the camera, once: while it's shared, Stop Sharing takes its place
+        return CallCameraShare.sharing(model) ? nil : { Task { await CallCameraShare.start(model) } }
         #endif
     }
 
