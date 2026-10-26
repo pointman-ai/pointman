@@ -154,7 +154,7 @@ def test_epics_projects_and_initiatives_have_the_same_calls(env):  # noqa: F811
     assert ok(c.post(f"{NEXT}/initiatives/{iid}:discuss", headers=scene))["initiative"]["work"]["thread"]
     assert ok(c.post(f"{NEXT}/projects/MB:transition", headers=scene, json={"to": "active"}))["move"]["item"] == \
         {"project": mb["id"]}
-    # an extension's project: made by an owner, with its source; deleting takes it off the panes
+    # an extension's project: made with its source, by anyone who makes projects; deleting takes it off the panes
     ala = ok(c.post(f"{NEXT}/projects", headers=james, json={"project": {
         "key": "ALA", "work": {"title": "Linear's"}, "lead": {"value": member(env, "james")},
         "source": {"extension": "linear", "target": {"team": "ALA"}}}}), 201)["project"]
@@ -162,7 +162,9 @@ def test_epics_projects_and_initiatives_have_the_same_calls(env):  # noqa: F811
     assert ala["lead"] == {"value": member(env, "james")}
     r = c.post(f"{NEXT}/projects", headers=scene, json={"project": {"key": "LIN", "work": {"title": "x"},
                                                                      "source": {"extension": "linear"}}})
-    assert r.status_code == 403, r.text
+    assert r.status_code == 201, r.text           # an agent connects one as it makes a native one (MB-655)
+    assert c.delete(f"{NEXT}/projects/LIN", headers=scene).status_code == 403     # deleting stays owners' and admins'
+    ok(c.delete(f"{NEXT}/projects/LIN", headers=james))
     ok(c.delete(f"{NEXT}/projects/ALA", headers=james))
     assert c.get(f"{NEXT}/projects/ALA", headers=james).status_code == 404
     r = c.delete(f"{NEXT}/initiatives/{iid}", headers=james)

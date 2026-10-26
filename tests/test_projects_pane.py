@@ -78,12 +78,27 @@ def test_each_project_made_or_gone_tells_the_apps(env):  # noqa: F811
     assert gone["projectUpdated"].get("projects", []) == []
 
 
-def test_only_owners_and_admins_connect_projects(env):  # noqa: F811
+def test_whoever_makes_projects_connects_them(env):  # noqa: F811
+    """A member or an agent connects an extension's board as a project, as either makes a native one; a guest only
+    reads them. Disconnecting deletes the project, so it stays the owners' and admins' (James, 22216 [22516],
+    MB-655)."""
     c = env["client"]
     olive = make_token(env["data"], "olive", "member", "human")
     assert c.get(f"{BASE}/projects", headers=olive).status_code == 200            # everyone sees them
     r = connect(c, olive, "OL", "Olive's", LINEAR)
-    assert r.status_code == 403 and "connecting a project" in r.json()["error"]["message"]
+    assert r.status_code == 201 and r.json()["project"]["source"] == LINEAR, r.text
+    r = connect(c, env["scene"], "SGTM", "Spacesheep go to market",
+                {"extension": "linear", "open": "board", "target": {"project": "c62cefa7"}})
+    assert r.status_code == 201, r.text
+    assert c.delete(f"{BASE}/projects/SGTM", headers=env["scene"]).status_code == 403
+    assert c.delete(f"{BASE}/projects/OL", headers=olive).status_code == 403
+    conn = db.connect(env["data"] / "board.db")
+    conn.execute("UPDATE workspace_members SET role = 'guest' WHERE member_id = (SELECT id FROM members "
+                 "WHERE handle = 'olive')")
+    conn.commit()
+    conn.close()
+    r = connect(c, olive, "OG", "Olive's second", LINEAR)
+    assert r.status_code == 403 and "guests read projects" in r.json()["error"]["message"]
 
 
 def test_a_board_pane_names_the_command_that_lists_what_it_opens():

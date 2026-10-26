@@ -230,8 +230,10 @@ def _refused(e: project_sources.Refused) -> ApiError:
 def connect_project(body: ConnectProject, w: Workspace = Depends(workspace), p=Depends(actor),
                     c: sqlite3.Connection = Depends(conn)):
     """A new project for the Project pane: a native one (its key and name), or one an extension serves (the
-    `{extension, open, target}` its board pane's `targets` command offered). Owners and admins."""
-    _owners(w, p, "connecting a project is")
+    `{extension, open, target}` its board pane's `targets` command offered). Whoever may make a project may: any
+    member or agent, not a guest (James, thread 22216 [22516], MB-655). Disconnecting one deletes it, so that stays
+    the owners' and admins', as deleting an item is."""
+    writer(w, p)
     try:
         with core_db.transaction(c):
             return ConnectedProject(**project_sources.connect(c, w.id, body.key, body.name, body.source, p.member_id))

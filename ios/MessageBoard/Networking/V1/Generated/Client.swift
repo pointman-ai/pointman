@@ -14239,7 +14239,7 @@ internal struct Client: APIProtocol {
             }
         )
     }
-    /// A new project, with its key: core's own, or one an extension serves (owners and admins).
+    /// A new project, with its key: core's own, or one an extension serves (any member or agent, not a guest).
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/projects`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/projects/post(createProject)`.
