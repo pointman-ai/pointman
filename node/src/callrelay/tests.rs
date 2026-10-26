@@ -655,7 +655,7 @@ async fn agents_on_two_machines_go_direct_at_once() {
     let _b = node(&net, "air", air.clone(), true);
     let ((out_a, heard_a), (out_b, heard_b)) = (engine(), engine());
     let (a, b) = tokio::join!(host.join(host_join("irohnix"), out_a), host.join(host_join("nixbot"), out_b));
-    assert_eq!((a.unwrap().live.value, b.unwrap().live.value), ("run_900".into(), "run_910".into()));
+    assert_eq!((a.unwrap().live.value.clone(), b.unwrap().live.value.clone()), ("run_900".into(), "run_910".into()));
     until("both direct", || net.direct_for("irohnix") && net.direct_for("nixbot")).await;
     host.say(900, "To nixos".into()).await.unwrap();
     host.say(910, "To the Air".into()).await.unwrap();

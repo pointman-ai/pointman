@@ -74,8 +74,11 @@ fn pipe(mut send: SendStream, mut recv: RecvStream) -> Pipe {
                 return;
             }
             match pb::CallRelayFrame::decode_from_slice(&bytes) {
-                Ok(f) if came.send(f).is_ok() => {}
-                Ok(_) => return,
+                Ok(f) => {
+                    if came.send(f).is_err() {
+                        return;
+                    }
+                }
                 Err(e) => return debug!("call relay: a frame on a direct stream that isn't one ({e}); closed"),
             }
         }
