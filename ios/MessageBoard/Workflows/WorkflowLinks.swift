@@ -124,7 +124,7 @@ enum WorkflowRefs {
     }
 
     private static let address = try! NSRegularExpression(
-        pattern: #"(?<![\w(<\[/])(?:pointman|messageboard)://workflow/[^\s)\]>"'`]+"#)
+        pattern: #"(?<![\w<\[/])(?:pointman|messageboard)://workflow/[^\s)\]>"'`]+"#)     // "(" too: a [link](…)'s is skipped
     // an id as core writes it (ids.proto's WorkflowId and WorkflowRunId), not inside a word, a path or a query
     private static let id = try! NSRegularExpression(pattern: #"(?<![\w/\[#=?&.:-])flow(run)?_([1-9]\d{0,11})(?![\w-])"#)
     // left alone: `code`, text that's already a [link](…), and any URL with a scheme

@@ -543,7 +543,7 @@ struct RouteView: View {
         case .profile(let handle): ProfileView(handle: handle)
         case .doc(let url): DocPageView(url: url)
         case .item(let id): ProjectItemView(id: id)
-        case .channel, .project, .roadmap, .folder, .requests, .myWork, .node: Color.clear   // not pushed here (boards are panels): the sky alone
+        case .channel, .project, .roadmap, .folder, .requests, .myWork, .node, .workflow: Color.clear   // not pushed here (boards are panels): the sky alone
         }
     }
 }
