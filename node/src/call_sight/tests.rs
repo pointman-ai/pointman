@@ -268,6 +268,33 @@ fn a_share_s_frames_go_at_most_every_2_s_and_only_when_changed() {
     assert!(later[0].jpeg.is_some(), "{:?}", read(&later));
 }
 
+/// A still screen sent again (the app resends its newest frame each second until `share {on}`) is seen: the rule
+/// compares the device's frames with each other at 1280 px, never with the q75 copy the agent was sent (shipwright,
+/// 22556 [22877]). The same dense screen encoded again by the device at another quality is seen too.
+#[test]
+fn a_still_screen_sent_again_is_seen() {
+    let store = Store::default();
+    store.share("share_1", "james", Kind::Screen, "Display 1");
+    let dense = page(&text(55));
+    let bytes = jpeg(&dense);
+    store.frames.lock().unwrap().insert("share_1".into(), vec![Frame { ms: 1000, jpeg: bytes.clone() }]);
+    store.live.lock().unwrap()[0].changed_ms = Some(1000);
+    let sight = Sight::new();
+    let t0 = Instant::now();
+    assert!(sight.turn(7, &store, Some(1000), t0)[0].jpeg.is_some());
+    // the same bytes again, a second later and a second after that
+    for (i, ms) in [2000, 3000].into_iter().enumerate() {
+        store.frames.lock().unwrap().get_mut("share_1").unwrap().push(Frame { ms, jpeg: bytes.clone() });
+        let got = read(&sight.turn(7, &store, Some(ms), t0 + EVERY * (2 + i as u32)));
+        assert_eq!(got, [(SEEN.to_string(), None)], "resent at {ms}");
+    }
+    // the device encoding the same picture at 75 in place of 90
+    let lower: Bytes = dense.jpeg(75).unwrap().into();
+    store.frames.lock().unwrap().get_mut("share_1").unwrap().push(Frame { ms: 4000, jpeg: lower });
+    let got = read(&sight.turn(7, &store, Some(4000), t0 + EVERY * 5));
+    assert_eq!(got, [(SEEN.to_string(), None)], "the same screen at another quality");
+}
+
 /// Only the 2 most recently changed shares bring frames; a share that starts or ends says so in one line.
 #[test]
 fn the_two_most_recently_changed_shares_and_a_line_for_one_that_starts_or_ends() {
