@@ -47,7 +47,7 @@ extension do (`pane.*` and `agents.*` keep their call.md meanings and shapes).
 |---|---|
 | `pane.audio` | `{pane, capturedMs, opus}`: one 24 kHz Opus packet, base64, paced at 20 ms each and kept 0.3 s ahead of the device's playing, so a late wake-up never runs its queue dry |
 | `pane.flush` | `{pane}`: a barge-in; drop what's queued for that device |
-| `pane.event` | `{pane, event}`: only `caption` (`{kind, id, handle, text, final}`) and `speaking` (`{kind, handle, on}`). Each final caption is a transcript line for core's AddCaptions |
+| `pane.event` | `{pane, event}`: only `caption` (`{kind, id, handle, text, final}`) and `speaking` (`{kind, handle, on}`). Each final caption is a transcript line for core's AddCaptions. When two agents' sentences interleave (they greet at once), the one playing ends as heard, and its later words come as a caption of their own (`maple-1.2`) |
 
 **The engine asks** (requests, answered as the node answers an extension):
 
