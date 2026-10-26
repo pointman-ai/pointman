@@ -135,6 +135,17 @@ enum CallWords {
         PeopleLinks.linked(line, handles.map { (name($0, model: model), $0 == model?.me?.handle ? nil : $0) })
     }
 
+    /// a live call's shares, said without a picture (loupe, 22556 [22705]): "Sharing: James's screen", "Sharing: your
+    /// camera and Loupe's video"; an ended card's spans are core's own
+    @MainActor static func sharing(_ call: CallLook, model: AppModel?) -> String {
+        let each = call.sharing.map { s -> String in
+            let what = switch s.kind { case "camera": "camera"; case "screen": "screen"; default: "video" }
+            return s.handle == model?.me?.handle ? "your \(what)" : "\(name(s.handle, model: model))'s \(what)"
+        }
+        guard let last = each.last else { return "" }
+        return "Sharing: " + (each.count == 1 ? last : each.dropLast().joined(separator: ", ") + " and " + last)
+    }
+
     /// why it ended, as the card says it
     @MainActor static func ended(_ call: CallLook, model: AppModel?) -> String {
         switch call.endReason {
@@ -225,6 +236,11 @@ struct CallCard: View {
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
+                if look.phase == .live, !look.sharing.isEmpty {
+                    Label(CallWords.sharing(look, model: model), systemImage: "rectangle.inset.filled.on.rectangle")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        .accessibilityIdentifier("call-card-sharing")
+                }
                 if mine {
                     Button { calls?.open() } label: { Label("Open", systemImage: "arrow.up.left.and.arrow.down.right") }
                         .help(help("Open the call", "go.call"))
@@ -306,6 +322,8 @@ struct CallBar: View {
             .buttonStyle(.plain)
             .help(help("Open the call", "go.call"))
             .accessibilityIdentifier("call-bar-open")
+            // what you share, while you do (call-video.md, "Privacy"): its tap stops it
+            CallSharingPill(shares: model.calls.myShares, stop: { model.calls.stopAllShares() })
             controls(calls, large: true)
         }
         .padding(Space.m)
@@ -323,9 +341,15 @@ struct CallBar: View {
                     CallFaceRow(faces: call.members, speaking: calls.speaking, size: 22, most: 3)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(title(call)).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            Text("\(call.length(now: context.date)) · \(CallWords.speaking(call, calls.speaking, model: model))")
-                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                        if model.calls.myShares.isEmpty {
+                            TimelineView(.periodic(from: .now, by: 1)) { context in
+                                Text("\(call.length(now: context.date)) · \(CallWords.speaking(call, calls.speaking, model: model))")
+                                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        } else {                                       // what you share, while you do (call-video.md, "Privacy")
+                            Label { Text(CallSharingPill.words(model.calls.myShares)) } icon: { Circle().fill(Color.red).frame(width: 6, height: 6) }
+                                .font(.caption.weight(.semibold)).foregroundStyle(Color.red).lineLimit(1)
+                                .accessibilityIdentifier("call-sharing")
                         }
                     }
                     Spacer(minLength: Space.xs)
@@ -355,6 +379,14 @@ struct CallBar: View {
             }
             .help(help("Open the call", "go.call"))
             .accessibilityIdentifier("call-bar-open")
+            if !model.calls.myShares.isEmpty {                 // sharing: a red dot that stops it, its words on hover
+                Button { model.calls.stopAllShares() } label: {
+                    Image(systemName: "rectangle.inset.filled.on.rectangle").foregroundStyle(Color.red)
+                }
+                .help("\(CallSharingPill.words(model.calls.myShares)): click to stop")
+                .accessibilityLabel(CallSharingPill.words(model.calls.myShares))
+                .accessibilityIdentifier("call-sharing")
+            }
             Button { Task { await calls.leave() } } label: { Image(systemName: "phone.down.fill") }
                 .foregroundStyle(Tone.needsYou)
                 .help(help("Leave the call", "thread.start_call"))
@@ -364,9 +396,13 @@ struct CallBar: View {
         .accessibilityIdentifier("call-bar")
     }
 
-    /// mute, hand and leave; the sidebar's in a row of four with Open
+    /// mute, hand and leave; the sidebar's in a row of four with Open. On the iPhone and iPad, the camera first: Share
+    /// Camera, and Stop Sharing (red) while it's shared (VOICE-36)
     private func controls(_ calls: any CallPlace, large: Bool) -> some View {
         HStack(spacing: Space.s) {
+            #if os(iOS)
+            if calls.mine?.phase == .live { camera(wide: large) }
+            #endif
             control(calls.muted ? "Unmute" : "Mute", calls.muted ? "mic.slash.fill" : "mic.fill", on: calls.muted, wide: large, id: "call-bar-mute") {
                 Task { await calls.mute(!calls.muted) }
             }
@@ -398,6 +434,22 @@ struct CallBar: View {
         }
         .controlSize(large ? .regular : .small)
     }
+
+    #if os(iOS)
+    /// Share Camera, or Stop Sharing while your camera's shared: red then, as the pill is
+    private func camera(wide: Bool) -> some View {
+        let on = CallCameraShare.sharing(model)
+        let title = on ? "Stop Sharing" : "Share Camera"
+        return Button { CallCameraShare.toggle(model) } label: {
+            Image(systemName: on ? "video.slash.fill" : "video.fill").frame(maxWidth: wide ? .infinity : nil)
+        }
+        .buttonStyle(.bordered)
+        .tint(on ? Color.red : nil)
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier(on ? "call-bar-stop-sharing" : "call-bar-camera")
+    }
+    #endif
 
     /// one of the bar's buttons: in a row of equal ones at the sidebar's foot (`wide`), its own size in the accessory
     private func control(_ title: String, _ symbol: String, on: Bool, wide: Bool, id: String, action: @escaping () -> Void) -> some View {

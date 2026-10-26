@@ -578,7 +578,7 @@ final class AppModel {
     }
 
     /// core's CallService on this board, for CallStore
-    private var callsAPI: CallsAPI? { api.map { BoardCalls(v1: BoardV1($0)) } }
+    private var callsAPI: CallsAPI? { api.map { BoardCalls(v1: BoardV1($0), api: $0) } }
 
     /// A model on one board, without pairing (tests and benchmarks): the only way tests reach a board.
     convenience init(api: API) {

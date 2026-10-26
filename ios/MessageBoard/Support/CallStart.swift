@@ -48,6 +48,15 @@ struct CallLook: Hashable, Identifiable {
     var startedByAgent = false
     /// a person was ever in it: an agent's call nobody joined ends EMPTY with none
     var personJoined = true
+    /// what's shared in it now (call-video.md, VOICE-36): whose (a handle) and what, for the live card's one line
+    var sharing: [Shared] = []
+
+    struct Shared: Hashable {
+        let handle: String
+        /// camera, screen or pane
+        let kind: String
+        let title: String
+    }
 
     var isLive: Bool { phase != .ended }
 
@@ -150,7 +159,10 @@ final class CallStoreLooks: CallPlace {
                         members: c.members.map { .init(handle: model.handle(ofMember: $0.member), agent: $0.agent, muted: $0.muted, hand: $0.hand) },
                         joined: c.joined.map(model.handle(ofMember:)), agents: c.agents.map(model.handle(ofMember:)), post: c.post,
                         startedBy: c.startedBy.map(model.handle(ofMember:)), startedByAgent: c.startedBy.map(agent) ?? false,
-                        personJoined: c.joined.contains { !agent($0) })
+                        personJoined: c.joined.contains { !agent($0) },
+                        sharing: c.live ? (c.shares ?? []).filter(\.live).map {
+                            .init(handle: model.handle(ofMember: $0.member), kind: $0.kind.rawValue, title: $0.title)
+                        } : [])
     }
 
     func live(thread: Int) -> CallLook? { look(store.live(thread: thread)) }
