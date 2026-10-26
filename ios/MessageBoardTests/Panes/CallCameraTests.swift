@@ -162,6 +162,13 @@ final class CallCameraTests: XCTestCase {
         return try XCTUnwrap(out)
     }
 
+    private final class Said: @unchecked Sendable {
+        let lock = NSLock()
+        var words: [String] = []
+        func add(_ w: String) { lock.withLock { words.append(w) } }
+        var all: [String] { lock.withLock { words } }
+    }
+
     private final class Got: @unchecked Sendable {
         let lock = NSLock()
         var shots: [CallShareImage] = []
@@ -215,13 +222,13 @@ final class CallCameraTests: XCTestCase {
         guard AVCaptureDevice.authorizationStatus(for: .video) != .authorized else { return }
         let camera = CallCamera(device: CallCameraDevice(id: "none", name: "Stand-in", facing: .front))
         let said = Got()
-        var why: [String] = []
-        camera.start({ said.add($0) }, failed: { w in MainActor.assumeIsolated { why.append(w) } })
-        XCTAssertEqual(why, [CallCameraProblem.refused.words])
+        let why = Said()
+        camera.start({ said.add($0) }, failed: { why.add($0) })
+        XCTAssertEqual(why.all, [CallCameraProblem.refused.words])
         XCTAssertFalse(camera.running)
         XCTAssertEqual(camera.problem, CallCameraProblem.refused.words)
         camera.stop()                                                             // stopping again says nothing more
-        XCTAssertEqual(why.count, 1)
+        XCTAssertEqual(why.all.count, 1)
         XCTAssertTrue(said.all.isEmpty)
     }
 
