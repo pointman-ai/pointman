@@ -1070,6 +1070,30 @@ final class SidebarFoldTests: XCTestCase {
         XCTAssertTrue(PanelList.allCases.contains(.workflows), "the panels' chooser offers it (PanelChooser lists every list)")
     }
 
+    /// A workflow's link (MB-657; James, thread 22216 [22626]): the Workflows panel beside the thread, its editor asked
+    /// for on the workflow, on its Log at a run; the Mac's post text draws the link as its pill.
+    @MainActor func testWorkflowLinksOpenTheWorkflowsPanelOnIt() {
+        WorkflowStates.shared.reset()
+        defer { WorkflowStates.shared.reset() }
+        let nav = Navigator()
+        while nav.panels.count > 1, let other = nav.panels.tree.leaves.last { nav.panels.close(other.id) }
+        nav.sidebar = .channel(3)
+        nav.show(thread: 40)
+        nav.panels.show(thread: 40)
+        XCTAssertTrue(nav.handle(URL(string: "pointman://workflow/flow_12?run=flowrun_3")!))
+        XCTAssertEqual(nav.panels.focusedPanel?.content, .list(.workflows), "a Workflows panel, in front")
+        XCTAssertEqual(nav.panels.tree.leaves.first?.content, .thread(40), "the thread where it was")
+        XCTAssertEqual(WorkflowStates.shared.asked?.workflow, "flow_12")
+        XCTAssertEqual(WorkflowStates.shared.asked?.run, 3)
+        XCTAssertTrue(nav.handle(URL(string: "pointman://workflow/canary")!))
+        XCTAssertEqual(nav.panels.count, 2, "open already: that panel")
+        XCTAssertEqual(WorkflowStates.shared.asked?.workflow, "canary")
+        XCTAssertNil(WorkflowStates.shared.asked?.run)
+        let attributed = MessageText.attributed("Canary flow_12 failed again")
+        XCTAssertTrue(PillText.has(attributed), "drawn as a pill")
+        XCTAssertEqual(WorkflowRefs.links(in: attributed).map(\.absoluteString), ["pointman://workflow/flow_12"])
+    }
+
     /// MB-76 in the real window: the middle pane (Inbox) on the theme behind its list. Uses the
     /// paired board, so its render is for checking here, not for sharing.
     @MainActor func testRealPaneOnTheTheme() throws {

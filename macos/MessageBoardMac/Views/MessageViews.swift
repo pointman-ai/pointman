@@ -93,7 +93,8 @@ struct MessageText: View {
                            thread: (Int) -> BoardLinks.Place? = { _ in nil }, here: Int? = nil,
                            links: [ExtensionLinks.Rule] = ExtensionLinks.rules,
                            tasks: Set<String> = TaskRefs.keys) -> AttributedString {
-        let board = BoardLinks.linkify(linkify(text, titles: titles), thread: thread, here: here)
+        let board = WorkflowRefs.linkify(BoardLinks.linkify(linkify(text, titles: titles), thread: thread, here: here),
+                                         run: WorkflowStates.workflow(ofRun:))     // flow_12 and its links as its pill (MB-657)
         let linked = TaskRefs.linkify(ThreadRefs.linkify(GitHubLinks.linkify(ExtensionLinks.linkify(BareLinks.linkify(board), rules: links))),
                                       keys: tasks)
         let bolded = MentionLinks.linkify(linked)        // @names bold, opening their profiles (MB-610)

@@ -187,8 +187,8 @@ struct WorkflowsList: View {
                 .frame(width: 28, height: 28)
                 .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: Radius.control))
             VStack(alignment: .leading, spacing: 2) {
-                Text(Workflows.name(w.title)).font(.body.weight(.semibold)).lineLimit(1)
-                    .foregroundStyle(w.on ? .primary : .secondary)
+                // its chip, as a link to it reads in a post (MB-657): the row itself opens it
+                WorkflowChip(look: WorkflowLook(w), written: w.name)
                 HStack(spacing: 4) {
                     Text(Workflows.triggerName(w.trigger))
                     if WorkflowList.draftWaiting(w) {
@@ -220,6 +220,10 @@ struct WorkflowsList: View {
         Button("Open") { open(w.name, .make) }
         Button("Test") { open(w.name, .test) }
         Button("Log") { open(w.name, .log) }
+        Button("Copy Link") {           // to paste in a post, where it reads as its chip (MB-657)
+            Pasteboard.copy(WorkflowRefs.url(w.id ?? w.name).absoluteString)
+            model.notice = "Copied the workflow's link"
+        }
         Divider()
         Button(w.on ? "Switch Off…" : "Switch On…") { toggle(w) }
         Divider()

@@ -821,6 +821,9 @@ struct ThreadView: View {
             } else {
                 model.notice = "That post isn't about a task"
             }
+        case "post.workflow":                           // its first workflow, as its chip opens it (MB-657)
+            if let link = WorkflowRefs.links(in: MessageText.attributed(m.body)).first { openURL(link) }
+            else { model.notice = "That post doesn't link a workflow" }
         case "post.author":                             // its poster's profile, as their name opens it (MB-610)
             if let handle = m.author?.handle { openURL(Ref.member(handle)) } else { model.notice = "That post has no author to open" }
         case "post.replied_to":                         // the post it answers, as its quote goes there (MB-610)

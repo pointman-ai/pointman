@@ -26,9 +26,10 @@ from pointman.v1 import conversations_pb2 as pointman_dot_v1_dot_conversations__
 from pointman.v1 import files_pb2 as pointman_dot_v1_dot_files__pb2
 from pointman.v1 import people_pb2 as pointman_dot_v1_dot_people__pb2
 from pointman.v1 import projects_pb2 as pointman_dot_v1_dot_projects__pb2
+from pointman.v1 import workflows_pb2 as pointman_dot_v1_dot_workflows__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x18pointman/v1/common.proto\x12\x0bpointman.v1\x1a\x1fpointman/v1/conversations.proto\x1a\x17pointman/v1/files.proto\x1a\x18pointman/v1/people.proto\x1a\x1apointman/v1/projects.proto\"\xbf\x03\n\x05\x45rror\x12%\n\x04\x63ode\x18\x01 \x01(\x0e\x32\x17.pointman.v1.Error.Code\x12\x0f\n\x07message\x18\x02 \x01(\t\x12\x12\n\x05\x66ield\x18\x03 \x01(\tH\x00\x88\x01\x01\x12*\n\x04more\x18\x04 \x03(\x0b\x32\x1c.pointman.v1.Error.MoreEntry\x1a+\n\tMoreEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\"\x86\x02\n\x04\x43ode\x12\x14\n\x10\x43ODE_UNSPECIFIED\x10\x00\x12\x10\n\x0c\x43ODE_INVALID\x10\x01\x12\x18\n\x14\x43ODE_UNAUTHENTICATED\x10\x02\x12\x12\n\x0e\x43ODE_FORBIDDEN\x10\x03\x12\x12\n\x0e\x43ODE_NOT_FOUND\x10\x04\x12\x11\n\rCODE_CONFLICT\x10\x05\x12\x19\n\x15\x43ODE_PENDING_APPROVAL\x10\x06\x12\x12\n\x0e\x43ODE_TOO_LARGE\x10\x07\x12\x15\n\x11\x43ODE_RATE_LIMITED\x10\x08\x12\x16\n\x12\x43ODE_NOT_CONNECTED\x10\t\x12\x11\n\rCODE_UPSTREAM\x10\n\x12\x10\n\x0c\x43ODE_TIMEOUT\x10\x0b\x42\x08\n\x06_field\"I\n\x0bPageRequest\x12\x12\n\x05\x61\x66ter\x18\x01 \x01(\tH\x00\x88\x01\x01\x12\x12\n\x05limit\x18\x02 \x01(\x05H\x01\x88\x01\x01\x42\x08\n\x06_afterB\x08\n\x06_limit\"&\n\x08PageInfo\x12\x11\n\x04next\x18\x01 \x01(\tH\x00\x88\x01\x01\x42\x07\n\x05_next\"\xe4\x02\n\x06Linked\x12+\n\x07members\x18\x01 \x03(\x0b\x32\x1a.pointman.v1.MemberSummary\x12-\n\x08\x63hannels\x18\x02 \x03(\x0b\x32\x1b.pointman.v1.ChannelSummary\x12+\n\x07threads\x18\x03 \x03(\x0b\x32\x1a.pointman.v1.ThreadSummary\x12\'\n\x05posts\x18\x04 \x03(\x0b\x32\x18.pointman.v1.PostSummary\x12\'\n\x05\x66iles\x18\x05 \x03(\x0b\x32\x18.pointman.v1.FileSummary\x12-\n\x08projects\x18\x06 \x03(\x0b\x32\x1b.pointman.v1.ProjectSummary\x12\'\n\x05\x65pics\x18\x07 \x03(\x0b\x32\x18.pointman.v1.EpicSummary\x12\'\n\x05tasks\x18\x08 \x03(\x0b\x32\x18.pointman.v1.TaskSummaryb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x18pointman/v1/common.proto\x12\x0bpointman.v1\x1a\x1fpointman/v1/conversations.proto\x1a\x17pointman/v1/files.proto\x1a\x18pointman/v1/people.proto\x1a\x1apointman/v1/projects.proto\x1a\x1bpointman/v1/workflows.proto\"\xbf\x03\n\x05\x45rror\x12%\n\x04\x63ode\x18\x01 \x01(\x0e\x32\x17.pointman.v1.Error.Code\x12\x0f\n\x07message\x18\x02 \x01(\t\x12\x12\n\x05\x66ield\x18\x03 \x01(\tH\x00\x88\x01\x01\x12*\n\x04more\x18\x04 \x03(\x0b\x32\x1c.pointman.v1.Error.MoreEntry\x1a+\n\tMoreEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\"\x86\x02\n\x04\x43ode\x12\x14\n\x10\x43ODE_UNSPECIFIED\x10\x00\x12\x10\n\x0c\x43ODE_INVALID\x10\x01\x12\x18\n\x14\x43ODE_UNAUTHENTICATED\x10\x02\x12\x12\n\x0e\x43ODE_FORBIDDEN\x10\x03\x12\x12\n\x0e\x43ODE_NOT_FOUND\x10\x04\x12\x11\n\rCODE_CONFLICT\x10\x05\x12\x19\n\x15\x43ODE_PENDING_APPROVAL\x10\x06\x12\x12\n\x0e\x43ODE_TOO_LARGE\x10\x07\x12\x15\n\x11\x43ODE_RATE_LIMITED\x10\x08\x12\x16\n\x12\x43ODE_NOT_CONNECTED\x10\t\x12\x11\n\rCODE_UPSTREAM\x10\n\x12\x10\n\x0c\x43ODE_TIMEOUT\x10\x0b\x42\x08\n\x06_field\"I\n\x0bPageRequest\x12\x12\n\x05\x61\x66ter\x18\x01 \x01(\tH\x00\x88\x01\x01\x12\x12\n\x05limit\x18\x02 \x01(\x05H\x01\x88\x01\x01\x42\x08\n\x06_afterB\x08\n\x06_limit\"&\n\x08PageInfo\x12\x11\n\x04next\x18\x01 \x01(\tH\x00\x88\x01\x01\x42\x07\n\x05_next\"\xcd\x03\n\x06Linked\x12+\n\x07members\x18\x01 \x03(\x0b\x32\x1a.pointman.v1.MemberSummary\x12-\n\x08\x63hannels\x18\x02 \x03(\x0b\x32\x1b.pointman.v1.ChannelSummary\x12+\n\x07threads\x18\x03 \x03(\x0b\x32\x1a.pointman.v1.ThreadSummary\x12\'\n\x05posts\x18\x04 \x03(\x0b\x32\x18.pointman.v1.PostSummary\x12\'\n\x05\x66iles\x18\x05 \x03(\x0b\x32\x18.pointman.v1.FileSummary\x12-\n\x08projects\x18\x06 \x03(\x0b\x32\x1b.pointman.v1.ProjectSummary\x12\'\n\x05\x65pics\x18\x07 \x03(\x0b\x32\x18.pointman.v1.EpicSummary\x12\'\n\x05tasks\x18\x08 \x03(\x0b\x32\x18.pointman.v1.TaskSummary\x12/\n\tworkflows\x18\t \x03(\x0b\x32\x1c.pointman.v1.WorkflowSummary\x12\x36\n\rworkflow_runs\x18\n \x03(\x0b\x32\x1f.pointman.v1.WorkflowRunSummaryb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -37,16 +38,16 @@ if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_ERROR_MOREENTRY']._loaded_options = None
   _globals['_ERROR_MOREENTRY']._serialized_options = b'8\001'
-  _globals['_ERROR']._serialized_start=154
-  _globals['_ERROR']._serialized_end=601
-  _globals['_ERROR_MOREENTRY']._serialized_start=283
-  _globals['_ERROR_MOREENTRY']._serialized_end=326
-  _globals['_ERROR_CODE']._serialized_start=329
-  _globals['_ERROR_CODE']._serialized_end=591
-  _globals['_PAGEREQUEST']._serialized_start=603
-  _globals['_PAGEREQUEST']._serialized_end=676
-  _globals['_PAGEINFO']._serialized_start=678
-  _globals['_PAGEINFO']._serialized_end=716
-  _globals['_LINKED']._serialized_start=719
-  _globals['_LINKED']._serialized_end=1075
+  _globals['_ERROR']._serialized_start=183
+  _globals['_ERROR']._serialized_end=630
+  _globals['_ERROR_MOREENTRY']._serialized_start=312
+  _globals['_ERROR_MOREENTRY']._serialized_end=355
+  _globals['_ERROR_CODE']._serialized_start=358
+  _globals['_ERROR_CODE']._serialized_end=620
+  _globals['_PAGEREQUEST']._serialized_start=632
+  _globals['_PAGEREQUEST']._serialized_end=705
+  _globals['_PAGEINFO']._serialized_start=707
+  _globals['_PAGEINFO']._serialized_end=745
+  _globals['_LINKED']._serialized_start=748
+  _globals['_LINKED']._serialized_end=1209
 # @@protoc_insertion_point(module_scope)

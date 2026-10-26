@@ -192,7 +192,10 @@ struct NeedsRecordRow: View {
 
     /// where it is, each part opening its own: the agent's profile, the machine, and the app it's from in words (MB-660)
     @ViewBuilder private var placeLabel: some View {
-        if !place.isEmpty {
+        if let workflow = WorkflowRefs.workflow(of: record) {      // a workflow's card: its chip, which opens it (MB-657)
+            WorkflowChip(look: WorkflowStates.shared.look(workflow), written: workflow, url: WorkflowRefs.url(workflow))
+                .task { await WorkflowStates.shared.refresh(model?.api) }
+        } else if !place.isEmpty {
             HStack(spacing: 4) {
                 Image(systemName: record.machine == nil ? "person.crop.circle" : "desktopcomputer")
                 if let agent = record.agent {
@@ -203,10 +206,11 @@ struct NeedsRecordRow: View {
                 }
                 if let machine = record.machine {
                     if record.agent != nil { Text("·") }
-                    RefLink(RefTarget.machine(machine).url) { Text(machine) }
-                        #if os(macOS)
-                        .help("Open \(machine)")
-                        #endif
+                    if let model {               // the machine with its state, opening it (MB-660)
+                        RefChip(model.look(machine: machine), url: Ref.machine(machine), small: true)
+                    } else {
+                        RefLink(Ref.machine(machine)) { Text(machine) }
+                    }
                 }
                 if let app = record.app {
                     if record.agent != nil || record.machine != nil { Text("·") }
