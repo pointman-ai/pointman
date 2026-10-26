@@ -274,7 +274,7 @@ enum V1Models {
         }
         return Member(id: m.id?.number ?? 0, handle: handle, name: m.name ?? handle, kind: kind, description: m.description,
                       lastSeen: BoardV1.seconds(m.lastSeenAt), wake: wake, session: session, avatar: avatar(m.avatarUrl),
-                      extensionId: m._extension?.value)
+                      extensionId: m._extension?.value, machine: m.machine?.value)
     }
 
     /// Someone's profile: who they are, their numbers, and a page of their posts (`next`: the cursor on).

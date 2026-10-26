@@ -31,10 +31,17 @@ final class CallStartTests: XCTestCase {
     }
 
     static let james = member(9, "james", "James", "human")
-    static let loupe = member(16, "loupe", "Loupe")
-    static let cairn = member(17, "cairn", "Cairn")
-    static let voicelab = member(18, "voicelab", "Voicelab")
-    static let shipwright = member(19, "shipwright", "Shipwright")
+    static let loupe = on(member(16, "loupe", "Loupe"), "mac-m4")
+    static let cairn = on(member(17, "cairn", "Cairn"), "mac-m4")
+    static let voicelab = on(member(18, "voicelab", "Voicelab"), "nixos")
+    static let shipwright = on(member(19, "shipwright", "Shipwright"), "jamess-macbook-air")
+
+    /// an agent on its machine (VOICE-23: any machine's agent comes into a call)
+    static func on(_ m: Member, _ machine: String) -> Member {
+        var m = m
+        m.machine = machine
+        return m
+    }
     static let mac = member(20, "mac", "Mac", "robot")
     static let helper = member(21, "callview", "callview", session: true)
     static let board = member(22, "board", "Board", "robot")
@@ -171,6 +178,78 @@ final class CallStartTests: XCTestCase {
 
     // MARK: words
 
+    // MARK: VOICE-29: agents from any machine, calls an agent starts
+
+    /// Every agent on any machine is offered, each with where it runs (VOICE-23); the typed Member says it.
+    func testThePickerSaysEachAgentsMachine() throws {
+        let rows = CallStartList.rows(posts: [Self.post(1, by: Self.voicelab, at: 10)], members: Self.model().members)
+        XCTAssertEqual(rows.map(\.member.handle), ["voicelab", "cairn", "loupe", "shipwright"])       // none left out
+        XCTAssertEqual(rows.map { CallStartList.subtitle($0.member) },
+                       ["@voicelab · nixos", "@cairn · mac-m4", "@loupe · mac-m4", "@shipwright · jamess-macbook-air"])
+        XCTAssertEqual(CallStartList.subtitle(Self.helper), "@callview · mac-m4")                       // a session: its own
+        XCTAssertEqual(CallStartList.subtitle(Self.member(30, "nomad", "Nomad")), "@nomad")             // nowhere said
+        let typed = try BoardV1.decode(Components.Schemas.Member.self, from: Data(#"""
+            {"id": {"value": "mem_18"}, "handle": "voicelab", "name": "Voicelab", "kind": "KIND_AGENT", "machine": {"value": "nixos"}}
+            """#.utf8))
+        XCTAssertEqual(V1Models.member(typed).machine, "nixos")
+    }
+
+    /// An agent's call: waiting for a person while none is in it, the agent's face among those asked; ended with nobody
+    /// having come, "nobody joined" (VOICE-25).
+    func testAnAgentsCallWaitsThenSaysNobodyJoined() {
+        let model = Self.model()
+        var call = CallState(id: "call_8", thread: 21420, machine: "mac-m4", state: .live, startedBy: "mem_16", startedAt: Date(),
+                             members: [], joined: [], agents: ["mem_17"], post: 950)
+        model.calls.take(call)
+        var look = try! XCTUnwrap(model.callPlace?.live(thread: 21420))
+        XCTAssertEqual(look.startedBy, "loupe")
+        XCTAssertTrue(look.startedByAgent)
+        XCTAssertTrue(look.waiting)
+        XCTAssertEqual(look.asked, ["loupe", "cairn"])                       // the starter's seat joins once its turn ends
+        XCTAssertEqual(CallWords.waiting(look, model: model), "Loupe is waiting for someone to join, up to 10 min")
+        XCTAssertEqual(CallButtonState(thread: 21420, calls: model.callPlace), .join("call_8"))
+        // the agent's in, and still no person: waiting
+        call.members = [.init(member: "mem_16", agent: true)]
+        call.joined = ["mem_16"]
+        model.calls.take(call)
+        look = try! XCTUnwrap(model.callPlace?.live(thread: 21420))
+        XCTAssertTrue(look.waiting)
+        XCTAssertEqual(look.asked, ["cairn"])
+        // a person came: not waiting any more
+        call.members.append(.init(member: "mem_9"))
+        call.joined.append("mem_9")
+        model.calls.take(call)
+        XCTAssertFalse(try! XCTUnwrap(model.callPlace?.live(thread: 21420)).waiting)
+        // ended EMPTY with no person ever in: nobody joined; with one who left: everyone left
+        call.state = .ended
+        call.endReason = .empty
+        call.members = []
+        call.joined = ["mem_16"]
+        model.calls.take(call)
+        var ended = try! XCTUnwrap(model.callPlace?.call("call_8"))
+        XCTAssertFalse(ended.personJoined)
+        XCTAssertEqual(CallWords.ended(ended, model: model), "nobody joined")
+        call.joined = ["mem_16", "mem_9"]
+        model.calls.take(call)
+        ended = try! XCTUnwrap(model.callPlace?.call("call_8"))
+        XCTAssertEqual(CallWords.ended(ended, model: model), "everyone left")
+        // a person's own call is never "waiting"
+        let mine = CallState(id: "call_9", thread: 17032, machine: "mac-m4", state: .live, startedBy: "mem_9", members: [], post: 960)
+        model.calls.take(mine)
+        XCTAssertFalse(try! XCTUnwrap(model.callPlace?.live(thread: 17032)).waiting)
+    }
+
+    /// An agent's call on Needs you (core's `core/calls/call_N` record): its Join joins the call, as well as opening its
+    /// card; any other record's button only opens.
+    func testAnAgentsCallOnNeedsYouJoins() {
+        let call = NeedRecord(id: "core/calls/call_8", state: "blocked", title: "@loupe started a call in “v1”",
+                              action: NeedAction(label: "Join", open: "pointman://thread/21420?post=950"), version: 1, updatedAt: 0)
+        XCTAssertEqual(call.call, "call_8")
+        XCTAssertEqual(call.button?.label, "Join")
+        XCTAssertNil(NeedRecord(id: "mac-m4/sessions/loupe/1", state: "blocked", version: 1, updatedAt: 0).call)
+        XCTAssertNil(NeedRecord(id: "core/calls", state: "blocked", version: 1, updatedAt: 0).call)
+    }
+
     func testTheCardsAndTheBarsWords() {
         let model = Self.model()
         var call = CallsStandIn.live("call_3", thread: 21420)
@@ -287,6 +366,49 @@ final class CallStartTests: XCTestCase {
             CallCard(message: endedCard, call: "call_2")
             PostComponentsView(components: transcript)
         }
+        // an agent's call (VOICE-25): waiting for a person, then ended with nobody having come; and its line on Needs you
+        var waiting = CallsStandIn.live("call_5", thread: 21421)
+        waiting.members = []
+        waiting.joined = []
+        waiting.agents = ["cairn"]
+        waiting.startedBy = "loupe"
+        waiting.startedByAgent = true
+        waiting.startedAt = Date().addingTimeInterval(-42)
+        waiting.post = 950
+        calls.add(waiting)
+        var nobody = CallsStandIn.live("call_6", thread: 21422)
+        nobody.members = []
+        nobody.agents = ["cairn"]
+        nobody.startedBy = "loupe"
+        nobody.startedByAgent = true
+        nobody.phase = .ended
+        nobody.endReason = "empty"
+        nobody.joined = ["loupe"]
+        nobody.personJoined = false
+        nobody.startedAt = Date().addingTimeInterval(-1200)
+        nobody.endedAt = Date().addingTimeInterval(-600)
+        nobody.post = 951
+        calls.add(nobody)
+        var waitingCard = Self.post(950, by: Self.loupe)
+        waitingCard.call = "call_5"
+        var nobodyCard = Self.post(951, by: Self.loupe)
+        nobodyCard.call = "call_6"
+        func agentPost(_ m: Message) -> some View {               // as a thread draws it: core's words, then the card
+            VStack(alignment: .leading, spacing: Space.s) {
+                HStack(spacing: Space.s) {
+                    Avatar(member: Self.loupe, size: 28)
+                    Text("Loupe").font(.subheadline.weight(.semibold))
+                    Text("AGENT").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                Text("📞 Loupe started a call")
+                CallCard(message: m, call: m.call ?? "")
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
+        }
+        let needsRow = NeedsRecordRow(record: NeedRecord(id: "core/calls/call_5", state: "blocked", title: "@loupe started a call in “v1”",
+                                                         msg: "Join it from its card in the thread.",
+                                                         action: NeedAction(label: "Join", open: "pointman://thread/21421?post=950"),
+                                                         version: 1, updatedAt: Date().timeIntervalSince1970 - 42)) { _ in }
         let picking = Binding.constant(false)
         let shots: [(String, CGSize, AnyView)] = [
             ("button-call", CGSize(width: 220, height: 80), AnyView(CallButton(thread: 17032, posts: posts, picking: picking).buttonStyle(.bordered))),
@@ -295,6 +417,9 @@ final class CallStartTests: XCTestCase {
             ("card-live", CGSize(width: 480, height: 220), AnyView(CallCard(message: card, call: "call_3"))),
             ("card-ended", CGSize(width: 480, height: 640), AnyView(endedPost.frame(maxHeight: .infinity, alignment: .top))),
             ("bar-sidebar", CGSize(width: 280, height: 240), AnyView(VStack { Spacer(); CallBar(place: .sidebar) })),
+            ("agent-waiting", CGSize(width: 480, height: 300), AnyView(agentPost(waitingCard))),
+            ("agent-nobody", CGSize(width: 480, height: 220), AnyView(agentPost(nobodyCard))),
+            ("agent-needs", CGSize(width: 440, height: 150), AnyView(needsRow.frame(maxHeight: .infinity, alignment: .top))),
         ]
         for dark in [false, true] {
             calls.mineId = nil

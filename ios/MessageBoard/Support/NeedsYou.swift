@@ -98,6 +98,7 @@ struct NeedsYouRow: View {
 /// agent's face when it's an agent's. Shared with the Mac.
 struct NeedsRecordRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(AppModel.self) private var model: AppModel?
     let record: NeedRecord
     /// its button pressed: the link it opens (nil: the button isn't drawn)
     var open: ((URL) -> Void)? = nil
@@ -153,11 +154,15 @@ struct NeedsRecordRow: View {
         }
     }
 
-    /// the one button: a terminal's link opens that terminal, a page opens as links do
+    /// the one button: a terminal's link opens that terminal, a page opens as links do; an agent's call's Join joins it
+    /// too, beside its card (VOICE-25)
     @ViewBuilder private var buttonView: some View {
         if let button {
-            Button { open?(button.url) } label: {
-                Label(button.label, systemImage: record.opensTerminal ? "apple.terminal" : "arrow.up.right.square")
+            Button {
+                open?(button.url)
+                if let call = record.call, let model { CallToggle.join(call, model: model) }
+            } label: {
+                Label(button.label, systemImage: record.call != nil ? "phone.fill" : record.opensTerminal ? "apple.terminal" : "arrow.up.right.square")
                     .labelStyle(.titleAndIcon).lineLimit(1)
             }
             .buttonStyle(.bordered).controlSize(.small).fixedSize().clickable()

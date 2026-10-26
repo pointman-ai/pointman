@@ -17,6 +17,8 @@ struct Member: Codable, Hashable, Identifiable {
     var avatar: FileRef? = nil
     /// a robot that's an extension's own account: the extension's id (EXT-83)
     var extensionId: String? = nil
+    /// an agent's: the machine its node runs it on (VOICE-23: a call takes agents from any machine)
+    var machine: String? = nil
 
     var isAgent: Bool { kind == "agent" }
     /// automated, not an LLM (EXT-83; James, thread 6914 [21169]): core's @board, a machine's node (@mac), an
@@ -615,6 +617,13 @@ struct NeedRecord: Codable, Hashable, Identifiable {
 
     /// a terminal's link, when its button opens one
     var opensTerminal: Bool { button.map { AppModel.terminalID(in: $0.url) != nil } ?? false }
+
+    /// the call an agent started, waiting for a person (`core/calls/call_N`, VOICE-25): its Join joins it as well as
+    /// opening its card
+    var call: String? {
+        guard id.hasPrefix("core/calls/call_") else { return nil }
+        return String(id.dropFirst("core/calls/".count))
+    }
 
     /// "Blocked", "Error", "Done"
     var stateLabel: String {

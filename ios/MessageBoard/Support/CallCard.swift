@@ -97,11 +97,17 @@ enum CallWords {
         return call.members.count == 1 ? "1 in the call" : "\(call.members.count) in the call"
     }
 
+    /// an agent's call with nobody in it yet: "Loupe is waiting for someone to join, up to 10 min"
+    @MainActor static func waiting(_ call: CallLook, model: AppModel?) -> String {
+        let who = call.startedBy.map { name($0, model: model) } ?? "The agent"
+        return "\(who) is waiting for someone to join, up to 10 min"
+    }
+
     /// why it ended, as the card says it
     @MainActor static func ended(_ call: CallLook, model: AppModel?) -> String {
         switch call.endReason {
         case "ended": call.endedBy.map { $0 == model?.me?.handle ? "ended by you" : "ended by \(name($0, model: model))" } ?? "ended"
-        case "empty": "everyone left"
+        case "empty": call.personJoined ? "everyone left" : "nobody joined"     // an agent's call nobody came to (VOICE-25)
         case "error": call.joined.isEmpty ? "couldn't start" : "stopped: its machine couldn't keep it"
         case "shutdown": "its machine stopped"
         default: "ended"
@@ -169,8 +175,12 @@ struct CallCard: View {
                 }
             } else {
                 HStack(spacing: Space.s) {
-                    CallFaceRow(faces: look.members, waiting: look.agents, speaking: mine ? calls?.speaking ?? [] : [])
-                    if !look.members.isEmpty {
+                    CallFaceRow(faces: look.members, waiting: look.asked, speaking: mine ? calls?.speaking ?? [] : [])
+                    if look.waiting {                                   // an agent's call, no person in it yet (VOICE-25)
+                        Text(CallWords.waiting(look, model: model))
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            .accessibilityIdentifier("call-card-waiting")
+                    } else if !look.members.isEmpty {
                         Text(CallWords.speaking(look, mine ? calls?.speaking ?? [] : [], model: model))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -248,7 +258,7 @@ struct CallBar: View {
                     }
                     Text(call.phase == .starting ? "Starting…" : CallWords.speaking(call, calls.speaking, model: model))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    CallFaceRow(faces: call.members, waiting: call.agents, speaking: calls.speaking, size: 24, most: 5)
+                    CallFaceRow(faces: call.members, waiting: call.asked, speaking: calls.speaking, size: 24, most: 5)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
