@@ -29,7 +29,7 @@ def received(ws, limit=100) -> dict:
     return {k: v for k, v in got.items() if k != "t"}
 
 
-def far_call(core, agents=("cairn",)) -> str:
+def far_call(core, agents=("cairn",)) -> str:  # noqa: F811
     """A live call on studio, its agents on nixos (cairn's registry machine)."""
     on_node(core["data"], "cairn", "nixos", "~/cairn")
     cid = start(core, thread(core), machine={"value": "studio"},
