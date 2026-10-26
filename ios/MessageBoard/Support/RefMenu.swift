@@ -125,3 +125,25 @@ struct RefMenuItems: View {
         }
     }
 }
+
+/// Links in a sheet or a popover go where they say with it out of the way first, rather than opening behind it: a
+/// post's links (openURL) and RefLinks (closeCardSheet) alike (MB-660).
+struct LinksLeaveSheet: ViewModifier {
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.openURL, OpenURLAction { url in
+                dismiss()
+                openURL(url)
+                return .handled
+            })
+            .environment(\.closeCardSheet) { dismiss() }
+    }
+}
+
+extension View {
+    /// its links leave the sheet or popover it's in (LinksLeaveSheet)
+    func linksLeaveSheet() -> some View { modifier(LinksLeaveSheet()) }
+}

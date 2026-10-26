@@ -467,8 +467,6 @@ struct RunStep: Hashable {
 /// run history, 57e774e). Kept current while it's open.
 struct RunHistory: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.openURL) private var openURL
-    @Environment(\.dismiss) private var dismiss
     let run: Int
     let name: String
     /// the agent's, so its name opens its profile (MB-660)
@@ -526,12 +524,7 @@ struct RunHistory: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        // a link in it goes where it says, the popover (a sheet on the iPhone) out of its way first
-        .environment(\.openURL, OpenURLAction { url in
-            dismiss()
-            openURL(url)
-            return .handled
-        })
+        .linksLeaveSheet()        // a link in it goes where it says, the popover (a sheet on the iPhone) out of the way
         #if os(macOS)
         .frame(width: 380, height: 420)
         #else
