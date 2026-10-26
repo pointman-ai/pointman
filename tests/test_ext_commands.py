@@ -89,11 +89,13 @@ def test_no_extension_is_called_agents(tmp_path):
 def test_no_extension_takes_the_name_of_one_of_cores_own_kinds(tmp_path):
     """Core's own commands to a node are <family>.<verb> jobs, as an extension's are: an extension called secret or
     pane would have them among its commands, and its slash verbs and buttons would send them, as whoever used them
-    (EXT-96). Each family POST /jobs hides, each a node runs itself, and the node's own (calls, files, health)."""
+    (EXT-96). Each family POST /jobs hides, each a node runs itself, and the node's own (calls, files, health, sign-ins,
+    installs)."""
     from messageboard.server import terminals
     from messageboard.server.v1.jobs import HIDDEN
 
-    for family in (*HIDDEN, *terminals.CORE_KINDS, "call.", "client.", "docs.", "file.", "health.", "mcp."):
+    for family in (*HIDDEN, *terminals.CORE_KINDS, "call.", "client.", "credential.", "docs.", "extension.", "file.",
+                   "health.", "mcp."):
         ext = family.removesuffix(".") if family.endswith(".") else f"{family}x"
         with pytest.raises((manifest.ManifestError, ValueError), match="core's own"):
             load(TALLY.replace('id = "tally"', f'id = "{ext}"').replace("tally.", f"{ext}."), tmp_path)

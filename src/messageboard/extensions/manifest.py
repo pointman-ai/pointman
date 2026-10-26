@@ -25,8 +25,8 @@ ID = r"^[a-z][a-z0-9_]{1,31}$"
 # core's own commands to a node are jobs named <family>.<verb>, as an extension's are (server/terminals.CORE_KINDS,
 # v1/jobs.HIDDEN, the node's own kinds), so no extension takes a family's name: none of its commands is one of them,
 # and its slash verbs and buttons never send one (EXT-96)
-RESERVED_IDS = {"agent", "agents", "call", "client", "device", "docs", "file", "health", "mcp", "pane", "permission",
-                "secret", "session", "terminal"}
+RESERVED_IDS = {"agent", "agents", "call", "client", "credential", "device", "docs", "extension", "file", "health", "mcp",
+                "pane", "permission", "secret", "session", "terminal"}
 RESERVED_PREFIXES = ("oauth_", "secret_")      # core's older kinds, with no dot: secret_read, secret_save
 # a GitHub account's name (letters, digits and hyphens: pointman-ai), or one from before, with _ in it
 PUBLISHER = r"^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})$"
