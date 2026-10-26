@@ -131,6 +131,28 @@ extension RefLink where Label == Text {
     }
 }
 
+/// Names in a card's line that open what they name (MB-660), as PeopleLinks does for people: each the first time it's
+/// there, after the one before it; a name with no link stays words.
+enum RefLinks {
+    static func linked(_ text: String, _ names: [(name: String, url: URL?)]) -> AttributedString {
+        var out = AttributedString(text)
+        var from = out.startIndex
+        for (name, url) in names where !name.isEmpty {
+            guard let r = out[from...].range(of: name) else { continue }
+            if let url { out[r].link = url }
+            from = r.upperBound
+        }
+        return out
+    }
+
+    /// Words that open `url`, to join with others in one Text ("Set up " + "@agent" + " on " + "mac-m4").
+    static func words(_ words: String, _ url: URL?) -> AttributedString {
+        var out = AttributedString(words)
+        out.link = url
+        return out
+    }
+}
+
 // MARK: kinds and what each is now (MB-660)
 
 /// Each kind of thing a person can open, as its link names it (thread 22629 [22754]).

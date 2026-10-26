@@ -69,26 +69,23 @@ struct SpawnCard: View {
         }
     }
 
-    /// "claude on mac-m4"
-    private var what: String? {
-        let words = [info.label ?? info.type, info.machine.map { "on \($0)" }].compactMap { $0 }
-        return words.isEmpty ? nil : words.joined(separator: " ")
-    }
-
     private var task: String? { info.task.flatMap { $0.isEmpty || despawned ? nil : $0 } }
     private var note: String? { info.note.flatMap { $0.isEmpty ? nil : $0 } }
     private var folds: Bool { task != nil || note != nil || info.dir != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xs) {
-            Button {
-                withAnimation(.snappy(duration: 0.2)) { open.toggle() }
-            } label: {
-                line
+            if folds {
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) { open.toggle() }
+                } label: {
+                    line
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(open ? "Folds the task away" : "Shows what it was spawned to do")
+            } else {
+                line                                         // nothing to fold: its links still take their taps (MB-660)
             }
-            .buttonStyle(.plain)
-            .allowsHitTesting(folds)
-            .accessibilityHint(folds ? (open ? "Folds the task away" : "Shows what it was spawned to do") : "")
             if info.status == "failed", let note {
                 Text(note).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
             }
@@ -110,12 +107,19 @@ struct SpawnCard: View {
                 }
             }
             .layoutPriority(3)
-            if let what {
+            if let kind = info.label ?? info.type {
                 dot
-                Text(what).foregroundStyle(.secondary).lineLimit(1).layoutPriority(1)
+                Text(kind).foregroundStyle(.secondary).lineLimit(1).layoutPriority(1)
+            }
+            if let machine = info.machine {                  // where it runs, with its state (MB-660)
+                if info.label ?? info.type == nil { dot }
+                Text("on").foregroundStyle(.secondary).lineLimit(1)
+                RefChip(model.look(machine: machine), url: Ref.machine(machine), small: true).layoutPriority(1)
             }
             dot
-            (Text(Image(systemName: state.icon)) + Text(" " + state.text))
+            // the people its setup waits on open their profiles (MB-660)
+            (Text(Image(systemName: state.icon)) + Text(PeopleLinks.linked(" " + state.text,
+                                                                           (info.setup?.who ?? []).map { ($0, String($0.drop { $0 == "@" })) })))
                 .foregroundStyle(state.color).lineLimit(1).layoutPriority(3)
             if let by = info.by {
                 RefLink(Ref.member(by)) { Text("by @\(by)").foregroundStyle(.tertiary).lineLimit(1) }
@@ -140,8 +144,8 @@ struct SpawnCard: View {
             if let note, info.status != "failed" {
                 Text(note).font(.caption).foregroundStyle(info.status == "failed" ? Tone.warm : .secondary)
             }
-            if let task {
-                Text(task).font(.caption).textSelection(.enabled)
+            if let task {                                    // its refs, @names, posts and links open (MB-660)
+                Text(TextMemo.attributed(task)).font(.caption).textSelection(.enabled)
             }
             if let dir = info.dir {
                 Text(dir).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)

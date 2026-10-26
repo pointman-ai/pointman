@@ -103,6 +103,11 @@ enum CallWords {
         return "\(who) is waiting for someone to join, up to 10 min"
     }
 
+    /// A line of these words with each person in it a link to their profile (MB-660); you stay words.
+    @MainActor static func linked(_ line: String, _ handles: [String], model: AppModel?) -> AttributedString {
+        PeopleLinks.linked(line, handles.map { (name($0, model: model), $0 == model?.me?.handle ? nil : $0) })
+    }
+
     /// why it ended, as the card says it
     @MainActor static func ended(_ call: CallLook, model: AppModel?) -> String {
         switch call.endReason {
@@ -134,8 +139,11 @@ struct CallCard: View {
 
     /// a post shown in the call: says so, over its blocks
     private var shown: some View {
-        Label("Shown in the call", systemImage: "phone").font(.caption).foregroundStyle(.secondary)
-            .accessibilityIdentifier("call-shown")
+        RefLink(Ref.call(call)) {                     // the call: its view where you're in it, else its card (MB-660)
+            Label("Shown in the call", systemImage: "phone").font(.caption).foregroundStyle(.secondary)
+        }
+        .help("Open the call")
+        .accessibilityIdentifier("call-shown")
     }
 
     private func card(_ look: CallLook) -> some View {
@@ -157,10 +165,13 @@ struct CallCard: View {
                     case .ended:
                         Image(systemName: "phone").foregroundStyle(.secondary)
                         Text("Call ended").font(.subheadline.weight(.semibold))
-                        Text("· \(look.spoken()) · \(CallWords.ended(look, model: model))").font(.subheadline).foregroundStyle(.secondary)
+                        Text(CallWords.linked("· \(look.spoken()) · \(CallWords.ended(look, model: model))", [look.endedBy].compactMap { $0 },
+                                              model: model))
+                            .font(.subheadline).foregroundStyle(.secondary)
                     }
-                    if look.phase != .ended, let machine = look.machine {
-                        Text("on \(machine)").font(.caption).foregroundStyle(.secondary)
+                    if look.phase != .ended, let machine = look.machine {   // its machine, with its state (MB-660)
+                        Text("on").font(.caption).foregroundStyle(.secondary)
+                        RefChip(model.look(machine: machine), url: Ref.machine(machine), small: true)
                     }
                 }
                 .lineLimit(1)
@@ -169,7 +180,8 @@ struct CallCard: View {
                 if !look.joined.isEmpty {
                     HStack(spacing: Space.s) {
                         CallFaceRow(faces: look.joined.map { CallLook.Member(handle: $0) }, size: 22)
-                        Text("\(CallWords.names(look.joined, model: model)) \(look.joined.count == 1 && look.joined[0] != model.me?.handle ? "was" : "were") in")
+                        Text(CallWords.linked("\(CallWords.names(look.joined, model: model)) \(look.joined.count == 1 && look.joined[0] != model.me?.handle ? "was" : "were") in",
+                                              look.joined, model: model))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
                 }
@@ -177,11 +189,12 @@ struct CallCard: View {
                 HStack(spacing: Space.s) {
                     CallFaceRow(faces: look.members, waiting: look.asked, speaking: mine ? calls?.speaking ?? [] : [])
                     if look.waiting {                                   // an agent's call, no person in it yet (VOICE-25)
-                        Text(CallWords.waiting(look, model: model))
+                        Text(CallWords.linked(CallWords.waiting(look, model: model), [look.startedBy].compactMap { $0 }, model: model))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                             .accessibilityIdentifier("call-card-waiting")
                     } else if !look.members.isEmpty {
-                        Text(CallWords.speaking(look, mine ? calls?.speaking ?? [] : [], model: model))
+                        Text(CallWords.linked(CallWords.speaking(look, mine ? calls?.speaking ?? [] : [], model: model),
+                                              look.members.map(\.handle), model: model))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
