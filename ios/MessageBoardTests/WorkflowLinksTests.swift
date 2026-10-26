@@ -105,7 +105,7 @@ final class WorkflowLinksTests: XCTestCase {
         XCTAssertEqual(run.title, "Nightly digest")
         XCTAssertEqual(run.lastRun, "waiting")
         XCTAssertEqual(run.tone, "workflow")
-        XCTAssertFalse(run.saysOff)
+        XCTAssertNil(run.stateWord, "neither on nor off")
         XCTAssertEqual(run.words, "last run waiting")
         XCTAssertNil(WorkflowStates.shared.look(for: URL(string: "pointman://workflow/flow_20")!), "the workflow alone: not known")
     }
@@ -114,7 +114,7 @@ final class WorkflowLinksTests: XCTestCase {
         let s = try BoardV1.decode(Components.Schemas.WorkflowSummary.self,
                                    from: Data(#"{"id": {"value": "flow_4"}, "name": "ci-failed", "title": "", "on": false}"#.utf8))
         XCTAssertEqual(WorkflowLook(s)?.title, "ci-failed")
-        XCTAssertEqual(WorkflowLook(s)?.saysOff, true)
+        XCTAssertEqual(WorkflowLook(s)?.stateWord, "off")
     }
 
     /// An older core: a text's ref with no object, no summaries. The written id still links, and its pill shows it as
