@@ -24354,7 +24354,7 @@
       "description": "ReportCallShareResponse"
      }
     },
-    "summary": "Its node's only: final captions, in order, kept for the transcript. A share's first frame reached the call's node, or the node ended it (no frame within 15 s of call.share, or its device stopped sending): only the call's node.",
+    "summary": "A share's first frame reached the call's node, or the node ended it (no frame within 15 s of call.share, or its device stopped sending): only the call's node.",
     "tags": [
      "CallService"
     ]
@@ -24501,7 +24501,7 @@
       "description": "CaptionCallResponse"
      }
     },
-    "summary": "",
+    "summary": "Its node's only: final captions, in order, kept for the transcript.",
     "tags": [
      "CallService"
     ]

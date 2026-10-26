@@ -286,7 +286,7 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `PATCH /v1/workspaces/{workspace}/calls/{call}/members/{member}`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/members/{member}/patch(updateCallMember)`.
     func updateCallMember(_ input: Operations.UpdateCallMember.Input) async throws -> Operations.UpdateCallMember.Output
-    /// Its node's only: final captions, in order, kept for the transcript. A share's first frame reached the call's node, or the node ended it (no frame within 15 s of call.share, or its device stopped sending): only the call's node.
+    /// A share's first frame reached the call's node, or the node ended it (no frame within 15 s of call.share, or its device stopped sending): only the call's node.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}/shares:report`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/shares:report/post(reportCallShare)`.
@@ -301,7 +301,7 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}/shares:stop`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/shares:stop/post(stopCallShare)`.
     func stopCallShare(_ input: Operations.StopCallShare.Input) async throws -> Operations.StopCallShare.Output
-    ///
+    /// Its node's only: final captions, in order, kept for the transcript.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:caption`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:caption/post(captionCall)`.
@@ -2206,7 +2206,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Its node's only: final captions, in order, kept for the transcript. A share's first frame reached the call's node, or the node ended it (no frame within 15 s of call.share, or its device stopped sending): only the call's node.
+    /// A share's first frame reached the call's node, or the node ended it (no frame within 15 s of call.share, or its device stopped sending): only the call's node.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}/shares:report`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/shares:report/post(reportCallShare)`.
@@ -2251,7 +2251,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    ///
+    /// Its node's only: final captions, in order, kept for the transcript.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:caption`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:caption/post(captionCall)`.

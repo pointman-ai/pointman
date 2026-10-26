@@ -389,6 +389,18 @@
       "typed": true
     },
     {
+      "name": "call-shares",
+      "usage": "/call-shares start --call <call id> --title <a title> [flags] · /call-shares stop --call <call id> --share <callshare id> · /call-shares report --call <call id> --share <callshare id> [flags]",
+      "summary": "call-shares: start, stop, report",
+      "verbs": [
+        "start",
+        "stop",
+        "report"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
       "name": "config",
       "usage": "/config get [flags] · /config update [flags]",
       "summary": "config: get, update",

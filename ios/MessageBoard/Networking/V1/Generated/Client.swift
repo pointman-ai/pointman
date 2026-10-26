@@ -3909,7 +3909,7 @@ internal struct Client: APIProtocol {
             }
         )
     }
-    /// Its node's only: final captions, in order, kept for the transcript. A share's first frame reached the call's node, or the node ended it (no frame within 15 s of call.share, or its device stopped sending): only the call's node.
+    /// A share's first frame reached the call's node, or the node ended it (no frame within 15 s of call.share, or its device stopped sending): only the call's node.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}/shares:report`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}/shares:report/post(reportCallShare)`.
@@ -4125,7 +4125,7 @@ internal struct Client: APIProtocol {
             }
         )
     }
-    ///
+    /// Its node's only: final captions, in order, kept for the transcript.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace}/calls/{call}:caption`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace}/calls/{call}:caption/post(captionCall)`.
