@@ -142,6 +142,17 @@ fn grey_of(jpeg: &[u8]) -> Grey {
     Picture::decode(jpeg).unwrap().grey()
 }
 
+/// Which of `pages` a frame an agent was given shows: the one its 1280 px grey copy is nearest (it went through two
+/// JPEGs, so it never matches any exactly).
+fn which(jpeg: &[u8], pages: &[&Picture]) -> usize {
+    let shown = grey_of(jpeg);
+    let apart = |p: &Picture| {
+        let g = p.clone_shrunk().grey();
+        shown.px.iter().zip(&g.px).map(|(a, b)| u64::from(a.abs_diff(*b))).sum::<u64>()
+    };
+    (0..pages.len()).min_by_key(|i| apart(pages[*i])).unwrap()
+}
+
 // ------------------------------------------------------------------ the seen rule
 
 /// A screen changed when only its text did is seen as changed (voicelab [22582]: a 9×8 hash calls a failing test 3
@@ -220,11 +231,9 @@ fn a_turn_gets_the_frame_showing_as_they_finished_and_each_agent_gets_it_once() 
     let (caption, size) = &got[0];
     assert!(caption.starts_with("[james's screen, \"Display 1\" (share_1), as they spoke at "), "{caption}");
     assert_eq!(*size, Some((1280, 720)));
-    // the 2000 frame: what it shows is the second page's
-    let shown = grey_of(turn[0].jpeg.as_ref().unwrap());
-    let want = pages[1].clone_shrunk();
-    assert!(!shown.tiles_moved(&want.grey()), "the frame at 2000");
-    assert!(shown.tiles_moved(&pages[2].clone_shrunk().grey()));
+    // the 2000 frame: what it shows is the second page
+    let all: Vec<&Picture> = pages.iter().collect();
+    assert_eq!(which(turn[0].jpeg.as_ref().unwrap(), &all), 1, "the frame at 2000");
 
     // the same frame again: a line; another agent: its own frame
     assert_eq!(read(&sight.turn(7, &store, Some(2900), t0 + EVERY * 2)), [(SEEN.to_string(), None)]);
@@ -234,7 +243,7 @@ fn a_turn_gets_the_frame_showing_as_they_finished_and_each_agent_gets_it_once() 
     // the newest when the turn has no times (a greeting)
     let greet = sight.turn(9, &store, None, t0);
     assert!(read(&greet)[0].0.contains(" at "), "{:?}", read(&greet));
-    assert!(!grey_of(greet[0].jpeg.as_ref().unwrap()).tiles_moved(&pages[2].clone_shrunk().grey()));
+    assert_eq!(which(greet[0].jpeg.as_ref().unwrap(), &all), 2, "the newest");
 }
 
 /// A frame that moved goes at most once every 2 s for each share and agent; one that didn't move never does.
@@ -321,7 +330,8 @@ fn look_gives_the_newest_frames_and_a_region_up_close() {
     assert!(got[0].caption.starts_with("[james's screen, \"Display 1\" (share_1), at "), "{}", got[0].caption);
     let shown = grey_of(got[0].jpeg.as_ref().unwrap());
     assert_eq!((shown.w, shown.h), (1280, 720));
-    assert!(!shown.tiles_moved(&page(&text(9)).clone_shrunk().grey()), "the newest");
+    let (older, newest) = (page(&text(5)), page(&text(9)));
+    assert_eq!(which(got[0].jpeg.as_ref().unwrap(), &[&older, &newest]), 1, "the newest");
     assert_eq!(sight.look(7, Some(&store), None, None, t0 + Duration::from_secs(1)), Err(TOO_SOON.to_string()));
 
     // a quarter of the bottom right, at the frame's own pixels

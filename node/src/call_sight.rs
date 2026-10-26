@@ -225,8 +225,10 @@ impl Picture {
     pub fn grey(&self) -> Grey {
         let px = self
             .rgb
-            .chunks_exact(3)
-            .map(|p| ((299 * u32::from(p[0]) + 587 * u32::from(p[1]) + 114 * u32::from(p[2]) + 500) / 1000) as u8)
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|[r, g, b]| ((299 * u32::from(*r) + 587 * u32::from(*g) + 114 * u32::from(*b) + 500) / 1000) as u8)
             .collect();
         Grey { w: self.w, h: self.h, px }
     }

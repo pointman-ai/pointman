@@ -214,7 +214,7 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
     let _ = vault;
     // a live session in a call (VOICE-33): its `look` is the node's own, listed after core's tools
     let in_call = ctx.sight.as_ref().zip(headers.get("x-mb-session")).filter(|(s, id)| s.in_call(id).is_some());
-    let rpc = in_call.as_ref().and_then(|_| body.as_deref()).and_then(|b| serde_json::from_str::<Rpc>(b.get()).ok());
+    let rpc = in_call.as_ref().and(body.as_deref()).and_then(|b| serde_json::from_str::<Rpc>(b.get()).ok());
     if let (Some((sight, session)), Some(rpc)) = (&in_call, &rpc) {
         if rpc.method.as_deref() == Some("tools/call") && rpc.params["name"] == crate::call_sight::LOOK {
             let got = match crate::call_sight::look_args(&rpc.params["arguments"]) {
