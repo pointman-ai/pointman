@@ -327,10 +327,10 @@ final class WorkflowStates {
     }
 }
 
-/// A workflow as a chip on its own (Needs you's cards, the Workflows list's rows): as its pill in a post draws it, the
-/// glyph, its title and its marks in a capsule of its tint. With a link it opens it.
+/// A workflow as a chip on its own (Needs you's cards, the Workflows list's rows): every reference's chip (RefChip, loupe
+/// 22629 [22780]: one chip look for every kind) with what the workflow is now; its words as written while the app doesn't
+/// know it. With a link it opens it.
 struct WorkflowChip: View {
-    @Environment(\.colorScheme) private var scheme
     let look: WorkflowLook?
     /// what to show when the app doesn't know it yet: its name or id as written
     let written: String
@@ -338,46 +338,6 @@ struct WorkflowChip: View {
     var url: URL? = nil
 
     var body: some View {
-        if let url {
-            RefLink(url) { chip }
-                .help(help)
-        } else {
-            chip
-        }
-    }
-
-    private var chip: some View {
-        let dark = scheme == .dark
-        let tint = PillText.color(look?.tone ?? "workflow", dark: dark)
-        return HStack(spacing: 4) {
-            Image(systemName: "arrow.triangle.branch").font(.callout.weight(.semibold))
-            Text(look?.title ?? written).font(.body.weight(.medium)).lineLimit(1)
-            if let word = look?.stateWord {
-                Text(word).font(.caption.weight(.semibold)).foregroundStyle(tint.opacity(0.8))
-            }
-            if look?.draft == true { mark(WorkflowLook.draftMark, dark: dark) }
-            if let run = look?.run { mark(run, dark: dark) }
-        }
-        .foregroundStyle(tint)
-        .padding(.horizontal, 8).padding(.vertical, 2)
-        .background(Capsule().fill(tint.opacity(0.16)))
-        .overlay(Capsule().stroke(tint.opacity(0.35), lineWidth: 0.75))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Workflow \(look?.title ?? written)" + (look.map { ", " + $0.words } ?? ""))
-        .accessibilityIdentifier("workflow-chip-\(look?.name ?? written)")
-    }
-
-    @ViewBuilder private func mark(_ m: WorkflowLook.Mark, dark: Bool) -> some View {
-        let image = Image(systemName: m.icon).font(.caption.weight(.heavy)).foregroundStyle(PillText.color(m.tone, dark: dark))
-        if m.spins {
-            image.symbolEffect(.variableColor.iterative, options: .repeating)
-        } else {
-            image
-        }
-    }
-
-    private var help: String {
-        guard let look else { return "Open the workflow" }
-        return "\(look.title): \(look.words)"
+        RefChip(look.map { RefLook($0) } ?? RefLook(.workflow, written), url: url)
     }
 }
