@@ -485,8 +485,8 @@ final class WorkflowGraphTests: XCTestCase {
         XCTAssertNil(WorkflowValueLinks.url("flow_3"))                  // refflow's workflow chips have those
         XCTAssertNil(WorkflowValueLinks.url("run_x"))
         let joined = WorkflowValueLinks.linked("← j.merged: run_813 · @loupe asked run_814")
-        XCTAssertEqual(joined.runs.compactMap(\.link), [Ref.run("run_813"), Ref.member("loupe"), Ref.run("run_814")])
-        XCTAssertEqual(WorkflowValueLinks.linked("= james", handle: true).runs.compactMap(\.link), [Ref.member("james")])
+        XCTAssertEqual(joined.runs.compactMap { $0.link }, [Ref.run("run_813"), Ref.member("loupe"), Ref.run("run_814")])
+        XCTAssertEqual(WorkflowValueLinks.linked("= james", handle: true).runs.compactMap { $0.link }, [Ref.member("james")])
         XCTAssertTrue(WorkflowValueLinks.linked("= #eng", handle: true).runs.allSatisfy { $0.link == nil })
         XCTAssertTrue(WorkflowValueLinks.linked("= james").runs.allSatisfy { $0.link == nil })   // not a handle field
     }

@@ -1471,9 +1471,6 @@ struct TerminalLiveBanner: View {
             }
             if session.isOpen {
                 Button("End") { session.close() }.buttonStyle(.bordered).clickable()
-                    .refTargets(session.target.title, session.target.named.compactMap { n in      // ⌥⌘L (MB-660)
-                        n.url.map { RefTarget(n.name, $0, symbol: RefTargets.symbol($0)) }
-                    }, level: .header)
                     .accessibilityHint("Closes the terminal")
                     .accessibilityIdentifier("terminal-end")
             } else if show != nil {
@@ -1482,6 +1479,9 @@ struct TerminalLiveBanner: View {
         }
         .padding(.horizontal, Space.m).padding(.vertical, Space.s)
         .statusCard(session.isOpen ? Tone.done : Color.primary, quiet: !session.isOpen)
+        .refTargets(session.target.title, session.target.named.compactMap { n in       // ⌥⌘L: its agent and machine (MB-660)
+            n.url.map { RefTarget(n.name, $0, symbol: RefTargets.symbol($0)) }
+        }, level: .header)
         .accessibilityElement(children: .contain)          // no id here: a container's would hide its buttons'
 
     }

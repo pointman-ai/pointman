@@ -701,9 +701,9 @@ final class PaneTraceTests: XCTestCase {
         XCTAssertEqual(Ref.run("run_5220").absoluteString, "pointman://run/run_5220")
 
         let made = PaneTrace.Span(id: "r:7", kind: .run, name: "Run 7", agent: "pm-cli", start: 0, state: .ok, machine: "mac-m4")
-        XCTAssertEqual(made.named.map(\.name), ["@pm-cli", "mac-m4"])
+        XCTAssertEqual(made.named.map { $0.name }, ["@pm-cli", "mac-m4"])
         let line = RefLinks.linked(TraceText.kind(made), made.named)
-        XCTAssertEqual(line.runs.compactMap(\.link), [Ref.member("pm-cli"), Ref.machine("mac-m4")])
+        XCTAssertEqual(line.runs.compactMap { $0.link }, [Ref.member("pm-cli"), Ref.machine("mac-m4")])
 
         let agent = PaneTrace.Span(id: "a:pm-cli", kind: .agent, name: "@pm-cli", agent: "pm-cli", start: 0, state: .ok)
         XCTAssertEqual(agent.link, Ref.member("pm-cli"))
@@ -713,8 +713,8 @@ final class PaneTraceTests: XCTestCase {
 
         var trace = PaneTrace(title: "Security check", state: .done, totals: .init(), spans: [agent, made], thread: "thr_17856")
         XCTAssertEqual(trace.threadNumber, 17856)
-        XCTAssertEqual(trace.titleLinked.runs.compactMap(\.link), [Ref.thread(17856)])
-        XCTAssertEqual(trace.refs.map(\.url), [Ref.thread(17856), Ref.member("pm-cli"), Ref.machine("mac-m4")])
+        XCTAssertEqual(trace.titleLinked.runs.compactMap { $0.link }, [Ref.thread(17856)])
+        XCTAssertEqual(trace.refs.map { $0.url }, [Ref.thread(17856), Ref.member("pm-cli"), Ref.machine("mac-m4")])
         trace.thread = "17856"
         XCTAssertEqual(trace.threadNumber, 17856)
         trace.thread = nil
