@@ -16,18 +16,16 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class ListRunEventsRequest(_message.Message):
-    __slots__ = ("workspace", "run", "after", "kinds", "page")
+    __slots__ = ("workspace", "run", "kinds", "page")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     RUN_FIELD_NUMBER: _ClassVar[int]
-    AFTER_FIELD_NUMBER: _ClassVar[int]
     KINDS_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
     workspace: _ids_pb2.WorkspaceId
     run: _ids_pb2.RunId
-    after: int
     kinds: _containers.RepeatedScalarFieldContainer[_traces_pb2.RunEvent.Kind]
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., run: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., after: _Optional[int] = ..., kinds: _Optional[_Iterable[_Union[_traces_pb2.RunEvent.Kind, str]]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., run: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., kinds: _Optional[_Iterable[_Union[_traces_pb2.RunEvent.Kind, str]]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListRunEventsResponse(_message.Message):
     __slots__ = ("events", "page")

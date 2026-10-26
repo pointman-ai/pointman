@@ -51,13 +51,14 @@ service TraceService {
 }
 
 message ListRunEventsRequest {
+  reserved 3;
+  reserved "after";
   WorkspaceId workspace = 1;
   RunId run = 2 [(buf.validate.field).required = true];
-  // Only those after this seq: how a reader follows on.
-  optional int64 after = 3 [(buf.validate.field).int64.gte = -1];
   // Only these kinds.
   repeated RunEvent.Kind kinds = 4 [(buf.validate.field).repeated = {max_items: 8, items: {enum: {defined_only: true, not_in: [0]}}}];
-  // At most 1000 a page; 200 unless you say.
+  // At most 1000 a page; 200 unless you say. page.after is a seq, the events after it (the `next` of the last page);
+  // any seq does, and -1 starts at the beginning: how a reader follows on.
   PageRequest page = 5;
 }
 message ListRunEventsResponse {
