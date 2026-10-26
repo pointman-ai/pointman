@@ -8,8 +8,8 @@ import SwiftUI
 // right-click has Pin, then Unpin. The Pinned panel lists core's pins newest first; J/K move, Return opens a pin (a
 // side pin's side thread beside its thread), ⌫ unpins the selected one, the selection on to the next; pin.added and
 // pin.removed from another device show in it at once. A core of its own: thread 7600 of 10 posts, 7605 with a side
-// thread. `KEYS_SMOKE_ONLY=pinned` runs just these; with KEYS_SMOKE_SHOTS set, mac-pinned-thread, mac-pinned-panel and
-// mac-pinned-undo, by day and by night.
+// thread. Its strip and its drag label say Pinned (MB-654). `KEYS_SMOKE_ONLY=pinned` runs just these; with KEYS_SMOKE_SHOTS
+// set, mac-pinned-thread, mac-pinned-panel, mac-pinned-moving and mac-pinned-undo, by day and by night.
 
 /// The stand-in core's pins, on the typed calls, and each act asked of it
 /// ("POST /v1/workspaces/ws_1/posts/post_7603:pin {"side":false}", "POST …/posts/post_7603:unpin").
@@ -190,6 +190,37 @@ enum PinnedCore {
     await settle(1.2)
     let rows = model.pins.list?.map(\.post) ?? []
     await shots("pinned-panel", window)
+
+    // 6b. its strip and its drag label say Pinned, not Inbox (MB-654), the window's title as it was: held by its strip
+    // over the thread's left half, the bar shown
+    let pinnedPanel = nav.panels.focused, configBefore = model.config
+    model.config = AppConfig(values: [AppConfig.barKey: .string("always")])
+    await settle(0.8)
+    let pinnedContent = nav.panels.tree.panel(pinnedPanel)?.content
+    var lit: PanelDirection?
+    if let from = nav.panels.moving.frames[pinnedPanel],
+       let other = nav.panels.tree.leaves.first(where: { $0.id != pinnedPanel && $0.content?.kind == .thread }),
+       let to = nav.panels.moving.frames[other.id] {
+        let start = CGPoint(x: from.minX + 60, y: from.minY + 12), end = CGPoint(x: to.minX + to.width * 0.25, y: to.midY)
+        for step in 0...12 {
+            let t = CGFloat(step) / 12
+            nav.panels.moving.drag(pinnedPanel, from: start, to: CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t))
+            await settle(0.016)
+        }
+        await settle(0.4)
+        lit = nav.panels.moving.landing?.side
+        await shots("pinned-moving", window)
+        nav.panels.moving.cancel()
+        nav.panels.moving.end()
+    }
+    model.config = configBefore
+    await settle(0.6)
+    check("pinned: the Pinned panel's strip and its drag label say Pinned, not Inbox (MB-654), the window's title as it was",
+          PanelTitles.label(pinnedContent, model: model) == "Pinned" && PanelTitles.title(pinnedContent, model: model) == "Inbox" && lit == .left,
+          "label \(PanelTitles.label(pinnedContent, model: model)), window's \(PanelTitles.title(pinnedContent, model: model)), held over \(lit.map { "\($0)" } ?? "nothing")")
+    nav.panels.focus(pinnedPanel)
+    nav.enterPanel()                                                // its list has the keys again, as openList left it
+    await settle(0.6)
     await press("j", window: window, gap: 0.3)
     await press("enter", window: window, gap: 0.3)
     await until(6) { nav.panels.focusedSide == SideRef(thread: 7600, root: 7605) }

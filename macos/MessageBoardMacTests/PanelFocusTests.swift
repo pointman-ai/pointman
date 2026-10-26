@@ -59,4 +59,15 @@ final class PanelFocusTests: XCTestCase {
         panels.placeTerminal("b")                                         // into the empty terminal panel
         XCTAssertEqual(panels.focusedPanel?.content?.session, "b")
     }
+
+    /// An Inbox panel's strip and drag label say its list (MB-654: Pinned's said Inbox); the window's title doesn't change.
+    func testAnInboxPanelsLabelIsItsList() {
+        let model = AppModel()
+        for list in PanelList.allCases {
+            XCTAssertEqual(PanelTitles.label(.list(list), model: model), list.title)
+            XCTAssertEqual(PanelTitles.title(.list(list), model: model), "Inbox", "the window's title as it was")
+        }
+        XCTAssertEqual(PanelTitles.label(.thread(1), model: model), PanelTitles.title(.thread(1), model: model))
+        XCTAssertEqual(PanelTitles.label(nil, model: model), "New panel")
+    }
 }
