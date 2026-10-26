@@ -348,11 +348,14 @@ struct RouteView: View {
         case .side(let thread, let root): SideThreadView(thread: thread, root: root)
         case .message(let id): MessageAttachmentsView(messageId: id)
         case .doc(let url): SafariView(url: url).ignoresSafeArea()
-        case .project(let key): ProjectScreen(key: key, open: { model.open(.item($0)) })
+        case .project(let key, _): ProjectScreen(key: key, open: { model.open(.item($0)) })
         case .item(let id): ProjectItemView(id: id)
         case .myWork: MyWorkView()
         case .roadmap: ProjectBoardView(roadmap: { model.open(.item($0)) })
-        case .node(let name): MachinePartsPage(machine: model.machine(ofNode: name))
+        case .machine(let name): MachinePartsPage(machine: model.machine(ofNode: name))
+        case .workflow(let workflow, let run): WorkflowLinkPage(workflow: workflow, run: run)
+        // where these live opens instead (AppModel.open, follow): never pushed
+        case .run, .ext, .pane, .call, .job, .approval, .needs, .terminal, .secret: EmptyView()
         }
     }
 }

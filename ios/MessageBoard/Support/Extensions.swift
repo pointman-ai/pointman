@@ -439,6 +439,62 @@ enum ExtensionList {
         items.count < 2 ? items.joined() : items.dropLast().joined(separator: ", ") + " and " + items.last!
     }
 
+    // MARK: what a row names, as links (MB-660)
+
+    /// `place` with each machine, agent and GitHub account it names opening it; the same words.
+    static func placeParts(_ e: BoardV1.Extension) -> [RefWords.Part] {
+        if let gitHub = GitHub.placeParts(e) { return gitHub }
+        if runsInCore(e) { return [.words(place(e))] }
+        if isBehaviour(e) {
+            let agents = agentRefs(e)
+            return agents.isEmpty ? [.words("Not on for any agent yet")] : [.words("On for ")] + RefWords.list(agents)
+        }
+        if isProfile(e) {
+            let at = installedOn(e), agents = agentRefs(e)
+            let on: [RefWords.Part] = at.isEmpty ? [.words("Not on a machine yet")] : [.words("On ")] + RefWords.list(machineRefs(at))
+            let from: [RefWords.Part] = agents.isEmpty ? [.words("no agent from it yet")]
+                : RefWords.list(agents) + [.words((agents.count == 1 ? " is" : " are") + " from it")]
+            return on + [.words(" · ")] + from
+        }
+        let at = installedOn(e)
+        return at.isEmpty ? [.words("Not on a machine yet")] : [.words("On ")] + RefWords.list(machineRefs(at))
+    }
+
+    /// `problem` with the machines it's failing on as links.
+    static func problemParts(_ e: BoardV1.Extension) -> [RefWords.Part]? {
+        let failing = (e.nodes ?? []).filter { $0.state == "failed" }.compactMap { $0.machine ?? $0.node }
+        if !failing.isEmpty { return [.words("Not working on ")] + RefWords.list(machineRefs(failing)) }
+        return problem(e).map { [.words($0)] }
+    }
+
+    /// `signedIn` with the machines yours works on as links.
+    static func signedInParts(_ e: BoardV1.Extension) -> [RefWords.Part]? {
+        guard let s = e.signIn, s.per == "person", s.signedIn else { return nil }
+        let on = s.machines ?? []
+        return on.isEmpty ? [.words("You're signed in")] : [.words("You're signed in on ")] + RefWords.list(machineRefs(on))
+    }
+
+    /// "Installed on studio, nixos; add it for the agents there?", each machine a link.
+    static func couldAddParts(_ machines: [String]) -> [RefWords.Part] {
+        var out: [RefWords.Part] = [.words("Installed on ")]
+        for (i, m) in machines.enumerated() {
+            if i > 0 { out.append(.words(", ")) }
+            out.append(.ref(m, Ref.machine(m)))
+        }
+        return out + [.words("; add it for the agents there?")]
+    }
+
+    /// A client's line on one machine, its machine a link: "mac-m4: yours (a Homebrew cask)".
+    static func clientParts(_ c: ClientOn) -> [RefWords.Part] {
+        let line = clientLine(c)
+        return [.ref(c.machine, Ref.machine(c.machine)), .words(String(line.dropFirst(c.machine.count)))]
+    }
+
+    static func machineRefs(_ names: [String]) -> [(String, URL)] { names.map { ($0, Ref.machine($0)) } }
+
+    /// its agents (a behaviour's, or a profile's), each "@handle" opening its profile
+    static func agentRefs(_ e: BoardV1.Extension) -> [(String, URL)] { (e.agents ?? []).map { ("@" + $0, Ref.member($0)) } }
+
     /// A symbol for a known extension, else one for what it adds.
     static func icon(_ e: BoardV1.Extension) -> String {
         if e.kind == "mcp" { return e.command != nil ? "terminal" : "globe" }      // as its row in Settings
@@ -531,7 +587,8 @@ struct ExtensionRow: View {
             ExtensionIcon(ext, card: card, size: ExtensionIcon.settingsSize)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(ext.name)
+                    RefLink(ext.name, Ref.ext(ext.id))                     // its page in the manager (MB-660)
+                        .settingRef(rowStop, Ref.ext(ext.id))
                     if let version = ExtensionList.version(ext) {          // what its machines run
                         Text(version).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
                     }
@@ -550,17 +607,17 @@ struct ExtensionRow: View {
                     Text("/spawn <name> --profile \(profile.id)").font(.caption.monospaced()).foregroundStyle(.secondary)
                         .textSelection(.enabled)
                 }
-                if let trouble = ExtensionList.problem(ext) {
-                    Text(trouble).font(.caption.weight(.medium)).foregroundStyle(Tone.needsYou)
+                if let trouble = ExtensionList.problemParts(ext) {
+                    RefWords(trouble, stop: rowStop + ".problem").font(.caption.weight(.medium)).foregroundStyle(Tone.needsYou)
                 }
                 if let pending {
                     Text(upgradeCard == nil ? "\(pending) waits for an owner's OK" : "\(pending) waits for your OK")
                         .font(.caption.weight(.medium)).foregroundStyle(Tone.warm)
                         .accessibilityIdentifier("extension-pending-\(ext.id)")
                 }
-                Text(ExtensionList.place(ext)).font(.caption).foregroundStyle(.secondary)
-                if let yours = ExtensionList.signedIn(ext) {
-                    Text(yours).font(.caption).foregroundStyle(.secondary)
+                RefWords(ExtensionList.placeParts(ext), stop: rowStop + ".place").font(.caption).foregroundStyle(.secondary)
+                if let yours = ExtensionList.signedInParts(ext) {
+                    RefWords(yours, stop: rowStop + ".signed-in").font(.caption).foregroundStyle(.secondary)
                 }
                 if let problem {
                     Text(problem).font(.caption).foregroundStyle(Tone.needsYou)
@@ -574,9 +631,10 @@ struct ExtensionRow: View {
             Spacer(minLength: Space.s)
             actions
         }
-        .settingStop(stop ?? "agents.extension.\(ext.id)", activate: primary, delete: removeOnly)
+        .settingStop(rowStop, activate: primary, delete: removeOnly)
         .accessibilityElement(children: .contain)
         .contextMenu {
+            RefMenuItems(names)
             if canEdit {
                 if offersAdd {
                     Button("Add on Every Machine") { add(.all) }
@@ -604,6 +662,15 @@ struct ExtensionRow: View {
             Text("Each node stops it and turns it off there. Agents on those machines lose what it adds; it can be added again.")
         }
         .secretForm($account)
+    }
+
+    /// its stop on the Mac's page; each thing it names is a stop after it
+    private var rowStop: String { stop ?? "agents.extension.\(ext.id)" }
+
+    /// what it names, for its menu: itself, then the machines, agents and accounts its lines name
+    private var names: [RefTarget] {
+        [RefTarget(model.look(extension: ext.id), Ref.ext(ext.id))]
+            + RefWords.targets((ExtensionList.problemParts(ext) ?? []) + ExtensionList.placeParts(ext) + (ExtensionList.signedInParts(ext) ?? []))
     }
 
     /// A profile's version waiting for an OK, and its card when it's yours to decide.
@@ -691,7 +758,7 @@ struct ExtensionRow: View {
     private var addSuggestion: some View {
         let machines = ExtensionList.couldAdd(ext)
         return HStack(spacing: Space.s) {
-            Text("Installed on \(machines.joined(separator: ", ")); add it for the agents there?")
+            RefWords(ExtensionList.couldAddParts(machines), stop: rowStop + ".could-add")
                 .font(.caption).foregroundStyle(.secondary)
             Button("Add") { add(.some(machines)) }
                 .buttonStyle(.borderless).font(.caption.weight(.semibold))
@@ -762,11 +829,15 @@ struct ClientRow: View {
     /// Remove's question: which machines Pointman's copy goes from
     @State private var removing: [String]?
 
+    /// its stop on the Mac's page; each thing it names is a stop after it
+    private var rowStop: String { stop ?? "agents.extension.\(ext.id)" }
+
     var body: some View {
         HStack(alignment: .top, spacing: Space.m) {
             ExtensionIcon(ext, card: card, size: ExtensionIcon.settingsSize)
             VStack(alignment: .leading, spacing: 2) {
-                Text(ext.name)
+                RefLink(ext.name, Ref.ext(ext.id))                         // its page in the manager (MB-660)
+                    .settingRef(rowStop, Ref.ext(ext.id))
                 if let summary = ext.summary, !summary.isEmpty {
                     Text(summary).font(.caption).foregroundStyle(.secondary)
                         .lineLimit(typeSize.isAccessibilitySize ? 6 : 2)
@@ -776,7 +847,7 @@ struct ClientRow: View {
                     Text("Not on a machine yet").font(.caption).foregroundStyle(.secondary)
                 }
                 ForEach(on, id: \.machine) { c in
-                    Text(ExtensionList.clientLine(c)).font(.caption).foregroundStyle(.secondary)
+                    RefWords(ExtensionList.clientParts(c), stop: rowStop + ".on").font(.caption).foregroundStyle(.secondary)
                 }
                 if let problem {
                     Text(problem).font(.caption).foregroundStyle(Tone.needsYou)
@@ -790,9 +861,11 @@ struct ClientRow: View {
                 actions
             }
         }
-        .settingStop(stop ?? "agents.extension.\(ext.id)", activate: primary, delete: removeAdded)
+        .settingStop(rowStop, activate: primary, delete: removeAdded)
         .accessibilityElement(children: .contain)
         .contextMenu {
+            RefMenuItems([RefTarget(ext.name, Ref.ext(ext.id), symbol: RefKind.ext.glyph)]
+                         + RefWords.targets(ExtensionList.clientOn(ext).flatMap(ExtensionList.clientParts)))
             if canEdit {
                 if !addable.isEmpty {
                     Button("Add on Every Machine") { add(.all) }

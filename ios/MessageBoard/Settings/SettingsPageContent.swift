@@ -289,6 +289,10 @@ struct ReplyBoxSection: View {
 /// Settings › Advanced › Connection: the board, how it keeps up, and the versions.
 struct ConnectionSection: View {
     @Environment(AppModel.self) private var model
+    #if os(macOS)
+    /// this Mac's node among your machines (agent.toml's name), which its row opens (MB-660)
+    @State private var machine: String?
+    #endif
 
     var body: some View {
         Section("Connection") {
@@ -300,7 +304,17 @@ struct ConnectionSection: View {
                 if let status = model.status {
                     LabeledContent("Core's version", value: status.server.version)
                     #if os(macOS)
-                    LabeledContent("This Mac's node", value: model.macOnline ? "Online" : "Offline")
+                    LabeledContent("This Mac's node") {
+                        if let machine {
+                            let look = model.look(machine: machine)
+                            RefChip(look.state == nil ? RefLook(.machine, machine, state: model.macOnline ? "online" : "offline") : look,
+                                    url: Ref.machine(machine))
+                                .settingRef("advanced.connection.node", Ref.machine(machine))
+                        } else {
+                            Text(model.macOnline ? "Online" : "Offline")
+                        }
+                    }
+                    .task { machine = ThisMacNode.machineHere() }
                     #endif
                 }
                 #if os(iOS)

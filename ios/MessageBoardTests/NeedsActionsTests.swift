@@ -266,6 +266,25 @@ final class NeedsActionsTests: XCTestCase {
         XCTAssertEqual(info["need"] as? String, record.id, "tapping it still opens Needs you")
     }
 
+    /// Tapping a record's banner opens what it's about (MB-660): its button's board link (a terminal), else its thread;
+    /// a web page stays on its button, and with neither it's Needs you still. Its acts' keys stay.
+    func testABannerOpensWhatItsAbout() {
+        var record = NeedRecord(id: "mac-m4/sessions/scene/permission", state: "blocked", version: 6, updatedAt: 1)
+        XCTAssertNil(BackgroundRefresh.info(record)["link"])
+        XCTAssertNil(BackgroundRefresh.info(record)["thread_id"], "Needs you")
+        XCTAssertEqual(BackgroundRefresh.info(record)["need"] as? String, record.id)
+        record.thread = 649
+        XCTAssertEqual(BackgroundRefresh.info(record)["thread_id"] as? Int, 649)
+        record.action = NeedAction(label: "Sign in", open: "https://github.com/login/device")
+        XCTAssertNil(BackgroundRefresh.info(record)["link"], "a page opens from its button")
+        XCTAssertEqual(BackgroundRefresh.info(record)["thread_id"] as? Int, 649)
+        record.action = NeedAction(label: "Open the terminal", open: "pointman://terminal/term_42")
+        XCTAssertEqual(BackgroundRefresh.info(record)["link"] as? String, "pointman://terminal/term_42")
+        XCTAssertNil(BackgroundRefresh.info(record)["thread_id"], "its button's link, as the button opens it")
+        let info = BackgroundRefresh.info(record) as [AnyHashable: Any]
+        XCTAssertEqual(NeedsBanner.act(action: "needs-complete", info: info)?.1, .record(id: record.id, version: 6, done: false))
+    }
+
     /// The iPhone's categories: a post in Needs you has Reply, Mark Complete and Dismiss; a record both; a post that
     /// isn't in it only Reply.
     func testTheCategories() throws {

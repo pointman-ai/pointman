@@ -68,7 +68,7 @@ struct AssetDetailView: View {
                     viewer(asset, version)
                     header(asset, version)
                     if let caption = version.caption, !caption.isEmpty {
-                        Text(caption).textSelection(.enabled)
+                        Text(RefText.attributed(caption)).textSelection(.enabled)     // what it names opens (MB-660)
                             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                     }
@@ -214,7 +214,9 @@ struct AssetDetailView: View {
             }
             HStack(spacing: 12) {
                 Label(Fmt.ago(v.createdAt), systemImage: "clock")
-                if let by = v.publishedBy { Label(by, systemImage: "person") }
+                if let by = v.publishedBy {                 // who published it opens their profile (MB-660)
+                    RefLink(Ref.member(by)) { Label(by, systemImage: "person") }.help("@\(by)'s profile")
+                }
             }
             .font(.caption).foregroundStyle(.secondary)
         }
@@ -597,7 +599,13 @@ struct NoteRow: View {
                     .foregroundStyle(note.resolved ? .secondary : .primary)
                     .textSelection(.enabled)
                 HStack(spacing: 8) {
-                    Text("\(note.author ?? "") · \(Fmt.ago(note.createdAt))").font(.caption).foregroundStyle(.secondary)
+                    Group {                                     // its author opens their profile (MB-660)
+                        if let author = note.author, !author.isEmpty {
+                            RefLink(Ref.member(author)) { Text(author) }.help("@\(author)'s profile")
+                        }
+                        Text("· \(Fmt.ago(note.createdAt))")
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
                     if let mid = note.messageId {
                         // the note's post, where it is: its id isn't its thread's (it opened another thread, or none;
                         // MB-610, as the iPhone's since iobugs, thread 7376)

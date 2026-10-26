@@ -48,6 +48,15 @@ struct CallLook: Hashable, Identifiable {
     var startedByAgent = false
     /// a person was ever in it: an agent's call nobody joined ends EMPTY with none
     var personJoined = true
+    /// what's shared in it now (call-video.md, VOICE-36): whose (a handle) and what, for the live card's one line
+    var sharing: [Shared] = []
+
+    struct Shared: Hashable {
+        let handle: String
+        /// camera, screen or pane
+        let kind: String
+        let title: String
+    }
 
     var isLive: Bool { phase != .ended }
 
@@ -150,7 +159,10 @@ final class CallStoreLooks: CallPlace {
                         members: c.members.map { .init(handle: model.handle(ofMember: $0.member), agent: $0.agent, muted: $0.muted, hand: $0.hand) },
                         joined: c.joined.map(model.handle(ofMember:)), agents: c.agents.map(model.handle(ofMember:)), post: c.post,
                         startedBy: c.startedBy.map(model.handle(ofMember:)), startedByAgent: c.startedBy.map(agent) ?? false,
-                        personJoined: c.joined.contains { !agent($0) })
+                        personJoined: c.joined.contains { !agent($0) },
+                        sharing: c.live ? (c.shares ?? []).filter(\.live).map {
+                            .init(handle: model.handle(ofMember: $0.member), kind: $0.kind.rawValue, title: $0.title)
+                        } : [])
     }
 
     func live(thread: Int) -> CallLook? { look(store.live(thread: thread)) }
@@ -377,6 +389,15 @@ struct CallStartRow: View {
     /// its own tick (the Mac's); the iPhone's row is a switch's label
     var check = true
 
+    /// what the row names: the agent, and the machine it's on
+    private var refs: [RefTarget] {
+        var out = [RefTarget.member(row.member.handle, name: row.member.name)]
+        if let machine = row.member.machine ?? row.member.session?.machine {
+            out.append(RefTarget(machine, Ref.machine(machine), symbol: RefKind.machine.glyph))
+        }
+        return out
+    }
+
     var body: some View {
         HStack(spacing: Space.s) {
             if check {
@@ -396,6 +417,7 @@ struct CallStartRow: View {
         }
         .padding(.vertical, check ? 5 : 0).padding(.horizontal, check ? Space.s : 0)
         .background(cursor ? Tone.highlight.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: Radius.control))
+        .contextMenu { RefMenuItems(refs) }             // a tap ticks it; the menu opens the agent and its machine (MB-660)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(picked ? .isSelected : [])
         .accessibilityIdentifier(check ? "call-start-\(row.member.handle)" : "")
@@ -569,6 +591,10 @@ struct CallMenuItem: View {
 
     var body: some View {
         let calls = model.callPlace
+        if let mine = calls?.mine, mine.thread == thread, mine.phase == .live {     // the call you're in, forward (MB-660)
+            Button { calls?.open() } label: { Label("Open the Call", systemImage: "phone.fill") }
+                .accessibilityIdentifier("thread-menu-open-call")
+        }
         if !archived || calls?.mine != nil || calls?.live(thread: thread) != nil {
             Button { CallStartAsks.shared.ask(thread, model: model) } label: {
                 Label(CallToggle.title(thread: thread, calls: calls), systemImage: "phone")

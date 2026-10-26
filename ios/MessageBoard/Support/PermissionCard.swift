@@ -98,7 +98,7 @@ struct PermissionCard: View {
                 .padding(.horizontal, 8).padding(.vertical, 6)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
                 .accessibilityIdentifier("permission-rule")
-            Text("\(p.listName) · \(p.file) on \(p.machine)")
+            Text(RefLinks.linked("\(p.listName) · \(p.file) on \(p.machine)", [(p.machine, Ref.machine(p.machine))]))   // MB-660
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let why = p.why, !why.isEmpty {

@@ -24,9 +24,24 @@ struct KeyPick: Identifiable, Hashable {
     var unavailable: String? = nil
     /// an action rather than a thing (Add a project board): in the accent colour
     var action = false
+    /// the thing it names (a task, a project): its menu opens it without picking it, or copies its link (MB-660)
+    var link: URL? = nil
 }
 
 enum KeyPicks {
+    /// A row's link opened from a picker's sheet, the sheet already put away. On iOS the pickers' sheets hang off the
+    /// window's root, outside RootView's openURL, so the board's links go to the app's routes from here, as the
+    /// references picker's do (ProjectItem.swift).
+    @MainActor static func open(_ url: URL, model: AppModel, openURL: OpenURLAction, closeCardSheet: (() -> Void)? = nil) {
+        #if os(iOS)
+        guard let route = AppModel.route(for: url) else { return openURL(url) }
+        closeCardSheet?()
+        model.openLink(route)
+        #else
+        openURL(url)
+        #endif
+    }
+
     /// How well a row matches what's typed: its title's start, a word's start, anywhere; nil when not at all.
     static func score(_ pick: KeyPick, _ query: String) -> Int? {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -91,6 +106,8 @@ struct KeyPicker: View {
     var back: (() -> Void)? = nil
     /// the panel it's in, whose keys its numbers take (KeyPickerNumbers)
     var numbersIn: UUID? = nil
+    /// opens a row's link from its menu (its sheet put away first: KeyPicks.open); nil: its menu only copies the link
+    var open: ((URL) -> Void)? = nil
 
     @State private var query = ""
     @State private var highlighted: String?
@@ -242,6 +259,12 @@ struct KeyPicker: View {
         #if os(macOS)
         .onHover { inside in if inside, r.unavailable == nil { highlighted = r.id } }
         #endif
+        .contextMenu {                                  // what it names, to look at before picking it (MB-660)
+            if let link = r.link {
+                if let open { Button { open(link) } label: { Label("Open", systemImage: "arrow.up.forward.square") } }
+                Button { ThreadMenuItems.copy(link.absoluteString) } label: { Label("Copy Link", systemImage: "link") }
+            }
+        }
         .disabled(r.unavailable != nil)
         .accessibilityIdentifier("key-pick-\(r.id)")
     }

@@ -3718,6 +3718,10 @@ Task { @MainActor in
         await refPostsChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "refs" {          // just these: KEYS_SMOKE_ONLY=refs (MB-660)
+        await refsChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "finder" {        // just these: KEYS_SMOKE_ONLY=finder
         await finderChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -3796,6 +3800,10 @@ Task { @MainActor in
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "call" {          // just these: KEYS_SMOKE_ONLY=call
         await callChecks(model: model)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "share" {         // just these: KEYS_SMOKE_ONLY=share (VOICE-35)
+        await shareChecks(model: model)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "calls" {         // just these: KEYS_SMOKE_ONLY=calls (VOICE-16)
@@ -5617,12 +5625,14 @@ Task { @MainActor in
         await voiceChecks(model: model, nav: nav, main: window)             // an agent's voice picker (VoiceKeys.swift, VOICE-8)
         await callChecks(model: model)                                      // a call pane's mute, hand and leave (CallKeys.swift, VOICE-10)
         await callStartChecks(model: model, nav: nav, window: window)       // ⇧⌘H's picker, start, join, leave, ⌥⌘3 (CallStartKeys.swift, VOICE-16)
+        await shareChecks(model: model)                                     // the stage, S, C, ⇧S and ] in a call (ShareKeys.swift, VOICE-35)
         await traceFocusChecks(model: model, nav: nav, window: window)      // a trace's panel keeps its keys (TraceFocus.swift, MB-619)
         await traceNavChecks(model: model, main: window)                    // the trace navigator's keys (TraceNav.swift, EXT-70)
         await controlChecks(model: model, nav: nav, window: window)         // a screen pane controlling its Mac (Control.swift, EXT-60)
         await signInKeepChecks(model: model)                                // a reply box's form outlives its sign-in's page (SignInKeep.swift, EXT-64)
         await needsMenuChecks(model: model)                                 // Needs you's Mark Complete and Dismiss (NeedsMenu.swift, MB-616)
         await refPostsChecks(model: model, nav: nav, window: window)        // a mention's @N, a post's author and quote by keys (RefPosts.swift, MB-610)
+        await refsChecks(model: model, nav: nav, window: window)            // ⌥⌘L on what has the keys (Refs.swift, MB-660)
         await threadMenuChecks(model: model)                                // a thread row's menu and keys (ThreadRowMenu.swift, MB-623)
         await pinnedChecks(model: model, nav: nav, window: window)          // pinned posts and Pinned (PinnedKeys.swift, MB-624)
         await statusPillChecks(model: model, nav: nav, window: window)      // a thread's status lines as one pill, ⌥⌘S (StatusPill.swift, MB-629)

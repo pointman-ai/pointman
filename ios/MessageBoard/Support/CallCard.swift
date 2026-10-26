@@ -22,8 +22,18 @@ struct CallFaceDot: View {
     var hand = false
     /// asked in, not in yet (a starting call's agents)
     var waiting = false
+    /// a tap opens their profile (MB-660): not where the whole row is one button (the call bar and pill open the call)
+    var opens = false
 
     var body: some View {
+        if opens {
+            RefLink(Ref.member(handle)) { face }.help("Open @\(handle)")
+        } else {
+            face
+        }
+    }
+
+    private var face: some View {
         HandleAvatar(handle: handle, size: size)
             .opacity(waiting ? 0.45 : 1)
             .overlay {
@@ -58,16 +68,33 @@ struct CallFaceRow: View {
     var speaking: Set<String> = []
     var size: CGFloat = 26
     var most = 6
+    /// each face opens its profile, and "+3" lists the rest to open (MB-660)
+    var opens = false
+    @Environment(\.openURL) private var openURL
+    @Environment(AppModel.self) private var model: AppModel?
 
     var body: some View {
         let all = faces.map { ($0, false) } + waiting.filter { h in !faces.contains { $0.handle == h } }.map { (CallLook.Member(handle: $0, agent: true), true) }
         HStack(spacing: -size * 0.22) {
             ForEach(all.prefix(most), id: \.0.handle) { pair in
                 CallFaceDot(handle: pair.0.handle, size: size, speaking: speaking.contains(pair.0.handle), muted: pair.0.muted,
-                            hand: pair.0.hand, waiting: pair.1)
+                            hand: pair.0.hand, waiting: pair.1, opens: opens)
             }
             if all.count > most {
-                Text("+\(all.count - most)").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, size * 0.3)
+                let more = Text("+\(all.count - most)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                if opens {
+                    Menu {
+                        ForEach(all.dropFirst(most).map(\.0.handle), id: \.self) { h in
+                            Button { openURL(Ref.member(h)) } label: {
+                                Label("Open \(CallWords.name(h, model: model))", systemImage: "person.crop.circle")
+                            }
+                        }
+                    } label: { more }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().clickable()
+                    .padding(.leading, size * 0.3)
+                } else {
+                    more.padding(.leading, size * 0.3)
+                }
             }
         }
     }
@@ -103,6 +130,22 @@ enum CallWords {
         return "\(who) is waiting for someone to join, up to 10 min"
     }
 
+    /// A line of these words with each person in it a link to their profile (MB-660); you stay words.
+    @MainActor static func linked(_ line: String, _ handles: [String], model: AppModel?) -> AttributedString {
+        PeopleLinks.linked(line, handles.map { (name($0, model: model), $0 == model?.me?.handle ? nil : $0) })
+    }
+
+    /// a live call's shares, said without a picture (loupe, 22556 [22705]): "Sharing: James's screen", "Sharing: your
+    /// camera and Loupe's video"; an ended card's spans are core's own
+    @MainActor static func sharing(_ call: CallLook, model: AppModel?) -> String {
+        let each = call.sharing.map { s -> String in
+            let what = switch s.kind { case "camera": "camera"; case "screen": "screen"; default: "video" }
+            return s.handle == model?.me?.handle ? "your \(what)" : "\(name(s.handle, model: model))'s \(what)"
+        }
+        guard let last = each.last else { return "" }
+        return "Sharing: " + (each.count == 1 ? last : each.dropLast().joined(separator: ", ") + " and " + last)
+    }
+
     /// why it ended, as the card says it
     @MainActor static func ended(_ call: CallLook, model: AppModel?) -> String {
         switch call.endReason {
@@ -134,8 +177,11 @@ struct CallCard: View {
 
     /// a post shown in the call: says so, over its blocks
     private var shown: some View {
-        Label("Shown in the call", systemImage: "phone").font(.caption).foregroundStyle(.secondary)
-            .accessibilityIdentifier("call-shown")
+        RefLink(Ref.call(call)) {                     // the call: its view where you're in it, else its card (MB-660)
+            Label("Shown in the call", systemImage: "phone").font(.caption).foregroundStyle(.secondary)
+        }
+        .help("Open the call")
+        .accessibilityIdentifier("call-shown")
     }
 
     private func card(_ look: CallLook) -> some View {
@@ -157,10 +203,13 @@ struct CallCard: View {
                     case .ended:
                         Image(systemName: "phone").foregroundStyle(.secondary)
                         Text("Call ended").font(.subheadline.weight(.semibold))
-                        Text("· \(look.spoken()) · \(CallWords.ended(look, model: model))").font(.subheadline).foregroundStyle(.secondary)
+                        Text(CallWords.linked("· \(look.spoken()) · \(CallWords.ended(look, model: model))", [look.endedBy].compactMap { $0 },
+                                              model: model))
+                            .font(.subheadline).foregroundStyle(.secondary)
                     }
-                    if look.phase != .ended, let machine = look.machine {
-                        Text("on \(machine)").font(.caption).foregroundStyle(.secondary)
+                    if look.phase != .ended, let machine = look.machine {   // its machine, with its state (MB-660)
+                        Text("on").font(.caption).foregroundStyle(.secondary)
+                        RefChip(model.look(machine: machine), url: Ref.machine(machine), small: true)
                     }
                 }
                 .lineLimit(1)
@@ -168,22 +217,29 @@ struct CallCard: View {
             if look.phase == .ended {
                 if !look.joined.isEmpty {
                     HStack(spacing: Space.s) {
-                        CallFaceRow(faces: look.joined.map { CallLook.Member(handle: $0) }, size: 22)
-                        Text("\(CallWords.names(look.joined, model: model)) \(look.joined.count == 1 && look.joined[0] != model.me?.handle ? "was" : "were") in")
+                        CallFaceRow(faces: look.joined.map { CallLook.Member(handle: $0) }, size: 22, opens: true)
+                        Text(CallWords.linked("\(CallWords.names(look.joined, model: model)) \(look.joined.count == 1 && look.joined[0] != model.me?.handle ? "was" : "were") in",
+                                              look.joined, model: model))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
                 }
             } else {
                 HStack(spacing: Space.s) {
-                    CallFaceRow(faces: look.members, waiting: look.asked, speaking: mine ? calls?.speaking ?? [] : [])
+                    CallFaceRow(faces: look.members, waiting: look.asked, speaking: mine ? calls?.speaking ?? [] : [], opens: true)
                     if look.waiting {                                   // an agent's call, no person in it yet (VOICE-25)
-                        Text(CallWords.waiting(look, model: model))
+                        Text(CallWords.linked(CallWords.waiting(look, model: model), [look.startedBy].compactMap { $0 }, model: model))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                             .accessibilityIdentifier("call-card-waiting")
                     } else if !look.members.isEmpty {
-                        Text(CallWords.speaking(look, mine ? calls?.speaking ?? [] : [], model: model))
+                        Text(CallWords.linked(CallWords.speaking(look, mine ? calls?.speaking ?? [] : [], model: model),
+                                              look.members.map(\.handle), model: model))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
+                }
+                if look.phase == .live, !look.sharing.isEmpty {
+                    Label(CallWords.sharing(look, model: model), systemImage: "rectangle.inset.filled.on.rectangle")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        .accessibilityIdentifier("call-card-sharing")
                 }
                 if mine {
                     Button { calls?.open() } label: { Label("Open", systemImage: "arrow.up.left.and.arrow.down.right") }
@@ -266,6 +322,8 @@ struct CallBar: View {
             .buttonStyle(.plain)
             .help(help("Open the call", "go.call"))
             .accessibilityIdentifier("call-bar-open")
+            // what you share, while you do (call-video.md, "Privacy"): its tap stops it
+            CallSharingPill(shares: model.calls.myShares, stop: { model.calls.stopAllShares() })
             controls(calls, large: true)
         }
         .padding(Space.m)
@@ -283,9 +341,17 @@ struct CallBar: View {
                     CallFaceRow(faces: call.members, speaking: calls.speaking, size: 22, most: 3)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(title(call)).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            Text("\(call.length(now: context.date)) · \(CallWords.speaking(call, calls.speaking, model: model))")
-                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                        if model.calls.myShares.isEmpty {
+                            TimelineView(.periodic(from: .now, by: 1)) { context in
+                                // only the parts it has: a call not started yet has no length, so no "· " before who's in it
+                                Text([call.length(now: context.date), CallWords.speaking(call, calls.speaking, model: model)]
+                                    .filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        } else {                                       // what you share, while you do (call-video.md, "Privacy")
+                            Label { Text(CallSharingPill.words(model.calls.myShares)) } icon: { Circle().fill(Color.red).frame(width: 6, height: 6) }
+                                .font(.caption.weight(.semibold)).foregroundStyle(Color.red).lineLimit(1)
+                                .accessibilityIdentifier("call-sharing")
                         }
                     }
                     Spacer(minLength: Space.xs)
@@ -315,6 +381,14 @@ struct CallBar: View {
             }
             .help(help("Open the call", "go.call"))
             .accessibilityIdentifier("call-bar-open")
+            if !model.calls.myShares.isEmpty {                 // sharing: a red dot that stops it, its words on hover
+                Button { model.calls.stopAllShares() } label: {
+                    Image(systemName: "rectangle.inset.filled.on.rectangle").foregroundStyle(Color.red)
+                }
+                .help("\(CallSharingPill.words(model.calls.myShares)): click to stop")
+                .accessibilityLabel(CallSharingPill.words(model.calls.myShares))
+                .accessibilityIdentifier("call-sharing")
+            }
             Button { Task { await calls.leave() } } label: { Image(systemName: "phone.down.fill") }
                 .foregroundStyle(Tone.needsYou)
                 .help(help("Leave the call", "thread.start_call"))
@@ -324,9 +398,13 @@ struct CallBar: View {
         .accessibilityIdentifier("call-bar")
     }
 
-    /// mute, hand and leave; the sidebar's in a row of four with Open
+    /// mute, hand and leave; the sidebar's in a row of four with Open. On the iPhone and iPad, the camera first: Share
+    /// Camera, and Stop Sharing (red) while it's shared (VOICE-36)
     private func controls(_ calls: any CallPlace, large: Bool) -> some View {
         HStack(spacing: Space.s) {
+            #if os(iOS)
+            if calls.mine?.phase == .live { camera(wide: large) }
+            #endif
             control(calls.muted ? "Unmute" : "Mute", calls.muted ? "mic.slash.fill" : "mic.fill", on: calls.muted, wide: large, id: "call-bar-mute") {
                 Task { await calls.mute(!calls.muted) }
             }
@@ -359,6 +437,22 @@ struct CallBar: View {
         .controlSize(large ? .regular : .small)
     }
 
+    #if os(iOS)
+    /// Share Camera, or Stop Sharing while your camera's shared: red then, as the pill is
+    private func camera(wide: Bool) -> some View {
+        let on = CallCameraShare.sharing(model)
+        let title = on ? "Stop Sharing" : "Share Camera"
+        return Button { CallCameraShare.toggle(model) } label: {
+            Image(systemName: on ? "video.slash.fill" : "video.fill").frame(maxWidth: wide ? .infinity : nil)
+        }
+        .buttonStyle(.bordered)
+        .tint(on ? Color.red : nil)
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier(on ? "call-bar-stop-sharing" : "call-bar-camera")
+    }
+    #endif
+
     /// one of the bar's buttons: in a row of equal ones at the sidebar's foot (`wide`), its own size in the accessory
     private func control(_ title: String, _ symbol: String, on: Bool, wide: Bool, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -389,8 +483,14 @@ struct PostLine: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-            Avatar(member: face, size: 20)
-                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+            Group {
+                if let face {                                // who said it opens their profile (MB-660)
+                    RefLink(Ref.member(face.handle)) { Avatar(member: face, size: 20) }
+                } else {
+                    Avatar(member: face, size: 20)
+                }
+            }
+            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
             words.font(.subheadline).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: Space.s)
             if let at {
@@ -407,7 +507,9 @@ struct PostLine: View {
         guard let colon = title.range(of: ": "), title.distance(from: title.startIndex, to: colon.lowerBound) <= 40 else {
             return Text(title)
         }
-        return Text(title[..<colon.upperBound]).fontWeight(.semibold) + Text(title[colon.upperBound...])
+        let who = String(title[..<colon.upperBound])
+        return Text(face.map { RefLinks.linked(who, [(String(who.dropLast(2)), Ref.member($0.handle))]) } ?? AttributedString(who))
+            .fontWeight(.semibold) + Text(title[colon.upperBound...])
     }
 }
 

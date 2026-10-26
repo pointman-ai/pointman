@@ -56,6 +56,9 @@ struct ThreadListView: View {
             }
         }
         .listStyle(.inset)
+        .refTargets(channel.map(ChannelHeader.title) ?? "The channel", channel.map { ChannelHeader.refs($0, me: model.me?.id) } ?? [],
+                    level: .header)                       // the channel's, for ⌥⌘L when no row is selected (MB-660)
+        .environment(\.refScope, .list)
         .focused($listFocused)
         .environment(\.listHasKeys, listFocused)
         .onKeyPress(phases: [.down, .repeat]) { press in       // ↑↓ are the list's own
@@ -176,6 +179,7 @@ struct ThreadListView: View {
     /// A thread's row, above the fold or in it: an archived one dimmed, with its mark (MB-638).
     private func row(_ t: ForumThread) -> some View {
         ThreadRow(thread: t).themedRow(t.id, selection: nav.thread)
+            .refTargets(t.title, ThreadRow.refs(t), live: nav.thread == t.id)   // ⌥⌘L on the selected row (MB-660)
             .opacity(t.archived == nil ? 1 : 0.6)
             .itemProvider { PanelDrag.thread(t.id) }  // onto a panel's edge: it opens beside (Tiles); the list's own drag
             .onAppear { if t.id == threads.first?.id { Perf.end("channel", "channel \(channelId): \(threads.count) threads") } }
@@ -297,14 +301,38 @@ struct ChannelHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if let topic = channel.topic { Text(topic) }
+            // what a topic names opens, as in a post (MB-660): its links, tasks, threads and people
+            if let topic = channel.topic { Text(RefText.attributed(topic)) }
             if channel.isDM, let members = channel.members {
-                Text("Just \(members.map(\.name).joined(separator: " and ")).")
+                Text(Self.just(members))
             }
         }
         .font(.callout).foregroundStyle(.secondary)
         .padding(.vertical, 4)
         .selectionDisabled()
+    }
+
+    /// "Just James and Loupe.", each name a link to their profile
+    static func just(_ members: [Member]) -> AttributedString {
+        var out = AttributedString("Just ")
+        for (i, m) in members.enumerated() {
+            if i > 0 { out += AttributedString(" and ") }
+            var name = AttributedString(m.name)
+            name.link = Ref.member(m.handle)
+            out += name
+        }
+        return out + AttributedString(".")
+    }
+
+    /// what the list's header names (⌥⌘L, MB-660): the channel's title
+    static func title(_ channel: Channel) -> String { channel.isDM ? channel.title : "#" + (channel.name ?? channel.title) }
+
+    /// a direct message's people (not you), and what its topic links
+    static func refs(_ channel: Channel, me: Int?) -> [RefTarget] {
+        var out: [RefTarget] = []
+        if channel.isDM { out += (channel.members ?? []).filter { $0.id != me }.map { .member($0.handle, name: $0.name) } }
+        if let topic = channel.topic { out += RefTargets.links(inPost: topic) }
+        return out
     }
 }
 
@@ -314,7 +342,7 @@ struct ThreadRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Avatar(member: face, size: 28)
+            faceLink
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(thread.title)
@@ -341,13 +369,39 @@ struct ThreadRow: View {
                 }
                 .font(.caption).foregroundStyle(.secondary)
             }
-            if let thumb = thread.attachments.first?.thumb {
-                RemoteImage(file: thumb, maxPixel: 240)
-                    .frame(width: 44, height: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            if let first = thread.attachments.first, let thumb = first.thumb {
+                RefLink(Ref.asset(first.asset.id)) {         // the file itself, as its link in a post opens it (MB-660)
+                    RemoteImage(file: thumb, maxPixel: 240)
+                        .frame(width: 44, height: 44)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+                .help(first.asset.title)
             }
         }
         .padding(.vertical, 4)
+    }
+
+    /// The face opens its profile, as a post's does (MB-660); the rest of the row opens the thread.
+    @ViewBuilder private var faceLink: some View {
+        if let face, !face.handle.isEmpty {
+            RefLink(Ref.member(face.handle)) { Avatar(member: face, size: 28) }.help("@\(face.handle)'s profile")
+        } else {
+            Avatar(member: face, size: 28)
+        }
+    }
+
+    /// What a thread's row names, for ⌥⌘L on it (MB-660): the thread, who wrote its last post (or started it), what
+    /// that post links, its first file.
+    static func refs(_ t: ForumThread) -> [RefTarget] {
+        var out: [RefTarget] = [.thread(t.id, title: t.title)]
+        if let last = t.lastPost {
+            out.append(.member(last.author, name: last.authorName))
+            out += RefTargets.links(inPost: last.body)
+        } else if let a = t.author {
+            out.append(.member(a.handle, name: a.name))
+        }
+        if let file = t.attachments.first { out.append(RefTarget(file.asset.title, Ref.asset(file.asset.id), symbol: "doc")) }
+        return out
     }
 
     /// The latest post ("James: looks good"), else how the thread starts, as plain words: a heading's #s and a
@@ -397,7 +451,7 @@ struct InboxListView: View {
                     FollowRow(follow: f)
                         .themedRow(f.id, selection: selection)
                         .itemProvider { PanelDrag.thread(f.thread.id) }
-                        .threadMenu(ThreadMenuRow(f))
+                        .threadMenu(ThreadMenuRow(f)) { FollowRow.refs(f) }      // and what it names (MB-660)
                 }
             } else {
                 if !model.shownApprovals().isEmpty {      // a command asking to act as you: its keys are in Needs you
@@ -405,8 +459,10 @@ struct InboxListView: View {
                 }
                 ForEach(items) { item in
                     let item = model.shown(item)              // marked read here: at once (MB-623)
-                    InboxRow(item: item, channel: model.channels.first { $0.id == item.message.channelId }?.title ?? "")
+                    let channel = model.channels.first { $0.id == item.message.channelId }?.title ?? ""
+                    InboxRow(item: item, channel: channel)
                         .themedRow(item.id, selection: selection, again: { open(item) })
+                        .refTargets(InboxRow.title(item), InboxRow.refs(item, channel: channel), live: selection == item.id)
                         .threadMenu(ThreadMenuRow(item))      // its thread read; if it's in your Needs you, its acts (MB-616)
                         .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
                         .itemProvider { PanelDrag.thread(item.threadId ?? item.message.threadId ?? item.message.id) }
@@ -573,6 +629,9 @@ struct MachinesListView: View {
                             MachineProblemRow(problem: p).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain).clickable().help("Open Settings › Privacy & Security")
+                    } else if let machine = p.machine {  // offline, a full disk, files that didn't publish: the machine (MB-660)
+                        RefLink(Ref.machine(machine)) { MachineProblemRow(problem: p).contentShape(Rectangle()) }
+                            .help("Go to \(machine)")
                     } else {
                         MachineProblemRow(problem: p)
                     }
@@ -606,6 +665,9 @@ struct MachinesListView: View {
             NewAgentsSection { nav.show(thread: $0) }
         }
         .listStyle(.inset)
+        // every machine with its state, for ⌥⌘L (MB-660)
+        .refTargets("Machines", model.machines.map { RefTarget(model.look(machine: $0.machine), Ref.machine($0.machine)) },
+                    level: .header)
         .safeAreaInset(edge: .top, spacing: 0) {
             if model.status != nil, let error = model.statusError {
                 StaleBanner(failure: error) { await model.refreshStatus() }
@@ -747,6 +809,35 @@ struct NeedsYouListView: View {
     /// the approvals' rows, above them
     private var approvals: [Approval] { model.shownApprovals() }
     private static func row(_ a: Approval) -> String { "approval:\(a.id)" }
+
+    /// What each row names, for ⌥⌘L and its menu (MB-660). An approval: itself, the machine it acts on, the one that asked.
+    private static func refs(_ a: Approval) -> [RefTarget] {
+        var out = [RefTarget("The approval", Ref.approval(a.id), symbol: "checkmark.shield"),
+                   RefTarget(a.machine, Ref.machine(a.machine), symbol: "desktopcomputer")]
+        if a.askedBy != a.machine, !a.askedBy.isEmpty { out.append(RefTarget(a.askedBy, Ref.machine(a.askedBy), symbol: "desktopcomputer")) }
+        return out
+    }
+
+    /// A post that asks you: the post, then what it names, its thread and channel.
+    private static func refs(_ item: NeedsYouItem) -> [RefTarget] {
+        [RefTarget("The post", Ref.post(item.message.id, thread: item.thread.id), symbol: "text.bubble")]
+            + RefTargets.post(item.message, thread: (item.thread.id, item.thread.title),
+                              channel: (item.channel.id, item.channel.name.map { "#" + $0 } ?? "the channel"))
+    }
+
+    /// A record: what its button opens, the machine it's on, the agent it's about, the thread it opens.
+    private static func refs(_ r: NeedRecord) -> [RefTarget] {
+        var out: [RefTarget] = []
+        if let button = r.button { out.append(RefTarget(button.label, button.url)) }
+        if let workflow = WorkflowRefs.workflow(of: r) {           // a workflow's card: its workflow (MB-657)
+            out.append(RefTarget("The workflow", WorkflowRefs.url(workflow), symbol: "point.3.connected.trianglepath.dotted"))
+        }
+        if let machine = r.machine { out.append(RefTarget(machine, Ref.machine(machine), symbol: "desktopcomputer")) }
+        if let agent = r.agent { out.append(.member(agent)) }
+        if let thread = r.thread { out.append(.thread(thread, title: nil)) }
+        var seen = Set<URL>()
+        return out.filter { seen.insert($0.url).inserted }
+    }
     /// every row's id, in order
     private var ids: [String] { approvals.map(Self.row) + entries.map(\.id) }
     /// what still waits on you: the posts and records, and the approvals not decided yet
@@ -765,6 +856,7 @@ struct NeedsYouListView: View {
                 ApprovalCard(approval: a, selected: selection == Self.row(a) && listFocused)
                     .tag(Self.row(a))
                     .listRowSeparator(.hidden)
+                    .refTargets("The approval", Self.refs(a), live: selection == Self.row(a))
                     .contextMenu {
                         if a.isOpen() {
                             Button("Approve") { model.approvalPress = ApprovalPress(.approve, a.id); selection = Self.row(a) }
@@ -772,6 +864,8 @@ struct NeedsYouListView: View {
                         } else {
                             Button("Dismiss") { model.dismissApproval(a.id) }
                         }
+                        Divider()
+                        RefMenuItems(Array(Self.refs(a).dropFirst()))   // its machines (MB-660)
                     }
             }
             ForEach(entries) { entry in
@@ -779,15 +873,22 @@ struct NeedsYouListView: View {
                     switch entry {
                     case .post(let item):
                         NeedsYouRow(item: item).themedRow(entry.id, selection: selection, again: { open(item) })
+                            .refTargets("\(item.message.author?.name ?? "Someone")'s post", Self.refs(item), live: selection == entry.id)
                             .contextMenu { NeedsMenuItems(target: .post(item.id)) }
                     case .record(let record):
                         NeedsRecordRow(record: record) { openURL($0) }.themedRow(entry.id, selection: selection)
+                            .refTargets(record.title ?? "The record", Self.refs(record), live: selection == entry.id)
                             .contextMenu {
                                 if let button = record.button {
                                     Button(button.label) { pressRecord(record, button.url) }
                                     Divider()
+                                } else if let workflow = WorkflowRefs.workflow(of: record) {     // its chip's (MB-657)
+                                    Button("Open Workflow") { openURL(WorkflowRefs.url(workflow)) }
+                                    Divider()
                                 }
                                 NeedsMenuItems(target: .record(record))
+                                Divider()
+                                RefMenuItems(Self.refs(record))     // its machine, agent, thread (MB-660)
                             }
                     }
                 }
@@ -823,7 +924,11 @@ struct NeedsYouListView: View {
                                       deny: open ? { model.approvalPress = ApprovalPress(.deny, a.id) } : nil)
             }
             let picked = entries.first { $0.id == selection }
-            let act = picked?.record.map { record -> () -> Void in { if let b = record.button { pressRecord(record, b.url) } } }
+            // ↩: its button, else a workflow's card its workflow, as its chip opens it (MB-657)
+            let act = picked?.record.map { record -> () -> Void in {
+                if let b = record.button { pressRecord(record, b.url) }
+                else if let workflow = WorkflowRefs.workflow(of: record) { openURL(WorkflowRefs.url(workflow)) }
+            } }
             return ListKeys.press(press, nav, picked: picked != nil, move: move, done: picked.flatMap(doneAction), act: act)
         }
         .onChange(of: asked?.wrappedValue == true, initial: true) { _, now in
@@ -906,7 +1011,11 @@ struct InboxRow: View {
     var body: some View {
         let m = item.message
         HStack(alignment: .top, spacing: 10) {
-            Avatar(member: m.author, size: 28)
+            if let handle = m.author?.handle, !handle.isEmpty {     // the face opens its profile (MB-660)
+                RefLink(Ref.member(handle)) { Avatar(member: m.author, size: 28) }.help("@\(handle)'s profile")
+            } else {
+                Avatar(member: m.author, size: 28)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     Image(systemName: icon).font(.caption2).foregroundStyle(InboxWhy.tone(item.why))
@@ -939,6 +1048,17 @@ struct InboxRow: View {
     }
 
     private var icon: String { InboxWhy.icon(item.why) }
+
+    /// what ⌥⌘L says it's of: "Loupe's post"
+    static func title(_ item: InboxItem) -> String { "\(item.message.author?.name ?? "Someone")'s post" }
+
+    /// What the row names, for ⌥⌘L (MB-660): the post's own references, its thread and its channel.
+    static func refs(_ item: InboxItem, channel: String) -> [RefTarget] {
+        let m = item.message
+        let thread = item.threadId ?? m.threadId ?? m.id
+        return [RefTarget("The post", Ref.post(m.id, thread: thread), symbol: "text.bubble")]
+            + RefTargets.post(m, thread: (thread, item.threadTitle), channel: (m.channelId, channel))
+    }
 
     /// why it's here (Support/Replies.swift), and a side thread's post says so
     private var kind: String {
@@ -991,7 +1111,9 @@ struct SearchResultsView: View {
                     Section(hits.count == 1 ? "1 thread" : "\(hits.count) threads") {
                         ForEach(hits, id: \.self) { hit in
                             row(.thread(hit)) { SearchHitRow(hit: hit, words: words, channel: channel(hit.channelId), me: model.me) }
-                                .threadMenu(ThreadMenuRow(hit, known: model.known(hit)))   // MB-623
+                                .threadMenu(ThreadMenuRow(hit, known: model.known(hit))) {   // MB-623
+                                    SearchHitRow.refs(hit, channel: channel(hit.channelId))   // what it names (MB-660)
+                                }
                         }
                     }
                 }

@@ -134,12 +134,17 @@ struct ExtensionPostBody: View {
             if let answer, answer.isRunning {
                 HStack(spacing: Space.s) {
                     MarkLoader().controlSize(.small)
-                    Text("\(answer.title) is answering…").font(.caption).foregroundStyle(.secondary)
+                    // the extension opens its page, its machine its own (MB-660)
+                    Text(RefLinks.linked("\(answer.title) is answering…" + (answer.machine.map { " on \($0)" } ?? ""),
+                                         [(answer.title, Ref.ext(answer.id))] + (answer.machine.map { [($0, Ref.machine($0))] } ?? [])))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 .accessibilityIdentifier("extension-running")
             }
             if let answer, answer.failed {
-                Label(answer.error ?? "\(answer.title) couldn't answer", systemImage: "exclamationmark.triangle.fill")
+                Label {
+                    Text(RefLinks.linked(answer.error ?? "\(answer.title) couldn't answer", [(answer.title, Ref.ext(answer.id))]))
+                } icon: { Image(systemName: "exclamationmark.triangle.fill") }
                     .font(.caption).foregroundStyle(Tone.needsYou)
             }
             if let failure {

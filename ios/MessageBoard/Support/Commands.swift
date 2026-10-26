@@ -8,6 +8,7 @@ import SwiftUI
 /// the first. Shared by both apps.
 struct CommandSuggestions: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
     @Binding var text: String
     @State private var commands: [BoardCommand]?
     @State private var loadedAt = Date.distantPast
@@ -145,6 +146,7 @@ struct CommandSuggestions: View {
                             .help(choice)
                             .accessibilityLabel(choice)
                             .accessibilityIdentifier("command-choice-\(choice)")
+                            .contextMenu { opening(CommandInput.ref(choice, arg: arg?.name, in: cmd)) }
                         }
                     }
                 }
@@ -198,6 +200,7 @@ struct CommandSuggestions: View {
                 .buttonStyle(.plain).clickable()
                 .accessibilityLabel([p.id, p.description].compactMap { $0 }.joined(separator: ": "))
                 .accessibilityIdentifier("command-profile-\(p.id)")
+                .contextMenu { opening((p.id, Ref.ext(p.id))) }      // the profile is an extension: its page
             }
         }
     }
@@ -243,6 +246,14 @@ struct CommandSuggestions: View {
             out += part
         }
         return out
+    }
+
+    /// A choice that names an object (MB-660): a tap still types it, as a picker's should, and its menu (right-click,
+    /// or a long press) opens it.
+    @ViewBuilder private func opening(_ ref: (title: String, url: URL)?) -> some View {
+        if let ref {
+            Button { openURL(ref.url) } label: { Label("Open \(ref.title)", systemImage: "arrow.up.right.square") }
+        }
     }
 
     /// Put a choice in for the argument being typed, then a space for the next one.
@@ -505,6 +516,21 @@ enum CommandInput {
         var seen = Set<String>()
         let offered = all.filter { !except.contains($0) && matches($0, partial) && seen.insert($0).inserted }
         return Array(offered.prefix(verbArgs.contains(arg.name) ? offered.count : shown))
+    }
+
+    /// What a choice names, when it's an object that opens (MB-660), as core's menu has them: someone (an @handle, or
+    /// /despawn's and /agent's names), a machine (/spawn's, an extension command's, `--nodes`' but `all`), a vault item
+    /// (/secrets' names), an agent profile (`--profile`, an extension). Nil for the rest: verbs, folders, types, words.
+    static func ref(_ choice: String, arg: String?, in cmd: BoardCommand) -> (title: String, url: URL)? {
+        if choice.hasPrefix("@"), choice.count > 1 { return (choice, Ref.member(choice)) }
+        switch (cmd.name, arg) {
+        case ("despawn", "name"), ("agent", "name"): return ("@\(choice)", Ref.member(choice))
+        case (_, "machine"): return (choice, Ref.machine(choice))
+        case (_, "nodes") where choice != "all": return (choice, Ref.machine(choice))
+        case ("secrets", "name"): return (choice, Ref.secret(choice))
+        case (_, "profile"): return (choice, Ref.ext(choice))
+        default: return nil
+        }
     }
 
     /// The argument holding a command's verbs, as core names it (an extension's `verb`, the admin menus' `action`) and

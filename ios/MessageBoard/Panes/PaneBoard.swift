@@ -530,6 +530,12 @@ private struct PaneKanban: View {
         #endif
     }
 
+    /// the machine the away pill says is asleep (nil: the pane's open, closed, or its machine isn't known)
+    private var asleep: String? {
+        if case .away = pane.phase { return pane.machine }
+        return nil
+    }
+
     /// what the board shows while the node isn't there (nil: it is)
     private var away: String? {
         switch pane.phase {
@@ -569,14 +575,25 @@ private struct PaneKanban: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if let away {
-                Label(away, systemImage: "moon.zzz")
+                let pill = Label(away, systemImage: "moon.zzz")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, Space.m).padding(.vertical, 6)
                     .background(.regularMaterial, in: Capsule())
-                    .padding(.vertical, Space.xs)
-                    .transition(.opacity)
-                    .accessibilityIdentifier("pane-board-away")
+                if let machine = asleep {                       // the machine it names opens (MB-660)
+                    RefLink(Ref.machine(machine)) { pill }
+                        #if os(macOS)
+                        .help("Open \(machine)")
+                        #endif
+                        .padding(.vertical, Space.xs)
+                        .transition(.opacity)
+                        .accessibilityIdentifier("pane-board-away")
+                } else {
+                    pill
+                        .padding(.vertical, Space.xs)
+                        .transition(.opacity)
+                        .accessibilityIdentifier("pane-board-away")
+                }
             }
         }
         .overlay(alignment: .bottom) {

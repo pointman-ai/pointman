@@ -552,7 +552,8 @@ final class IrohLink: CallSocket, RelayAware, IrohUser, @unchecked Sendable {
     private let receiving: RecvStream
     /// what's read and not yet a whole line (receive has one caller at a time)
     private var buffer = Data()
-    private let outbox: AsyncStream<Data>.Continuation
+    /// what's to be written, in order, each with what to call once it's gone (a call's share picture waits on it)
+    private let outbox: AsyncStream<(data: Data, sent: (@Sendable () -> Void)?)>.Continuation
     private var writer: Task<Void, Never>?
 
     static func open(_ endpoint: Endpoint, to addr: EndpointAddr, alpn: Data = IrohPaths.alpn) async throws -> IrohLink {
@@ -567,19 +568,21 @@ final class IrohLink: CallSocket, RelayAware, IrohUser, @unchecked Sendable {
         self.connection = connection
         sending = stream.send()
         receiving = stream.recv()
-        let (lines, outbox) = AsyncStream<Data>.makeStream()
+        let (lines, outbox) = AsyncStream<(data: Data, sent: (@Sendable () -> Void)?)>.makeStream()
         self.outbox = outbox
         writer = Task { [sending, connection] in
             for await chunk in lines {                    // in order, one at a time
-                do { try await sending.writeAll(buf: chunk) } catch {
+                do { try await sending.writeAll(buf: chunk.data) } catch {
+                    chunk.sent?()
                     try? connection.close(errorCode: 0, reason: Data())
                     return
                 }
+                chunk.sent?()
             }
         }
     }
 
-    private func write(_ data: Data) { outbox.yield(data) }
+    private func write(_ data: Data, sent: (@Sendable () -> Void)? = nil) { outbox.yield((data, sent)) }
 
     func send(_ frame: [String: Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: frame) else { return }
@@ -612,16 +615,22 @@ final class IrohLink: CallSocket, RelayAware, IrohUser, @unchecked Sendable {
     var pingsItself: Bool { false }
 
     /// A call's frame up: its length (4 bytes, big-endian), then its bytes; an empty one is the ping.
-    func sendFrame(_ wire: Data) {
+    func sendFrame(_ wire: Data) { frame(wire, sent: nil) }
+
+    /// The same, then `sent` once the stream has taken it.
+    func sendFrame(_ wire: Data, sent: @escaping @Sendable () -> Void) { frame(wire, sent: sent) }
+
+    private func frame(_ wire: Data, sent: (@Sendable () -> Void)?) {
         var framed = Data(capacity: 4 + wire.count)
         withUnsafeBytes(of: UInt32(wire.count).bigEndian) { framed.append(contentsOf: $0) }
         framed.append(wire)
-        write(framed)
+        write(framed, sent: sent)
     }
 
-    /// A call's frame down, as receiveFrame reads one, but none over a call's 128 KiB (that ends the path).
+    /// A call's frame down, as receiveFrame reads one, but none over a call's 256 KiB (a share frame; place() ends
+    /// the path for any other over 128 KiB).
     func receiveCallFrame() async throws -> Data {
-        let most = CallFrame.most
+        let most = CallFrame.mostShare
         while buffer.count < 4 { try await read(upTo: most + 4) }
         let length = buffer.prefix(4).reduce(0) { $0 << 8 | Int($1) }
         guard length <= most else { throw DirectRefused() }
@@ -718,6 +727,14 @@ final class DirectSocket: CallSocket {
     func sendFrame(_ wire: Data) {
         task.send(.data(wire)) { [task] error in
             if error != nil { task.cancel(with: .goingAway, reason: nil) }
+        }
+    }
+
+    /// The same, then `sent` once it has gone (or failed).
+    func sendFrame(_ wire: Data, sent: @escaping @Sendable () -> Void) {
+        task.send(.data(wire)) { [task] error in
+            if error != nil { task.cancel(with: .goingAway, reason: nil) }
+            sent()
         }
     }
 

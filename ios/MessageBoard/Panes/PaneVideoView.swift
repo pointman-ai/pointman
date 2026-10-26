@@ -43,7 +43,7 @@ struct PaneVideoView: View {
                 if let words = status {
                     VStack(spacing: Space.s) {
                         if feed.image == nil, !feed.noPath { MarkLoader(scheme: .dark) }        // on black
-                        Text(words)
+                        Text(RefLinks.linked(words, [(feed.machine, Ref.machine(feed.machine))]))     // its machine opens (MB-660)
                             .font(.callout).foregroundStyle(.white.opacity(0.85))
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, Space.m).padding(.vertical, Space.xs)
@@ -60,6 +60,9 @@ struct PaneVideoView: View {
                     PaneControlLayer(pane: pane, control: control, picture: feed.image.map { CGSize(width: $0.width, height: $0.height) }
                                      ?? feed.info.map { CGSize(width: $0.width, height: $0.height) })
                 }
+                #if os(macOS)
+                if feed.image != nil { ShowVideoInCall(pane: pane) }           // in your call, its frames forwarded (VOICE-35)
+                #endif
             }
             .onAppear {
                 width = geo.size.width

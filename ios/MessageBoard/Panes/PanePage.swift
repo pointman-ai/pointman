@@ -222,8 +222,10 @@ struct PaneWebView: PaneWebRepresentable {
                 web.load(action.request)
                 return
             }
-            // a link the person tapped opens in their browser; nothing else leaves the pane
-            if action.navigationType == .linkActivated, let url = action.request.url, ["http", "https"].contains(url.scheme) {
+            // a link the person tapped opens in their browser, or the board's own (a thread, a task, a machine) in the app,
+            // as a docs page's do (PageLinks, MB-660); nothing else leaves the pane
+            if action.navigationType == .linkActivated, let url = action.request.url,
+               ["http", "https"].contains(url.scheme) || AppModel.schemes.contains(url.scheme ?? "") {
                 #if os(macOS)
                 NSWorkspace.shared.open(url)
                 #else

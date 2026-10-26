@@ -93,7 +93,10 @@ struct MessageText: View {
                            thread: (Int) -> BoardLinks.Place? = { _ in nil }, here: Int? = nil,
                            links: [ExtensionLinks.Rule] = ExtensionLinks.rules,
                            tasks: Set<String> = TaskRefs.keys) -> AttributedString {
-        let board = BoardLinks.linkify(linkify(text, titles: titles), thread: thread, here: here)
+        // core's references first (MB-660): the apps' own passes link what core didn't mark
+        let core = PostRefs.linkify(text, PostRefs.refs(for: text))
+        let board = WorkflowRefs.linkify(BoardLinks.linkify(linkify(core, titles: titles), thread: thread, here: here),
+                                         run: WorkflowStates.workflow(ofRun:))     // flow_12 and its links as its pill (MB-657)
         let linked = TaskRefs.linkify(ThreadRefs.linkify(GitHubLinks.linkify(ExtensionLinks.linkify(BareLinks.linkify(board), rules: links))),
                                       keys: tasks)
         let bolded = MentionLinks.linkify(linked)        // @names bold, opening their profiles (MB-610)
@@ -292,6 +295,7 @@ struct MessageRow: View {
             if !archived { Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } } }
             replyItems
             openTask
+            openRefs
             PinMenuItems(message: message, sideRoot: sideRoot)          // Pin, Unpin, Pin with Side Thread (MB-624)
             if let needs = model.needsItem(post: message.id) {          // it's in your Needs you (MB-616)
                 Section("Needs You") { NeedsMenuItems(target: needs) }
@@ -344,6 +348,15 @@ struct MessageRow: View {
         }
     }
 
+    /// Who wrote it and the machine it came from, each opened as a link to it opens (MB-660; post.author: P on the
+    /// selected post). The rest it names are ⌥⌘L's (RefTargets.post).
+    @ViewBuilder private var openRefs: some View {
+        if !message.deleted {
+            if let handle = message.author?.handle, !handle.isEmpty { Button("Open @\(handle)") { openURL(Ref.member(handle)) } }
+            if let machine = message.machine, !machine.isEmpty { Button("Open \(machine)") { openURL(Ref.machine(machine)) } }
+        }
+    }
+
     /// Its file in Finder, when one of its files is on this Mac too (LocalFiles; post.show_in_finder: ⇧F on the selected post).
     @ViewBuilder private var showInFinder: some View {
         if let file = LocalFiles.shared.first(of: message), !message.deleted {
@@ -377,6 +390,8 @@ struct MessageRow: View {
                 if !archived { Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } } }
                 replyItems
                 openTask
+                openRefs
+                PinMenuItems(message: message, sideRoot: sideRoot)      // as its right-click menu has them (MB-660)
                 showInFinder
                 Button("Copy Text") { Pasteboard.copy(message.body); model.notice = "Copied the post" }
                 copyTables
@@ -406,6 +421,7 @@ struct MessageRow: View {
 }
 
 struct ReactionsRow: View {
+    @Environment(\.openURL) private var openURL
     let reactions: [Reaction]
     var onReact: (String) -> Void
 
@@ -423,6 +439,9 @@ struct ReactionsRow: View {
                 }
                 .buttonStyle(.plain).clickable()
                 .help(r.handles.map { "@\($0)" }.joined(separator: ", "))
+                .contextMenu {                               // who reacted, each opening their profile (MB-660)
+                    ForEach(r.handles, id: \.self) { h in Button("Open @\(h)") { openURL(Ref.member(h)) } }
+                }
             }
         }
     }

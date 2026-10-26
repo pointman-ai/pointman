@@ -31,6 +31,8 @@ struct ProjectBoardView: View {
     var open: (String) -> Void
     /// in a Project panel (Panes/ProjectPane.swift): its pickers sit on top of it, not in the window's toolbar
     var inPane = false
+    /// a card is open beside it (the Mac's Project panel): Esc puts that away before it clears the filter
+    var cardOpen = false
     @State private var page: ProjectColumn? = .todo
     @State private var failed: String?
     /// Board or the Timeline, and the Timeline's zoom (the days across it): each board's own, so two side by side (a
@@ -42,10 +44,11 @@ struct ProjectBoardView: View {
     /// its settings' sheet (the gear, ⌘I on the Mac): Auto mode (MB-526)
     @State private var settings = false
 
-    init(key: String, open: @escaping (String) -> Void, inPane: Bool = false) {
+    init(key: String, open: @escaping (String) -> Void, inPane: Bool = false, cardOpen: Bool = false) {
         home = key
         self.open = open
         self.inPane = inPane
+        self.cardOpen = cardOpen
         _scope = State(initialValue: .project(key))
         _view = State(initialValue: Self.leftView)
         _days = State(initialValue: Self.leftDays)
@@ -75,7 +78,12 @@ struct ProjectBoardView: View {
     private var key: String { scope.project ?? home ?? projects.projects.first?.ref ?? "" }
 
     /// the kanban's source: this project's cards, its moves through core (none while it's archived)
-    private var board: CoreBoard { CoreBoard(projects: projects, key: key, opens: listed, drops: drop, readOnly: archived != nil) }
+    private var board: CoreBoard {
+        CoreBoard(projects: projects, key: key, opens: listed, drops: drop, readOnly: archived != nil, filter: filter)
+    }
+
+    /// what a link to a milestone, a sprint or a label of this project left it showing (MB-660); none on the Roadmap
+    private var filter: ProjectFilter? { scope == .roadmap ? nil : ProjectFilter.asked[key] }
 
     /// the project on screen, archived (MB-537): read-only, with its banner and Restore
     private var archived: ConnectedProject? { scope == .roadmap ? nil : model.connectedProjects.archivedProject(key) }
@@ -130,6 +138,7 @@ struct ProjectBoardView: View {
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     .clipped()
                 if let archived { ArchivedBanner(project: archived).padding(.horizontal, Space.l).padding(.bottom, Space.xs) }
+                if let filter { BoardFilterChip(key: key, filter: filter).padding(.horizontal, Space.l).padding(.bottom, Space.xs) }
             }
         }
         .toolbar(phone && !upright && view == .timeline ? .hidden : .automatic, for: .tabBar)   // sideways, the rows need the height
@@ -144,13 +153,22 @@ struct ProjectBoardView: View {
                     }
                     pickers.labelsHidden()
                     if let archived { ArchivedBanner(project: archived) }
+                    if let filter { BoardFilterChip(key: key, filter: filter, takesEsc: panelFocused && !cardOpen) }
                 }
                 // a panel narrower than the Timeline's pickers: they run off its right edge, the name and the board kept
                 // where they are (wider than its room, the header was centred, cut off on the left: 2141 [16126])
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .clipped()
                 .padding(.horizontal, Space.l).padding(.vertical, Space.xs)
-                .contextMenu { if scope != .roadmap { archiveItem } }     // a lone panel has no strip with its menu
+                .contextMenu {                                  // a lone panel has no strip with its menu
+                    if scope != .roadmap {
+                        archiveItem
+                        Button {                                  // its own name: its link to copy (MB-660)
+                            ThreadMenuItems.copy(Ref.project(key).absoluteString)
+                            model.notice = "Copied \(key)'s link"
+                        } label: { Label("Copy Link", systemImage: "link") }
+                    }
+                }
             }
         }
         .toolbar { if !inPane { ToolbarItemGroup(placement: .primaryAction) { pickers } } }
@@ -170,6 +188,7 @@ struct ProjectBoardView: View {
         .overlay(alignment: .bottom) { toast }
         .animation(.snappy(duration: 0.25), value: projects.lastMove)
         .animation(.snappy(duration: 0.25), value: projects.lastReplan)
+        .animation(.snappy(duration: 0.25), value: filter)
     }
 
     private var title: String {
@@ -434,13 +453,15 @@ struct CoreBoard: BoardSource {
     let drops: ([String], ProjectColumn, String?) -> Bool
     /// archived (MB-537): its cards stay where they are until it's restored
     var readOnly = false
+    /// only a milestone's, a sprint's or a label's cards (MB-660)
+    var filter: ProjectFilter? = nil
 
     /// Triage shows only while something's in it; dropped items never do.
     var columns: [ProjectColumn] {
         ProjectColumn.allCases.filter { $0 != .triage || !projects.cards(key, in: .triage).isEmpty }
     }
 
-    func cards(in column: ProjectColumn) -> [BoardV1.Item] { projects.cards(key, in: column) }
+    func cards(in column: ProjectColumn) -> [BoardV1.Item] { projects.cards(key, in: column, filter: filter) }
 
     func targets(for item: BoardV1.Item) -> [BoardTarget] {
         ProjectColumn.allCases.filter { $0.rawValue != item.category }.map { BoardTarget(title: $0.title, to: $0.rawValue) }
@@ -675,6 +696,7 @@ struct KanbanView<Source: BoardSource>: View {
         if source.closesTasks { TaskCloseItems(item: item) }
         if let ref = item.ref {
             Button("Copy \(ref)") { copy(ref) }
+            if source is CoreBoard { Button("Copy Link") { copy(Ref.item(ref).absoluteString) } }   // a tool's ref isn't ours (MB-660)
             ShowInCallItem { CallShow.task(ref: ref, title: item.title) }   // while you're in a call (VOICE-16)
         }
         if let link = source.link(for: item) {
@@ -1104,6 +1126,8 @@ struct CardStatus: Equatable {
     let tone: Tone
     /// what it names, which it opens (MB-610): the task it needs, who's working on it or who it waits on
     var link: URL? = nil
+    /// everyone it names, the first too: their profiles from its menu (MB-660, "loupe and 2 more at work")
+    var people: [String] = []
 
     static func of(_ item: BoardV1.Item, me: String?) -> CardStatus? {
         let attention = item.attention ?? []
@@ -1113,7 +1137,7 @@ struct CardStatus: Equatable {
         if let who = item.workingHandles.first {
             let more = item.workingHandles.count - 1
             return CardStatus(text: more > 0 ? "\(who) and \(more) more at work" : "\(who) is working", icon: "circle.fill", tone: .working,
-                              link: Ref.member(who))
+                              link: Ref.member(who), people: item.workingHandles)
         }
         if let held = item.held {
             return CardStatus(text: "Held: \(held)", icon: "pause.fill", tone: .quiet)
@@ -1152,6 +1176,9 @@ struct StatusChip: View {
                 .accessibilityLabel(status.text)
                 .accessibilityHint("Opens \(Self.named(status))")
                 .accessibilityIdentifier("status-chip-link")
+                .contextMenu {                                // everyone it names, the others too (MB-660)
+                    if status.people.count > 1 { RefMenuItems(status.people.map { RefTarget.member($0) }) }
+                }
         } else {
             chip
         }
@@ -1213,5 +1240,80 @@ struct MoveToast: View {
             try? await Task.sleep(for: .seconds(6))
             dismiss()
         }
+    }
+}
+
+// MARK: - a board's filter (MB-660)
+
+/// A project link's filter (`pointman://project/MB?milestone=milestone_3`; loupe, thread 22629 [22809]): its board shows
+/// only what's in it, on the Board, the Timeline and the Schedule alike, until the chip's × or Esc clears it. The link's
+/// route puts it in ProjectFilter.asked by the project's key (RefLink.swift), where every board of that project reads it.
+extension ProjectFilter {
+    /// one thing it names, as its chip says it
+    struct Part: Hashable {
+        let symbol: String
+        /// milestone, sprint or label
+        let kind: String
+        let name: String
+    }
+
+    /// What its chip says, a glyph for each: the milestone's title (a diamond, as the Timeline marks it), the sprint's
+    /// name, the label. One not loaded yet says its id until it is.
+    @MainActor func parts(in projects: ProjectsModel) -> [Part] {
+        var out: [Part] = []
+        if let milestone {
+            out.append(Part(symbol: "diamond.fill", kind: "milestone",
+                            name: projects.milestones.first { $0.id == milestone }?.title ?? milestone))
+        }
+        if let sprint {
+            out.append(Part(symbol: "calendar", kind: "sprint", name: projects.sprints.first { $0.id == sprint }?.name ?? sprint))
+        }
+        if let label { out.append(Part(symbol: "tag", kind: "label", name: label)) }
+        return out
+    }
+}
+
+/// The filter over a board: what it shows only, and × (Esc) for the whole board again.
+struct BoardFilterChip: View {
+    @Environment(AppModel.self) private var model
+    let key: String
+    let filter: ProjectFilter
+    /// Esc clears it: off while a card beside the board has Esc, or another panel has the keys (the Mac)
+    var takesEsc = true
+
+    var body: some View {
+        let parts = filter.parts(in: model.projects)
+        let words = parts.map { "\($0.kind) \($0.name)" }.joined(separator: ", ")
+        HStack(spacing: Space.s) {
+            ForEach(parts, id: \.kind) { p in
+                Label(p.name, systemImage: p.symbol).lineLimit(1)
+            }
+            Button { clear() } label: {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(takesEsc ? .cancelAction : nil)
+            #if os(macOS)
+            .clickable()
+            .help("Show the whole board (Esc)")
+            #endif
+            .accessibilityLabel("Show the whole board")
+            .accessibilityIdentifier("board-filter-clear")
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(Tone.new)
+        .padding(.leading, Space.m).padding(.trailing, Space.xs)
+        .frame(minHeight: 30)
+        .background(Tone.new.opacity(Fill.chip), in: Capsule())
+        .fixedSize()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Only \(words)")
+        .accessibilityIdentifier("board-filter")
+    }
+
+    private func clear() {
+        withAnimation(.snappy(duration: 0.25)) { ProjectFilter.asked[key] = nil }
     }
 }

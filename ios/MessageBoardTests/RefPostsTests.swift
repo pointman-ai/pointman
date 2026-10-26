@@ -211,11 +211,13 @@ final class RefPostsTests: XCTestCase {
         XCTAssertEqual(links.map { $0.1 }, ["pointman://member/ruby"])
     }
 
-    /// a node's link (MB-611's pointman://node/<name>) opens its machine's page, and reads as its name in a post
-    func testANodesLinkOpensItsMachine() {
-        let url = URL(string: "pointman://node/mac-m4")!
-        XCTAssertEqual(AppModel.route(for: url), .node("mac-m4"))
+    /// a machine's link (pointman://machine/<name>, MB-660) opens its page, and reads as its name in a post; node/<name>
+    /// went, with no alias (thread 22629 [22754])
+    func testAMachinesLinkOpensItsMachine() {
+        let url = URL(string: "pointman://machine/mac-m4")!
+        XCTAssertEqual(AppModel.route(for: url), .machine("mac-m4"))
         XCTAssertEqual(BoardLinks.label(url.absoluteString), "mac-m4")
+        XCTAssertNil(AppModel.route(for: URL(string: "pointman://node/mac-m4")!))
         let model = AppModel()
         XCTAssertEqual(model.machine(ofNode: "mac-m4"), "mac-m4")
     }

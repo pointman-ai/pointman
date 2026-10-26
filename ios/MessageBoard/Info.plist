@@ -55,7 +55,7 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan the pairing QR code that `pointman pair` shows on your Mac.</string>
+	<string>Scan the pairing QR code that `pointman pair` shows on your Mac, and share your camera in a call when you choose Share Camera.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Pointman asks for Face ID when you approve a command that acts as you, when you let a device in or remove one, and once when it replaces this device's old key.</string>
 	<key>NSLocalNetworkUsageDescription</key>
