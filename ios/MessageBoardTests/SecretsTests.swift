@@ -192,6 +192,50 @@ final class SecretPointerTests: XCTestCase {
         XCTAssertEqual(SecretText.words(AttributedString(" a")).map { $0 == nil }, [true, false])
     }
 
+    // MARK: names that open (MB-660)
+
+    /// Each run with a link, as its words and where it goes.
+    static func links(_ s: AttributedString) -> [String: String] {
+        Dictionary(s.runs.compactMap { r in r.link.map { (String(s[r.range].characters), $0.absoluteString) } },
+                   uniquingKeysWith: { a, _ in a })
+    }
+
+    /// The vault item's log: who did it opens their profile and where its machine's page; a line without them stays
+    /// words. "Sealed for" links each machine.
+    func testTheVaultsNamesOpen() {
+        let stored = VaultLogEntry(id: 1, action: "stored", version: 2, by: "refvault", machine: "mac-m4", detail: nil, at: 0)
+        XCTAssertEqual(String(VaultText.linked(stored).characters), "@refvault stored v2 on mac-m4")
+        XCTAssertEqual(Self.links(VaultText.linked(stored)), ["@refvault": "pointman://member/refvault", "mac-m4": "pointman://machine/mac-m4"])
+        let sealed = VaultLogEntry(id: 2, action: "resealed", version: 3, by: "loupe", machine: "nixos", detail: nil, at: 0)
+        XCTAssertEqual(Self.links(VaultText.linked(sealed)), ["nixos": "pointman://machine/nixos"], "no @loupe in its words")
+        let gone = VaultLogEntry(id: 3, action: "revoked", version: nil, by: nil, machine: nil, detail: nil, at: 0)
+        XCTAssertEqual(Self.links(VaultText.linked(gone)), [:])
+        XCTAssertEqual(Self.links(VaultText.machines(["mac-m4", "nixos"])),
+                       ["mac-m4": "pointman://machine/mac-m4", "nixos": "pointman://machine/nixos"])
+        XCTAssertEqual(String(VaultText.machines(["mac-m4", "nixos"]).characters), "mac-m4, nixos")
+        XCTAssertEqual(Self.links(VaultText.linked("m on m", [("m", URL(string: "pointman://machine/m")!)])), ["m": "pointman://machine/m"],
+                       "the first time only")
+    }
+
+    /// The "/" menu's choices that name an object open it from their menu; the rest (verbs, folders, types) don't.
+    func testTheMenusChoicesThatOpen() {
+        func cmd(_ name: String) -> BoardCommand { BoardCommand(name: name, usage: "", summary: "", args: []) }
+        XCTAssertEqual(CommandInput.ref("@loupe", arg: "access-add", in: CommandSuggestions.secrets())?.url.absoluteString,
+                       "pointman://member/loupe")
+        XCTAssertEqual(CommandInput.ref("refset", arg: "name", in: cmd("despawn"))?.title, "@refset")
+        XCTAssertEqual(CommandInput.ref("refset", arg: "name", in: cmd("despawn"))?.url.absoluteString, "pointman://member/refset")
+        XCTAssertEqual(CommandInput.ref("mac-m4", arg: "machine", in: cmd("spawn"))?.url.absoluteString, "pointman://machine/mac-m4")
+        XCTAssertEqual(CommandInput.ref("nixos", arg: "nodes", in: cmd("add"))?.url.absoluteString, "pointman://machine/nixos")
+        XCTAssertNil(CommandInput.ref("all", arg: "nodes", in: cmd("add")), "every node isn't one machine")
+        XCTAssertEqual(CommandInput.ref("GRAFANA_KEY", arg: "name", in: CommandSuggestions.secrets())?.url.absoluteString,
+                       "pointman://secret/GRAFANA_KEY")
+        XCTAssertEqual(CommandInput.ref("scene", arg: "profile", in: cmd("spawn"))?.url.absoluteString, "pointman://extension/scene")
+        XCTAssertNil(CommandInput.ref("share", arg: "action", in: CommandSuggestions.secrets()))
+        XCTAssertNil(CommandInput.ref("~/Documents", arg: "folder", in: cmd("spawn")))
+        XCTAssertNil(CommandInput.ref("claude", arg: "type", in: cmd("spawn")))
+        XCTAssertNil(CommandInput.ref("scene", arg: "name", in: cmd("spawn")), "a new agent's name isn't anyone yet")
+    }
+
     // MARK: the reply box
 
     /// `/secrets add NAME value`: only sealed copies leave the device, with no thread (so core announces

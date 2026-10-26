@@ -634,7 +634,9 @@ struct DeviceWaitingCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s) {
             Label {
-                Text("\(device.name) wants in").font(.headline)
+                // its name opens its row in Settings › Account & devices (MB-660), where it's let in or removed too
+                Text(VaultText.ref(device.name, Self.link(device, among: model.myDevices ?? [])) + AttributedString(" wants in"))
+                    .font(.headline)
             } icon: {
                 Image(systemName: device.isMachine ? device.symbol : "lock.shield").foregroundStyle(Tone.needsYou)
             }
@@ -669,6 +671,12 @@ struct DeviceWaitingCard: View {
         } message: {
             Text(DevicesSection.removing(device, net: DeviceNetwork(devices: model.myDevices ?? [])))
         }
+    }
+
+    /// A device's row in Settings › Account & devices: the section's own stop for the first, as DevicesSection has them.
+    static func link(_ device: MyDevice, among devices: [MyDevice]) -> URL {
+        let first = DeviceNetwork(devices: devices).devices.first?.id
+        return SettingsNav.link(.account, item: device.id == first ? SettingsItem.devices.id : "account.device.\(device.id)")
     }
 
     static func words(_ device: MyDevice) -> String {
@@ -707,7 +715,10 @@ struct LetInSheet: View {
                 VStack(alignment: .leading, spacing: Space.m) {
                     let net = DeviceNetwork(devices: model.myDevices ?? [])
                     if let words = Self.words(id, net: net, loaded: loaded) {
-                        Text(words).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        // the device named opens its row in Settings (MB-660)
+                        let device = net.devices.first { $0.id == id }
+                        Text(VaultText.linked(words, device.map { [($0.name, DeviceWaitingCard.link($0, among: net.devices))] } ?? []))
+                            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     } else if let device = net.devices.first(where: { $0.id == id }) {
                         DeviceWaitingCard(device: device)
                     }
@@ -721,6 +732,7 @@ struct LetInSheet: View {
             #endif
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+        .linksClose { dismiss() }                       // Settings opens once this has gone, not under it
         .task {
             await model.refreshDevices()
             loaded = true

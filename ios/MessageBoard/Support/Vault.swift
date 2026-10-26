@@ -79,8 +79,11 @@ struct VaultItemSheet: View {
                     Section {
                         LabeledContent("What", value: VaultText.what(item))
                         if let v = item.version { LabeledContent("Version", value: "v\(v)") }
-                        if let by = item.createdBy { LabeledContent("Stored first by", value: "@\(by)") }
-                        LabeledContent("Sealed for", value: item.machines.isEmpty ? "–" : item.machines.joined(separator: ", "))
+                        // who and where open their own pages (MB-660): their profile, the machine's page
+                        if let by = item.createdBy { LabeledContent("Stored first by") { RefLink("@\(by)", Ref.member(by)) } }
+                        LabeledContent("Sealed for") {
+                            if item.machines.isEmpty { Text("–") } else { Text(VaultText.machines(item.machines)) }
+                        }
                         if let e = item.expiresAt {
                             LabeledContent(item.expired ? "Expired" : "Expires", value: Fmt.ago(e))
                         }
@@ -89,7 +92,7 @@ struct VaultItemSheet: View {
                     Section {
                         ForEach(item.access, id: \.self) { handle in
                             HStack {
-                                Text("@\(handle)")
+                                RefLink("@\(handle)", Ref.member(handle))
                                 Spacer()
                                 if handle != item.createdBy {
                                     Button("Remove", role: .destructive) { removing = handle }
@@ -105,7 +108,7 @@ struct VaultItemSheet: View {
                         ForEach(item.log) { entry in
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(alignment: .firstTextBaseline) {
-                                    Label(VaultText.action(entry), systemImage: VaultText.icon(entry.action))
+                                    Label { Text(VaultText.linked(entry)) } icon: { Image(systemName: VaultText.icon(entry.action)) }
                                         .font(.callout)
                                     Spacer()
                                     Text(Fmt.ago(entry.at)).font(.caption).foregroundStyle(.secondary)
@@ -160,6 +163,8 @@ struct VaultItemSheet: View {
         }
         #if os(macOS)
         .frame(minWidth: 480, minHeight: 520)
+        #else
+        .linksClose { SettingsNav.shared.shown = false }     // Settings' sheet, this one with it: what opens isn't behind them
         #endif
     }
 
@@ -223,6 +228,38 @@ enum VaultText {
         }
     }
 
+    /// A use's line with who did it opening their profile and the machine its page (MB-660).
+    static func linked(_ e: VaultLogEntry) -> AttributedString {
+        linked(action(e), [e.by.map { ("@\($0)", Ref.member($0)) }, e.machine.map { ($0, Ref.machine($0)) }].compactMap { $0 })
+    }
+
+    /// "mac-m4, nixos": each machine opening its page.
+    static func machines(_ names: [String]) -> AttributedString {
+        linked(names.joined(separator: ", "), names.map { ($0, Ref.machine($0)) })
+    }
+
+    /// `text` with each name in `refs` a link to its object, the first time it's there after the one before, tinted as a
+    /// post's links (MB-660: every name of an object opens it). A name that isn't there stays words.
+    static func linked(_ text: String, _ refs: [(name: String, url: URL)]) -> AttributedString {
+        var out = AttributedString(text)
+        var from = out.startIndex
+        for (name, url) in refs {
+            guard !name.isEmpty, let r = out[from...].range(of: name) else { continue }
+            out[r].link = url
+            out[r].foregroundColor = Tone.new
+            from = r.upperBound
+        }
+        return out
+    }
+
+    /// One name as a link to its object, to put in a line.
+    static func ref(_ name: String, _ url: URL) -> AttributedString {
+        var out = AttributedString(name)
+        out.link = url
+        out.foregroundColor = Tone.new
+        return out
+    }
+
     static func icon(_ action: String) -> String {
         switch action {
         case "stored": return "tray.and.arrow.down"
@@ -234,5 +271,25 @@ enum VaultText {
         case "revoked": return "xmark.seal"
         default: return "circle"
         }
+    }
+}
+
+extension View {
+    /// Links in a sheet that covers the app (the iPhone's and iPad's): `close` puts it away first, then the link opens
+    /// as the app's links do, so what it opens isn't hidden behind the sheet.
+    func linksClose(_ close: @escaping () -> Void) -> some View { modifier(LinksClose(close: close)) }
+}
+
+private struct LinksClose: ViewModifier {
+    /// the app's, from outside the sheet
+    @Environment(\.openURL) private var openURL
+    let close: () -> Void
+
+    func body(content: Content) -> some View {
+        content.environment(\.openURL, OpenURLAction { url in
+            close()
+            openURL(url)
+            return .handled
+        })
     }
 }
