@@ -148,6 +148,13 @@ struct PaneCredential: View {
         return theirs.first { $0.machine == source.machine } ?? theirs.first
     }
 
+    /// "For linear on mac-m4": the extension and its machine each opening its page; no machine, no "on"
+    static func whose(_ source: PaneSource) -> AttributedString {
+        var names: [(name: String, url: URL?)] = [(name: source.ext, url: Ref.ext(source.ext))]
+        if let machine = source.machine { names.append((name: machine, url: Ref.machine(machine))) }
+        return RefLinks.linked(source.machine.map { "For \(source.ext) on \($0)" } ?? "For \(source.ext)", names)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xs) {
             if let f = found {
@@ -167,8 +174,7 @@ struct PaneCredential: View {
                           note: "\(source?.machine ?? "Its machine") hasn't said what \(source?.ext ?? "the extension") needs yet.")
             }
             if let source {                                  // whose form it is, and where: each opens its page (MB-660)
-                Text(RefLinks.linked("For \(source.ext) on \(source.machine ?? "its machine")",
-                                     [(source.ext, Ref.ext(source.ext)), (source.machine ?? "", source.machine.map { Ref.machine($0) })]))
+                Text(Self.whose(source))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
