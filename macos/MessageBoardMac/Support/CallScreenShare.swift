@@ -329,8 +329,8 @@ final class CallScreenOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unche
 
 // MARK: - stops on sleep and lock
 
-/// Sharing stops when the Mac sleeps, its screens sleep, or it locks (call-video.md, "Privacy"): every share of yours,
-/// as Stop Sharing does.
+/// Sharing stops when the Mac sleeps or locks, or another person's session takes the screen (call-video.md,
+/// "Privacy"): every share of yours, as Stop Sharing does.
 @MainActor final class CallShareGuard {
     static let shared = CallShareGuard()
     private weak var model: AppModel?
@@ -341,7 +341,9 @@ final class CallScreenOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unche
         guard watching.isEmpty else { return }
         let stop: @Sendable (Notification) -> Void = { _ in Task { @MainActor in CallShareGuard.shared.model?.calls.stopAllShares() } }
         let ws = NSWorkspace.shared.notificationCenter
-        watching = [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification]
+        // not the display sleeping by itself: a person talking in a call needn't touch the Mac, and a display that locks
+        // as it sleeps says so (screenIsLocked)
+        watching = [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification]
             .map { ws.addObserver(forName: $0, object: nil, queue: .main, using: stop) }
         watching.append(DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsLocked"), object: nil,
                                                                              queue: .main, using: stop))
