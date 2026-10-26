@@ -32,6 +32,23 @@ final class TilesLayoutTests: XCTestCase {
         }
     }
 
+    /// A panel's ⋯ menu opens what its strip names besides the panel (MB-660): a terminal's agent and machine, who opened
+    /// a pane and its extension, each once. A list names nothing.
+    func testAPanelsMenuOpensWhatItsStripNames() {
+        let model = AppModel()
+        let terminal = PaneLayout.Spec(["kind": .string("terminal"),
+                                        "terminal": .object(["kind": .string("session"), "machine": .string("studio"),
+                                                             "handle": .string("scene")]),
+                                        "opened_by": .string("scene")])
+        XCTAssertEqual(TileTitles.refs(PanelContent(kind: .terminal, pane: terminal), model: model).map(\.url.absoluteString),
+                       ["pointman://member/scene", "pointman://machine/studio"])
+        let pane = PaneLayout.Spec(["extension": .string("rota"), "open": .string("accounts"), "opened_by": .string("rotabot")])
+        XCTAssertEqual(TileTitles.refs(PanelContent(kind: .pane, pane: pane), model: model).map(\.url.absoluteString),
+                       ["pointman://member/rotabot", "pointman://extension/rota"])
+        XCTAssertEqual(TileTitles.refs(PanelContent(kind: .inbox), model: model), [])
+        XCTAssertEqual(TileTitles.refs(nil, model: model), [])
+    }
+
     /// The sidebar steps aside only at accessibility text sizes with several tiles open (loupe, 7376 [7588]).
     func testTheSidebarStepsAsideOnlyWhenCrowded() {
         XCTAssertTrue(SplitView.crowded(.accessibility1, tiles: 2))
