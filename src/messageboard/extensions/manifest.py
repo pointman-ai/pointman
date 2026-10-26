@@ -22,7 +22,12 @@ from jsonschema.exceptions import SchemaError
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, field_validator, model_validator
 
 ID = r"^[a-z][a-z0-9_]{1,31}$"
-RESERVED_IDS = {"terminal", "session", "agents"}
+# core's own commands to a node are jobs named <family>.<verb>, as an extension's are (server/terminals.CORE_KINDS,
+# v1/jobs.HIDDEN, the node's own kinds), so no extension takes a family's name: none of its commands is one of them,
+# and its slash verbs and buttons never send one (EXT-96)
+RESERVED_IDS = {"agent", "agents", "call", "client", "credential", "device", "docs", "extension", "file", "health", "mcp",
+                "pane", "permission", "secret", "session", "terminal"}
+RESERVED_PREFIXES = ("oauth_", "secret_")      # core's older kinds, with no dot: secret_read, secret_save
 # a GitHub account's name (letters, digits and hyphens: pointman-ai), or one from before, with _ in it
 PUBLISHER = r"^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})$"
 VERSION = r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$"
@@ -115,9 +120,9 @@ class Extension(_Strict):
     @field_validator("id")
     @classmethod
     def _not_cores(cls, v: str) -> str:
-        # terminal.* and session.* are core's own commands to a node (server/terminals.py); agents.* too, made only
-        # for an owner or admin (agents.register, agents.move: v1/agents.py), so no extension's command is one
-        if v in RESERVED_IDS:
+        # core's own commands to a node (RESERVED_IDS): a terminal's, a secret's, agents.* made only for an owner or
+        # admin (agents.register, agents.move: v1/agents.py), so no extension's command is one
+        if v in RESERVED_IDS or v.startswith(RESERVED_PREFIXES):
             raise ValueError(f"{v!r} is core's own: pick another id")
         return v
 

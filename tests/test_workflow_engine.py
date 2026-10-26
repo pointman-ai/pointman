@@ -614,15 +614,10 @@ def test_a_call_to_a_machine_thats_off_fails_at_once_queueing_nothing(cve):
     assert cve["conn"].execute("SELECT COUNT(*) FROM requests WHERE kind LIKE 'cve.%'").fetchone()[0] == 1
 
 
-def test_a_call_never_runs_one_of_cores_own_kinds_though_an_extension_has_it(cve):
-    # an extension in the catalogue whose id is one of core's own kinds' prefixes (a secret's, a pane's, a permission's
-    # jobs to a node; the manifest refuses only terminal, session and agents), on a running machine: POST /jobs
-    # refuses those kinds, and so does a call
+def test_a_call_never_runs_one_of_cores_own_kinds(cve):
+    # a secret's, a pane's or a permission's job to a node: no extension takes their names (EXT-96: the manifest
+    # refuses them), and though a machine says it runs one so called, POST /jobs refuses those kinds, and so does a call
     for ext, kind in (("secret", "secret.get"), ("pane", "pane.open"), ("permission", "permission.ask")):
-        from tests.conftest import put_in_catalogue
-
-        put_in_catalogue(cve["data"] / "board.db", {"extension.toml": CVE.replace('id = "cve"', f'id = "{ext}"').replace(
-            'kind = "cve.scan"', f'kind = "{kind}"')})
         beat(cve, ext=ext)
         save(cve, "scan", scan(kind=kind, params={}))
         run = run_of(cve, fire(cve, "scan", {}))
