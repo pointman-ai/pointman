@@ -368,8 +368,8 @@ impl Relay {
             cr::Op::Say(s) => self.here_do(&key, "say", move |local, live| {
                 Box::pin(async move { local.say(live, s.text, s.shown).await })
             }),
-            cr::Op::Look(l) => self.look_here(key, l),
-            cr::Op::Looked(l) => self.looked(&key, l),
+            cr::Op::Look(l) => self.look_here(key, *l),
+            cr::Op::Looked(l) => self.looked(&key, *l),
             cr::Op::Interrupt(_) => {
                 self.here_do(&key, "interrupt", |local, live| Box::pin(async move { local.interrupt(live).await }))
             }
