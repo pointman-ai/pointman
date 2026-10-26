@@ -36,7 +36,7 @@ enum Route: Hashable {
     case approval(String)                    // apr_4: its card (ApprovalSheet)
     case needs(String)                       // workflows/canary/draft: Needs you
     case terminal(String)                    // term_42: the terminal where this app opened it
-    case secret(String)                      // sec_4 or its name: the vault
+    case secret(String)                      // by its name (github-token): the vault
 }
 
 #if os(iOS)

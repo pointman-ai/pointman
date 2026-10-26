@@ -76,9 +76,8 @@ enum Ref {
     /// pointman://terminal/term_42
     static func terminal(_ id: String) -> URL { link("terminal", prefixed("term", id)) }
 
-    /// pointman://secret/sec_4, or by its name (pointman://secret/github-token, as posts' pointers have it): a vault
-    /// secret, its name as the label (never a value).
-    static func secret(_ id: String) -> URL { link("secret", prefixed("sec", id)) }
+    /// pointman://secret/github-token: a vault secret by its name (SecretName; posts' pointers have it so), never a value.
+    static func secret(_ name: String) -> URL { link("secret", name) }
 
     /// an id as its kind writes it: a bare number gets the kind's prefix (`5611` -> `run_5611`), anything else as it is
     private static func prefixed(_ prefix: String, _ id: String) -> String {
@@ -574,7 +573,7 @@ extension AppModel {
                 if pane.closedAt != nil { await MainActor.run { self?.notice = "That pane is closed" } }
                 return pane.machine?.value.map { .machine($0) }
             }
-        case .secret:                                         // by name (or sec_N): the vault, where secrets are
+        case .secret:                                         // by its name: the vault, where secrets are
             SettingsNav.shared.open(.security, item: SettingsItem.vault.id)
         default:
             return false
