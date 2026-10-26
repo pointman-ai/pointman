@@ -136,32 +136,36 @@ def test_the_index_decides_for_repos_outside_the_owners(m):
         "acme/pointman-tickets"
     assert m.index.asked == ["acme/pointman-tickets"]
 
-    # community: a 409 the caller can tell apart, from a person or a node alike, until an owner confirms it
+    # community: a 409 the caller can tell apart, from a person or a node alike, until it's confirmed
     for who in (m.james, m.mac):
         r = m.add("someone/pointman-notes", who=who)
         assert r.status_code == 409 and error(r)["code"] == "unverified_publisher"
         assert {k: error(r)[k] for k in ("publisher", "repo", "tier")} == \
             {"publisher": "someone", "repo": "someone/pointman-notes", "tier": "community"}
         assert "unverified publisher" in error(r)["message"]
-    r = m.add("someone/pointman-notes", who=m.mac, allowUnverified=True)       # a node's token can't confirm it
-    assert r.status_code == 409 and error(r)["code"] == "unverified_publisher"
-    assert m.add("someone/pointman-notes", who=m.scene, allowUnverified=True).status_code == 403   # nor an agent
+    assert m.add("someone/pointman-notes", who=m.scene, allowUnverified=True).status_code == 403   # an agent's own token
     assert "notes" not in catalogue(m.c, m.james)
     assert not any("pointman-notes" in p for p in m.gh.anonymous)               # GitHub wasn't asked
     assert m.audit("extension.unverified_added") == []
 
-    r = m.add("someone/pointman-notes", allowUnverified=True)
+    # confirmed by one of the workspace's nodes, as an agent's `pointman add` does, with no card (James, 21796 [21893])
+    r = m.add("someone/pointman-notes", who=m.mac, allowUnverified=True)
     assert r.status_code == 201 and r.json()["extension"]["version"] == "0.1.0"
     commit = r.json()["extension"]["source"]["commit"]
     assert m.audit("extension.unverified_added") == [
         ("notes", {"repo": "someone/pointman-notes", "tag": "v0.1.0", "commit": commit,
                    "tier": "community"})]
+    # or by an owner, as the apps' confirm does
+    m.gh.publish("someone/pointman-memo", "v0.1.0", rota_files("0.1.0", "memo"))
+    m.index.list("someone/pointman-memo", "community")
+    assert m.add("someone/pointman-memo", allowUnverified=True).status_code == 201
+    assert [target for target, _ in m.audit("extension.unverified_added")] == ["notes", "memo"]
     # once in the catalogue, its other versions come in as its later releases do: a node pins one by its name
     m.gh.publish("someone/pointman-notes", "v0.0.9", rota_files("0.0.9", "notes"))
     r = m.add("notes", "v0.0.9", who=m.mac)
     assert r.status_code == 201 and r.json()["extension"]["version"] == "0.1.0"
     assert versions(m.c, m.mac, "notes") == approved("0.1.0", "0.0.9")
-    assert len(m.audit("extension.unverified_added")) == 1
+    assert len(m.audit("extension.unverified_added")) == 2
 
     # not listed (or blocked: the index lists neither): MB_EXTENSION_OWNERS, as before
     r = m.add("spammer/pointman-spam", allowUnverified=True)

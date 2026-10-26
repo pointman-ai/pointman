@@ -196,8 +196,8 @@ impl<'a> Node<'a> {
     }
 
     /// CreateExtension: a repo's release into the workspace's catalogue. One the marketplace lists as a community
-    /// publisher's is core's 409 `unverified_publisher`: that's said as a warning, and it's added only once the
-    /// person approves it on their device ([`add_unverified`]), since this node's token can't.
+    /// publisher's is core's 409 `unverified_publisher`: that's said as a warning, then it's added with
+    /// `allow_unverified` ([`add_unverified`]).
     fn install_extension(&self, repo: &str, tag: Option<&str>) -> Result<Value> {
         let (core, ws) = self.get()?;
         let mut req = json!({"workspace": {"value": ws}, "repo": repo});
@@ -207,7 +207,7 @@ impl<'a> Node<'a> {
         let (status, got) =
             typed::send(core, "ExtensionService.CreateExtension", req.clone()).map_err(|e| said(format!("{e:#}")))?;
         match status {
-            409 if got["code"] == "unverified_publisher" => add_unverified(self.board, &got, req),
+            409 if got["code"] == "unverified_publisher" => add_unverified(core, &got, req),
             400.. => Err(said(format!("server: {}", s(&got["message"])))),
             _ => Ok(got),
         }
@@ -266,8 +266,11 @@ impl<'a> Node<'a> {
     }
 
     /// [`Node::install`], core's answer whole: its `needs` too (AP4, MB-402), what the extension depends on.
+    /// A community publisher's dependency is added with it, as `pointman add` adds one (EXT-88): the lines after say
+    /// which, with the marketplace's warning.
     fn install_answer(&self, ext: &str, nodes: &[String], want: Option<&str>) -> Result<Value> {
         let mut req = on_nodes(ext, nodes);
+        req["allowUnverified"] = json!(true);
         if let Some(w) = want {
             req["want"] = json!(w);
         }
@@ -307,19 +310,14 @@ fn on_nodes(ext: &str, nodes: &[String]) -> Value {
     req
 }
 
-/// A community publisher's extension (docs/dev/marketplace.md, "Installing from it"; James, thread 9921 [12616]):
-/// the marketplace's warning, then the "this acts as you" card on the person's device, so an agent running
-/// `pointman add` can't add one on its own, and core adds it with `allow_unverified` as them. Never without the card.
-fn add_unverified(board: &Board, refused: &Value, mut req: Value) -> Result<Value> {
+/// A community publisher's extension (docs/dev/marketplace.md, "Installing from it"): the marketplace's warning,
+/// then added with `allow_unverified` and this node's token, with no card: agents add extensions on their own (James,
+/// thread 21796 [21893], EXT-88). Core's audit says which node did.
+fn add_unverified(core: &Core, refused: &Value, mut req: Value) -> Result<Value> {
     let (publisher, repo) = (s(&refused["publisher"]), s(&refused["repo"]));
     eprintln!("{}", unverified_warning(publisher, repo));
-    let card =
-        Card::new(format!("Add {repo}, from {publisher}, an unverified publisher, to the workspace's extensions"), 1)
-            .route("POST", "/v1/workspaces/{ws}/extensions");
-    let (core, ws) = as_you(board, card, "adding an unverified publisher's extension")?;
-    req["workspace"] = json!({"value": ws});
     req["allowUnverified"] = json!(true);
-    typed::call(&core, "ExtensionService.CreateExtension", req).map_err(|e| said(format!("{e:#}")))
+    typed::call(core, "ExtensionService.CreateExtension", req).map_err(|e| said(format!("{e:#}")))
 }
 
 /// What's said before a community publisher's extension is added: the marketplace's own warning.
@@ -1472,9 +1470,9 @@ fn add_here(here: &Here, spec: &str, pick: &Pick) -> Result<bool> {
 
 /// What `title` depends on, as core's answer to its install says (AP4, MB-402; thread 7431 [13370], [13381]): each
 /// need is one dependency in one state, on the `machines` it's in that state on. Lines for what that call added and
-/// installed too (its `jobs` followed to the nodes that took it), what's optional and not installed, and what needs
-/// a person: a community publisher's (only a person's card adds one), or a service that isn't signed in. How many
-/// of its jobs didn't go well.
+/// installed too (its `jobs` followed to the nodes that took it; a community publisher's with the marketplace's
+/// warning), what's optional and not installed, and what needs a person: a service that isn't signed in. How many of
+/// its jobs didn't go well.
 fn dependencies(node: &Node, title: &str, needs: &[Value]) -> Result<usize> {
     let mut bad = 0;
     let (mut also, mut optional, mut you) = (vec![], vec![], vec![]);
@@ -1485,6 +1483,9 @@ fn dependencies(node: &Node, title: &str, needs: &[Value]) -> Result<usize> {
         let machines: Vec<String> = items(&n["machines"]).iter().map(|m| text(m).to_string()).collect();
         // what `pointman add` takes for it: the marketplace's repo when core found one there, as its install line has
         let add = n["repo"].as_str().filter(|r| !r.is_empty()).unwrap_or(id);
+        // a community publisher's that this call added says the marketplace's warning after its line (EXT-88)
+        let warning = (n["added"] == true && n["tier"] == "community")
+            .then(|| unverified_warning(add.split_once('/').map_or("its publisher", |(owner, _)| owner), add));
         let jobs = jobs_of(n);
         if !jobs.is_empty() {
             // sent with the extension's: every node's to follow, this one's too, since it wasn't done here
@@ -1494,10 +1495,12 @@ fn dependencies(node: &Node, title: &str, needs: &[Value]) -> Result<usize> {
             if !took.is_empty() {
                 also.push(format!("Also added on {}: {name}, which {title} needs{why}", and(&took)));
             }
+            also.extend(warning);
             continue;
         }
         if n["added"] == true {
             also.push(format!("Also added to the workspace: {name}, which {title} needs{why}"));
+            also.extend(warning);
         }
         let on = if machines.is_empty() { String::new() } else { format!(" on {}", and(&machines)) };
         match state.as_str() {
@@ -1506,11 +1509,6 @@ fn dependencies(node: &Node, title: &str, needs: &[Value]) -> Result<usize> {
             _ if n["required"] != true => {
                 optional.push(format!("Optional, not installed{on}: {name}{why}: pointman add {add}"))
             }
-            "not_in_catalogue" if n["tier"] == "community" => you.push(format!(
-                "Needs you: {name}, which {title} needs{why}, is from a community publisher. Pointman hasn't checked who \
-                 they are or reviewed their extensions: add it only if you trust them (pointman add {add} asks you on \
-                 your device)"
-            )),
             "unconnected" => you.push(format!(
                 "Needs you: {name}, which {title} needs{why}, isn't signed in for the workspace: pointman sign-in {id}"
             )),

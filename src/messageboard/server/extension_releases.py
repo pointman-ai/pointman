@@ -31,7 +31,8 @@ services (registry.py), and none since its own extensions/ folder emptied (threa
 - **And the marketplace's** (docs/dev/marketplace.md, "Installing from it"; James, thread 9921 [12616]): a
   repo outside MB_EXTENSION_OWNERS is asked about at the index (`MB_MARKETPLACE_URL`, api.pointman.ai's
   `/v1/marketplace/repos/{owner}/{repo}`). Official and verified ones are added; a community one only with
-  `allow_unverified` from an owner or admin (a person, not a node: the CLI asks through the acts-as-you card),
+  `allow_unverified` from an owner, an admin or one of the workspace's nodes (an agent's `pointman add`, with no
+  card: James, thread 21796 [21893]),
   audited as `extension.unverified_added`, else 409 `unverified_publisher`; what it doesn't list (or blocks)
   is refused as before. The index down, the same, saying so.
 - **Without the App:** a public repo's release comes from GitHub's public API and its builds from their
@@ -266,7 +267,7 @@ def find(ext: str) -> dict | None:
 
 def _vouched(conn, workspace_id: int, repo: str, owner: str, allow_unverified: bool) -> bool:
     """Whether a repo outside MB_EXTENSION_OWNERS comes in, as the index says (docs/dev/marketplace.md, "Installing
-    from it"): official and verified ones do; a community one with `allow_unverified` (an owner's or admin's, never a
+    from it"): official and verified ones do; a community one with `allow_unverified` (an owner's, an admin's or a
     node's), or one already in this catalogue (added so before, as its later releases are). True when the warning
     was what let it in. What the index doesn't list, or blocks, is refused as before; the index down, the same."""
     refused = ReleaseError(f"the GitHub App isn't installed on {owner} for this workspace: install it first") \
@@ -288,7 +289,7 @@ def _vouched(conn, workspace_id: int, repo: str, owner: str, allow_unverified: b
         return False
     publisher = card.get("publisher") or owner
     raise ReleaseError(f"{repo} is from {publisher}, an unverified publisher: Pointman hasn't checked who they are "
-                       "or reviewed their extensions. An owner or admin adds it by confirming that "
+                       "or reviewed their extensions. It's added by confirming that "
                        "(allow_unverified)", 409, "unverified_publisher",
                        {"publisher": publisher, "repo": card["repo"], "tier": card["tier"]})
 

@@ -463,7 +463,7 @@ marketplace:
   it) and `error` (why an add didn't happen). The required ones are added and installed with it, before it, where
   it goes (every node: their scope is every node too). An install already queued or running on a machine, at the
   same version, is that machine's job rather than a second one. A community publisher's is added only with
-  `allow_unverified` from an owner or admin, never a node's token. The optional ones are listed.
+  `allow_unverified`, from an owner, an admin or one of the workspace's nodes (EXT-88). The optional ones are listed.
 - **Follows to new machines** (MB-585, James, thread 649 [17696]): a packaged extension any of the workspace's
   nodes runs is on every node, ones that join later too, unless someone narrowed it (`pm remove --nodes`, the
   apps). One a node runs with no scope yet gets "all" as the node connects, and core's start does the same for

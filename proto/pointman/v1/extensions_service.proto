@@ -163,7 +163,8 @@ message CreateExtensionRequest {
   string repo = 2 [(buf.validate.field).string = {min_len: 1, max_len: 200}];
   // A release's tag; unset: its newest release.
   optional string tag = 3 [(buf.validate.field).string = {min_len: 1, max_len: 100}];
-  // An owner or admin confirmed the marketplace's warning for a community publisher's extension.
+  // The marketplace's warning for a community publisher's extension, confirmed: by an owner, an admin or one of the
+  // workspace's nodes (an agent's `pointman add`).
   bool allow_unverified = 4;
 }
 message CreateExtensionResponse {
@@ -190,7 +191,8 @@ message InstallExtensionRequest {
   // The versions those nodes keep to, as uv's (>=0.4,<1); "": any, the newest (@latest); unset: what each kept to
   // before.
   optional string want = 4 [(buf.validate.field).string.max_len = 100];
-  // An owner or admin confirmed the marketplace's warning for a required dependency from a community publisher.
+  // The marketplace's warning for a required dependency from a community publisher, confirmed: by an owner, an
+  // admin or one of the workspace's nodes.
   bool allow_unverified = 5;
 }
 message InstallExtensionResponse {
