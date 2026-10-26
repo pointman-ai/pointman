@@ -752,6 +752,8 @@ impl Extensions {
             agent: agent.to_string(),
             pane: pane.clone(),
             thread,
+            // a hosted call's: an agent on another machine joins it through core (callrelay.rs, VOICE-23)
+            call: hosted.as_ref().and_then(|(h, _)| h.call_of(&pane)),
             instructions,
             effort: effort.map(str::to_string),
         };

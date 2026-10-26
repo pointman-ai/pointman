@@ -11,6 +11,7 @@ mod awake;
 mod behaviors;
 mod bench;
 mod call;
+mod callrelay; // VOICE-23: agents' live sessions in calls across machines, through core
 mod calls; // VOICE-16: the calls this node hosts
 mod claude;
 mod claude_logs;
@@ -1174,6 +1175,12 @@ async fn run(a: RunArgs) -> Result<()> {
         stream.clone(),
         Some(waker.clone()),
     );
+    // agents' live sessions in calls hosted on other machines, and other machines' agents in the calls hosted here
+    let relay = callrelay::Relay::new(
+        std::sync::Arc::new(callrelay::CoreWire { stream: stream.clone(), machine: machine_name.clone() }),
+        waker.clone(),
+    );
+    relay.start(&stream);
     let extensions = a.extensions.then(|| {
         // the node's own uv for Python extensions, fetched in the background when it's missing or another pin's
         // (uv.rs); never by a test's node
@@ -1203,8 +1210,8 @@ async fn run(a: RunArgs) -> Result<()> {
         // and agents.sessions the agents the waker woke (thread 6914)
         let (woken, wake_toml) = (waker.clone(), cli::setup::wake_path());
         x.set_agents(std::sync::Arc::new(move || woken.agent_sessions(&wake_toml)));
-        // and agents join voice calls through it (VOICE-6)
-        x.set_live(waker.clone());
+        // and agents join voice calls through it (VOICE-6), those on other machines through core (VOICE-23)
+        x.set_live(relay.clone());
         // and it hosts calls, with the engine built into it (VOICE-16), warm from the start on a node of its own
         // config (a test's starts it at its first call)
         x.start_calls(own_config);
