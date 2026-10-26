@@ -272,10 +272,14 @@ _OWN: dict = {}
 
 def own(d) -> tuple[str, object] | None:
     """A resource's own id, its IDENTIFIER field (Job.id, Machine.name, Secret.name), as (kind, field): an answer
-    holding it whole doesn't summarise it again (MB-659; shipwright, 22629 [22866])."""
+    holding it whole doesn't summarise it again (MB-659; shipwright, 22629 [22866]). Only its own id type's (JobId
+    on a Job): a record keyed by another's id (a Follow by its PostId, an agent's settings by its MemberId) isn't
+    that one, and its summary still comes beside it."""
     if d.full_name not in _OWN:
         f = next((f for f in d.fields if field_behavior_pb2.IDENTIFIER
                   in f.GetOptions().Extensions[field_behavior_pb2.field_behavior]), None)
+        if f is not None and f.message_type is not None and f.message_type.name != d.name + "Id":
+            f = None
         kind = None if f is None else ID_KINDS.get(f.message_type.full_name) if f.message_type else \
             {"pointman.v1.Secret": "secret"}.get(d.full_name)
         _OWN[d.full_name] = (kind, f) if kind else None
