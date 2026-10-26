@@ -3,6 +3,7 @@
 //
 //   ListWorkspaces      GET /v1/workspaces
 //   GetWorkspace        GET /v1/workspaces/{workspace}
+//   UpdateWorkspace     PATCH /v1/workspaces/{workspace}
 //   GetWorkspaceStatus  GET /v1/workspaces/{workspace}/status
 //   ListApiCalls        GET /v1/workspaces/{workspace}/apiCalls
 //   ListAuditEvents     GET /v1/workspaces/{workspace}/auditEvents
@@ -11,6 +12,7 @@ syntax = "proto3";
 package pointman.v1;
 
 import "buf/validate/validate.proto";
+import "google/protobuf/field_mask.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/conversations.proto";
 import "pointman/v1/ids.proto";
@@ -29,6 +31,11 @@ service WorkspaceService {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
+  }
+  // Change the workspace's settings: how long it keeps its agents' runs' words (trace_days). Its owners and admins,
+  // through an app; audited.
+  rpc UpdateWorkspace(UpdateWorkspaceRequest) returns (UpdateWorkspaceResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
   }
   // Core's version, where it keeps files and its database, and this workspace's counts: files, versions, open
   // notes and jobs, and the bytes its files use.
@@ -64,6 +71,19 @@ message GetWorkspaceRequest {
 }
 
 message GetWorkspaceResponse {
+  Workspace workspace = 1;
+}
+
+// Each field to change, given as itself; the change list is the fields given (AIP-134), or `update_mask`'s.
+message UpdateWorkspaceRequest {
+  WorkspaceId workspace = 1;
+  // Its new values: trace_days.
+  Workspace changes = 2;
+  // Which of them to change: the fields given.
+  google.protobuf.FieldMask update_mask = 3;
+}
+
+message UpdateWorkspaceResponse {
   Workspace workspace = 1;
 }
 
