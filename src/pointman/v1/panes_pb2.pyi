@@ -89,6 +89,22 @@ class Pane(_message.Message):
     group: _containers.RepeatedCompositeFieldContainer[Pane]
     def __init__(self, id: _Optional[_Union[_ids_pb2.PaneId, _Mapping]] = ..., extension: _Optional[str] = ..., open: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., state: _Optional[_Union[Pane.State, str]] = ..., format: _Optional[_Union[PaneFormat, str]] = ..., title: _Optional[str] = ..., opened_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., opened_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., closed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., close_reason: _Optional[str] = ..., snapshot: _Optional[_Union[Pane.Snapshot, _Mapping]] = ..., group: _Optional[_Iterable[_Union[Pane, _Mapping]]] = ...) -> None: ...
 
+class PaneSummary(_message.Message):
+    __slots__ = ("id", "extension", "open", "title", "state", "machine")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    EXTENSION_FIELD_NUMBER: _ClassVar[int]
+    OPEN_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    MACHINE_FIELD_NUMBER: _ClassVar[int]
+    id: _ids_pb2.PaneId
+    extension: str
+    open: str
+    title: str
+    state: Pane.State
+    machine: _ids_pb2.MachineId
+    def __init__(self, id: _Optional[_Union[_ids_pb2.PaneId, _Mapping]] = ..., extension: _Optional[str] = ..., open: _Optional[str] = ..., title: _Optional[str] = ..., state: _Optional[_Union[Pane.State, str]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ...) -> None: ...
+
 class PaneContext(_message.Message):
     __slots__ = ("thread", "item", "agent", "post", "file", "path", "line", "end")
     THREAD_FIELD_NUMBER: _ClassVar[int]

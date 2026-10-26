@@ -305,14 +305,54 @@ class ProjectSource(_message.Message):
     def __init__(self, extension: _Optional[str] = ..., open: _Optional[str] = ..., target: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
 
 class ProjectSummary(_message.Message):
-    __slots__ = ("id", "key", "title")
+    __slots__ = ("id", "key", "title", "archived")
     ID_FIELD_NUMBER: _ClassVar[int]
     KEY_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
+    ARCHIVED_FIELD_NUMBER: _ClassVar[int]
     id: _ids_pb2.ProjectId
     key: str
     title: str
-    def __init__(self, id: _Optional[_Union[_ids_pb2.ProjectId, _Mapping]] = ..., key: _Optional[str] = ..., title: _Optional[str] = ...) -> None: ...
+    archived: bool
+    def __init__(self, id: _Optional[_Union[_ids_pb2.ProjectId, _Mapping]] = ..., key: _Optional[str] = ..., title: _Optional[str] = ..., archived: _Optional[bool] = ...) -> None: ...
+
+class InitiativeSummary(_message.Message):
+    __slots__ = ("id", "ref", "title", "state")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    REF_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    id: _ids_pb2.InitiativeId
+    ref: str
+    title: str
+    state: State
+    def __init__(self, id: _Optional[_Union[_ids_pb2.InitiativeId, _Mapping]] = ..., ref: _Optional[str] = ..., title: _Optional[str] = ..., state: _Optional[_Union[State, _Mapping]] = ...) -> None: ...
+
+class MilestoneSummary(_message.Message):
+    __slots__ = ("id", "project", "title", "target", "deadline")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    PROJECT_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    TARGET_FIELD_NUMBER: _ClassVar[int]
+    DEADLINE_FIELD_NUMBER: _ClassVar[int]
+    id: _ids_pb2.MilestoneId
+    project: _ids_pb2.ProjectId
+    title: str
+    target: _date_pb2.Date
+    deadline: _date_pb2.Date
+    def __init__(self, id: _Optional[_Union[_ids_pb2.MilestoneId, _Mapping]] = ..., project: _Optional[_Union[_ids_pb2.ProjectId, _Mapping]] = ..., title: _Optional[str] = ..., target: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., deadline: _Optional[_Union[_date_pb2.Date, _Mapping]] = ...) -> None: ...
+
+class SprintSummary(_message.Message):
+    __slots__ = ("id", "name", "start", "finish")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    START_FIELD_NUMBER: _ClassVar[int]
+    FINISH_FIELD_NUMBER: _ClassVar[int]
+    id: _ids_pb2.SprintId
+    name: str
+    start: _date_pb2.Date
+    finish: _date_pb2.Date
+    def __init__(self, id: _Optional[_Union[_ids_pb2.SprintId, _Mapping]] = ..., name: _Optional[str] = ..., start: _Optional[_Union[_date_pb2.Date, _Mapping]] = ..., finish: _Optional[_Union[_date_pb2.Date, _Mapping]] = ...) -> None: ...
 
 class Epic(_message.Message):
     __slots__ = ("id", "ref", "past_refs", "project", "work", "milestone", "parent_epic", "sprint", "priority", "estimate", "rank", "progress")

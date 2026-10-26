@@ -54,6 +54,17 @@ message Job {
   }
 }
 
+// What a job's chip draws (MB-659): its kind, state and progress, and where it runs.
+message JobSummary {
+  JobId id = 1;
+  string kind = 2;
+  Job.State state = 3;
+  optional double progress = 4;
+  optional string message = 5;
+  optional MachineId machine = 6;
+  google.protobuf.Timestamp updated_at = 7;
+}
+
 // What a job is given, by its kind (TYPES-6): each built-in kind's own message, its name the kind's with dots as
 // underscores (secret.reveal is secret_reveal). Until the switch (TYPES-12) the stream and /v1 carry today's JSON:
 // the same fields under the same names, with ids, times and enums as `v1_form` and its defaults say.

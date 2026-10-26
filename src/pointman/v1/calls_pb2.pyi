@@ -66,6 +66,24 @@ class Call(_message.Message):
     post: _ids_pb2.PostId
     def __init__(self, id: _Optional[_Union[_ids_pb2.CallId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., state: _Optional[_Union[Call.State, str]] = ..., started_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., ended_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., end_reason: _Optional[_Union[Call.EndReason, str]] = ..., ended_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., members: _Optional[_Iterable[_Union[CallMember, _Mapping]]] = ..., joined: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ..., agents: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ...) -> None: ...
 
+class CallSummary(_message.Message):
+    __slots__ = ("id", "thread", "state", "end_reason", "members", "started_at", "ended_at")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    THREAD_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    END_REASON_FIELD_NUMBER: _ClassVar[int]
+    MEMBERS_FIELD_NUMBER: _ClassVar[int]
+    STARTED_AT_FIELD_NUMBER: _ClassVar[int]
+    ENDED_AT_FIELD_NUMBER: _ClassVar[int]
+    id: _ids_pb2.CallId
+    thread: _ids_pb2.ThreadId
+    state: Call.State
+    end_reason: Call.EndReason
+    members: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MemberId]
+    started_at: _timestamp_pb2.Timestamp
+    ended_at: _timestamp_pb2.Timestamp
+    def __init__(self, id: _Optional[_Union[_ids_pb2.CallId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., state: _Optional[_Union[Call.State, str]] = ..., end_reason: _Optional[_Union[Call.EndReason, str]] = ..., members: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., ended_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
 class CallMember(_message.Message):
     __slots__ = ("member", "agent", "joined_at", "muted", "hand")
     MEMBER_FIELD_NUMBER: _ClassVar[int]

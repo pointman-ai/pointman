@@ -117,6 +117,22 @@ class SecretVersion(_message.Message):
     status: SecretVersion.Status
     def __init__(self, id: _Optional[_Union[_ids_pb2.SecretId, _Mapping]] = ..., secret: _Optional[str] = ..., version: _Optional[int] = ..., stored_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., status: _Optional[_Union[SecretVersion.Status, str]] = ...) -> None: ...
 
+class SecretSummary(_message.Message):
+    __slots__ = ("id", "secret", "version", "status", "shared", "expired")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    SECRET_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    SHARED_FIELD_NUMBER: _ClassVar[int]
+    EXPIRED_FIELD_NUMBER: _ClassVar[int]
+    id: _ids_pb2.SecretId
+    secret: str
+    version: int
+    status: SecretVersion.Status
+    shared: bool
+    expired: bool
+    def __init__(self, id: _Optional[_Union[_ids_pb2.SecretId, _Mapping]] = ..., secret: _Optional[str] = ..., version: _Optional[int] = ..., status: _Optional[_Union[SecretVersion.Status, str]] = ..., shared: _Optional[bool] = ..., expired: _Optional[bool] = ...) -> None: ...
+
 class SealTarget(_message.Message):
     __slots__ = ("machine", "key")
     MACHINE_FIELD_NUMBER: _ClassVar[int]

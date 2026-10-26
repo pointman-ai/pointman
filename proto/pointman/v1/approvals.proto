@@ -189,3 +189,14 @@ message Approval {
     optional google.protobuf.Struct body = 3;
   }
 }
+
+// What an approval's chip draws (MB-659): what it asks, whose it is, its state and when it expires. Only its
+// person sees it.
+message ApprovalSummary {
+  ApprovalId id = 1;
+  Approval.Kind kind = 2;
+  Approval.State state = 3;
+  string summary = 4;
+  MemberId person = 5;
+  google.protobuf.Timestamp expires_at = 6;
+}

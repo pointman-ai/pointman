@@ -278,6 +278,22 @@ message ObjectId {
     WorkflowId workflow = 15;
     // One of a workflow's runs: pointman://workflow/flow_N?run=flowrun_N, which opens its log (MB-657).
     WorkflowRunId workflow_run = 16;
+    // An extension, by its bare id (youtube): pointman://extension/ID (MB-659).
+    ExtensionId extension = 17;
+    // A pane open on a device: pointman://pane/pane_N.
+    PaneId pane = 18;
+    // A call: pointman://call/call_N.
+    CallId call = 19;
+    // A job: pointman://job/job_N.
+    JobId job = 20;
+    // An approval: pointman://approval/apr_N.
+    ApprovalId approval = 21;
+    // A record in Needs you: pointman://needs/PATH.
+    NeedRecordId need_record = 22;
+    // A terminal: pointman://terminal/term_N.
+    TerminalId terminal = 23;
+    // One stored version of a vault item: pointman://secret/sec_N, labelled with its item's name (never a value).
+    SecretId secret = 24;
     string url = 30;  // a link outside Pointman
   }
 }
