@@ -96,6 +96,8 @@ struct PanelsView: View {
                     if let held = panels.moving.panel, now[held] == nil { panels.moving.end() }
                 }
                 .onChange(of: room.size, initial: true) { _, size in panels.room = size }   // where a new panel goes
+                // where a press picks a panel up and where it's the strip's buttons', and the bands' tooltips (PanelPickup)
+                .onChange(of: multi ? (model.config ?? AppConfig()).panesBar : .hidden, initial: true) { _, now in PanelPickup.bar = now }
             }
             // several panels go up into the window's header, empty over them (James, 5827 [6509])
             .ignoresSafeArea(.container, edges: multi && reachTop ? .top : [])
@@ -290,60 +292,56 @@ private struct PanelFrame: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
-        VStack(spacing: 0) {
-            if bar == .always || (empty && bar == .hover) { strip }
-            PanelBody(panel: panel, focused: focused)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // a workflow's instructions on top (FLOW-4), under where a hover bar shows (the strip's 30 points)
-                .paneInstructions(panel, top: bar == .hover ? 30 : 0) { [panels = nav.panels, id = panel.id] in
-                    if let c = panels.tree.panel(id)?.content { panels.set(id, content: c.withoutInstructions) }
+        let stripped = bar == .always || (empty && bar == .hover)
+        PanelBody(panel: panel, focused: focused)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // a workflow's instructions on top (FLOW-4), under where a hover bar shows (the strip's 30 points)
+            .paneInstructions(panel, top: bar == .hover ? 30 : 0) { [panels = nav.panels, id = panel.id] in
+                if let c = panels.tree.panel(id)?.content { panels.set(id, content: c.withoutInstructions) }
+            }
+            .background {
+                if empty { Color.clear.contentShape(Rectangle()).gesture(moveDrag()) }   // behind its picker
+            }
+            .padding(.top, stripped ? 30 : 0)
+            // the strip over the body's top, not stacked above it: up in the window's header, the body's scroll views
+            // reach up under the toolbar, over a strip stacked above them, and took its presses, its buttons' too (MB-645)
+            .overlay(alignment: .top) { if stripped { strip } }
+            .overlay(alignment: .top) {
+                // kept while it's held, as the pointer leaves the panel mid-drag (panedrag's PanelMove)
+                if bar == .hover && !empty && (nearTop || nav.panels.moving.panel == panel.id) { strip.transition(.opacity) }
+            }
+            .onContinuousHover { phase in
+                guard bar == .hover else { return }
+                let near: Bool
+                switch phase {
+                case .active(let at): near = at.y < Self.band
+                case .ended: near = false
                 }
-                .background {
-                    if empty { Color.clear.contentShape(Rectangle()).gesture(moveDrag(fromBand: false)) }   // behind its picker
+                if near != nearTop { withAnimation(.easeOut(duration: 0.12)) { nearTop = near } }
+                if near { PanelPickup.near.insert(panel.id) } else { PanelPickup.near.remove(panel.id) }
+            }
+            .environment(\.panelFocused, focused)
+            .environment(\.inPanel, chrome)
+            .environment(\.panelBar, bar)
+            .environment(\.paneControlInHeader, bar != .hidden)          // a screen pane's Control is on its strip
+            .environment(\.paneSky, opacity < 1 ? opacity : nil)
+            .transformEnvironment(\.vignette) { if chrome { $0 = .off } }   // a panel floats on the vignette as it is
+            // the panel's sky is rounded, not what's in it: a clipShape around selectable text (its AppKit
+            // selection overlay) loops SwiftUI's layout and froze the Mac (7 Oct, 42ad238; again 8 Oct 14:35,
+            // under every thread, since Tiles clipped even a lone panel to a rectangle)
+            // takes clicks only inside the panel's own shape: what it draws past it (a glow) is clipped from view but
+            // not from clicks, and a panel drawn later covered its left neighbour's edge with one (1018 [6952])
+            .background { if chrome { PaneSky(opacity: opacity).clipShape(shape).contentShape(shape) } }
+            .overlay {
+                if chrome {
+                    shape.strokeBorder(focused ? AnyShapeStyle(Tone.working) : AnyShapeStyle(LookEdge()), lineWidth: focused ? 1.5 : 1)
+                        .allowsHitTesting(false)
                 }
-        }
-        .overlay(alignment: .top) {
-            // kept while it's held, as the pointer leaves the panel mid-drag (panedrag's PanelMove)
-            if bar == .hover && !empty && (nearTop || nav.panels.moving.panel == panel.id) { strip.transition(.opacity) }
-        }
-        .onContinuousHover { phase in
-            guard bar == .hover else { return }
-            let near: Bool
-            switch phase {
-            case .active(let at): near = at.y < Self.band
-            case .ended: near = false
             }
-            if near != nearTop { withAnimation(.easeOut(duration: 0.12)) { nearTop = near } }
-        }
-        .environment(\.panelFocused, focused)
-        .environment(\.inPanel, chrome)
-        .environment(\.panelBar, bar)
-        .environment(\.paneControlInHeader, bar != .hidden)          // a screen pane's Control is on its strip
-        .environment(\.paneSky, opacity < 1 ? opacity : nil)
-        .transformEnvironment(\.vignette) { if chrome { $0 = .off } }   // a panel floats on the vignette as it is
-        // with the strip turned off, the band where it would be picks the panel up as the strip does (James,
-        // 5966 [6043]); beside the content's own clicks and drags, so nothing under it stops working
-        .simultaneousGesture(moveDrag(fromBand: true), including: bar == .hidden && chrome ? .all : .subviews)
-        .overlay(alignment: .top) {
-            // a terminal takes the pointer itself (AppKit), so its band is a thin grip above its lines
-            if bar == .hidden && chrome && panel.content?.kind == .terminal {
-                Color.clear.frame(height: Self.grip).contentShape(Rectangle())
-                    .gesture(moveDrag(fromBand: false))
-                    .pointerStyle(.grabIdle)
-            }
-        }
-        // the panel's sky is rounded, not what's in it: a clipShape around selectable text (its AppKit
-        // selection overlay) loops SwiftUI's layout and froze the Mac (7 Oct, 42ad238; again 8 Oct 14:35,
-        // under every thread, since Tiles clipped even a lone panel to a rectangle)
-        // takes clicks only inside the panel's own shape: what it draws past it (a glow) is clipped from view but
-        // not from clicks, and a panel drawn later covered its left neighbour's edge with one (1018 [6952])
-        .background { if chrome { PaneSky(opacity: opacity).clipShape(shape).contentShape(shape) } }
-        .overlay {
-            if chrome {
-                shape.strokeBorder(focused ? AnyShapeStyle(Tone.working) : AnyShapeStyle(LookEdge()), lineWidth: focused ? 1.5 : 1)
-                    .allowsHitTesting(false)
-            }
-        }
+            // its strip, or with the strip turned off the band where it would be (James, 5966 [6043]), picks it up:
+            // PanelPickup (PanelKeys.swift), from the press itself, whatever the panel shows; it's told where the
+            // strip's buttons are in this space (MB-645)
+            .coordinateSpace(.named("panel"))
     }
 
     private var strip: some View {
@@ -356,62 +354,21 @@ private struct PanelFrame: View {
                 .background(RoundedRectangle(cornerRadius: 4).fill(focused ? AnyShapeStyle(Tone.working) : AnyShapeStyle(Color.primary.opacity(0.08))))
             Image(systemName: panel.content?.symbol ?? "plus.square.dashed").foregroundStyle(.secondary)
             Text(PanelTitles.label(panel.content, model: model)).font(.callout.weight(.semibold)).lineLimit(1)
+                .help("Drag to move this panel")
             if let sub = PanelTitles.subtitle(panel.content, model: model) {
                 Text(sub).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: Space.s)
-            // a screen pane: Control, its Mac's pointer and keys from here (EXT-60)
-            if let pane = model.shownPane(panel), pane.control != nil { PaneControlSwitch(pane: pane) }
-            Group {
-                // an agent's session: Take over and Give back (James, 5179 [10123])
-                if panel.content?.kind == .terminal,
-                   let s = panel.content?.session.flatMap({ id in model.terminals.first { $0.id.uuidString == id } }), s.outsideApp == nil {
-                    TerminalKeysButton(session: s).foregroundStyle(.tint)
+            // its buttons and menu take their own presses: PanelPickup leaves them be
+            HStack(spacing: Space.s) { controls(panels) }
+                .background {
+                    GeometryReader { g in
+                        let at = g.frame(in: .named("panel")), id = panel.id
+                        Color.clear
+                            .onAppear { PanelPickup.controls[id] = at }
+                            .onChange(of: at) { _, now in PanelPickup.controls[id] = now }
+                    }
                 }
-                Button { panels.focus(panel.id); panels.split(.h) } label: { Image(systemName: "rectangle.split.2x1") }
-                    .help(Keys.shared.hint("Split right", "panels.split_right"))
-                Button { panels.focus(panel.id); panels.split(.v) } label: { Image(systemName: "rectangle.split.1x2") }
-                    .help(Keys.shared.hint("Split down", "panels.split_down"))
-                Menu {
-                    if case .thread? = panel.content?.kind, let t = panel.content?.thread {
-                        Button("Copy Link") {
-                            Pasteboard.copy(PostActions.thread(t))
-                            model.notice = "Copied the thread's link"
-                        }
-                        // Archive or Unarchive, once it's known which (MB-638)
-                        ArchiveItem(thread: t, channel: nil, archived: model.archives.knows(t) ? model.archives.state(of: t) != nil : nil)
-                        Divider()
-                    }
-                    if panel.content?.kind == .terminal,
-                       let s = panel.content?.session.flatMap({ id in model.terminals.first { $0.id.uuidString == id } }),
-                       s.driver != nil || s.canHandOver {
-                        TerminalHandOverItems(session: s, agents: model.handOverAgents(thread: nav.thread))   // thread 7347
-                        Divider()
-                    }
-                    // a project's board (not the Roadmap): archived, or back from it (MB-537)
-                    if panel.content?.kind == .project, panel.content?.roadmap != true, let key = panel.content?.project {
-                        if model.canRestore(key) {
-                            Button("Restore Project") { Task { await model.restoreProject(key) } }
-                        } else {
-                            Button("Archive Project…") { model.askArchive(key) }.disabled(!model.canArchive(key))
-                        }
-                        Divider()
-                    }
-                    Menu("Show Here") {
-                        ForEach(PanelKind.allCases.filter { ![.file, .artifact, .page, .pane].contains($0) }) { kind in
-                            Button { panels.set(panel.id, content: PanelChooser.content(kind, nav: nav)) } label: {
-                                Label(kind.title, systemImage: kind.symbol)
-                            }
-                        }
-                    }
-                    Button(panels.zoomed == panel.id ? "Unzoom" : "Zoom") { panels.focus(panel.id); panels.toggleZoom() }
-                    Button("Even Out") { withAnimation(.snappy(duration: 0.2)) { panels.even() } }
-                } label: { Image(systemName: "ellipsis") }
-                .menuStyle(.button).menuIndicator(.hidden)
-                Button { withAnimation(.snappy(duration: 0.2)) { panels.close(panel.id) } } label: { Image(systemName: "xmark") }
-                    .help(Keys.shared.hint("Close the panel", "panels.close"))
-            }
-            .buttonStyle(.plain).foregroundStyle(.secondary).hoverTarget()
         }
         .padding(.horizontal, Space.s).frame(height: 30)
         .background(SkyEdge.topEdge, in: UnevenRoundedRectangle(topLeadingRadius: Radius.card, topTrailingRadius: Radius.card,
@@ -419,26 +376,72 @@ private struct PanelFrame: View {
         .overlay(alignment: .bottom) { Divider() }
         .contentShape(Rectangle())
         .onTapGesture { panels.focus(panel.id) }
-        // picked up by its strip, it goes to the half of another panel it's let go on (James, 5179 [5647])
-        .gesture(moveDrag(fromBand: false))
     }
 
-    /// how far down a panel's top a drag picks it up with the strip turned off: the strip's own height
-    static let pickUp: CGFloat = 30
-    /// a terminal's grip, above its lines
-    static let grip: CGFloat = 10
+    /// The strip's buttons: Control, Take over, split, the menu and close.
+    @ViewBuilder
+    private func controls(_ panels: Panels) -> some View {
+        // a screen pane: Control, its Mac's pointer and keys from here (EXT-60)
+        if let pane = model.shownPane(panel), pane.control != nil { PaneControlSwitch(pane: pane) }
+        Group {
+            // an agent's session: Take over and Give back (James, 5179 [10123])
+            if panel.content?.kind == .terminal,
+               let s = panel.content?.session.flatMap({ id in model.terminals.first { $0.id.uuidString == id } }), s.outsideApp == nil {
+                TerminalKeysButton(session: s).foregroundStyle(.tint)
+            }
+            Button { panels.focus(panel.id); panels.split(.h) } label: { Image(systemName: "rectangle.split.2x1") }
+                .help(Keys.shared.hint("Split right", "panels.split_right"))
+            Button { panels.focus(panel.id); panels.split(.v) } label: { Image(systemName: "rectangle.split.1x2") }
+                .help(Keys.shared.hint("Split down", "panels.split_down"))
+            Menu {
+                if case .thread? = panel.content?.kind, let t = panel.content?.thread {
+                    Button("Copy Link") {
+                        Pasteboard.copy(PostActions.thread(t))
+                        model.notice = "Copied the thread's link"
+                    }
+                    // Archive or Unarchive, once it's known which (MB-638)
+                    ArchiveItem(thread: t, channel: nil, archived: model.archives.knows(t) ? model.archives.state(of: t) != nil : nil)
+                    Divider()
+                }
+                if panel.content?.kind == .terminal,
+                   let s = panel.content?.session.flatMap({ id in model.terminals.first { $0.id.uuidString == id } }),
+                   s.driver != nil || s.canHandOver {
+                    TerminalHandOverItems(session: s, agents: model.handOverAgents(thread: nav.thread))   // thread 7347
+                    Divider()
+                }
+                // a project's board (not the Roadmap): archived, or back from it (MB-537)
+                if panel.content?.kind == .project, panel.content?.roadmap != true, let key = panel.content?.project {
+                    if model.canRestore(key) {
+                        Button("Restore Project") { Task { await model.restoreProject(key) } }
+                    } else {
+                        Button("Archive Project…") { model.askArchive(key) }.disabled(!model.canArchive(key))
+                    }
+                    Divider()
+                }
+                Menu("Show Here") {
+                    ForEach(PanelKind.allCases.filter { ![.file, .artifact, .page, .pane].contains($0) }) { kind in
+                        Button { panels.set(panel.id, content: PanelChooser.content(kind, nav: nav)) } label: {
+                            Label(kind.title, systemImage: kind.symbol)
+                        }
+                    }
+                }
+                Button(panels.zoomed == panel.id ? "Unzoom" : "Zoom") { panels.focus(panel.id); panels.toggleZoom() }
+                Button("Even Out") { withAnimation(.snappy(duration: 0.2)) { panels.even() } }
+            } label: { Image(systemName: "ellipsis") }
+            .menuStyle(.button).menuIndicator(.hidden)
+            Button { withAnimation(.snappy(duration: 0.2)) { panels.close(panel.id) } } label: { Image(systemName: "xmark") }
+                .help(Keys.shared.hint("Close the panel", "panels.close"))
+        }
+        .buttonStyle(.plain).foregroundStyle(.secondary).hoverTarget()
+    }
 
-    /// The drag that moves the panel to the half of another it's let go on. `fromBand`: only one that
-    /// starts in the panel's top band (the strip turned off), alongside whatever the content does.
-    private func moveDrag(fromBand: Bool) -> some Gesture {
+    /// An empty panel's sky picks it up too, below its band: the drag that moves the panel to the half of another it's
+    /// let go on (its strip and band are PanelPickup's).
+    private func moveDrag() -> some Gesture {
         let panels = nav.panels, id = panel.id
         return DragGesture(minimumDistance: 4, coordinateSpace: .named("panels"))
             .onChanged { v in
                 guard panels.zoomed == nil else { return }
-                if fromBand, panels.moving.panel != id {
-                    guard let f = panels.moving.frames[id], v.startLocation.x >= f.minX, v.startLocation.x <= f.maxX,
-                          v.startLocation.y >= f.minY, v.startLocation.y < f.minY + Self.pickUp else { return }
-                }
                 panels.moving.drag(id, from: v.startLocation, to: v.location)
             }
             .onEnded { _ in

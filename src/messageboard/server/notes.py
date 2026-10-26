@@ -285,8 +285,9 @@ def apply(conn, thread: int, span: dict, changes: list[dict], now: float | None 
         if action in ("revise", "close") and nid not in mine:
             out["skipped"].append((c, "no kept note of this thread by that id"))
             continue
-        if action == "close":
-            conn.execute("UPDATE memories SET deleted = 1, updated_at = ? WHERE id = ?", (now, nid))
+        if action == "close":           # its words go with it (MB-649), as a forgotten memory's
+            conn.execute("UPDATE memories SET deleted = 1, body = '', about = NULL, updated_at = ? WHERE id = ?",
+                         (now, nid))
             del mine[nid]
             out["closed"].append(nid)
             continue

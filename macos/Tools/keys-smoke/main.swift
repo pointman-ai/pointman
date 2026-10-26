@@ -20,6 +20,13 @@ final class SmokeWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
+    /// While set, the left mouse events the window gives its views (past the app's monitors): paneldrag's (MB-645)
+    var mice: [NSEvent]?
+    override func sendEvent(_ event: NSEvent) {
+        if mice != nil, [.leftMouseDown, .leftMouseUp].contains(event.type) { mice?.append(event) }
+        super.sendEvent(event)
+    }
+
     /// How it looks to AppKit's drawing and SwiftUI's (the glass, the traffic lights, `appearsActive`): in front, behind
     /// others, or nil for AppKit's own answer. Set only while no keys are pressed: it's what `isKeyWindow` says too.
     var looksInFront: Bool? {
@@ -3745,6 +3752,10 @@ Task { @MainActor in
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "pinned" {        // just these: KEYS_SMOKE_ONLY=pinned
         await pinnedChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "paneldrag" {     // just these: KEYS_SMOKE_ONLY=paneldrag
+        await panelDragChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "taskclose" {     // just these: KEYS_SMOKE_ONLY=taskclose

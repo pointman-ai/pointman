@@ -1852,7 +1852,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     app.state.clean_stale_uploads = clean_stale_uploads
 
     def prune_events() -> int:
-        """The event log keeps a week (db.EVENT_DAYS): an app away longer reloads."""
+        """The event log keeps a week (db.EVENT_DAYS): an app away longer reloads. Hourly, with what else
+        db.prune_events keeps for a while (Idempotency-Key answers a day)."""
         conn = db.connect(db_path)
         try:
             return db.prune_events(conn)
@@ -2085,11 +2086,30 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             m["channel_title"] = (f"#{c['name']}" if c and c["kind"] != "dm" else "a DM") if c else None
         return out
 
+    def seen_note(conn, p: Principal, note_id: int) -> sqlite3.Row:
+        """A note `p` may see, with their `role` in its workspace (MB-650): 404 unless they're in that workspace and
+        can see its file there, as /v1's note routes check (v1/files.py's note_row)."""
+        from .v1.files import seen_where
+
+        n = conn.execute("""SELECT n.*, pr.workspace_id, wm.role FROM notes n JOIN assets a ON a.id = n.asset_id
+                            JOIN projects pr ON pr.id = a.project_id
+                            JOIN workspace_members wm ON wm.workspace_id = pr.workspace_id AND wm.member_id = ?
+                            WHERE n.id = ? AND n.deleted = 0""", (p.member_id, note_id)).fetchone()
+        if n is not None:
+            cond, args = seen_where(SimpleNamespace(id=n["workspace_id"]), p)
+            if conn.execute(f"SELECT 1 FROM assets a JOIN projects p ON p.id = a.project_id WHERE a.id = ? AND {cond}",
+                            (n["asset_id"], *args)).fetchone():
+                return n
+        raise HTTPException(404, "no such note")
+
     @app.patch("/api/notes/{note_id}")
     def patch_note(note_id: int, body: NotePatch, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        n = conn.execute("SELECT * FROM notes WHERE id = ?", (note_id,)).fetchone()
-        if n is None:
-            raise HTTPException(404, "no such note")
+        """Resolve a note (or open it again): anyone but a guest. Change its words: whoever wrote it (MB-650, as /v1)."""
+        n = seen_note(conn, p, note_id)
+        if n["role"] == "guest":
+            raise HTTPException(403, "guests can't change notes")
+        if body.body is not None and n["author"] != p.handle:
+            raise HTTPException(403, "only whoever wrote a note changes its words")
         conn.execute("UPDATE notes SET body = ?, resolved = ?, updated_at = ? WHERE id = ?",
                      (body.body.strip() if body.body is not None else n["body"],
                       int(body.resolved) if body.resolved is not None else n["resolved"], db.now(), note_id))
@@ -2097,7 +2117,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.delete("/api/notes/{note_id}")
     def delete_note(note_id: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        conn.execute("UPDATE notes SET deleted = 1, updated_at = ? WHERE id = ?", (db.now(), note_id))
+        """Delete a note: whoever wrote it, or its workspace's owners and admins (MB-650, as /v1)."""
+        n = seen_note(conn, p, note_id)
+        if n["author"] != p.handle and n["role"] not in ("owner", "admin"):
+            raise HTTPException(403, "only whoever wrote a note (or an owner or admin) deletes it")
+        with db.transaction(conn):
+            board.delete_note(conn, note_id, p.member_id)
         return {"deleted": note_id}
 
     @app.post("/api/notes/{note_id}/synced")

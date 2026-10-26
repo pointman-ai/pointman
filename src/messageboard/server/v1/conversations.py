@@ -26,7 +26,7 @@ from .models import (Answer, AnswerOut, AnswerResult, TextRefOut, AttachedFileOu
                      SpawnOut, SyncOut, ThreadChanges, ThreadFileOut, ThreadOut, ThreadRef)
 
 router = APIRouter()
-IDEMPOTENT_SECONDS = 86400
+IDEMPOTENT_SECONDS = core_db.IDEMPOTENT_SECONDS
 
 
 def actor(request: Request, p=Depends(caller)):
@@ -371,8 +371,10 @@ def _registry(request: Request):
     return getattr(request.app.state.ctx, "registry", None)
 
 
-def once(c: sqlite3.Connection, p, key: str | None, make):
-    """make() once per Idempotency-Key: a retry with the same key gets the first answer."""
+def once(c: sqlite3.Connection, p, key: str | None, make, post=None):
+    """make() once per Idempotency-Key: a retry with the same key, within IDEMPOTENT_SECONDS, gets the first answer.
+    `post()`, once make() has run, is the post the answer holds (a new post or thread): the answer goes when that post
+    is deleted (board.delete), and every answer once its day is over (db.prune_events; MB-652)."""
     if key:
         row = c.execute("SELECT response FROM idempotency WHERE member_id = ? AND key = ? AND created_at > ?",
                         (p.member_id, key[:200], core_db.now() - IDEMPOTENT_SECONDS)).fetchone()
@@ -381,9 +383,10 @@ def once(c: sqlite3.Connection, p, key: str | None, make):
     with core_db.transaction(c):
         out = make()
         if key:
-            c.execute("INSERT INTO idempotency (member_id, key, response, created_at) VALUES (?, ?, ?, ?) "
+            c.execute("INSERT INTO idempotency (member_id, key, response, created_at, post_id) VALUES (?, ?, ?, ?, ?) "
                       "ON CONFLICT (member_id, key) DO UPDATE SET response = excluded.response, "
-                      "created_at = excluded.created_at", (p.member_id, key[:200], json.dumps(out), core_db.now()))
+                      "created_at = excluded.created_at, post_id = excluded.post_id",
+                      (p.member_id, key[:200], json.dumps(out), core_db.now(), post() if post else None))
     return out
 
 
@@ -563,6 +566,7 @@ def post_thread(ch: str, body: NewThread, request: Request, idempotency_key: str
     channel = visible(c, w, p, decode("channel", ch))
     attachments = attachable(c, request, w, p, body.files) if attachments is None else attachments
     item = task(c, w, body.item)
+    made: list[int] = []
 
     def make():
         mid = command(c, p, body.text, None, channel["id"], registry=_registry(request), workspace_id=w.id,
@@ -572,9 +576,10 @@ def post_thread(ch: str, body: NewThread, request: Request, idempotency_key: str
                              item_id=item, blocks=body.blocks, rows=rows)
             if then is not None:
                 then(mid)
+        made.append(mid)
         root = board.message(c, mid)
         return thread_out(c, x, p.member_id, board.message(c, root["thread_id"] or root["id"])).model_dump()
-    return once(c, p, idempotency_key, make)
+    return once(c, p, idempotency_key, make, post=lambda: made[0])
 
 
 INCLUDE = ("posts", "pins", "runs", "available")
@@ -759,6 +764,7 @@ def post_reply(thr: str, body: NewPost, request: Request, idempotency_key: str |
     reply_to = decode("post", body.reply_to) if body.reply_to else None
     side_of = decode("post", body.side_of) if body.side_of else None
     item = task(c, w, body.item)
+    made: list[int] = []
 
     def make():
         mid = None if author is not None else command(c, p, body.text, root["id"], root["channel_id"],
@@ -770,9 +776,10 @@ def post_reply(thr: str, body: NewPost, request: Request, idempotency_key: str |
                              also_in_thread=body.also_in_thread, item_id=item, blocks=body.blocks, rows=rows)
             if then is not None:
                 then(mid)
+        made.append(mid)
         return posts_out(c, x, p.member_id, [board.message(c, mid)])[0].model_dump()
     try:
-        return once(c, p, idempotency_key, make)
+        return once(c, p, idempotency_key, make, post=lambda: made[0])
     except replies.Misplaced as e:
         raise ApiError(422, "invalid_request", str(e)) from None
 
