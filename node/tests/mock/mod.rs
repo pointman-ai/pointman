@@ -93,7 +93,8 @@ pub struct Opts {
     /// left, a 404, as a core from before it.
     pub live: Arc<Mutex<std::collections::VecDeque<(u16, Value)>>>,
     /// Agents that run on the node's own machine (VOICE-23): `GET /v1/node/agents/{handle}` answers 200 for these, as
-    /// core does for an agent on the asking machine. Any other handle falls through to the 404 an agent elsewhere gets.
+    /// core does only for an agent on the asking machine. Any other handle falls through to the 404 core gives an agent
+    /// elsewhere, so remote agents stay remote.
     pub here: Arc<Mutex<Vec<String>>>,
 }
 
@@ -862,7 +863,9 @@ pub fn here_answer(call: &Value, here: &Mutex<Vec<String>>) -> Option<(Duration,
     if call["method"] != "GET" || handle.contains('/') || !here.lock().unwrap().iter().any(|h| h == handle) {
         return None;
     }
-    Some((Duration::ZERO, 200, json!({"handle": handle, "machine": call["query"]["machine"]})))
+    // core's body (server/v1/agents.py); the node goes by the status alone
+    let body = json!({"handle": handle, "profile": null, "notes": null, "voice": null, "voice_speed": null});
+    Some((Duration::ZERO, 200, body))
 }
 
 pub fn config_answer(call: &Value, config: &Mutex<Value>) -> Option<(Duration, u16, Value)> {
