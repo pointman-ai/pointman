@@ -2353,10 +2353,15 @@ impl Extensions {
         Ok((format!("{item} is in the vault, version {version}"), version.as_i64()))
     }
 
-    async fn open_secret(&self, name: &str) -> Result<String, String> {
+    async fn open_secret(&self, name: &str, extension: &str) -> Result<String, String> {
         let key = self.vault.key().map_err(|e| format!("{}'s key for secrets: {e}", self.opts.machine))?;
         let mut q = Map::new();
         q.insert("machine".into(), json!(self.opts.machine));
+        // Existing extension-owned credentials keep their namespaced path. Ordinary named
+        // items carry the actual caller and need its robot's explicit grant in core.
+        if !legacy_vault_item(name) {
+            q.insert("extension".into(), json!(extension));
+        }
         let path = format!("/v1/node/vault/{}", name);
         let (status, got) = self.core("GET", &path, q, None).await?;
         if status == 404 {
@@ -2376,6 +2381,16 @@ impl Extensions {
         let bytes = pointman_vault::unseal(sealed, &key, secret).map_err(|e| format!("couldn't open {name}: {e}"))?;
         String::from_utf8(bytes).map_err(|_| format!("{name} isn't text"))
     }
+}
+
+/// Matches core's existing `<extension>.<label>` vault namespace. Other names use robot grants.
+fn legacy_vault_item(name: &str) -> bool {
+    let Some((prefix, label)) = name.split_once('.') else { return false };
+    (2..=32).contains(&prefix.len())
+        && prefix.as_bytes()[0].is_ascii_lowercase()
+        && prefix.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        && (1..=63).contains(&label.len())
+        && label.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
 }
 
 /// Tells the extension to stop a command whose job was aborted (cancelled from the board).
@@ -2430,7 +2445,7 @@ impl NodeMethods for Extensions {
                     if !manifest.allows_secret(&name) {
                         return Err(format!("{id} may not use the secret {name:?}: it isn't in its permissions"));
                     }
-                    let value = self.open_secret(&name).await?;
+                    let value = self.open_secret(&name, id).await?;
                     info!("extension {id} used the secret {name}");
                     Ok(Reply::SecretGet(SecretGetResponse { value, ..Default::default() }))
                 }
@@ -2727,6 +2742,18 @@ fn py_str(v: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_vault_item_names_keep_their_existing_credential_route() {
+        for name in ["rota.work", "github.main", "elevenlabs.key", "a1.token-v2", "ab.a_b.c"] {
+            assert!(legacy_vault_item(name), "{name}");
+        }
+        for name in ["MIXPANEL_SA_SECRET", "MIXPANEL.key", "a.key", "ab.", "ab.key/path", "ab.é"] {
+            assert!(!legacy_vault_item(name), "{name}");
+        }
+        assert!(!legacy_vault_item(&format!("ab.{}", "a".repeat(64))));
+        assert!(!legacy_vault_item(&format!("{}.key", "a".repeat(33))));
+    }
 
     const PY: &str = r#"
 import json, sys

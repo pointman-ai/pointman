@@ -1239,6 +1239,53 @@ def test_a_node_opens_an_extensions_own_vault_items(env):
                for e in log)
 
 
+def test_a_node_opens_named_items_only_with_its_extension_robots_grant(env):
+    from messageboard.server import robots, vault
+
+    c, james, mac = env["client"], env["james"], env["mac"]
+    conn = db.connect(env["data"] / "board.db")
+    jid = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    with db.transaction(conn):
+        robot = robots.extension_robot(conn, 1, "spacesheep")
+        other = robots.extension_robot(conn, 1, "rota")
+        sid = vault.store(conn, name="MIXPANEL_SA_SECRET", member_id=jid, machine="studio", grant=[],
+                          hours=None, note="", channel_id=None, thread_id=None, title=None, text="")
+        vault.ready(conn, sid, {"studio": "sealed test credential"}, {})
+    url = "/v1/node/vault/MIXPANEL_SA_SECRET"
+    ask = {"machine": "studio", "extension": "spacesheep"}
+    read = lambda **q: c.get(url, params={**ask, **q}, headers=mac)  # noqa: E731
+    # A grant alone isn't enough: the calling node must report the extension installed.
+    with db.transaction(conn):
+        vault.give(conn, "MIXPANEL_SA_SECRET", robot, jid)
+    assert read().status_code == 403
+    c.post("/v1/node/health", json={"machine": "studio", "parts": [
+        {"id": f"extension/{ext}", "kind": "extension", "version": "0.1.0", "state": "ok"}
+        for ext in ("spacesheep", "rota")]}, headers=mac)
+    got = read()
+    assert got.status_code == 200, got.text
+    assert got.json()["sealed"] == "sealed test credential"
+    log = conn.execute("SELECT member_id, machine, detail FROM vault_log WHERE secret_id = ? AND action = 'run'",
+                       (sid,)).fetchone()
+    assert log["member_id"] == robot and log["machine"] == "studio" and "spacesheep" in log["detail"]
+    assert read(extension="rota").status_code == 403
+    assert read(machine="nixos").status_code == 403
+    assert c.get(url, params=ask, headers=james).status_code == 403
+    # No value is returned to a robot removed from this workspace, even if its grant remains.
+    with db.transaction(conn):
+        conn.execute("DELETE FROM workspace_members WHERE member_id = ? AND workspace_id = 1", (robot,))
+    assert read().status_code == 403
+    with db.transaction(conn):
+        robots.extension_robot(conn, 1, "spacesheep")
+        vault.take_away(conn, "MIXPANEL_SA_SECRET", robot, jid, "james")
+    assert read().status_code == 403
+    with db.transaction(conn):
+        vault.give(conn, "MIXPANEL_SA_SECRET", other, jid)
+    assert read().status_code == 403
+    assert read(extension="rota").status_code == 200
+    with db.transaction(conn):
+        conn.execute("UPDATE secrets SET expires_at = 1 WHERE id = ?", (sid,))
+    assert read(extension="rota").status_code == 404
+
 def test_a_runs_activity_history(env):
     """James, thread 2484 [2725]: behind an agent's status line, everything its run has done, with when.
     Each change in its activity is kept (a repeat isn't), seen by whoever can see the run."""
