@@ -124,10 +124,18 @@ struct PanelPickupRun {
             NSApp.postEvent(e, atStart: false)
         }
     }
+    /// Waits until `done`, at most `seconds`: what a check reads updates a moment after the events that change it,
+    /// later on a busy Mac (MB-689: fixed sleeps read a different few of the 120 drags as missed on each run).
+    @MainActor func until(_ seconds: Double, _ done: () -> Bool) async -> Bool {
+        var waited = 0.0
+        while !done() && waited < seconds { await settle(0.05); waited += 0.05 }
+        return done()
+    }
     /// A press at `from`, dragged in twelve steps to `to` and let go there; whether the panel was held just before
-    /// it was let go. `escape`: Esc pressed while it's held, before it's let go.
+    /// it was let go. `escape`: Esc pressed while it's held, before it's let go. One meant to be held is waited for,
+    /// 1.5 s at most; one that isn't (`expectHeld: false`: a modified or right drag) is read at once.
     @MainActor func drag(_ id: UUID, _ from: CGPoint, _ to: CGPoint, _ flags: NSEvent.ModifierFlags = [], right: Bool = false,
-                         escape: Bool = false) async -> Bool {
+                         escape: Bool = false, expectHeld: Bool = true) async -> Bool {
         mouse(right ? .rightMouseDown : .leftMouseDown, from, flags)
         await settle(0.06)
         for step in 1...12 {
@@ -136,7 +144,8 @@ struct PanelPickupRun {
             await settle(0.03)
         }
         await settle(0.2)
-        let held = nav.panels.moving.panel == id
+        let held: Bool
+        if expectHeld { held = await until(1.5) { nav.panels.moving.panel == id } } else { held = nav.panels.moving.panel == id }
         if escape { await press("escape", window: window, gap: 0.2) }
         mouse(right ? .rightMouseUp : .leftMouseUp, to, flags)
         await settle(0.7)
@@ -256,7 +265,7 @@ struct PanelPickupRun {
                 let hit = hits(start, top: o.from.minY)
                 if let view = hit.view { FirstMouse.take(view) }
                 let picked = await drag(o.id, start, end)
-                let landed = nav.panels.tree.neighbour(of: o.id, below ? .down : .right) == o.main
+                let landed = await until(2) { nav.panels.tree.neighbour(of: o.id, below ? .down : .right) == o.main }
                 let said = [hit.said, shown].filter { !$0.isEmpty }.joined(separator: ", ")
                 runs.append(PanelPickupRun(kind: name, bar: b, below: below, hit: said, picked: picked,
                                            landed: landed && (b != .hover || shown.hasPrefix("hover bar shown"))))
@@ -370,7 +379,7 @@ struct PanelPickupRun {
             let before = order()
             FirstMouse.take(f)
             window.makeFirstResponder(nil)
-            let held = await drag(o.id, from, to, .option)
+            let held = await drag(o.id, from, to, .option, expectHeld: false)
             let editor = window.firstResponder as? NSTextView
             let picked = editor.map { ($0.string as NSString).substring(with: $0.selectedRange()) } ?? ""
             check("paneldrag: ⌥-drag across a thread's title in the band selects its words and leaves the panel",
@@ -446,10 +455,10 @@ struct PanelPickupRun {
         let to = CGPoint(x: o.to.minX + o.to.width * 0.2, y: o.to.midY)
         var moved: [String] = []
         for (name, flags) in [("⌘", NSEvent.ModifierFlags.command), ("⌃", .control), ("⇧", .shift)] {
-            _ = await drag(o.id, from, to, flags)
+            _ = await drag(o.id, from, to, flags, expectHeld: false)
             if order() != before { moved.append(name); await reset(); break }
         }
-        _ = await drag(o.id, from, to, right: true)
+        _ = await drag(o.id, from, to, right: true, expectHeld: false)
         if order() != before { moved.append("right") }
         let held = await drag(o.id, from, to, escape: true)
         let stopped = order() == before && nav.panels.moving.panel == nil
