@@ -296,10 +296,18 @@ fn list(key: Option<&str>, docs: bool, default: bool, json: bool, token: Option<
     Ok(())
 }
 
-/// What a list shows, or, for a path nothing is under, an error that says so.
+/// What a list shows, or, for a path nothing is under, an error that says so and names the paths there are (James,
+/// thread 4555 [23621]: `config list keymap`, whose bindings are under app.keys).
 fn found(text: String, key: Option<&str>) -> Result<String> {
     match key {
-        Some(k) if text.is_empty() => bail!("no setting under {k}: `pointman config list` lists them all"),
+        Some(k) if text.is_empty() => {
+            let tops: std::collections::BTreeSet<String> =
+                appconfig::all().iter().map(|x| x.key.split('.').take(2).collect::<Vec<_>>().join(".")).collect();
+            bail!(
+                "no setting under {k}: they're under {} and node; `pointman config list` lists them all",
+                tops.into_iter().collect::<Vec<_>>().join(", ")
+            )
+        }
         _ => Ok(text),
     }
 }
