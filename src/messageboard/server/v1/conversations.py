@@ -1012,8 +1012,8 @@ def done_needs_you(post: str, body: NeedDone | None = None, w: Workspace = Depen
 
 
 @router.post("/workspaces/{ws}/threads/{thr}/read", status_code=204, tags=["attention"])
-def read_thread(thr: str, body: ReadThrough | None = None, w: Workspace = Depends(workspace), p=Depends(actor),
-         c: sqlite3.Connection = Depends(conn)):
+def update_thread_read_state(thr: str, body: ReadThrough | None = None, w: Workspace = Depends(workspace),
+                             p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Mark a thread read, up to a post or all of it."""
     root = thread_row(c, w, p, thr)
     upto = decode("post", body.through) if body and body.through else None
@@ -1039,8 +1039,8 @@ def channel_mentions(ch: str, thread: str | None = None, after: str | None = Non
 
 
 @router.post("/workspaces/{ws}/channels/{ch}/read", status_code=204, tags=["attention"])
-def read_channel(ch: str, body: ChannelRead | None = None, w: Workspace = Depends(workspace), p=Depends(actor),
-                 c: sqlite3.Connection = Depends(conn)):
+def update_channel_read_state(ch: str, body: ChannelRead | None = None, w: Workspace = Depends(workspace),
+                              p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Mark a channel read: every thread in it (or every thread started up to `through`), each to its
     newest post."""
     channel = visible(c, w, p, decode("channel", ch))

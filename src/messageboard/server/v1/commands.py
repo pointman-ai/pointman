@@ -369,7 +369,7 @@ def remove(x: Call, given: list[str]) -> str:
     if any(s["name"] == name for s in mcp_servers.listing(x.c, x.w.id)):
         if "nodes" in opts:
             raise Usage(f"an MCP server goes from every node. To narrow where it runs: /add {name} --nodes a,b")
-        extensions.remove_extension(name, x.request, x.w, x.p, x.c)
+        extensions.delete_extension(name, x.request, x.w, x.p, x.c)
         return f"Removed the MCP server **{name}**: the agents it was for restart without it when each is next idle. " \
                "Its secrets stay in the vault."
     person_or_agent(x.p)
@@ -460,7 +460,7 @@ def ext(x: Call, given: list[str]) -> str:
         return lines(rows, "Nothing yet.")
     if given[:1] == ["remove"] and len(given) == 2:
         person(x.p)
-        got = extensions.remove_extension(given[1], x.request, x.w, x.p, x.c)
+        got = extensions.delete_extension(given[1], x.request, x.w, x.p, x.c)
         if isinstance(got, Response):
             return f"Removed the MCP server **{given[1]}**."
         return f"{got['removed']} is out of the catalogue ({got['versions']} version(s)); machines keep what they have."

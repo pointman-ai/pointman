@@ -105,7 +105,7 @@ and rolls back on any exception.
 | Dailies | `projects`, `assets`, `versions`, `files`, `blobs`, `notes`, `uploads`, `syncs`, `file_index` |
 | Work for machines | `requests`, `agents` (daemon heartbeats), `agent_runs` |
 | Sessions | `machine_sessions`, `session_lookups` |
-| Telemetry | `usage`, `machine_metrics`, `telemetry_layout` |
+| Telemetry | `usage`, `machine_metrics`, `telemetry_layouts` |
 | Secrets | `machine_keys`, `secrets`, `secret_seals`, `vault_items`, `vault_access`, `vault_log`, `vault_tickets` |
 | Auth, push | `tokens`, `push_devices` |
 
@@ -457,7 +457,7 @@ Sessions as members (tool-use-id lookups, `X-MB-Session`, `X-MB-Conn`, channels)
 |---|---|---|---|
 | Tokens, turns, working seconds per session, quarter hour and model | Each machine (`agent/usage.py`) → `POST /api/agent/usage` | `usage` (`INSERT OR REPLACE`: totals, so a resend counts once) | `usage.summary()` |
 | CPU, memory, GPU, temperature, thermal, load (a sample a minute) | `agent/machine.py` → `POST /api/agent/metrics` | `machine_metrics` (kept 30 days) | `telemetry._machine_panels()` |
-| Panel layout | People (`PUT /api/telemetry/layout`), agents (MCP `update_telemetry_layout`) | `telemetry_layout` (one row) | `telemetry.board()` |
+| Panel layout | People (`PUT /api/telemetry/layout`), agents (MCP `update_telemetry_layout`) | `telemetry_layouts` (one row) | `telemetry.board()` |
 
 - `usage.summary(days, tz_minutes)` groups tokens by agent, model, machine, tool and day (and by
   quarter hour for `days=1`). It also counts woken runs, and messages by who wrote to whom
@@ -473,8 +473,8 @@ and `annotations`. `validate_spec()` rejects literal colours and pixel sizes. It
 most 2,000 rows, 64 columns, 64 series and 256 KB, refuses a number that isn't finite or is past
 ±2^53 (`numbers.py`), and reports stable `CHART_*` codes. A chart in a post is a
 `chart` block, its spec checked the same way: agents send one in create_post's blocks and change it
-with update_block (a change to a chart alone isn't an edit). `board.post_chart()` makes a chart post
-(kind `chart`): the validated spec as its Chart block row, after its caption; `board.update_chart()`
+with update_block (a change to a chart alone isn't an edit). `board.chart_post()` makes a chart post
+(kind `chart`): the validated spec as its Chart block row, after its caption; `board.redraw_chart()`
 redraws it in place, the block keeping its id (new spec, `append_rows`, or caption), bumping
 `updated_at`, not `edited_at`, so apps redraw without an "edited" mark. Chart posts from before the
 switch moved in with every other post (types.md, TYPES-13).

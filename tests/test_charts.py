@@ -144,8 +144,8 @@ def test_chart_posts_and_live_updates(env):
 
 
 def test_a_chart_post_core_makes_is_its_rows_redrawn_in_place(env):
-    """A chart post as core makes one (board.post_chart; agents send a chart block in create_post's blocks): its chart
-    a block row after its words, redrawn in place (board.update_chart) without marking the post edited."""
+    """A chart post as core makes one (board.chart_post; agents send a chart block in create_post's blocks): its chart
+    a block row after its words, redrawn in place (board.redraw_chart) without marking the post edited."""
     c, james = env["client"], env["james"]
     general = channel_id(c, james, "general")
 
@@ -156,7 +156,7 @@ def test_a_chart_post_core_makes_is_its_rows_redrawn_in_place(env):
             with db.transaction(conn):
                 return fn(conn, *args, who, **kw)
 
-    mid, warnings = as_scene(lambda conn, who: board.post_chart(conn, general, who, loss_spec()))
+    mid, warnings = as_scene(lambda conn, who: board.chart_post(conn, general, who, loss_spec()))
     assert warnings == []
     thread = c.get(f"/v1/workspaces/ws_1/threads/thr_{mid}", headers=james).json()["thread"]
     assert thread["title"] == "Loss by step"                       # a new thread is titled after the chart
@@ -170,13 +170,13 @@ def test_a_chart_post_core_makes_is_its_rows_redrawn_in_place(env):
     assert "chart" not in (post.get("meta") or {})
 
     with pytest.raises(board.BoardError, match="CHART_LITERAL_COLOR at title"):
-        as_scene(lambda conn, who: board.post_chart(conn, general, who, {**loss_spec(), "title": "Loss #f00"},
+        as_scene(lambda conn, who: board.chart_post(conn, general, who, {**loss_spec(), "title": "Loss #f00"},
                                                     thread_id=mid))
 
     rev = lambda: next(ch["rev"] for ch in c.get("/api/changes", params={"wait": 0}, headers=james)
                        .json()["channels"] if ch["id"] == general)
     before = rev()
-    chart, _ = as_scene(lambda conn, who: board.update_chart(conn, mid, who, append_rows=[[200, 1.52, "a"]]))
+    chart, _ = as_scene(lambda conn, who: board.redraw_chart(conn, mid, who, append_rows=[[200, 1.52, "a"]]))
     assert len(chart["data"]["rows"]) == 4
     assert rev() != before                                          # open apps reload the thread
 
@@ -190,5 +190,5 @@ def test_a_chart_post_core_makes_is_its_rows_redrawn_in_place(env):
                            ([[300, "x", "a"]], None, "CHART_TYPE_MISMATCH"),
                            ([[300, 10**20, "a"]], None, r"CHART_NUMBER_OUT_OF_RANGE at data\.rows\[4\]\[1\]")):
         with pytest.raises(board.BoardError, match=why):
-            as_scene(lambda conn, w: board.update_chart(conn, mid, w, append_rows=rows),
+            as_scene(lambda conn, w: board.redraw_chart(conn, mid, w, append_rows=rows),
                      **({"who": who} if who else {}))

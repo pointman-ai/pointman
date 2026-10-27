@@ -301,7 +301,7 @@ def save(x: Call, mid: int, blocks, was=()) -> None:
     board.edit (its mentions, references, audit and edited time follow them), its files attached afresh and its rows
     rewritten. The drawn blocks it `was` stay as they were (keep_drawn). A card's post with no words of its own keeps
     its card's words as its body. A chart redrawn, and nothing else changed, isn't an edit (no edited mark, mentions
-    or audit), as board.update_chart's isn't: the post's updated time moves, so open apps reload it."""
+    or audit), as board.redraw_chart's isn't: the post's updated time moves, so open apps reload it."""
     kept = keep_drawn(was, blocks)
     text, attachments = check(x, blocks, kept)
     if redrawn(was, blocks):

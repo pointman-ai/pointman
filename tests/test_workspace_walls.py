@@ -461,13 +461,13 @@ def test_a_job_b_asks_for_through_api_is_bs(walls):
 
 
 @gap("writes", "PUT /api/telemetry/layout: B rearranges A's telemetry page (one row for the core)",
-     "app.py:3232, telemetry.py:146 (telemetry_layout id = 1); /v1's UpdateTelemetryLayout too",
+     "app.py:3232, telemetry.py:146 (telemetry_layouts id = 1); /v1's UpdateTelemetryLayout too",
      "a layout per workspace")
 def test_b_cant_rearrange_as_telemetry(walls):
     c = walls["c"]
     made(c.put("/api/telemetry/layout", headers=walls["ada"], json={"panels": [{"panel": "tokens"}]}))
     c.put("/api/telemetry/layout", headers=walls["bea"], json={"panels": [{"panel": "cpu"}]})
-    assert "cpu" not in str(sql(walls, "SELECT panels FROM telemetry_layout"))
+    assert "cpu" not in str(sql(walls, "SELECT panels FROM telemetry_layouts"))
 
 
 # ---------------------------------------------------------------- nodes

@@ -1015,7 +1015,7 @@ def test_what_the_apps_draw(env):
     from messageboard.server import board
     from tests.test_charts import loss_spec
 
-    board.post_chart(conn, int(general[3:]), int(scene_id[4:]), loss_spec(), thread_id=int(tid[4:]))
+    board.chart_post(conn, int(general[3:]), int(scene_id[4:]), loss_spec(), thread_id=int(tid[4:]))
     last = ok(c.get("/v1/workspaces/ws_1/posts", params={"thread": tid}, headers=james))["posts"][-1]
     got = ok(c.get(f"/v1/workspaces/ws_1/posts/{last['id']['value']}", headers=james))["post"]
     assert got["blocks"][1]["chart"]["title"] == "Loss by step"     # its chart is a block row (TYPES-12)
