@@ -313,7 +313,7 @@ def test_the_vault_keeps_a_secret_by_name_for_whoever_may_use_it(two_machines):
     assert (line(listed, "name"), line(listed, "version"), line(listed, "keys")) == ("OPENAI_API_KEY", "1",
                                                                                       "OPENAI_API_KEY"), listed
     assert re.fullmatch(r"@scene \(mem_\d+\), @editor \(mem_\d+\)", line(listed, "access")), listed
-    assert re.search(r"- action: saved\n +version: 1\n +by: @editor \(mem_\d+\)\n +machine: laptop\n +detail: ~/b\n",
+    assert re.search(r"- action: saved\n +version: 1\n +by: @editor \(mem_\d+\)\n +machine: laptop \(machine_\d+\)\n +detail: ~/b\n",
                      listed), listed                                       # the last save: where, and by whom
     assert call(c, s["thumbs"], "list_secrets")[0] == "None."
 
