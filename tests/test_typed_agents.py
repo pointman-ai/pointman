@@ -188,5 +188,8 @@ def test_who_is_available(env):  # noqa: F811
     assert "scene" in shown and {a["member"]["id"] for a in r.json()["available"]} == {m["id"] for m in
                                                                                           shown.values()}
     assert c.get(f"{NEXT}/available", headers=james, params={"thread": "thr_99999"}).status_code == 404
-    assert c.get(f"{NEXT}/available", headers=james, params={"channel": "general"}).status_code == 422
+    # a query's text is a Ref: an id when it's shaped as one, else its name (TYPES-20): #general by name
+    by_name = c.get(f"{NEXT}/available", headers=james, params={"channel": "general"})
+    assert by_name.status_code == 200 and by_name.json()["available"], by_name.text
+    assert c.get(f"{NEXT}/available", headers=james, params={"channel": "nowhere"}).status_code == 404
     assert c.get(f"{NEXT}/available", headers=env["mac"]).status_code == 200       # a node reads, as /v1

@@ -39,14 +39,18 @@ def core(tmp_path, monkeypatch):
     monkeypatch.setenv("MB_STREAM", "1")
     with TestClient(create_app(tmp_path)) as c:
         james = make_token(tmp_path, "james", "admin")
-        # the task a pane's context names (MB-1: a name nothing has is a 404)
-        assert c.post("/v1/workspaces/ws_1/projects", headers=james,
-                      json={"project": {"key": "MB", "work": {"title": "Board"}}}).status_code == 201
-        assert c.post("/v1/workspaces/ws_1/tasks", headers=james,
-                      json={"project": {"name": "MB"}, "task": {"work": {"title": "A"}}}).status_code == 201
+        mb_1(c, james)
         yield {"c": c, "mac": make_token(tmp_path, "mac", "agent"), "james": james,
                "editor": make_token(tmp_path, "editor", "member", "human"),
                "scene": make_token(tmp_path, "scene", "member", "agent"), "data": tmp_path}
+
+
+def mb_1(c, james) -> None:
+    """The task BODY's context names (MB-1: a name nothing has is a 404)."""
+    assert c.post("/v1/workspaces/ws_1/projects", headers=james,
+                  json={"project": {"key": "MB", "work": {"title": "Board"}}}).status_code == 201
+    assert c.post("/v1/workspaces/ws_1/tasks", headers=james,
+                  json={"project": {"name": "MB"}, "task": {"work": {"title": "A"}}}).status_code == 201
 
 
 @contextmanager
@@ -585,6 +589,7 @@ def test_panes_left_open_by_the_last_core_wait_for_their_nodes(tmp_path, monkeyp
     monkeypatch.setenv("MB_STREAM", "1")
     with TestClient(create_app(tmp_path)) as c:
         mac, james = make_token(tmp_path, "mac", "agent"), make_token(tmp_path, "james", "admin")
+        mb_1(c, james)
         with stream(c, mac, NODE) as node, stream(c, james, APP) as app:
             first = {"c": c, "james": james}
             pid = opened(first, node, app)

@@ -656,7 +656,7 @@ def test_v1_posts_carry_the_spawn_card(world):
     james_id = c.get(f"{BASE}/members/@james", headers=james).json()["member"]["id"]
     assert spawn == {"agent": {"id": helper, "name": "helper"}, "client": "codex", "label": spawn["label"], "machine": {"name": "studio"},
                      "folder": "~/work/helper", "state": "STATE_SPAWNING", "task": "write the docs"}
-    assert spawn["label"] and post["author"] == james_id
+    assert spawn["label"] and post["author"] == {"id": james_id, "name": "james"}
     assert all(card(p) is None for id_, p in posts().items() if id_ != f"post_{mid}")
     node.take("spawn")                                 # studio's node sets it up
     assert card(posts()[f"post_{mid}"])["state"] == "STATE_READY"
