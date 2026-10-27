@@ -3,9 +3,10 @@ the switch (TYPES-12): what core stores and the stream carries now.
 
 A kind's message is JobParams' (or JobResult's) member named for it, dots as underscores (secret.reveal is
 secret_reveal); any other kind is an extension's command, kept whole in `extension`. Today's JSON has the same fields
-under the same names. Where they differ, the type says how, or the field's `v1_form` does: an id is its text (term_5)
-or core's number (12, V1_FORM_NUMBER), a Timestamp RFC 3339 or unix seconds, a Duration seconds or milliseconds, an
-enum its word in lower case (KIND_SHELL is shell). A null, an empty list and an empty map are the same as leaving the
+under the same names, or the name a field's `v1_key` gives (an agent's `handle`). Where they differ, the type says how,
+or the field's `v1_form` does: a reference (TYPES-20) is one word, its id's text (term_5) or core's number (12,
+V1_FORM_NUMBER), or a named kind's name (a stored handle, scene: `{"name": "scene"}`), a Timestamp RFC 3339 or unix
+seconds, a Duration seconds or milliseconds, an enum its word in lower case (KIND_SHELL is shell). A null, an empty list and an empty map are the same as leaving the
 field out, as every reader takes them. node/src/jobparams.rs is the node's twin; proto/fixtures/jobs/ holds one job of
 each kind both ways, and both sides' tests read it.
 
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import sys
 
 import protovalidate
@@ -54,9 +56,13 @@ def _form(f) -> int:
     return f.GetOptions().Extensions[options_pb2.v1_form]
 
 
-def _is_id(m) -> bool:
-    return (m.full_name.startswith("pointman.") and m.name.endswith("Id") and len(m.fields) == 1
-            and m.fields[0].name == "value" and m.fields[0].type == descriptor.FieldDescriptor.TYPE_STRING)
+def _is_ref(m) -> bool:
+    """One kind's Ref (refs.proto, TYPES-20): its `id`, and its `name` when the kind has one."""
+    return m.full_name.startswith("pointman.v1.") and m.name.endswith("Ref") and bool(m.fields) \
+        and m.fields[0].name == "id"
+
+
+ID_SHAPED = re.compile(r"^[a-z]+_[0-9]+$")     # an id's shape, which a name never has (refs.toml's rule)
 
 
 def _is_map(f) -> bool:
@@ -69,12 +75,17 @@ def _camel(name: str) -> str:
 
 
 def _key(f) -> str:
-    """A field's name in today's JSON: its own, or the JSON name it was given (`from`, `for`)."""
-    return f.json_name if f.json_name != _camel(f.name) else f.name
+    """A field's name in today's JSON: the one its `v1_key` says (`handle` for an agent), else its own, or the JSON name
+    it was given (`for`)."""
+    return f.GetOptions().Extensions[options_pb2.v1_key] or (
+        f.json_name if f.json_name != _camel(f.name) else f.name)
 
 
 def _field(m, key: str):
-    return m.fields_by_name.get(key) or next((f for f in m.fields if f.json_name == key), None)
+    """The field today's key is: the one whose `v1_key` it is first (secret.reveal's `secret` is its secret_version, and
+    `name` its secret), else by name or JSON name."""
+    return next((f for f in m.fields if f.GetOptions().Extensions[options_pb2.v1_key] == key), None) \
+        or m.fields_by_name.get(key) or next((f for f in m.fields if f.json_name == key), None)
 
 
 def _enum_prefix(e) -> str:
@@ -110,12 +121,14 @@ def _standard_value(f, v):
                 return duration_pb2.Duration(seconds=int(v) // 1000, nanos=int(v) % 1000 * 1_000_000).ToJsonString()
             s, n = _split(v)
             return duration_pb2.Duration(seconds=s, nanos=n).ToJsonString()
-        if _is_id(m):
+        if _is_ref(m):         # a reference: an id (by its shape: a name never has it), or a named kind's name
             if isinstance(v, float) and v.is_integer():     # the apps' ids are Swift Doubles
                 v = int(v)
             if isinstance(v, int) and not isinstance(v, bool):
-                return {"value": f"{m.GetOptions().Extensions[options_pb2.id_prefix]}_{v}"}
-            return {"value": v} if isinstance(v, str) else SKIP
+                return {"id": f"{m.GetOptions().Extensions[options_pb2.id_prefix]}_{v}"}
+            if isinstance(v, str):
+                return {"id": v} if ID_SHAPED.match(v) or "name" not in m.fields_by_name else {"name": v}
+            return standard(m, v) if isinstance(v, dict) else SKIP     # already typed: a test's job, a later core's
         return standard(m, v) if isinstance(v, dict) else SKIP
     if f.type == descriptor.FieldDescriptor.TYPE_ENUM:
         if not isinstance(v, str):
@@ -188,11 +201,11 @@ def _today_value(f, v):
             if _form(f) == MILLISECONDS:
                 return d.seconds * 1000 + d.nanos // 1_000_000
             return _number(d.seconds, d.nanos)
-        if _is_id(m):
-            text = v.get("value", "")
+        if _is_ref(m):         # a reference: its id's number (v1_form), a named kind's name, else its id
+            text = v.get("id", "")
             if _form(f) == NUMBER and text.rpartition("_")[2].isdigit():
                 return int(text.rpartition("_")[2])
-            return text
+            return v.get("name") or text
         return today(m, v)
     if f.type == descriptor.FieldDescriptor.TYPE_ENUM:
         return v[len(_enum_prefix(f.enum_type)):].lower() if isinstance(v, str) else v
@@ -207,7 +220,7 @@ def today(m, std: dict) -> dict:
     """Message `m`'s standard JSON (as MessageToDict gives it) as today's JSON."""
     out = {}
     for k, v in std.items():
-        f = _field(m, k)
+        f = m.fields_by_name.get(k) or next((f for f in m.fields if f.json_name == k), None)
         if f is None:
             continue
         if _is_map(f):
