@@ -7,6 +7,8 @@
 set -eu
 cd "$(dirname "$0")/../.."
 out=${1:-src}
+# every reference type, from one table (TYPES-20): refs.toml makes pointman/v1/refs.proto
+uv run python proto/tools/refs.py
 files=$(find proto/pointman -name '*.proto' | sort)
 rm -rf "$out/pointman" "$out/buf"
 # shellcheck disable=SC2086

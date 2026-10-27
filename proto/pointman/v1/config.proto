@@ -9,7 +9,7 @@ import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
-import "pointman/v1/ids.proto";
+import "pointman/v1/refs.proto";
 
 // Your settings as one device ends up with them: app.toml, then the device's built-in group (mobile or desktop),
 // the groups that hold it, then its own file; a later one wins, key by key.
@@ -35,7 +35,7 @@ message Config {
   repeated Group groups = 5;
   google.protobuf.Timestamp updated_at = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Who changed them last: you, or an agent of yours.
-  optional MemberId updated_by = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional MemberRef updated_by = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Every layer as kept (asked for with `layers`), for a node's files.
   repeated Layer layers = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Your devices and their kinds (asked for with `layers`).

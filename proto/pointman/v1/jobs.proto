@@ -14,17 +14,23 @@ import "pointman/v1/agents.proto";
 import "pointman/v1/blocks.proto";
 import "pointman/v1/calls.proto";
 import "pointman/v1/extensions.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/nodes.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/signed.proto";
 import "pointman/v1/terminals.proto";
 
 message Job {
   option (google.api.resource) = { type: "pointman.ai/Job" pattern: "workspaces/{workspace}/jobs/{job}" };
-  JobId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^job_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   // What to do: a built-in kind (render), or an extension's command (rota.status).
-  string kind = 2 [(buf.validate.field).string = {min_len: 1, max_len: 80, pattern: "^[a-z][a-z0-9_-]*([.][a-z][a-z0-9_-]*)*$"}];
+  string kind = 2 [
+    (buf.validate.field).string = {min_len: 1, max_len: 80, pattern: "^[a-z][a-z0-9_-]*([.][a-z][a-z0-9_-]*)*$"}
+  ];
   // What it's given: the kind's own message (a terminal's open, an agent's wake), or an extension's command's own.
   JobParams params = 3;
   State state = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -35,13 +41,13 @@ message Job {
   // What it gave back, for a kind that gives something.
   JobResult result = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The file it published, when it did.
-  optional FileId file = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional FileRef file = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The machine it's for; unset: any that can.
-  optional MachineId machine = 9;
+  optional MachineRef machine = 9;
   // Who asked for it.
-  optional MemberId requested_by = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional MemberRef requested_by = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The node doing it.
-  optional NodeId taken_by = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional NodeRef taken_by = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
   google.protobuf.Timestamp created_at = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
   google.protobuf.Timestamp updated_at = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
 
@@ -57,12 +63,15 @@ message Job {
 
 // What a job's chip draws (MB-659): its kind, state and progress, and where it runs.
 message JobSummary {
-  JobId id = 1;
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^job_[1-9][0-9]*$"
+  ];
   string kind = 2;
   Job.State state = 3;
   optional double progress = 4;
   optional string message = 5;
-  optional MachineId machine = 6;
+  optional MachineRef machine = 6;
   google.protobuf.Timestamp updated_at = 7;
 }
 
@@ -175,7 +184,11 @@ message NodePingResult {
 
 // secret_read: the machine reads a file (or some of its .env keys) and seals it for the machines that may hold it.
 message SecretReadParams {
-  SecretId secret_id = 1 [(buf.validate.field).required = true, (pointman.v1.v1_form) = V1_FORM_NUMBER];
+  SecretVersionRef secret_version = 1 [
+    (buf.validate.field).required = true,
+    (pointman.v1.v1_form) = V1_FORM_NUMBER,
+    (pointman.v1.v1_key) = "secret_id"
+  ];
   // The file: absolute, ~, or relative to `cwd`.
   string path = 2 [(buf.validate.field).string = {min_len: 1, max_len: 4096}];
   // The asking agent's folder, for a relative path.
@@ -183,16 +196,20 @@ message SecretReadParams {
   // Only these .env keys; none: the whole file.
   repeated string keys = 4 [(buf.validate.field).repeated.items.string.pattern = "^[A-Za-z_][A-Za-z0-9_]*$"];
   // Every machine that may hold it, this one too.
-  repeated MachineId machines = 5;
+  repeated MachineRef machines = 5;
 }
 message SecretReadResult {
   // The post announcing it, when there is one.
-  optional PostId message_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional PostRef post = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "message_id"];
 }
 
 // secret_save: the machine writes a secret it holds into a file.
 message SecretSaveParams {
-  SecretId secret_id = 1 [(buf.validate.field).required = true, (pointman.v1.v1_form) = V1_FORM_NUMBER];
+  SecretVersionRef secret_version = 1 [
+    (buf.validate.field).required = true,
+    (pointman.v1.v1_form) = V1_FORM_NUMBER,
+    (pointman.v1.v1_key) = "secret_id"
+  ];
   string path = 2 [(buf.validate.field).string = {min_len: 1, max_len: 4096}];
   optional string cwd = 3 [(buf.validate.field).string.max_len = 4096];
   // Replace a file that's there.
@@ -205,8 +222,12 @@ message SecretSaveResult {
 
 // secret_reseal: a machine holding a secret seals it for others now approved.
 message SecretResealParams {
-  SecretId secret_id = 1 [(buf.validate.field).required = true, (pointman.v1.v1_form) = V1_FORM_NUMBER];
-  repeated MachineId machines = 2 [(buf.validate.field).repeated.min_items = 1];
+  SecretVersionRef secret_version = 1 [
+    (buf.validate.field).required = true,
+    (pointman.v1.v1_form) = V1_FORM_NUMBER,
+    (pointman.v1.v1_key) = "secret_id"
+  ];
+  repeated MachineRef machines = 2 [(buf.validate.field).repeated.min_items = 1];
 }
 // An empty object.
 message SecretResealResult {}
@@ -214,9 +235,13 @@ message SecretResealResult {}
 // secret.reveal: a vault item's value, sealed again for the app that asked, on a person's signed request.
 message SecretRevealParams {
   // The vault item.
-  string name = 1 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  SecretRef secret = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "name"];
   // Its current version's secret: core sends its number; the node takes its text too.
-  SecretId secret = 2 [(buf.validate.field).required = true, (pointman.v1.v1_form) = V1_FORM_NUMBER];
+  SecretVersionRef secret_version = 2 [
+    (buf.validate.field).required = true,
+    (pointman.v1.v1_form) = V1_FORM_NUMBER,
+    (pointman.v1.v1_key) = "secret"
+  ];
   optional int64 version = 3;
   // This machine's seal of it (sensitive).
   optional string sealed = 4;
@@ -245,7 +270,7 @@ message McpRecord {
   // Each vault item it names, sealed for this machine; an empty one where this machine has no seal (null today).
   map<string, Seal> secrets = 9;
   // On the node's GET of its servers: the agents given it.
-  repeated string agents = 10;
+  repeated MemberRef agents = 10;
 
   enum Auth {
     AUTH_UNSPECIFIED = 0;
@@ -254,7 +279,10 @@ message McpRecord {
     AUTH_OAUTH = 3;
   }
   message Seal {
-    optional SecretId secret_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+    optional SecretVersionRef secret_version = 1 [
+      (pointman.v1.v1_form) = V1_FORM_NUMBER,
+      (pointman.v1.v1_key) = "secret_id"
+    ];
     optional string sealed = 2;
   }
 }
@@ -268,10 +296,14 @@ message MissingDependency {
 
 // agent.wake: start (or resume) an agent's session for posts that need it.
 message AgentWakeParams {
-  RunId run_id = 1 [(buf.validate.field).required = true, (pointman.v1.v1_form) = V1_FORM_NUMBER];
-  string handle = 2 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  RunRef run = 1 [
+    (buf.validate.field).required = true,
+    (pointman.v1.v1_form) = V1_FORM_NUMBER,
+    (pointman.v1.v1_key) = "run_id"
+  ];
+  MemberRef agent = 2 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "handle"];
   // The thread the posts are in: its first post.
-  ThreadId thread = 3 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  ThreadRef thread = 3 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
   optional string folder = 4 [(buf.validate.field).string.max_len = 500];
   // Its client: claude, codex, or one a manifest adds (client.install).
   optional string client = 5 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_-]{0,31}$"];
@@ -279,13 +311,13 @@ message AgentWakeParams {
   optional Agent.Tools mcp = 7;
   Session session = 8;
   // Its behaviours (extension ids).
-  repeated string behaviors = 9;
+  repeated ExtensionRef behaviors = 9;
   // claude.ai connectors it may use.
   repeated string mcp_servers = 10;
   repeated McpRecord mcp_records = 11;
   // Claude Code permission rules granted it.
   repeated string permissions = 12;
-  optional string profile = 13;
+  optional ExtensionRef profile = 13;
   optional string notes = 14 [(buf.validate.field).string.max_len = 4000];
   repeated MissingDependency missing = 15;
   string prompt = 16;
@@ -295,7 +327,7 @@ message AgentWakeParams {
   optional string permission_mode = 18 [(buf.validate.field).string = {in: ["auto", "default", "acceptEdits", "plan"]}];
   repeated string allowed_tools = 19;
   // After it ends, core keeps the post it put 👀 on.
-  optional PostId eyes = 20 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional PostRef eyes = 20 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
 
   message Session {
     // A UUID.
@@ -316,17 +348,17 @@ message AgentWakeResult {
   // A `claude -p` run's process.
   optional int64 pid = 3;
   // The run already going that took the posts.
-  optional RunId into_run = 4 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional RunRef into_run = 4 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
 }
 
 // agent.prompt: new posts typed into an agent's session that's already going.
 message AgentPromptParams {
-  optional RunId run_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
-  string handle = 2 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  optional RunRef run = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "run_id"];
+  MemberRef agent = 2 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "handle"];
   string text = 3 [(buf.validate.field).string.max_len = 20000];
   // After it ends (as agent.wake's).
-  optional ThreadId thread = 4 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
-  optional PostId eyes = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional ThreadRef thread = 4 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional PostRef eyes = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
 }
 message AgentPromptResult {
   optional string state = 1;
@@ -336,26 +368,26 @@ message AgentPromptResult {
 
 // agent.stop: end an agent's run or session.
 message AgentStopParams {
-  string handle = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  MemberRef agent = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "handle"];
 }
 // An empty object.
 message AgentStopResult {}
 
 // spawn: make an agent on this machine (its folder, its token), from a /spawn card.
 message SpawnParams {
-  string handle = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  MemberRef agent = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "handle"];
   // Its client, as agent.wake's: claude unless it says.
   optional string type = 2 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_-]{0,31}$"];
   // Its folder: ~ or absolute.
   string dir = 3 [(buf.validate.field).string.min_len = 1];
-  optional ThreadId thread_id = 4 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
-  optional ChannelId channel_id = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
-  optional MemberId spawned_by = 6 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional ThreadRef thread = 4 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "thread_id"];
+  optional ChannelRef channel = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "channel_id"];
+  optional MemberRef spawned_by = 6 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
   // The spawn card.
-  optional PostId card_id = 7 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional PostRef card = 7 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "card_id"];
   optional string model = 8;
   // The agent profile it's made from, and the version core picked.
-  optional string profile = 9;
+  optional ExtensionRef profile = 9;
   optional string profile_version = 10;
   optional bool resident = 11;
   // Its first task: the card's lines after /spawn.
@@ -364,31 +396,34 @@ message SpawnParams {
   optional Setup setup = 13;
 
   message Setup {
-    repeated ApprovalId approvals = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+    repeated ApprovalRef approvals = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
     optional bool ran = 2;
   }
 }
 message SpawnResult {
   // Core's, once the agent is ready: its welcome post.
-  optional PostId message_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional PostRef post = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "message_id"];
   // The node's, failing: the profile this machine doesn't have.
   optional string profile_missing = 2;
 }
 
 // despawn: put an agent away on this machine.
 message DespawnParams {
-  string handle = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  MemberRef agent = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "handle"];
 }
 
 // rename_agent: an agent's handle changed: its folder's files follow.
 message RenameAgentParams {
-  string old = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  MemberRef agent = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "old"];
   string new = 2 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
 }
 
 // agents.register: agents running here, registered where they run (a person's tap).
 message AgentsRegisterParams {
-  repeated string handles = 1 [(buf.validate.field).repeated = {min_items: 1, max_items: 50}];
+  repeated MemberRef agents = 1 [
+    (buf.validate.field).repeated = {min_items: 1, max_items: 50},
+    (pointman.v1.v1_key) = "handles"
+  ];
   // Each one's folder, by handle.
   map<string, string> folders = 2;
 }
@@ -401,7 +436,7 @@ message AgentsRegisterResult {
 // agents.move: an agent's session moved into this machine's node, or out to another machine (three jobs: out on the
 // source, in on the destination, back to the source when that fails).
 message AgentsMoveParams {
-  string handle = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  MemberRef agent = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "handle"];
   optional string session_id = 2;
   optional string folder = 3;
   optional bool dry_run = 4;
@@ -412,16 +447,16 @@ message AgentsMoveParams {
   repeated string permissions = 9;
   optional Signed signed = 10;
   // Out: the machine it goes to, its approved key, and the folder there.
-  optional MachineId to = 11;
+  optional MachineRef to = 11;
   optional string to_key = 12;
   optional string to_folder = 13;
   // In: the machine it comes from, its conversation offered there, and its folder and home there.
-  optional MachineId from_machine = 14 [json_name = "from"];
+  optional MachineRef from_machine = 14 [(pointman.v1.v1_key) = "from"];
   optional Conversation conversation = 15;
   optional string from_folder = 16;
   optional string from_home = 17;
   // Back: the job that failed to take it in.
-  optional JobId back_from = 18 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional JobRef back_from = 18 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
 }
 // A conversation file offered node to node (moveoffer.rs).
 message Conversation {
@@ -434,7 +469,7 @@ message Conversation {
 message AgentsMoveResult {
   // new, suspended, closed, or in_node.
   optional string state = 1;
-  optional MachineId machine = 2;
+  optional MachineRef machine = 2;
   // Its session goes on in the node.
   optional bool lives = 3;
   optional int64 pid = 4;
@@ -447,7 +482,7 @@ message AgentsMoveResult {
   optional uint64 size = 10;
   optional Offer offer = 11;
   // Core's: the job that takes it in.
-  optional JobId next = 12;
+  optional JobRef next = 12;
 
   message Offer {
     string iroh = 1;
@@ -458,8 +493,8 @@ message AgentsMoveResult {
 
 // session.answer: a person's answer to an agent's question, typed into its session.
 message SessionAnswerParams {
-  QuestionId question = 1 [(buf.validate.field).required = true];
-  string handle = 2;
+  QuestionRef question = 1 [(buf.validate.field).required = true];
+  MemberRef agent = 2 [(pointman.v1.v1_key) = "handle"];
   // The option's key.
   string key = 3 [(buf.validate.field).string = {min_len: 1, max_len: 16}];
   optional Signed signed = 4;
@@ -467,14 +502,14 @@ message SessionAnswerParams {
   optional string pane = 5;
 }
 message SessionAnswerResult {
-  QuestionId question = 1;
+  QuestionRef question = 1;
   string key = 2;
   string label = 3;
 }
 
 // mcp.changed: the workspace's MCP servers changed for these agents: the node fetches them again.
 message McpChangedParams {
-  repeated string agents = 1 [(buf.validate.field).repeated.min_items = 1];
+  repeated MemberRef agents = 1 [(buf.validate.field).repeated.min_items = 1];
 }
 // An empty object.
 message McpChangedResult {}
@@ -483,10 +518,10 @@ message McpChangedResult {}
 
 // terminal.open: an app's terminal on this machine: an agent's session, or a shell.
 message TerminalOpenParams {
-  TerminalId terminal = 1 [(buf.validate.field).required = true];
+  TerminalRef terminal = 1 [(buf.validate.field).required = true];
   Terminal.Kind kind = 2;
   // A session's agent.
-  optional string handle = 3;
+  optional MemberRef agent = 3 [(pointman.v1.v1_key) = "handle"];
   // A shell's folder.
   optional string folder = 4 [(buf.validate.field).string.max_len = 1024];
   optional uint32 cols = 5 [(buf.validate.field).uint32 = {gte: 1, lte: 1000}];
@@ -505,9 +540,9 @@ message TerminalOpenParams {
   optional string command = 14 [(buf.validate.field).string.max_len = 1024];
 }
 message TerminalOpenResult {
-  TerminalId terminal = 1;
+  TerminalRef terminal = 1;
   Terminal.Kind kind = 2;
-  optional string handle = 3;
+  optional MemberRef agent = 3 [(pointman.v1.v1_key) = "handle"];
   optional string pane = 4;
   optional string folder = 5;
   optional uint32 cols = 6;
@@ -519,9 +554,9 @@ message TerminalOpenResult {
 
 // terminal.drive: an agent let into a shell sends to it, reads it, or waits for words on it.
 message TerminalDriveParams {
-  TerminalId terminal = 1 [(buf.validate.field).required = true];
+  TerminalRef terminal = 1 [(buf.validate.field).required = true];
   // The agent driving.
-  string handle = 2;
+  MemberRef driver = 2 [(pointman.v1.v1_key) = "handle"];
   Op op = 3;
   // send: text, then keys (C-c, Enter, F5).
   optional string text = 4 [(buf.validate.field).string.max_len = 4096];
@@ -552,9 +587,9 @@ message TerminalDriveResult {
 message PaneOpenParams {
   // an extension's pane, or a call's, which the node that hosts the call answers itself
   option (buf.validate.message).oneof = {fields: ["extension", "call"], required: true};
-  PaneId pane = 1 [(buf.validate.field).required = true];
+  PaneRef pane = 1 [(buf.validate.field).required = true];
   // None for a call's pane.
-  ExtensionId extension = 2;
+  ExtensionRef extension = 2;
   // The manifest's pane. None for a call's pane.
   string open = 3 [
     (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
@@ -569,22 +604,22 @@ message PaneOpenParams {
   optional string open_id = 8;
   optional Signed signed = 9;
   // A call's pane (CreatePane with `call`): its signed open names the call too.
-  optional CallId call = 10;
+  optional CallRef call = 10;
 
   // Where it was opened from, as the caller named it.
   message Context {
-    optional string thread = 1;
-    optional string item = 2;
-    optional string agent = 3;
-    optional string post = 4;
-    optional string file = 5;
+    optional ThreadRef thread = 1;
+    optional ItemRef item = 2;
+    optional MemberRef agent = 3;
+    optional PostRef post = 4;
+    optional FileRef file = 5;
     optional string path = 6 [(buf.validate.field).string.max_len = 1024];
     optional int32 line = 7 [(buf.validate.field).int32 = {gte: 1, lte: 10000000}];
     optional int32 end = 8 [(buf.validate.field).int32 = {gte: 1, lte: 10000000}];
   }
   message Viewer {
-    // A handle.
-    string person = 1;
+    // The person viewing.
+    MemberRef person = 1;
     optional string device = 2;
   }
 }
@@ -602,18 +637,18 @@ message PaneOpenResult {
 
 // permission.add: a rule a person approved, written into the machine's Claude Code settings.
 message PermissionAddParams {
-  PermissionId request = 1 [(buf.validate.field).required = true];
+  PermissionRef request = 1 [(buf.validate.field).required = true];
   string rule = 2 [(buf.validate.field).string = {min_len: 1, max_len: 1000}];
   // permissions.allow, .ask or .deny, autoMode.allow or autoMode.environment.
   string list = 3 [(buf.validate.field).string = {in: ["permissions.allow", "permissions.ask", "permissions.deny", "autoMode.allow", "autoMode.environment"]}];
   string file = 4 [(buf.validate.field).string.const = "~/.claude/settings.json"];
-  ThreadId thread = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  ThreadRef thread = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
   // Who asked for it.
-  string handle = 6;
+  MemberRef asked_by = 6 [(pointman.v1.v1_key) = "handle"];
   optional Signed signed = 7;
 }
 message PermissionAddResult {
-  PermissionId request = 1;
+  PermissionRef request = 1;
   string rule = 2;
   string list = 3;
   string file = 4;
@@ -627,7 +662,7 @@ message PermissionAddResult {
 // permission.list: the machine's five lists, read.
 message PermissionListParams {}
 message PermissionListResult {
-  MachineId machine = 1;
+  MachineRef machine = 1;
   string file = 2;
   // Each list as its file holds it.
   map<string, google.protobuf.ListValue> lists = 3;
@@ -651,8 +686,8 @@ message HealthCheckResult {
     State state = 7;
     repeated Health.Action needs = 8;
     optional string why = 9;
-    // Whose sign-in it is: a handle.
-    optional string person = 10 [json_name = "for"];
+    // Whose sign-in it is.
+    optional MemberRef person = 10 [(pointman.v1.v1_key) = "for"];
     optional string want = 11;
     optional string platform = 12;
   }
@@ -672,7 +707,7 @@ message HealthFixParams {
   string kind = 3 [(buf.validate.field).string.max_len = 32];
   optional string parent = 4 [(buf.validate.field).string.max_len = 200];
   // auth: whose sign-in (else whoever asked).
-  optional string person = 5;
+  optional MemberRef person = 5;
   optional bool force = 6;
 }
 message HealthFixResult {
@@ -680,7 +715,7 @@ message HealthFixResult {
   optional string form = 1;
   optional string url = 2;
   optional bool signed_in = 3;
-  optional string on_machine = 4;
+  optional MachineRef on_machine = 4;
   optional string version = 5;
 }
 
@@ -688,7 +723,7 @@ message HealthFixResult {
 
 // extension.install: install or update an extension (or a client) on the machine.
 message ExtensionInstallParams {
-  string id = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  ExtensionRef extension = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "id"];
   // The version core approved.
   optional string version = 2;
   // The range to keep it to: "" for the newest; unset: as before.
@@ -697,15 +732,15 @@ message ExtensionInstallParams {
 
 // extension.remove: take an extension (or a client) off the machine.
 message ExtensionRemoveParams {
-  string id = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  ExtensionRef extension = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "id"];
 }
 
 // oauth_start: a person signs in to an MCP server's OAuth: the node starts it.
 message OauthStartParams {
-  string extension = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
-  // Whose sign-in, and who started it: handles.
-  string person = 2;
-  optional string started_by = 3;
+  ExtensionRef extension = 1 [(buf.validate.field).required = true];
+  // Whose sign-in, and who started it.
+  MemberRef person = 2;
+  optional MemberRef started_by = 3;
 }
 message OauthStartResult {
   // The page to open, or signed in already.
@@ -715,9 +750,9 @@ message OauthStartResult {
 
 // oauth_code: the provider sent the person back: the node finishes the sign-in.
 message OauthCodeParams {
-  string extension = 1 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,31}$"];
+  ExtensionRef extension = 1 [(buf.validate.field).required = true];
   string state = 2 [(buf.validate.field).string.min_len = 16];
-  string person = 3;
+  MemberRef person = 3;
 }
 message OauthCodeResult {
   // As the extension says them.
@@ -727,17 +762,17 @@ message OauthCodeResult {
 
 // credential.sign_in: an extension's account signed in from the apps: its page, then a code or a wait.
 message CredentialSignInParams {
-  string ext = 1 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_]{1,31}$"];
+  ExtensionRef extension = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "ext"];
   string form = 2 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
   optional string label = 3 [(buf.validate.field).string.max_len = 32];
-  string person = 4;
-  SignInId sign_in = 5 [(buf.validate.field).required = true];
+  MemberRef person = 4;
+  SignInRef sign_in = 5 [(buf.validate.field).required = true];
 }
 message CredentialSignInResult {
   string url = 1;
   string prompt = 2;
   // The vault item it fills.
-  string item = 3;
+  SecretRef secret = 3 [(pointman.v1.v1_key) = "item"];
   // A code to show while it waits.
   optional string code = 4;
   optional bool waits = 5;
@@ -745,38 +780,38 @@ message CredentialSignInResult {
 
 // credential.code: the person's pasted code (fetched by the node, never in the job): finish the sign-in.
 message CredentialCodeParams {
-  string ext = 1 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_]{1,31}$"];
+  ExtensionRef extension = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "ext"];
   string form = 2 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
   optional string label = 3 [(buf.validate.field).string.max_len = 32];
-  SignInId sign_in = 4 [(buf.validate.field).required = true];
+  SignInRef sign_in = 4 [(buf.validate.field).required = true];
 }
 message CredentialCodeResult {
-  string item = 1;
+  SecretRef secret = 1 [(pointman.v1.v1_key) = "item"];
   optional int64 version = 2;
 }
 
 // credential.wait: wait for the extension's page to say yes, then finish the sign-in.
 message CredentialWaitParams {
-  string ext = 1 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_]{1,31}$"];
+  ExtensionRef extension = 1 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "ext"];
   string form = 2 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
   optional string label = 3 [(buf.validate.field).string.max_len = 32];
-  SignInId sign_in = 4 [(buf.validate.field).required = true];
+  SignInRef sign_in = 4 [(buf.validate.field).required = true];
 }
 message CredentialWaitResult {
-  string item = 1;
+  SecretRef secret = 1 [(pointman.v1.v1_key) = "item"];
   optional int64 version = 2;
 }
 
 // What core's /v1/node/publish answers: the file it made or found.
 message Published {
-  optional FileId asset_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
-  optional FileVersionId version_id = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional FileRef file = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "asset_id"];
+  optional FileVersionRef version = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "version_id"];
   // Its version's number.
   optional int64 number = 3;
   // The same bytes were there already.
   optional bool deduped = 4;
   // The post it's in.
-  optional PostId message_id = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional PostRef post = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "message_id"];
 }
 
 // publish: share_file's: the extension watching the folder (dailies) posts a file. The node adds request_id and by
@@ -784,8 +819,8 @@ message Published {
 message PublishParams {
   // The file or folder, relative to the watched folder (or absolute).
   string path = 1 [(buf.validate.field).string.min_len = 1];
-  optional ChannelId channel_id = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
-  optional ThreadId thread_id = 3 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional ChannelRef channel = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "channel_id"];
+  optional ThreadRef thread = 3 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "thread_id"];
   optional string text = 4;
   // A new thread's title.
   optional string title = 5;
@@ -794,8 +829,8 @@ message PublishParams {
   optional bool as_is = 7;
   // What the card's button opens.
   optional Link link = 8;
-  optional JobId request_id = 9 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
-  optional string by = 10;
+  optional JobRef job = 9 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "request_id"];
+  optional MemberRef by = 10;
 
   message Link {
     string url = 1 [(buf.validate.field).string = {prefix: "https://", max_len: 2048}];
@@ -803,19 +838,19 @@ message PublishParams {
   }
 }
 message PublishResult {
-  optional FileId asset_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
-  optional FileVersionId version_id = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional FileRef file = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "asset_id"];
+  optional FileVersionRef version = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "version_id"];
   optional int64 number = 3;
   optional bool deduped = 4;
-  optional PostId message_id = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional PostRef post = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "message_id"];
   // The extension's words: Queued 3 files.
   optional string message = 6;
 }
 
 // rescan: the extension watching the dailies folder looks through it again.
 message RescanParams {
-  optional JobId request_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
-  optional string by = 2;
+  optional JobRef job = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "request_id"];
+  optional MemberRef by = 2;
 }
 message RescanResult {
   optional string message = 1;
@@ -827,8 +862,8 @@ message DocsPublishParams {
   string repo = 1;
   // main, or a commit's sha.
   string commit = 2;
-  // Who publishes them: a handle.
-  string person = 3;
+  // Who publishes them.
+  MemberRef person = 3;
   // The pages there now, by name.
   map<string, Page> pages = 4;
 
@@ -858,31 +893,31 @@ message DocsPublishResult {
 // render.join: a render split across machines: its parts joined into one file and published.
 message RenderJoinParams {
   // The render that was split.
-  JobId render = 1 [(buf.validate.field).required = true, (pointman.v1.v1_form) = V1_FORM_NUMBER];
+  JobRef render = 1 [(buf.validate.field).required = true, (pointman.v1.v1_form) = V1_FORM_NUMBER];
   // Its kind (blender.render).
   string kind = 2;
   // Its file: an asset link.
   optional string file = 3;
   optional string name = 4;
-  optional ThreadId thread_id = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional ThreadRef thread = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "thread_id"];
   repeated Part parts = 6 [(buf.validate.field).repeated.min_items = 1];
 
   message Part {
     // Its frames: 1-20.
     optional string frames = 1;
     // The node that rendered it.
-    optional string machine = 2;
+    optional MachineRef machine = 2;
     google.protobuf.Value folder = 3;
     // Where to fetch it: a signed path on core.
     optional string url = 4;
   }
 }
 message RenderJoinResult {
-  optional FileId asset_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
-  optional FileVersionId version_id = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional FileRef file = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "asset_id"];
+  optional FileVersionRef version = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "version_id"];
   optional int64 number = 3;
   optional bool deduped = 4;
-  optional PostId message_id = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional PostRef post = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "message_id"];
 }
 
 // ---------------------------------------------------------------- deliveries: files node to node
@@ -891,21 +926,21 @@ message RenderJoinResult {
 message Delivery {
   // @handle or a machine.
   string to = 1;
-  MachineId to_machine = 2;
+  MachineRef to_machine = 2;
   // A folder in the inbox.
   optional string into = 3;
   optional Post post = 4;
   optional string caption = 5;
-  optional string by = 6;
+  optional MemberRef by = 6;
   string path = 7;
   // The first job's, from the second on.
-  optional JobId id = 8 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  optional JobRef first_job = 8 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "id"];
   optional OfferedFile file = 9;
 
   // Where it's posted once it lands: a thread, or a new one in a channel.
   message Post {
-    optional ThreadId thread_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
-    optional ChannelId channel_id = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+    optional ThreadRef thread = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "thread_id"];
+    optional ChannelRef channel = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "channel_id"];
     optional string title = 3;
   }
 }
@@ -948,7 +983,7 @@ message FileOfferResult {
   // Failing: false when the file can't go by core either.
   optional bool relay = 9;
   // Core's: the job that fetches it.
-  optional JobId next = 10;
+  optional JobRef next = 10;
 }
 
 // file.fetch: the receiving machine fetches it, from the sender's node or through core.
@@ -959,7 +994,7 @@ message FileFetchParams {
   string name = 3 [(buf.validate.field).string = {min_len: 1, max_len: 255}];
   optional string into = 4;
   // Direct: the sending machine and its offer.
-  optional MachineId from_machine = 5 [json_name = "from"];
+  optional MachineRef from_machine = 5 [(pointman.v1.v1_key) = "from"];
   optional FileOffer offer = 6;
   // Through core: a signed path.
   optional string url = 7;
@@ -980,7 +1015,7 @@ message FileFetchResult {
   optional bool relay = 11;
   // Core's, once it's posted.
   optional Delivered delivered = 12;
-  optional JobId next = 13;
+  optional JobRef next = 13;
 
   enum Via {
     VIA_UNSPECIFIED = 0;
@@ -990,9 +1025,9 @@ message FileFetchResult {
     VIA_ALREADY = 4;
   }
   message Delivered {
-    optional FileId asset_id = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
-    optional FileVersionId version_id = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
-    optional PostId message_id = 3 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+    optional FileRef file = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "asset_id"];
+    optional FileVersionRef version = 2 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "version_id"];
+    optional PostRef post = 3 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "message_id"];
     optional string path = 4;
     optional Via via = 5;
   }
@@ -1015,10 +1050,10 @@ message FileUploadResult {
 
 // call.start: host a call. Its people join through their call panes; its agents as live sessions.
 message CallStartParams {
-  CallId call = 1 [(buf.validate.field).required = true];
+  CallRef call = 1 [(buf.validate.field).required = true];
   // Its workspace: the node's calls about it go there.
-  WorkspaceId workspace = 5 [(buf.validate.field).required = true];
-  ThreadId thread = 2 [(buf.validate.field).required = true];
+  WorkspaceRef workspace = 5 [(buf.validate.field).required = true];
+  ThreadRef thread = 2 [(buf.validate.field).required = true];
   // The agents to bring in, by handle.
   repeated string agents = 3;
   // Who started it, by handle.
@@ -1030,15 +1065,15 @@ message CallStartParams {
 
 // call.invite: bring more agents into a call it hosts.
 message CallInviteParams {
-  CallId call = 1 [(buf.validate.field).required = true];
+  CallRef call = 1 [(buf.validate.field).required = true];
   repeated string agents = 2;
 }
 
 // call.show: show something on every device in the call, under the face of whoever showed it (the `block` event).
 message CallShowParams {
-  CallId call = 1 [(buf.validate.field).required = true];
+  CallRef call = 1 [(buf.validate.field).required = true];
   // The post it made in the call's thread.
-  PostId post = 2;
+  PostRef post = 2;
   repeated Block blocks = 3;
   // Who showed it, by handle.
   string by = 4;
@@ -1046,7 +1081,7 @@ message CallShowParams {
 
 // call.member: a person's mute or hand changed, or they left (their panes go).
 message CallMemberParams {
-  CallId call = 1 [(buf.validate.field).required = true];
+  CallRef call = 1 [(buf.validate.field).required = true];
   // Who, by handle.
   string member = 2;
   optional bool muted = 3;
@@ -1058,8 +1093,8 @@ message CallMemberParams {
 // pane then sends its frames under `no`; the node takes them only from that person's panes, sends the `share` event
 // on the first, and reports it (ReportCallShare): live, or ended when none comes within 15 s.
 message CallShareParams {
-  CallId call = 1 [(buf.validate.field).required = true];
-  CallShareId share = 2 [(buf.validate.field).required = true];
+  CallRef call = 1 [(buf.validate.field).required = true];
+  CallShareRef share = 2 [(buf.validate.field).required = true];
   uint32 no = 3 [(buf.validate.field).uint32 = {gte: 1, lte: 65535}];
   // Who shares it, by handle.
   string member = 4 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
@@ -1070,13 +1105,13 @@ message CallShareParams {
 // call.unshare: a share in a call it hosts ended (stopped, its person left, its pane closed): the node drops its frames
 // and sends the `share {on: false}` event.
 message CallUnshareParams {
-  CallId call = 1 [(buf.validate.field).required = true];
-  CallShareId share = 2 [(buf.validate.field).required = true];
+  CallRef call = 1 [(buf.validate.field).required = true];
+  CallShareRef share = 2 [(buf.validate.field).required = true];
 }
 
 // call.end: end a call it hosts for everyone, as a person asked (EndCall).
 message CallEndParams {
-  CallId call = 1 [(buf.validate.field).required = true];
+  CallRef call = 1 [(buf.validate.field).required = true];
   // Who ended it, by handle.
   string by = 2;
 }

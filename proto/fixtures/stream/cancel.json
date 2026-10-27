@@ -10,8 +10,8 @@
    },
    "typed": {
     "cancel": {
-     "id": {
-      "value": "job_412"
+     "job": {
+      "id": "job_412"
      }
     }
    }

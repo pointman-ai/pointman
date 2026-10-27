@@ -1,0 +1,297 @@
+# Every kind of object a field can point at, and how a reference to one is written (TYPES-20, docs/dev/types.md
+# "References: {id, name}"). proto/tools/refs.py writes proto/pointman/v1/refs.proto from this table, one `<Kind>Ref`
+# per kind (task: TaskRef, file_version: FileVersionRef), so no two drift. gen.sh runs it first.
+#
+# Each kind:
+#   about         what it is, in a line: the comment on its Ref
+#   prefix        its id's prefix: "task" makes task_412, so its id's pattern is ^task_[1-9][0-9]*$
+#   id            its id's pattern instead, for an id that isn't a prefix and a number
+#   id_max_len    a length limit beside that pattern
+#   name          its name's pattern; left out, it has no name and its Ref has only `id`
+#   name_max_len  a length limit beside that pattern
+#   name_is       what its name is, in a few words: the comment on `name`
+#   object        its field's number in ObjectRef, a link to any object: every kind has one (1-24 and url's 30 are
+#                 ObjectId's; new kinds take the next after 64)
+#
+# A name is never shaped like an id: refs.py gives every `name` a rule refusing ^[a-z]+_[0-9]+$, so an id is always
+# unmistakable.
+
+# ------------------------------------------------------------------ kinds with a name
+
+[member]
+about = "A member: a person or an agent."
+prefix = "mem"
+name = "^[a-z0-9][a-z0-9_-]{0,63}$"
+name_is = "its handle, with no @: scene"
+object = 5
+
+[workspace]
+about = "A workspace."
+prefix = "ws"
+name = "^[a-z0-9][a-z0-9_-]{0,31}$"
+name_is = "its slug: james"
+object = 1
+
+[project]
+about = "A project."
+prefix = "project"
+name = "^[A-Z][A-Z0-9]{1,9}$"
+name_is = "its key: MB"
+object = 8
+
+[initiative]
+about = "An initiative."
+prefix = "init"
+name = "^[a-z0-9][a-z0-9_-]*$"
+name_max_len = 64
+name_is = "its slug, as the workspace file names it: core-model"
+object = 7
+
+[epic]
+about = "An epic."
+prefix = "epic"
+name = "^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$"
+name_is = "its ref: MB-40; a past one (before a move) finds it too"
+object = 9
+
+[task]
+about = "A task."
+prefix = "task"
+name = "^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$"
+name_is = "its ref: MB-12; a past one (before a move) finds it too"
+object = 10
+
+[item]
+about = "Any initiative, project, epic or task: what needs and relations point at."
+id = "^(init|project|epic|task)_[1-9][0-9]*$"
+name = "^([A-Z][A-Z0-9]{1,9}|[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}|[a-z0-9][a-z0-9_-]{0,63})$"
+name_is = "a project's key (MB), an epic's or task's ref (MB-12), or an initiative's slug (core-model)"
+object = 31
+
+[channel]
+about = "A channel."
+prefix = "ch"
+name = "^[a-z0-9][a-z0-9_-]{0,63}$"
+name_is = "its name, with no #: general; a past one finds it too"
+object = 2
+
+[workflow]
+about = "A workflow."
+prefix = "flow"
+name = "^[a-z][a-z0-9-]{0,47}$"
+name_is = "its name: canary, ci-failed"
+object = 15
+
+[machine]
+about = "A machine with a node (TYPES-19: core's number, no longer its name)."
+prefix = "machine"
+name = "^[A-Za-z0-9_-]{1,32}$"
+name_is = "its hostname: mac-m4"
+object = 13
+
+[secret]
+about = "An item in the vault (never its value). Its id is new with TYPES-19: the vault keys items by name today."
+prefix = "secret"
+name = "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+name_is = "its name: OPENAI_API_KEY"
+object = 24
+
+# ------------------------------------------------------------------ kinds with only an id
+
+[thread]
+about = "A thread."
+prefix = "thr"
+object = 3
+
+[post]
+about = "A post."
+prefix = "post"
+object = 4
+
+[block]
+about = "One of a post's blocks."
+prefix = "block"
+object = 34
+
+[device]
+about = "One of your devices, by its key."
+prefix = "dev"
+object = 35
+
+[file]
+about = "A file."
+prefix = "file"
+object = 6
+
+[file_version]
+about = "One version of a file."
+prefix = "ver"
+object = 36
+
+[secret_version]
+about = "One version of a vault item: seals are bound to it."
+prefix = "sec"
+object = 64
+
+[milestone]
+about = "A milestone."
+prefix = "ms"
+object = 11
+
+[sprint]
+about = "A sprint."
+prefix = "sprint"
+object = 12
+
+[move]
+about = "A move of an item from one project to another, kept so it can be undone."
+prefix = "move"
+object = 37
+
+[run]
+about = "An agent's run (a workflow's is WorkflowRunRef)."
+prefix = "run"
+object = 14
+
+[app]
+about = "An app signed in on a device."
+prefix = "app"
+object = 38
+
+[node]
+about = "A machine's node."
+prefix = "node"
+object = 39
+
+[event]
+about = "An event in the log."
+prefix = "evt"
+object = 40
+
+[note]
+about = "A note on a file."
+prefix = "note"
+object = 41
+
+[job]
+about = "A job a node runs."
+prefix = "job"
+object = 20
+
+[sync]
+about = "A folder kept in sync."
+prefix = "sync"
+object = 43
+
+[memory]
+about = "A memory an agent keeps."
+prefix = "memo"
+object = 44
+
+[sign_in]
+about = "A sign-in waiting for its account."
+prefix = "sgn"
+object = 45
+
+[timing]
+about = "An app's timing report."
+prefix = "tim"
+object = 46
+
+[question]
+about = "A question asked of a person."
+prefix = "q"
+object = 47
+
+[terminal]
+about = "A terminal's shell."
+prefix = "term"
+object = 23
+
+[permission]
+about = "A permission rule."
+prefix = "perm"
+object = 49
+
+[pane]
+about = "A panel on a device."
+prefix = "pane"
+object = 18
+
+[todo]
+about = "One of your todos."
+prefix = "todo"
+object = 51
+
+[engagement]
+about = "An engagement."
+prefix = "eng"
+object = 52
+
+[approval]
+about = "An approval card."
+prefix = "apr"
+object = 21
+
+[pin]
+about = "A pinned post."
+prefix = "pin"
+object = 54
+
+[github_follow]
+about = "A repo a channel follows on GitHub."
+prefix = "ghf"
+object = 55
+
+[github_installation]
+about = "The GitHub App's installation on an account."
+prefix = "ghi"
+object = 56
+
+[github_watch]
+about = "A thread's watch of a PR's CI."
+prefix = "ghw"
+object = 57
+
+[call]
+about = "A call in a thread, hosted by one machine's node (VOICE-16)."
+prefix = "call"
+object = 19
+
+[call_share]
+about = "A share in a call: a person's camera, screen or video pane (VOICE-30)."
+prefix = "share"
+object = 65
+
+[workflow_run]
+about = "A workflow's run (an agent's is RunRef)."
+prefix = "flowrun"
+object = 16
+
+[workflow_event]
+about = "What a workflow's trigger saw; its list pages by it."
+prefix = "flowevt"
+object = 59
+
+[upload]
+about = "An upload: random, not a number, 32 hex digits."
+id = "^upl_[0-9a-f]{32}$"
+object = 60
+
+[extension]
+about = "An extension. Its id is its name (rota), as its manifest and the catalogue give it, so it has only `id`."
+id = "^[a-z0-9][a-z0-9_-]{0,63}$"
+object = 17
+
+[theme]
+about = "A theme. Its id is its own name, the [theme] id in its file (dusk), so it has only `id`."
+id = "^[a-z][a-z0-9-]{1,31}$"
+object = 62
+
+[need_record]
+about = """A Needs you record: a path its source owns, not core's number (needs.py `valid_id`): `<machine>/…` from a \
+node, `core/…`, `agents/<handle>/…`. Segments of [A-Za-z0-9_.+-], at most 12 of them and 256 characters; core still \
+refuses a `.` or `..` segment, which the pattern can't."""
+id = "^[A-Za-z0-9_.+-]{1,32}(/[A-Za-z0-9_.+-]{1,32}){0,11}$"
+id_max_len = 256
+object = 22

@@ -7,7 +7,7 @@ import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
-import "pointman/v1/ids.proto";
+import "pointman/v1/refs.proto";
 
 // A person or an agent in a workspace. Each changes their own name, handle and description (UpdateMe); what else
 // changes here, a workspace's owners and admins change (UpdateMember).
@@ -15,7 +15,11 @@ message Member {
   option (google.api.resource) = { type: "pointman.ai/Member" pattern: "workspaces/{workspace}/members/{member}" };
   reserved 7;
   reserved "avatar";
-  MemberId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^mem_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   Kind kind = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Without the @.
   string handle = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -27,7 +31,7 @@ message Member {
   // A person with an app on the stream now, or anyone who used the board in the last 10 minutes.
   bool online = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
   // An agent's: the machine its node runs it on.
-  optional MachineId machine = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional MachineRef machine = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
   optional google.protobuf.Timestamp last_seen_at = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
   optional google.protobuf.Timestamp despawned_at = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Their picture, a 512 px square WebP, signed; unset: their initials.
@@ -38,7 +42,7 @@ message Member {
   optional bool unlock_all = 14;
   // The extension a robot is the own account of (EXT-83): what the extension posts comes from it. Its handle is the
   // extension's id, its name the extension's; it holds no token. Unset for any other member.
-  optional ExtensionId extension = 15 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional ExtensionRef extension = 15 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   enum Kind {
     KIND_UNSPECIFIED = 0;
@@ -62,32 +66,27 @@ message Member {
 message AgentSession {
   option (google.api.resource) = { type: "pointman.ai/AgentSession" pattern: "workspaces/{workspace}/agents/{agent}/session" };
   // The machine it runs on: the registry's, else its member's, else where its machine reports it.
-  optional MachineId machine = 1;
+  optional MachineRef machine = 1;
   // Its folder there: the registry's, else its member's, else as its machine reports it.
   optional string folder = 2;
   // That session is open now (unset with no session).
   optional bool open = 3;
   // The agent it's a session of, when it's a session's own member.
-  optional MemberId parent = 4;
+  optional MemberRef parent = 4;
   // The agent.
-  MemberId agent = 5;
+  MemberRef agent = 5;
   // Its session: its member's own, else the one core keeps for it, else its newest run's.
   optional string session_id = 6;
-}
-
-// A member the way people name them: an id, or a handle.
-message MemberRef {
-  oneof kind {
-    MemberId id = 1;
-    string handle = 2 [(buf.validate.field).string.pattern = "^@?[a-z0-9][a-z0-9_-]{0,63}$"];
-  }
 }
 
 // What a mention or an author pill draws.
 message MemberSummary {
   reserved 5;
   reserved "avatar";
-  MemberId id = 1;
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^mem_[1-9][0-9]*$"
+  ];
   Member.Kind kind = 2;
   string handle = 3;
   string name = 4;
@@ -101,7 +100,11 @@ message Device {
   option (google.api.resource) = { type: "pointman.ai/Device" pattern: "me/devices/{device}" };
   reserved 2;
   reserved "owner";
-  DeviceId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^dev_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   // What it's called: in Settings, and in pane addresses.
   string name = 3 [
     (google.api.field_behavior) = REQUIRED,
@@ -133,10 +136,10 @@ message Device {
   // It shares its panes with your other devices that share; off, it keeps its own.
   optional bool shares = 11;
   // The machines that pinned it, as their heartbeats say.
-  repeated MachineId roots_on = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
+  repeated MachineRef roots_on = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The app sign-in it registered from, so removing it can sign that out too. Unset for a machine's key, and once
   // that sign-in is gone.
-  optional AppId app = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional AppRef app = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   enum Kind {
     KIND_UNSPECIFIED = 0;

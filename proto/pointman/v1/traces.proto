@@ -8,8 +8,7 @@ import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "google/protobuf/timestamp.proto";
-import "pointman/v1/ids.proto";
-import "pointman/v1/people.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/waterfall.proto";
 
 // One thing that happened in an agent's run, as its node read it from the agent's client (MB-669): the prompt, what
@@ -17,7 +16,7 @@ import "pointman/v1/waterfall.proto";
 // secrets before sending it: vault values the run used, the run's environment, and known key shapes.
 message RunEvent {
   option (google.api.resource) = { type: "pointman.ai/RunEvent" pattern: "workspaces/{workspace}/runs/{run}/events/{event}" };
-  RunId run = 1;
+  RunRef run = 1;
   // Its place in the run, from 0 with no gaps.
   int64 seq = 2 [(google.api.field_behavior) = IDENTIFIER, (buf.validate.field).int64.gte = 0];
   google.protobuf.Timestamp at = 3;
@@ -74,7 +73,7 @@ message Trace {
 // A run's whole log, gzipped, kept in the workspace's bytes (MB-669): what its events' cut text leaves out.
 message RunLog {
   option (google.api.resource) = { type: "pointman.ai/RunLog" pattern: "workspaces/{workspace}/runs/{run}/log" };
-  RunId run = 1;
+  RunRef run = 1;
   string sha256 = 2 [(buf.validate.field).string.pattern = "^[0-9a-f]{64}$"];
   // Its size, gzipped.
   int64 bytes = 3 [(buf.validate.field).int64.gte = 0];
@@ -96,7 +95,7 @@ message TracesView {
   message Row {
     option (google.api.resource) = { type: "pointman.ai/TraceRow" pattern: "workspaces/{workspace}/traces/{trace}" plural: "traces" };
     string id = 1 [(buf.validate.field).string = {min_len: 1, max_len: 128}];
-    ThreadId thread = 2;
+    ThreadRef thread = 2;
     string title = 3;
     WaterfallView.State state = 4;
     // Its first and last agent activity; no end while it's live.
@@ -105,7 +104,7 @@ message TracesView {
     // Every agent that worked in it, the first to start first.
     repeated MemberRef agents = 7;
     // The machine the row is from; merged rows join theirs.
-    repeated MachineId machines = 8;
+    repeated MachineRef machines = 8;
     WaterfallView.Totals totals = 9;
   }
 }

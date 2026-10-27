@@ -7,9 +7,15 @@
   },
   "typed": {
     "oauthStart": {
-      "extension": "linear",
-      "person": "james",
-      "startedBy": "james"
+      "extension": {
+        "id": "linear"
+      },
+      "person": {
+        "name": "james"
+      },
+      "startedBy": {
+        "name": "james"
+      }
     }
   },
   "result": {

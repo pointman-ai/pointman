@@ -7,9 +7,13 @@
   },
   "typed": {
     "oauthCode": {
-      "extension": "linear",
+      "extension": {
+        "id": "linear"
+      },
       "state": "s7Hq2LmN9pRt4VwX",
-      "person": "james"
+      "person": {
+        "name": "james"
+      }
     }
   },
   "result": {

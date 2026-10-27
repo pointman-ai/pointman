@@ -10,7 +10,7 @@ import "google/api/resource.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/blocks.proto";
-import "pointman/v1/ids.proto";
+import "pointman/v1/refs.proto";
 
 // Tokens, time and what they'd cost at the API's list prices (not what's paid).
 message UsageTally {
@@ -65,7 +65,7 @@ message Usage {
     UsageTally tally = 2;
   }
   message Runs {
-    MemberId agent = 1;
+    MemberRef agent = 1;
     int32 runs = 2;
     google.protobuf.Duration time = 3;
     int32 failed = 4;
@@ -180,10 +180,10 @@ message TelemetryEvent {
   optional string by = 4;
   // How it came: session, /spawn, member add.
   optional string how = 5;
-  optional MachineId machine = 6;
+  optional MachineRef machine = 6;
   optional string folder = 7;
   // Where it was spawned.
-  optional ThreadId thread = 8;
+  optional ThreadRef thread = 8;
   // Renamed: its handle before.
   optional string old = 9;
 
@@ -206,7 +206,11 @@ enum TimingApp {
 // What an app timed: how long you waited for a thread, the first screen, a post to send. Kept 30 days.
 message Timing {
   option (google.api.resource) = { type: "pointman.ai/Timing" pattern: "workspaces/{workspace}/timings/{timing}" };
-  TimingId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^tim_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   // What: thread, launch, send, inbox, channel, needs-you, today…
   string name = 2;
   // How long it took.
@@ -221,5 +225,5 @@ message Timing {
   TimingApp app = 8;
   string build = 9;
   // Whose app.
-  MemberId member = 10;
+  MemberRef member = 10;
 }

@@ -8,6 +8,7 @@ syntax = "proto3";
 
 package pointman.v1;
 
+import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "google/protobuf/timestamp.proto";
@@ -17,26 +18,30 @@ import "pointman/v1/attention.proto";
 import "pointman/v1/calls.proto";
 import "pointman/v1/config.proto";
 import "pointman/v1/conversations.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/jobs.proto";
 import "pointman/v1/nodes.proto";
 import "pointman/v1/panes.proto";
 import "pointman/v1/people.proto";
 import "pointman/v1/permissions.proto";
 import "pointman/v1/projects.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/terminals.proto";
 import "pointman/v1/traces.proto";
 
 // Something that happened: pass its id back as `after` to follow on from it.
 message Event {
   option (google.api.resource) = { type: "pointman.ai/Event" pattern: "workspaces/{workspace}/events/{event}" };
-  EventId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^evt_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   google.protobuf.Timestamp time = 2;
-  WorkspaceId workspace = 3;
+  WorkspaceRef workspace = 3;
   // The channel it happened in, when it's one's: only its viewers (a DM's members) get it.
-  optional ChannelId channel = 4;
+  optional ChannelRef channel = 4;
   // The thread it's about, when it's one's.
-  optional ThreadId thread = 5;
+  optional ThreadRef thread = 5;
 
   oneof payload {
     ThreadCreated thread_created = 10;
@@ -119,7 +124,7 @@ message Event {
 
   // A post deleted: take it away.
   message PostDeleted {
-    PostId post = 1;
+    PostRef post = 1;
     Counts counts = 2;
   }
 
@@ -131,7 +136,7 @@ message Event {
 
   // Yours: you read the thread in another app.
   message ThreadRead {
-    optional PostId read_through = 1;  // read up to this post
+    optional PostRef read_through = 1;  // read up to this post
     Counts counts = 2;
   }
 
@@ -159,25 +164,25 @@ message Event {
 
   // A side thread's count or newest reply changed: its root post's side thread now (unread: yours).
   message SideUpdated {
-    PostId root = 1;
+    PostRef root = 1;
     SideThread side = 2;
   }
 
   // Yours: a side thread you follow, read, marked done, or followed or unfollowed.
   message FollowUpdated {
-    PostId root = 1;
+    PostRef root = 1;
     optional Follow follow = 2;  // unset: you don't follow it any more
   }
 
   // Yours: a post pinned, or its side changed.
   message PinAdded {
-    PostId post = 1;
+    PostRef post = 1;
     optional PostPin pin = 2;  // unset: unpinned since (a pin_removed follows)
   }
 
   // Yours: a post unpinned.
   message PinRemoved {
-    PostId post = 1;
+    PostRef post = 1;
   }
 
   // ---------------------------------------------------------------- channels and members
@@ -223,14 +228,14 @@ message Event {
 
   // Someone joined the workspace.
   message MemberCreated {
-    MemberId id = 1;
-    optional Member member = 2;  // as the workspace's list has them now; unset: no longer listed
+    MemberRef member = 1;
+    optional Member now = 2;  // as the workspace's list has them now; unset: no longer listed
   }
 
   // A member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back.
   message MemberUpdated {
-    MemberId id = 1;
-    optional Member member = 2;  // as the workspace's list has them now; unset: no longer listed (an agent taken away)
+    MemberRef member = 1;
+    optional Member now = 2;  // as the workspace's list has them now; unset: no longer listed (an agent taken away)
   }
 
   // ---------------------------------------------------------------- agents, machines and extensions
@@ -244,7 +249,7 @@ message Event {
   // the run or its thread, never to every device; words as ListRunEvents gives them to that person (withheld or not),
   // each event's text cut to 2 KB here, where ListRunEvents has 16 KB.
   message RunEvents {
-    RunId run = 1;
+    RunRef run = 1;
     repeated RunEvent events = 2;
   }
 
@@ -260,22 +265,22 @@ message Event {
 
   // An agent at work started, changed or stopped: where it's at work now, as ListAtWork shows it.
   message WorkUpdated {
-    MemberId agent = 1;
+    MemberRef agent = 1;
     repeated AtWork work = 2;  // empty: it's stopped
   }
 
   // A node came or went, or its version, disk or extensions' states changed.
   message NodeUpdated {
-    NodeId id = 1;
-    optional Node node = 2;  // as the workspace's list has it now
+    NodeRef node = 1;
+    optional Node now = 2;  // as the workspace's list has it now
   }
 
   // One of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed,
   // uninstalled or signed in to (ListExtensions has them).
   message ExtensionUpdated {
-    ExtensionId extension = 1;
+    ExtensionRef extension = 1;
     Change change = 2;
-    optional MemberId by = 3;  // who installed or uninstalled it; unset for a change nobody made by hand
+    optional MemberRef by = 3;  // who installed or uninstalled it; unset for a change nobody made by hand
     enum Change {
       CHANGE_UNSPECIFIED = 0;
       CHANGE_ADDED = 1;
@@ -371,10 +376,10 @@ message Event {
   // Yours: who controls one of your panes now, or that nobody does. A Mac app on its machine shows it's being
   // controlled.
   message PaneControlled {
-    PaneId pane = 1;
-    MachineId machine = 2;
-    ExtensionId extension = 3;
-    optional MemberId by = 4;                      // whose device controls it
+    PaneRef pane = 1;
+    MachineRef machine = 2;
+    ExtensionRef extension = 3;
+    optional MemberRef by = 4;                     // whose device controls it
     optional string device = 5;                    // that device's name, as it joined
     optional google.protobuf.Timestamp until = 6;  // unset: nobody controls it now
     optional string reason = 7;                    // why control ended or was refused, as the node said
@@ -393,6 +398,6 @@ message Event {
   // Yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned
   // it (ListDevices has them).
   message DeviceUpdated {
-    DeviceId device = 1;
+    DeviceRef device = 1;
   }
 }

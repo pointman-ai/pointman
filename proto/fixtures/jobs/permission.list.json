@@ -25,7 +25,7 @@
   "typedResult": {
     "permissionList": {
       "machine": {
-        "value": "studio"
+        "name": "studio"
       },
       "file": "~/.claude/settings.json",
       "lists": {

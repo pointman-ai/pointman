@@ -12,9 +12,9 @@ import "buf/validate/validate.proto";
 import "google/protobuf/field_mask.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/conversations.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
 import "pointman/v1/people.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/workspaces.proto";
 
 service MemberService {
@@ -49,7 +49,7 @@ service ProfileService {
 }
 
 message ListMembersRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Only people, or only agents.
   optional Member.Kind kind = 2;
   PageRequest page = 3;
@@ -61,7 +61,7 @@ message ListMembersResponse {
   Linked linked = 3;
 }
 message GetMemberRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The member: an id or a handle.
   MemberRef member = 2 [(buf.validate.field).required = true];
 }
@@ -74,7 +74,7 @@ message GetMemberResponse {
 
 // Each field to change, given as itself; the change list is the fields given (AIP-134).
 message UpdateMemberRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The member: an id or a handle.
   MemberRef member = 2 [(buf.validate.field).required = true];
   // Their new values.
@@ -88,7 +88,7 @@ message UpdateMemberResponse {
 }
 
 message GetProfileRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The member: an id or a handle.
   MemberRef member = 2 [(buf.validate.field).required = true];
   // Their posts, a page at a time: 1 to 100, 30 unless you say.

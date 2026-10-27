@@ -10,9 +10,9 @@ package pointman.v1;
 
 import "buf/validate/validate.proto";
 import "pointman/v1/common.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/jobs.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 
 service JobService {
   // The workspace's jobs, the newest first. A node sees only those it asked for.
@@ -34,7 +34,7 @@ service JobService {
 }
 
 message ListJobsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Only open ones: queued or running.
   bool open = 2;
   // Only those in this state.
@@ -50,9 +50,9 @@ message ListJobsResponse {
 }
 
 message GetJobRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The job.
-  JobId job = 2 [(buf.validate.field).required = true];
+  JobRef job = 2 [(buf.validate.field).required = true];
 }
 message GetJobResponse {
   Job job = 1;
@@ -60,13 +60,13 @@ message GetJobResponse {
 }
 
 message CreateJobRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The job: its kind, what it's given, and the machine it's for.
   Job job = 2 [(buf.validate.field).required = true];
   // Send the same one again within a day and the job is made once: a retry gets the first answer.
   optional string request_id = 3 [(buf.validate.field).string = {min_len: 1, max_len: 200}];
   // An extension's command: the thread its result is posted in. (A built-in kind's own params say where it posts.)
-  optional ThreadId thread = 4;
+  optional ThreadRef thread = 4;
   // A render shared by every machine running its extension (blender.render): its frames cut into parts, each taken by
   // a machine as it's free, joined into one file at the end and posted in `thread`. The answer is the render; its
   // parts are jobs of its own. Its file a pointman://asset/ link every machine can fetch, no `output`, no machine.
@@ -78,9 +78,9 @@ message CreateJobResponse {
 }
 
 message CancelJobRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The job.
-  JobId job = 2 [(buf.validate.field).required = true];
+  JobRef job = 2 [(buf.validate.field).required = true];
 }
 message CancelJobResponse {
   Job job = 1;

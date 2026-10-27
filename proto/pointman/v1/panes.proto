@@ -11,8 +11,7 @@ import "google/api/resource.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "pointman/v1/blocks.proto";
-import "pointman/v1/ids.proto";
-import "pointman/v1/people.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/traces.proto";
 import "pointman/v1/waterfall.proto";
 
@@ -30,18 +29,21 @@ enum PaneFormat {
 // showed.
 message Pane {
   option (google.api.resource) = { type: "pointman.ai/Pane" pattern: "workspaces/{workspace}/panes/{pane}" };
-  optional PaneId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  optional string id = 1 [
+    (buf.validate.field).string.pattern = "^pane_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   // The extension, like linear.
-  string extension = 2;
+  ExtensionRef extension = 2;
   // Which of the extension's panes, like board.
   string open = 3;
-  optional MachineId machine = 4;
+  optional MachineRef machine = 4;
   State state = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
   // What it draws, once its node has said (a video or call pane's from its open).
   PaneFormat format = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
   optional string title = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The agent that opened it for you.
-  optional MemberId opened_by = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional MemberRef opened_by = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
   optional google.protobuf.Timestamp opened_at = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
   optional google.protobuf.Timestamp closed_at = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
   optional string close_reason = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -74,23 +76,26 @@ message Pane {
 
 // What a pane's chip draws (MB-659): which extension's pane it is, its title, its state and where it's open.
 message PaneSummary {
-  PaneId id = 1;
-  ExtensionId extension = 2;
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^pane_[1-9][0-9]*$"
+  ];
+  ExtensionRef extension = 2;
   // Which of its panes.
   string open = 3;
   optional string title = 4;
   Pane.State state = 5;
-  optional MachineId machine = 6;
+  optional MachineRef machine = 6;
 }
 
 // What the person is looking at, ids only, passed to the pane.
 message PaneContext {
-  optional ThreadId thread = 1;
+  optional ThreadRef thread = 1;
   // A task, epic or project: its ref (MB-321) or id.
-  optional string item = 2 [(buf.validate.field).string.pattern = "^[A-Za-z0-9_.:-]{1,64}$"];
+  optional ItemRef item = 2;
   optional MemberRef agent = 3;
-  optional PostId post = 4;
-  optional FileId file = 5;
+  optional PostRef post = 4;
+  optional FileRef file = 5;
   // A place in a file: its path, and lines from `line` to `end`.
   optional string path = 6 [(buf.validate.field).string.max_len = 1024];
   optional int32 line = 7 [(buf.validate.field).int32 = {gte: 1, lte: 10000000}];
@@ -99,7 +104,10 @@ message PaneContext {
 
 // One of your devices, as its panes go: its own layout, or the one its person's devices that share use.
 message PaneDevice {
-  DeviceId id = 1;
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^dev_[1-9][0-9]*$"
+  ];
   string name = 2;
   // Uses the layout shared by your devices that share; off by default.
   bool shares = 3;
@@ -119,7 +127,7 @@ message PaneLayout {
   repeated Window windows = 2;
   optional google.protobuf.Timestamp updated_at = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Who saved it last: you, or an agent of yours.
-  optional MemberId updated_by = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  optional MemberRef updated_by = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The device whose layout this is, the caller's; unset for a token with no device (the CLI, a node), which reads
   // the shared one.
   optional PaneDevice device = 5 [(google.api.field_behavior) = OUTPUT_ONLY];

@@ -12,9 +12,9 @@ package pointman.v1;
 
 import "buf/validate/validate.proto";
 import "pointman/v1/common.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/memory.proto";
 import "pointman/v1/options.proto";
+import "pointman/v1/refs.proto";
 
 service MemoryService {
   // Your memories here, the newest first.
@@ -37,7 +37,7 @@ service MemoryService {
 }
 
 message ListMemoriesRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Only this kind.
   optional Memory.Kind kind = 2;
   // At most 200 a page; 50 unless you say.
@@ -51,13 +51,13 @@ message ListMemoriesResponse {
 }
 
 message CreateMemoryRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // One statement that stands alone.
   string text = 2 [(buf.validate.field).string = {min_len: 1, max_len: 4000}];
   // What kind of thing it is: a note unless you say.
   optional Memory.Kind kind = 3 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
   // The posts it comes from.
-  repeated PostId posts = 4 [(buf.validate.field).repeated.max_items = 20];
+  repeated PostRef posts = 4 [(buf.validate.field).repeated.max_items = 20];
 }
 
 message CreateMemoryResponse {
@@ -66,17 +66,17 @@ message CreateMemoryResponse {
 }
 
 message UpdateMemoryRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The memory.
-  MemoryId memory = 2 [(buf.validate.field).required = true];
+  MemoryRef memory = 2 [(buf.validate.field).required = true];
   // Its new words.
   optional string text = 3 [(buf.validate.field).string = {min_len: 1, max_len: 4000}];
   // Its new kind.
   optional Memory.Kind kind = 4 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
   // Posts it also comes from: at most 20 in all.
-  repeated PostId posts_add = 5 [(buf.validate.field).repeated.max_items = 20];
+  repeated PostRef posts_add = 5 [(buf.validate.field).repeated.max_items = 20];
   // Posts it no longer comes from.
-  repeated PostId posts_remove = 6 [(buf.validate.field).repeated.max_items = 20];
+  repeated PostRef posts_remove = 6 [(buf.validate.field).repeated.max_items = 20];
 }
 
 message UpdateMemoryResponse {
@@ -85,15 +85,15 @@ message UpdateMemoryResponse {
 }
 
 message DeleteMemoryRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The memory.
-  MemoryId memory = 2 [(buf.validate.field).required = true];
+  MemoryRef memory = 2 [(buf.validate.field).required = true];
 }
 
 message DeleteMemoryResponse {}
 
 message RecallMemoriesRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // What to look for, with any filters.
   string query = 2 [(buf.validate.field).string.max_len = 500];
   // Where to look: all unless you say.

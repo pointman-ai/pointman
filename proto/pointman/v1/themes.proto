@@ -4,10 +4,10 @@ syntax = "proto3";
 
 package pointman.v1;
 
+import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "google/protobuf/timestamp.proto";
-import "pointman/v1/ids.proto";
 
 // One of your theme files.
 message Theme {
@@ -16,7 +16,11 @@ message Theme {
     pattern: "me/themes/{theme}"
   };
   // Its file's name, and the [theme] id in it.
-  ThemeId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^[a-z][a-z0-9-]{1,31}$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   // The file, as written: checked against themes/schema.toml.
   string toml = 2;
   google.protobuf.Timestamp updated_at = 3 [(google.api.field_behavior) = OUTPUT_ONLY];

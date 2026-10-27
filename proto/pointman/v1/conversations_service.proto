@@ -10,10 +10,8 @@ import "pointman/v1/agents.proto";
 import "pointman/v1/blocks.proto";
 import "pointman/v1/common.proto";
 import "pointman/v1/conversations.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/options.proto";
-import "pointman/v1/people.proto";
-import "pointman/v1/projects.proto";
+import "pointman/v1/refs.proto";
 
 service ChannelService {
   // Every channel you can read, and your DMs, the most recently active first, each with what's unread for you.
@@ -126,7 +124,7 @@ service CommandService {
 }
 
 message ListChannelsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   PageRequest page = 2;   // (every channel comes in one page today)
 }
 message ListChannelsResponse {
@@ -135,12 +133,12 @@ message ListChannelsResponse {
   PageInfo page = 2;
 }
 message GetChannelRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The channel.
-  ChannelId channel = 2 [(buf.validate.field).required = true];
+  ChannelRef channel = 2 [(buf.validate.field).required = true];
 }
 message CreateChannelRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Its name, as people type it: core makes it lower case with dashes for spaces, without the # (Look Dev is
   // look-dev), then letters, numbers, - and _, up to 64 (v1people, thread 20439 [20898]).
   string name = 2 [(buf.validate.field).required = true, (buf.validate.field).string.max_len = 80];
@@ -148,36 +146,36 @@ message CreateChannelRequest {
   optional string topic = 3 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string.max_len = 500];
 }
 message UpdateChannelRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The channel.
-  ChannelId channel = 2 [(buf.validate.field).required = true];
+  ChannelRef channel = 2 [(buf.validate.field).required = true];
   // Its new name, as people type it: core makes it lower case with dashes for spaces, without the # (Look Dev is
   // look-dev), then letters, numbers, - and _, up to 64.
   string name = 3 [(buf.validate.field).required = true, (buf.validate.field).string.max_len = 80];
 }
 message DeleteChannelRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The channel.
-  ChannelId channel = 2 [(buf.validate.field).required = true];
+  ChannelRef channel = 2 [(buf.validate.field).required = true];
 }
 message DeleteChannelResponse {}
 message RestoreChannelRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The channel.
-  ChannelId channel = 2 [(buf.validate.field).required = true];
+  ChannelRef channel = 2 [(buf.validate.field).required = true];
 }
 message OpenDmRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Who it's with, besides you: ids or handles, 1 to 8.
   repeated MemberRef members = 2 [(buf.validate.field).repeated = {min_items: 1, max_items: 8}];
 }
 message ListThreadsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Where: a channel's threads, or a project's (its channel's, and its tasks' own).
   oneof where {
     option (buf.validate.oneof).required = true;
     // The channel whose threads to list.
-    ChannelId channel = 2;
+    ChannelRef channel = 2;
     // The project whose threads to list: its id or key (MB).
     ProjectRef project = 4;
   }
@@ -191,9 +189,9 @@ message ListThreadsResponse {
   PageInfo page = 3;
 }
 message GetThreadRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The thread.
-  ThreadId thread = 2 [(buf.validate.field).required = true];
+  ThreadRef thread = 2 [(buf.validate.field).required = true];
   // Its newest posts too (`limit` of them), oldest first.
   bool include_posts = 3;
   // Its pinned links too.
@@ -206,9 +204,9 @@ message GetThreadRequest {
   bool include_available = 7;
 }
 message CreateThreadRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The channel to start it in.
-  ChannelId channel = 2 [(buf.validate.field).required = true];
+  ChannelRef channel = 2 [(buf.validate.field).required = true];
   // A short title.
   string title = 3 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string = {min_len: 1, max_len: 200}];
   // The first post's blocks: its words are a text block. A title alone starts a thread too. A decision that's a
@@ -232,14 +230,14 @@ message CreateThreadRequest {
   reserved "text";
 }
 message UpdateThreadRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The thread.
-  ThreadId thread = 2 [(buf.validate.field).required = true];
+  ThreadRef thread = 2 [(buf.validate.field).required = true];
   // Its new title.
   string title = 3 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string = {min_len: 1, max_len: 200}];
 }
 message SearchThreadsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // Words, with filters: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.
   string query = 2 [(buf.validate.field).string = {min_len: 1, max_len: 500}];
   // How many at most, 1 to 100 (20 when unset).
@@ -264,27 +262,27 @@ message SearchThreadsResponse {
   }
 }
 message ListThreadPinsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The thread.
-  ThreadId thread = 2 [(buf.validate.field).required = true];
+  ThreadRef thread = 2 [(buf.validate.field).required = true];
 }
 message ListThreadPinsResponse {
   repeated ThreadPin thread_pins = 1;
   Linked linked = 2;   // who pinned them
 }
 message ListThreadFilesRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The thread.
-  ThreadId thread = 2 [(buf.validate.field).required = true];
+  ThreadRef thread = 2 [(buf.validate.field).required = true];
 }
 message ListThreadFilesResponse {
   repeated ThreadFile thread_files = 1;
   Linked linked = 2;   // each file's name, kind and picture
 }
 message CreateGithubWatchRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The thread the result comes to.
-  ThreadId thread = 2 [(buf.validate.field).required = true];
+  ThreadRef thread = 2 [(buf.validate.field).required = true];
   // The PR: its link, owner/repo#123, or #123 in a PR's own thread or a channel that follows one repo.
   string pr = 3 [(buf.validate.field).string = {min_len: 1, max_len: 300, pattern: "^\\S+$"}];
 }
@@ -292,54 +290,54 @@ message CreateGithubWatchResponse {
   // The watch; unset when the PR's CI had already finished, and the note says how.
   optional GithubWatch github_watch = 1;
   // The note it posted in the thread.
-  PostId post = 2;
+  PostRef post = 2;
   Linked linked = 3;
 }
 message ListGithubWatchesRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The thread.
-  ThreadId thread = 2 [(buf.validate.field).required = true];
+  ThreadRef thread = 2 [(buf.validate.field).required = true];
 }
 message ListGithubWatchesResponse {
   repeated GithubWatch github_watches = 1;
   Linked linked = 2;   // who asked
 }
 message DeleteGithubWatchRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The thread.
-  ThreadId thread = 2 [(buf.validate.field).required = true];
+  ThreadRef thread = 2 [(buf.validate.field).required = true];
   // The watch.
-  GithubWatchId github_watch = 3 [(buf.validate.field).required = true];
+  GithubWatchRef github_watch = 3 [(buf.validate.field).required = true];
 }
 message DeleteGithubWatchResponse {
   // The note it posted in the thread.
-  PostId post = 1;
+  PostRef post = 1;
 }
 message ListCommandsRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
 }
 message ListCommandsResponse {
   repeated Command commands = 1;
 }
 message RunCommandRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The command's name, without the / (pin, github, an extension's own).
   string command = 2 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
   // The rest of the line, as typed after it.
   string args = 3 [(buf.validate.field).string.max_len = 2000];
   // The thread it's run in: needed by one that acts in a thread.
-  optional ThreadId thread = 4;
+  optional ThreadRef thread = 4;
 }
 message RunCommandResponse {
   // For whoever ran it only: it can hold a new token or a pairing link, so show it once.
   string reply = 1 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
   // The post it made in the thread, if it did.
-  optional PostId post = 2;
+  optional PostRef post = 2;
   // A /spawn from a profile whose dependencies need setting up: the setup card it waits on, and whose it is.
   optional Setup setup = 3;
   message Setup {
-    ApprovalId approval = 1;
-    repeated MemberId decides = 2;
+    ApprovalRef approval = 1;
+    repeated MemberRef decides = 2;
   }
 }
 
@@ -399,9 +397,9 @@ message UpdateThreadResponse {
   Linked linked = 2;
 }
 message ArchiveThreadRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The thread.
-  ThreadId thread = 2 [(buf.validate.field).required = true];
+  ThreadRef thread = 2 [(buf.validate.field).required = true];
 }
 // What ArchiveThread answers: the thread, archived, with the summaries of what it links.
 message ArchiveThreadResponse {
@@ -409,9 +407,9 @@ message ArchiveThreadResponse {
   Linked linked = 2;
 }
 message RestoreThreadRequest {
-  WorkspaceId workspace = 1;
+  WorkspaceRef workspace = 1;
   // The thread.
-  ThreadId thread = 2 [(buf.validate.field).required = true];
+  ThreadRef thread = 2 [(buf.validate.field).required = true];
 }
 // What RestoreThread answers: the thread, open again, with the summaries of what it links.
 message RestoreThreadResponse {

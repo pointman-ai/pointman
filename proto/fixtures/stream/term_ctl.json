@@ -13,8 +13,8 @@
    },
    "typed": {
     "termCtl": {
-     "id": {
-      "value": "term_7"
+     "terminal": {
+      "id": "term_7"
      },
      "resize": {
       "cols": 100,
@@ -34,8 +34,8 @@
    },
    "typed": {
     "termCtl": {
-     "id": {
-      "value": "term_7"
+     "terminal": {
+      "id": "term_7"
      },
      "keys": {
       "on": true
@@ -54,8 +54,8 @@
    },
    "typed": {
     "termCtl": {
-     "id": {
-      "value": "term_7"
+     "terminal": {
+      "id": "term_7"
      },
      "close": {
       "reason": "closed in the app"
@@ -74,8 +74,8 @@
    },
    "typed": {
     "termCtl": {
-     "id": {
-      "value": "term_7"
+     "terminal": {
+      "id": "term_7"
      },
      "close": {
       "reason": "idle"
@@ -93,8 +93,8 @@
    },
    "typed": {
     "termCtl": {
-     "id": {
-      "value": "term_7"
+     "terminal": {
+      "id": "term_7"
      },
      "reattach": {}
     }
@@ -121,8 +121,8 @@
    },
    "typed": {
     "termCtl": {
-     "id": {
-      "value": "term_7"
+     "terminal": {
+      "id": "term_7"
      },
      "opened": {
       "cols": 100,
@@ -153,8 +153,8 @@
    },
    "typed": {
     "termCtl": {
-     "id": {
-      "value": "term_7"
+     "terminal": {
+      "id": "term_7"
      },
      "closed": {
       "reason": "the shell exited (0)",
@@ -175,8 +175,8 @@
    },
    "typed": {
     "termCtl": {
-     "id": {
-      "value": "term_7"
+     "terminal": {
+      "id": "term_7"
      },
      "closed": {
       "reason": "gone"
@@ -195,8 +195,8 @@
    },
    "typed": {
     "termCtl": {
-     "id": {
-      "value": "term_7"
+     "terminal": {
+      "id": "term_7"
      },
      "direct": {
       "on": true
@@ -218,8 +218,8 @@
    },
    "typed": {
     "termCtl": {
-     "id": {
-      "value": "term_7"
+     "terminal": {
+      "id": "term_7"
      },
      "direct": {
       "direct": {
@@ -243,12 +243,12 @@
    },
    "typed": {
     "termCtl": {
-     "id": {
-      "value": "term_7"
+     "terminal": {
+      "id": "term_7"
      },
      "driver": {
       "agent": {
-       "handle": "scene"
+       "name": "scene"
       },
       "until": "2026-10-03T16:06:40Z",
       "mode": "DRIVER_MODE_TYPE"
@@ -269,8 +269,8 @@
    },
    "typed": {
     "termCtl": {
-     "id": {
-      "value": "term_7"
+     "terminal": {
+      "id": "term_7"
      },
      "driver": {}
     }
@@ -288,8 +288,8 @@
    },
    "typed": {
     "termCtl": {
-     "id": {
-      "value": "term_7"
+     "terminal": {
+      "id": "term_7"
      },
      "resumed": {
       "epoch": 2,
@@ -320,14 +320,14 @@
      "resume": {
       "terminals": [
        {
-        "id": {
-         "value": "term_7"
+        "terminal": {
+         "id": "term_7"
         },
         "epoch": 2
        },
        {
-        "id": {
-         "value": "term_9"
+        "terminal": {
+         "id": "term_9"
         },
         "epoch": 5
        }
@@ -346,8 +346,8 @@
    },
    "typed": {
     "termCtl": {
-     "id": {
-      "value": "term_7"
+     "terminal": {
+      "id": "term_7"
      },
      "away": {}
     }

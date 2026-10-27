@@ -12,12 +12,16 @@ import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "google/type/date.proto";
 import "pointman/v1/blocks.proto";
-import "pointman/v1/ids.proto";
+import "pointman/v1/refs.proto";
 
 // One of your todos: open until it's ticked. Yours alone, the same on every device of yours.
 message Todo {
   option (google.api.resource) = { type: "pointman.ai/Todo" pattern: "me/todos/{todo}" };
-  TodoId id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.pattern = "^todo_[1-9][0-9]*$",
+    (google.api.field_behavior) = IDENTIFIER
+  ];
   // What to do, in one line: 1 to 500 characters.
   string text = 2 [
     (google.api.field_behavior) = REQUIRED,
@@ -55,7 +59,7 @@ message Today {
   google.type.Date day = 1;
   // Moves with any change to what Today shows: the newest today.updated you can see, read before the sections were,
   // so what changes while they're built comes after it. Unset when there's been none.
-  optional EventId version = 2;
+  optional EventRef version = 2;
   repeated TodaySection sections = 3;
 }
 
@@ -82,7 +86,7 @@ message TodaySection {
 
 // An extension's section: the blocks pane the app opens for it (as it opens any blocks pane), drawn short in Today.
 message TodayPane {
-  ExtensionId extension = 1;
+  ExtensionRef extension = 1;
   // One of its [[panes]] (reviews).
   string pane = 2 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{0,63}$"];
   // What that pane is opened on: the extension's own settings, free-form (its manifest's `target`).
@@ -95,5 +99,5 @@ message TodayAvailable {
   string id = 1;
   string title = 2;
   // The extension it comes from; unset: core's.
-  optional ExtensionId extension = 3;
+  optional ExtensionRef extension = 3;
 }

@@ -11,11 +11,11 @@ import "pointman/v1/config_service.proto";
 import "pointman/v1/conversations_service.proto";
 import "pointman/v1/docs_service.proto";
 import "pointman/v1/extensions_service.proto";
-import "pointman/v1/ids.proto";
 import "pointman/v1/nodes_service.proto";
 import "pointman/v1/panes_service.proto";
 import "pointman/v1/people_service.proto";
 import "pointman/v1/projects_service.proto";
+import "pointman/v1/refs.proto";
 import "pointman/v1/today_service.proto";
 import "pointman/v1/workspaces_service.proto";
 import "pointman/v1/you_service.proto";
@@ -31,7 +31,7 @@ message Launch {
     plural: "launch"
   };
   // Follow the events from here: it's read before the rest, so nothing that changed while this was built is missed.
-  EventId cursor = 1;
+  EventRef cursor = 1;
   // GetMe.
   GetMeResponse me = 2;
   // ListMembers.
