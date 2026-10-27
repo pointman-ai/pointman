@@ -365,7 +365,7 @@ def linked(x, *messages) -> common_pb2.Linked:
         return [got[n] for n in sorted(got)]
 
     posts = sorted({number(p) for p in found["post"] - present["post"]} - {None})
-    for r in read(posts, have.post,
+    for r in read(posts, lambda n: have.post(n, w.id),
                   f"""SELECT m.id, m.thread_id, m.author_id, m.body, m.created_at FROM messages m
                       JOIN channels ch ON ch.id = m.channel_id
                       WHERE m.id IN ({{}}) AND m.deleted = 0 AND {where}""", args):
@@ -375,15 +375,15 @@ def linked(x, *messages) -> common_pb2.Linked:
         found["member"].add(encode("member", r["author_id"]))
         found["thread"].add(encode("thread", r["thread_id"] or r["id"]))
     threads = sorted({number(t) for t in found["thread"] - present["thread"]} - {None})
-    for r in read(threads, have.thread,
+    for r in read(threads, lambda n: have.thread(n, w.id),
                   f"""SELECT m.id, m.title, m.channel_id FROM messages m JOIN channels ch ON ch.id = m.channel_id
                       WHERE m.id IN ({{}}) AND m.thread_id IS NULL AND m.deleted = 0 AND {where}""", args):
         out.threads.add(id=ids_pb2.ThreadId(value=encode("thread", r["id"])), title=r["title"] or "",
                         channel=ids_pb2.ChannelId(value=encode("channel", r["channel_id"])))
         found["channel"].add(encode("channel", r["channel_id"]))
     channels = sorted({number(ch) for ch in found["channel"] - present["channel"]} - {None})
-    for r in read(channels, have.channels.get, f"SELECT ch.id, ch.kind, ch.name FROM channels ch WHERE ch.id IN ({{}}) "
-                                               f"AND {where}", args):
+    for r in read(channels, lambda n: have.channel(n, w.id),
+                  f"SELECT ch.id, ch.kind, ch.name FROM channels ch WHERE ch.id IN ({{}}) AND {where}", args):
         s = out.channels.add(id=ids_pb2.ChannelId(value=encode("channel", r["id"])),
                              kind=conversations_pb2.Channel.KIND_DM if r["kind"] == "dm"
                              else conversations_pb2.Channel.KIND_CHANNEL)
@@ -393,7 +393,7 @@ def linked(x, *messages) -> common_pb2.Linked:
     # their old posts still say who wrote them), never anyone else a stray id names
     people = sorted({number(m) for m in found["member"] - present["member"]} - {None})
     sign = getattr(getattr(x, "ctx", None), "media_url", None)     # core's signer, for their pictures
-    wrote = have.authors()
+    wrote = have.authors(w.id)
     for r in read(people, lambda n: have.member(n, w.id, wrote),
                   f"""SELECT m.id, m.kind, m.handle, m.name, m.avatar_sha FROM members m
                       WHERE m.id IN ({{}})

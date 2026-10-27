@@ -303,7 +303,7 @@ def available_out(c: sqlite3.Connection, w: Workspace, p, thread_id: int | None,
     """GET …/available's answer for a thread and channel already found and checked (a thread's own answer
     carries it too: include=available)."""
     members = {r[0] for r in c.execute("SELECT member_id FROM workspace_members WHERE workspace_id = ?", (w.id,))}
-    public = c.execute("SELECT id, kind, name FROM channels WHERE workspace_id = ? AND kind = 'channel' "
+    public = c.execute("SELECT id, kind, name, workspace_id FROM channels WHERE workspace_id = ? AND kind = 'channel' "
                        "AND deleted_at IS NULL", (w.id,)).fetchall()
     channels = {r["id"] for r in public}
     answer.channels(public)     # (the workspace's channels: anyone in it may see them; for a typed answer's Linked)

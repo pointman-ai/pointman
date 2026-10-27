@@ -301,6 +301,7 @@ class Connection:
 
     def rollback(self) -> None:
         raw, self._tx = self._tx, None
+        answer.forget()     # (rows the transaction read after its writes go with them: answer.py)
         if raw is not None:
             try:
                 raw.execute("ROLLBACK")
