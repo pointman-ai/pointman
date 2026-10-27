@@ -311,7 +311,7 @@ def test_frames_that_dont_check_are_dropped(core):
         for at, value in (("pane.set.blocks", "x"), ("pane.set.blocks", {"type": "stack"}),   # not a list
                           ("pane.seq", -1)):
             node.send_text(stream_wire.text_with(empty, at, value))              # no Frame: dropped
-        node.send_text('{"pane": {"id": {"id": "%s"}, "seq": "1", "patch": [{"op": "replace", "path": "b"}]}}'
+        node.send_text('{"pane": {"pane": {"id": "%s"}, "seq": "1", "patch": [{"op": "replace", "path": "b"}]}}'
                        % pid)                                          # protocol 1's patch: no op of 2's, skipped
         for bad in ({"t": "pane", "id": pid, "seq": 1, "op": "input", "event": {"kind": "tap"}},  # an app's op
                     {"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": BLOCKS},          # an old seq
@@ -353,7 +353,7 @@ def test_numbers_the_apps_cant_take_are_dropped(core):
         # a width of true is no Frame (one of "640" is: the standard JSON reads it as 640)
         node.send_text(stream_wire.text_with({"t": "pane", "id": pid, "seq": 1, "op": "set", "blocks": [image()]},
                                              "pane.set.blocks", [image(width=True)]))
-        node.send_text('{"pane": {"id": {"id": "%s"}, "seq": "1", "set": {"blocks": [{"name": "shot", "files": '
+        node.send_text('{"pane": {"pane": {"id": "%s"}, "seq": "1", "set": {"blocks": [{"name": "shot", "files": '
                        '{"files": [{"file": {"id": "file_5"}, "width": NaN}]}}]}}}' % pid)
         assert next_of(node, "error")["error"] == \
             "pane frame dropped: pane.set.blocks[0].files.files[0].width: NaN isn't a finite number"
@@ -362,7 +362,7 @@ def test_numbers_the_apps_cant_take_are_dropped(core):
         node.send_json({"t": "pane", "id": pid, "seq": 2, "op": "edit", "edits": [{"replace": {"block": image(width=4096)}}]})
         assert next_of(app, "pane")["seq"] == 2
         # an app's input with one doesn't reach the node; the next does
-        app.send_text('{"pane": {"id": {"id": "%s"}, "seq": "0", "input": {"kind": "resize", "fields": {"width": 1e400}}}}'
+        app.send_text('{"pane": {"pane": {"id": "%s"}, "seq": "0", "input": {"kind": "resize", "fields": {"width": 1e400}}}}'
                       % pid)
         app.send_json({"t": "pane", "id": pid, "seq": 1, "op": "input", "event": {"kind": "resize", "width": 390}})
         assert next_of(node, "pane")["event"] == {"kind": "resize", "width": 390}

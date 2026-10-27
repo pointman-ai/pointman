@@ -178,7 +178,7 @@ def test_each_row_says_what_it_did_just_before(env):  # noqa: F811
                     VALUES (?, ?, ?, 'done', ?, ?)""", (scene, general, thread, time.time() - 7200, time.time() - 5400))
     hour_ago = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3600))
     got = ok(c.get(f"{BASE}/runs", params={"since": hour_ago}, headers=james))["runs"]
-    assert [r["id"] for r in got] == [{"id": f"run_{run}"}]
+    assert [r["id"] for r in got] == [f"run_{run}"]
     assert len(ok(c.get(f"{BASE}/runs", headers=james))["runs"]) == 2
     assert c.get(f"{BASE}/runs", params={"since": "yesterday"}, headers=james).status_code == 400
     conn.close()

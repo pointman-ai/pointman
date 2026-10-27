@@ -81,7 +81,7 @@ def test_registering_and_moving_are_a_persons(env):  # noqa: F811
     assert c.get(f"{NEXT}/agents/scene/session", headers=scene).status_code == 403
 
     # a move is a job for the node it runs on: refused while that node isn't on the stream
-    move = {"dryRun": True, "signed": {"device": "1A2B-3C4D", "payload": "{}", "signature": "c2ln"}}
+    move = {"dryRun": True, "signed": {"device": "1A2B-3C4D-5E6F-7A8B", "payload": "{}", "signature": "c2ln"}}
     assert c.post(f"{NEXT}/agents/scene:move", headers=scene, json=move).status_code == 403
     r = c.post(f"{NEXT}/agents/scene:move", headers=james, json=move)
     assert r.status_code == 409 and "studio" in r.text, r.text
@@ -138,7 +138,7 @@ def test_runs_and_who_is_at_work(env):  # noqa: F811
     # what it links, once each (convert.linked): the agent, the post that woke it and its author, its thread, its task
     kinds = {m["handle"]: m["kind"] for m in linked["members"]}
     assert kinds == {"scene": "KIND_AGENT", "james": "KIND_PERSON"}
-    assert [p["id"] for p in linked["posts"]] == [got["trigger"]]
+    assert [p["id"] for p in linked["posts"]] == [got["trigger"]["id"]]
     assert [t["title"] for t in linked["threads"]] == ["Work"]
     assert [(t["id"], t["ref"], t["state"]["category"]) for t in linked["tasks"]] == [(task, "MB-1", "CATEGORY_BACKLOG")]
     assert c.get(f"{NEXT}/runs/run_{run}", headers=scene).json()["run"] == got

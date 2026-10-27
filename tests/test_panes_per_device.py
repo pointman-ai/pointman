@@ -85,7 +85,7 @@ def core(tmp_path, monkeypatch):
         for name, headers in (("James's Mac mini", mac), ("James's iPhone", phone)):
             keys[name] = device_key()[1]
             r = c.post("/v1/me/devices", headers=headers, json={"device": {
-                "name": name, "key": keys[name], "kind": "KIND_MOBILE" if "iP" in name else "KIND_DESKTOP"}})
+                "label": name, "key": keys[name], "kind": "KIND_MOBILE" if "iP" in name else "KIND_DESKTOP"}})
             assert r.status_code == 201, r.text
             ids[name] = r.json()["device"]["id"]
         conn = db.connect(tmp_path / "board.db")
@@ -120,7 +120,7 @@ def share(c, headers, device: str, on: bool):
 def test_each_device_keeps_its_own_panes_and_a_token_with_no_device_reads_the_shared_ones(core):
     c = core["c"]
     mac = layout(c, core["mac"])
-    assert "version" not in mac and mac["device"] == {"id": {"id": core["mac_id"]}, "name": "James's Mac mini"}
+    assert "version" not in mac and mac["device"] == {"id": core["mac_id"], "name": "James's Mac mini"}
     assert save(c, core["mac"], 0, "thr_1")["device"]["id"] == {"id": core["mac_id"]}   # not sharing: no `shares`
     assert save(c, core["phone"], 0, "thr_2")["version"] == 1                 # its own: from 0, no conflict
     assert threads_in(layout(c, core["mac"])) == ["thr_1"]
@@ -236,7 +236,7 @@ def test_the_layout_from_before_goes_to_the_first_device_that_reads_it(core):
     with stream(c, core["mac"]) as mac:
         got = layout(c, core["mac"])                                            # the Mac reads first: it keeps it
         assert threads_in(got) == ["thr_1", "thr_2", "thr_3"] and got["version"] == 2
-        assert got["device"] == {"id": {"id": core["mac_id"]}, "name": "James's Mac mini"}     # not sharing
+        assert got["device"] == {"id": core["mac_id"], "name": "James's Mac mini"}     # not sharing
         assert next_of(mac, "event")["type"] == "layout.updated"
     phone = layout(c, core["phone"])
     assert "version" not in phone and "windows" not in phone and "shares" not in phone["device"]
@@ -272,7 +272,7 @@ def test_a_device_signed_in_again_is_still_that_device(core):
     again = app_token(core["data"], "james", "iPhone again")
     r = c.post("/v1/me/devices", headers=again,
                json={"device": {"label": "James's iPhone", "key": core["phone_key"], "kind": "KIND_MOBILE"}})
-    assert r.json()["existed"] and r.json()["device"]["id"] == {"id": core["phone_id"]}, r.text
+    assert r.json()["existed"] and r.json()["device"]["id"] == core["phone_id"], r.text
     assert r.json()["device"]["current"]
     got = layout(c, again)
     assert got["device"]["id"] == {"id": core["phone_id"]} and threads_in(got) == ["thr_1"]
