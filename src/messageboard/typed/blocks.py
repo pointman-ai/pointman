@@ -242,7 +242,7 @@ def waterfall_pb(d: dict, out: waterfall_pb2.WaterfallView) -> None:
         if x.get("parent") is not None:
             sp.parent = text_of(x["parent"], "a span's parent")
         if x.get("agent") is not None:
-            sp.agent.handle = text_of(x["agent"], "a span's agent")
+            sp.agent.name = text_of(x["agent"], "a span's agent")
         for k in SPAN_TEXTS:
             if x.get(k) is not None:
                 setattr(sp, k, text_of(x[k], f"a span's {k}"))
@@ -521,7 +521,7 @@ def waterfall_dict(v: waterfall_pb2.WaterfallView) -> dict:
              "kind": word(W.Span.Kind, sp.kind, "KIND_"), "name": sp.name, "start_ms": sp.start_ms,
              "state": word(W.Span.State, sp.state, "STATE_")}
         if sp.HasField("agent"):
-            x["agent"] = sp.agent.handle
+            x["agent"] = sp.agent.name
         for k in SPAN_TEXTS + SPAN_NUMBERS:
             if sp.HasField(k):
                 x[k] = getattr(sp, k)
@@ -537,7 +537,7 @@ def traces_dict(v: traces_pb2.TracesView) -> dict:
                       "state": word(W.State, r.state, "STATE_"),
                       "start": r.start.ToJsonString() if r.HasField("start") else None,
                       "end": r.end.ToJsonString() if r.HasField("end") else None,
-                      "agents": [a.handle for a in r.agents], "machines": [m.value for m in r.machines],
+                      "agents": [a.name for a in r.agents], "machines": [m.name for m in r.machines],
                       "totals": totals_dict(r.totals)})
     return {"days": v.days, "more": v.more, "loading": v.loading, "items": items}
 

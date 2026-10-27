@@ -167,15 +167,15 @@ def _b64(b: bytes) -> str:
 
 def _numbered(v, cls, prefix: str, what: str):
     """Today's number for an id whose message is `<prefix>_<n>` (a command's job)."""
-    return cls(value=f"{prefix}_{_int(v, what)}")
+    return cls(id=f"{prefix}_{_int(v, what)}")
 
 
 def _number_of(m, prefix: str) -> int:
-    return int(m.value.removeprefix(f"{prefix}_"))
+    return int(m.id.removeprefix(f"{prefix}_"))
 
 
-def _handle(v, what: str) -> people_pb2.MemberRef:
-    return people_pb2.MemberRef(handle=_str(v, what))
+def _handle(v, what: str) -> refs_pb2.MemberRef:
+    return refs_pb2.MemberRef(name=_str(v, what).lstrip("@"))
 
 
 def _direct(v) -> S.DirectPath:
@@ -423,7 +423,7 @@ def _pane_ctl(d: dict) -> Frame | None:
         ctx.SetInParent()
         for k, cls in CONTEXT_IDS.items():
             if c.get(k) is not None:
-                getattr(ctx, k).CopyFrom(cls(value=_str(c[k], f"context.{k}")))
+                getattr(ctx, k).CopyFrom(cls(id=_str(c[k], f"context.{k}")))
         if c.get("item") is not None:
             ctx.item = _str(c["item"], "context.item")
         if c.get("agent") is not None:
@@ -638,7 +638,7 @@ def _node_hello(h: S.NodeHelloFrame) -> dict:
     if h.HasField("machine"):
         out["machine"] = h.machine.name
     if h.calls:
-        out["calls"] = [c.value for c in h.calls]
+        out["calls"] = [c.id for c in h.calls]
     return {**out, "version": h.version, **_offer_out(h.offer)}
 
 
@@ -681,7 +681,7 @@ def _term_ctl_out(f: S.TermCtlFrame) -> dict | None:
     op = f.WhichOneof("op")
     if op is None:
         return None
-    out: dict = {"t": "term_ctl", "id": f.id} if f.HasField("id") else {"t": "term_ctl"}
+    out: dict = {"t": "term_ctl", "id": f.terminal.id} if f.HasField("terminal") else {"t": "term_ctl"}
     out["op"] = op
     x = getattr(f, op)
     if op == "resize":
@@ -708,7 +708,7 @@ def _term_ctl_out(f: S.TermCtlFrame) -> dict | None:
             out["direct"] = _direct_out(x.direct)
     elif op == "driver":
         if x.HasField("agent"):
-            out.update(handle=x.agent.handle, until=x.until.seconds, mode=MODE_WORDS.get(x.mode))
+            out.update(handle=x.agent.name, until=x.until.seconds, mode=MODE_WORDS.get(x.mode))
         else:
             out.update(handle=None, until=None, mode=None)
     elif op == "resumed":
@@ -751,7 +751,7 @@ def _pane_ctl_out(f: S.PaneCtlFrame) -> dict | None:
     op = f.WhichOneof("op")
     if op is None:
         return None
-    out: dict = {"t": "pane_ctl", "id": f.id} if f.HasField("id") else {"t": "pane_ctl"}
+    out: dict = {"t": "pane_ctl", "id": f.pane.id} if f.HasField("pane") else {"t": "pane_ctl"}
     out["op"] = op
     x = getattr(f, op)
     if op == "opened":
@@ -798,7 +798,7 @@ def _pane_ctl_out(f: S.PaneCtlFrame) -> dict | None:
             out["direct"] = _direct_out(x.direct)
     elif op == "controlled":
         out["until"] = x.until.seconds if x.HasField("until") else None
-        out["by"] = {"person": x.by.person.handle, "device": x.by.device} if x.HasField("by") else None
+        out["by"] = {"person": x.by.person.name, "device": x.by.device.name} if x.HasField("by") else None
         if x.HasField("reason"):
             out["reason"] = x.reason
     elif op == "control":
@@ -807,7 +807,7 @@ def _pane_ctl_out(f: S.PaneCtlFrame) -> dict | None:
             if x.HasField("signed") else None
     elif op == "resume":
         out["panes"] = [{"id": c.id, "extension": c.extension.id, "open": c.open, "target": as_json(c.target),
-                         "person": c.person.handle, **({"call": c.call.id} if c.HasField("call") else {}),
+                         "person": c.person.name, **({"call": c.call.id} if c.HasField("call") else {}),
                          **({"up": c.up} if c.HasField("up") else {})} for c in x.panes]
     return out
 
@@ -883,9 +883,9 @@ _OUT = {
     "term_ctl": _term_ctl_out,
     "pane": _pane_out,
     "pane_ctl": _pane_ctl_out,
-    "panes_held": lambda p: {"t": "panes_held", "ids": [i.value for i in p.ids]},
-    "traces_held": lambda p: {"t": "traces_held", "runs": [i.value for i in p.runs],
-                              "threads": [i.value for i in p.threads]},
+    "panes_held": lambda p: {"t": "panes_held", "ids": [i.id for i in p.ids]},
+    "traces_held": lambda p: {"t": "traces_held", "runs": [i.id for i in p.runs],
+                              "threads": [i.id for i in p.threads]},
     "call_relay": _call_relay_out,
 }
 
