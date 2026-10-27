@@ -145,7 +145,7 @@ def test_follows(gh):
     assert bad.status_code == 422 and bad.json()["error"]["violations"][0]["field"] == "follow.repo", bad.text
     status = c.get("/v1/github", headers=james).json()["github"]                                 # GetGithub
     assert status["connected"] and status["hookUrl"].endswith("/v1/hooks/github") and "workflow_run" in status["events"]
-    r = c.delete(f"/v1/workspaces/ws_1/github/follows/{follows[0]['id']['value']}", headers=james)
+    r = c.delete(f"/v1/workspaces/ws_1/github/follows/{follows[0]['id']}", headers=james)
     assert r.status_code == 200, r.text                                                        # DeleteGithubFollow
     assert "follows" not in c.get("/v1/workspaces/ws_1/github/follows", headers=james).json()
 

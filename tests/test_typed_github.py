@@ -43,9 +43,9 @@ def test_github_connected_through_the_typed_routes(made):  # noqa: F811
     r = c.post(f"{NEXT}/github/follows", headers=james, json={"follow": {"repo": "pointman-ai/elsewhere",
                                                                          "channel": {"id": f"ch_{general}"}}})
     assert r.status_code == 400 and "doesn't include pointman-ai/elsewhere" in r.text, r.text   # (not the App's)
-    assert c.delete(f"{NEXT}/github/follows/{follow['id']['value']}", headers=james).status_code == 200
+    assert c.delete(f"{NEXT}/github/follows/{follow['id']}", headers=james).status_code == 200
     assert c.get(f"{NEXT}/github/follows", headers=james).json() == {"linked": {}}
-    assert c.delete(f"{NEXT}/github/follows/{follow['id']['value']}", headers=james).status_code == 404
+    assert c.delete(f"{NEXT}/github/follows/{follow['id']}", headers=james).status_code == 404
 
     # a link's live state, for its pill
     r = c.get(f"{NEXT}/github/link", headers=scene, params={"url": f"https://github.com/{REPO}/pull/42"})

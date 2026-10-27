@@ -35,10 +35,10 @@ def test_a_thread_watches_a_pr_through_the_typed_routes(made):  # noqa: F811
     assert [x["askedBy"] for x in listed["githubWatches"]] == [w["askedBy"], r.json()["githubWatch"]["askedBy"]]
     assert {m["handle"] for m in listed["linked"]["members"]} == {"james", "scene"}
     # stopping one stops the thread's watch of that PR, for everyone, as /github unwatch does
-    r = c.delete(f"{watches}/{w['id']['value']}", headers=scene)
+    r = c.delete(f"{watches}/{w['id']}", headers=scene)
     assert r.status_code == 200 and r.json()["post"]["id"].startswith("post_"), r.text
     assert c.get(watches, headers=james).json().get("githubWatches") is None
-    assert c.delete(f"{watches}/{w['id']['value']}", headers=james).status_code == 404
+    assert c.delete(f"{watches}/{w['id']}", headers=james).status_code == 404
     # CI already finished: the note says how, and nothing is watched
     fake.checks = PASSED
     r = c.post(watches, headers=james, json={"pr": PR_URL})
