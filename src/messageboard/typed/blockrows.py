@@ -120,7 +120,7 @@ def check(x: Call, blocks, kept: dict[str, str] | None = None) -> tuple[str, lis
         family = b.WhichOneof("family")
         if family is None:
             raise ApiError(422, "invalid_request", f"{where}: a block is one of its families: text, chart, list, …")
-        if b.HasField("id") and b.id in kept:   # one of its own cards, which stays: today's check sees a stand-in
+        if b.id and b.id in kept:   # one of its own cards, which stays: today's check sees a stand-in
             b.empty.CopyFrom(B.Empty(title=kept[b.id]))
             family = "empty"
         if family in NOT_HERE:
@@ -214,7 +214,7 @@ def write(c, mid: int, blocks) -> None:
     old = {r[0] for r in c.execute("SELECT id FROM post_blocks WHERE message_id = ?", (mid,))}
     given: set[int] = set()
     for b, where in walk(blocks):
-        if b.HasField("id"):
+        if b.id:
             n = convert.number(b.id)
             if n not in old:
                 raise ApiError(422, "invalid_request", f"{where}.id: {b.id} isn't one of this post's blocks: "
@@ -225,7 +225,7 @@ def write(c, mid: int, blocks) -> None:
 
     def put(b, parent: int | None, slot: str, position: int) -> None:
         family = b.WhichOneof("family")
-        if b.HasField("id"):
+        if b.id:
             n = convert.number(b.id)
             c.execute("UPDATE post_blocks SET parent_id = ?, slot = ?, position = ?, family = ?, body = ? WHERE id = ?",
                       (parent, slot, position, family, stored(b), n))
@@ -315,7 +315,7 @@ def save(x: Call, mid: int, blocks, was=()) -> None:
 def redrawn(was, blocks) -> bool:
     """A change to chart blocks alone: the same blocks in the same places, and the only ones that differ charts."""
     old = {b.id: (where, stored(b), b.WhichOneof("family")) for b, where in walk(was)}
-    new = {b.id if b.HasField("id") else None: (where, stored(b), b.WhichOneof("family"))
+    new = {b.id if b.id else None: (where, stored(b), b.WhichOneof("family"))
            for b, where in walk(blocks)}
     if set(old) != set(new) or any(old[k][0] != new[k][0] for k in old):
         return False
@@ -424,7 +424,7 @@ def keep_drawn(was, blocks) -> dict[str, str]:
     before = {b.id: b for b, _ in walk(was) if drawn(b)}
     kept: dict[str, str] = {}
     for b, where in walk(blocks):
-        if not (b.HasField("id") and b.id in before):
+        if not (b.id and b.id in before):
             continue
         old, kind = before[b.id], drawn(before[b.id])
         sent, read_as = B.Block(), B.Block()
@@ -722,7 +722,7 @@ def rewrite(c, mid: int, shown) -> None:
         "permission" if c.execute("SELECT 1 FROM permission_requests WHERE message_id = ?", (mid,)).fetchone() else None
     new, _ = composed(r, meta, attached, card, shown)
     old = read(c, [mid]).get(mid, [])
-    used = {b.id for b, _ in walk(new) if b.HasField("id")}
+    used = {b.id for b, _ in walk(new) if b.id}
 
     def slot(b) -> str | None:
         return drawn(b) or ("files" if own_files(b) else None)
@@ -732,11 +732,11 @@ def rewrite(c, mid: int, shown) -> None:
         if slot(b) is not None:
             spare.setdefault(slot(b), b)
     for o, n in zip([b for b in old if slot(b) is None], [b for b in new if slot(b) is None]):
-        if not n.HasField("id") and o.WhichOneof("family") == n.WhichOneof("family") and o.id not in used:
+        if not n.id and o.WhichOneof("family") == n.WhichOneof("family") and o.id not in used:
             n.id.CopyFrom(o.id)
             used.add(o.id)
     for n in new:
-        if slot(n) in spare and not n.HasField("id") and spare[slot(n)].id not in used:
+        if slot(n) in spare and not n.id and spare[slot(n)].id not in used:
             n.id.CopyFrom(spare.pop(slot(n)).id)
             used.add(n.id)
     write(c, mid, new)
