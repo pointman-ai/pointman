@@ -1569,10 +1569,10 @@ func videoStep(_ what: String) { print("·", Date().formatted(.iso8601.time(incl
 /// The node's `opened` for a video pane: a 640×360 test pattern at 15 fps (with AAC sound if `sound`), reached on this
 /// Mac's listener at `port`.
 func videoOpened(_ id: String, port: UInt16, title: String = "Test pattern", sound: Bool = false) -> Frame {
-    Frame(paneCtl: .init(id: .init(id), opened: .init(
+    Frame(paneCtl: .init(opened: .init(
         direct: .init(addrs: ["127.0.0.1"], port: Int32(port)), format: "PANE_FORMAT_VIDEO", title: title,
         video: .init(audio: sound ? Components.Schemas.PaneCtlFrameOpenedAudio(channels: 1, codec: "aac", rate: 48000) : nil,
-                     codec: "mjpeg", fps: 15, height: 360, width: 640))))
+                     codec: "mjpeg", fps: 15, height: 360, width: 640)), pane: .init(id)))
 }
 
 @MainActor func videoChecks() async {
@@ -2310,7 +2310,7 @@ func projectAnswer(_ method: String, _ path: String, hold: Locked<Bool>) async -
     }
     for (level, items) in [("task", tasks), ("epic", epics)] where method == "GET" && bare.hasPrefix(TypedJSON.path("/\(level)s/")) {
         let name = String(bare.dropFirst(TypedJSON.path("/\(level)s/").count))
-        if let item = items.first(where: { ($0["id"] as? [String: Any])?["value"] as? String == name || $0["ref"] as? String == name }) {
+        if let item = items.first(where: { $0["id"] as? String == name || $0["ref"] as? String == name }) {
             return (200, TypedJSON.data([level: item, "linked": linked]))
         }
     }
@@ -3360,7 +3360,7 @@ struct TaskSmokeStub: ClientTransport {
     @Sendable func typedPost(_ id: Int) -> [String: Any] {
         let thread = id >= 6000 ? 6000 : 5000, side = id == 5400 ? 5255 : nil
         var p: [String: Any] = ["id": ["id": "post_\(id)"], "thread": ["id": "thr_\(thread)"],
-                                "author": ["value": id % 2 == 0 ? "mem_9" : "mem_5"], "createdAt": at(id),
+                                "author": ["id": id % 2 == 0 ? "mem_9" : "mem_5"], "createdAt": at(id),
                                 "blocks": [["text": ["markdown": side == nil ? "Post \(id) of the long thread." : "Reply \(id) in the side thread."]]]]
         if let side { p["sideOf"] = ["id": "post_\(side)"]; p["replyTo"] = ["id": "post_\(side)"] }
         return p

@@ -128,7 +128,7 @@ struct SideReading {
     let posted = Locked<String?>(nil), sent = Locked<[String]>([])
     // the typed calls' answers (TYPES-11): posts by their ids, the root's side thread in its activity, the people in Linked
     @Sendable func out(_ id: Int, _ text: String, james: Bool, side: Bool) -> [String: Any] {
-        var p: [String: Any] = ["id": ["id": "post_\(id)"], "thread": ["id": "thr_108"], "author": ["value": james ? "mem_9" : "mem_6"],
+        var p: [String: Any] = ["id": ["id": "post_\(id)"], "thread": ["id": "thr_108"], "author": ["id": james ? "mem_9" : "mem_6"],
                                 "createdAt": ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: now - 600 + Double(id - 1890) * 60)),
                                 "blocks": [["text": ["markdown": text]]]]
         if side { p["sideOf"] = ["id": "post_1890"]; p["replyTo"] = ["id": "post_1890"] }

@@ -196,7 +196,7 @@ extension Typed {
                       thread: Int? = nil) -> [String: Any] {
         let words = kind.split(whereSeparator: { $0 == "." || $0 == "_" }).map(String.init)
         let key = (words.first ?? "") + words.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
-        var e: [String: Any] = ["id": ["value": cursor], "time": at, "workspace": id("ws", 1), key: payload]
+        var e: [String: Any] = ["id": cursor, "time": at, "workspace": id("ws", 1), key: payload]
         if let channel { e["channel"] = id("ch", channel) }
         if let thread { e["thread"] = id("thr", thread) }
         return e

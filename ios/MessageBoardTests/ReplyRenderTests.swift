@@ -661,7 +661,7 @@ final class ProjectTileRenderTests: XCTestCase {
         let linked = Typed.linkedItems(epics: [Typed.epicSummary(21, "Relays near every editor", "In progress", "active", ref: "PFE-21"),
                                                Typed.epicSummary(22, "Costs we can see", ref: "PFE-22")],
                                        projects: [Typed.projectSummary(1, key: "PFE", title: "Pointman for Editors")])
-        let epic = { (card: [String: Any]) in ((card["id"] as? [String: Any])?["value"] as? String)?.hasPrefix("epic_") == true }
+        let epic = { (card: [String: Any]) in (card["id"] as? String)?.hasPrefix("epic_") == true }
         let tasks = Typed.json(["tasks": cards.filter { !epic($0) }, "linked": linked])
         let epics = Typed.json(["epics": cards.filter(epic), "linked": linked])
         BoardV1.answer(api, with: StubTransport { method, path, _ in

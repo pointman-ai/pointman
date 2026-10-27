@@ -125,7 +125,7 @@ final class PaneTraceTests: XCTestCase {
     /// An edit frame for the trace's pane: the spans put by id into its waterfall `tr`.
     static func put(_ spans: [Span], seq: UInt64) -> Frame {
         Frame(pane: .init(edit: .init(edits: [.init(putItems: .init(block: "tr", items: spans.map { .init(span: $0) }))]),
-                          id: .init("pane_trace"), seq: StreamFrames.text(seq)))
+                          pane: .init("pane_trace"), seq: StreamFrames.text(seq)))
     }
 
     /// A live trace grows as the shape says (17979 [18057]), in edits: its new spans put as they start (running), each
@@ -158,7 +158,7 @@ final class PaneTraceTests: XCTestCase {
         let link = Sent()
         let pane = PaneSession(PaneOpened(id: "pane_trace", extension: "trace", machine: "mac-m4", state: "opening"), link: link)
         pane.receive(PaneFrames.opened("pane_trace", "blocks", ["title": "Trace"]))
-        pane.receive(Frame(pane: .init(id: .init("pane_trace"), set: .init(blocks: [first]))))
+        pane.receive(Frame(pane: .init(pane: .init("pane_trace"), set: .init(blocks: [first]))))
         guard case .waterfall(let live)? = PaneBlocks.decode(try XCTUnwrap(pane.content)).blocks.first?.kind else { return XCTFail("no trace") }
         XCTAssertEqual(live.state, .live)
         XCTAssertEqual(live.spans.count, cut)
@@ -175,7 +175,7 @@ final class PaneTraceTests: XCTestCase {
         var own = block                                                 // its totals and state, its spans kept
         own.view?.waterfall?.spans = nil
         pane.receive(Frame(pane: .init(edit: .init(edits: [.init(replace: .init(block: own, keepItems: true))]),
-                                       id: .init("pane_trace"), seq: StreamFrames.text(seq))))
+                                       pane: .init("pane_trace"), seq: StreamFrames.text(seq))))
         seq += 1
         XCTAssertFalse(pane.stale, "every edit applied")
         XCTAssertTrue(link.frames.isEmpty, "nothing asked again")
@@ -467,7 +467,7 @@ final class PaneTraceTests: XCTestCase {
             let pane = try XCTUnwrap(panes.first { $0.machine == home.part.machine })
             pane.send(.openSpan(block: home.part.block, span: home.span))
         }
-        let sent = link.frames.map { ($0.pane?.id?.id ?? "", PaneFrames.event($0)?["block"] as? String ?? "",
+        let sent = link.frames.map { ($0.pane?.pane?.id ?? "", PaneFrames.event($0)?["block"] as? String ?? "",
                                       PaneFrames.event($0)?["span"] as? String ?? "") }
         XCTAssertEqual(sent.map { $0.0 }, ["pane_2", "pane_1"])
         XCTAssertEqual(sent.map { $0.1 }, ["tr-n", "tr"])

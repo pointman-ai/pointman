@@ -17,7 +17,7 @@ enum PaneFrames {
 
     /// `pane` with its op (`set`, `edit`, `refused`, `file`) as `body`; seq 0 left out, as the wire leaves it.
     static func pane(_ id: String, seq: UInt64, _ op: String, _ body: [String: Any]) -> Frame {
-        var p: [String: Any] = ["id": ["value": id], op: body]
+        var p: [String: Any] = ["pane": ["id": id], op: body]
         if let seq = StreamFrames.text(seq) { p["seq"] = seq }
         return frame(["pane": p])
     }
@@ -34,7 +34,7 @@ enum PaneFrames {
 
     /// `paneCtl` with its op as `body`.
     static func ctl(_ id: String, _ op: String, _ body: [String: Any] = [:]) -> Frame {
-        frame(["paneCtl": ["id": ["value": id], op: body]])
+        frame(["paneCtl": ["pane": ["id": id], op: body]])
     }
 
     /// `opened` in `format` (`blocks`, `board`, `page`, `video`), with whatever else it says.

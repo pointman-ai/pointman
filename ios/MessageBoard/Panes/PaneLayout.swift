@@ -57,7 +57,7 @@ struct PaneLayout: Codable, Hashable {
     init(_ l: Components.Schemas.PaneLayout, linked: Linked) {
         self.init(version: Int(l.version ?? 0), windows: (l.windows ?? []).map(Window.init), updatedBy: linked.member(l.updatedBy)?.handle)
         if windows.isEmpty { windows = [Window()] }
-        device = l.device.map { Device(id: $0.id?.id ?? "", name: $0.name ?? "", shares: $0.shares ?? false) }
+        device = l.device.map { Device(id: $0.id ?? "", name: $0.name ?? "", shares: $0.shares ?? false) }
     }
 
     /// The windows as UpdatePaneLayout takes them.

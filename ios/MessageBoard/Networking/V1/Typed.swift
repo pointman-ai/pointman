@@ -147,17 +147,17 @@ struct Linked {
         func byId<T>(_ list: [T]?, _ id: (T) -> String?) -> [String: T] {
             Dictionary((list ?? []).compactMap { x in id(x).map { ($0, x) } }, uniquingKeysWith: { first, _ in first })
         }
-        members = byId(l?.members) { $0.id?.id }
-        threads = byId(l?.threads) { $0.id?.id }
-        channels = byId(l?.channels) { $0.id?.id }
-        posts = byId(l?.posts) { $0.id?.id }
-        tasks = byId(l?.tasks) { $0.id?.id }
-        epics = byId(l?.epics) { $0.id?.id }
-        projects = byId(l?.projects) { $0.id?.id }
-        files = byId(l?.files) { $0.id?.id }
-        fileVersions = Dictionary(grouping: (l?.files ?? []).filter { $0.id?.id != nil }) { $0.id?.id ?? "" }
-        workflows = byId(l?.workflows) { $0.id?.id }
-        workflowRuns = byId(l?.workflowRuns) { $0.id?.id }
+        members = byId(l?.members) { $0.id }
+        threads = byId(l?.threads) { $0.id }
+        channels = byId(l?.channels) { $0.id }
+        posts = byId(l?.posts) { $0.id }
+        tasks = byId(l?.tasks) { $0.id }
+        epics = byId(l?.epics) { $0.id }
+        projects = byId(l?.projects) { $0.id }
+        files = byId(l?.files) { $0.id }
+        fileVersions = Dictionary(grouping: (l?.files ?? []).filter { $0.id != nil }) { $0.id ?? "" }
+        workflows = byId(l?.workflows) { $0.id }
+        workflowRuns = byId(l?.workflowRuns) { $0.id }
         refs = l
         WorkflowStates.note(l)
     }
@@ -200,6 +200,8 @@ struct Linked {
     func channel(_ id: Components.Schemas.ChannelRef?) -> Components.Schemas.ChannelSummary? { id?.id.flatMap { channels[$0] } }
     func post(_ id: Components.Schemas.PostRef?) -> Components.Schemas.PostSummary? { id?.id.flatMap { posts[$0] } }
     func task(_ id: Components.Schemas.TaskRef?) -> Components.Schemas.TaskSummary? { id?.id.flatMap { tasks[$0] } }
+    /// the task an item names; nil for an epic, a project or an initiative
+    func task(_ item: Components.Schemas.ItemRef?) -> Components.Schemas.TaskSummary? { item?.id.flatMap { tasks[$0] } }
     func epic(_ id: Components.Schemas.EpicRef?) -> Components.Schemas.EpicSummary? { id?.id.flatMap { epics[$0] } }
     func project(_ id: Components.Schemas.ProjectRef?) -> Components.Schemas.ProjectSummary? { id?.id.flatMap { projects[$0] } }
     func file(_ id: Components.Schemas.FileRef?) -> Components.Schemas.FileSummary? { id?.id.flatMap { files[$0] } }

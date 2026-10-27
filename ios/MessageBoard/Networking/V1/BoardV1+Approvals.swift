@@ -72,9 +72,9 @@ extension V1Models {
     /// A card from the typed calls: every field its hash covers as /v1 served it (times as core's `iso`, kinds and
     /// states as their words), so a device can work the hash out again.
     static func approval(_ a: Components.Schemas.Approval, linked: Linked) -> Approval? {
-        guard let id = a.id?.id, let created = BoardV1.iso(a.createdAt), let expires = BoardV1.iso(a.expiresAt) else { return nil }
+        guard let id = a.id, let created = BoardV1.iso(a.createdAt), let expires = BoardV1.iso(a.expiresAt) else { return nil }
         let setup = a.setup.map { s in
-            Approval.Setup(profile: s.profile ?? "", version: s.version ?? "", agent: s.agent ?? "", machine: MachineNames.shared.key(s.machine) ?? "",
+            Approval.Setup(profile: s.profile?.id ?? "", version: s.version ?? "", agent: s.agent?.name ?? "", machine: MachineNames.shared.key(s.machine) ?? "",
                            needs: (s.needs ?? []).map { n in
                                Approval.Setup.Need(id: n.id ?? "", kind: BoardV1.word(n.kind, "NEED_KIND_") ?? "",
                                                    required: n.required ?? false, state: BoardV1.word(n.state, "NEED_STATE_") ?? "",
@@ -84,7 +84,7 @@ extension V1Models {
                            rules: s.rules ?? [], capabilities: s.capabilities ?? [])
         }
         let upgrade = a.upgrade.map { u in
-            Approval.Upgrade(profile: u.profile ?? "", from: u.fromVersion ?? "", to: u.toVersion ?? "",
+            Approval.Upgrade(profile: u.profile?.id ?? "", from: u.fromVersion ?? "", to: u.toVersion ?? "",
                              added: .init(dependencies: u.added?.dependencies ?? [], rules: u.added?.rules ?? [],
                                           capabilities: u.added?.capabilities ?? []),
                              personaDiff: u.personaDiff)

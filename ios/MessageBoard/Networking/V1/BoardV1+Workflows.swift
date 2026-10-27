@@ -152,7 +152,7 @@ extension BoardV1.WorkflowListed {
         self.init(name: w.name ?? "", title: w.title ?? "", on: w.on ?? false, trigger: BoardV1.word(w.trigger, "WORKFLOW_TRIGGER_KIND_") ?? "",
                   revision: Int(w.revision ?? 0), liveRevision: w.liveRevision.map(Int.init), lastRun: BoardV1.word(w.lastRun, "STATE_"),
                   lastRunAt: BoardV1.seconds(w.lastRunAt), hasSecret: w.hasSecret ?? false, rejectedRevision: w.rejectedRevision.map(Int.init),
-                  id: w.id?.id)
+                  id: w.id)
     }
 }
 
@@ -320,7 +320,7 @@ struct WorkflowRun: Equatable, Identifiable {
             if let until = BoardV1.seconds(w.until) { o["until"] = .number(until) }
             waiting = .object(o)
         }
-        self.init(id: r.id?.number ?? 0, state: BoardV1.word(r.state, "STATE_") ?? "", step: Int(r.step ?? 0), revision: Int(r.revision ?? 0),
+        self.init(id: BoardV1.number(r.id) ?? 0, state: BoardV1.word(r.state, "STATE_") ?? "", step: Int(r.step ?? 0), revision: Int(r.revision ?? 0),
                   startedAt: BoardV1.seconds(r.startedAt) ?? 0, updatedAt: BoardV1.seconds(r.updatedAt), error: r.error,
                   skipped: Int(r.skipped ?? 0), waiting: waiting, log: log, event: r.event.flatMap { BoardV1.plain($0) } ?? .object([:]),
                   trace: WorkflowGraphRun(wires: r.wires, nodes: r.nodes))

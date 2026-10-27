@@ -337,7 +337,7 @@ final class CallStoreTests: XCTestCase {
         ended.endReason = "END_REASON_SHUTDOWN"
         XCTAssertEqual(CallState(ended)?.state, .ended, "an end reason without a state is an end")
         XCTAssertEqual(CallState(ended)?.endReason, .shutdown)
-        XCTAssertNil(CallState(.init(id: .init("call_5"))), "no thread, no call")
+        XCTAssertNil(CallState(.init(id: "call_5")), "no thread, no call")
 
         let event = try XCTUnwrap(BoardEvent(.init(callUpdated: .init(call: typed), id: .init("evt_9")), linked: .none))
         XCTAssertEqual(event.type, "call.updated")

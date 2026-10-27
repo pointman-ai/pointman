@@ -253,7 +253,7 @@ extension BoardV1.Extension {
 
     /// core's Extension; nil without its id.
     init?(_ e: Components.Schemas.Extension, linked: Linked) {
-        guard let id = e.id?.id else { return nil }
+        guard let id = e.id else { return nil }
         func handles(_ ids: [Components.Schemas.MemberRef]?) -> [String]? { ids.map { $0.compactMap { linked.member($0)?.handle } } }
         let server = e.mcpServer
         self.init(id: id, name: e.name ?? id, version: e.version ?? "", kind: BoardV1.word(e.kind, "KIND_"), summary: e.summary,
@@ -333,7 +333,7 @@ extension BoardV1 {
     /// Gives an agent an extension, of any kind: an MCP server, a behaviour, or a claude.ai connector by its name
     /// (`claude.ai Gmail`). Its session restarts to pick it up once it's idle.
     func grant(_ ext: String, to handle: String, in ws: String) async throws {
-        let body = Components.Schemas.GrantAgentExtensionRequest(agent: .init(handle: handle), name: ext)
+        let body = Components.Schemas.GrantAgentExtensionRequest(agent: .init(handle), name: ext)
         switch try await client.grantAgentExtension(path: .init(workspace: ws, agent: handle), body: .json(body)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -342,7 +342,7 @@ extension BoardV1 {
 
     /// Takes an extension away from an agent.
     func revoke(_ ext: String, from handle: String, in ws: String) async throws {
-        let body = Components.Schemas.RevokeAgentExtensionRequest(agent: .init(handle: handle), name: ext)
+        let body = Components.Schemas.RevokeAgentExtensionRequest(agent: .init(handle), name: ext)
         switch try await client.revokeAgentExtension(path: .init(workspace: ws, agent: handle), body: .json(body)) {
         case .ok: return
         case .undocumented(let status, let payload): throw await Failure(status, payload)

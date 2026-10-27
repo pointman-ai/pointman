@@ -101,7 +101,7 @@ extension BoardV1.Part {
     init?(_ p: Components.Schemas.HealthPart, linked: Linked) {
         guard let id = p.id else { return nil }
         self.init(id: id, kind: p.kind ?? "", latest: p.latest, name: p.name, needs: p.needs?.compactMap { BoardV1.word($0, "ACTION_") },
-                  parent: p.parent, pending: p.pending, person: p.person?.handle ?? linked.member(p.person?.id)?.handle, state: BoardV1.word(p.state, "STATE_"),
+                  parent: p.parent, pending: p.pending, person: p.person?.name ?? linked.member(p.person)?.handle, state: BoardV1.word(p.state, "STATE_"),
                   version: p.version, want: p.want, why: p.why)
     }
 }

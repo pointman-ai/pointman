@@ -547,7 +547,7 @@ struct API {
 
         /// CreateUpload's and CompleteUpload's
         init(_ u: Components.Schemas.Upload?) {
-            id = u?.id?.id
+            id = u?.id
             done = u?.done ?? false
             bucket = BoardV1.word(u?.via, "VIA_") == "bucket"
             received = u?.received.flatMap { Int($0) } ?? 0
@@ -701,7 +701,7 @@ struct API {
                                             name: $0.name, role: $0.role, sha256: $0.sha256, width: $0.width.map(Int32.init))
         }
         let f = try await v1.newFile(name, kind: kind, renditions: renditions, in: try await ws())
-        guard let id = f.id?.number, let version = f.latest?.id?.number else {
+        guard let id = BoardV1.number(f.id), let version = BoardV1.number(f.latest?.id) else {
             throw APIError.http(0, "core made the file without a version")
         }
         return CreatedAttachment(id: id, versionId: version)
@@ -869,7 +869,7 @@ struct API {
     func openPane(_ r: PaneRequest, adding: PaneAdding = PaneAdding()) async throws -> PaneOpened {
         // a call's pane names its call in place of an extension and its pane (VOICE-16): exactly one of the two
         let body = Components.Schemas.CreatePaneRequest(call: r.call.map { .init($0) }, context: r.context.typed,
-                                                        _extension: r.call == nil ? r.ext : nil,
+                                                        _extension: r.call == nil ? Components.Schemas.ExtensionRef(r.ext) : nil,
                                                         machine: (adding.machine ?? r.machine).map { .init($0) },
                                                         open: r.call == nil ? r.open : nil,
                                                         openId: adding.openId, sealedKey: adding.sealedKey,
@@ -936,7 +936,7 @@ struct API {
     /// This device's panes shared with your other devices that share, or its own (James, thread 7235 [7331]).
     func sharePanes(device id: String, _ on: Bool) async throws -> PaneLayout.Device {
         let d = try await v1.shareDevicePanes(id, on)
-        return PaneLayout.Device(id: d.id?.id ?? id, name: d.name ?? "", shares: d.shares ?? false)   // left out: false
+        return PaneLayout.Device(id: d.id ?? id, name: d.name ?? "", shares: d.shares ?? false)   // left out: false
     }
 
     // MARK: connected projects (MB-376/377; Panes/ProjectPane.swift)
@@ -990,7 +990,7 @@ struct API {
         case .created(let made): job = try made.body.json.job
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
-        guard let id = job?.id?.id else { throw CommandFailed(message: "Core didn't take \(kind).") }
+        guard let id = job?.id else { throw CommandFailed(message: "Core didn't take \(kind).") }
         let until = ContinuousClock.now + wait
         while true {
             let state = BoardV1.word(job?.state, "STATE_") ?? ""
@@ -1056,7 +1056,7 @@ struct API {
                 let page = try ok.body.json
                 yours.version = Int(page.version ?? 0)
                 yours.themes += (page.themes ?? []).map {
-                    YourThemes.Entry(id: $0.id?.id ?? "", toml: $0.toml ?? "", updatedAt: $0.updatedAt.map { BoardV1.fractional.string(from: $0) })
+                    YourThemes.Entry(id: $0.id ?? "", toml: $0.toml ?? "", updatedAt: $0.updatedAt.map { BoardV1.fractional.string(from: $0) })
                 }
                 after = page.page?.next
             case .undocumented(404, _): return nil

@@ -606,9 +606,9 @@ final class McpCore: @unchecked Sendable {
     /// An MCP server as core keeps it: what was sent, under its name, its machines as the extension's scope.
     private static func record(_ name: String, _ server: [String: Any]) -> [String: Any] {
         var s = server
-        s["name"] = ["value": name]
+        s["name"] = ["id": name]
         s["agents"] = nil
-        return ["id": ["value": name], "name": name, "version": "1", "kind": "KIND_MCP", "adds": ["ADDS_MCP"],
+        return ["id": name, "name": name, "version": "1", "kind": "KIND_MCP", "adds": ["ADDS_MCP"],
                 "scope": s["scope"] ?? ["all": true], "mcpServer": s]
     }
 
@@ -722,7 +722,7 @@ final class McpCore: @unchecked Sendable {
                 let (name, action) = verb(rest[0])
                 guard action == "install" || action == "uninstall" else { break }
                 let nodes = fields["nodes"] as? [[String: String]] ?? []
-                return (200, ["extension": ["value": name], "scope": nodes.isEmpty ? ["all": true] : ["machines": nodes],
+                return (200, ["extension": ["id": name], "scope": nodes.isEmpty ? ["all": true] : ["machines": nodes],
                               "jobs": [["machine": ["name": "mac-m4"], "job": ["id": "job_4"]]]])
             case ("POST", "mcp-servers", 0):
                 let name = fields["name"] as? String ?? ""

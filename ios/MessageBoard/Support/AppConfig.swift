@@ -34,8 +34,8 @@ struct AppConfig: Codable, Equatable {
     /// The settings as GetConfig and UpdateConfig answer them: who changed them last by handle, from `linked`.
     init(_ c: Components.Schemas.Config, linked: Linked) {
         self.init(version: Int(c.version ?? 0), values: (c.values?.additionalProperties ?? [:]).compactMapValues { BoardV1.plain($0) },
-                  device: c.device, from: c.sources?.additionalProperties ?? [:],
-                  groups: (c.groups ?? []).map { Group(name: $0.name ?? "", devices: $0.devices ?? []) })
+                  device: c.device.flatMap { $0.name ?? $0.id }, from: c.sources?.additionalProperties ?? [:],
+                  groups: (c.groups ?? []).map { Group(name: $0.name ?? "", devices: ($0.devices ?? []).compactMap { $0.name ?? $0.id }) })
         updatedBy = linked.member(c.updatedBy)?.handle
     }
 

@@ -166,9 +166,7 @@ extension BoardV1 {
     static func itemKey(_ id: (any TypedRef)?) -> String? { id?.number.map { "item_\($0)" } }
 
     /// The item a move or a need names, whichever level it is.
-    static func itemKey(_ r: Components.Schemas.ItemRef?) -> String? {
-        itemKey(r?.task) ?? itemKey(r?.epic) ?? itemKey(r?.project) ?? itemKey(r?.initiative)
-    }
+    static func itemKey(_ r: Components.Schemas.ItemRef?) -> String? { r?.id.flatMap(idNumber).map { "item_\($0)" } }
 
     /// The levels an item's name can be: a key (MB) a project's, a ref (MB-12) a task's or an epic's, a typed id its
     /// own, and the app's key (`item_412`) any.
@@ -183,23 +181,23 @@ extension BoardV1 {
 
     /// An item by its id (any level's, or the app's key) or its ref, as a request's TaskRef, EpicRef or ProjectRef.
     static func taskRef(_ item: String) -> Components.Schemas.TaskRef {
-        if let n = idNumber(item) { return Components.Schemas.TaskRef(id: Components.Schemas.TaskRef(n)) }
-        return Components.Schemas.TaskRef(ref: item)
+        if let n = idNumber(item) { return Components.Schemas.TaskRef(n) }
+        return Components.Schemas.TaskRef(name: item)
     }
 
     static func epicRef(_ item: String) -> Components.Schemas.EpicRef {
-        if let n = idNumber(item) { return Components.Schemas.EpicRef(id: Components.Schemas.EpicRef(n)) }
-        return Components.Schemas.EpicRef(ref: item)
+        if let n = idNumber(item) { return Components.Schemas.EpicRef(n) }
+        return Components.Schemas.EpicRef(name: item)
     }
 
     static func projectRef(_ item: String) -> Components.Schemas.ProjectRef {
-        if let n = idNumber(item) { return Components.Schemas.ProjectRef(id: Components.Schemas.ProjectRef(n)) }
-        return Components.Schemas.ProjectRef(key: item)
+        if let n = idNumber(item) { return Components.Schemas.ProjectRef(n) }
+        return Components.Schemas.ProjectRef(name: item)
     }
 
     static func initiativeId(_ item: String) -> Components.Schemas.InitiativeRef {
         if let n = idNumber(item) { return Components.Schemas.InitiativeRef(n) }
-        return Components.Schemas.InitiativeRef(value: item)
+        return Components.Schemas.InitiativeRef(name: item)
     }
 
     /// core's number in an id (`item_412`, `task_412`); a ref (MB-12) or a key has none
@@ -281,7 +279,7 @@ extension BoardV1 {
     func connectProject(key: String, name: String, source: ConnectedProject.Source, in ws: String) async throws -> ConnectedProject {
         var project = Components.Schemas.Project(key: key, work: .init(title: name))
         if case .ext(let ext, let open, let target) = source {
-            project.source = .init(_extension: ext, open: open, target: V1Models.decoded(target, as: OpenAPIObjectContainer.self))
+            project.source = .init(_extension: .init(ext), open: open, target: V1Models.decoded(target, as: OpenAPIObjectContainer.self))
         }
         switch try await client.createProject(path: .init(workspace: ws), body: .json(.init(project: project))) {
         case .created(let made):
@@ -313,7 +311,7 @@ extension BoardV1 {
     /// A project's threads, by its key: its channel's and its items' own, latest activity first, at most 500 in one page.
     func projectThreads(_ key: String, in ws: String) async throws -> [Int] {
         switch try await client.listThreads(path: .init(workspace: ws), query: .init(project: key)) {
-        case .ok(let ok): return (try ok.body.json.threads ?? []).compactMap { $0.id?.number }
+        case .ok(let ok): return (try ok.body.json.threads ?? []).compactMap { BoardV1.number($0.id) }
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -676,8 +674,8 @@ extension BoardV1 {
     private func plans(_ sprints: [Components.Schemas.SprintRef?], _ milestones: [Components.Schemas.MilestoneRef?],
                        in ws: String) async -> Plans {
         let known = BoardV1.planNames.withLock { $0[ws] } ?? Plans()
-        if sprints.contains(where: { $0?.value.map { known.sprints[$0] == nil } ?? false }) { _ = try? await self.sprints(in: ws) }
-        if milestones.contains(where: { $0?.value.map { known.milestones[$0] == nil } ?? false }) {
+        if sprints.contains(where: { $0?.id.map { known.sprints[$0] == nil } ?? false }) { _ = try? await self.sprints(in: ws) }
+        if milestones.contains(where: { $0?.id.map { known.milestones[$0] == nil } ?? false }) {
             _ = try? await self.milestones(in: ws)
         }
         return BoardV1.planNames.withLock { $0[ws] } ?? Plans()
@@ -695,7 +693,7 @@ extension BoardV1.Failure {
 
 extension BoardV1.Item {
     init?(_ t: Components.Schemas.Task, linked: Linked, plans: BoardV1.Plans = .init()) {
-        guard let n = t.id?.number else { return nil }
+        guard let n = BoardV1.number(t.id) else { return nil }
         self.init(n, level: "task", work: t.work, linked: linked)
         ref = t.ref
         rank = t.rank ?? ""
@@ -710,7 +708,7 @@ extension BoardV1.Item {
     }
 
     init?(_ e: Components.Schemas.Epic, linked: Linked, plans: BoardV1.Plans = .init()) {
-        guard let n = e.id?.number else { return nil }
+        guard let n = BoardV1.number(e.id) else { return nil }
         self.init(n, level: "epic", work: e.work, linked: linked)
         ref = e.ref
         rank = e.rank ?? ""
@@ -725,7 +723,7 @@ extension BoardV1.Item {
     }
 
     init?(_ p: Components.Schemas.Project, linked: Linked) {
-        guard let n = p.id?.number else { return nil }
+        guard let n = BoardV1.number(p.id) else { return nil }
         self.init(n, level: "project", work: p.work, linked: linked)
         ref = p.key
         rank = p.rank ?? ""
@@ -741,7 +739,7 @@ extension BoardV1.Item {
     }
 
     init?(_ i: Components.Schemas.Initiative, linked: Linked) {
-        guard let n = i.id?.number else { return nil }
+        guard let n = BoardV1.number(i.id) else { return nil }
         self.init(n, level: "initiative", work: i.work, linked: linked)
         rank = i.rank ?? ""
         goal = i.goal
@@ -793,7 +791,7 @@ extension BoardV1.Item {
 
     private static func project(_ id: Components.Schemas.ProjectRef?, _ linked: Linked) -> ItemRef? {
         guard let id else { return nil }
-        return (linked.project(id)?.key ?? id.value).map(ItemRef.init)
+        return (linked.project(id)?.key ?? id.name ?? id.id).map(ItemRef.init)
     }
 
     /// core's `progress`, by category: those with none left out, as standard JSON leaves them
@@ -808,20 +806,20 @@ extension BoardV1.Item {
 extension BoardV1.Move {
     /// A typed move, its mover by handle. A move to another project (MB-625) has no state: it says the project's key.
     init?(_ m: Components.Schemas.Move, linked: Linked) {
-        guard let id = m.id?.id, let item = BoardV1.itemKey(m.item) else { return nil }
+        guard let id = m.id, let item = BoardV1.itemKey(m.item) else { return nil }
         let toKey = linked.project(m.toProject)?.key
-        self.init(id: id, item: item, by: m.by.map { linked.member($0)?.handle ?? $0.value ?? "" },
+        self.init(id: id, item: item, by: m.by.map { linked.member($0)?.handle ?? $0.name ?? $0.id ?? "" },
                   fromState: m.fromState?.name, toState: m.toState?.name ?? toKey ?? "",
                   toCategory: BoardV1.word(m.toState?.category, "CATEGORY_") ?? "", reason: m.reason, event: m.event,
                   evidence: m.evidence, at: m.at, undoOf: m.undoOf?.id, undoneAt: m.undoneAt,
                   fromRef: m.toProject == nil ? nil : m.oldRef,
-                  toRef: m.toProject == nil ? nil : linked.task(m.item?.task)?.ref ?? toKey ?? m.toProject?.id)
+                  toRef: m.toProject == nil ? nil : linked.task(m.item)?.ref ?? toKey ?? m.toProject?.id)
     }
 }
 
 extension BoardV1.Sprint {
     init?(_ s: Components.Schemas.Sprint) {
-        guard let id = s.id?.id else { return nil }
+        guard let id = s.id else { return nil }
         self.init(id: id, name: s.name ?? "", start: BoardV1.day(s.start) ?? "", finish: BoardV1.day(s.finish) ?? "",
                   team: s.team ?? "")
     }
@@ -829,7 +827,7 @@ extension BoardV1.Sprint {
 
 extension BoardV1.Milestone {
     init?(_ m: Components.Schemas.Milestone, linked: Linked) {
-        guard let id = m.id?.id else { return nil }
+        guard let id = m.id else { return nil }
         self.init(id: id, project: linked.project(m.project)?.key ?? m.project?.id ?? "", slug: m.slug ?? "",
                   title: m.title ?? "", target: BoardV1.day(m.target), deadline: BoardV1.day(m.deadline), why: m.why,
                   body: m.body)

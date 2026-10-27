@@ -444,7 +444,7 @@ private final class PinCore: ClientTransport, @unchecked Sendable {
         let verb = method == "POST" ? path.split(separator: ":").last.map(String.init) : nil
         if verb == "pin", actWait > 0 { try await Task.sleep(for: .seconds(actWait)) }
         let sent = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        let post = ((sent?["post"] as? [String: Any])?["value"] as? String).flatMap { BoardV1.number($0) } ?? 0
+        let post = ((sent?["post"] as? [String: Any])?["id"] as? String).flatMap { BoardV1.number($0) } ?? 0
         let side = sent?["side"] as? Bool ?? false
         func reply() -> (Int, Any) {
             switch (method, verb) {

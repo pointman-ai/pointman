@@ -51,7 +51,7 @@ extension TypedJSON {
                       linked: [String: Any] = [:]) -> BoardEvent? {
         let words = kind.split(whereSeparator: { $0 == "." || $0 == "_" }).map(String.init)
         let key = (words.first ?? "") + words.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
-        var e: [String: Any] = ["id": ["value": cursor], "time": "2026-10-22T07:00:00Z", "workspace": id("ws", 1), key: payload]
+        var e: [String: Any] = ["id": cursor, "time": "2026-10-22T07:00:00Z", "workspace": id("ws", 1), key: payload]
         if let channel { e["channel"] = id("ch", channel) }
         if let thread { e["thread"] = id("thr", thread) }
         guard let page = try? BoardV1.decode(Components.Schemas.ListEventsResponse.self, from: data(["events": [e], "linked": linked]))

@@ -29,10 +29,10 @@ final class ControlSocket: CoreSocket {
 /// The node's `controlled` for air's screen pane: held for the next hour by James's MacBook Pro, or by nobody, and why.
 func controlled(holding: Bool, reason: String? = nil) -> Frame {
     let said = holding
-        ? Components.Schemas.PaneCtlFrameControlled(by: .init(device: "James's MacBook Pro", person: .init(handle: "james")),
+        ? Components.Schemas.PaneCtlFrameControlled(by: .init(device: .init(id: "dev_3", name: "James's MacBook Pro"), person: .init(id: "mem_1", name: "james")),
                                                     until: Date().addingTimeInterval(3600))
         : Components.Schemas.PaneCtlFrameControlled(reason: reason)
-    return Frame(paneCtl: .init(controlled: said, id: .init("pane_31")))
+    return Frame(paneCtl: .init(controlled: said, pane: .init("pane_31")))
 }
 
 /// A desktop to stand in for air's screen: a wallpaper, a menu bar and a window with some text.
@@ -238,7 +238,7 @@ func controlled(holding: Bool, reason: String? = nil) -> Frame {
     }
     banner.start(model: { model })
     func event(_ machine: String, until: Double?) -> BoardEvent? {   // pane.controlled, as ListEvents sends it (TYPES-11)
-        var control: [String: Any] = ["machine": ["value": machine], "extension": ["id": "screen"], "pane": ["id": "pane_31"],
+        var control: [String: Any] = ["machine": ["name": machine], "extension": ["id": "screen"], "pane": ["id": "pane_31"],
                                       "by": TypedJSON.id("mem", 9), "device": "James's iPad"]
         if let until { control["until"] = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: until)) }
         return TypedJSON.event("c1", "pane.controlled", control, linked: ["members": [TypedJSON.james]])

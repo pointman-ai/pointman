@@ -243,7 +243,7 @@ final class TrustedDevicesTests: XCTestCase {
         XCTAssertEqual(asked.map(\.method), ["POST", "DELETE"])
         XCTAssertEqual(asked.map(\.url), ["https://core.test\(Typed.v1("/me/devices/dev_3:join"))", "https://core.test\(Typed.v1("/me/devices/dev_3"))"])
         XCTAssertEqual(asked.map(\.auth), ["Bearer tok", "Bearer tok"])
-        XCTAssertEqual(asked[0].body, .object(["device": .object(["value": .string("dev_3")]),
+        XCTAssertEqual(asked[0].body, .object(["device": .object(["id": .string("dev_3")]),
                                                "signed": .object(["device": .string("CA7B-1CD5-F5D4-94AD"), "payload": .string("{}"),
                                                                   "signature": .string("sig")])]))
         XCTAssertNil(asked[1].body)

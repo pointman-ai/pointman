@@ -466,7 +466,7 @@ final class TerminalTests: XCTestCase {
         XCTAssertTrue(back["handle"] is NSNull, "null takes it back")
         XCTAssertFalse(wire.sent.contains { $0.termCtl?.driver != nil }, "never in the clear")
 
-        wire.push(TermFrame.control("term_13", .init(driver: .init(agent: .init(handle: "panels"), mode: "DRIVER_MODE_TYPE",
+        wire.push(TermFrame.control("term_13", .init(driver: .init(agent: .init(id: "mem_9", name: "panels"), mode: "DRIVER_MODE_TYPE",
                                                                     until: Date(timeIntervalSince1970: 1791344400)))))
         try await waitFor { session.driver != nil }
         XCTAssertEqual(session.driver, TerminalDriver(handle: "panels", until: Date(timeIntervalSince1970: 1791344400), mode: .type))
@@ -588,7 +588,7 @@ final class TerminalTests: XCTestCase {
         first.close()                                                   // the stream drops; back after 1 s
         try await waitFor({ second.sent.contains { $0.termCtl?.reattach != nil } }, seconds: 4)
         let ask = try XCTUnwrap(second.sent.first { $0.termCtl?.reattach != nil })
-        XCTAssertEqual(ask.termCtl?.id?.id, "term_21")
+        XCTAssertEqual(ask.termCtl?.terminal?.id, "term_21")
         session.send(Data("ls\r".utf8))
         XCTAssertFalse(second.sent.contains { $0.term != nil }, "typing waits for the node's word")
 

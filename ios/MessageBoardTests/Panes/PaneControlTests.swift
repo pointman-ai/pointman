@@ -78,7 +78,7 @@ final class PaneControlTests: XCTestCase {
 
     func testEachInputAsItGoes() {
         func j(_ e: RemoteEvent) -> String {
-            PaneFrames.eventText(Frame(pane: .init(id: .init("pane_31"), input: e.typed))) ?? ""
+            PaneFrames.eventText(Frame(pane: .init(input: e.typed, pane: .init("pane_31")))) ?? ""
         }
         XCTAssertEqual(j(.pointer(x: 0.25, y: 0.5, phase: .move)), #"{"kind":"pointer","phase":"move","x":0.25,"y":0.5}"#)
         XCTAssertEqual(j(.pointer(x: 0.123456, y: 0.987654, phase: .down, button: .left, clicks: 2)),
@@ -221,7 +221,7 @@ final class PaneControlTests: XCTestCase {
         XCTAssertEqual(link.events, [#"{"chars":"a","code":0,"kind":"key","mods":["shift"],"phase":"down"}"#, #"{"kind":"text","text":"hi"}"#])
         let inputs = link.frames.compactMap(\.pane).filter { $0.input != nil }
         XCTAssertEqual(inputs.count, 2, "pane inputs, through core")
-        XCTAssertEqual(inputs.map(\.id?.id), ["pane_31", "pane_31"])
+        XCTAssertEqual(inputs.map { $0.pane?.id }, ["pane_31", "pane_31"])
         XCTAssertEqual(inputs.map { StreamFrames.number($0.seq) }, [0, 1], "this side's seq")
 
         // the extension says no: off, and why

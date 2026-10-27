@@ -32,7 +32,7 @@ import SwiftUI
     }
     // the typed calls' answers (TYPES-11): posts by their ids, the root's side thread in its activity, the people in Linked
     @Sendable func out(_ id: Int) -> [String: Any] {
-        var p: [String: Any] = ["id": ["id": "post_\(id)"], "thread": ["id": "thr_110"], "author": ["value": id == 1100 ? "mem_9" : "mem_6"],
+        var p: [String: Any] = ["id": ["id": "post_\(id)"], "thread": ["id": "thr_110"], "author": ["id": id == 1100 ? "mem_9" : "mem_6"],
                                 "createdAt": ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: now - 3_600 + Double(id - 1100) * 60)),
                                 "blocks": [["text": ["markdown": id == 1100 ? rootText : "Reply \(id - 1100) in the side thread."]]]]
         if id != 1100 { p["sideOf"] = ["id": "post_1100"]; p["replyTo"] = ["id": "post_1100"] }

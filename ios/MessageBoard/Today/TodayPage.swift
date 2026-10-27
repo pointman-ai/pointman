@@ -175,7 +175,7 @@ extension TodayOffer {
 
 extension Todo {
     init?(_ t: Components.Schemas.Todo) {
-        guard let id = t.id?.id else { return nil }
+        guard let id = t.id else { return nil }
         self.init(id: id, text: t.text ?? "", link: t.link, position: t.position ?? 0,
                   createdAt: t.createdAt.map(Self.stamp) ?? "", doneAt: t.doneAt.map(Self.stamp))
     }

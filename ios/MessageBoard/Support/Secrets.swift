@@ -135,15 +135,15 @@ enum VaultWrite {
 
     static func store(_ draft: SecretDraft, api: API, ws: String, wire: Wire = .shared) async throws -> Made {
         let v1 = wire === Wire.shared ? BoardV1(api) : BoardV1(base: api.baseURL, token: api.token, transport: H3Transport(wire: wire))
-        let ask = Components.Schemas.CreateSecretVersionRequest(access: draft.access.isEmpty ? nil : draft.access.map { .init(handle: $0) },
-                                                               request: draft.request.map { .init($0) }, secret: draft.name,
+        let ask = Components.Schemas.CreateSecretVersionRequest(access: draft.access.isEmpty ? nil : draft.access.map { .init($0) },
+                                                               request: draft.request.map { .init($0) }, secret: .init(draft.name),
                                                                thread: draft.thread.map { .init($0) })
         let made: Made = try await said(missing: "This board can't take secrets from the app yet.") {
             switch try await v1.client.createSecretVersion(path: .init(workspace: ws, secret: draft.name), body: .json(ask)) {
             case .created(let made):
                 let got = try made.body.json
-                guard let id = got.secretVersion?.id?.id else { throw BoardV1.Failure.answer("secret version") }
-                return Made(id: id, item: got.secretVersion?.secret,
+                guard let id = got.secretVersion?.id else { throw BoardV1.Failure.answer("secret version") }
+                return Made(id: id, item: got.secretVersion?.secret?.id,
                             version: got.secretVersion?.version.map(Int.init),
                             sealTo: (got.sealTo ?? []).compactMap { t in
                                 guard let machine = MachineNames.shared.key(t.machine), let key = t.key else { return nil }
@@ -157,9 +157,9 @@ enum VaultWrite {
         let seals = try made.sealTo.map {
             Components.Schemas.Seal(machine: .init($0.machine), sealed: try VaultSeal.seal(payload, to: $0.key, secret: number))
         }
-        let body = Components.Schemas.SealSecretVersionRequest(seals: seals, secret: draft.name, secretVersion: .init(made.id))
+        let body = Components.Schemas.SealSecretVersionRequest(seals: seals, secret: .init(draft.name), secretVersion: .init(made.id))
         try await said(missing: "This board can't take secrets from the app yet.") {
-            switch try await v1.client.sealSecretVersion(path: .init(workspace: ws, secret: draft.name, secretVersion: made.id),
+            switch try await v1.client.sealSecretVersion(path: .init(workspace: ws, secret: .init(draft.name), secretVersion: made.id),
                                                          body: .json(body)) {
             case .ok: return
             case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)

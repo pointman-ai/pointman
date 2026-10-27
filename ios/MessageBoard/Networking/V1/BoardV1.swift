@@ -576,7 +576,7 @@ struct BoardV1 {
             case .ok(let ok):
                 let page = try ok.body.json
                 return ((page.installations ?? []).map {
-                    GitHubInstallation(id: $0.id?.id ?? "", account: $0.account ?? "", accountKind: BoardV1.word($0.accountKind, "ACCOUNT_KIND_"),
+                    GitHubInstallation(id: $0.id ?? "", account: $0.account ?? "", accountKind: BoardV1.word($0.accountKind, "ACCOUNT_KIND_"),
                                        repos: BoardV1.word($0.repos, "REPOS_") ?? "selected", suspended: $0.suspended ?? false)
                 }, page.page?.next)
             case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -674,14 +674,14 @@ struct BoardV1 {
 
 extension BoardV1.App {
     init(_ a: Components.Schemas.App) {
-        self.init(id: a.id?.id ?? "", name: a.name ?? "", current: a.current ?? false, device: a.device ?? false,
+        self.init(id: a.id ?? "", name: a.name ?? "", current: a.current ?? false, device: a.device ?? false,
                   lastUsedAt: BoardV1.seconds(a.lastUsedAt))
     }
 }
 
 extension BoardV1.GitHubFollow {
     init(_ f: Components.Schemas.GithubFollow) {
-        self.init(id: f.id?.id ?? "", channel: f.channel.id ?? "", repo: f.repo ?? "")
+        self.init(id: f.id ?? "", channel: f.channel.id ?? "", repo: f.repo ?? "")
     }
 }
 
@@ -873,7 +873,7 @@ extension BoardV1.Agent {
     /// core's Agent; nil without a handle. Who edited it last comes from the response's members.
     init?(_ a: Components.Schemas.Agent?, linked: Linked) {
         guard let a, let handle = a.handle else { return nil }
-        self.init(id: a.id?.id ?? "", handle: handle, name: a.name ?? handle, description: a.description,
+        self.init(id: a.id ?? "", handle: handle, name: a.name ?? handle, description: a.description,
                   machine: MachineNames.shared.key(a.machine), folder: a.folder, client: BoardV1.word(a.client, "CLIENT_"), model: a.model,
                   mcp: BoardV1.word(a.tools, "TOOLS_"), resident: a.resident,
                   limits: a.limits.map { l in
@@ -913,7 +913,7 @@ extension BoardV1.AgentChanges {
         set(profile, "profile") { a.profile = .init($0) }
         set(voice, "voice") { a.voice = $0 }
         set(voiceSpeed, "voiceSpeed") { a.voiceSpeed = $0 }
-        return .init(agent: .init(handle: handle), changes: a, updateMask: mask.joined(separator: ","))
+        return .init(agent: .init(handle), changes: a, updateMask: mask.joined(separator: ","))
     }
 }
 
@@ -946,13 +946,13 @@ extension BoardV1 {
 
 extension BoardV1.Me {
     init(_ m: Components.Schemas.Me) {
-        self.init(id: m.id?.id ?? "", handle: m.handle ?? "", name: m.name ?? "", kind: BoardV1.word(m.kind, "KIND_") ?? "person",
+        self.init(id: m.id ?? "", handle: m.handle ?? "", name: m.name ?? "", kind: BoardV1.word(m.kind, "KIND_") ?? "person",
                   description: m.description, avatarUrl: m.avatarUrl, workspaces: (m.workspaces ?? []).map(BoardV1.Workspace.init))
     }
 }
 
 extension BoardV1.Workspace {
     init(_ w: Components.Schemas.Workspace) {
-        self.init(id: w.id?.id ?? "", name: w.name ?? "", role: BoardV1.word(w.role, "ROLE_") ?? "member", slug: w.slug ?? "")
+        self.init(id: w.id ?? "", name: w.name ?? "", role: BoardV1.word(w.role, "ROLE_") ?? "member", slug: w.slug ?? "")
     }
 }

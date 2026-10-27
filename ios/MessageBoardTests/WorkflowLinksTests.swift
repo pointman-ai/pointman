@@ -85,7 +85,7 @@ final class WorkflowLinksTests: XCTestCase {
                           "state": "STATE_WAITING", "at": "2026-10-26T14:06:00Z"}]}
         """#.utf8))
         let l = Linked(linked)
-        XCTAssertEqual(l.workflow(.init(value: "flow_12"))?.title, "Canary")
+        XCTAssertEqual(l.workflow(.init("flow_12"))?.title, "Canary")
         XCTAssertEqual(l.workflowRuns["flowrun_3"]?.workflow?.id, "flow_12")
         let ref = try BoardV1.decode(Components.Schemas.TextRef.self, from: Data(#"""
         {"start": 7, "end": 14, "written": "flow_12", "object": {"workflow": {"id": "flow_12"}}, "state": "STATE_OPEN"}

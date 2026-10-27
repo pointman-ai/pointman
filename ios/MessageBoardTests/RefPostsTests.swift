@@ -149,7 +149,7 @@ final class RefPostsTests: XCTestCase {
                 let items: [[String: Any]] = [["post": Typed.id("post", 1601), "thread": Typed.id("thr", 160)],
                                               ["post": Typed.id("post", 1700), "thread": Typed.id("thr", 170), "sideOf": Typed.id("post", 1650)]]
                 return (200, Typed.json(["unreadMentions": items.filter {
-                    !path.contains("thread=thr_170") || ($0["thread"] as? [String: Any])?["value"] as? String == "thr_170"
+                    !path.contains("thread=thr_170") || ($0["thread"] as? [String: Any])?["id"] as? String == "thr_170"
                 }]))
             }
             return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))

@@ -12,7 +12,7 @@ enum TypedBlocks {
     static func dict(_ b: Block, linked: Linked = .none) -> JSONValue? {
         var out: [String: JSONValue] = [:]
         // its id: the name a Today section or a panel gives it, else core's own (a post's blocks have only that: MB-633)
-        let key = b.name ?? b.id?.id
+        let key = b.name ?? b.id
         func put(_ type: String, _ fields: [String: JSONValue?]) {
             out["type"] = .string(type)
             if let key { out["id"] = .string(key) }
@@ -110,7 +110,7 @@ enum TypedBlocks {
         let spans: [JSONValue] = (v.spans ?? []).map { sp in
             var x = compact(["id": .string(sp.id ?? ""), "parent": sp.parent.map(JSONValue.string), "kind": word(sp.kind, "KIND_"),
                              "name": .string(sp.name ?? ""), "start_ms": count(sp.startMs) ?? .number(0), "state": word(sp.state, "STATE_"),
-                             "agent": sp.agent?.handle.map(JSONValue.string)])
+                             "agent": sp.agent?.name.map(JSONValue.string)])
             for (key, text) in [("detail", sp.detail), ("model", sp.model), ("service", sp.service), ("input", sp.input),
                                 ("output", sp.output)] {
                 if let text { x[key] = .string(text) }
@@ -133,8 +133,8 @@ enum TypedBlocks {
             .object(compact(["id": .string(r.id ?? ""), "thread": .number(Double(r.thread?.number ?? 0)), "title": .string(r.title ?? ""),
                              "state": word(r.state, "STATE_"), "start": r.start.map { JSONValue.string(stamp($0)) },
                              "end": r.end.map { JSONValue.string(stamp($0)) },
-                             "agents": .array((r.agents ?? []).compactMap { $0.handle.map(JSONValue.string) }),
-                             "machines": .array((r.machines ?? []).compactMap { $0.value.map(JSONValue.string) }),
+                             "agents": .array((r.agents ?? []).compactMap { $0.name.map(JSONValue.string) }),
+                             "machines": .array((r.machines ?? []).compactMap { MachineNames.shared.key($0).map(JSONValue.string) }),
                              "totals": totals(r.totals)]))
         }
         return ["days": .number(Double(v.days ?? 0)), "more": .bool(v.more ?? false), "loading": .bool(v.loading ?? false),

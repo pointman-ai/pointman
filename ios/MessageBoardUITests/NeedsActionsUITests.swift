@@ -100,7 +100,7 @@ final class NeedsActionsUITests: XCTestCase {
 
     /// The ids of the records core lists for you now (ListNeedRecords).
     private func records(_ server: String, _ token: String) -> [String] {
-        get(server + "/v1/workspaces/ws_1/needRecords", token, "needRecords").compactMap { ($0["id"] as? [String: Any])?["value"] as? String }
+        get(server + "/v1/workspaces/ws_1/needRecords", token, "needRecords").compactMap { $0["id"] as? String }
     }
 
     /// A list core answers, from its answer's `key`.

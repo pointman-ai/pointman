@@ -233,12 +233,12 @@ enum TermKey: String, CaseIterable, Identifiable {
 /// `termCtl`, its controls (opened, closed, resize, keys, close…), each by the terminal's id.
 enum TermFrame {
     static func term(_ id: String, seq: UInt64, data: String) -> Frame {
-        Frame(term: .init(data: data, id: .init(value: id), seq: StreamFrames.text(seq)))
+        Frame(term: .init(data: data, seq: StreamFrames.text(seq), terminal: .init(id)))
     }
 
     static func control(_ id: String, _ ctl: Components.Schemas.TermCtlFrame) -> Frame {
         var ctl = ctl
-        ctl.id = .init(value: id)
+        ctl.terminal = .init(id)
         return Frame(termCtl: ctl)
     }
 
@@ -850,10 +850,10 @@ final class TerminalSession: Identifiable {
 
     /// A terminal's frame from core: this one's only.
     private func take(_ frame: Frame, for id: String) {
-        if let term = frame.term, term.id?.id == id {
+        if let term = frame.term, term.terminal?.id == id {
             guard let seq = StreamFrames.number(term.seq), let data = term.data else { return }
             take(FromNode(seq: seq, data: data))
-        } else if let ctl = frame.termCtl, ctl.id?.id == id {
+        } else if let ctl = frame.termCtl, ctl.terminal?.id == id {
             take(ctl)
         }
     }
@@ -886,7 +886,7 @@ final class TerminalSession: Identifiable {
         if let r = ctl.resumed, let n = r.epoch, let epoch = UInt32(exactly: n) { resumed(epoch, screen: r.screen == true) }
         if let d = ctl.driver {                           // the node's word on who types: set, renewed, gone
             let mode = BoardV1.word(d.mode, "DRIVER_MODE_").flatMap(TerminalDriver.Mode.init) ?? .type
-            driver = d.agent?.handle.flatMap { h in d.until.map { TerminalDriver(handle: h, until: $0, mode: mode) } }
+            driver = d.agent?.name.flatMap { h in d.until.map { TerminalDriver(handle: h, until: $0, mode: mode) } }
             return
         }
         if outsideApp != nil {
@@ -1257,10 +1257,10 @@ final class TerminalSession: Identifiable {
     /// A frame from attach, for the node through core: this terminal's only, `term` and `termCtl`.
     func fromOutside(_ frame: Frame) {
         guard phase.isOpen, outside != nil, let id = terminalID else { return }
-        if let term = frame.term, term.id?.id == id {
+        if let term = frame.term, term.terminal?.id == id {
             if let seq = StreamFrames.number(term.seq) { outsideSeq = max(outsideSeq ?? seq, seq) }
             put(frame)
-        } else if let ctl = frame.termCtl, ctl.id?.id == id {
+        } else if let ctl = frame.termCtl, ctl.terminal?.id == id {
             if ctl.close != nil {
                 if let line = DirectLine.line(frame) { link?.send(line) }
                 socket?.send(frame)                      // core's too, so it records it

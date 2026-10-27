@@ -34,7 +34,7 @@ final class NeedsRecordsTests: XCTestCase {
     private var coreList: [Any] {
         ((try? JSONSerialization.jsonObject(with: Data(Self.typed.utf8))) as? [String: Any])?["needRecords"] as? [Any] ?? []
     }
-    private func id(_ record: Any) -> String? { ((record as? [String: Any])?["id"] as? [String: Any])?["value"] as? String }
+    private func id(_ record: Any) -> String? { (record as? [String: Any])?["id"] as? String }
 
     /// core's records without the one with this id, as JSON
     private func coreJSON(without id: String) -> String {

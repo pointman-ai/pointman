@@ -19,12 +19,12 @@ extension BoardV1 {
         if subject.hasPrefix("thr_") {
             body.thread = .init(subject)
         } else if let n = Self.number(subject), subject.hasPrefix("item_") {
-            body.task = .init(id: .init(n))
+            body.task = .init(n)
         } else {
-            body.task = .init(ref: subject)
+            body.task = .init(name: subject)
         }
         switch try await client.createEngagement(path: .init(workspace: ws), body: .json(body)) {
-        case .created(let made): return try (try made.body.json.engagement?.id?.id).orThrow()
+        case .created(let made): return try (try made.body.json.engagement?.id).orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }

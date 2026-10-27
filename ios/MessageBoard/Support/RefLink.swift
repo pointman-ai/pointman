@@ -568,7 +568,7 @@ extension AppModel {
         case .job(let id):
             place(of: "job", id, go: go) { v1, ws in
                 guard case .ok(let ok) = try await v1.client.getJob(path: .init(workspace: ws, job: id)),
-                      let machine = try ok.body.json.job?.MachineNames.shared.key(machine) else { return nil }
+                      let machine = MachineNames.shared.key(try ok.body.json.job?.machine) else { return nil }
                 return .machine(machine)
             }
         case .pane(let id):
@@ -676,8 +676,8 @@ struct PostRef: Hashable, Sendable {
 /// better (a thread's title, @names bold); workflows stay MB-657's (WorkflowRefs).
 enum PostRefs {
     /// A post's references in its first text block (its body), from its activity's refs and what's linked.
-    static func of(_ refs: [Components.Schemas.TextRef]?, block: Components.Schemas.BlockRef?, linked: Linked) -> [PostRef] {
-        (refs ?? []).filter { block == nil || $0.block == nil || $0.block == block }.compactMap { ref($0, linked: linked) }
+    static func of(_ refs: [Components.Schemas.TextRef]?, block: String?, linked: Linked) -> [PostRef] {
+        (refs ?? []).filter { block == nil || $0.block?.id == nil || $0.block?.id == block }.compactMap { ref($0, linked: linked) }
     }
 
     /// One of core's references as a link with its look; nil for the kinds the apps' passes draw, for what you can't see,
@@ -703,7 +703,7 @@ enum PostRefs {
         let l = linked.refs
         func first<T>(_ list: [T]?, _ id: (T) -> String?, _ value: String) -> T? { list?.first { id($0) == value } }
         if o.project != nil, let key = linked.project(o.project)?.key {
-            let archived = first(l?.projects, { $0.id?.id }, o.project?.id ?? "")?.archived == true
+            let archived = first(l?.projects, { $0.id }, o.project?.id ?? "")?.archived == true
             return made(Ref.project(key), .project, key, archived ? "archived" : state)
         }
         if let id = MachineNames.shared.key(o.machine) {        // kept by its id, shown by its name (TYPES-20)
@@ -711,37 +711,37 @@ enum PostRefs {
             return made(Ref.machine(id), .machine, MachineNames.shared.name(id), m?.online.map { $0 ? "online" : "offline" })
         }
         if let id = o.run?.id {
-            let run = first(l?.runs, { $0.id?.id }, id)
+            let run = first(l?.runs, { $0.id }, id)
             return made(Ref.run(id), .run, r.label ?? written, States.run(run?.state))
         }
         // the kinds MB-659 adds, each by its proto id and with its resource's own state
         if let id = o._extension?.id {
-            let e = first(l?.extensions, { $0.id?.id }, id)
+            let e = first(l?.extensions, { $0.id }, id)
             return made(Ref.ext(id), .ext, e?.name ?? r.label ?? written, States.ext(e))
         }
         if let id = o.pane?.id {
-            let p = first(l?.panes, { $0.id?.id }, id)
+            let p = first(l?.panes, { $0.id }, id)
             return made(Ref.pane(id), .pane, p?.title ?? r.label ?? written, BoardV1.word(p?.state, "STATE_"))
         }
         if let id = o.call?.id {
-            let c = first(l?.calls, { $0.id?.id }, id)
+            let c = first(l?.calls, { $0.id }, id)
             let live = c?.state == "STATE_LIVE", n = c?.members?.count ?? 0
             return made(Ref.call(id), .call, live && n > 0 ? "Call · \(n) in" : r.label ?? written, BoardV1.word(c?.state, "STATE_"))
         }
         if let id = o.job?.id {
-            let j = first(l?.jobs, { $0.id?.id }, id)
+            let j = first(l?.jobs, { $0.id }, id)
             return made(Ref.job(id), .job, j?.kind ?? r.label ?? written, States.job(j?.state))
         }
         if let id = o.approval?.id {
-            let a = first(l?.approvals, { $0.id?.id }, id)
+            let a = first(l?.approvals, { $0.id }, id)
             return made(Ref.approval(id), .approval, a?.summary ?? r.label ?? written, States.approval(a?.state))
         }
         if let path = o.needRecord?.id {
-            let n = first(l?.needRecords, { $0.id?.id }, path)
+            let n = first(l?.needRecords, { $0.id }, path)
             return made(Ref.needs(path), .needs, n?.title ?? r.label ?? written, States.needs(n))
         }
         if let id = o.terminal?.id {
-            let t = first(l?.terminals, { $0.id?.id }, id)
+            let t = first(l?.terminals, { $0.id }, id)
             return made(Ref.terminal(id), .terminal, r.label ?? written, t?.live.map { $0 ? "live" : "ended" })
         }
         if let s = o.secret, let key = s.id ?? s.name {      // a name only, never a value; kept by its id (TYPES-20)

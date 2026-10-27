@@ -111,7 +111,7 @@ extension BoardEvent {
     /// A typed event as the apps act on it, with the page's Linked; nil for one without an id, or of a kind this app
     /// doesn't know.
     init?(_ e: TypedEvent, linked: Linked) {
-        guard let cursor = e.id?.id, let type = Self.kind(of: e) else { return nil }
+        guard let cursor = e.id, let type = Self.kind(of: e) else { return nil }
         let held = (e.threadArchived?.thread ?? e.threadRestored?.thread).flatMap { V1Models.thread($0, linked: linked) }   // MB-638
         let call = (e.callStarted?.call ?? e.callUpdated?.call ?? e.callEnded?.call).flatMap(CallState.init)   // VOICE-16
         self.init(type: type, cursor: cursor, channel: e.channel?.number ?? held?.channelId,
@@ -157,12 +157,12 @@ extension BoardEvent {
         if let p = e.pinRemoved { postId = p.post?.number }
         if let p = e.channelUpdated { channelInfo = p.channel.flatMap { V1Models.channel($0, linked: linked, me: Directory.shared.me) } }
         if let p = e.channelRestored { channelInfo = p.channel.flatMap { V1Models.channel($0, linked: linked, me: Directory.shared.me) } }
-        if let p = e.memberCreated { member = p.member.map { V1Models.member($0) } }
-        if let p = e.memberUpdated { member = p.member.map { V1Models.member($0) } }
+        if let p = e.memberCreated { member = p.now.map { V1Models.member($0) } }
+        if let p = e.memberUpdated { member = p.now.map { V1Models.member($0) } }
         if let p = e.runUpdated { run = p.run.flatMap { V1Models.run($0, linked: linked) } }
         if let p = e.jobUpdated { job = p.job.flatMap { V1Models.job($0, linked: linked) } }
         if let p = e.agentUpdated { agent = p.agent.flatMap { BoardV1.Agent($0, linked: linked) } }
-        if let p = e.nodeUpdated { node = p.node.flatMap(Nodes.node) }
+        if let p = e.nodeUpdated { node = p.now.flatMap(Nodes.node) }
         for p in [e.itemCreated.map { ($0.task, $0.epic, $0.project, $0.initiative) },
                   e.itemUpdated.map { ($0.task, $0.epic, $0.project, $0.initiative) },
                   e.itemMoved.map { ($0.task, $0.epic, $0.project, $0.initiative) }].compactMap({ $0 }) {
@@ -183,7 +183,7 @@ extension BoardEvent {
         if let p = e.configUpdated { config = p.config.map { AppConfig($0, linked: linked) } }
         if let p = e.paneControlled {
             paneControl = PaneControl(machine: MachineNames.shared.key(p.machine), pane: p.pane?.id, ext: p._extension?.id,
-                                      person: linked.member(p.by)?.handle, device: p.device, until: BoardV1.seconds(p.until))
+                                      person: linked.member(p.by)?.handle, device: p.device?.name, until: BoardV1.seconds(p.until))
         }
     }
 }

@@ -113,9 +113,9 @@ enum Nodes {
         guard let name = n.name else { return nil }
         let via = BoardV1.word(n.via, "VIA_") ?? "http", stream = via == "stream"
         let extensions = n.extensions?.compactMap { e -> NodeExtension? in
-            guard let id = e.id?.id else { return nil }
+            guard let id = e.id else { return nil }
             let forms = e.credentials?.compactMap { c -> CredentialForm? in
-                guard let form = c.id, let title = c.title, let item = c.item else { return nil }
+                guard let form = c.id, let title = c.title, let item = c.secret.flatMap({ $0.id ?? $0.name }) else { return nil }   // its secret, by id (TYPES-20)
                 return CredentialForm(id: form, title: title, help: c.help, item: item, value: c.value, placeholder: c.placeholder,
                                       needed: c.needed.map(Int.init), have: c.have.map(Int.init), signIn: c.signIn)
             }

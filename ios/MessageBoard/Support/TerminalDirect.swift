@@ -114,10 +114,10 @@ enum DirectLine {
     /// A frame as its path's line: a terminal's bytes, or a control the app sends (resize, keys, close). nil for any
     /// other, which only core takes.
     static func line(_ frame: Frame) -> [String: Any]? {
-        if let t = frame.term, let id = t.id?.id, let seq = StreamFrames.number(t.seq) {
+        if let t = frame.term, let id = t.terminal?.id, let seq = StreamFrames.number(t.seq) {
             return ["t": "term", "id": id, "seq": seq, "data": t.data ?? ""]
         }
-        guard let c = frame.termCtl, let id = c.id?.id else { return nil }
+        guard let c = frame.termCtl, let id = c.terminal?.id else { return nil }
         var line: [String: Any] = ["t": "term_ctl", "id": id]
         if let r = c.resize {
             line["op"] = "resize"

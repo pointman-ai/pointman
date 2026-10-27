@@ -20,7 +20,7 @@ final class NeedsRecordsRaceTests: XCTestCase {
     private var coreList: [Any] {
         ((try? JSONSerialization.jsonObject(with: Data(NeedsRecordsTests.typed.utf8))) as? [String: Any])?["needRecords"] as? [Any] ?? []
     }
-    private func id(_ record: Any) -> String? { ((record as? [String: Any])?["id"] as? [String: Any])?["value"] as? String }
+    private func id(_ record: Any) -> String? { (record as? [String: Any])?["id"] as? String }
 
     /// DiskCache writes on its own queue: what's on disk once it has caught up (or 2 s on)
     private func cached(_ api: API?, has id: String) async throws -> [String] {
@@ -124,7 +124,7 @@ final class NeedsRecordsRaceTests: XCTestCase {
     /// A page of needs_you.changed with these records, as ListEvents answers
     private func page(_ records: [Any], next: String) -> String {
         let event = Typed.event(next, "needs_you.changed", ["records": records])
-        return String(decoding: Typed.json(["events": [event], "next": ["value": next]]), as: UTF8.self)
+        return String(decoding: Typed.json(["events": [event], "next": ["id": next]]), as: UTF8.self)
     }
 
     private func until(_ what: String, seconds: Double = 5, _ done: () -> Bool) async throws {

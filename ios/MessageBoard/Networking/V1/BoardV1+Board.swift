@@ -62,7 +62,7 @@ extension BoardV1 {
 
     /// The DM with these people, made the first time.
     func openDM(with handles: [String], in ws: String) async throws -> (TypedChannel, Linked) {
-        let body = Components.Schemas.OpenDmRequest(members: handles.map { .init(handle: $0) })
+        let body = Components.Schemas.OpenDmRequest(members: handles.map { .init($0) })
         switch try await client.openDm(path: .init(workspace: ws), body: .json(body)) {
         case .ok(let ok): return try Self.channel(ok.body.json.channel, ok.body.json.linked)
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -467,8 +467,8 @@ extension BoardV1 {
         switch kind {
         case "publish":
             member = kind
-            for (key, typed, prefix) in [("channel_id", "channelId", "ch"), ("thread_id", "threadId", "thr")] {
-                if let n = fields.removeValue(forKey: key)?.int { fields[typed] = .object(["value": .string("\(prefix)_\(n)")]) }
+            for (key, typed, prefix) in [("channel_id", "channel", "ch"), ("thread_id", "thread", "thr")] {
+                if let n = fields.removeValue(forKey: key)?.int { fields[typed] = .object(["id": .string("\(prefix)_\(n)")]) }
             }
         case "rescan":
             member = kind
@@ -524,14 +524,14 @@ extension BoardV1 {
 
     /// Revokes a secret everywhere; gives the machines it was saved on.
     func revoke(_ name: String, in ws: String) async throws -> [String] {
-        switch try await client.revokeSecret(path: .init(workspace: ws, secret: name), body: .json(.init(secret: name))) {
+        switch try await client.revokeSecret(path: .init(workspace: ws, secret: name), body: .json(.init(secret: .init(name)))) {
         case .ok(let ok): return try ok.body.json.saved ?? []
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
 
     func removeAccess(to name: String, from handle: String, in ws: String) async throws -> VaultItem {
-        let body = Components.Schemas.UpdateSecretRequest(accessRemove: [.init(handle: handle)], secret: name)
+        let body = Components.Schemas.UpdateSecretRequest(accessRemove: [.init(handle)], secret: .init(name))
         switch try await client.updateSecret(path: .init(workspace: ws, secret: name), body: .json(body)) {
         case .ok(let ok):
             let got = try ok.body.json

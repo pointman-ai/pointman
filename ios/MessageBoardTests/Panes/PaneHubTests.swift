@@ -238,7 +238,7 @@ final class PaneHubTests: XCTestCase {
         _ = try await hub.open(Self.other)
         let held = sockets[0].sent.compactMap(\.panesHeld)
         XCTAssertEqual(held.count, 1, "once per stream")
-        XCTAssertEqual(held.first?.ids?.map(\.value), ["pane_1"], "told after the first open answered, not before")
+        XCTAssertEqual(held.first?.ids?.map(\.id), ["pane_1"], "told after the first open answered, not before")
         hub.close(a)
     }
 

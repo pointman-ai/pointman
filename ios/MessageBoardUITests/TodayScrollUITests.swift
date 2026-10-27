@@ -172,11 +172,11 @@ final class TodayScrollUITests: XCTestCase {
         let me = (call(server, token, "GET", "/v1/me") as? [String: Any])?["me"] as? [String: Any]
         let handle = me?["handle"] as? String ?? "james"
         let channels = (call(server, token, "GET", "/v1/workspaces/ws_1/channels?limit=200") as? [String: Any])?["channels"] as? [[String: Any]] ?? []
-        let general = ((channels.first { $0["name"] as? String == "general" } ?? channels.first)?["id"] as? [String: Any])?["value"] as? String ?? "ch_1"
+        let general = (channels.first { $0["name"] as? String == "general" } ?? channels.first)?["id"] as? String ?? "ch_1"
         let asked = waiting(server, token: token).count, build = Int(Date().timeIntervalSince1970) % 1000
         for n in asked..<max(3, asked) {      // each its own build number, so a card's text names one post
             _ = call(server, agent, "POST", "/v1/workspaces/ws_1/threads",
-                     ["channel": ["value": general], "title": "Build \(build + n) for review",
+                     ["channel": ["id": general], "title": "Build \(build + n) for review",
                       "blocks": [["text": ["markdown": "@\(handle) can you look at build \(build + n) before I ship it?"]]]])
         }
         let have = Set(open(server, token: token).map(\.text))
@@ -186,11 +186,11 @@ final class TodayScrollUITests: XCTestCase {
         return open(server, token: token).filter { $0.text.hasPrefix("Scroll todo ") }
     }
 
-    /// Your open todos, as core lists them (ListTodos: each id its own message, `{"value": "todo_12"}`).
+    /// Your open todos, as core lists them (ListTodos: each id its own message, `{"id": "todo_12"}`).
     private func open(_ server: String, token: String) -> [Todo] {
         let day = call(server, token, "GET", "/v1/me/todos?tz=\(TimeZone.current.identifier)") as? [String: Any]
         return (day?["open"] as? [[String: Any]] ?? []).compactMap { t in
-            guard let id = (t["id"] as? [String: Any])?["value"] as? String, let text = t["text"] as? String else { return nil }
+            guard let id = t["id"] as? String, let text = t["text"] as? String else { return nil }
             return Todo(id: id, text: text)
         }
     }
@@ -199,7 +199,7 @@ final class TodayScrollUITests: XCTestCase {
     private func waiting(_ server: String, token: String) -> [(id: String, text: String)] {
         let items = (call(server, token, "GET", "/v1/workspaces/ws_1/needsYou") as? [String: Any])?["items"] as? [[String: Any]] ?? []
         return items.compactMap { item in
-            guard let post = item["post"] as? [String: Any], let id = (post["id"] as? [String: Any])?["value"] as? String,
+            guard let post = item["post"] as? [String: Any], let id = post["id"] as? String,
                   let text = (post["blocks"] as? [[String: Any]] ?? []).lazy.compactMap({ ($0["text"] as? [String: Any])?["markdown"] as? String }).first
             else { return nil }
             return (id, text)

@@ -42,7 +42,7 @@ final class PaneSessionTests: XCTestCase {
         XCTAssertNil(link.frames[0].pane?.seq, "seq 0 is left out")
         XCTAssertEqual(link.frames[1].pane?.seq, "1")
         XCTAssertEqual(link.frames[1].pane?.input?.kind, "select")
-        XCTAssertEqual(link.frames[1].pane?.id?.id, "pane_12")
+        XCTAssertEqual(link.frames[1].pane?.pane?.id, "pane_12")
     }
 
     func testOldSeqAndOtherPanesAreDropped() {

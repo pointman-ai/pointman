@@ -579,7 +579,7 @@ final class UpgradeCardTests: XCTestCase {
         var answer = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         var fields = try XCTUnwrap(answer["approval"] as? [String: Any])
         fields["expiresAt"] = expires
-        if let id { fields["id"] = ["value": id] }            // both samples are apr_1: a card shown is the model's by id
+        if let id { fields["id"] = ["id": id] }            // both samples are apr_1: a card shown is the model's by id
         answer["approval"] = fields
         let data = try JSONSerialization.data(withJSONObject: answer)
         let out = try BoardV1.decode(Components.Schemas.GetApprovalResponse.self, from: data)

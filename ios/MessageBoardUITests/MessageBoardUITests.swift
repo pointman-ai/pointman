@@ -142,7 +142,7 @@ final class MessageBoardUITests: XCTestCase {
     /// The test board's workspace (GetMe), for its paths: `v1("posts")`.
     private func v1(_ path: String) throws -> String {
         let me = try get("/v1/me")["me"] as? [String: Any]
-        let ws = ((me?["workspaces"] as? [[String: Any]])?.first?["id"] as? [String: Any])?["value"] as? String
+        let ws = (me?["workspaces"] as? [[String: Any]])?.first?["id"] as? String
         return "/v1/workspaces/\(try XCTUnwrap(ws))/" + path
     }
 
@@ -154,25 +154,25 @@ final class MessageBoardUITests: XCTestCase {
     /// A post's blocks as the app writes them: its words as a text block, then its files (`file_12`) as a Files block.
     private func blocks(_ text: String, files: [String] = []) -> [[String: Any]] {
         var blocks: [[String: Any]] = [["text": ["markdown": text]]]
-        if !files.isEmpty { blocks.append(["files": ["files": files.map { ["file": ["value": $0]] }]]) }
+        if !files.isEmpty { blocks.append(["files": ["files": files.map { ["file": ["id": $0]] }]]) }
         return blocks
     }
 
     /// Starts a thread in #general (CreateThread, as DAILIES_TOKEN or another token): its id, `thr_12`.
     @discardableResult
     private func newThread(_ title: String, _ text: String, files: [String] = [], token: String? = nil) throws -> String {
-        let made = try api(try v1("threads"), ["channel": ["value": "ch_1"], "title": title, "blocks": blocks(text, files: files)],
+        let made = try api(try v1("threads"), ["channel": ["id": "ch_1"], "title": title, "blocks": blocks(text, files: files)],
                            token: token)
-        return try XCTUnwrap(((made["thread"] as? [String: Any])?["id"] as? [String: Any])?["value"] as? String, "\(made)")
+        return try XCTUnwrap((made["thread"] as? [String: Any])?["id"] as? String, "\(made)")
     }
 
     /// A reply in a thread (CreatePost): its id, `post_12`. `sideOf`: answering that post, in its side thread.
     @discardableResult
     private func reply(_ thread: String, _ text: String, sideOf root: String? = nil, token: String? = nil) throws -> String {
-        var body: [String: Any] = ["thread": ["value": thread], "blocks": blocks(text)]
-        if let root { body["replyTo"] = ["value": root]; body["sideOf"] = ["value": root] }
+        var body: [String: Any] = ["thread": ["id": thread], "blocks": blocks(text)]
+        if let root { body["replyTo"] = ["id": root]; body["sideOf"] = ["id": root] }
         let made = try api(try v1("posts"), body, token: token)
-        return try XCTUnwrap(((made["post"] as? [String: Any])?["id"] as? [String: Any])?["value"] as? String, "\(made)")
+        return try XCTUnwrap((made["post"] as? [String: Any])?["id"] as? String, "\(made)")
     }
 
     /// A page of a thread's posts (ListPosts): each one's id (`post_12`) and its words, its first text block's.
@@ -180,7 +180,7 @@ final class MessageBoardUITests: XCTestCase {
         let page = try get(try v1("posts?thread=\(thread)&" + query))
         return (page["posts"] as? [[String: Any]] ?? []).map { p in
             let words = (p["blocks"] as? [[String: Any]] ?? []).lazy.compactMap { ($0["text"] as? [String: Any])?["markdown"] as? String }.first
-            return (((p["id"] as? [String: Any])?["value"] as? String) ?? "", words ?? "")
+            return ((p["id"] as? String) ?? "", words ?? "")
         }
     }
 
@@ -931,7 +931,7 @@ final class MessageBoardUITests: XCTestCase {
     func testSwipeBetweenFilesInAThread() throws {
         let items = ((try get(try v1("files?kind=FILE_KIND_IMAGE&limit=40")))["files"] as? [[String: Any]] ?? []).prefix(3)
         guard items.count == 3 else { throw XCTSkip("needs 3 images on the test server") }
-        let files = items.map { ($0["id"] as! [String: Any])["value"] as! String }  // file_12: each at its latest version
+        let files = items.map { $0["id"] as! String }  // file_12: each at its latest version
         let ids = files.map { Int($0.split(separator: "_").last!)! }
         let title = "Swipe \(stamp())"
         try newThread(title, "three frames", files: files)
@@ -1791,7 +1791,7 @@ final class MessageBoardUITests: XCTestCase {
         let app = try launch(["-DailiesThread", thread, "-look", "dawn", "-MBLiveEvents", "NO"])
         let option = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Option 1:'")).firstMatch
         XCTAssertTrue(option.waitForExistence(timeout: 15))
-        try api(try v1("decisions/post_\(post):settle"), ["decision": ["value": "post_\(post)"], "choice": 2], token: other)
+        try api(try v1("decisions/post_\(post):settle"), ["decision": ["id": "post_\(post)"], "choice": 2], token: other)
         option.tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Already settled by'"))
             .firstMatch.waitForExistence(timeout: 10), "a late tap says it was already settled, and by whom")

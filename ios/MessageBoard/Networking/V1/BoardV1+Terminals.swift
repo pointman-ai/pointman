@@ -27,7 +27,7 @@ extension BoardV1 {
     /// terminals; 400: that agent isn't on that machine.
     func openTerminal(_ r: TerminalRequest, in ws: String) async throws -> String {
         switch try await client.createTerminal(path: .init(workspace: ws), body: .json(Self.newTerminal(r))) {
-        case .created(let made): return try (try made.body.json.terminal?.id?.id).orThrow()
+        case .created(let made): return try (try made.body.json.terminal?.id).orThrow()
         case .undocumented(let status, let payload):
             let failure = await Failure(status, payload)
             if status == 404 || status == 405 { throw TerminalProblem("This board can't open terminals yet.") }
@@ -39,9 +39,9 @@ extension BoardV1 {
     /// routes by. A shell that starts a program: its line, as the signed payload has it (EXT-16).
     static func newTerminal(_ r: TerminalRequest) -> Components.Schemas.CreateTerminalRequest {
         let driving = r.target.driver != nil && r.driverUntil != nil
-        return .init(agent: r.target.handle.map { .init(handle: $0) }, cols: Int32(r.cols),
+        return .init(agent: r.target.handle.map { .init($0) }, cols: Int32(r.cols),
                      command: r.target.kind == .shell ? r.target.command : nil,
-                     driver: driving ? r.target.driver.map { .init(handle: $0) } : nil,
+                     driver: driving ? r.target.driver.map { .init($0) } : nil,
                      driverMode: driving ? enumValue("type", "DRIVER_MODE_") : nil,
                      driverUntil: driving ? r.driverUntil.map { Date(timeIntervalSince1970: Double($0)) } : nil, folder: r.target.folder,
                      kind: enumValue(r.target.kind == .shell ? "shell" : "session", "KIND_"), machine: .init(r.target.machine),
@@ -66,7 +66,7 @@ extension BoardV1 {
 extension V1Models {
     /// A session's question from the typed calls: who answered it by handle, kinds and states as their words.
     static func question(_ q: Components.Schemas.Question, linked: Linked) -> SessionQuestion? {
-        guard let id = q.id?.id else { return nil }
+        guard let id = q.id else { return nil }
         return SessionQuestion(id: id, text: q.text ?? "", kind: BoardV1.word(q.kind, "KIND_") ?? "",
                                options: (q.options ?? []).compactMap { o in o.key.map { .init(key: $0, label: o.label ?? $0) } },
                                state: BoardV1.word(q.state, "STATE_") ?? "", answeredBy: linked.member(q.answeredBy)?.handle,

@@ -109,8 +109,8 @@ enum WorkflowFixtures {
         var workflow: [String: Any] = ["name": name, "revision": revision, "on": on, "hasSecret": true]
         if let live { workflow["liveRevision"] = live }
         let member = by == "james" ? "mem_9" : "mem_12"
-        let json: [String: Any] = ["workflow": workflow, "file": ["revision": revision, "text": text, "savedBy": ["value": member]],
-                                   "linked": ["members": [["id": ["value": member], "handle": by]]]]
+        let json: [String: Any] = ["workflow": workflow, "file": ["revision": revision, "text": text, "savedBy": ["id": member]],
+                                   "linked": ["members": [["id": member, "handle": by]]]]
         return String(decoding: (try? JSONSerialization.data(withJSONObject: json)) ?? Data(), as: UTF8.self)
     }
 

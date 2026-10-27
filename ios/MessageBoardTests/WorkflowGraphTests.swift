@@ -131,7 +131,7 @@ final class WorkflowGraphTests: XCTestCase {
     /// wire names (a typo) drawn where core points.
     func testPortsOfANode() throws {
         let g = WorkflowGraph(nodes: [.init(id: "tp", kind: "template", with: ["text": .string("Hi {who}, about {what} and {who}")]),
-                                      .init(id: "n", kind: "const", with: ["value": .number(3), "type": .string("number")]),
+                                      .init(id: "n", kind: "const", with: ["id": .number(3), "type": .string("number")]),
                                       .init(id: "t", kind: "trigger.canary")],
                               wires: [.init(from: "t.mems", to: "tp.who", data: true)])
         XCTAssertEqual(kinds.ports(of: g.nodes[0], in: g).filter { !$0.out }.map(\.name), ["who", "what"])
