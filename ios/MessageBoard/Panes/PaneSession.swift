@@ -98,7 +98,7 @@ struct PaneOpened: Decodable, Hashable {
                      blocks: s.blocks.map { .array($0.compactMap { TypedBlocks.dict($0, linked: linked) }) },
                      board: s.board.flatMap { BoardV1.plain($0) }, content: .init(blocks: s.blocks, board: s.board))
         }
-        self.init(id: p.id?.id, extension: p._extension ?? "", open: p.open, machine: p.machine?.name, state: BoardV1.word(p.state, "STATE_"),
+        self.init(id: p.id?.id, extension: p._extension ?? "", open: p.open, machine: MachineNames.shared.key(p.machine), state: BoardV1.word(p.state, "STATE_"),
                   format: format(p.format), title: p.title, openedBy: linked.member(p.openedBy)?.handle, snapshot: snapshot,
                   group: p.group.map { $0.map { PaneOpened($0, linked: linked) } })
     }

@@ -182,7 +182,7 @@ extension BoardEvent {
         if let p = e.layoutUpdated { layout = p.layout.map { PaneLayout($0, linked: linked) } }
         if let p = e.configUpdated { config = p.config.map { AppConfig($0, linked: linked) } }
         if let p = e.paneControlled {
-            paneControl = PaneControl(machine: p.machine?.name, pane: p.pane?.id, ext: p._extension?.id,
+            paneControl = PaneControl(machine: MachineNames.shared.key(p.machine), pane: p.pane?.id, ext: p._extension?.id,
                                       person: linked.member(p.by)?.handle, device: p.device, until: BoardV1.seconds(p.until))
         }
     }

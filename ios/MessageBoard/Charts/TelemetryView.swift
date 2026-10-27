@@ -274,7 +274,7 @@ extension TelemetryEvent {
     /// ListTelemetryEvents' event: its time as /v1 wrote it, what happened as a word (`joined`, `renamed`…).
     init(_ e: Components.Schemas.TelemetryEvent) {
         self.init(at: e.at.map { BoardV1.fractional.string(from: $0) } ?? "", what: BoardV1.word(e.what, "WHAT_") ?? "",
-                  agent: e.agent ?? "", by: e.by, how: e.how, machine: e.machine?.name, folder: e.folder, thread: e.thread?.id,
+                  agent: e.agent ?? "", by: e.by, how: e.how, machine: MachineNames.shared.key(e.machine), folder: e.folder, thread: e.thread?.id,
                   old: e.old)
     }
 }

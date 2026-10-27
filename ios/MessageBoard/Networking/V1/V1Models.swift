@@ -58,7 +58,7 @@ enum V1Models {
                         attachments: files.compactMap { attachment($0, linked: linked, at: at) }, attachmentCount: files.count,
                         reactions: (a?.reactions ?? []).map { reaction($0, linked: linked) },
                         mentions: (a?.refs ?? []).compactMap { linked.member($0.object?.member)?.handle })
-        m.machine = p.machine?.name
+        m.machine = MachineNames.shared.key(p.machine)
         for ask in asks {
             if ask.choice != nil { m.decision = decision(ask, linked: linked) }
             else if let q = ask.question { m.question = question(q, ask, linked: linked) }
@@ -233,7 +233,7 @@ enum V1Models {
         guard let id = r.id?.id, let state = BoardV1.word(r.state, "STATE_"), NeedRecord.shown.contains(state),
               let at = BoardV1.seconds(r.updatedAt) else { return nil }
         let action = r.action.flatMap { a in
-            a.label.map { NeedAction(label: $0, open: a.open, command: a.command?.command, machine: a.command?.machine?.name) }
+            a.label.map { NeedAction(label: $0, open: a.open, command: a.command?.command, machine: a.command?.MachineNames.shared.key(machine)) }
         }
         return NeedRecord(id: id, state: state, kind: BoardV1.word(r.kind, "KIND_"), app: r.app, title: r.title, msg: r.msg,
                           progress: r.progress.map(Int.init), action: action, version: r.version.flatMap { Int($0) } ?? 0,
@@ -273,12 +273,12 @@ enum V1Models {
         var wake = Directory.shared.member(handle)?.wake
         if let agents, kind == "agent", m.session == nil { wake = agents[handle]?.wakes ?? false }
         let session = m.session.map {
-            MemberSession(status: nil, open: $0.open ?? false, cwd: $0.folder, machine: $0.machine?.name, seen: nil,
+            MemberSession(status: nil, open: $0.open ?? false, cwd: $0.folder, machine: MachineNames.shared.key($0.machine), seen: nil,
                           parent: linked.member($0.parent)?.handle)
         }
         return Member(id: m.id?.number ?? 0, handle: handle, name: m.name ?? handle, kind: kind, description: m.description,
                       lastSeen: BoardV1.seconds(m.lastSeenAt), wake: wake, session: session, avatar: avatar(m.avatarUrl),
-                      extensionId: m._extension?.id, machine: m.machine?.name)
+                      extensionId: m._extension?.id, machine: MachineNames.shared.key(m.machine))
     }
 
     /// Someone's profile: who they are, their numbers, and a page of their posts (`next`: the cursor on).
@@ -356,7 +356,7 @@ enum V1Models {
 
     /// An extension's answer (MB-276), as its card draws it: which command, who asked, how it's going.
     static func extensionAnswer(_ x: Components.Schemas.ExtensionAnswer, linked: Linked) -> ExtensionAnswer {
-        ExtensionAnswer(id: x._extension?.id ?? "", name: x.name, command: x.command, machine: x.machine?.name,
+        ExtensionAnswer(id: x._extension?.id ?? "", name: x.name, command: x.command, machine: MachineNames.shared.key(x.machine),
                         askedBy: linked.member(x.askedBy)?.handle, status: BoardV1.word(x.state, "STATE_") ?? "running",
                         error: x.error, problems: x.problems.map { $0.map(JSONValue.string) },
                         tappedBy: linked.member(x.tappedBy)?.handle)
@@ -379,12 +379,12 @@ enum V1Models {
         SessionQuestion(id: q.id?.id ?? "", text: q.text ?? "", kind: BoardV1.word(q.kind, "KIND_") ?? "question",
                         options: (q.options ?? []).map { .init(key: $0.key ?? "", label: $0.label ?? "") },
                         state: BoardV1.word(ask.state, "STATE_") ?? "open", answeredBy: linked.member(ask.answer?.by)?.handle,
-                        answer: ask.answer?.text, answeredAt: BoardV1.seconds(ask.answer?.at), machine: q.machine?.name, pane: q.pane)
+                        answer: ask.answer?.text, answeredAt: BoardV1.seconds(ask.answer?.at), machine: MachineNames.shared.key(q.machine), pane: q.pane)
     }
 
     /// A permission rule asked for (an Ask with a permission): its id the card approves or declines.
     static func permission(_ r: Components.Schemas.AskPermission, _ ask: Components.Schemas.Ask, linked: Linked) -> PermissionRequest {
-        PermissionRequest(id: r.id?.id ?? "", rule: r.rule ?? "", list: r.list ?? "", machine: r.machine?.name ?? "",
+        PermissionRequest(id: r.id?.id ?? "", rule: r.rule ?? "", list: r.list ?? "", machine: MachineNames.shared.key(r.machine) ?? "",
                           file: r.file ?? "~/.claude/settings.json", why: r.why, askedBy: linked.member(ask.asker)?.handle,
                           state: BoardV1.word(ask.state, "STATE_") ?? "open", decidedBy: linked.member(ask.answer?.by)?.handle,
                           device: r.device, result: r.result)
@@ -402,7 +402,7 @@ enum V1Models {
     static func spawn(_ s: Components.Schemas.Spawn, by: String?, linked: Linked) -> JSONValue? {
         guard let handle = linked.member(s.agent)?.handle else { return nil }
         var card: [String: JSONValue] = ["handle": .string(handle), "status": .string(BoardV1.word(s.state, "STATE_") ?? "spawning")]
-        for (key, value) in [("type", s.client), ("label", s.label), ("machine", s.machine?.name), ("dir", s.folder), ("note", s.note),
+        for (key, value) in [("type", s.client), ("label", s.label), ("machine", MachineNames.shared.key(s.machine)), ("dir", s.folder), ("note", s.note),
                              ("task", s.task), ("by", by)] {
             if let value { card[key] = .string(value) }
         }
@@ -468,7 +468,7 @@ enum V1Models {
         guard let id = j.id?.number, let created = BoardV1.seconds(j.createdAt) else { return nil }
         return ReviewRequest(id: id, kind: j.kind ?? "", params: jobFields(j.params) ?? [:], status: BoardV1.word(j.state, "STATE_") ?? "",
                              progress: j.progress, message: j.message, result: jobFields(j.result),
-                             createdBy: linked.member(j.requestedBy)?.handle, claimedBy: j.machine?.name,
+                             createdBy: linked.member(j.requestedBy)?.handle, claimedBy: MachineNames.shared.key(j.machine),
                              createdAt: created, updatedAt: BoardV1.seconds(j.updatedAt) ?? created)
     }
 
@@ -478,25 +478,26 @@ enum V1Models {
         func handle(_ id: Components.Schemas.MemberRef?) -> String? { linked.member(id)?.handle }
         let log = (s.log ?? []).enumerated().compactMap { i, e -> VaultLogEntry? in
             BoardV1.seconds(e.at).map { VaultLogEntry(id: i, action: BoardV1.word(e.action, "ACTION_") ?? "", version: e.version.map(Int.init),
-                                                      by: handle(e.by), machine: e.machine?.name, detail: e.detail, at: $0) }
+                                                      by: handle(e.by), machine: MachineNames.shared.key(e.machine), detail: e.detail, at: $0) }
         }
         let versions = (s.versions ?? []).compactMap { v -> VaultVersion? in
             guard let version = v.version, let at = BoardV1.seconds(v.at) else { return nil }
-            return VaultVersion(version: Int(version), storedBy: handle(v.storedBy), machine: v.machine?.name ?? "", at: at,
+            return VaultVersion(version: Int(version), storedBy: handle(v.storedBy), machine: MachineNames.shared.key(v.machine) ?? "", at: at,
                                 expiresAt: BoardV1.seconds(v.expiresAt), status: BoardV1.word(v.status, "STATUS_") ?? "")
         }
         let revoked = log.last { $0.action == "revoked" }
         return VaultItem(name: name, note: s.note, kind: BoardV1.word(s.kind, "KIND_"), keys: s.keys, createdBy: handle(s.createdBy),
                          createdAt: created, revokedAt: revoked?.at, revokedBy: revoked?.by, version: s.version.map(Int.init),
                          expiresAt: BoardV1.seconds(s.expiresAt), expired: s.expired ?? false,
-                         access: (s.access ?? []).compactMap { handle($0) }, machines: (s.machines ?? []).compactMap(\.name),
+                         access: (s.access ?? []).compactMap { handle($0) }, machines: (s.machines ?? []).compactMap { MachineNames.shared.key($0) },
                          versions: versions, log: log)
     }
 
     /// A machine's key: its state as the word (`pending`, `approved`, `changed`, `rejected`), who approved it by handle.
     static func machineKey(_ m: Components.Schemas.Machine, linked: Linked) -> MachineKey? {
-        guard let name = m.name?.value else { return nil }
-        return MachineKey(machine: name, status: BoardV1.word(m.state, "STATE_") ?? "", fingerprint: m.fingerprint ?? "",
+        guard let id = m.id, !id.isEmpty else { return nil }
+        if let name = m.name, !name.isEmpty { MachineNames.shared.learn(id: id, name: name) }   // kept by id, shown by name (TYPES-20)
+        return MachineKey(machine: id, status: BoardV1.word(m.state, "STATE_") ?? "", fingerprint: m.fingerprint ?? "",
                           approvedFingerprint: m.approvedFingerprint, sentAt: BoardV1.seconds(m.sentAt) ?? 0,
                           approvedAt: BoardV1.seconds(m.approvedAt), approvedBy: linked.member(m.approvedBy)?.handle,
                           key: m.key, devices: m.devices)
@@ -601,7 +602,7 @@ enum V1Models {
             let failures = p?.failures?.compactMap { f in
                 f.path.map { AgentInfo.Failure(path: $0, error: f.error, attempts: f.attempts.map(Int.init)) }
             }
-            let info = AgentInfo(hostname: n.machine?.name, version: n.version, root: p?.root, diskFreeGb: n.diskFreeGb, queue: queue,
+            let info = AgentInfo(hostname: MachineNames.shared.key(n.machine), version: n.version, root: p?.root, diskFreeGb: n.diskFreeGb, queue: queue,
                                  failures: failures)
             return AgentStatus(name: n.name ?? "", lastSeen: BoardV1.seconds(n.lastSeenAt) ?? 0, online: n.online ?? false, info: info)
         }

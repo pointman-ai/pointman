@@ -146,7 +146,7 @@ enum VaultWrite {
                 return Made(id: id, item: got.secretVersion?.secret,
                             version: got.secretVersion?.version.map(Int.init),
                             sealTo: (got.sealTo ?? []).compactMap { t in
-                                guard let machine = t.machine?.name, let key = t.key else { return nil }
+                                guard let machine = MachineNames.shared.key(t.machine), let key = t.key else { return nil }
                                 return Made.Target(machine: machine, key: key)
                             })
             case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)

@@ -123,7 +123,7 @@ enum TypedBlocks {
         }
         return ["title": .string(v.title ?? ""), "state": word(v.state, "STATE_"), "totals": totals(v.totals),
                 "started": v.started.map { JSONValue.string(stamp($0)) }, "compact": v.compact == true ? JSONValue.bool(true) : nil,
-                "thread": v.thread?.number.map { JSONValue.number(Double($0)) }, "machine": v.machine?.name.map(JSONValue.string),
+                "thread": v.thread?.number.map { JSONValue.number(Double($0)) }, "machine": MachineNames.shared.key(v.machine).map(JSONValue.string),
                 "spans": .array(spans)]
     }
 

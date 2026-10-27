@@ -126,7 +126,7 @@ enum Nodes {
                          top: (u.top ?? []).compactMap { p in p.name.map { SessionUsage.Process(name: $0, mb: p.mb ?? 0) } },
                          scratchMb: u.scratchMb, scratchPartial: u.scratchPartial ?? false)
         }
-        return NodeInfo(node: name, machine: n.machine?.name ?? name, version: n.version, via: via,
+        return NodeInfo(node: name, machine: MachineNames.shared.key(n.machine) ?? name, version: n.version, via: via,
                         kinds: stream ? (n.kinds ?? []) : nil, online: n.online ?? false, lastSeen: BoardV1.seconds(n.lastSeenAt),
                         extensions: extensions, usage: usage)
     }

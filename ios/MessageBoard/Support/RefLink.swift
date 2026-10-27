@@ -466,10 +466,15 @@ struct RefMenuItems: View {
 
 extension AppModel {
     /// A machine: online while a node of it is, else offline; its name alone before Machines has loaded.
-    func look(machine name: String) -> RefLook {
-        let mine = (nodes ?? []).filter { $0.machine == name || $0.node == name }
-        return RefLook(.machine, mine.first?.machine ?? name,
-                       state: nodes == nil || mine.isEmpty ? nil : mine.contains(where: \.online) ? "online" : "offline")
+    /// A machine, by its id (or a hostname kept from before): its name now, online or offline; gone when core no
+    /// longer knows it, a hostname since renamed (TYPES-20).
+    func look(machine key: String) -> RefLook {
+        let id = MachineNames.shared.key(stored: key)
+        let mine = (nodes ?? []).filter { $0.machine == id || $0.node == key }
+        let state: String? = nodes == nil ? nil
+            : !mine.isEmpty ? (mine.contains(where: \.online) ? "online" : "offline")
+            : MachineNames.shared.known(id) ? nil : "gone"
+        return RefLook(.machine, MachineNames.shared.name(id), state: state)
     }
 
     /// A terminal this app opened: live, or ended; one it didn't open, its id alone (only the app that opened one knows).
@@ -563,7 +568,7 @@ extension AppModel {
         case .job(let id):
             place(of: "job", id, go: go) { v1, ws in
                 guard case .ok(let ok) = try await v1.client.getJob(path: .init(workspace: ws, job: id)),
-                      let machine = try ok.body.json.job?.machine?.name else { return nil }
+                      let machine = try ok.body.json.job?.MachineNames.shared.key(machine) else { return nil }
                 return .machine(machine)
             }
         case .pane(let id):
@@ -571,7 +576,7 @@ extension AppModel {
                 guard case .ok(let ok) = try await v1.client.getPane(path: .init(workspace: ws, pane: id)),
                       let pane = try ok.body.json.pane else { return nil }
                 if pane.closedAt != nil { await MainActor.run { self?.notice = "That pane is closed" } }
-                return pane.machine?.name.map { .machine($0) }
+                return MachineNames.shared.key(pane.machine).map { .machine($0) }
             }
         case .secret:                                         // by its name: the vault, where secrets are
             SettingsNav.shared.open(.security, item: SettingsItem.vault.id)
@@ -701,7 +706,7 @@ enum PostRefs {
             let archived = first(l?.projects, { $0.id?.id }, o.project?.id ?? "")?.archived == true
             return made(Ref.project(key), .project, key, archived ? "archived" : state)
         }
-        if let name = o.machine?.name {
+        if let name = MachineNames.shared.key(o.machine) {
             let m = first(l?.machines, { $0.name?.value }, name)
             return made(Ref.machine(name), .machine, name, m?.online.map { $0 ? "online" : "offline" })
         }

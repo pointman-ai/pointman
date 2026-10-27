@@ -9,7 +9,7 @@ extension CallState {
         guard let id = c.id?.id, let thread = c.thread?.number else { return nil }
         let endReason = BoardV1.word(c.endReason, "END_REASON_").flatMap(EndReason.init(rawValue:))
         let state = BoardV1.word(c.state, "STATE_").flatMap(Phase.init(rawValue:))
-        self.init(id: id, thread: thread, machine: c.machine?.name ?? "",
+        self.init(id: id, thread: thread, machine: MachineNames.shared.key(c.machine) ?? "",
                   state: state ?? (endReason != nil || c.endedAt != nil ? .ended : .live),
                   startedBy: c.startedBy?.id, startedAt: c.startedAt, endedAt: c.endedAt, endReason: endReason,
                   endedBy: c.endedBy?.id, members: (c.members ?? []).compactMap(Member.init),

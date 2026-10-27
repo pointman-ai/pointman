@@ -38,6 +38,47 @@ extension TypedRef {
     }
 }
 
+/// Machines by core's id (TYPES-19, TYPES-20; shipwright, thread 24392 [24491]: "key machines by id and only show
+/// name"): the apps store and compare `machine_N`, and draw the hostname the refs they read last carried, since a
+/// machine can be renamed. A hostname kept from before is read as its id once a ref has named it; one core no longer
+/// knows (renamed since) stays as written and shows as gone, rather than failing.
+final class MachineNames: @unchecked Sendable {
+    static let shared = MachineNames()
+    private let lock = NSLock()
+    private var names: [String: String] = [:]     // id -> its name now
+    private var ids: [String: String] = [:]       // a name -> its id
+
+    /// A machine ref from core: its id, and its name learned.
+    func key(_ ref: Components.Schemas.MachineRef?) -> String? {
+        guard let ref else { return nil }
+        if let id = ref.id, !id.isEmpty {
+            if let name = ref.name, !name.isEmpty { learn(id: id, name: name) }
+            return id
+        }
+        return ref.name.flatMap { $0.isEmpty ? nil : key(stored: $0) }
+    }
+
+    func learn(id: String, name: String) {
+        lock.withLock {
+            if let old = names[id], old != name { ids[old] = nil }       // renamed: its old name no longer finds it
+            names[id] = name
+            ids[name] = id
+        }
+    }
+
+    /// A machine as something kept it (a layout, a setting, a link in an older post): its id, or its id once a ref
+    /// has named that hostname; else as written.
+    func key(stored: String) -> String { Self.isId(stored) ? stored : lock.withLock { ids[stored] } ?? stored }
+
+    /// What a person reads: its name now; a hostname no ref has named, as written.
+    func name(_ key: String) -> String { Self.isId(key) ? lock.withLock { names[key] } ?? key : key }
+
+    /// Core has named it: an id with a name, or a hostname that's some machine's name now.
+    func known(_ key: String) -> Bool { lock.withLock { Self.isId(key) ? names[key] != nil : ids[key] != nil } }
+
+    static func isId(_ s: String) -> Bool { s.hasPrefix("machine_") && Int(s.dropFirst(8)) != nil }
+}
+
 extension BoardV1 {
     /// A kind or a state, as the apps' models keep it: `CATEGORY_REVIEW` -> `review`, `STATE_IN_PROGRESS` with
     /// `STATE_` -> `in_progress`. An open list (rule 3): a value a newer core adds reads as its own word, never fails.

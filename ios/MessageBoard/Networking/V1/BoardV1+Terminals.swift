@@ -70,6 +70,6 @@ extension V1Models {
         return SessionQuestion(id: id, text: q.text ?? "", kind: BoardV1.word(q.kind, "KIND_") ?? "",
                                options: (q.options ?? []).compactMap { o in o.key.map { .init(key: $0, label: o.label ?? $0) } },
                                state: BoardV1.word(q.state, "STATE_") ?? "", answeredBy: linked.member(q.answeredBy)?.handle,
-                               answer: q.answer, answeredAt: BoardV1.seconds(q.answeredAt), machine: q.machine?.name, pane: q.pane)
+                               answer: q.answer, answeredAt: BoardV1.seconds(q.answeredAt), machine: MachineNames.shared.key(q.machine), pane: q.pane)
     }
 }

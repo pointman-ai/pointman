@@ -74,7 +74,7 @@ extension V1Models {
     static func approval(_ a: Components.Schemas.Approval, linked: Linked) -> Approval? {
         guard let id = a.id?.id, let created = BoardV1.iso(a.createdAt), let expires = BoardV1.iso(a.expiresAt) else { return nil }
         let setup = a.setup.map { s in
-            Approval.Setup(profile: s.profile ?? "", version: s.version ?? "", agent: s.agent ?? "", machine: s.machine?.name ?? "",
+            Approval.Setup(profile: s.profile ?? "", version: s.version ?? "", agent: s.agent ?? "", machine: MachineNames.shared.key(s.machine) ?? "",
                            needs: (s.needs ?? []).map { n in
                                Approval.Setup.Need(id: n.id ?? "", kind: BoardV1.word(n.kind, "NEED_KIND_") ?? "",
                                                    required: n.required ?? false, state: BoardV1.word(n.state, "NEED_STATE_") ?? "",
