@@ -262,7 +262,7 @@ def test_v1_uploads_to_the_bucket_are_staged_and_checked(s3_http):
         return r.json()["upload"]
 
     def complete(up):
-        return web.post(f"/v1/workspaces/ws_1/uploads/{up['id']['value']}:complete", json={}, headers=james)
+        return web.post(f"/v1/workspaces/ws_1/uploads/{up['id']}:complete", json={}, headers=james)
 
     james = make_token(app.state.data_dir, "james", "member", "human")
     data = os.urandom(18 * 1024 * 1024)
