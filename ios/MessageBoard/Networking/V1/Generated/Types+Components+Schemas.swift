@@ -39595,6 +39595,10 @@ extension Components {
             internal var tokensIn: Swift.String?
             /// - Remark: Generated from `#/components/schemas/WaterfallViewSpan/tokensOut`.
             internal var tokensOut: Swift.String?
+            /// Its run's words are kept from this reader (MB-669: RunEvent.withheld's rule), so it has no input, output or detail of its own: the app draws it as shape, saying why. Set on every span of such a run, its agent's and sub-agents' too; never on a span the reader may read.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WaterfallViewSpan/withheld`.
+            internal var withheld: Swift.Bool?
             /// Creates a new `WaterfallViewSpan`.
             ///
             /// - Parameters:
@@ -39615,6 +39619,7 @@ extension Components {
             ///   - tokensCached:
             ///   - tokensIn: A model call's.
             ///   - tokensOut:
+            ///   - withheld: Its run's words are kept from this reader (MB-669: RunEvent.withheld's rule), so it has no input, output or detail of its own: the app draws it as shape, saying why. Set on every span of such a run, its agent's and sub-agents' too; never on a span the reader may read.
             internal init(
                 agent: Components.Schemas.MemberRef? = nil,
                 costUsd: Swift.Double? = nil,
@@ -39632,7 +39637,8 @@ extension Components {
                 state: Components.Schemas.WaterfallViewSpanState? = nil,
                 tokensCached: Swift.String? = nil,
                 tokensIn: Swift.String? = nil,
-                tokensOut: Swift.String? = nil
+                tokensOut: Swift.String? = nil,
+                withheld: Swift.Bool? = nil
             ) {
                 self.agent = agent
                 self.costUsd = costUsd
@@ -39651,6 +39657,7 @@ extension Components {
                 self.tokensCached = tokensCached
                 self.tokensIn = tokensIn
                 self.tokensOut = tokensOut
+                self.withheld = withheld
             }
             internal enum CodingKeys: String, CodingKey {
                 case agent
@@ -39670,6 +39677,7 @@ extension Components {
                 case tokensCached
                 case tokensIn
                 case tokensOut
+                case withheld
             }
         }
         /// Known values: KIND_UNSPECIFIED, KIND_AGENT, KIND_RUN, KIND_LLM, KIND_TOOL, KIND_TASK

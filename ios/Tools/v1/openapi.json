@@ -21890,6 +21890,10 @@
      "tokensOut": {
       "format": "int64",
       "type": "string"
+     },
+     "withheld": {
+      "description": "Its run's words are kept from this reader (MB-669: RunEvent.withheld's rule), so it has no input, output or detail of its own: the app draws it as shape, saying why. Set on every span of such a run, its agent's and sub-agents' too; never on a span the reader may read.",
+      "type": "boolean"
      }
     },
     "type": "object"

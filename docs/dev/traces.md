@@ -48,7 +48,8 @@ deleted takes its events, their words, its log's row and its summary with it.
 - **Whose words.** A run's prompt, text, thinking, tool inputs and results are for the person whose agent it is
   (`oauth.person_of`: up its spawners) and the workspace's owners and admins. An agent reads as its person. Everyone
   else who sees the thread gets the shape: kinds, tools, timings, tokens, cost (`RunEvent.withheld`, no `text`). A
-  waterfall's spans then have no input, output or details, and a sub-agent is named "Sub-agent".
+  waterfall's spans then have no input, output or details, and a sub-agent is named "Sub-agent". Each of those spans says
+  `withheld`, its agent's and its sub-agents' too, so a mixed thread shows your agents' words beside others' shape.
 - **Search** takes search's filters (`from:@agent`, `in:#channel`, `before:`, `after:`) and `is:<kind>`
   (`is:tool_result`), and fuses words with the service's meaning when it answers.
 

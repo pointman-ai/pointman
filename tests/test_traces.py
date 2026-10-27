@@ -549,3 +549,31 @@ def test_deleting_a_thread_deletes_its_runs_records(core):
     assert sql(core, "SELECT sha256 FROM blobs WHERE sha256 = ?", (sha,)) == []             # its bytes too
     queued = sql(core, "SELECT count(*) AS n FROM trace_outbox")[0]["n"]
     assert queued > 0                                                                       # the service told
+
+
+def test_a_mixed_thread_shows_your_agents_words_and_anothers_shape(core):
+    """Every span of a run whose words you can't read is withheld, its agent's and its sub-agents' included; your own
+    agent's keep theirs (boardsmith, thread 23172 [23547])."""
+    sent(core)                                                   # @scene's run: rose's agent, with a sub-agent
+    make_token(core["data"], "kip", "member", "agent")
+    sql(core, "UPDATE members SET spawned_by = (SELECT id FROM members WHERE handle = 'lee') WHERE handle = 'kip'")
+    run(core, rid=44)
+    sql(core, "UPDATE agent_runs SET member_id = (SELECT id FROM members WHERE handle = 'kip') WHERE id = 44")
+    append(core, [{"seq": 0, "kind": "KIND_PROMPT", "text": "kip's own work"},
+                  {"seq": 1, "kind": "KIND_TOOL_CALL", "tool": "Task", "call": "k_1", "request": "rk_1",
+                   "text": json.dumps({"description": "Kip's helper", "subagent_type": "Explore"})},
+                  {"seq": 2, "kind": "KIND_TOOL_CALL", "tool": "Read", "call": "k_2", "request": "rk_2",
+                   "parentCall": "k_1", "text": json.dumps({"file_path": "/kip/secret.md"})},
+                  {"seq": 3, "kind": "KIND_TOOL_RESULT", "call": "k_2", "parentCall": "k_1", "text": "kip's file"},
+                  {"seq": 4, "kind": "KIND_TOOL_RESULT", "call": "k_1", "text": "done"}], "run_44")
+    view = ok(core["c"].get(f"{WS}/trace", headers=core["rose"], params={"thread": f"thr_{core['a']}"}))["trace"]["view"]
+    by_agent: dict[str, list[dict]] = {}
+    ids = {f"mem_{r['id']}": r["handle"] for r in sql(core, "SELECT id, handle FROM members")}
+    for s in view["spans"]:
+        by_agent.setdefault(ids.get(s.get("agent", {}).get("id", {}).get("value"), "?"), []).append(s)
+    kip, scene = by_agent["kip"], by_agent["scene"]
+    assert {s["id"] for s in kip} >= {"a:kip", "r:44", "t:k_1", "t:k_2"}           # its agent, run, task, sub-agent call
+    assert all(s.get("withheld") for s in kip)
+    assert not any("input" in s or "output" in s or s.get("detail") for s in kip if s["kind"] != "KIND_LLM")
+    assert next(s for s in kip if s["id"] == "t:k_1")["name"] == "Sub-agent"
+    assert not any(s.get("withheld") for s in scene) and any("output" in s for s in scene)
