@@ -83,9 +83,10 @@ def placed(post: conversations_pb2.Post, activity: conversations_pb2.PostActivit
 
 
 def item_key(task) -> str:
-    """A TaskRef as /v1 takes an item: its ref, or today's item_412 for task_412 (ids get their prefixes at the
-    switch)."""
-    return task.name if task.name else "item_" + task.id.split("_", 1)[1]
+    """A TaskRef as /v1 takes an item: today's item_412 for task_412 (ids get their prefixes at the switch), else its
+    ref. The id first: refs.fill names an id from any workspace, so another workspace's task is refused by the id it
+    was given, not by that workspace's ref (refsc-proj [25056])."""
+    return "item_" + task.id.split("_", 1)[1] if task.id else task.name
 
 
 def handle_of(x: Call, ref, field: str) -> str:
