@@ -2457,6 +2457,28 @@ CREATE TABLE IF NOT EXISTS run_summaries (
     last_seq bigint NOT NULL,
     summary text NOT NULL
 );
+-- a finished run's turns as GetTrace draws them (typed/traces.runs_of; boardsmith, thread 23172 [23578]): `words` 1
+-- with its words (for those who may read them), 0 its shape alone, as of its last seq. Any change to its events
+-- (a late batch, the prune taking its words, its thread deleted) drops them, by the statement triggers below; the
+-- hourly prune also drops the worded ones of runs past their workspace's trace_days
+CREATE TABLE IF NOT EXISTS run_turns (
+    run_id bigint NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
+    words integer NOT NULL,
+    last_seq bigint NOT NULL,
+    turns text NOT NULL,
+    PRIMARY KEY (run_id, words)
+);
+CREATE OR REPLACE FUNCTION run_turns_stale() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    DELETE FROM run_turns WHERE run_id IN (SELECT DISTINCT run_id FROM changed);
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER run_turns_inserted AFTER INSERT ON run_events REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION run_turns_stale();
+CREATE OR REPLACE TRIGGER run_turns_updated AFTER UPDATE ON run_events REFERENCING NEW TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION run_turns_stale();
+CREATE OR REPLACE TRIGGER run_turns_deleted AFTER DELETE ON run_events REFERENCING OLD TABLE AS changed
+    FOR EACH STATEMENT EXECUTE FUNCTION run_turns_stale();
 -- an event's words, in the words index as kind trace (its tool's name and its text), and the meaning of an agent's
 -- own words (its prompt, text and thinking) queued for the search service (search.drain_traces), as memories' are.
 -- Tool calls and results stay words alone: a machine's month of them would take the service's CPU many hours, and the

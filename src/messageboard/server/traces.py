@@ -399,6 +399,33 @@ class Run:
         turn.final = self.cur
         self.open = None
 
+    # ------------------------------------------------------------------ kept (typed/traces.py's run_turns)
+
+    TURN_FIELDS = ("start", "last", "end", "error", "paid", "first", "final", "detail", "prompt")
+
+    def dump(self) -> dict:
+        """A finished run's turns as JSON, for load(): what a waterfall reads of them."""
+        return {"rid": self.rid, "handle": self.handle, "texts": self.texts,
+                "turns": [{"k": t.k, **{f: getattr(t, f) for f in self.TURN_FIELDS}, "models": dict(t.models),
+                           "texts": t.texts, "spans": [{k: v for k, v in s.items() if k != "_turn"} for s in t.spans]}
+                          for t in self.turns]}
+
+    @classmethod
+    def load(cls, d: dict) -> Run:
+        """A finished run from dump()'s JSON, as it was read."""
+        run = cls(d["rid"], d["handle"], None, None, 0, texts=d["texts"])
+        run.ended = True
+        for x in d["turns"]:
+            t = Turn(run, x["k"], x["start"])
+            for f in cls.TURN_FIELDS:
+                setattr(t, f, x[f])
+            t.models, t.texts = Counter(x["models"]), x["texts"]
+            for s in x["spans"]:
+                s["_turn"] = t
+                t.spans.append(s)
+            run.turns.append(t)
+        return run
+
     def _finish(self, end: int) -> None:
         """It has stopped: what's still open was cut off."""
         self.ended = True

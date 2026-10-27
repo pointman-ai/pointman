@@ -577,3 +577,51 @@ def test_a_mixed_thread_shows_your_agents_words_and_anothers_shape(core):
     assert not any("input" in s or "output" in s or s.get("detail") for s in kip if s["kind"] != "KIND_LLM")
     assert next(s for s in kip if s["id"] == "t:k_1")["name"] == "Sub-agent"
     assert not any(s.get("withheld") for s in scene) and any("output" in s for s in scene)
+
+
+# ---------------------------------------------------------------- finished runs' turns, kept (boardsmith, [23578])
+
+
+def trace_of(core, who="james", thread="a") -> dict:
+    return ok(core["c"].get(f"{WS}/trace", headers=core[who], params={"thread": f"thr_{core[thread]}"}))["trace"]["view"]
+
+
+def test_a_finished_runs_turns_are_kept_and_dropped_when_its_events_change(core):
+    sent(core)
+    first = trace_of(core)
+    assert sql(core, "SELECT run_id, words FROM run_turns ORDER BY words") == [{"run_id": RUN, "words": 1}]
+    trace_of(core, "lee")                                          # its shape, kept apart
+    assert [r["words"] for r in sql(core, "SELECT words FROM run_turns ORDER BY words")] == [0, 1]
+    assert trace_of(core) == first                                 # the same, from what was kept
+    # read from the kept turns: a name changed there shows (only a test would do that)
+    sql(core, "UPDATE run_turns SET turns = replace(turns, '\"List files\"', '\"Kept files\"') WHERE words = 1")
+    assert "Kept files" in [s.get("detail") for s in trace_of(core)["spans"]]
+    # a late batch for the finished run: its kept turns go, and it's read again with it
+    append(core, [{"seq": len(events_of({})), "kind": "KIND_SYSTEM"}])
+    assert sql(core, "SELECT count(*) AS n FROM run_turns") == [{"n": 0}]
+    assert trace_of(core) == first
+
+
+def test_no_words_outlive_trace_days_in_the_kept_turns(core):
+    sent(core)
+    trace_of(core)
+    trace_of(core, "james", "b")
+    worded = sql(core, "SELECT turns FROM run_turns WHERE words = 1")[0]["turns"]
+    assert "Looking at the files first" in worded and "zanzibar" in worded
+    pruned(core, 91)
+    kept = " ".join(r["turns"] for r in sql(core, "SELECT turns FROM run_turns"))
+    assert "Looking at the files first" not in kept and "zanzibar" not in kept
+    # one a GetTrace wrote from words it read just before they went: the next prune takes it
+    sql(core, "INSERT INTO run_turns (run_id, words, last_seq, turns) VALUES (?, 1, 0, ?)", (RUN, worded))
+    pruned(core, 92)
+    assert sql(core, "SELECT count(*) AS n FROM run_turns WHERE words = 1") == [{"n": 0}]
+    view = trace_of(core)
+    assert not any("input" in s or "output" in s for s in view["spans"])     # read again: no words left to show
+
+
+def test_a_deleted_threads_runs_lose_their_kept_turns(core):
+    sent(core)
+    trace_of(core)
+    assert sql(core, "SELECT count(*) AS n FROM run_turns") == [{"n": 1}]
+    assert core["c"].delete(f"{WS}/posts/post_{core['a']}", headers=core["james"]).status_code in (200, 204)
+    assert sql(core, "SELECT count(*) AS n FROM run_turns") == [{"n": 0}]

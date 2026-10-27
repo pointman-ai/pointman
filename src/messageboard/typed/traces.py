@@ -298,18 +298,38 @@ def runs_of(c, rows, words: Words, texts: bool = True) -> list[model.Run]:
         return []
     ids = [r["id"] for r in rows]
     keep = {r["id"]: texts and words.of(r["member_id"]) for r in rows}
-    read = [i for i in ids if keep[i]]
+    out: dict[int, model.Run] = {}
+    # a finished run's turns, read once for each of its two forms (run_turns): good while its last seq is the same
+    done = [r["id"] for r in rows if r["status"] not in RUNNING]
+    lasts = {r[0]: r[1] for r in c.execute(f"""SELECT run_id, MAX(seq) FROM run_events WHERE run_id IN
+                                               ({convert.marks(done)}) GROUP BY run_id""", done)} if done else {}
+    if lasts:
+        for k in c.execute(f"""SELECT run_id, words, last_seq, turns FROM run_turns
+                               WHERE run_id IN ({convert.marks(list(lasts))})""", list(lasts)):
+            if k["words"] == int(keep[k["run_id"]]) and k["last_seq"] == lasts[k["run_id"]]:
+                out[k["run_id"]] = model.Run.load(json.loads(k["turns"]))
+    todo = [i for i in ids if i not in out]
+    read = [i for i in todo if keep[i]]
     text = f"CASE WHEN run_id IN ({convert.marks(read)}) THEN text END" if read else "CAST(NULL AS text)"
-    events: dict[int, list] = {i: [] for i in ids}
-    for e in c.execute(f"""SELECT run_id, {', '.join(SHAPE)}, {text} AS text FROM run_events
-                           WHERE run_id IN ({convert.marks(ids)}) ORDER BY run_id, seq""", (*read, *ids)):
-        events[e["run_id"]].append(e)
-    out = []
+    events: dict[int, list] = {i: [] for i in todo}
+    if todo:
+        for e in c.execute(f"""SELECT run_id, {', '.join(SHAPE)}, {text} AS text FROM run_events
+                               WHERE run_id IN ({convert.marks(todo)}) ORDER BY run_id, seq""", (*read, *todo)):
+            events[e["run_id"]].append(e)
     for r in rows:
+        if r["id"] in out:
+            continue
         ended = None if r["status"] in RUNNING else int((r["finished_at"] or r["started_at"]) * 1000)
         run = model.Run(r["id"], r["handle"], r["thread_id"], int(r["started_at"] * 1000), ended, texts=keep[r["id"]])
-        out.append(run.take(events[r["id"]]).close())
-    return out
+        out[r["id"]] = run.take(events[r["id"]]).close()
+        if r["id"] in lasts and events[r["id"]]:
+            # kept only while its events are those it was read from (a change to them drops it, pg.SCHEMA's trigger)
+            c.execute("""INSERT INTO run_turns (run_id, words, last_seq, turns)
+                         SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM run_events WHERE run_id = ? AND seq = ?)
+                         ON CONFLICT (run_id, words) DO UPDATE SET last_seq = excluded.last_seq, turns = excluded.turns""",
+                      (r["id"], int(keep[r["id"]]), lasts[r["id"]], json.dumps(out[r["id"]].dump(), separators=(",", ":")),
+                       r["id"], lasts[r["id"]]))
+    return [out[i] for i in ids]
 
 
 def spawners(c, handles) -> dict[str, str]:
@@ -585,6 +605,9 @@ def prune(conn, collect_garbage=None, now: float | None = None) -> tuple[int, in
         events += n
         if n < PRUNE_BATCH:
             break
+    # their turns as kept with words (run_turns): a change to their events drops them too, and this catches one a
+    # GetTrace wrote from words it read just before they went
+    conn.execute(f"DELETE FROM run_turns WHERE words = 1 AND run_id IN ({old})", (now,))
     while True:
         with core_db.transaction(conn):
             gone = [r[0] for r in conn.execute(f"""DELETE FROM run_logs WHERE run_id IN (

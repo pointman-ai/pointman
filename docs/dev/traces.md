@@ -21,6 +21,7 @@ machine's run logs; core now keeps every machine's runs, from the node that ran 
 | `run_logs` | Each run's gzipped log: a blob (sha256) the workspace has, its size, when |
 | `run_event_batches` | Which seqs each `run.events` event brought; pruned with the event log |
 | `run_summaries` | A finished run's totals in each thread it worked in, for the traces list |
+| `run_turns` | A finished run's turns as GetTrace draws them, with its words and as its shape alone; dropped by any change to its events (statement triggers), and the worded ones of runs past trace_days by the hourly prune |
 | `trace_outbox` | Events whose meaning goes to the search service (kind `trace`): prompts, text and thinking only |
 | `agent_runs.machine` | The machine a run was woken on. A run from before it has its wake job's |
 
