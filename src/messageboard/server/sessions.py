@@ -112,6 +112,13 @@ def _merge_machine(conn, into: int, gone: int) -> None:
     index) gives way: it's what a node reported under the new name before the rename."""
     import psycopg
 
+    # usage holds a bucket's totals (session, quarter hour, model), each report replacing the last (usage.record): a
+    # bucket under both names is one bucket reported twice, so the later report stays, never the two summed
+    conn.execute("""DELETE FROM usage x USING usage y
+                    WHERE x.session_id = y.session_id AND x.hour = y.hour AND x.model = y.model
+                      AND ((x.machine_id = ? AND y.machine_id = ? AND x.updated_at < y.updated_at)
+                           OR (x.machine_id = ? AND y.machine_id = ? AND x.updated_at <= y.updated_at))""",
+                 (into, gone, gone, into))
     refs = conn.execute("""SELECT con.conrelid::regclass::text, a.attname FROM pg_constraint con
                            JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = con.conkey[1]
                            WHERE con.contype = 'f' AND con.confrelid = 'machines'::regclass
