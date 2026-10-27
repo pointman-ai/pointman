@@ -651,9 +651,9 @@ description = "A tick: {rev}"
     let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
     running.unwrap_or_else(|| panic!("demo never ran:\n{}", node.log_text()));
     let sock = node.socket.clone();
-    let call = |id: u64, kind: &str, params: Value| json!({"id": id, "op": "ext.call", "extension": "demo", "kind": kind, "params": params});
+    let call = |id: u64, kind: &str, params: Value| json!({"id": id, "op": "ext.call", "extension": {"id": "demo"}, "kind": kind, "params": params});
     let wait = |id: u64, event: &str, key: Option<&str>, since: u64, timeout: u64| {
-        let mut w = json!({"id": id, "op": "ext.wait", "extension": "demo", "event": event, "since": since, "timeout": timeout});
+        let mut w = json!({"id": id, "op": "ext.wait", "extension": {"id": "demo"}, "event": event, "since": since, "timeout": timeout});
         if let Some(k) = key {
             w["key"] = json!(k);
         }
@@ -680,9 +680,9 @@ description = "A tick: {rev}"
     // what isn't there
     let got = socket_op(&sock, call(8, "demo.nope", json!({}))).await;
     assert_eq!(got, json!({"error": "demo.nope isn't a command of demo", "code": "not_found", "id": 8}));
-    let got = socket_op(&sock, json!({"id": 9, "op": "ext.call", "extension": "nope", "kind": "nope.x"})).await;
+    let got = socket_op(&sock, json!({"id": 9, "op": "ext.call", "extension": {"id": "nope"}, "kind": "nope.x"})).await;
     assert_eq!(got, json!({"error": "no extension nope runs here", "code": "not_found", "id": 9}));
-    let got = socket_op(&sock, json!({"id": 10, "op": "ext.call", "extension": "demo"})).await;
+    let got = socket_op(&sock, json!({"id": 10, "op": "ext.call", "extension": {"id": "demo"}})).await;
     assert_eq!(got, json!({"error": "say which kind", "code": "invalid", "id": 10}));
 
     // a wait with nothing sent yet: null at its timeout
@@ -716,7 +716,7 @@ description = "A tick: {rev}"
     assert_eq!(got, json!({"error": "demo.tick has no key", "code": "invalid", "id": 19}));
     let got = socket_op(&sock, wait(20, "demo.nope", None, 0, 1)).await;
     assert_eq!(got, json!({"error": "demo has no event demo.nope", "code": "not_found", "id": 20}));
-    let got = socket_op(&sock, json!({"id": 21, "op": "ext.wait", "extension": "demo", "event": "demo.tick"})).await;
+    let got = socket_op(&sock, json!({"id": 21, "op": "ext.wait", "extension": {"id": "demo"}, "event": "demo.tick"})).await;
     assert_eq!(got, json!({"error": "say since which rev", "code": "invalid", "id": 21}));
 
     // keyed events are the node's alone: what it reports of the extension has the plain one, never a keyed one
