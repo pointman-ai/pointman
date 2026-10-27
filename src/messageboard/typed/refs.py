@@ -73,8 +73,14 @@ def _ws(x) -> int | None:
 def _names(x, kind: str, numbers: set[int]) -> dict[int, str]:
     """{number: name} for those there are; an item's (and a level's) by its key, ref or slug."""
     from ..server import names
-    if kind == "member":
-        return names.member_names(x.c, numbers)
+    if kind == "member":    # only those the reader may see named, as Linked has them; anyone else is their id alone
+        if x.w is None:
+            return names.member_names(x.c, numbers)
+        from .convert import member_seen
+        may, args = member_seen(x)
+        return {r["id"]: r["handle"] for r in x.c.execute(
+            f"SELECT m.id, m.handle FROM members m WHERE m.id IN ({','.join('?' * len(numbers))}) AND {may}",
+            (*numbers, *args))} if numbers else {}
     if kind == "machine":
         return names.machine_names(x.c, numbers)
     if kind == "secret":
@@ -133,12 +139,13 @@ def _ids(x, kind: str, given: set[str]) -> dict[str, tuple[int, str]]:
                                   AND slug IN ({{marks}})""", [g for g in given if g not in out]):
                 out[r["slug"]] = (r["id"], "init")
         return out
-    if kind == "channel":
-        out = {}
+    if kind == "channel":   # the call's workspace's channel by that name (a past one too)
+        out, ws = {}, int(_ws(x) or 0)
         for g in given:
-            r = x.c.execute("SELECT id FROM channels WHERE name = ? AND deleted_at IS NULL AND kind <> 'dm'",
-                            (g.lower(),)).fetchone() or \
-                x.c.execute("SELECT channel_id AS id FROM channel_names WHERE name = ?", (g.lower(),)).fetchone()
+            r = x.c.execute("""SELECT id FROM channels WHERE name = ? AND deleted_at IS NULL AND kind <> 'dm'
+                               AND workspace_id = ?""", (g.lower(), ws)).fetchone() or \
+                x.c.execute("""SELECT n.channel_id AS id FROM channel_names n JOIN channels ch ON ch.id = n.channel_id
+                               WHERE n.name = ? AND ch.workspace_id = ?""", (g.lower(), ws)).fetchone()
             if r is not None:
                 out[g] = (r["id"], "ch")
         return out
@@ -201,7 +208,9 @@ def refs_in(msg, path: str = "") -> list[tuple[str, str, object]]:
 # A request's Ref that may name what isn't there yet, by name alone: the ask for a vault item, its first version, a
 # machine you add (its call makes it, and refuses a name one has: 409).
 MAY_BE_NEW = {("pointman.v1.AskSecretRequest", "secret"), ("pointman.v1.CreateSecretVersionRequest", "secret"),
-              ("pointman.v1.CreateMyMachineRequest", "my_machine.machine")}
+              ("pointman.v1.CreateMyMachineRequest", "my_machine.machine"),
+              ("pointman.v1.SaveWorkflowRequest", "workflow"), ("pointman.v1.TestWorkflowRequest", "workflow"),
+              ("pointman.v1.UpdateProjectFileRequest", "project"), ("pointman.v1.RegisterAgentRequest", "machine")}
 
 
 def resolve(req, x, skip: tuple[str, ...] = ("workspace",)) -> None:

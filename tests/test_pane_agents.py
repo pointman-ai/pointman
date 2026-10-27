@@ -209,12 +209,12 @@ def test_an_agent_spawned_by_a_person_works_for_them_between_runs(woken):
 
 def test_a_layout_an_agent_changed_reaches_the_persons_apps(woken):
     c, james, scene = woken["client"], woken["james"], woken["scene"]
-    cursor = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]["value"]
+    cursor = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]["id"]
     call(c, scene, "open_pane", extension="linear", pane="board", target={"project": "ALA"})
     page = c.get(f"/v1/workspaces/ws_1/events?after={cursor}", headers=james).json()
     [e] = [e["layoutUpdated"] for e in page["events"] if "layoutUpdated" in e]
-    by = {m["id"]["value"]: m["handle"] for m in page["linked"]["members"]}
-    assert by[e["layout"]["updatedBy"]["value"]] == "scene"
+    by = {m["id"]: m["handle"] for m in page["linked"]["members"]}
+    assert by[e["layout"]["updatedBy"]["id"]] == "scene"
     assert json.dumps(e["layout"]["windows"]).count('"opened_by": "scene"') == 1
     olive = make_token(woken["data"], "olive", "member", "human")
     theirs = c.get(f"/v1/workspaces/ws_1/events?after={cursor}", headers=olive).json().get("events", [])

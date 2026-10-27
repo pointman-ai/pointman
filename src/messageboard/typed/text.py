@@ -2,9 +2,11 @@
 not raw JSON), from its response message alone: the MCP tools answer with it, and the CLI prints the same (pm-cli,
 5918 [19923], [19924]; proto/tools/text.py prints it, for the CLI's test to hold its own equal).
 
-- **Ids are named by Linked.** An id with a summary beside it says what it is, its id after it: `@scene (mem_7)`,
-  `#general (chan_2)`, `“Types” (thr_868)`, `MB-12 “Voice picker” · In review (task_412)`, `MB (project_3)`,
-  `report.pdf (file_12)`. Any other id is its text, and so is an item's own `id`. Linked isn't printed itself.
+- **References are named by Linked** (TYPES-20). A reference with a summary beside it says what it is, its id after
+  it: `@scene (mem_7)`, `#general (ch_2)`, `“Types” (thr_868)`, `MB-12 “Voice picker” · In review (task_412)`,
+  `MB (project_3)`, `report.pdf (file_12)`. Any other is its name and its id (`@scene (mem_7)`, `MB-12 (task_412)`: @
+  for a member, # for a channel), else whichever of them it has (`@scene`, `mem_7`). An item's own `id` is its text.
+  Linked isn't printed itself. node/src/cli/printer.rs prints the same.
 - **An item is `field: value` lines**, in the .proto's order and with its names (the inputs' names): a message it
   holds indented under its name, each of a list's messages starting `- `, a value of several lines under its name.
   What's unset is left out, as the standard JSON leaves it out.
@@ -70,11 +72,12 @@ def is_list(f: FieldDescriptor) -> bool:
 
 
 def is_id(m) -> bool:
-    return [f.name for f in m.fields] == ["value"]
+    """A reference (TYPES-20): one kind's Ref, its `id` and, for a kind with a name, its `name`."""
+    return m.name.endswith("Ref") and [f.name for f in m.fields][:1] == ["id"]
 
 
 def ref_members(m) -> list[FieldDescriptor]:
-    """A ref's members (TaskRef: an id or a ref), not the oneof proto3 makes for each `optional` field."""
+    """A ref's members (ObjectRef: one kind's Ref, or a link), not the oneof proto3 makes for each `optional` field."""
     return [f for o in m.oneofs if not (len(o.fields) == 1 and o.name == "_" + o.fields[0].name) for f in o.fields]
 
 
@@ -179,8 +182,14 @@ def one_line(msg, f: FieldDescriptor, names: dict, own_id: bool = False) -> str:
 def value(f: FieldDescriptor, v, names: dict, own_id: bool = False) -> str:
     m = f.message_type
     if m is not None:
-        if is_id(m):
-            return v.value if own_id else names.get(v.value, v.value)
+        if is_id(m):   # a reference: its summary when the answer links it, else its name and id, else either
+            if own_id or v.id in names:
+                return v.id if own_id else names[v.id]
+            name = getattr(v, "name", "") if "name" in m.fields_by_name else ""
+            if not name:
+                return v.id
+            name = {"MemberRef": "@", "ChannelRef": "#"}.get(m.name, "") + name
+            return f"{name} ({v.id})" if v.id else name
         if m.name.endswith("Ref") and ref_members(m):
             which = next((g for g in ref_members(m) if v.HasField(g.name)), None)
             return "" if which is None else value(which, getattr(v, which.name), names)

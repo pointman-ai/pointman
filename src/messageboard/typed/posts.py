@@ -77,7 +77,7 @@ def placed(post: conversations_pb2.Post, activity: conversations_pb2.PostActivit
     for ref in activity.refs:
         for block, start, end in spans:
             if start <= ref.start < end:
-                ref.block.CopyFrom(block)
+                ref.block.id = block
                 ref.start, ref.end = ref.start - start, ref.end - start
                 break
 

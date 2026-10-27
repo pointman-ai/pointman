@@ -12,11 +12,11 @@ def thread(c, who) -> str:
     r = c.post(f"{NEXT}/threads", json={"channel": chans["general"]["id"], "title": "Types",
                                         "blocks": [{"text": {"markdown": "Step 1"}}]}, headers=who)
     assert r.status_code == 201, r.text
-    return r.json()["thread"]["id"]["value"]
+    return r.json()["thread"]["id"]
 
 
 def create(c, who, thr, *words, **more):
-    return c.post(f"{NEXT}/posts", headers=who, json={"thread": {"value": thr},
+    return c.post(f"{NEXT}/posts", headers=who, json={"thread": {"id": thr},
                                                        "blocks": [{"text": {"markdown": w}} for w in words], **more})
 
 
@@ -26,27 +26,27 @@ def test_a_post_through_the_typed_routes(env):  # noqa: F811
     r = create(c, scene, thr, "Release 50 is live.", "Both nodes too.")
     assert r.status_code == 201, r.text
     post = r.json()["post"]
-    assert post["id"]["value"].startswith("post_") and post["thread"] == {"value": thr}
-    assert post["author"]["value"].startswith("mem_") and post["createdAt"].endswith("Z")
+    assert post["id"].startswith("post_") and post["thread"] == {"id": thr}
+    assert post["author"]["id"].startswith("mem_") and post["createdAt"].endswith("Z")
     # each block as it was sent, with core's own id (TYPES-13: kept as rows)
     assert [b["text"] for b in post["blocks"]] == [{"markdown": "Release 50 is live."}, {"markdown": "Both nodes too."}]
-    assert len({b["id"]["value"] for b in post["blocks"]}) == 2
+    assert len({b["id"] for b in post["blocks"]}) == 2
     # the same post through /api: one post, the blocks' words as its text
-    assert c.get(f"/api/messages/{post['id']['value'].split('_')[1]}", headers=james).json()["body"] == \
+    assert c.get(f"/api/messages/{post['id'].split('_')[1]}", headers=james).json()["body"] == \
         "Release 50 is live.\n\nBoth nodes too."
-    got = c.get(f"{NEXT}/posts/{post['id']['value']}", headers=james)
+    got = c.get(f"{NEXT}/posts/{post['id']}", headers=james)
     assert got.status_code == 200 and got.json()["post"] == post
     listed = c.get(f"{NEXT}/posts", headers=james, params={"thread": thr, "limit": 50})
     assert listed.status_code == 200, listed.text
     assert post in listed.json()["posts"]
     # deleting is a person's: an agent doesn't get it, the person does
-    r = c.delete(f"{NEXT}/posts/{post['id']['value']}", headers=scene)
+    r = c.delete(f"{NEXT}/posts/{post['id']}", headers=scene)
     assert r.status_code == 403 and "people" in r.text
     # a node posts only for an extension it runs (EXT-83; node_binding.is_node: a daemon's token too)
     r = create(c, env["mac"], thr, "From the machine")
     assert r.status_code == 403 and "a node posts only for an extension it runs" in r.text, r.text
-    assert c.delete(f"{NEXT}/posts/{post['id']['value']}", headers=james).status_code == 200
-    assert c.get(f"{NEXT}/posts/{post['id']['value']}", headers=james).status_code == 404
+    assert c.delete(f"{NEXT}/posts/{post['id']}", headers=james).status_code == 200
+    assert c.get(f"{NEXT}/posts/{post['id']}", headers=james).status_code == 404
 
 
 def test_what_the_typed_routes_refuse(env):  # noqa: F811
@@ -54,11 +54,11 @@ def test_what_the_typed_routes_refuse(env):  # noqa: F811
     thr = thread(c, james)
     r = create(c, james, thr)   # no blocks: a post is at least one
     assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "blocks", r.text
-    r = c.post(f"{NEXT}/posts", headers=james, json={"thread": {"value": "868"}, "blocks": [{"text": {"markdown": "x"}}]})
+    r = c.post(f"{NEXT}/posts", headers=james, json={"thread": {"id": "868"}, "blocks": [{"text": {"markdown": "x"}}]})
     assert r.status_code == 422 and "thread" in r.text
     r = create(c, james, thr, "x", text="the old field")   # unknown fields are refused
     assert r.status_code == 400 and "text" in r.text
-    r = c.post(f"{NEXT}/posts", headers=james, json={"thread": {"value": thr}, "blocks": [{"empty": {}}]})
+    r = c.post(f"{NEXT}/posts", headers=james, json={"thread": {"id": thr}, "blocks": [{"empty": {}}]})
     assert r.status_code == 422 and "needs words too" in r.text
     assert c.post(f"{NEXT}/posts", headers=james, content=b"not json",
                   ).status_code == 400
@@ -107,7 +107,7 @@ def test_the_openapi_of_the_typed_routes(env):  # noqa: F811
     assert refs <= set(schemas), refs - set(schemas)
     req = schemas["CreatePostRequest"]
     assert set(req["required"]) == {"thread", "blocks"} and "replyTo" in req["properties"]
-    assert schemas["PostId"]["properties"]["value"] == {"type": "string"}
+    assert schemas["PostRef"]["properties"]["id"]["type"] == "string"
     assert schemas["Post"]["properties"]["createdAt"] == {"type": "string", "format": "date-time"}
     # a query parameter is its field's type, an Any is protobuf's JSON of one, a Date one schema (typesapps, [20006])
     query = {q["name"]: q["schema"] for q in d["paths"]["/v1/workspaces/{workspace}/posts"]["get"]["parameters"]}

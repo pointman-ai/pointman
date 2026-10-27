@@ -21,8 +21,8 @@ def setup(env):
 def thread(c, james, root):
     """GetThread's status lines, with each one's member and whom it waits on by handle (from the members it links)."""
     got = c.get(f"/v1/workspaces/ws_1/threads/thr_{root}", headers=james).json()
-    handles = {m["id"]["value"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
-    return [{**line, "member": handles[line["member"]["value"]],
+    handles = {m["id"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
+    return [{**line, "member": handles[line["member"]["id"]],
              "waitingOn": [handles[w["value"]] for w in line.get("waitingOn", [])]} for line in got.get("status", [])]
 
 
@@ -59,7 +59,7 @@ def test_a_run_is_working_then_quiet(env):
     rid = run(conn, ids["scene"], root)
     line = thread(c, james, root)[0]
     assert line["member"] == "scene" and line["state"] == "STATE_WORKING"
-    assert line["doing"] == "running UI tests" and line["run"] == {"value": f"run_{rid}"}
+    assert line["doing"] == "running UI tests" and line["run"] == {"id": f"run_{rid}"}
     conn.execute("UPDATE agent_runs SET activity_at = activity_at - 20 * 60 WHERE id = ?", (rid,))
     assert thread(c, james, root)[0]["state"] == "STATE_QUIET"    # nothing for 15 min: maybe stuck
 
@@ -152,7 +152,7 @@ def test_an_items_thread_shows_its_people_at_work_elsewhere(env):
     lines = {x["member"]: x for x in thread(c, james, root)}
     assert lines["scene"]["state"] == "STATE_WAITING" and lines["scene"]["waitingOn"] == ["gantt"]
     assert lines["gantt"]["state"] == "STATE_WORKING" and lines["gantt"]["doing"] == "running the iPad UI tests"
-    assert lines["gantt"]["thread"] == {"value": f"thr_{elsewhere}"}      # where it's at work
+    assert lines["gantt"]["thread"] == {"id": f"thr_{elsewhere}"}      # where it's at work
     assert thread_status.refresh(conn) >= 1                                # the clock watches the item's thread
     conn.execute("UPDATE items SET category = 'done' WHERE id = ?", (task,))
     assert thread(c, james, root) == []                                   # done: nothing to show
@@ -160,7 +160,7 @@ def test_an_items_thread_shows_its_people_at_work_elsewhere(env):
 
 def test_the_clock_says_when_a_threads_status_changes(env):
     c, james, conn, ids, root = setup(env)
-    after = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]["value"]
+    after = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]["id"]
     rid = run(conn, ids["scene"], root)
     assert thread_status.refresh(conn) == 1 and thread_status.refresh(conn) == 0      # unchanged: no event
     conn.execute("UPDATE agent_runs SET status = 'done', finished_at = ? WHERE id = ?", (db.now(), rid))
@@ -168,7 +168,7 @@ def test_the_clock_says_when_a_threads_status_changes(env):
     events = [e for e in c.get("/v1/workspaces/ws_1/events", params={"after": after}, headers=james).json()["events"]
               if "threadStatus" in e]
     # each event carries the status as it is when read, like thread.present: the run has finished now
-    assert len(events) == 2 and events[0]["thread"] == {"value": f"thr_{root}"}
+    assert len(events) == 2 and events[0]["thread"] == {"id": f"thr_{root}"}
     assert events[1]["threadStatus"].get("status", []) == []
 
 
@@ -202,7 +202,7 @@ def test_a_stuck_or_offline_run_is_in_its_wakers_needs_you(env):
     c, james, conn, ids, root = setup(env)
 
     def needs():
-        return [(x["kind"], x["post"]["id"]["value"])
+        return [(x["kind"], x["post"]["id"])
                 for x in c.get("/v1/workspaces/ws_1/needsYou", headers=james).json().get("items", [])]
 
     rid = run(conn, ids["scene"], root)

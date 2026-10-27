@@ -251,7 +251,7 @@ def plan(needs: list[dict], ws: str, machine: str, agent: str | None) -> list[di
                 "repo": n.get("repo") or n["id"], **({"allowUnverified": True} if n["tier"] == "community" else {})}})
         if n["action"] in ("add", "install", "upgrade") and n["kind"] in HOLDS:
             installs.append({"method": "POST", "path": f"{base}/extensions/{n['id']}:install",
-                             "body": {"nodes": [{"value": machine}]}})
+                             "body": {"nodes": [{"name": machine}]}})
         if n["action"] == "grant" and agent:
             grants.append({"method": "POST", "path": f"{base}/agents/{agent}/extensions:grant",
                            "body": {"name": n["id"]}})

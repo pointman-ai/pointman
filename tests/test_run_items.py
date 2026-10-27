@@ -12,7 +12,7 @@ from tests.test_typed_projects import ok
 
 
 def number(typed_id: dict) -> int:
-    return int(typed_id["value"].rsplit("_", 1)[1])
+    return int(typed_id["id"].rsplit("_", 1)[1])
 
 
 def test_a_run_says_which_item_it_works_on(env):  # noqa: F811
@@ -20,11 +20,11 @@ def test_a_run_says_which_item_it_works_on(env):  # noqa: F811
     base = "/v1/workspaces/ws_1"
     ok(c.post(f"{base}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}}, headers=james),
        201)
-    epic = ok(c.post(f"{base}/epics", json={"project": {"key": "MB"}, "epic": {"work": {"title": "Presence"}}},
+    epic = ok(c.post(f"{base}/epics", json={"project": {"name": "MB"}, "epic": {"work": {"title": "Presence"}}},
                      headers=james), 201)["epic"]                                                             # MB-1
     for title in ("Activity", "Kanban"):                                                                        # MB-2, MB-3
-        ok(c.post(f"{base}/tasks", json={"project": {"key": "MB"}, "task": {"work": {"title": title},
-                                                                           "epic": epic["id"]}}, headers=james), 201)
+        ok(c.post(f"{base}/tasks", json={"project": {"name": "MB"}, "task": {"work": {"title": title},
+                                                                           "epic": {"id": epic["id"]}}}, headers=james), 201)
     general = channel_id(c, james, "general")
     root = new_thread(c, james, "Work", "@scene please do MB-3", channel=f"ch_{general}")
     thread = number(root["id"])
@@ -42,7 +42,7 @@ def test_a_run_says_which_item_it_works_on(env):  # noqa: F811
     def item(run: int) -> dict | None:
         """The run's item as the at-work page has it: its RunItem, with the task's summary from linked."""
         listed = ok(c.get(f"{base}/runs", params={"active": True}, headers=james))
-        runs = {r["id"]["value"]: r for r in listed["runs"]}
+        runs = {r["id"]: r for r in listed["runs"]}
         one = ok(c.get(f"{base}/runs/run_{run}", headers=james))
         assert one["run"].get("item") == runs[f"run_{run}"].get("item")
         got = runs[f"run_{run}"].get("item")
@@ -54,7 +54,7 @@ def test_a_run_says_which_item_it_works_on(env):  # noqa: F811
     run = run_in(general, thread, thread)
     got = item(run)                                           # the post that woke it names MB-3
     assert (got["ref"], got["title"], got["how"], got["state"]["name"]) == ("MB-3", "Kanban", "HOW_MENTIONED", "Backlog")
-    assert ok(c.get(f"{base}/tasks/MB-3", headers=james))["task"]["epic"] == epic["id"]   # (its epic: Presence)
+    assert ok(c.get(f"{base}/tasks/MB-3", headers=james))["task"]["epic"] == {"id": epic["id"], "name": "MB-1"}   # (its epic: Presence)
     after = cursor(c, james)
     ok(c.post(f"{base}/tasks/MB-2:transition", json={"to": "active"}, headers=scene))  # it changes MB-2: its work now
     assert (item(run)["ref"], item(run)["how"]) == ("MB-2", "HOW_CHANGED")
@@ -63,7 +63,7 @@ def test_a_run_says_which_item_it_works_on(env):  # noqa: F811
     assert any(((e.get("runUpdated") or {}).get("run") or {}).get("item", {}).get("item") == {"task": mb2}
                for e in said.get("events", []))
     # in an item's own thread: that item, whatever it changes
-    own = ok(c.post(f"{base}/tasks/MB-3:discuss", headers=james))["task"]["work"]["thread"]["value"]
+    own = ok(c.post(f"{base}/tasks/MB-3:discuss", headers=james))["task"]["work"]["thread"]["id"]
     projects = number(ok(c.get(f"{base}/threads/{own}", headers=james))["thread"]["channel"])
     there = run_in(projects, int(own[4:]), None)
     assert (item(there)["ref"], item(there)["how"]) == ("MB-3", "HOW_THREAD")
