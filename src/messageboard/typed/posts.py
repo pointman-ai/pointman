@@ -238,7 +238,7 @@ def changed(x: Call, post: str, edit):
 
 def CreateBlock(req: posts_service_pb2.CreateBlockRequest, x: Call) -> posts_service_pb2.CreateBlockResponse:
     """A new block after another (in the same list: a stack's children, a post's own), or first in the post."""
-    if req.block.HasField("id"):
+    if req.block.id:
         raise ApiError(422, "invalid_request", "block.id: a new block's id is core's: leave it out")
 
     def edit(tree):
@@ -253,7 +253,7 @@ def CreateBlock(req: posts_service_pb2.CreateBlockRequest, x: Call) -> posts_ser
 def UpdateBlock(req: posts_service_pb2.UpdateBlockRequest, x: Call) -> posts_service_pb2.UpdateBlockResponse:
     """A block replaced, its id saying which: its children sent with their ids keep them, and a layout sent with no
     children keeps the ones it has (cairn, 5918 [19877])."""
-    if not req.block.HasField("id"):
+    if not req.block.id:
         raise ApiError(422, "invalid_request", "block.id: which block: its id")
 
     def edit(tree):
