@@ -304,6 +304,10 @@ final class Navigator {
         if scheme == "http" || scheme == "https", links == .browser { return false }
         if AccountsConfig.browserOnly(url) { return false }  // the console: in the browser, where its sign-in is
         if SettingsNav.shared.open(url) { return true }  // pointman://settings/<page>[#<item>]
+        if let written = LocalTimes.written(url) {       // a post's UTC time drawn in yours: as it was written (MB-690)
+            model?.notice = written
+            return true
+        }
         if let id = AppModel.terminalID(in: url) {       // pointman://terminal/term_42
             terminalLink?(id)
             return true

@@ -447,6 +447,8 @@ struct StatView: View {
 
 /// The rows themselves: the table type, the fallback for any type not drawn, and the data view.
 struct ChartTable: View {
+    /// the post it's in: its UTC times read in yours (LocalTimes, MB-690)
+    @Environment(\.postedAt) private var postedAt
     @Environment(\.chartCellLink) private var cellLink
     let spec: ChartSpec
     var limit: Int? = 12
@@ -477,7 +479,7 @@ struct ChartTable: View {
             ForEach(Array(shown.enumerated()), id: \.offset) { _, row in
                 GridRow {
                     ForEach(Array(row.enumerated()), id: \.offset) { i, v in
-                        let words = ChartFormat.cell(v, channel(i), format: tooltipFormat(i))
+                        let words = LocalTimes.plain(ChartFormat.cell(v, channel(i), format: tooltipFormat(i)), posted: postedAt)
                         if let url = cellLink?(spec.data.columns[i], words) {
                             RefLink(words, url).font(.caption).monospacedDigit()
                         } else {

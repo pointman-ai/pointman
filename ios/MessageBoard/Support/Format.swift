@@ -120,6 +120,122 @@ enum BareLinks {
     }
 }
 
+/// Times a post writes in UTC ("11:30 UTC", "27 Oct 11:30 UTC", 2026-10-27T11:30:00Z) drawn in the reader's own time
+/// zone (MB-690; James, thread 649 [24188]): each becomes a link that reads in local time, and a tap on it says it as
+/// written. A bare time ("10:30") stays, since it could be anyone's clock. Only the drawing changes: the words, a
+/// copy, search and agents keep what was written. Text in `code` or in a link is left alone.
+enum LocalTimes {
+    private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    private static let pattern: NSRegularExpression = {
+        let mon = months.joined(separator: "|")
+        // 1–6: an ISO time at UTC; 7–8 a day before, 9–11 the time, 12–13 a day after, of one marked UTC
+        return try! NSRegularExpression(pattern:
+            #"(?<![\w:./-])(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(?:Z|\+00:?00)(?![\w:])"#
+            + #"|(?<![\w:.-])(?:(\d{1,2}) (\#(mon)) )?(\d{1,2}):(\d{2})(?::(\d{2}))? ?UTC(?: (\d{1,2}) (\#(mon))\b)?(?!\w)"#)
+    }()
+    private static let skip = try! NSRegularExpression(pattern: LinkSkip.pattern + #"|[A-Za-z][A-Za-z0-9+.-]*://[^\s)\]>]*"#)
+    private static let utc: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = .gmt; return c }()
+
+    /// One time found: where it is, as written, and the moment it names.
+    struct Found: Equatable {
+        let range: NSRange
+        let written: String
+        let at: Date
+    }
+
+    /// The UTC times in `text`, each resolved against `posted` (the post's time; a time with no day is on its UTC day,
+    /// unless that's more than 12 hours from it, then on the day before or after).
+    static func find(_ text: String, posted: Date) -> [Found] {
+        guard text.contains("UTC") || text.contains("Z") || text.contains("+00") else { return [] }
+        let ns = text as NSString
+        let whole = NSRange(location: 0, length: ns.length)
+        let skipped = skip.matches(in: text, range: whole).map(\.range)
+        return pattern.matches(in: text, range: whole).compactMap { m in
+            guard !skipped.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) else { return nil }
+            func n(_ i: Int) -> Int? { m.range(at: i).location == NSNotFound ? nil : Int(ns.substring(with: m.range(at: i))) }
+            func month(_ i: Int) -> Int? {
+                m.range(at: i).location == NSNotFound ? nil : months.firstIndex(of: ns.substring(with: m.range(at: i))).map { $0 + 1 }
+            }
+            var c = DateComponents()
+            if let year = n(1) {
+                (c.year, c.month, c.day, c.hour, c.minute, c.second) = (year, n(2), n(3), n(4), n(5), n(6) ?? 0)
+            } else {
+                (c.hour, c.minute, c.second) = (n(9), n(10), n(11) ?? 0)
+                let day = n(7) ?? n(12), mon = month(8) ?? month(13)
+                let p = utc.dateComponents([.year, .month, .day], from: posted)
+                (c.year, c.month, c.day) = (p.year, mon ?? p.month, day ?? p.day)
+                guard let hour = c.hour, hour < 24, let minute = c.minute, minute < 60, var at = utc.date(from: c) else { return nil }
+                if day == nil {                                       // the nearest of its day, the day before and after
+                    if at.timeIntervalSince(posted) > 12 * 3600 { at = at.addingTimeInterval(-86_400) }
+                    else if posted.timeIntervalSince(at) > 12 * 3600 { at = at.addingTimeInterval(86_400) }
+                } else if abs(at.timeIntervalSince(posted)) > 183 * 86_400, let y = c.year {   // "2 Jan" written in late December
+                    c.year = at > posted ? y - 1 : y + 1
+                    at = utc.date(from: c) ?? at
+                }
+                return Found(range: m.range, written: ns.substring(with: m.range), at: at)
+            }
+            guard let hour = c.hour, hour < 24, let minute = c.minute, minute < 60, let at = utc.date(from: c) else { return nil }
+            return Found(range: m.range, written: ns.substring(with: m.range), at: at)
+        }
+    }
+
+    /// How a time reads where you are: "19:30"; "Wed 07:30" on another day than the post's, here; "3 Nov 19:30" more
+    /// than six days from it. Seconds when it was written with them.
+    static func shown(_ at: Date, posted: Date, seconds: Bool = false, zone: TimeZone = .current, locale: Locale = .current) -> String {
+        var here = Calendar(identifier: .gregorian)
+        here.timeZone = zone
+        var time = Date.FormatStyle(locale: locale, timeZone: zone).hour(.defaultDigits(amPM: .abbreviated)).minute(.twoDigits)
+        if seconds { time = time.second(.twoDigits) }
+        let clock = at.formatted(time)
+        if here.isDate(at, inSameDayAs: posted) { return clock }
+        if abs(at.timeIntervalSince(posted)) <= 6 * 86_400 {
+            return at.formatted(Date.FormatStyle(locale: locale, timeZone: zone).weekday(.abbreviated)) + " " + clock
+        }
+        return at.formatted(Date.FormatStyle(locale: locale, timeZone: zone).day().month(.abbreviated)) + " " + clock
+    }
+
+    /// The text with each UTC time a link that reads in `zone`: [19:30](pointman://time?as=11%3A30%20UTC).
+    static func linkify(_ text: String, posted: Date?, zone: TimeZone = .current, locale: Locale = .current) -> String {
+        guard let posted else { return text }
+        var out = text
+        for f in find(text, posted: posted).reversed() {
+            guard let range = Range(f.range, in: out) else { continue }
+            let seconds = f.written.filter { $0 == ":" }.count > 1
+            var link = URLComponents()
+            (link.scheme, link.host) = ("pointman", "time")
+            link.queryItems = [URLQueryItem(name: "as", value: f.written), URLQueryItem(name: "at", value: f.at.ISO8601Format())]
+            guard let url = link.url else { continue }
+            out.replaceSubrange(range, with: "[\(shown(f.at, posted: posted, seconds: seconds, zone: zone, locale: locale))](\(url.absoluteString))")
+        }
+        return out
+    }
+
+    /// The text with its UTC times as they read where you are, without links: a chart's cells.
+    static func plain(_ text: String, posted: Date?, zone: TimeZone = .current, locale: Locale = .current) -> String {
+        guard let posted else { return text }
+        var out = text
+        for f in find(text, posted: posted).reversed() {
+            guard let range = Range(f.range, in: out) else { continue }
+            out.replaceSubrange(range, with: shown(f.at, posted: posted, seconds: f.written.filter { $0 == ":" }.count > 1,
+                                                   zone: zone, locale: locale))
+        }
+        return out
+    }
+
+    /// A drawn time's link, tapped: what was written ("Written as 11:30 UTC"), else nil (not one).
+    static func written(_ url: URL) -> String? {
+        guard AppModel.schemes.contains(url.scheme ?? ""), url.host == "time",
+              let as_ = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "as" })?.value
+        else { return nil }
+        return "Written as \(as_)"
+    }
+}
+
+extension EnvironmentValues {
+    /// the time of the post being drawn: its UTC times are drawn in the reader's zone (LocalTimes, MB-690)
+    @Entry var postedAt: Date? = nil
+}
+
 /// Agents cite threads and posts by number: "thread 217" in a post links to the thread
 /// (messageboard://thread/217), and "[2578]", the way get_thread shows a post, to that post
 /// (messageboard://message/2578), which opens its thread there.

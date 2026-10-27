@@ -716,4 +716,48 @@ final class SearchTaskTests: XCTestCase {
         XCTAssertEqual(AppModel.route(for: try XCTUnwrap(loose.link)), loose.route)
         XCTAssertEqual(loose.route, .item("item_9"))
     }
+
+    // MARK: MB-690: times written in UTC read in yours
+
+    /// A post's UTC times drawn where you are (James, 649 [24188]: boardsmith's "About 11:30 UTC", read on UTC+8):
+    /// each form, the day rule, and what's left alone.
+    @MainActor func testUTCTimesReadInYourZone() throws {
+        let wita = try XCTUnwrap(TimeZone(identifier: "Asia/Makassar"))          // UTC+8, where James reads
+        let gb = Locale(identifier: "en_GB")
+        let posted = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-10-27T10:10:17Z"))
+        func plain(_ s: String) -> String { LocalTimes.plain(s, posted: posted, zone: wita, locale: gb) }
+
+        let text = "@james About 11:30 UTC for core and both nodes."
+        XCTAssertEqual(LocalTimes.find(text, posted: posted).map(\.written), ["11:30 UTC"])
+        let linked = LocalTimes.linkify(text, posted: posted, zone: wita, locale: gb)
+        XCTAssertTrue(linked.hasPrefix("@james About [19:30](pointman://time?"), linked)
+        let url = try XCTUnwrap(linked.firstMatch(of: /\((pointman:\/\/time\?[^)]+)\)/).flatMap { URL(string: String($0.1)) })
+        XCTAssertEqual(LocalTimes.written(url), "Written as 11:30 UTC", "a tap says it as written")
+        XCTAssertNil(LocalTimes.written(try XCTUnwrap(URL(string: "pointman://thread/12"))))
+
+        // each form a post writes one in
+        XCTAssertEqual(plain("11:30:05 UTC"), "19:30:05")
+        XCTAssertEqual(plain("2026-10-27T11:30:00Z"), "19:30")
+        XCTAssertEqual(plain("2026-10-27 11:30+00:00"), "19:30")
+        XCTAssertEqual(plain("2026-10-27T11:30:05.123Z"), "19:30:05")
+        XCTAssertEqual(plain("27 Oct 11:30 UTC"), "19:30")
+        XCTAssertEqual(plain("11:30 UTC 27 Oct"), "19:30")
+        XCTAssertEqual(plain("by 11:30UTC, then"), "by 19:30, then")
+        // its day: the post's, unless that's more than 12 hours away; another day where you are says which
+        XCTAssertEqual(plain("17:00 UTC"), "Wed 01:00", "the next day where you are")
+        XCTAssertEqual(plain("23:40 UTC"), "07:40", "13 hours after the post: last night's, this morning here")
+        XCTAssertEqual(plain("3 Nov 11:30 UTC"), "3 Nov 19:30", "a week away says its date")
+        // left alone: a bare time, one in another zone, code, a link, a time that isn't one, no post
+        for same in ["10:30", "11:30 CET", "2026-10-27T11:30:00+05:00", "`11:30 UTC`", "[at 11:30 UTC](https://example.com)",
+                     "25:00 UTC", "11:75 UTC", "UTC", "v2.11:30 UTC"] {
+            XCTAssertEqual(plain(same), same, same)
+        }
+        XCTAssertEqual(LocalTimes.plain("11:30 UTC", posted: nil), "11:30 UTC", "no post, no day to read it on")
+        XCTAssertEqual(LocalTimes.shown(posted, posted: posted, zone: wita, locale: Locale(identifier: "en_US")), "6:10 PM")
+
+        // as a post's words draw it: a link, the words kept
+        let drawn = MessageText.attributed("About 11:30 UTC", posted: posted)
+        XCTAssertTrue(drawn.runs.contains { $0.link?.host == "time" }, "the time is its own link")
+        XCTAssertEqual(String(MessageText.attributed("About 11:30 UTC").characters), "About 11:30 UTC", "no post: as written")
+    }
 }
