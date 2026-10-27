@@ -55,9 +55,9 @@ def new_thread(c, who, title, text) -> str:
     general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=who).json()["channels"]
                    if ch.get("name") == "general")
     r = c.post("/v1/workspaces/ws_1/threads", headers=who,
-               json={"channel": general, "title": title, "blocks": [{"text": {"markdown": text}}]})
+               json={"channel": {"id": general}, "title": title, "blocks": [{"text": {"markdown": text}}]})
     assert r.status_code == 201, r.text
-    return r.json()["thread"]["id"]["value"]
+    return r.json()["thread"]["id"]
 
 
 def device(data, name):
