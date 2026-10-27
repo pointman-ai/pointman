@@ -291,6 +291,11 @@ about = "A theme. Its id is its own name, the [theme] id in its file (dusk), so 
 id = "^[a-z][a-z0-9-]{1,31}$"
 object = 49
 
+[command]
+about = "A command an extension runs: the node's own id, also its work folder's name (req-412 for core's job, local-… for the node socket's ext.call)."
+id = "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+object = 52
+
 [need_record]
 about = """A Needs you record: a path its source owns, not core's number (needs.py `valid_id`): `<machine>/…` from a \
 node, `core/…`, `agents/<handle>/…`. Segments of [A-Za-z0-9_.+-], at most 12 of them and 256 characters; core still \
