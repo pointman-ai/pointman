@@ -294,7 +294,7 @@ def own(d) -> tuple[str, object] | None:
 
 def walk(m, found: dict, present: dict) -> None:
     kind = WHOLE.get(m.DESCRIPTOR.full_name)
-    if kind and m.HasField("id"):
+    if kind and m.id:
         present[kind].add(m.id)
     if (mine := own(m.DESCRIPTOR)) and mine[0] != "item":    # (an item's summary is sent beside it, as before)
         value = getattr(m, mine[1].name)

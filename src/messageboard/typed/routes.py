@@ -3,7 +3,7 @@ its doors give it (doors.py), taking and answering protobuf's standard JSON, che
 Since the switch (TYPES-12) they're /v1 (server/v1/__init__.py), beside the routes that stay plain there.
 
 A route builds the method's request from the body (POST, PATCH) or the query (GET, DELETE) and its path's variables
-(each given as text: an id's fills its `value`, a ref's the member of its oneof the text is, as from_text says),
+(each given as text: a Ref's id when it's shaped as one, else its name, as from_text says),
 refuses one that doesn't parse (400) or doesn't validate (422, each violation's field and words), checks the method's
 callers (people, agents, nodes: options.proto), and hands the request to its implementation, whose answer is the
 method's response message. A request with no `workspace` is the caller's own (your todos), with no workspace check."""
@@ -68,10 +68,9 @@ def message(full_name: str):
 
 
 def from_text(field, text: str):
-    """A path or query value, given as text, as its field's JSON: an id as {"value"}; a ref (TaskRef, ProjectRef,
-    MemberRef, ItemRef: a oneof) as the member the text is, an id by its prefix (task_412) before a ref, key or handle
-    by its pattern (MB-12, MB, @cairn); a date as YYYY-MM-DD; true or false, numbers and enums (done or CATEGORY_DONE)
-    as themselves. Anything else is left as text, for the parse or the check to refuse."""
+    """A path or query value, given as text, as its field's JSON: a Ref as {"id"} when the text is shaped as an id
+    (task_412), else as {"name"} (MB-12, a leading @ or # off); a date as YYYY-MM-DD; true or false, numbers and enums
+    (done or CATEGORY_DONE) as themselves. Anything else is left as text, for the parse or the check to refuse."""
     m = field.message_type
     if m is None:
         if field.type == field.TYPE_BOOL:
@@ -94,8 +93,11 @@ def from_text(field, text: str):
         except ValueError:
             return text
         return {"year": d.year, "month": d.month, "day": d.day}
-    if [f.name for f in m.fields] == ["value"]:
-        return {"value": text}
+    if m.full_name in refs.named() or (m.name.endswith("Ref") and [f.name for f in m.fields] == ["id"]):
+        # a Ref: an id is shaped as one (task_412); anything else is its name (MB-12), for a kind that has one
+        if "name" not in m.fields_by_name or re.fullmatch(r"[a-z]+_[0-9]+", text):
+            return {"id": text}
+        return {"name": text.lstrip("@#")}
     # its own oneofs, not the one proto3 makes for each `optional` field (_body)
     members = [f for o in m.oneofs if not (len(o.fields) == 1 and o.name == "_" + o.fields[0].name) for f in o.fields]
     if not members:   # neither an id nor a oneof: the text, for the parse to refuse (400)
