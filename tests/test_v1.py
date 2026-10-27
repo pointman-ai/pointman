@@ -2445,7 +2445,7 @@ def test_asks_to_use_two_secrets_both_stay_open(env):
         ok(c.post(f"/v1/workspaces/ws_1/decisions/{post}:answer", json={"choice": 1}, headers=james))
     scene_id = ok(c.get("/v1/me", headers=scene))["me"]["id"]
     for name in ("OTLP_ENDPOINT", "OTLP_TOKEN"):
-        assert scene_id in ok(c.get(f"/v1/workspaces/ws_1/secrets/{name}", headers=james))["secret"]["access"]
+        assert {"id": scene_id, "name": "scene"} in ok(c.get(f"/v1/workspaces/ws_1/secrets/{name}", headers=james))["secret"]["access"]
 
 
 def test_an_ask_for_a_server_or_a_rule_outlasts_a_later_question(env):
