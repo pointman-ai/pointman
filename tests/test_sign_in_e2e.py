@@ -63,7 +63,8 @@ def test_the_node_and_core_sign_an_account_in_together(env):  # noqa: F811
 
     # what core keeps opens with the machine's key, to the value, bound to that version's number
     row = conn.execute("""SELECT x.sealed, s.id FROM secret_seals x JOIN secrets s ON s.id = x.secret_id
-                          WHERE s.item = 'rota.work' AND x.machine = 'studio'""").fetchone()
+                          JOIN vault_items i ON i.id = s.item_id JOIN machines mc ON mc.id = x.machine_id
+                          WHERE i.name = 'rota.work' AND mc.name = 'studio'""").fetchone()
     assert row["id"] == number and sealing.unseal(row["sealed"], node.key, row["id"]).decode() == TOKEN
     # and nowhere else: not in a job, its result or message
     jobs = json.dumps([dict(r) for r in conn.execute("SELECT params, message, result FROM requests").fetchall()])

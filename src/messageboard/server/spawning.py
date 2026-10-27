@@ -46,6 +46,7 @@ import tarfile
 
 from ..typed import jobparams
 from . import agent_registry, approvals, avatars, board, db, dependencies, extension_releases, memory, needs
+from . import names as naming     # (spawn has a local `names`)
 
 log = logging.getLogger("messageboard.spawning")
 
@@ -326,6 +327,8 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
     if not HANDLE.match(handle):
         raise SpawnError(f"{name!r} can't be a handle: lowercase letters, digits, - and _ (up to 32)")
     existing = board.member_by_handle(conn, handle)
+    if existing is None and naming.id_shaped(handle):
+        raise SpawnError(naming.shaped(f"@{handle}"))
     if existing is not None:
         # a despawned agent comes back under its name, posts and all (editor, thread 1018 [2442]): a
         # person can bring back any, an agent only one it spawned, as with despawning

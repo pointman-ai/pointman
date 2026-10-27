@@ -115,3 +115,28 @@ def test_names_resolve_an_id_a_name_or_a_pair_that_agrees(conn):
     assert names.machine_names(conn, [m4, 999999]) == {m4: "mac-m4"}
     assert [names.id_shaped(n) for n in ("mem_5", "machine_4", "mac-m4", "scene", "sec_", "Mem_5")] == \
         [True, True, False, False, False, False]
+
+
+def test_no_new_name_is_shaped_like_an_id(conn):
+    """James asked whether names can conflict (thread 21109 [21175]): a handle like mem_5 would only be reachable
+    as @mem_5, since an id is read first. So no new handle, channel or vault item is shaped like one."""
+    from messageboard.server import admin, board, sessions, spawning, vault
+
+    scene = db.ensure_member(conn, "scene", "Scene", "agent", None)
+    james = db.owner_member(conn)
+    with pytest.raises(board.BoardError, match="@mem_5 looks like an id"):
+        board.rename(conn, scene, "mem_5")
+    with pytest.raises(admin.AdminError, match="looks like an id"):
+        admin.upsert_member(conn, "thr_42")
+    with pytest.raises(spawning.SpawnError, match="looks like an id"):
+        spawning.spawn(conn, james, "task_412", None)
+    with pytest.raises(board.BoardError, match="#general_2 looks like an id"):
+        board.create_channel(conn, "general_2", None, james)
+    with pytest.raises(board.BoardError, match="looks like an id"):
+        vault.store(conn, name="secret_9", member_id=james, machine="mac-m4", grant=[], hours=None, note="",
+                    channel_id=None, thread_id=None, title=None, text="")
+    assert sessions.handle_for(conn, "mem_5", "abcdef") == "mem-5"          # a session's own name is made safe
+    # names that only look a little like ids are fine
+    assert board.rename(conn, scene, "scene_v2") == ("scene", "scene_v2")
+    assert board.create_channel(conn, "pm_voice", None, james) > 0
+    assert names.member(conn, name="scene_v2") == scene

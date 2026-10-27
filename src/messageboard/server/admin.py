@@ -7,7 +7,7 @@ import secrets
 import sqlite3
 import time
 
-from . import db
+from . import db, names
 
 HANDLE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
 
@@ -37,6 +37,8 @@ def upsert_member(conn, handle: str, *, kind: str = "agent", name: str | None = 
     if not HANDLE.fullmatch(handle):
         raise AdminError("handles are lowercase letters, numbers, - and _ (e.g. scene, editor, thumbnails)")
     row = conn.execute("SELECT * FROM members WHERE handle = ?", (handle,)).fetchone()
+    if row is None and names.id_shaped(handle):
+        raise AdminError(names.shaped(f"@{handle}"))
     if row is None:
         conn.execute("INSERT INTO members (handle, name, kind, description, created_at) VALUES (?, ?, ?, ?, ?)",
                      (handle, name or handle.replace("-", " ").title(), kind, description, time.time()))

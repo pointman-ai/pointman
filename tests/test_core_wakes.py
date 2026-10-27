@@ -1070,7 +1070,7 @@ def test_one_sessions_change_never_resets_anothers_idle_clock(tmp_path, monkeypa
 def test_a_reseal_never_replaces_a_seal_already_there(tmp_path, monkeypatch):
     """Security review (4 October): anyone with a machine's public key can seal to it, so adding seals
     for a secret adds them for machines without one and replaces none."""
-    from messageboard.server import db, vault
+    from messageboard.server import db, names, vault
 
     monkeypatch.setenv("MB_STORAGE", "local")
     create_app(tmp_path)
@@ -1079,11 +1079,12 @@ def test_a_reseal_never_replaces_a_seal_already_there(tmp_path, monkeypatch):
     monkeypatch.setattr(vault, "machines", lambda conn, s: ["studio", "laptop"])
     monkeypatch.setattr(vault, "machine_keys", lambda conn, ms: {m: "k" for m in ms})
     scene = db.ensure_member(conn, "scene", "Scene", "agent", None)     # a bare secret: only add_seals is under test
-    sid = conn.execute("INSERT INTO secrets (shared_by, machine, recipients, status, created_at) "
-                       "VALUES (?, 'studio', '[]', 'ready', 0) RETURNING id", (scene,)).fetchone()[0]
-    conn.execute("INSERT INTO secret_seals (secret_id, machine, sealed) VALUES (?, 'studio', 'the real one')", (sid,))
+    studio = names.machine_number(conn, "studio")
+    sid = conn.execute("INSERT INTO secrets (shared_by, machine_id, recipients, status, created_at) "
+                       "VALUES (?, ?, '[]', 'ready', 0) RETURNING id", (scene, studio)).fetchone()[0]
+    conn.execute("INSERT INTO secret_seals (secret_id, machine_id, sealed) VALUES (?, ?, 'the real one')", (sid, studio))
     assert vault.add_seals(conn, sid, {"studio": "forged", "laptop": "new"}) == ["laptop", "studio"]
-    assert dict(conn.execute("SELECT machine, sealed FROM secret_seals").fetchall()) == \
+    assert dict(conn.execute("SELECT mc.name, x.sealed FROM secret_seals x JOIN machines mc ON mc.id = x.machine_id").fetchall()) == \
         {"studio": "the real one", "laptop": "new"}
 
 

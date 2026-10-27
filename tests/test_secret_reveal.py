@@ -215,7 +215,7 @@ def test_a_node_that_fails_is_502_and_one_that_doesnt_answer_504(vault, monkeypa
 
 def test_an_expired_version_isnt_revealed(vault):
     v = vault
-    sql(v, "UPDATE secrets SET expires_at = 1 WHERE item = ?", (NAME,))
+    sql(v, "UPDATE secrets SET expires_at = 1 WHERE item_id = (SELECT id FROM vault_items WHERE name = ?)", (NAME,))
     with stream(v["c"], v["tokens"]["laptop"], hello("laptop")):
         r = reveal(v, signed(v))
     assert r.status_code == 409 and "no version to reveal" in r.json()["error"]["message"]

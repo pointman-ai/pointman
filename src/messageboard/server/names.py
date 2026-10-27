@@ -41,8 +41,13 @@ class Disagree(ValueError):
 
 
 def id_shaped(name: str) -> bool:
-    """Whether a name would read as an id (`mem_5`, `machine_4`): no name of any kind may be."""
+    """Whether a name would read as an id (`mem_5`, `machine_4`): no new name of any kind may be."""
     return bool(ID_SHAPED.fullmatch(name or ""))
+
+
+def shaped(name: str) -> str:
+    """Why a name shaped like an id is refused, for the error each kind's own check raises."""
+    return f"{name} looks like an id (letters, _ and digits, like mem_5): a name never does, so the two can't mix"
 
 
 def number(kind: str, id: str) -> int | None:

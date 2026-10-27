@@ -131,8 +131,9 @@ def load(conn, ws: int, kind: str, keys, reader: int | None = None) -> dict[str,
         out = {r["name"]: dict(r) for r in conn.execute(
             f"""SELECT name, workspace_id, created_by, revoked_at FROM vault_items WHERE name IN ({marks(keys)})""",
             keys)}
-        for r in conn.execute(f"""SELECT DISTINCT ON (item) item, version, status, expires_at FROM secrets
-                                  WHERE item IN ({marks(keys)}) ORDER BY item, (status = 'ready') DESC, version DESC""",
+        for r in conn.execute(f"""SELECT DISTINCT ON (i.name) i.name AS item, s.version, s.status, s.expires_at
+                                  FROM secrets s JOIN vault_items i ON i.id = s.item_id WHERE i.name IN ({marks(keys)})
+                                  ORDER BY i.name, (s.status = 'ready') DESC, s.version DESC""",
                               keys) if out else []:
             out[r["item"]]["current"] = dict(r)
         return out

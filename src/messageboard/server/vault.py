@@ -21,7 +21,7 @@ import re
 import secrets as tokens
 import sqlite3
 
-from . import board, db
+from . import board, db, names
 
 ITEM_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 TICKET_SECONDS = 300
@@ -43,15 +43,15 @@ def create(conn, *, shared_by: int, machine: str, recipients: list[int], channel
     if hours and not board.within(hours, 0, HOURS_MAX):
         raise board.BoardError(f"expires_hours: from 0 to {HOURS_MAX} (a year), or none to last until revoked")
     t = db.now()
-    return conn.execute("""INSERT INTO secrets (shared_by, machine, recipients, channel_id, thread_id, title,
-                                                text, created_at, expires_at, item, version)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (shared_by, machine, db.dumps(recipients), channel_id, thread_id, title, text, t,
-                         t + max(0.05, hours) * 3600 if hours else None, item, version)).fetchone()[0]
+    return conn.execute(f"""INSERT INTO secrets (shared_by, machine_id, recipients, channel_id, thread_id, title,
+                                                 text, created_at, expires_at, item_id, version)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, {ITEM_ID}, ?) RETURNING id""",
+                        (shared_by, machine_number(conn, machine), db.dumps(recipients), channel_id, thread_id, title,
+                         text, t, t + max(0.05, hours) * 3600 if hours else None, item, version)).fetchone()[0]
 
 
 def get(conn, secret_id: int) -> sqlite3.Row | None:
-    return conn.execute("SELECT * FROM secrets WHERE id = ?", (secret_id,)).fetchone()
+    return conn.execute(f"{SECRET} WHERE s.id = ?", (secret_id,)).fetchone()
 
 
 def recipients(secret) -> list[int]:
@@ -74,7 +74,16 @@ def expired(secret) -> bool:
     return secret["expires_at"] is not None and secret["expires_at"] < db.now()
 
 
-APP = "(app)"     # where a secret was read when an app sealed it on the device (MB-62): no machine
+APP = "(app)"     # where a secret was read when an app sealed it on the device (MB-62): no machine (machine_id NULL)
+# a version as the code reads it: its item and machine by name beside their numbers (TYPES-19)
+SECRET = f"""SELECT s.*, i.name AS item, COALESCE(mc.name, '{APP}') AS machine FROM secrets s
+             LEFT JOIN vault_items i ON i.id = s.item_id LEFT JOIN machines mc ON mc.id = s.machine_id"""
+ITEM_ID = "(SELECT id FROM vault_items WHERE name = ?)"      # an item's number, from its name
+
+
+def machine_number(conn, machine: str | None) -> int | None:
+    """Where a secret was read or a seal is for, as stored: an app's (APP) is no machine's."""
+    return None if machine in (None, APP) else names.machine_number(conn, machine)
 
 
 def machines(conn, secret) -> list[str]:
@@ -191,9 +200,9 @@ def ready(conn, secret_id: int, seals: dict[str, str], info: dict) -> int:
         raise board.BoardError(f"no seal for {', '.join(sorted(allowed))}")
     name = s["item"] or str(info.get("name") or "secret")[:200]
     for machine, sealed in kept.items():
-        conn.execute("INSERT INTO secret_seals (secret_id, machine, sealed) VALUES (?, ?, ?) "
-                     "ON CONFLICT (secret_id, machine) DO UPDATE SET sealed = excluded.sealed",
-                     (secret_id, machine, sealed))
+        conn.execute("INSERT INTO secret_seals (secret_id, machine_id, sealed) VALUES (?, ?, ?) "
+                     "ON CONFLICT (secret_id, machine_id) DO UPDATE SET sealed = excluded.sealed",
+                     (secret_id, names.machine_number(conn, machine), sealed))
     info = {k: info[k] for k in ("kind", "bytes", "keys", "name") if k in info}
     conn.execute("UPDATE secrets SET status = 'ready', name = ?, info = ? WHERE id = ?",
                  (name, db.dumps(info), secret_id))
@@ -234,8 +243,8 @@ def announcement(conn, s, name: str) -> str:
 
 
 def seal_for(conn, secret_id: int, machine: str) -> str | None:
-    row = conn.execute("SELECT sealed FROM secret_seals WHERE secret_id = ? AND machine = ?",
-                       (secret_id, machine)).fetchone()
+    row = conn.execute("SELECT sealed FROM secret_seals WHERE secret_id = ? "
+                       "AND machine_id = (SELECT id FROM machines WHERE name = ?)", (secret_id, machine)).fetchone()
     return row["sealed"] if row else None
 
 
@@ -256,7 +265,7 @@ def access(conn, name: str) -> list[int]:
     it = item(conn, name)
     if it is None or it["revoked_at"] is not None:
         return []
-    rows = conn.execute("SELECT member_id FROM vault_access WHERE item = ? ORDER BY granted_at", (name,))
+    rows = conn.execute("SELECT member_id FROM vault_access WHERE item_id = ? ORDER BY granted_at", (it["id"],))
     return list(dict.fromkeys([it["created_by"], *(r["member_id"] for r in rows)]))
 
 
@@ -266,8 +275,8 @@ def may_use_item(conn, name: str, member_id: int) -> bool:
 
 def current(conn, name: str) -> sqlite3.Row | None:
     """An item's newest version that's ready (whether or not it has expired)."""
-    return conn.execute("SELECT * FROM secrets WHERE item = ? AND status = 'ready' "
-                        "ORDER BY version DESC NULLS LAST LIMIT 1", (name,)).fetchone()
+    return conn.execute(f"{SECRET} WHERE s.item_id = {ITEM_ID} AND s.status = 'ready' "
+                        "ORDER BY s.version DESC NULLS LAST LIMIT 1", (name,)).fetchone()
 
 
 def store(conn, *, name: str, member_id: int, machine: str, grant: list[int], hours: float | None, note: str,
@@ -278,6 +287,8 @@ def store(conn, *, name: str, member_id: int, machine: str, grant: list[int], ho
     if not ITEM_NAME.match(name):
         raise board.BoardError(f"{name!r}: a name is letters, digits, _ . and - (like OPENAI_API_KEY)")
     it = item(conn, name)
+    if (it is None or it["revoked_at"] is not None) and names.id_shaped(name):
+        raise board.BoardError(f"{name!r} looks like an id: a name is never shaped like one (TYPES-19)")
     t = db.now()
     if it is not None and it["revoked_at"] is None and not may_use_item(conn, name, member_id):
         owner = board.member(conn, it["created_by"])["handle"]
@@ -292,7 +303,8 @@ def store(conn, *, name: str, member_id: int, machine: str, grant: list[int], ho
         conn.execute("UPDATE vault_items SET note = ? WHERE name = ?", (note, name))
     for m in grant:
         give(conn, name, m, member_id)
-    version = (conn.execute("SELECT MAX(version) FROM secrets WHERE item = ?", (name,)).fetchone()[0] or 0) + 1
+    version = (conn.execute(f"SELECT MAX(version) FROM secrets WHERE item_id = {ITEM_ID}", (name,)).fetchone()[0]
+               or 0) + 1
     return create(conn, shared_by=member_id, machine=machine, recipients=access(conn, name), channel_id=channel_id,
                   thread_id=thread_id, title=title, text=text, hours=hours, item=name, version=version)
 
@@ -301,7 +313,7 @@ def give(conn, name: str, member_id: int, by: int) -> bool:
     """Put someone on an item's access list. True if they weren't on it."""
     if member_id in access(conn, name):
         return False
-    conn.execute("INSERT INTO vault_access (item, member_id, granted_by, granted_at) VALUES (?, ?, ?, ?) "
+    conn.execute(f"INSERT INTO vault_access (item_id, member_id, granted_by, granted_at) VALUES ({ITEM_ID}, ?, ?, ?) "
                  "ON CONFLICT DO NOTHING", (name, member_id, by, db.now()))
     log(conn, "granted", item=name, member_id=by, detail="@" + board.member(conn, member_id)["handle"])
     return True
@@ -314,7 +326,7 @@ def take_away(conn, name: str, member_id: int, by: int | None, by_label: str) ->
         raise board.BoardError(f"there's no {name} in the vault")
     if member_id == it["created_by"]:
         raise board.BoardError(f"@{board.member(conn, member_id)['handle']} stored {name}: revoke it instead")
-    conn.execute("DELETE FROM vault_access WHERE item = ? AND member_id = ?", (name, member_id))
+    conn.execute("DELETE FROM vault_access WHERE item_id = ? AND member_id = ?", (it["id"], member_id))
     log(conn, "ungranted", item=name, member_id=by,
         detail=f"@{board.member(conn, member_id)['handle']} (by {by_label})")
 
@@ -325,18 +337,18 @@ def revoke(conn, name: str, by: int | None, by_label: str) -> list[str]:
     it = item(conn, name)
     if it is None or it["revoked_at"] is not None:
         raise board.BoardError(f"there's no {name} in the vault")
-    conn.execute("DELETE FROM secret_seals WHERE secret_id IN (SELECT id FROM secrets WHERE item = ?)", (name,))
-    conn.execute("DELETE FROM vault_access WHERE item = ?", (name,))
-    conn.execute("UPDATE vault_items SET revoked_at = ?, revoked_by = ? WHERE name = ?", (db.now(), by_label, name))
+    conn.execute("DELETE FROM secret_seals WHERE secret_id IN (SELECT id FROM secrets WHERE item_id = ?)", (it["id"],))
+    conn.execute("DELETE FROM vault_access WHERE item_id = ?", (it["id"],))
+    conn.execute("UPDATE vault_items SET revoked_at = ?, revoked_by = ? WHERE id = ?", (db.now(), by_label, it["id"]))
     log(conn, "revoked", item=name, member_id=by, detail=f"by {by_label}")
     return saved_at(conn, item_name=name)
 
 
 def saved_at(conn, *, item_name: str | None = None, secret_id: int | None = None) -> list[str]:
     """Where an item (or one version) was written: "path on machine (vN)", newest first."""
-    where, args = ("l.item = ?", [item_name]) if item_name else ("l.secret_id = ?", [secret_id])
-    rows = conn.execute(f"""SELECT l.detail, l.machine, s.version FROM vault_log l
-                            LEFT JOIN secrets s ON s.id = l.secret_id
+    where, args = (f"l.item_id = {ITEM_ID}", [item_name]) if item_name else ("l.secret_id = ?", [secret_id])
+    rows = conn.execute(f"""SELECT l.detail, mc.name AS machine, s.version FROM vault_log l
+                            LEFT JOIN secrets s ON s.id = l.secret_id LEFT JOIN machines mc ON mc.id = l.machine_id
                             WHERE {where} AND l.action = 'saved' ORDER BY l.id DESC""", args)
     out = []
     for r in rows:
@@ -350,8 +362,9 @@ def saved_at(conn, *, item_name: str | None = None, secret_id: int | None = None
 
 
 def holders(conn, secret_id: int) -> list[str]:
-    return [r["machine"] for r in conn.execute("SELECT machine FROM secret_seals WHERE secret_id = ? ORDER BY machine",
-                                               (secret_id,))]
+    return [r["machine"] for r in conn.execute("""SELECT mc.name AS machine FROM secret_seals x
+                                                  JOIN machines mc ON mc.id = x.machine_id
+                                                  WHERE x.secret_id = ? ORDER BY mc.name""", (secret_id,))]
 
 
 # the request kinds stream nodes on a machine take now (app.py sets it to Streams.kinds_on): a machine
@@ -387,8 +400,8 @@ def add_seals(conn, secret_id: int, seals: dict[str, str]) -> list[str]:
     for machine in allowed & set(seals):
         # never over a seal that's there: anyone with a machine's public key can seal to it, so a
         # reseal adds seals for machines without one and replaces none (security review, 4 October)
-        conn.execute("INSERT INTO secret_seals (secret_id, machine, sealed) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
-                     (secret_id, machine, seals[machine]))
+        conn.execute("INSERT INTO secret_seals (secret_id, machine_id, sealed) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                     (secret_id, names.machine_number(conn, machine), seals[machine]))
     return sorted(allowed & set(seals))
 
 
@@ -399,14 +412,16 @@ def ticket(conn, secret_id: int, member_id: int, machine: str) -> str:
     while t.startswith("-"):         # a command line would read it as a flag (`pointman secrets run -cq…`, 6 Oct)
         t = tokens.token_urlsafe(18)
     now = db.now()
-    conn.execute("""INSERT INTO vault_tickets (ticket_hash, secret_id, member_id, machine, created_at, expires_at)
-                    VALUES (?, ?, ?, ?, ?, ?)""", (_hash(t), secret_id, member_id, machine, now, now + TICKET_SECONDS))
+    conn.execute("""INSERT INTO vault_tickets (ticket_hash, secret_id, member_id, machine_id, created_at, expires_at)
+                    VALUES (?, ?, ?, ?, ?, ?)""",
+                 (_hash(t), secret_id, member_id, names.machine_number(conn, machine), now, now + TICKET_SECONDS))
     return t
 
 
 def redeem(conn, ticket_: str, machine: str, command: str) -> sqlite3.Row:
     """Use a ticket (once, on its machine): the secret it opens, if it still may be."""
-    row = conn.execute("SELECT * FROM vault_tickets WHERE ticket_hash = ?", (_hash(ticket_),)).fetchone()
+    row = conn.execute("""SELECT t.*, mc.name AS machine FROM vault_tickets t JOIN machines mc ON mc.id = t.machine_id
+                          WHERE t.ticket_hash = ?""", (_hash(ticket_),)).fetchone()
     if row is None or row["used_at"] is not None or row["expires_at"] < db.now():
         raise board.BoardError("that ticket isn't valid (used, expired, or never issued): ask for another "
                                "with use_secret")
@@ -426,11 +441,11 @@ def _hash(t: str) -> str:
 
 def log(conn, action: str, *, secret=None, item: str | None = None, member_id: int | None = None,
         machine: str | None = None, detail: str | None = None) -> None:
-    conn.execute("INSERT INTO vault_log (secret_id, item, action, member_id, machine, detail, at) "
-                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
+    conn.execute(f"INSERT INTO vault_log (secret_id, item_id, action, member_id, machine_id, detail, at) "
+                 f"VALUES (?, {ITEM_ID}, ?, ?, ?, ?, ?)",
                  (secret["id"] if secret is not None else None, item or (secret["item"] if secret is not None
                                                                           else None),
-                  action, member_id, machine, detail, db.now()))
+                  action, member_id, machine_number(conn, machine), detail, db.now()))
 
 
 def on_request_done(conn, req, result: dict | None) -> None:
@@ -479,23 +494,27 @@ def items_out(conn, names: list[str], *, log_limit: int = 50) -> list[dict]:
     marks = ",".join("?" * len(names))
     its = {r["name"]: r for r in conn.execute(f"SELECT * FROM vault_items WHERE name IN ({marks})", names)}
     versions: dict[str, list] = {n: [] for n in names}
-    for v in conn.execute(f"SELECT * FROM secrets WHERE item IN ({marks}) ORDER BY version DESC NULLS LAST", names):
+    for v in conn.execute(f"{SECRET} WHERE i.name IN ({marks}) ORDER BY s.version DESC NULLS LAST", names):
         versions[v["item"]].append(v)
     logs: dict[str, list] = {n: [] for n in names}
     for e in conn.execute(f"""SELECT * FROM (
-                                  SELECT l.*, s.version, ROW_NUMBER() OVER (PARTITION BY l.item ORDER BY l.id DESC) AS nth
-                                  FROM vault_log l LEFT JOIN secrets s ON s.id = l.secret_id WHERE l.item IN ({marks})) x
+                                  SELECT l.*, i.name AS item, mc.name AS machine, s.version,
+                                         ROW_NUMBER() OVER (PARTITION BY l.item_id ORDER BY l.id DESC) AS nth
+                                  FROM vault_log l JOIN vault_items i ON i.id = l.item_id
+                                  LEFT JOIN machines mc ON mc.id = l.machine_id
+                                  LEFT JOIN secrets s ON s.id = l.secret_id WHERE i.name IN ({marks})) x
                               WHERE nth <= ? ORDER BY id DESC""", (*names, log_limit)):
         logs[e["item"]].append(e)
     granted: dict[str, list[int]] = {n: [] for n in names}
-    for r in conn.execute(f"SELECT item, member_id FROM vault_access WHERE item IN ({marks}) ORDER BY granted_at",
-                          names):
+    for r in conn.execute(f"""SELECT i.name AS item, a.member_id FROM vault_access a JOIN vault_items i ON i.id = a.item_id
+                              WHERE i.name IN ({marks}) ORDER BY a.granted_at""", names):
         granted[r["item"]].append(r["member_id"])
     current = {n: next((v for v in versions[n] if v["status"] == "ready"), None) for n in names}
     held: dict[int, list[str]] = {v["id"]: [] for v in current.values() if v}
     if held:
-        for r in conn.execute(f"SELECT secret_id, machine FROM secret_seals WHERE secret_id IN "
-                              f"({','.join('?' * len(held))}) ORDER BY machine", list(held)):
+        for r in conn.execute(f"SELECT x.secret_id, mc.name AS machine FROM secret_seals x JOIN machines mc "
+                              f"ON mc.id = x.machine_id WHERE x.secret_id IN ({','.join('?' * len(held))}) "
+                              f"ORDER BY mc.name", list(held)):
             held[r["secret_id"]].append(r["machine"])
     who = {it["created_by"] for it in its.values()} | {m for ms in granted.values() for m in ms} | {
         v["shared_by"] for vs in versions.values() for v in vs} | {e["member_id"] for es in logs.values() for e in es}
@@ -536,7 +555,7 @@ def usable(conn, names: list[str], member_id: int) -> set[str]:
     marks = ",".join("?" * len(names))
     return {r["name"] for r in conn.execute(
         f"""SELECT name FROM vault_items WHERE name IN ({marks}) AND revoked_at IS NULL
-            AND (created_by = ? OR name IN (SELECT item FROM vault_access WHERE member_id = ?))""",
+            AND (created_by = ? OR id IN (SELECT item_id FROM vault_access WHERE member_id = ?))""",
         (*names, member_id, member_id))}
 
 

@@ -256,9 +256,10 @@ async def reveal_secret(name: str, body: SecretReveal, request: Request, w: Work
             cur = vault.current(c, name)
             if cur is None or vault.expired(cur):
                 raise ApiError(409, "conflict", f"{name} has no version to reveal: it expired, or isn't sealed yet")
-            held = c.execute("""SELECT x.machine, x.sealed FROM secret_seals x
-                                JOIN machine_keys k ON k.machine = x.machine AND k.approved_key IS NOT NULL
-                                WHERE x.secret_id = ? ORDER BY x.machine""", (cur["id"],)).fetchall()
+            held = c.execute("""SELECT mc.name AS machine, x.sealed FROM secret_seals x
+                                JOIN machine_keys k ON k.machine_id = x.machine_id AND k.approved_key IS NOT NULL
+                                JOIN machines mc ON mc.id = x.machine_id
+                                WHERE x.secret_id = ? ORDER BY mc.name""", (cur["id"],)).fetchall()
             on = [h for h in held if ctx.streams.takes(h["machine"], REVEAL_KIND, w.id)]
             if not on:
                 raise ApiError(409, "conflict", f"no machine holding {name} is online"
@@ -337,9 +338,10 @@ def node_vault(machine: str, prefix: str, p=Depends(node), c: sqlite3.Connection
     with core_db.transaction(c):
         ext_vault.follow(c, ws, machine, ext)
     rows = c.execute("""SELECT i.name, MAX(s.version) AS version FROM vault_items i
-                        JOIN secrets s ON s.item = i.name AND s.status = 'ready'
+                        JOIN secrets s ON s.item_id = i.id AND s.status = 'ready'
                              AND (s.expires_at IS NULL OR s.expires_at > ?)
-                        JOIN secret_seals x ON x.secret_id = s.id AND x.machine = ?
+                        JOIN secret_seals x ON x.secret_id = s.id
+                             AND x.machine_id = (SELECT id FROM machines WHERE name = ?)
                         WHERE i.workspace_id = ? AND i.revoked_at IS NULL
                         GROUP BY i.name ORDER BY i.name""", (core_db.now(), machine, ws)).fetchall()
     return [{"name": r["name"], "version": r["version"]} for r in rows if r["name"].startswith(prefix)]

@@ -9,7 +9,7 @@ import sqlite3
 import time
 
 from ..typed import jobparams
-from . import agentrank, charts, db, otel, replies, sessions
+from . import agentrank, charts, db, names, otel, replies, sessions
 
 # a handle right after ":" is a search filter written out (from:@scene), not a mention
 MENTION = re.compile(r"(?<![\w@/.:])@([a-z0-9][a-z0-9_-]{0,31})", re.IGNORECASE)
@@ -263,6 +263,8 @@ def normalise_channel_name(name: str) -> str:
     name = name.strip().lstrip("#").lower().replace(" ", "-")
     if not CHANNEL_NAME.match(name):
         raise BoardError("channel names are lowercase letters, numbers, - and _ (up to 64)")
+    if names.id_shaped(name):
+        raise BoardError(names.shaped(f"#{name}"))
     return name
 
 
@@ -696,6 +698,8 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
     new = handle.strip().lstrip("@").lower()
     if not re.fullmatch(rf"[a-z0-9][a-z0-9_-]{{0,{HANDLE_MAX - 1}}}", new):
         raise BoardError(f"a name is 1-{HANDLE_MAX} lowercase letters, digits, - or _, starting with a letter or digit")
+    if names.id_shaped(new):
+        raise BoardError(names.shaped(f"@{new}"))
     if len(display := (name or "").strip()) > NAME_MAX:
         raise BoardError(f"a display name is up to {NAME_MAX} characters (this is {len(display)})")
     m = member(conn, member_id)

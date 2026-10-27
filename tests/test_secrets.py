@@ -230,7 +230,7 @@ def test_core_says_which_sealed_formats_each_machine_opens(board):
     call(c, s["scene"], "share_secret", path="~/a/.env", keys=["OPENAI_API_KEY"], to=["@editor"],
          thread_id=tid, wait_seconds=15)
     timer.join()
-    seals = dict(conn.execute("SELECT machine, sealed FROM secret_seals WHERE secret_id = 1").fetchall())
+    seals = dict(conn.execute("SELECT mc.name, x.sealed FROM secret_seals x JOIN machines mc ON mc.id = x.machine_id WHERE x.secret_id = 1").fetchall())
     assert set(seals) == {"studio", "old"} and json.loads(sealing.unseal(seals["old"], old.key, 1)) == SHARED
 
 

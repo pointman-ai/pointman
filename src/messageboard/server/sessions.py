@@ -19,7 +19,7 @@ import json
 import re
 import time
 
-from . import audit, db, settings
+from . import audit, db, names, settings
 
 HANDLE_CHARS = re.compile(r"[^a-z0-9_-]+")
 OPEN = ("busy", "idle", "shell", "open", "waiting")
@@ -115,6 +115,8 @@ def rename_machine(conn, old: str, new: str) -> int:
 def handle_for(conn, name: str, session_id: str) -> str:
     """A free handle from the session's own name."""
     base = HANDLE_CHARS.sub("-", (name or "").lower()).strip("-")[:40] or f"session-{session_id[:6]}"
+    if names.id_shaped(base):       # a session called mem_5 is @mem-5: no handle reads as an id (TYPES-19)
+        base = base.replace("_", "-")
     handle, n = base, 2
     while (row := conn.execute("SELECT session_id FROM members WHERE handle = ?", (handle,)).fetchone()) \
             and row["session_id"] != session_id:

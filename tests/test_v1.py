@@ -1227,7 +1227,8 @@ def test_a_node_opens_an_extensions_own_vault_items(env):
     assert [x["name"] for x in listed] == ["rota.personal", "rota.work"] and listed[0]["version"] == 1
     got = c.get("/v1/node/vault/rota.work", params=ask, headers=mac).json()
     assert got == {"name": "rota.work", "secret": got["secret"], "version": 1, "sealed": "sealed rota.work for studio"}
-    assert conn.execute("SELECT item FROM secrets WHERE id = ?", (got["secret"],)).fetchone()[0] == "rota.work"
+    assert conn.execute("SELECT i.name FROM secrets s JOIN vault_items i ON i.id = s.item_id WHERE s.id = ?",
+                        (got["secret"],)).fetchone()[0] == "rota.work"
     # not someone else's items, not another machine's seal, not as a person, not an extension it hasn't
     assert c.get("/v1/node/vault/OPENAI_API_KEY", params=ask, headers=mac).status_code == 400
     assert c.get("/v1/node/vault", params={**ask, "prefix": "OPENAI"}, headers=mac).status_code == 400
@@ -1264,7 +1265,8 @@ def test_a_node_opens_named_items_only_with_its_extension_robots_grant(env):
     got = read()
     assert got.status_code == 200, got.text
     assert got.json()["sealed"] == "sealed test credential"
-    log = conn.execute("SELECT member_id, machine, detail FROM vault_log WHERE secret_id = ? AND action = 'run'",
+    log = conn.execute("""SELECT l.member_id, mc.name AS machine, l.detail FROM vault_log l
+                          JOIN machines mc ON mc.id = l.machine_id WHERE l.secret_id = ? AND l.action = 'run'""",
                        (sid,)).fetchone()
     assert log["member_id"] == robot and log["machine"] == "studio" and "spacesheep" in log["detail"]
     assert read(extension="rota").status_code == 403
@@ -1315,7 +1317,8 @@ def test_a_node_cannot_open_another_workspaces_named_robot_secret(env):
     refused = c.get(url, params={"machine": "acme-node", "extension": "spacesheep"}, headers=acme)
     assert refused.status_code == 404, refused.text
     assert "sealed B" not in refused.text
-    assert conn.execute("SELECT COUNT(*) FROM vault_log WHERE secret_id = ? AND action = 'run' AND machine = ?",
+    assert conn.execute("""SELECT COUNT(*) FROM vault_log l JOIN machines mc ON mc.id = l.machine_id
+                           WHERE l.secret_id = ? AND l.action = 'run' AND mc.name = ?""",
                         (sid, "acme-node")).fetchone()[0] == 0
     assert c.get(url, params={"machine": "studio", "extension": "spacesheep"}, headers=mac).status_code == 200
 
@@ -2262,7 +2265,7 @@ def test_a_person_stores_a_secret_from_an_app_sealed_on_the_device(env):
     sealed = ok(c.post(seal, json=seals, headers=app))
     handles = {m["id"]["value"]: m["handle"] for m in sealed["linked"]["members"]}
     assert [handles[m["value"]] for m in sealed["secret"]["access"]] == ["james", "scene"]
-    assert dict(conn.execute("SELECT machine, sealed FROM secret_seals WHERE secret_id = ?", (
+    assert dict(conn.execute("SELECT mc.name, x.sealed FROM secret_seals x JOIN machines mc ON mc.id = x.machine_id WHERE x.secret_id = ?", (
         int(version["id"]["value"][4:]),)).fetchall()) == {"studio": "SEALED-studio", "nixos": "SEALED-nixos"}
     assert c.post(seal, json=seals, headers=app).status_code == 409
     audit = ok(c.get("/v1/workspaces/ws_1/auditEvents", headers=james))["auditEvents"]
