@@ -167,6 +167,8 @@ message NeedRecord {
   optional ThreadId thread = 14 [(google.api.field_behavior) = OUTPUT_ONLY];
   // The post its button opens.
   optional PostId post = 15 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The workflow that put it there: a needs_you step's card, a draft waiting, or its failing (MB-657).
+  optional WorkflowId workflow = 16 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   enum State {
     STATE_UNSPECIFIED = 0;
@@ -204,6 +206,16 @@ message NeedRecord {
     // Its params: the command's own, free-form (at most 4,096 bytes of JSON), so a Struct.
     google.protobuf.Struct params = 3;
   }
+}
+
+// What a Needs you record's chip draws (MB-659): its title, state and app, and whether the reader took it off
+// their Needs you (dismissed at this version, or a done one seen). Only those it's for see it.
+message NeedRecordSummary {
+  NeedRecordId id = 1;
+  NeedRecord.State state = 2;
+  optional string title = 3;
+  optional string app = 4;
+  bool dismissed = 5;
 }
 
 // A visit (engage.py; thread 9495): a person opened a thread or a task, from somewhere, and stayed a while. What it

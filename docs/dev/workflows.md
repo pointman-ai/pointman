@@ -21,7 +21,14 @@ small graph file using it that validates and dry-runs, and where nodes sit on th
 list (`steps`), an old file or a graph; an agent's save is a draft, and it and GetWorkflow answer its `diff` against
 the revision that runs (nodes and wires added, removed, changed); a person turns a draft down with RejectWorkflow
 (`:reject {revision, why}`): it stays a revision but no longer waits (`rejected_revision`), its Needs you card clears,
-and the agent that saved it is told.
+and the agent that saved it is told. **Since CVE-14 a `call` runs an extension's command** on a machine, as the
+workflow's person, and waits for its answer as a row (below).
+
+**Work an agent repeats is a workflow (MB-667; James, thread 649 [23198]).** A release, a deploy, a check, a report or
+a clean-up that an agent will do again is saved as a workflow, not kept as a script in its scratchpad, so anyone can
+find it in the Workflows panel, see its runs, run it and change it. A step that needs a machine is a `call` to an
+extension's command (CVE-14), whose code lives in that extension's repo. Every woken run's instructions say so
+(wake_prompts.prompt_v4). One-off work stays as it is.
 
 ## A workflow is one file
 
@@ -76,7 +83,7 @@ They run in order. Each has an `id` (its name in later steps) and one kind, and 
 | `needs_you` | Puts a card in a `person`'s Needs you, with `title` and `actions` | — |
 | `ask` | A decision card for a `person` (`text`, `options`); the run waits for the answer | `choice`, `answer`, `by` |
 | `wait` | Waits: `for = "reply"` (in a step's post, from someone, `up_to` a time), or `for = "time"` (`minutes`) | `timed_out`, `post` |
-| `call` | Runs an extension's command on a `machine`, with `params` (version 2) | its answer |
+| `call` | Runs an extension's command (`kind`, like `cve.scan`) on a `machine` (or any running the extension), with `params`, and waits for its answer up to `timeout_minutes` (10) | its answer's fields by name (`new`), its list as `items`, all of it as `answer`; on failure `why` |
 | `stop` | Ends the run (`done` or `failed`, with `why`) | — |
 
 **Fields read the event and earlier steps** as `{{ event.memo }}` and `{{ steps.ask.choice }}`: escaped in a post's
@@ -85,7 +92,7 @@ Markdown, plain elsewhere. **Conditions** are a list that must all hold, never a
 
 ## Runs
 
-Each firing is a **run**: `queued`, `running`, `waiting` (on an `ask` or `wait`), then `done` or `failed`. Core keeps
+Each firing is a **run**: `queued`, `running`, `waiting` (on an `ask`, a `wait` or a `call`), then `done` or `failed`. Core keeps
 each run's event, where it is, what each step gave and said, and when (`workflow_runs`, `workflow_steps`). The apps
 show the last 50 per workflow, and a run's log step by step.
 
@@ -96,6 +103,12 @@ show the last 50 per workflow, and a run's log step by step.
   writes `@` and backticks as JSON escapes (the same data to `json.loads`), so an event's text can't wake an agent,
   make someone an ask's decider, or close the fence (patchbay's review, #security 18010 [18471]).
 - **A wait** is a row, not a sleeping task: an answer or a reply resumes it, and the clock times it out.
+- **A call** (CVE-14) queues its command as a job, as the person the workflow runs as, with the params its schema
+  allows, then waits as a row: when the job ends the clock's next look (every 2 s) sends it on. Its command and
+  machine are written in the file, never wired, so an event can't pick what runs as you. A machine that isn't running
+  the extension now (or none), params its schema refuses, the job's error or no answer in time take its `failed` exit
+  with `why`, else the run fails. A job still open when the call stops waiting, or its run ends, is cancelled. Its
+  dry run runs nothing and gives two sample items.
 - **A dry run** takes the trigger's last real event (the last 50 are kept, 7 days, matched or not), or a sample,
   and shows what each step would do without doing it. The editor builds `where` by clicking a real event's fields,
   and the events that didn't match are the ones it needs (loupe, [18293]).
@@ -179,6 +192,7 @@ The Mac, iPad and iPhone apps' Workflows (FLOW-4, from MB-596's mock) are one se
 ## Versions
 
 1. **Version 1** (core: shipwright; apps: loupe, MB-603, 24–29 Oct; CLI: pm-cli): the `webhook`, `canary`,
-   `schedule` and `event` triggers; every step but `call`; runs, dry runs, the log. Then the canaries (MB-595).
-2. **Version 2:** `extension` triggers and `call` steps.
+   `schedule` and `event` triggers; every step; runs, dry runs, the log. Then the canaries (MB-595). `call` steps
+   came with CVE-14.
+2. **Version 2:** `extension` triggers.
 3. **Later:** `http` steps, workflows that run other workflows.

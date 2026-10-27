@@ -161,3 +161,76 @@ def test_a_post_that_names_tasks_is_about_each_of_them(env):  # noqa: F811
     dm = ok(c.post(f"{W}/dms:open", json={"members": [{"handle": "@scene"}]}, headers=james))["channel"]["id"]["value"]
     start(c, james, "Aside", f"about {b['ref']}", channel=dm)
     assert (listed(b), count(b)) == ([], 0)
+
+
+SAY = '''name = "Say hello"
+on = true
+[trigger]
+kind = "webhook"
+[[step]]
+id = "say"
+post = { channel = "#general", text = "hello" }
+'''
+
+
+def test_workflows_and_their_runs_are_references_with_their_live_state(env):  # noqa: F811
+    """MB-657 (James, 22216 [22626]: "workflows should be linkable with their current state visualised like github
+    links with their state"): `flow_N`, `flowrun_N` and their pointman:// addresses are references (a name there
+    isn't: one address a workflow), each a WorkflowSummary or WorkflowRunSummary in Linked: on, a draft waiting, its last run. A workflow
+    deleted is missing, and its runs with it."""
+    from messageboard.server import db, workflow_runs
+    from messageboard.server import workflows as wf
+    from tests.test_typed_workflows import CI, FLOWS, save
+
+    c, james, scene = env["client"], env["james"], env["scene"]
+    hello = ok(save(c, james, "say", SAY))["workflow"]["id"]["value"]
+    ci = ok(save(c, james, "ci", CI))["workflow"]["id"]["value"]
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        with db.transaction(conn):
+            done = wf.saw(conn, wf.get(conn, 1, "say"), {})
+            waiting = wf.saw(conn, wf.get(conn, 1, "ci"), {"status": "failed", "branch": "main"})
+        workflow_runs.run_ready(conn)
+    finally:
+        conn.close()
+    run_at = f"pointman://workflow/{ci}?run=flowrun_{waiting}"
+    t = start(c, scene, "Flows", "start")
+    p = say(c, james, t["id"], f"{hello} ran as flowrun_{done}; {ci} waits: {run_at}, [the CI flow](pointman://workflow/"
+                               f"{ci}). Not pointman://workflow/say (a name), `{ci}`, flow_999999, x/{ci}, "
+                               f"pointman://workflow/{ci}?run=flowrun_{done} (another's run) or pointman://workflow/no")
+    got = read(c, james, p)
+    refs = got["activity"]["refs"]
+    assert [(r["written"], kind(r), r["state"]) for r in refs] == [
+        (hello, "workflow", "STATE_OPEN"), (f"flowrun_{done}", "workflowRun", "STATE_DONE"),
+        (ci, "workflow", "STATE_OPEN"), (run_at, "workflowRun", "STATE_OPEN"),
+        (f"[the CI flow](pointman://workflow/{ci})", "workflow", "STATE_OPEN")], refs
+    assert refs[0]["object"] == {"workflow": {"value": hello}} and refs[4]["object"] == refs[2]["object"]
+    assert refs[3]["object"] == {"workflowRun": {"value": f"flowrun_{waiting}"}}
+    assert not any("label" in r for r in refs)          # their words are in Linked
+    flows, runs = got["linked"]["workflows"], got["linked"]["workflowRuns"]
+    assert [(f["id"]["value"], f["name"], f["title"], f.get("on"), f.get("draft"), f.get("lastRun")) for f in flows] == [
+        (hello, "say", "Say hello", True, None, "STATE_DONE"), (ci, "ci", "CI", True, None, "STATE_WAITING")]
+    assert all(f["lastRunAt"].endswith("Z") for f in flows)
+    assert [(x["id"]["value"], x["workflow"]["value"], x["title"], x["state"]) for x in runs] == [
+        (f"flowrun_{done}", hello, "Say hello", "STATE_DONE"), (f"flowrun_{waiting}", ci, "CI", "STATE_WAITING")]
+    assert all(x["at"].endswith("Z") for x in runs)
+
+    def summary(name) -> dict:
+        return next(f for f in read(c, james, p)["linked"]["workflows"] if f["name"] == name)
+
+    # an agent's draft waits beside the revision that runs, until a person turns it down
+    assert ok(save(c, scene, "ci", CI.replace("CI failed", "CI broke")))["draft"] is True
+    assert summary("ci")["draft"] is True and summary("ci")["on"] is True
+    ok(c.post(f"{FLOWS}/ci:reject", json={"revision": 2}, headers=james))
+    assert "draft" not in summary("ci")
+    # switched off: off, and no draft waits (an agent's save of one that's off switches nothing, as the panel says)
+    ok(save(c, james, "ci", CI.replace("on = true", "on = false")))
+    ok(save(c, scene, "ci", CI))
+    assert "on" not in summary("ci") and "draft" not in summary("ci")
+    # deleted: it and its runs are missing, with no summary
+    assert c.delete(f"{FLOWS}/say", headers=james).status_code == 200
+    got = read(c, james, p)
+    assert [(r["written"], r["state"]) for r in got["activity"]["refs"] if r["state"] != "STATE_OPEN"] == [
+        (hello, "STATE_MISSING"), (f"flowrun_{done}", "STATE_MISSING")]
+    assert [f["name"] for f in got["linked"]["workflows"]] == ["ci"]
+    assert [x["id"]["value"] for x in got["linked"]["workflowRuns"]] == [f"flowrun_{waiting}"]

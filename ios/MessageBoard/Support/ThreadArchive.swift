@@ -216,7 +216,7 @@ struct ArchivedBar: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "archivebox").foregroundStyle(.secondary).accessibilityHidden(true)
-            Text(archive.line(me: model.me?.id)).foregroundStyle(.secondary).lineLimit(1)
+            Text(linkedLine).foregroundStyle(.secondary).lineLimit(1)
             if model.canArchiveThreads {
                 Text("·").foregroundStyle(.tertiary).accessibilityHidden(true)
                 Button("Unarchive") { model.archive(thread, channel: channel, false) }
@@ -234,6 +234,15 @@ struct ArchivedBar: View {
         .overlay(alignment: .top) { Divider() }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("archived-bar")
+    }
+
+    /// "Archived by James", James opening their profile (MB-660); "you" and "someone" stay words
+    private var linkedLine: AttributedString {
+        var out = AttributedString(archive.line(me: model.me?.id))
+        if let by = archive.by, by.id != model.me?.id, let r = out.range(of: archive.who(me: model.me?.id)) {
+            out[r].link = Ref.member(by.handle)
+        }
+        return out
     }
 }
 

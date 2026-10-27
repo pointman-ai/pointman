@@ -62,10 +62,13 @@ struct CallState: Equatable, Identifiable, Sendable {
     var agents: [String]
     /// its card in the thread: live while the call is, then with its transcript
     var post: Int?
+    /// what's shared in it (call-video.md: live ones while it's live, every one once it has ended); nil while core's
+    /// client doesn't carry them (StartShare's provisional one, VOICE-32)
+    var shares: [CallShare]?
 
     init(id: String, thread: Int, machine: String, state: Phase = .live, startedBy: String? = nil, startedAt: Date? = nil,
          endedAt: Date? = nil, endReason: EndReason? = nil, endedBy: String? = nil, members: [Member] = [],
-         joined: [String] = [], agents: [String] = [], post: Int? = nil) {
+         joined: [String] = [], agents: [String] = [], post: Int? = nil, shares: [CallShare]? = nil) {
         self.id = id
         self.thread = thread
         self.machine = machine
@@ -79,6 +82,7 @@ struct CallState: Equatable, Identifiable, Sendable {
         self.joined = joined
         self.agents = agents
         self.post = post
+        self.shares = shares
     }
 
     /// not ended: starting or live
@@ -113,6 +117,11 @@ protocol CallsAPI: Sendable {
     func end(_ call: String) async throws -> CallState
     func get(_ call: String) async throws -> CallState
     func list(thread: Int?, live: Bool?) async throws -> [CallState]
+    /// StartShare (call-video.md): your camera, a screen or a video pane you have open, shared in a call you're in.
+    /// A second of a kind throws (409). Stand-ins that don't share get CallShares.swift's, which refuses.
+    func startShare(_ call: String, kind: CallShare.Kind, title: String, pane: String?) async throws -> CallShare
+    /// StopShare: one of yours ends
+    func stopShare(_ call: String, share: String) async throws -> CallState
 }
 
 /// StartCall's 409: the thread has a live call already, this one.
@@ -144,6 +153,14 @@ struct CallProblem: LocalizedError, Equatable {
     private(set) var speaking: Set<String> = []
     /// the last thing that didn't go through, in words
     var failure: String?
+    /// what this device shares in its call now, in the order each started: the Sharing pill's (CallShares.swift keeps it)
+    var myShares: [CallShare] = []
+    /// each of those shares' camera, screen or pane, by share id: stopped every way a share can end
+    @ObservationIgnored var shareSources: [String: CallShareSource] = [:]
+    /// this device's call's pane, while it's open: where shared frames go up (PaneCallView sets it)
+    @ObservationIgnored weak var feed: CallFeed?
+    /// the shares of this device's call core has said were live: one of yours it stops listing has ended
+    @ObservationIgnored var sharesSeen: Set<String> = []
     /// brings this device's call view forward (opening its pane where there's none): the Mac's panels, the iPad's
     /// tiles, the iPhone's stack set it
     @ObservationIgnored var opener: ((CallState) -> Void)?
@@ -357,6 +374,7 @@ struct CallProblem: LocalizedError, Equatable {
         guard let was = mine, was.id == call.id else { return }
         if call.live {
             mine = call
+            if let shares = call.shares { sharesEnded(keeping: shares) }
             if was.state == .starting, call.state == .live {
                 Task {
                     do { try await joinStarted(call.id) } catch {
@@ -382,6 +400,7 @@ struct CallProblem: LocalizedError, Equatable {
         self.me = me
         liveByThread = [:]
         ended = [:]
+        if let mine { stopSharing(mine.id) }
         mine = nil
         speaking = []
         joinedHere = []
@@ -395,6 +414,7 @@ struct CallProblem: LocalizedError, Equatable {
     }
 
     private func letGo(_ call: String) {
+        stopSharing(call)                                               // leaving, ended, switched: nothing goes on showing
         mine = nil
         speaking = []
         joinedHere.remove(call)
@@ -406,7 +426,7 @@ struct CallProblem: LocalizedError, Equatable {
         if call.live { liveByThread[call.thread] = call }
     }
 
-    private func needAPI() throws -> CallsAPI {
+    func needAPI() throws -> CallsAPI {
         guard let api else { throw CallProblem.noBoard }
         return api
     }

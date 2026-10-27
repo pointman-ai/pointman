@@ -82,9 +82,16 @@ Every trigger also has `where: any` (literal only): the v1 conditions on the eve
 | `needs_you` | `person*` (literal), `title*`, `text` | `done`, `failed` | none |
 | `ask` | `person*` (literal), `text*`, `options: list*`, `thread: post`, `minutes: number` | `answered`, `timed_out` (with `minutes`), `failed` | `choice: number`, `answer`, `by: handle`, `post` |
 | `wait` | `for*` (`reply` or `time`), `reply_in: post`, `from` (literal or `ask.by`), `minutes: number` | `done`, `timed_out`, `failed` | `post` |
+| `call` | `kind*` (literal), `machine` (literal), `params: record`, `timeout_minutes: number` | `done`, `failed` | `items: list`, `answer: record`, `why`, and each top-level field of its answer by its name |
 | `stop` | `as`, `why` | none | none |
 
 `wait.reply_in` is core's `in` field renamed: `in` is the order input's name on every node. Core's field list for `needs_you` and `wait` follows the code, not `workflows.md`, which is stale (core to fix).
+
+**`call`** (CVE-14) runs an extension's command: `kind` is `<extension>.<verb>` (`cve.scan`), and it and `machine`
+take a literal only, as who-ports do. `timeout_minutes` defaults to 10. Its answer's top-level fields are outputs by
+their names, each `any` (`{{ scan.new }}`, a wire from `scan.new`), since only the command knows them; `answer` is
+the whole record, for a `field` with an `as`; `items` its `items` list (empty when there is none). Out of `failed`,
+`why` says what went wrong.
 
 ### Flow
 
@@ -93,7 +100,6 @@ Every trigger also has `where: any` (literal only): the v1 conditions on the eve
 | `if` | `a: any*`, `test`, `b: any` | `in` | `true`, `false` | none |
 | `join` | `x*`, `y*` (text) | `a`, `b` | `done` | `merged: text` |
 | `foreach` | `list*` | `in`, `next` | `each`, `finished` | `item`, `index: number` |
-| `call` | per the called tool | `in` | `done`, `failed` | per the tool (later) |
 
 `test` is `is`, `is_not`, `has`, `exists`, `above` or `below`, as in v1.
 
@@ -133,9 +139,9 @@ A run holds **tokens**. The trigger fires one with the event. A token arriving a
 - **Branch:** `if` sends exactly one token, on `true` or `false`.
 - **Join:** counts tokens per input; fires when each has had one, then resets. If no tokens are left anywhere and a join holds only some of its inputs, the run ends `done` and the log names the inputs that never came. `W_JOIN_EXITS` warns when two join inputs descend from different exits of one `if`.
 - **Loop:** `foreach` takes its list on the token at `in`. For each item it stores `item` and `index`, sends a token out of `each`, and waits for a token at `next`. After the last (or an empty list) it sends one token out of `finished`. Items run in order, one at a time.
-- **Waits:** `ask` and `wait` park the run in core; core resumes it on the answer or the timer, with every machine asleep. A timeout leaves by `timed_out`.
+- **Waits:** `ask`, `wait` and `call` park the run in core; core resumes it on the answer, the timer, or the call's job ending, with no thread held. A timeout leaves by `timed_out`; a call's leaves by `failed`, its job cancelled.
 - **Failure:** after its retries a node with a wire on `failed` sends a token there; otherwise the run fails.
-- **Dry run:** nodes with side effects (`post`, `wake`, `panel`, `needs_you`, `ask`, `wait`) do not run; their outputs are the schema's samples. Every wire records the value that crossed it.
+- **Dry run:** nodes with side effects (`post`, `wake`, `panel`, `needs_you`, `ask`, `wait`, `call`) do not run; their outputs are the schema's samples (a call's: two sample `items`). Every wire records the value that crossed it.
 - **Limits:** v1's stay (50 nodes a file, waits up to 7 days, 20 wakes a day, 5 runs a minute). New: 500 node runs a run and 200 items a `foreach`. A wake inside a loop counts toward the 20 a day. A breach is `E_LIMIT` at save (nodes) or fails the run with the reason (the rest).
 
 ## 7. Reaching the graph file

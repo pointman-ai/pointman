@@ -418,8 +418,10 @@ struct UpkeepRow: View {
                 .frame(width: 28)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(need.title).font(.body.weight(.semibold)).lineLimit(1)
-                Text(progress?.words ?? "\(need.machine) · \(UpkeepModel.line(need.part, action: need.action))")
+                PartName(part: need.part, machine: need.machine, title: need.title, font: .body.weight(.semibold))
+                Text(progress.map { AttributedString($0.words) }
+                     ?? RefLinks.linked("\(need.machine) · \(UpkeepModel.line(need.part, action: need.action))",
+                                          [(need.machine, Ref.machine(need.machine))]))
                     .font(.subheadline)
                     .foregroundStyle(progress?.failed == true ? Tone.needsYou : Color.secondary)
                     .lineLimit(2)
@@ -433,7 +435,7 @@ struct UpkeepRow: View {
                     .hoverTarget()
                     .accessibilityIdentifier("upkeep-\(need.action)-\(need.part.id)")
             } else if let person = need.part.person, need.action == "auth" {
-                Text("@\(person)'s").font(.caption).foregroundStyle(.secondary)
+                RefLink(Ref.member(person)) { Text("@\(person)'s").font(.caption).foregroundColor(Tone.new) }
             } else if need.actions.isEmpty {
                 Text("Failing").font(.caption.weight(.semibold)).foregroundStyle(Tone.needsYou)
             }
@@ -516,7 +518,7 @@ struct PartRow: View {
             Image(systemName: UpkeepModel.icon(part.kind)).foregroundStyle(.secondary).frame(width: 24)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(part.name ?? part.id).font(.body).lineLimit(1)
+                PartName(part: part, title: part.name ?? part.id, font: .body)
                 if let line = detail { Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
             }
             Spacer(minLength: Space.s)
@@ -556,5 +558,30 @@ struct PartRow: View {
         case "unknown": return ("Unknown", .secondary)
         default: return ("OK", Tone.done)
         }
+    }
+}
+
+/// A part's name: a link to the extension it is or belongs to, or to the machine for its node (MB-660); words for
+/// the rest (a client, a behaviour, a profile, an MCP server have no page of their own).
+struct PartName: View {
+    let part: BoardV1.Part
+    var machine: String? = nil
+    let title: String
+    let font: Font
+
+    var body: some View {
+        if let url = Self.url(part, machine: machine) {
+            RefLink(url) { Text(title).font(font).foregroundColor(Tone.new).lineLimit(1) }
+        } else {
+            Text(title).font(font).lineLimit(1)
+        }
+    }
+
+    /// "extension/rota" and "extension/rota/account" open rota; a node its machine, when the row isn't the machine's own
+    static func url(_ part: BoardV1.Part, machine: String?) -> URL? {
+        let bits = part.id.split(separator: "/")
+        if bits.first == "extension", bits.count > 1 { return Ref.ext(String(bits[1])) }
+        if part.kind == "node", let machine { return Ref.machine(machine) }
+        return nil
     }
 }

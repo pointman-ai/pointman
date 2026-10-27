@@ -362,6 +362,16 @@ struct SecretSheet: View {
         finish()
     }
 
+    /// What a link in the form does first: the iPhone's and iPad's sheet goes, as Cancel, so what it opens isn't behind
+    /// it; the Mac's form is in place, beside what opens.
+    private var beforeLink: () -> Void {
+        #if os(macOS)
+        {}
+        #else
+        cancel
+        #endif
+    }
+
     private func finish() {
         if let close { close() } else { dismiss() }
     }
@@ -384,7 +394,7 @@ struct SecretSheet: View {
             if f.form.asksLabel {
                 Section { labelField } footer: { labelProblem(f) }
             }
-            SignInSection(form: f, label: draft.label, go: signInGo, kept: kept) { signedIn($0, f) }
+            SignInSection(form: f, label: draft.label, go: signInGo, kept: kept, beforeLink: beforeLink) { signedIn($0, f) }
         }
         Section {
             if f.form.asksLabel && !signs { labelField }
@@ -401,7 +411,10 @@ struct SecretSheet: View {
                         .foregroundStyle(Tone.needsYou)
                 }
                 if !signs { labelProblem(f) }
-                Text("Stored as \(item(f)) for \(f.ext), sealed on this device for the machines that may open it. It's never posted, and nobody gets it back, you included.")
+                // the extension it's for opens its page (MB-660); the item isn't stored yet, so it stays words
+                Text(AttributedString("Stored as \(item(f)) for ") + RefLinks.words(f.ext, Ref.ext(f.ext))
+                     + AttributedString(", sealed on this device for the machines that may open it. It's never posted, and nobody gets it back, you included."))
+                    .linksClose(beforeLink)
             }
         }
     }
@@ -454,8 +467,10 @@ struct SecretSheet: View {
                 .onSubmit(submitValue)
                 .accessibilityIdentifier("secret-value")
         } footer: {
-            if let asker = draft.asker {
-                Text("Sealed on this device for the machines that may open it. @\(asker) may use it once it's in, and is told. It's never posted, and nobody gets the value back, you included.")
+            if let asker = draft.asker {                 // who asked opens their profile (MB-660)
+                Text(AttributedString("Sealed on this device for the machines that may open it. ") + RefLinks.words("@\(asker)", Ref.member(asker))
+                     + AttributedString(" may use it once it's in, and is told. It's never posted, and nobody gets the value back, you included."))
+                    .linksClose(beforeLink)
             } else {
                 Text("Sealed on this device for the machines that may open it. It's never posted, and nobody gets the value back, you included.")
             }
@@ -537,6 +552,8 @@ struct SignInSection: View {
     var go = 0
     /// the reply box's form it's in, kept outside it (the Mac): made again, it carries on with the same sign-in from there
     let kept: KeptSecretForm?
+    /// what a link in it does first (its form's: the iPhone's sheet goes)
+    var beforeLink: () -> Void = {}
     var onDone: (ExtensionSignIn.State) -> Void
     @State private var now: ExtensionSignIn.State?
     @State private var code = ""
@@ -547,11 +564,12 @@ struct SignInSection: View {
 
     /// `now`: a sign-in already under way (the Mac's renders start from one).
     init(form: ExtensionForm, label: String, go: Int = 0, now: ExtensionSignIn.State? = nil, kept: KeptSecretForm? = nil,
-         onDone: @escaping (ExtensionSignIn.State) -> Void) {
+         beforeLink: @escaping () -> Void = {}, onDone: @escaping (ExtensionSignIn.State) -> Void) {
         self.form = form
         self.label = label
         self.go = go
         self.kept = kept
+        self.beforeLink = beforeLink
         self.onDone = onDone
         _now = State(initialValue: kept?.signIn ?? now)
         _opened = State(initialValue: kept?.opened)
@@ -613,7 +631,10 @@ struct SignInSection: View {
                 } else if now?.state == "waiting" {
                     Text(now?.prompt ?? "Enter this code on the page that opened. The form finishes by itself once you're signed in there.")
                 } else if now == nil || now?.state == "failed" {
-                    Text("\(form.ext) on \(form.machine) opens a page where you sign in, on this device or any other, and you paste the code it shows here. It goes into the vault without anyone seeing it, you included.")
+                    // the extension and its machine open their pages (MB-660)
+                    Text(RefLinks.words(form.ext, Ref.ext(form.ext)) + AttributedString(" on ") + RefLinks.words(form.machine, Ref.machine(form.machine))
+                         + AttributedString(" opens a page where you sign in, on this device or any other, and you paste the code it shows here. It goes into the vault without anyone seeing it, you included."))
+                        .linksClose(beforeLink)
                 }
             }
         }
@@ -758,7 +779,14 @@ struct SecretRequestCard: View {
         let open = request.isOpen && !stored
         VStack(alignment: .leading, spacing: 6) {
             Label {
-                Text(request.name).font(.callout.monospaced().weight(.semibold)).textSelection(.enabled)
+                if open {
+                    Text(request.name).font(.callout.monospaced().weight(.semibold)).textSelection(.enabled)
+                } else {                                    // stored: the vault, at it (MB-660)
+                    RefLink(Ref.secret(request.name)) {
+                        Text(request.name).font(.callout.monospaced().weight(.semibold))
+                    }
+                    .help("Open \(request.name) in the vault")
+                }
             } icon: {
                 Image(systemName: open ? "key.fill" : "checkmark.seal.fill")
             }
@@ -768,7 +796,8 @@ struct SecretRequestCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !open {
-                Text("In the vault for @\(request.by)\(storer.map { ", stored by \($0)" } ?? "")")
+                Text(PeopleLinks.linked("In the vault for @\(request.by)\(storer.map { ", stored by \($0)" } ?? "")",
+                                        [("@\(request.by)", request.by)] + (storerHandle.map { [(storer ?? "", $0)] } ?? [])))
                     .font(.caption).foregroundStyle(.secondary)
             } else if model.me?.isAgent == false {           // people store secrets; agents ask
                 Button { draft = Self.draft(for: request, post: message.id, thread: message.threadId ?? message.id) } label: {
@@ -776,7 +805,7 @@ struct SecretRequestCard: View {
                 }
                 .buttonStyle(.borderedProminent).tint(Tone.warm)
                 .accessibilityIdentifier("secret-request-add")
-                Text("Sealed on this device. @\(request.by) never sees the value.")
+                Text(PeopleLinks.linked("Sealed on this device. @\(request.by) never sees the value.", [("@\(request.by)", request.by)]))
                     .font(.caption).foregroundStyle(.secondary)
             } else {
                 Text("Waiting for a person to add it").font(.caption).foregroundStyle(.secondary)
@@ -793,6 +822,12 @@ struct SecretRequestCard: View {
         if stored { return "you" }
         guard let by = request.storedBy else { return nil }
         return by == model.me?.handle ? "you" : "@" + by
+    }
+
+    /// whose profile "stored by @…" opens: not yours
+    private var storerHandle: String? {
+        guard !stored, let by = request.storedBy, by != model.me?.handle else { return nil }
+        return by
     }
 
     static func draft(for request: SecretRequest, post: Int, thread: Int) -> SecretDraft {

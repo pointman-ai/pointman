@@ -243,9 +243,7 @@ struct SessionUsageRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.s) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(usage.name).font(.callout.weight(usage.agent ? .medium : .regular))
-                    .foregroundStyle(usage.agent ? .primary : .secondary)
-                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1).truncationMode(.middle)
+                name
                 if typeSize.isAccessibilitySize { size }    // the largest sizes: under, not beside
                 if !usage.detail.isEmpty {
                     Text(usage.detail).font(.caption).foregroundStyle(.secondary)
@@ -263,6 +261,21 @@ struct SessionUsageRow: View {
 
     private var size: some View {
         Text(usage.ramMb.map(SessionUsage.size) ?? "–").font(.callout.monospacedDigit())
+    }
+
+    /// who: an agent's handle opens its profile (MB-660); a session that isn't one of the node's agents is a name
+    @ViewBuilder private var name: some View {
+        let text = Text(usage.name).font(.callout.weight(usage.agent ? .medium : .regular))
+            .foregroundStyle(usage.agent ? .primary : .secondary)
+            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1).truncationMode(.middle)
+        if usage.agent {
+            RefLink(Ref.member(usage.who)) { text }
+                #if os(macOS)
+                .help("Open \(usage.name)")
+                #endif
+        } else {
+            text
+        }
     }
 }
 

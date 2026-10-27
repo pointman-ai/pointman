@@ -46,6 +46,7 @@ final class WorkflowList {
         do {
             let (v1, ws) = try await api.workflowsV1()
             rows = try await v1.workflows(in: ws)
+            WorkflowStates.shared.learn(rows.map(WorkflowLook.init))     // what their pills show too (MB-657)
             problem = nil
         } catch {
             problem = LoadFailure(error).message
@@ -55,7 +56,7 @@ final class WorkflowList {
 
     /// An agent's draft waits beside the revision that runs (`live_revision` isn't `revision`), until a person turns it
     /// down (`rejected_revision`).
-    static func draftWaiting(_ w: BoardV1.WorkflowListed) -> Bool {
+    nonisolated static func draftWaiting(_ w: BoardV1.WorkflowListed) -> Bool {
         guard let live = w.liveRevision else { return false }
         return live != w.revision && w.rejectedRevision != w.revision
     }
@@ -86,6 +87,8 @@ final class WorkflowEditor {
     var slugFollows = true
     private(set) var isNew: Bool
     var page: Page = .make
+    /// a run a link asked for (pointman://workflow/…?run=flowrun_3, MB-657): the Log opens on it, unfolded and marked
+    var runShown: Int?
 
     /// what's being edited
     var file = WorkflowFile()

@@ -231,6 +231,54 @@ enum PanelTitles {
         return open?.title ?? call ?? content.pane?.raw["extension"]?.string?.capitalized ?? content.kind.title
     }
 
+    /// What a panel names besides itself, where it has no header of its own (MB-660): a terminal's machine; a pane's
+    /// machine, who opened it and its extension; a project board's project. A thread's header says its own.
+    @MainActor
+    static func refs(_ content: PanelContent?, model: AppModel) -> [RefTarget] {
+        guard let content else { return [] }
+        var out: [RefTarget] = []
+        switch content.kind {
+        case .terminal:
+            if let s = content.session.flatMap({ id in model.terminals.first { $0.id.uuidString == id } }) {
+                out.append(RefTarget(model.look(machine: s.target.machine), Ref.machine(s.target.machine)))
+            }
+        case .pane:
+            let open = model.paneHub?.panes.values.first { $0.request == content.pane?.request() }
+            if let by = open?.openedBy, by != model.me?.handle { out.append(.member(by)) }
+            if let m = open?.machine, !m.isEmpty { out.append(RefTarget(model.look(machine: m), Ref.machine(m))) }
+            if let ext = content.pane?.raw["extension"]?.string, !ext.isEmpty { out.append(RefTarget(model.look(extension: ext), Ref.ext(ext))) }
+        case .project:
+            if let key = content.project, content.roadmap != true {
+                out.append(RefTarget(model.connectedProjects.shown(key)?.name ?? key, Ref.project(key), symbol: "folder"))
+            }
+        default:
+            break
+        }
+        return out
+    }
+
+    /// What the strip's subtitle names, when it names one thing (MB-660): a thread's channel, an agent that opened a
+    /// pane, the machine a pane or terminal is on.
+    @MainActor
+    static func subtitleLink(_ content: PanelContent?, model: AppModel) -> URL? {
+        guard let content else { return nil }
+        switch content.kind {
+        case .thread:
+            guard let t = content.thread, let channel = model.knownThread(t)?.channel else { return nil }
+            return Ref.channel(channel)
+        case .terminal:
+            guard let s = content.session.flatMap({ id in model.terminals.first { $0.id.uuidString == id } }),
+                  case .away = s.phase else { return nil }
+            return Ref.machine(s.target.machine)
+        case .pane:
+            let open = model.paneHub?.panes.values.first { $0.request == content.pane?.request() }
+            if let by = open?.openedBy, by != model.me?.handle { return Ref.member(by) }
+            if open?.video != nil || open?.call != nil { return nil }
+            return open?.machine.map { Ref.machine($0) }
+        default: return nil
+        }
+    }
+
     @MainActor
     static func subtitle(_ content: PanelContent?, model: AppModel) -> String? {
         guard let content else { return nil }
@@ -320,6 +368,8 @@ private struct PanelFrame: View {
                 if near != nearTop { withAnimation(.easeOut(duration: 0.12)) { nearTop = near } }
                 if near { PanelPickup.near.insert(panel.id) } else { PanelPickup.near.remove(panel.id) }
             }
+            // what a panel with no header of its own names (a terminal's machine, a pane's), for ⌥⌘L (MB-660)
+            .refTargets(PanelTitles.label(panel.content, model: model), PanelTitles.refs(panel.content, model: model), level: .header)
             .environment(\.panelFocused, focused)
             .environment(\.inPanel, chrome)
             .environment(\.panelBar, bar)
@@ -356,7 +406,13 @@ private struct PanelFrame: View {
             Text(PanelTitles.label(panel.content, model: model)).font(.callout.weight(.semibold)).lineLimit(1)
                 .help("Drag to move this panel")
             if let sub = PanelTitles.subtitle(panel.content, model: model) {
-                Text(sub).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                let words = Text(sub).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                // what it names opens (MB-660): a thread's channel, who opened a pane, the machine it's on
+                if let link = PanelTitles.subtitleLink(panel.content, model: model) {
+                    RefLink(link) { words }.help("Open \(sub)")
+                } else {
+                    words
+                }
             }
             Spacer(minLength: Space.s)
             // its buttons and menu take their own presses: PanelPickup leaves them be

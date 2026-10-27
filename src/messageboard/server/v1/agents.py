@@ -746,15 +746,21 @@ def node_agent_live(handle: str, body: NodeLiveSession, request: Request,
         going = c.execute("""SELECT id, thread_id FROM agent_runs WHERE member_id = ?
                              AND status IN ('running', 'cancelling') ORDER BY id DESC LIMIT 1""",
                           (agent["id"],)).fetchone()
-        if going is not None:
-            raise ApiError(409, "conflict", f"@{h} has a run going (run {going['id']}, in thread {going['thread_id']}): "
-                                            "it joins a call once that ends",
-                           more={"run": going["id"], "thread": going["thread_id"]})
-        session = waking.start_session(c, h, waking.session_of(c, h), core_db.now())
-        run = waking.create_live_run(c, agent["id"], ch["id"], root, session[0],
-                                     "In a call in a DM" if ch["kind"] == "dm" else f"In a call in #{ch['name']}",
-                                     where, person, machine)
-        params = waking.wake_params(c, agent["id"], h, a, run, root, session)
+        if going is None:
+            session = waking.start_session(c, h, waking.session_of(c, h), core_db.now())
+            run = waking.create_live_run(c, agent["id"], ch["id"], root, session[0],
+                                         "In a call in a DM" if ch["kind"] == "dm" else f"In a call in #{ch['name']}",
+                                         where, person, machine)
+            params = waking.wake_params(c, agent["id"], h, a, run, root, session)
+    if going is not None:
+        # it joins once that run ends, as the words say: core's tick invites it then (VOICE-39; James, 22556 [23195])
+        from ...typed import calls as typed_calls
+
+        typed_calls.wait_for_run(c, call["id"] if call is not None else typed_calls.call_of_pane(c, body.pane),
+                                 agent["id"])
+        raise ApiError(409, "conflict", f"@{h} has a run going (run {going['id']}, in thread {going['thread_id']}): "
+                                        "it joins the call once that ends",
+                       more={"run": going["id"], "thread": going["thread_id"]})
     return {**params, "voice": agent["voice"], "voice_speed": agent["voice_speed"]}
 
 

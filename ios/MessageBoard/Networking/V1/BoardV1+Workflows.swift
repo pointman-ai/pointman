@@ -27,6 +27,8 @@ extension BoardV1 {
         var hasSecret = false
         /// a draft a person turned down (RejectWorkflow): it stays a revision but no longer waits
         var rejectedRevision: Int? = nil
+        /// flow_12: what its links name it by (MB-657)
+        var id: String? = nil
     }
 
     /// A workflow's file, with what the editor shows beside it: who saved it (a handle) and whether it's on. (Its
@@ -149,7 +151,8 @@ extension BoardV1.WorkflowListed {
     init(_ w: Components.Schemas.Workflow) {
         self.init(name: w.name ?? "", title: w.title ?? "", on: w.on ?? false, trigger: BoardV1.word(w.trigger, "WORKFLOW_TRIGGER_KIND_") ?? "",
                   revision: Int(w.revision ?? 0), liveRevision: w.liveRevision.map(Int.init), lastRun: BoardV1.word(w.lastRun, "STATE_"),
-                  lastRunAt: BoardV1.seconds(w.lastRunAt), hasSecret: w.hasSecret ?? false, rejectedRevision: w.rejectedRevision.map(Int.init))
+                  lastRunAt: BoardV1.seconds(w.lastRunAt), hasSecret: w.hasSecret ?? false, rejectedRevision: w.rejectedRevision.map(Int.init),
+                  id: w.id?.value)
     }
 }
 
@@ -333,6 +336,19 @@ struct WorkflowRun: Equatable, Identifiable {
         if waiting.at("reply") != nil || waiting.at("in") != nil { return "waits for a reply" }
         if case .number(let until)? = waiting.at("until") { return "waits until \(Fmt.time(Date(timeIntervalSince1970: until)))" }
         return "waiting"
+    }
+
+    /// The post it waits on: the ask's, or the one a reply is to (MB-657: it opens).
+    var waitingPost: Int? {
+        guard let waiting, state == "waiting" else { return nil }
+        for key in ["ask", "reply"] {
+            switch waiting.at(key) {
+            case .string(let s)?: if let n = Int(s.hasPrefix("post_") ? String(s.dropFirst(5)) : s) { return n }
+            case .number(let n)?: return Int(n)
+            default: continue
+            }
+        }
+        return nil
     }
 }
 

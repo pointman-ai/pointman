@@ -165,6 +165,24 @@ class Run(_message.Message):
     item: RunItem
     def __init__(self, id: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., agent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., state: _Optional[_Union[Run.State, str]] = ..., channel: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., trigger: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., finished_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., activity: _Optional[str] = ..., steps: _Optional[int] = ..., summary: _Optional[str] = ..., error: _Optional[str] = ..., cost_usd: _Optional[float] = ..., item: _Optional[_Union[RunItem, _Mapping]] = ...) -> None: ...
 
+class RunSummary(_message.Message):
+    __slots__ = ("id", "agent", "state", "thread", "activity", "started_at", "finished_at")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    AGENT_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    THREAD_FIELD_NUMBER: _ClassVar[int]
+    ACTIVITY_FIELD_NUMBER: _ClassVar[int]
+    STARTED_AT_FIELD_NUMBER: _ClassVar[int]
+    FINISHED_AT_FIELD_NUMBER: _ClassVar[int]
+    id: _ids_pb2.RunId
+    agent: _ids_pb2.MemberId
+    state: Run.State
+    thread: _ids_pb2.ThreadId
+    activity: str
+    started_at: _timestamp_pb2.Timestamp
+    finished_at: _timestamp_pb2.Timestamp
+    def __init__(self, id: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., agent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., state: _Optional[_Union[Run.State, str]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., activity: _Optional[str] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., finished_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
 class RunItem(_message.Message):
     __slots__ = ("item", "how")
     class How(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):

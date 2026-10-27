@@ -79,12 +79,26 @@ struct WorkflowSheet: View {
 
     // MARK: the top
 
+    private func copyLink(_ url: URL) {
+        WorkflowRefs.copy(url)
+        model.notice = "Copied the workflow's link"
+    }
+
     private var header: some View {
         HStack(spacing: Space.m) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(editor.isNew && editor.file.name.isEmpty ? "A new workflow" : editor.title)
-                    .font(.title3.weight(.semibold)).lineLimit(1)
-                    .accessibilityIdentifier("workflow-title")
+                HStack(spacing: Space.s) {
+                    Text(editor.isNew && editor.file.name.isEmpty ? "A new workflow" : editor.title)
+                        .font(.title3.weight(.semibold)).lineLimit(1)
+                        .accessibilityIdentifier("workflow-title")
+                    if !editor.isNew {          // its link, to paste in a post, where it reads as its chip (MB-657)
+                        Button { copyLink(WorkflowRefs.url(editor.name)) } label: { Image(systemName: "link") }
+                            .buttonStyle(.borderless)
+                            .help("Copy the workflow's link")
+                            .accessibilityLabel("Copy the workflow's link")
+                            .accessibilityIdentifier("workflow-copy-link")
+                    }
+                }
                 Text(subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: Space.s)
@@ -594,6 +608,8 @@ struct WorkflowTriggerSection: View {
                 if let item = editor.vaultURL {
                     SecretChip(name: item)
                         .accessibilityIdentifier("workflow-address-chip")
+                    RefLink("Open in Vault", Ref.secret(item))         // the vault item itself, by its name (MB-660)
+                        .accessibilityIdentifier("workflow-address-vault")
                 } else {
                     Text(editor.hasSecret ? "Made: it's with whoever made it, not in your vault." : "None yet")
                         .foregroundStyle(.secondary)
@@ -719,7 +735,43 @@ struct WorkflowFilterSection: View {
         .buttonStyle(.plain)
         .disabled(!f.usable)
         .help(f.usable ? (on ? "Take \(f.id) out of the filter" : "Add \(f.id) to the filter") : "Core can't read this key: letters, digits and _ only")
+        .contextMenu { RefMenuItems(Self.ref(f).map { [$0] } ?? []) }   // a tap filters on it; this opens what it names (MB-660)
         .accessibilityIdentifier("workflow-field-\(f.id)")
+    }
+
+    /// What an event's field names, when it's an id or a name the app opens: `thr_12`, `ch_3`, `flow_4`, `run_56`, a
+    /// thread's or channel's number under its key, an author's handle, a machine's name.
+    static func ref(_ f: EventField) -> RefTarget? {
+        let key = f.key.lowercased()
+        var url: URL?
+        switch f.value {
+        case .string(let v):
+            let parts = v.split(separator: "_", maxSplits: 1)
+            if parts.count == 2, Int(parts[1]) != nil {
+                let n = String(parts[1])
+                switch parts[0] {
+                case "thr": url = Ref.thread(Int(n)!)
+                case "ch": url = Ref.channel(Int(n)!)
+                case "flow": url = Ref.workflow(v)
+                case "run": url = Ref.run(v)
+                case "job": url = Ref.job(v)
+                case "call": url = Ref.call(v)
+                case "apr": url = Ref.approval(v)
+                default: break
+                }
+            } else if ["author", "handle", "by", "member", "agent", "person"].contains(key), !v.isEmpty, !v.contains(" ") {
+                url = Ref.member(v)
+            } else if key == "machine", !v.isEmpty, !v.contains(" ") {
+                url = Ref.machine(v)
+            }
+        case .number(let n) where n == n.rounded() && n > 0:
+            if key == "thread" || key == "thread_id" { url = Ref.thread(Int(n)) }
+            if key == "channel" || key == "channel_id" { url = Ref.channel(Int(n)) }
+        default:
+            break
+        }
+        guard let url else { return nil }
+        return RefTarget(f.shownValue, url, symbol: RefKind(url)?.glyph ?? "arrow.up.forward.square")
     }
 
     static func tint(_ v: JSONValue) -> Color {
@@ -1028,16 +1080,16 @@ struct WorkflowSwitchOnSummary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.m) {
             Text("Switch on \(editor.title)?").font(.title3.weight(.semibold))
-            Text(editor.accepting
+            Text(WorkflowValueLinks.linked(editor.accepting
                  ? "This is @\(editor.savedBy ?? "an agent")'s draft. Every step, with a sample event; switched on, it runs as you."
-                 : "Every step, with a sample event. Switched on, it runs as you.")
+                 : "Every step, with a sample event. Switched on, it runs as you."))
                 .font(.callout).foregroundStyle(.secondary)
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.s) {
                     ForEach(Array(editor.stepLines.enumerated()), id: \.offset) { n, line in
                         HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                             Text("\(n + 1).").font(.callout.monospacedDigit()).foregroundStyle(.secondary).frame(width: 24, alignment: .trailing)
-                            Text(line).font(.callout).textSelection(.enabled)
+                            Text(WorkflowValueLinks.linked(line)).font(.callout).textSelection(.enabled)   // its @agents and ids open (MB-660)
                         }
                         .accessibilityIdentifier("workflow-summary-step-\(n + 1)")
                     }
@@ -1083,7 +1135,15 @@ struct WorkflowDraftDiff: View {
         VStack(alignment: .leading, spacing: Space.m) {
             HStack(spacing: Space.s) {
                 Image(systemName: "doc.badge.ellipsis").foregroundStyle(Tone.warm)
-                Text("@\(editor.savedBy ?? "an agent")'s draft, revision \(editor.revision ?? 0)").font(.headline)
+                HStack(spacing: 0) {
+                    if let by = editor.savedBy {        // who saved it: their profile (MB-657)
+                        RefLink("@\(by)", Ref.member(by))
+                    } else {
+                        Text("@an agent")
+                    }
+                    Text("'s draft, revision \(editor.revision ?? 0)")
+                }
+                .font(.headline)
                 Text("revision \(editor.liveRevision ?? 0) runs").font(.callout).foregroundStyle(.secondary)
             }
             if let graphDiff = editor.graphDiff {
@@ -1309,6 +1369,26 @@ struct WorkflowLogPage: View {
     @State private var graphState = WorkflowGraphState()
 
     var body: some View {
+        ScrollViewReader { proxy in
+            log
+                .onChange(of: shown, initial: true) { _, run in    // the run a link asked for (MB-657): there, unfolded
+                    guard let run else { return }
+                    open.insert(run)
+                    if editor.traces[run] != nil { picked = run }
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(150))      // laid out first
+                        withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo("workflow-run-\(run)", anchor: .top) }
+                    }
+                }
+        }
+    }
+
+    /// the run a link asked for, once the Log has it
+    private var shown: Int? {
+        editor.runShown.flatMap { n in editor.runs.contains { $0.id == n } ? n : nil }
+    }
+
+    private var log: some View {
         VStack(alignment: .leading, spacing: Space.m) {
             Text(summary).font(.callout).foregroundStyle(.secondary).accessibilityIdentifier("workflow-log-summary")
             if editor.runs.isEmpty {
@@ -1345,7 +1425,14 @@ struct WorkflowLogPage: View {
                     .foregroundStyle(run.failed ? Tone.needsYou : run.done ? Tone.done : Tone.warm).fontWeight(.bold)
                 Text(when(run.startedAt)).font(.callout.weight(.semibold))
                 Text("\(Workflows.runState(run.state)) · revision \(run.revision)").font(.callout).foregroundStyle(.secondary)
-                if let w = run.waitingOn { Text("· \(w)").font(.callout).foregroundStyle(Tone.warm) }
+                if let w = run.waitingOn {
+                    if let post = run.waitingPost {     // the ask or the post it waits on (MB-657)
+                        RefLink(URL(string: "pointman://message/\(post)")!) { Text("· \(w)").foregroundStyle(Tone.warm).underline() }
+                            .font(.callout)
+                    } else {
+                        Text("· \(w)").font(.callout).foregroundStyle(Tone.warm)
+                    }
+                }
                 if run.skipped > 0 { Text("· \(run.skipped) skipped over the limit").font(.callout).foregroundStyle(.secondary) }
                 Spacer()
                 if editor.graph != nil, editor.traces[run.id] != nil {
@@ -1354,6 +1441,12 @@ struct WorkflowLogPage: View {
                         .disabled(editor.traced(picked)?.run.id == run.id)
                         .accessibilityIdentifier("workflow-run-\(run.id)-graph")
                 }
+                Button("Copy Link") {           // this run's, which opens the Log here (MB-657)
+                    WorkflowRefs.copy(WorkflowRefs.url(editor.name, run: run.id))
+                    model.notice = "Copied the run's link"
+                }
+                .buttonStyle(.borderless).font(.callout)
+                .accessibilityIdentifier("workflow-run-\(run.id)-link")
                 Button("Test with this event") {
                     editor.testEvent = run.event
                     editor.page = .test
@@ -1366,7 +1459,7 @@ struct WorkflowLogPage: View {
                     Image(systemName: e.error == nil ? "checkmark" : "xmark").font(.caption)
                         .foregroundStyle(e.error == nil ? Tone.done : Tone.needsYou)
                     Text(e.step).font(.callout.monospaced()).foregroundStyle(.secondary)
-                    Text(Workflows.stepLine(e.error ?? e.did ?? Workflows.stepName(e.kind)))
+                    Text(WorkflowLogLinks.linked(Workflows.stepLine(e.error ?? e.did ?? Workflows.stepName(e.kind))))
                         .font(.callout).foregroundStyle(e.error == nil ? .primary : Tone.needsYou)
                     Spacer(minLength: 0)
                     if let at = e.at { Text(Fmt.time(Date(timeIntervalSince1970: at))).font(.caption).foregroundStyle(.tertiary) }
@@ -1385,12 +1478,36 @@ struct WorkflowLogPage: View {
         .padding(Space.m)
         .background(.background.opacity(0.7), in: RoundedRectangle(cornerRadius: Radius.card))
         .overlay(alignment: .leading) { if run.failed { Rectangle().fill(Tone.needsYou).frame(width: 3) } }
+        .overlay {          // the run its link opened
+            if editor.runShown == run.id { RoundedRectangle(cornerRadius: Radius.card).stroke(Tone.working, lineWidth: 2) }
+        }
+        .id("workflow-run-\(run.id)")
         .accessibilityIdentifier("workflow-run-\(run.id)")
     }
 
     private func when(_ t: Double) -> String {
         let d = Date(timeIntervalSince1970: t)
         return Calendar.current.isDateInToday(d) ? Fmt.time(d) : "\(Fmt.day(d)) \(Fmt.time(d))"
+    }
+}
+
+/// What a step of a run did, with what it names opening it (MB-657): "posted post 123" that post, "@scene" (its @ broken by
+/// Workflows.name, so it can't read as a mention) their profile.
+enum WorkflowLogLinks {
+    private static let refs = try! NSRegularExpression(pattern: #"\bpost (\d+)\b|@\x{2060}?([a-z0-9][a-z0-9_-]*)"#)
+
+    static func linked(_ line: String) -> AttributedString {
+        var out = AttributedString(line)
+        let ns = line as NSString
+        for m in refs.matches(in: line, range: NSRange(location: 0, length: ns.length)) {
+            guard let r = Range(m.range, in: line), let at = Range<AttributedString.Index>(r, in: out) else { continue }
+            if m.range(at: 1).location != NSNotFound {
+                out[at].link = URL(string: "pointman://message/\(ns.substring(with: m.range(at: 1)))")
+            } else if m.range(at: 2).location != NSNotFound {
+                out[at].link = Ref.member(ns.substring(with: m.range(at: 2)))
+            }
+        }
+        return out
     }
 }
 

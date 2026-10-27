@@ -24,6 +24,251 @@ final class RefCardsTests: XCTestCase {
         XCTAssertEqual(AppModel.route(for: Ref.item("A B/C")), .item("A B/C"))
     }
 
+    /// Every kind in the interface (thread 22629 [22754]) has its exact address, and each opens its own route (MB-660).
+    func testEveryKindHasItsAddressAndRoute() {
+        let cases: [(URL, String, Route)] = [
+            (Ref.project("MB"), "pointman://project/MB", .project("MB")),
+            (Ref.machine("mac-m4"), "pointman://machine/mac-m4", .machine("mac-m4")),
+            (Ref.run("5611"), "pointman://run/run_5611", .run("run_5611")),
+            (Ref.run("run_5611"), "pointman://run/run_5611", .run("run_5611")),
+            (Ref.ext("youtube"), "pointman://extension/youtube", .ext("youtube")),
+            (Ref.pane("pane_7"), "pointman://pane/pane_7", .pane("pane_7")),
+            (Ref.workflow("flow_12"), "pointman://workflow/flow_12", .workflow("flow_12")),
+            (Ref.workflow("flow_12", run: 3), "pointman://workflow/flow_12?run=flowrun_3", .workflow("flow_12", run: 3)),
+            (Ref.call("call_5"), "pointman://call/call_5", .call("call_5")),
+            (Ref.job("9"), "pointman://job/job_9", .job("job_9")),
+            (Ref.approval("apr_4"), "pointman://approval/apr_4", .approval("apr_4")),
+            (Ref.needs("workflows/canary/draft"), "pointman://needs/workflows/canary/draft", .needs("workflows/canary/draft")),
+            (Ref.terminal("term_42"), "pointman://terminal/term_42", .terminal("term_42")),
+            (Ref.secret("github-token"), "pointman://secret/github-token", .secret("github-token")),
+            (Ref.secret("2024"), "pointman://secret/2024", .secret("2024")),      // a numeric name stays a name
+            (Ref.channel(3), "pointman://channel/3", .channel(3)),
+        ]
+        for (url, address, route) in cases {
+            XCTAssertEqual(url.absoluteString, address)
+            XCTAssertEqual(AppModel.route(for: url), route, address)
+        }
+        // a project's filter rides with its link, as the app holds the ids
+        let filtered = Ref.project("MB", milestone: "milestone_3", label: "ios")
+        XCTAssertEqual(filtered.absoluteString, "pointman://project/MB?milestone=milestone_3&label=ios")
+        XCTAssertEqual(AppModel.route(for: filtered), .project("MB", filter: ProjectFilter(milestone: "milestone_3", label: "ios")))
+        XCTAssertEqual(AppModel.route(for: Ref.project("MB", sprint: "sprint_2")), .project("MB", filter: ProjectFilter(sprint: "sprint_2")))
+        // the old addresses went, with no alias
+        XCTAssertNil(AppModel.route(for: URL(string: "pointman://node/mac-m4")!))
+        XCTAssertNil(AppModel.route(for: URL(string: "pointman://machine/")!))
+    }
+
+    /// Each link's kind, glyph and name; anything else isn't one.
+    func testEachLinkSaysItsKind() {
+        XCTAssertEqual(RefKind(Ref.machine("mac-m4")), .machine)
+        XCTAssertEqual(RefKind(Ref.post(1170, thread: 40)), .post)
+        XCTAssertEqual(RefKind(Ref.thread(40)), .thread)
+        XCTAssertEqual(RefKind(Ref.workflow("flow_12", run: 3)), .workflowRun)
+        XCTAssertEqual(RefKind(Ref.ext("youtube")), .ext)
+        XCTAssertEqual(RefKind(URL(string: "messageboard://message/9")!), .post)
+        XCTAssertNil(RefKind(URL(string: "https://github.com/pointman-ai/pointman")!))
+        XCTAssertNil(RefKind(URL(string: "pointman://settings/keys")!))
+        XCTAssertEqual(RefKind.ext.name, "Extension")
+        XCTAssertEqual(RefKind.machine.name, "Machine")
+        XCTAssertEqual(RefTargets.symbol(Ref.machine("mac-m4")), "desktopcomputer")
+        XCTAssertEqual(RefTargets.symbol(URL(string: "https://example.com")!), "safari")
+    }
+
+    /// A state reads in the interface's words, from core's enum or the app's own, with its tint, and says itself unless
+    /// it's what the kind is anyway.
+    func testAStateReadsInTheInterfacesWords() {
+        XCTAssertEqual(RefLook(.ext, "YouTube", state: "STATE_UPDATE_WAITING").state, "update waiting")
+        XCTAssertEqual(RefLook(.ext, "YouTube", state: "STATE_UNSPECIFIED").state, nil)
+        XCTAssertEqual(RefLook(.workflow, "Canary", state: "On").state, "on")
+        XCTAssertEqual(RefLook(.secret, "github-token", state: "not_shared_with_you").state, "not shared with you")
+        XCTAssertEqual(RefLook(.machine, "mac-m4", state: "online").tone, "open")
+        XCTAssertEqual(RefLook(.run, "run_5", state: "running").tone, "pending")
+        XCTAssertEqual(RefLook(.job, "job_9", state: "failed").tone, "closed")
+        XCTAssertEqual(RefLook(.machine, "mac-m4", state: "asleep").tone, "off")
+        XCTAssertNil(RefLook(.machine, "mac-m4").tone, "a state not known yet: the accent, no word")
+        XCTAssertFalse(RefLook(.machine, "mac-m4").says)
+        XCTAssertFalse(RefLook(.project, "MB", state: "open").says)
+        XCTAssertFalse(RefLook(.secret, "github-token", state: "stored").says)
+        XCTAssertTrue(RefLook(.project, "MB", state: "archived").says)
+        XCTAssertEqual(RefLook(.machine, "mac-m4", state: "online").words, "Machine mac-m4, online")
+        let target = RefTarget(RefLook(.run, "Fix the build", state: "STATE_RUNNING"), Ref.run("5"))
+        XCTAssertEqual([target.title, target.symbol, target.state], ["Fix the build", "play.circle", "running"])
+    }
+
+    /// What the app holds says what each is now: a machine from its nodes, a workflow from its list, an extension from the
+    /// workspace's; one it doesn't know, its label alone.
+    func testTheModelSaysWhatEachIsNow() {
+        let model = AppModel()
+        XCTAssertNil(model.look(machine: "mac-m4").state, "before Machines has loaded")
+        model.nodes = [NodeInfo(node: "mac-m4", machine: "mac-m4", via: "stream", online: true),
+                       NodeInfo(node: "nixos", machine: "nixos", via: "stream", online: false)]
+        XCTAssertEqual(model.look(machine: "mac-m4").state, "online")
+        XCTAssertEqual(model.look(machine: "nixos").state, "offline")
+        XCTAssertNil(model.look(machine: "air").state)
+        XCTAssertNil(model.look(terminal: "term_42").state, "only the app that opened a terminal knows it")
+        XCTAssertEqual(model.look(call: "call_5").label, "call_5")
+        XCTAssertEqual(model.look(Ref.machine("nixos"), label: "nixos")?.state, "offline")
+        XCTAssertEqual(model.look(Ref.job("9"), label: "job_9"), RefLook(.job, "job_9"))
+        XCTAssertNil(model.look(URL(string: "https://example.com")!, label: "x"))
+        let targets = model.withStates([RefTarget("mac-m4", Ref.machine("mac-m4")), RefTarget("@loupe", Ref.member("loupe"))])
+        XCTAssertEqual(targets.map(\.state), ["online", nil])
+        WorkflowStates.shared.reset()
+        WorkflowStates.shared.learn([WorkflowLook(id: "flow_12", name: "canary", title: "Canary", on: true, draft: true,
+                                                  lastRun: "failed")])
+        let flow = model.look(workflow: "flow_12")
+        XCTAssertEqual([flow.label, flow.state], ["Canary", "on"])
+        XCTAssertEqual(flow.marks.map(\.words), ["draft waiting", "failed"])
+        WorkflowStates.shared.reset()
+    }
+
+    /// A project link's filter is asked of its board; a plain one asks for the whole board again.
+    func testAProjectsLinkAsksItsBoardForItsFilter() {
+        let model = AppModel()
+        model.open(.project("MB", filter: ProjectFilter(milestone: "milestone_3")))
+        XCTAssertEqual(ProjectFilter.asked["MB"], ProjectFilter(milestone: "milestone_3"))
+        model.open(.project("MB"))
+        XCTAssertNil(ProjectFilter.asked["MB"])
+        XCTAssertNil(ProjectFilter([URLQueryItem(name: "milestone", value: "")]), "an empty filter is none")
+    }
+
+    /// Core's references in a post's text become links before the apps' passes (MB-660): a machine, a run, a project and
+    /// a task each to its address, with core's state; people, threads, code and links already written stay the apps'.
+    func testCoresReferencesLinkAPostsText() throws {
+        func ref(_ start: Int, _ written: String, _ object: [String: Any], state: String = "STATE_OPEN") throws -> Components.Schemas.TextRef {
+            try BoardV1.decode(Components.Schemas.TextRef.self, from: Typed.json(
+                ["start": start, "end": start + (written as NSString).length, "written": written, "object": object, "state": state]))
+        }
+        let linked = Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json([
+            "tasks": [["id": ["value": "task_660"], "ref": "MB-660", "title": "Apps"]],
+            "projects": [["id": ["value": "proj_1"], "key": "MB", "title": "Message board"]]])))
+        let text = "Built on mac-m4 by run_5611 for MB, see MB-660, @loupe and `mac-m4`."
+        let refs = PostRefs.of([
+            try ref(9, "mac-m4", ["machine": ["value": "mac-m4"]]),
+            try ref(19, "run_5611", ["run": ["value": "run_5611"]]),
+            try ref(32, "MB", ["project": ["value": "proj_1"]]),
+            try ref(40, "MB-660", ["task": ["value": "task_660"]], state: "STATE_DONE"),
+            try ref(48, "@loupe", ["member": ["value": "mem_290"]]),
+            try ref(60, "mac-m4", ["machine": ["value": "mac-m4"]]),                       // in code: left alone
+            try ref(0, "Built", ["task": ["value": "task_9"]], state: "STATE_NO_ACCESS"),   // not yours: words only
+        ], block: nil, linked: linked)
+        XCTAssertEqual(refs.map(\.url.absoluteString), ["pointman://machine/mac-m4", "pointman://run/run_5611", "pointman://project/MB",
+                                                        "pointman://item/MB-660", "pointman://machine/mac-m4"])
+        XCTAssertEqual(refs[3].look.state, "done")
+        XCTAssertEqual(PostRefs.linkify(text, refs),
+                       "Built on [mac-m4](pointman://machine/mac-m4) by [run_5611](pointman://run/run_5611) for "
+                       + "[MB](pointman://project/MB), see [MB-660](pointman://item/MB-660), @loupe and `mac-m4`.")
+        // words an edit changed since core read them are left to the apps' passes
+        XCTAssertEqual(PostRefs.linkify("Built on mac-m5", [refs[0]]), "Built on mac-m5")
+        // drawn: the machine's link opens it, and it's a pill with its state
+        PostRefs.note(refs, for: text)
+        let attributed = MessageText.attributed(text)
+        let urls = attributed.runs[\.link].compactMap { url, _ in url?.absoluteString }
+        XCTAssertTrue(urls.contains("pointman://machine/mac-m4"))
+        XCTAssertTrue(urls.contains("pointman://run/run_5611"))
+        XCTAssertTrue(PillText.has(attributed))
+        PostRefs.note([], for: text)
+    }
+
+    /// MB-659's kinds: each by its proto id, with its summary's state in the interface's words; a secret by its name.
+    func testMB659KindsLinkWithTheirState() throws {
+        func ref(_ written: String, _ object: [String: Any]) throws -> Components.Schemas.TextRef {
+            try BoardV1.decode(Components.Schemas.TextRef.self, from: Typed.json(
+                ["start": 0, "end": (written as NSString).length, "written": written, "object": object, "state": "STATE_OPEN"]))
+        }
+        let linked = Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json([
+            "extensions": [["id": ["value": "youtube"], "name": "YouTube", "state": "STATE_READY", "update": "0.4.1"]],
+            "calls": [["id": ["value": "call_5"], "state": "STATE_LIVE", "members": [["value": "mem_1"], ["value": "mem_2"]]]],
+            "jobs": [["id": ["value": "job_9"], "kind": "youtube.upload", "state": "STATE_CANCELLED"]],
+            "approvals": [["id": ["value": "apr_4"], "summary": "Run deploy.sh", "state": "STATE_PENDING"]],
+            "needRecords": [["id": ["value": "workflows/canary/draft"], "title": "Canary's draft", "state": "STATE_BLOCKED"]],
+            "secrets": [["name": ["value": "github-token"], "shared": false]],
+            "machines": [["name": ["value": "nixos"], "online": false]],
+            "runs": [["id": ["value": "run_5611"], "state": "STATE_CANCELLING"]],
+            "projects": [["id": ["value": "proj_2"], "key": "OLD", "archived": true]]])))
+        let refs = PostRefs.of([
+            try ref("youtube", ["extension": ["value": "youtube"]]),
+            try ref("call_5", ["call": ["value": "call_5"]]),
+            try ref("job_9", ["job": ["value": "job_9"]]),
+            try ref("apr_4", ["approval": ["value": "apr_4"]]),
+            try ref("the draft", ["needRecord": ["value": "workflows/canary/draft"]]),
+            try ref("github-token", ["secret": ["value": "github-token"]]),
+            try ref("nixos", ["machine": ["value": "nixos"]]),
+            try ref("run_5611", ["run": ["value": "run_5611"]]),
+            try ref("OLD", ["project": ["value": "proj_2"]]),
+        ], block: nil, linked: linked)
+        XCTAssertEqual(refs.map(\.url.absoluteString), [
+            "pointman://extension/youtube", "pointman://call/call_5", "pointman://job/job_9", "pointman://approval/apr_4",
+            "pointman://needs/workflows/canary/draft", "pointman://secret/github-token", "pointman://machine/nixos",
+            "pointman://run/run_5611", "pointman://project/OLD"])
+        XCTAssertEqual(refs.map(\.look.label), ["YouTube", "Call · 2 in", "youtube.upload", "Run deploy.sh", "Canary's draft",
+                                                "github-token", "nixos", "run_5611", "OLD"])
+        XCTAssertEqual(refs.map(\.look.state), ["update waiting", "live", "stopped", "waiting", "open", "not shared with you",
+                                                "offline", "stopping", "archived"])
+    }
+
+    /// A board link pasted bare reads as what it names, for every kind (BoardLinks); a secret's pointer stays its chip.
+    func testABareBoardLinkReadsAsItsName() {
+        XCTAssertEqual(BoardLinks.label("pointman://machine/mac-m4"), "mac-m4")
+        XCTAssertEqual(BoardLinks.label("pointman://run/run_5611"), "run_5611")
+        XCTAssertEqual(BoardLinks.label("pointman://project/MB?milestone=milestone_3"), "MB")
+        XCTAssertEqual(BoardLinks.label("pointman://item/MB-660"), "MB-660")
+        XCTAssertEqual(BoardLinks.label("pointman://needs/workflows/canary/draft"), "Needs you · draft")
+        XCTAssertEqual(BoardLinks.linkify("on pointman://machine/mac-m4."), "on [↗ mac-m4](pointman://machine/mac-m4).")
+        XCTAssertEqual(BoardLinks.linkify("pointman://secret/github-token"), "pointman://secret/github-token")
+    }
+
+    /// The state chip, each kind in each of its states, by day and by night (MB-660), to REFCARDS_RENDER_DIR.
+    func testRenderRefChips() throws {
+        guard let dir = ProcessInfo.processInfo.environment["REFCARDS_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("REFCARDS_RENDER_DIR not set")
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let rows: [(String, [RefLook])] = [
+            ("project", [RefLook(.project, "MB", state: "open"), RefLook(.project, "OLD", state: "archived")]),
+            ("machine", ["online", "asleep", "offline", "updating"].map { RefLook(.machine, "mac-m4", state: $0) }),
+            ("run", ["running", "waiting", "done", "failed", "stopped"].map { RefLook(.run, "Fix the build", state: $0) }),
+            ("extension", ["on", "off", "update waiting", "not installed"].map { RefLook(.ext, "YouTube", state: $0) }),
+            ("pane", ["open", "closed"].map { RefLook(.pane, "Trace", state: $0) }),
+            ("workflow", [RefLook(.workflow, "Canary", state: "on"),
+                          RefLook(.workflow, "Canary", state: "off"),
+                          RefLook(WorkflowLook(id: "flow_12", title: "Canary", on: true, draft: true, lastRun: "done"))]),
+            ("workflow run", ["queued", "running", "waiting", "done", "failed"].map { RefLook(.workflowRun, "Canary · run 3", state: $0) }),
+            ("call", [RefLook(.call, "Call · 3 in", state: "live"), RefLook(.call, "Call", state: "ended"),
+                      RefLook(.call, "Call", state: "missed")]),
+            ("job", ["queued", "running", "done", "failed"].map { RefLook(.job, "youtube.upload", state: $0) }),
+            ("approval", ["waiting", "approved", "denied", "expired"].map { RefLook(.approval, "Run deploy.sh", state: $0) }),
+            ("needs", ["open", "done", "dismissed"].map { RefLook(.needs, "Canary's draft", state: $0) }),
+            ("terminal", ["live", "ended", "on another device"].map { RefLook(.terminal, "zsh on mac-m4", state: $0) }),
+            ("secret", ["stored", "not shared with you", "missing"].map { RefLook(.secret, "github-token", state: $0) }),
+            ("no state yet", [RefLook(.machine, "nixos"), RefLook(.task, "MB-660"), RefLook(.member, "@loupe")]),
+        ]
+        for (scheme, name) in [(ColorScheme.light, "light"), (.dark, "dark")] {
+            let view = VStack(alignment: .leading, spacing: 10) {
+                ForEach(rows, id: \.0) { kind, looks in
+                    HStack(spacing: 6) {
+                        Text(kind).font(.caption).foregroundStyle(.secondary).frame(width: 84, alignment: .leading)
+                        ForEach(Array(looks.enumerated()), id: \.offset) { _, look in RefChip(look, url: Ref.machine("x")) }
+                    }
+                }
+                HStack(spacing: 6) {
+                    Text("small").font(.caption).foregroundStyle(.secondary).frame(width: 84, alignment: .leading)
+                    RefChip(RefLook(.machine, "mac-m4", state: "online"), small: true)
+                    RefChip(RefLook(.run, "Fix the build", state: "failed"), small: true)
+                    RefChip(RefLook(.task, "MB-660", state: "open"), small: true)
+                }
+            }
+            .padding(16)
+            .frame(width: 900, alignment: .topLeading)
+            .background(scheme == .dark ? Color.black : Color.white)
+            .environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let url = dir.appendingPathComponent("ref-chips-\(name).png")
+            try XCTUnwrap(renderer.uiImage?.pngData()).write(to: url)
+            print("render:", url.path)
+        }
+    }
+
     // MARK: a task's references
 
     func testATasksReferencesComeInItsCardsOrderEachWithItsLink() throws {

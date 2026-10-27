@@ -1,3 +1,4 @@
+import CoreGraphics
 import CryptoKit
 import Foundation
 import os
@@ -63,8 +64,16 @@ enum CallFrame {
     static let mic: UInt32 = 3
     static let event: UInt32 = 4
     static let control: UInt32 = 5
-    /// a frame bigger than this ends its path
+    /// share frames (docs/dev/call-video.md): this app's own share up, someone else's down for the stage
+    static let shareUp: UInt32 = 6
+    static let shareDown: UInt32 = 7
+    /// a frame bigger than this ends its path: 256 KiB on the share directions, 128 KiB on the rest
     static let most = 128 << 10
+    static let mostShare = 256 << 10
+    /// captured_ms, seq, share_no, width, height
+    static let shareHeader = 8 + 8 + 2 + 2 + 2
+    /// the most a share frame's JPEG can be: 256 KiB less the nonce, the header and the tag
+    static let mostJPEG = mostShare - 12 - shareHeader - 16
     /// libopus's largest packet, down or up
     static let mostOpus = 4000
     /// a control's JSON, at most
@@ -79,12 +88,26 @@ enum CallFrame {
         let opus: Data
     }
 
+    /// A share frame's inside (call-video.md, "A share frame"): when the device captured it (Unix ms), its seq, which
+    /// share (CallShare.no), its size, and one whole JPEG.
+    struct Share: Equatable, Sendable {
+        let capturedMs: UInt64
+        let seq: UInt64
+        let no: UInt16
+        let width: UInt16
+        let height: UInt16
+        let jpeg: Data
+    }
+
     struct Unreadable: Error {}
 
-    /// Its nonce's direction and seq, read before any crypto: nil for one too short or too long to be a frame.
+    /// Its nonce's direction and seq, read before any crypto: nil for one too short or too long to be a frame (256 KiB
+    /// on the share directions, 128 KiB on the rest).
     static func place(_ wire: Data) -> (direction: UInt32, seq: UInt64)? {
-        guard wire.count >= 12 + 16, wire.count <= most else { return nil }
-        return (UInt32(VideoFrame.number(wire, at: 0, 4)), VideoFrame.number(wire, at: 4, 8))
+        guard wire.count >= 12 + 16, wire.count <= mostShare else { return nil }
+        let direction = UInt32(VideoFrame.number(wire, at: 0, 4))
+        guard wire.count <= most || direction == shareUp || direction == shareDown else { return nil }
+        return (direction, VideoFrame.number(wire, at: 4, 8))
     }
 
     /// `plain` sealed as it goes on the wire, under the direction's nonce for `seq`.
@@ -113,6 +136,30 @@ enum CallFrame {
         withUnsafeBytes(of: s.capturedMs.bigEndian) { plain.append(contentsOf: $0) }
         withUnsafeBytes(of: s.seq.bigEndian) { plain.append(contentsOf: $0) }
         plain.append(s.opus)
+        return try seal(plain, direction: direction, seq: s.seq, key: key)
+    }
+
+    /// A share frame of `direction` (7 down, 6 up): its inner seq its nonce's, a share's number (never 0), a size, and
+    /// a JPEG's first bytes.
+    static func openShare(_ wire: Data, direction: UInt32 = shareDown, key: SymmetricKey) throws -> Share {
+        let (seq, plain) = try open(wire, direction: direction, key: key)
+        guard plain.count > shareHeader + 2, VideoFrame.number(plain, at: 8, 8) == seq else { throw Unreadable() }
+        let no = UInt16(VideoFrame.number(plain, at: 16, 2))
+        let width = UInt16(VideoFrame.number(plain, at: 18, 2)), height = UInt16(VideoFrame.number(plain, at: 20, 2))
+        let jpeg = Data(plain.dropFirst(shareHeader))
+        guard no != 0, width > 0, height > 0, jpeg.starts(with: [0xff, 0xd8]) else { throw Unreadable() }
+        return Share(capturedMs: VideoFrame.number(plain, at: 0, 8), seq: seq, no: no, width: width, height: height, jpeg: jpeg)
+    }
+
+    /// A share frame as it goes: this app's up (6), or the node's down (7) for tests and stand-ins.
+    static func sealShare(_ s: Share, direction: UInt32 = shareUp, key: SymmetricKey) throws -> Data {
+        var plain = Data(capacity: shareHeader + s.jpeg.count)
+        withUnsafeBytes(of: s.capturedMs.bigEndian) { plain.append(contentsOf: $0) }
+        withUnsafeBytes(of: s.seq.bigEndian) { plain.append(contentsOf: $0) }
+        withUnsafeBytes(of: s.no.bigEndian) { plain.append(contentsOf: $0) }
+        withUnsafeBytes(of: s.width.bigEndian) { plain.append(contentsOf: $0) }
+        withUnsafeBytes(of: s.height.bigEndian) { plain.append(contentsOf: $0) }
+        plain.append(s.jpeg)
         return try seal(plain, direction: direction, seq: s.seq, key: key)
     }
 
@@ -176,6 +223,20 @@ struct CallRoom: Equatable {
         var id: String { block.object?["id"]?.string ?? "" }
     }
 
+    /// what someone shares (call-video.md, "The `share` event"): their camera, a screen or a video pane, drawn on
+    /// the stage from the direction-7 frames under its `no`
+    struct Share: Equatable, Identifiable {
+        enum Kind: String, Equatable {
+            case camera, screen, pane
+        }
+
+        let id: String
+        let no: UInt16
+        let handle: String
+        let kind: Kind
+        let title: String
+    }
+
     struct Ended: Equatable {
         /// `ended`, `error` or `shutdown`
         let reason: String
@@ -189,11 +250,14 @@ struct CallRoom: Equatable {
     private(set) var captions: [Caption] = []
     /// the newest last
     private(set) var shown: [Shown] = []
+    /// live, in the order each started
+    private(set) var shares: [Share] = []
     private(set) var ended: Ended?
 
-    /// captions kept, and blocks
+    /// captions kept, blocks, and shares (core's own most is a camera and a screen a person, and 4 panes)
     static let mostCaptions = 200
     static let mostShown = 20
+    static let mostShares = 16
 
     /// What an event changes. `flush` is the sound's: it changes nothing here, and its `through` comes back (nil when
     /// it has none) so the player drops what it holds; every other event gives nil.
@@ -209,6 +273,7 @@ struct CallRoom: Equatable {
         case "left":
             guard let handle else { return nil }
             members.removeAll { $0.handle == handle }
+            shares.removeAll { $0.handle == handle }                      // a share ends as its person leaves
         case "members":
             // a replay's first (each path that attaches, voicelab [20416]): the whole list; anyone not in it has left. Who's
             // talking and whose hand is up come after it, in `speaking` and `floor`
@@ -218,6 +283,7 @@ struct CallRoom: Equatable {
                 guard let m = m as? [String: Any], let h = m["handle"] as? String, !h.isEmpty, seen.insert(h).inserted else { return nil }
                 return Member(handle: h, role: (m["role"] as? String).flatMap(Role.init) ?? .person)
             }
+            shares = []                                                     // the replay's `share {on: true}`s follow it
         case "speaking":
             guard let handle, let on = event["on"] as? Bool else { return nil }
             if let i = members.firstIndex(where: { $0.handle == handle }) { members[i].speaking = on }
@@ -248,10 +314,21 @@ struct CallRoom: Equatable {
             guard let hands = event["hands"] as? [Any] else { return nil }
             let up = Set(hands.compactMap { $0 as? String })
             for i in members.indices { members[i].hand = up.contains(members[i].handle) }
+        case "share":
+            // on: on the stage (its first frame reached the node, or a replay); off: gone. A `no` takes the place of
+            // another share's under it, which can't be live then
+            guard let handle, let id = event["id"] as? String, !id.isEmpty, let on = event["on"] as? Bool else { return nil }
+            shares.removeAll { $0.id == id }
+            guard on, let n = (event["no"] as? NSNumber)?.intValue, (1...Int(UInt16.max)).contains(n),
+                  let kind = (event["share"] as? String).flatMap(Share.Kind.init) else { return nil }
+            shares.removeAll { $0.no == UInt16(n) }
+            shares.append(Share(id: id, no: UInt16(n), handle: handle, kind: kind, title: event["title"] as? String ?? ""))
+            if shares.count > Self.mostShares { shares.removeFirst(shares.count - Self.mostShares) }
         case "flush":
             return Flush(through: (event["through"] as? NSNumber).map { $0.uint64Value })
         case "ended":
             ended = Ended(reason: event["reason"] as? String ?? "ended", by: event["by"] as? String)
+            shares = []
             hush()
         default:
             break
@@ -434,6 +511,13 @@ final class CallFeed {
     private(set) var since: Date?
     /// this person's handle, as the call names them (`viewer.person`): a `floor` without it lowers their hand
     var me: String?
+    /// the newest picture of each share, by its `no` (call-video.md): someone else's, from direction 7. The stage draws
+    /// those the call's `share` events name.
+    private(set) var frames: [UInt16: CallShareFrame] = [:]
+    /// the share drawn large, by id: the newest to start until someone picks another (nextOnStage)
+    private(set) var onStage: String?
+    /// the node's `share {on: false}` for a share (CallStore stops one of yours)
+    @ObservationIgnored var shareOff: ((String) -> Void)?
 
     nonisolated let paneID: String
     let machine: String
@@ -444,6 +528,9 @@ final class CallFeed {
     /// an iroh path gets an empty frame this often, and goes after this long unheard
     static var pingEvery: TimeInterval = 5
     static var silence: TimeInterval = 15
+    /// a share of yours resends its newest picture this often until the node says it's on (call-video.md, "A still
+    /// screen")
+    static var shareResendEvery: Duration = .seconds(1)
     static var ownAddresses: () -> Set<String> = LocalAddresses.mine
     /// the sound card's side: the real one in the apps, a stand-in in tests and keys-smoke (never the microphone there)
     static var makeSound: @MainActor (CallInfo, CallSoundEnds) -> CallSoundIO = { info, ends in CallSound(info, ends: ends) }
@@ -471,9 +558,21 @@ final class CallFeed {
     @ObservationIgnored private var handSaid = false
     @ObservationIgnored private var sound: CallSoundIO?
     @ObservationIgnored private let player = CallPlayerSink()
+    /// the share frames down, each taken once by seq whichever path brings it, and decoded off the main thread
+    @ObservationIgnored private let shareGate = VideoSeqGate()
+    @ObservationIgnored private var shareDecoder: CallShareDecoder?
+    /// your shares' way up (6): its seq, the newest picture of each waiting to go (a newer one takes its place), one
+    /// frame on the path at a time so the mic is never stuck behind pictures, and each one's newest and when it went
+    @ObservationIgnored private var shareSeq = CallSeq()
+    @ObservationIgnored private var shareWaiting: [UInt16: CallShareImage] = [:]
+    @ObservationIgnored private var shareNewest: [UInt16: CallShareImage] = [:]
+    @ObservationIgnored private var shareWent: [UInt16: Date] = [:]
+    @ObservationIgnored private var shareTurns: [UInt16] = []
+    @ObservationIgnored private var shareSending = false
+    @ObservationIgnored private var resending: Task<Void, Never>?
 
     init(paneID: String, machine: String, key: SymmetricKey,
-         dial: @escaping (URL) -> TermSocket = { DirectSocket(url: $0, most: CallFrame.most + 64) },
+         dial: @escaping (URL) -> TermSocket = { DirectSocket(url: $0, most: CallFrame.mostShare + 64) },
          iroh: @escaping @Sendable (String, String?) async throws -> TermSocket = { try await IrohPaths.dial(node: $0, relay: $1, .call) }) {
         self.paneID = paneID
         self.machine = machine
@@ -515,12 +614,15 @@ final class CallFeed {
         noPathClock?.cancel()
         reading?.cancel()
         watching?.cancel()
+        resending?.cancel()
         link?.close()
         link = nil
         path = nil
         sound?.stop()
         sound = nil
         player.jitter = nil
+        shareWaiting = [:]
+        shareNewest = [:]
         room.hush()
     }
 
@@ -573,6 +675,122 @@ final class CallFeed {
 
     /// the mic's next seq: how many frames have gone up
     var micSent: UInt64 { micSeq.next }
+
+    // MARK: your shares (direction 6)
+
+    /// One picture of a share of yours (CallStore hands them on from its source): sealed with the next direction-6
+    /// seq once the path can take it. Newest wins: while one's on its way, or there's no path, the newest waits and a
+    /// newer one takes its place. After the call ended, or one too big for a frame, it goes nowhere.
+    func sendShare(jpeg: Data, no: UInt16, width: Int, height: Int, capturedMs: UInt64) {
+        guard !stopped, room.ended == nil, no != 0, jpeg.count > 2, jpeg.count <= CallFrame.mostJPEG,
+              (1...Int(UInt16.max)).contains(width), (1...Int(UInt16.max)).contains(height) else { return }
+        let image = CallShareImage(jpeg: jpeg, width: width, height: height, capturedMs: capturedMs)
+        shareWaiting[no] = image
+        shareNewest[no] = image
+        if !shareTurns.contains(no) { shareTurns.append(no) }             // your own camera shows its live preview, not these
+        resendUntilOn()
+        sendNextShare()
+    }
+
+    /// A share of yours ended: nothing more of it goes up, and it leaves your stage.
+    func endShare(_ no: UInt16) {
+        shareWaiting[no] = nil
+        shareNewest[no] = nil
+        shareWent[no] = nil
+        shareTurns.removeAll { $0 == no }
+        frames[no] = nil
+    }
+
+    /// pictures sealed so far: the next direction-6 seq
+    var sharesSent: UInt64 { shareSeq.next }
+
+    /// The next waiting picture, the shares taking turns, once the path's done with the last.
+    private func sendNextShare() {
+        guard !stopped, !shareSending, let link,
+              let no = shareTurns.first(where: { shareWaiting[$0] != nil }), let image = shareWaiting.removeValue(forKey: no) else { return }
+        shareTurns.removeAll { $0 == no }
+        shareTurns.append(no)
+        let frame = CallFrame.Share(capturedMs: image.capturedMs, seq: shareSeq.take(), no: no, width: UInt16(image.width),
+                                    height: UInt16(image.height), jpeg: image.jpeg)
+        guard let wire = try? CallFrame.sealShare(frame, direction: CallFrame.shareUp, key: key) else { return }
+        shareSending = true
+        shareWent[no] = Date()
+        link.sendFrame(wire) { [weak self] in
+            Task { @MainActor in
+                guard let self, self.link === link else { return }
+                self.shareSending = false
+                self.sendNextShare()
+            }
+        }
+    }
+
+    /// Each second, a share of yours the node hasn't said is on (its `share {on: true}`) sends its newest again, so a
+    /// still screen's first frame that reached the node before core's `call.share` isn't its only one.
+    private func resendUntilOn() {
+        guard resending == nil else { return }
+        let every = Self.shareResendEvery
+        resending = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: every)
+                guard let self, !Task.isCancelled, !self.stopped else { return }
+                let on = Set(self.room.shares.map(\.no)), now = Date()
+                for (no, image) in self.shareNewest where !on.contains(no) && self.shareWaiting[no] == nil {
+                    if let went = self.shareWent[no], now.timeIntervalSince(went) < Self.seconds(every) - 0.05 { continue }
+                    self.shareWaiting[no] = image
+                }
+                self.sendNextShare()
+                if self.shareNewest.isEmpty {
+                    self.resending = nil
+                    return
+                }
+            }
+        }
+    }
+
+    nonisolated static func seconds(_ d: Duration) -> Double {
+        Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18
+    }
+
+    // MARK: the stage
+
+    /// The share drawn large: the one picked, else the newest to start.
+    var stageShare: CallRoom.Share? {
+        room.shares.first { $0.id == onStage } ?? room.shares.last
+    }
+
+    /// The next share on the stage (the Mac's key, a tap on one beside it), round to the first after the last.
+    func nextOnStage() {
+        guard room.shares.count > 1, let now = stageShare, let i = room.shares.firstIndex(of: now) else { return }
+        onStage = room.shares[(i + 1) % room.shares.count].id
+    }
+
+    /// One share on the stage, by id.
+    func putOnStage(_ id: String) {
+        guard room.shares.contains(where: { $0.id == id }) else { return }
+        onStage = id
+    }
+
+    private func decoder() -> CallShareDecoder {
+        if let shareDecoder { return shareDecoder }
+        let made = CallShareDecoder { [weak self] frame, image in
+            Task { @MainActor in self?.show(frame, image) }
+        }
+        shareDecoder = made
+        return made
+    }
+
+    /// A decoded picture, as the newest of its share. One for a share the call has said nothing of yet waits here
+    /// (a replay's share event and its frame can cross); a share's end takes its picture with it.
+    private func show(_ frame: CallFrame.Share, _ image: CGImage) {
+        guard !stopped, room.ended == nil else { return }
+        if let was = frames[frame.no], was.seq > frame.seq, frame.seq != 0 { return }
+        frames[frame.no] = CallShareFrame(image: image, capturedMs: frame.capturedMs, seq: frame.seq,
+                                          width: Int(frame.width), height: Int(frame.height))
+        if frames.count > CallRoom.mostShares {                            // ones no share ever claimed go first
+            let named = Set(room.shares.map(\.no))
+            for no in frames.keys where !named.contains(no) && frames.count > CallRoom.mostShares { frames[no] = nil }
+        }
+    }
 
     // MARK: the sound card
 
@@ -641,10 +859,14 @@ final class CallFeed {
         noPathClock = nil
         if since == nil { since = Date() }
         resay()                                                          // what was said while no path, or a dying one, had it
+        shareSending = false
+        sendNextShare()                                                  // your shares' newest, waiting for a path
         let heard = VideoHeard(), key = key, soundGate = soundGate, eventGate = eventGate, player = player
+        let shareGate = shareGate, shares = decoder()
         let taken: @Sendable ([String: Any]) -> Void = { [weak self] event in Task { @MainActor in self?.take(event) } }
         reading = Task.detached { [weak self] in
-            await Self.read(socket, key: key, soundGate: soundGate, eventGate: eventGate, player: player, heard: heard, event: taken)
+            await Self.read(socket, key: key, soundGate: soundGate, eventGate: eventGate, shareGate: shareGate, shares: shares,
+                            player: player, heard: heard, event: taken)
             await self?.lost(socket)
         }
         watching = Task { [weak self] in
@@ -667,11 +889,12 @@ final class CallFeed {
     }
 
     /// One path's frames, off the main thread, until it ends or brings what isn't the node's to send: a frame that
-    /// doesn't open under the key with the direction and seq its nonce gives, a direction that's this app's (3, 5), one
-    /// over 128 KiB, or text. That path goes, not the pane. Voices go to the player as they come; events, each once,
-    /// to the main thread.
+    /// doesn't open under the key with the direction and seq its nonce gives, a direction that's this app's (3, 5, 6),
+    /// one over 128 KiB (256 KiB a share frame), or text. That path goes, not the pane. Voices go to the player as they
+    /// come; events, each once, to the main thread; share frames to their decoder, the newest of each share.
     nonisolated static func read(_ socket: CallSocket, key: SymmetricKey, soundGate: VideoSeqGate, eventGate: VideoSeqGate,
-                                 player: CallPlayerSink, heard: VideoHeard, event: @escaping @Sendable ([String: Any]) -> Void) async {
+                                 shareGate: VideoSeqGate, shares: CallShareDecoder, player: CallPlayerSink, heard: VideoHeard,
+                                 event: @escaping @Sendable ([String: Any]) -> Void) async {
         while !Task.isCancelled {
             guard let wire = try? await socket.receiveCallFrame() else { return }
             heard.now()
@@ -690,6 +913,10 @@ final class CallFeed {
                     player.flush(through: (object["through"] as? NSNumber).map { $0.uint64Value })
                 }
                 event(object)
+            case CallFrame.shareDown:
+                guard shareGate.fresh(seq) else { continue }
+                guard let frame = try? CallFrame.openShare(wire, key: key) else { return }
+                if shareGate.take(frame.seq) { shares.offer(frame) }
             default:
                 return                                                    // the app's own directions, or none of a call's
             }
@@ -700,7 +927,9 @@ final class CallFeed {
     /// on, theirs comes down.
     private func take(_ event: [String: Any]) {
         guard !stopped else { return }
+        let before = room.shares
         room.take(event)
+        if room.shares != before { sharesChanged(before, event) }
         if event["kind"] as? String == "floor", let me, let hands = event["hands"] as? [Any] {
             hand = hands.contains { $0 as? String == me }
         }
@@ -711,11 +940,25 @@ final class CallFeed {
         }
     }
 
+    /// What the call's shares are now: a share that ended (its `share {on: false}`, its person leaving, the call
+    /// ending) takes its picture with it, and one of yours ends here too. A replay's `members` clears them only for its
+    /// `share {on: true}`s to follow: nothing of yours stops for that.
+    private func sharesChanged(_ before: [CallRoom.Share], _ event: [String: Any]) {
+        let kind = event["kind"] as? String
+        if kind != "members" {
+            let now = Set(room.shares.map(\.id)), nos = Set(room.shares.map(\.no))
+            for gone in before where !now.contains(gone.id) && !nos.contains(gone.no) { frames[gone.no] = nil }
+        }
+        if kind == "share", event["on"] as? Bool == false, let id = event["id"] as? String { shareOff?(id) }
+        if let onStage, !room.shares.contains(where: { $0.id == onStage }), kind != "members" { self.onStage = nil }
+    }
+
     /// The path ended, went silent or brought what doesn't open: look for one again.
     private func lost(_ socket: CallSocket) {
         guard link === socket else { return }
         link = nil
         path = nil
+        shareSending = false
         room.hush()                                                      // no path, no voice: no face stays lit
         reading?.cancel()
         watching?.cancel()
@@ -749,6 +992,11 @@ final class CallFeed {
         path = .home
         self.since = since
         for e in events { room.take(e) }
+    }
+
+    /// A share's picture as if it had come down (renders, keys-smoke's `share` checks).
+    func stageFrame(_ no: UInt16, _ image: CGImage) {
+        frames[no] = CallShareFrame(image: image, capturedMs: CallShareJPEG.nowMs(), seq: 1, width: image.width, height: image.height)
     }
     #endif
 
@@ -862,8 +1110,66 @@ final class CallReasons: @unchecked Sendable {
 protocol CallSocket: FrameSocket {
     /// one sealed frame, or an empty one (iroh's ping)
     func sendFrame(_ wire: Data)
+    /// one sealed frame, then `sent` once it has gone (or the path ended): a share's next picture waits for it
+    func sendFrame(_ wire: Data, sent: @escaping @Sendable () -> Void)
     /// the next frame; throws when the path ends, or when it brings text
     func receiveCallFrame() async throws -> Data
+}
+
+extension CallSocket {
+    /// a path that can't say when a frame has gone: at once
+    func sendFrame(_ wire: Data, sent: @escaping @Sendable () -> Void) {
+        sendFrame(wire)
+        sent()
+    }
+}
+
+/// The newest picture of one share, decoded.
+struct CallShareFrame {
+    let image: CGImage
+    let capturedMs: UInt64
+    /// its direction-7 seq
+    let seq: UInt64
+    let width: Int
+    let height: Int
+}
+
+/// Share frames decoded off the main thread, the newest of each share only: one waits at most per share, and a newer
+/// one takes its place.
+final class CallShareDecoder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: [UInt16: CallFrame.Share] = [:]
+    private var busy = false
+    private let queue = DispatchQueue(label: "ai.aurelio.messageboard.call.share", qos: .userInitiated)
+    private let done: @Sendable (CallFrame.Share, CGImage) -> Void
+
+    init(done: @escaping @Sendable (CallFrame.Share, CGImage) -> Void) { self.done = done }
+
+    func offer(_ frame: CallFrame.Share) {
+        let start = lock.withLock { () -> Bool in
+            waiting[frame.no] = frame
+            if busy { return false }
+            busy = true
+            return true
+        }
+        if start { queue.async { self.run() } }
+    }
+
+    private func run() {
+        while let frame = lock.withLock({ () -> CallFrame.Share? in
+            guard let next = waiting.first else {
+                busy = false
+                return nil
+            }
+            waiting[next.key] = nil
+            return next.value
+        }) {
+            if let image = VideoDecoder.decode(frame.jpeg) { done(frame, image) }
+        }
+    }
+
+    /// waits for what's decoding (tests)
+    func settle() { queue.sync {} }
 }
 
 /// A call's pane refused here: the call wasn't started or joined on this device in this run (CallStore.mayOpen). A

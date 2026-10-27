@@ -26,6 +26,10 @@ enum V1Models {
         var body = ""
         if let t = blocks.first?.text, t.heading == nil {
             body = t.markdown ?? ""
+            // core's references in it, drawn as links wherever its text shows (MB-660)
+            let refs = PostRefs.of(a?.refs, block: blocks.first?.id, linked: linked)
+            PostRefs.note(refs, for: body)
+            PostRefs.noteLooks(refs)
             blocks.removeFirst()
         }
         var kind = "message", meta: [String: JSONValue] = [:], files: [Components.Schemas.FilesFileRef] = []

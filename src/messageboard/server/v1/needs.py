@@ -48,11 +48,29 @@ def about(r: dict, action: dict | None) -> dict:
     return {"agent": agent, "node": node, "thread": thread, "post": post}
 
 
-def record_out(r: dict) -> NeedRecordOut:
+def workflow_of(r: dict) -> str | None:
+    """The workflow a record of workflows' is from, by name: `workflows/<name>`, `…/draft`, `…/<run>…` (MB-657)."""
+    parts = r["id"].split("/")
+    return parts[1] if (r.get("source") or "") == "workflows" and len(parts) > 1 and parts[0] == "workflows" else None
+
+
+def record_out(r: dict, flows: dict[str, int] | None = None) -> NeedRecordOut:
+    """A record as /v1 sends it; `flows`: the workspace's workflows by name, for the one it's from (records_out)."""
     action = json.loads(r["action"]) if r["action"] else None
+    flow = (flows or {}).get(workflow_of(r) or "")
     return NeedRecordOut(id=r["id"], state=r["state"], kind=r["kind"], app=r["app"], title=r["title"], msg=r["msg"],
                          progress=r["progress"], action=action, version=r["version"], alert=alerts.record(r["state"]),
-                         updated_at=iso(r["updated_at"]), **about(r, action))
+                         updated_at=iso(r["updated_at"]), workflow=f"flow_{flow}" if flow else None,
+                         **about(r, action))
+
+
+def records_out(c, workspace_id: int, rows: list[dict]) -> list[NeedRecordOut]:
+    """Records as /v1 sends them, each with the workflow it's from: one statement for them all, however many."""
+    names = sorted({n for r in rows if (n := workflow_of(r))})
+    flows = {x["name"]: x["id"] for x in c.execute(
+        f"SELECT id, name FROM workflows WHERE workspace_id = ? AND name IN ({','.join('?' * len(names))})",
+        (workspace_id, *names))} if names else {}
+    return [record_out(r, flows) for r in rows]
 
 
 @router.put("/node/needs", include_in_schema=False)
@@ -88,7 +106,7 @@ def node_needs(body: NeedsReport, p=Depends(a_node), c: sqlite3.Connection = Dep
 def my_records(w: Workspace = Depends(workspace), p=Depends(person), c: sqlite3.Connection = Depends(conn)):
     """Records waiting on you, newest first: blocked and error ones, and done ones you haven't seen since they
     changed (docs/dev/needs-you.md). A change is a needs_you.changed."""
-    return [record_out(r) for r in needs.for_member(c, p.member_id, w.id)]
+    return records_out(c, w.id, needs.for_member(c, p.member_id, w.id))
 
 
 @router.post("/workspaces/{ws}/needs-you/records/{rid:path}/seen", status_code=204, tags=["attention"])

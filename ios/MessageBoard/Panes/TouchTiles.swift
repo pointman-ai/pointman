@@ -566,6 +566,7 @@ extension TouchTiles {
             }
         }
         model.showBoard = { [weak self] board in self?.show(board: board) }      // the iPad's Projects (2141 [15646])
+        model.openExtension = { [weak self] page in self?.openExtensions(page) }   // pointman://extension/ID (MB-660)
         #endif
         inThread = { [weak self, weak model] agent, beside in
             guard let self, let model else { return false }

@@ -4,10 +4,21 @@ syntax = "proto3";
 
 package pointman.v1;
 
+import "pointman/v1/agents.proto";
+import "pointman/v1/approvals.proto";
+import "pointman/v1/attention.proto";
+import "pointman/v1/calls.proto";
 import "pointman/v1/conversations.proto";
+import "pointman/v1/extensions.proto";
 import "pointman/v1/files.proto";
+import "pointman/v1/jobs.proto";
+import "pointman/v1/nodes.proto";
+import "pointman/v1/panes.proto";
 import "pointman/v1/people.proto";
 import "pointman/v1/projects.proto";
+import "pointman/v1/secrets.proto";
+import "pointman/v1/terminals.proto";
+import "pointman/v1/workflows.proto";
 
 // One error shape for the API, MCP and the CLI: a code to act on, words to show, and where.
 message Error {
@@ -53,4 +64,20 @@ message Linked {
   repeated ProjectSummary projects = 6;
   repeated EpicSummary epics = 7;
   repeated TaskSummary tasks = 8;
+  repeated WorkflowSummary workflows = 9;
+  repeated WorkflowRunSummary workflow_runs = 10;
+  // MB-659: every other kind a person can open, each with its resource's own state.
+  repeated InitiativeSummary initiatives = 11;
+  repeated MilestoneSummary milestones = 12;
+  repeated SprintSummary sprints = 13;
+  repeated MachineSummary machines = 14;
+  repeated RunSummary runs = 15;
+  repeated ExtensionSummary extensions = 16;
+  repeated PaneSummary panes = 17;
+  repeated CallSummary calls = 18;
+  repeated JobSummary jobs = 19;
+  repeated ApprovalSummary approvals = 20;
+  repeated NeedRecordSummary need_records = 21;
+  repeated TerminalSummary terminals = 22;
+  repeated SecretSummary secrets = 23;
 }

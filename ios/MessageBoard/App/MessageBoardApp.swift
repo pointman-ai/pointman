@@ -119,9 +119,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let thread = int("thread_id"), channel = int("channel_id"), asset = int("asset_id")
         let device = info["device"] as? String          // "Let James's iPad in?" (8284 [8608])
         let approval = info["approval"] as? String      // "mac-m4 asks to act as you" (thread 10562)
+        let link = (info["link"] as? String).flatMap(URL.init(string:))     // a record's own object (MB-660)
+        let list = (info["list"] as? String).flatMap(Tab.init(rawValue:))   // "3 more on Pointman": the Inbox
         await MainActor.run {
             if let device { model?.letInAsked = LetInAsked(id: device) }
             else if let approval { model?.approvalAsked = ApprovalAsked(id: approval) }
+            else if let link { UIApplication.shared.open(link) }       // as a link to it opens: onOpenURL
+            else if let list { model?.go(list) }
             else if let thread { model?.openFromPush(.thread(thread, focus: int("message_id"))) }
             else if let channel { model?.open(.channel(channel, focus: int("message_id")), in: .board) }
             else if let asset { model?.open(.asset(asset), in: .board) }
@@ -192,13 +196,14 @@ enum BackgroundRefresh {
             content.body = fresh.dropFirst(shown.count).prefix(3)
                 .map { "\($0.0.author?.name ?? ""): \($0.0.body.prefix(60))" }.joined(separator: "\n")
             content.threadIdentifier = "board"
+            content.userInfo = ["list": Tab.inbox.rawValue]     // where they all are (it opened Needs you)
             try? await UNUserNotificationCenter.current().add(
                 UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
         }
     }
 
-    /// A notification for each record that notifies you (Banners.records), once each as it is; tapping it opens
-    /// Needs you. The first run only remembers them.
+    /// A notification for each record that notifies you (Banners.records), once each as it is; tapping it opens what
+    /// it's about (`info`). The first run only remembers them.
     static func announce(_ records: [NeedRecord]) async {
         let key = "notifiedRecords"
         let told = UserDefaults.standard.dictionary(forKey: key) as? [String: String]
@@ -209,12 +214,25 @@ enum BackgroundRefresh {
             let (title, body) = Banners.content(for: r)
             content.title = title
             content.body = body
-            content.userInfo = NeedsBanner.info(r)
+            content.userInfo = info(r)
             content.categoryIdentifier = NeedsBanner.recordCategory
             content.threadIdentifier = "needs"
             content.sound = .default
             try? await UNUserNotificationCenter.current().add(
                 UNNotificationRequest(identifier: "need-\(r.id)-\(r.version)", content: content, trigger: nil))
         }
+    }
+
+    /// A record's banner's userInfo: its acts' (NeedsBanner.info), and what a tap opens (MB-660: it opened Needs you, not
+    /// what the record's about): its button's link when that's one of the board's own (a terminal, a thread), as its
+    /// button opens it, else the thread core gives it; with neither, Needs you still. A web page stays on its button.
+    static func info(_ r: NeedRecord) -> [String: Any] {
+        var info = NeedsBanner.info(r)
+        if let url = r.button?.url, AppModel.schemes.contains(url.scheme?.lowercased() ?? "") {
+            info["link"] = url.absoluteString
+        } else if let thread = r.thread {
+            info["thread_id"] = thread
+        }
+        return info
     }
 }

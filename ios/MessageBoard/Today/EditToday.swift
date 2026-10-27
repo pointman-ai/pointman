@@ -328,7 +328,10 @@ struct TodayOrderRowLabel: View {
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.title).font(.body.weight(shown ? .semibold : .regular)).lineLimit(1)
-                if !row.detail.isEmpty {
+                if let from = row.from, !row.gone, row.detail == "From \(from)" {
+                    RefWords([.words("From "), .ref(from, Ref.ext(from))])     // the extension it's from (MB-660)
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if !row.detail.isEmpty {
                     Text(row.detail).font(.caption).foregroundStyle(row.gone ? AnyShapeStyle(Tone.warm) : AnyShapeStyle(.secondary))
                         .lineLimit(1)
                 }

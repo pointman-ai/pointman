@@ -682,9 +682,9 @@ struct InstalledExtensionRow: View {
                     }
                 }
                 if let trouble = ExtensionList.problem(ext) {
-                    Text(trouble).font(.caption.weight(.medium)).foregroundStyle(Tone.needsYou)
+                    Text(RefLinks.linked(trouble, named)).font(.caption.weight(.medium)).foregroundStyle(Tone.needsYou)
                 }
-                Text(ExtensionList.place(ext)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text(RefLinks.linked(ExtensionList.place(ext), named)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
         }
         .padding(.horizontal, Space.m).padding(.vertical, Space.s)
@@ -692,6 +692,13 @@ struct InstalledExtensionRow: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("market-installed-\(ext.id)")
+    }
+
+    /// the machines it's on and the agents from it or on it, as its lines name them, each opening its own (MB-660)
+    private var named: [(name: String, url: URL?)] {
+        var out: [(name: String, url: URL?)] = ExtensionList.installedOn(ext).map { m in (name: m, url: Ref.machine(m)) }
+        out += (ext.agents ?? []).map { a in (name: "@" + a, url: Ref.member(a)) }
+        return out
     }
 }
 

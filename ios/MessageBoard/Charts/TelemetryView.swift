@@ -75,6 +75,9 @@ struct TelemetryView: View {
                             ForEach(row, id: \.panel) { p in
                                 ChartCard(spec: p.spec, height: height(p))
                                     .environment(\.chartPick, p.drill.map { drill in { day in picked = DrillPick(events: drill.events, day: day) } })
+                                    .environment(\.chartCellLink) { field, words in       // a machine's name opens it (MB-660)
+                                        field == "machine" && !words.isEmpty && words != "–" ? Ref.machine(words) : nil
+                                    }
                                     .overlay(alignment: .bottomTrailing) {
                                         if p.drill != nil {
                                             Text(tapHint).font(.caption2).foregroundStyle(.secondary).padding(8)
@@ -285,8 +288,8 @@ struct AgentEventRow: View {
         HStack(alignment: .top, spacing: Space.m) {
             Image(systemName: Self.icon(e.what)).foregroundStyle(e.what == "despawned" ? Color.secondary : Tone.new).frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
-                Text(Self.headline(e)).font(.body.weight(.semibold))
-                Text(Self.detail(e))
+                Text(Self.linked(Self.headline(e), e)).font(.body.weight(.semibold))
+                Text(Self.linked(Self.detail(e), e))
                     .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer(minLength: Space.s)
@@ -304,6 +307,28 @@ struct AgentEventRow: View {
         case "despawned": return "@\(e.agent) was despawned"
         default: return e.how == "session" ? "@\(e.agent) joined on its own" : "@\(e.agent) joined"
         }
+    }
+
+    /// Its words with the agent, who brought it in and the machine each opening theirs (MB-660); where the row's own
+    /// tap opens its thread, its menu has them (`refs`).
+    static func linked(_ words: String, _ e: TelemetryEvent) -> AttributedString {
+        var out = AttributedString(words)
+        for handle in [e.agent, e.by].compactMap({ $0 }) where !handle.isEmpty {
+            if let r = out.range(of: "@" + handle) { out[r].link = Ref.member(handle) }
+        }
+        if let machine = e.machine, let r = out.range(of: machine) { out[r].link = RefTarget.machine(machine).url }
+        return out
+    }
+
+    /// What it names, for its row's menu and the selection's references: the agent, who brought it in, the machine
+    /// and the thread it happened in.
+    static func refs(_ e: TelemetryEvent) -> [RefTarget] {
+        var out: [RefTarget] = []
+        if !e.agent.isEmpty { out.append(.member(e.agent)) }
+        if let by = e.by, by != e.agent { out.append(.member(by)) }
+        if let machine = e.machine { out.append(.machine(machine)) }
+        if let n = BoardV1.number(e.thread) { out.append(.thread(n, title: nil)) }
+        return out
     }
 
     /// "by @gtm · /spawn · M4 Max · ~/Documents/x"; one that joined on its own, just where.
@@ -346,6 +371,7 @@ struct NewAgentsSection: View {
                 ForEach(model.newAgents) { e in
                     if let n = BoardV1.number(e.thread) {
                         Button { open(n) } label: { AgentEventRow(event: e) }.buttonStyle(.plain).clickable()
+                            .contextMenu { RefMenuItems(AgentEventRow.refs(e)) }       // what it names (MB-660)
                     } else {
                         AgentEventRow(event: e)
                     }
@@ -381,11 +407,13 @@ struct TelemetryEventsSheet: View {
                 ForEach(events) { e in
                     if let n = BoardV1.number(e.thread) {
                         Button { open(n) } label: { AgentEventRow(event: e) }.buttonStyle(.plain)
+                            .contextMenu { RefMenuItems(AgentEventRow.refs(e)) }       // what it names (MB-660)
                     } else {
                         AgentEventRow(event: e)
                     }
                 }
             }
+            .linksLeaveSheet()
             .overlay {
                 if events.isEmpty {
                     if let failure { LoadFailedView(failure: failure) { await load() } }

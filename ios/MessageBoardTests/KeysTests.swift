@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 231)
+        XCTAssertEqual(keys.actions.count, 236)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -178,6 +178,8 @@ final class KeysTests: XCTestCase {
             // a channel's next mention of you, as its @N badge opens it (MB-610, thread 2141): @; a selected post's poster
             // (P for profile) and the post it answers (U for up, as ⌥⌘U goes up to a side thread's post)
             "sidebar.mention": ["shift+2"], "post.author": ["p"], "post.replied_to": ["u"],
+            // the workflow a selected post links to, as its chip opens it (MB-657, thread 22629): W for workflow
+            "post.workflow": ["w"],
             // an agent's voice picker (VOICE-8, thread 17032 [18842]): ⌥⌘V opens it from the agent's profile ([19139]); ↑↓ (and
             // Neovim's j/k) through the voices, Space plays, ↩ picks, ⌥←/→ the speed, Esc closes
             "profile.choose_voice": ["opt+cmd+v"],
@@ -188,6 +190,9 @@ final class KeysTests: XCTestCase {
             // your call (VOICE-16, loupe 21420 [21512])
             "call.mute": ["m"], "call.hand": ["h"], "call.leave": [], "call.end": ["opt+shift+cmd+h"], "call.invite": ["i"],
             "post.show_in_call": ["c"],
+            // sharing in your call (VOICE-35, call-video.md): S a screen or window, C the camera, ⇧S stops it all, ] puts
+            // the next share on the stage
+            "call.share_screen": ["s"], "call.share_camera": ["c"], "call.stop_sharing": ["shift+s"], "call.next_share": ["]"],
             // calls with no command (VOICE-16, #pm-voice 21420 [21512]): ⇧⌘H starts, joins or leaves, as Slack's huddle key;
             // ⌥⌘3 opens the call you're in, beside ⌥⌘1 and ⌥⌘2's focus keys
             "thread.start_call": ["shift+cmd+h"], "go.call": ["opt+cmd+3"],

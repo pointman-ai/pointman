@@ -149,6 +149,9 @@ message InviteCallRequest {
   WorkspaceId workspace = 1;
   CallId call = 2 [(buf.validate.field).required = true];
   repeated MemberRef agents = 3 [(buf.validate.field).repeated = {min_items: 1, max_items: 8}];
+  // Bring a busy agent in now (VOICE-40): its run is stopped as your Stop would, it's told why in that run's thread,
+  // and it joins once the run has ended. Only a run you can see. Without it, a busy agent joins when its run ends.
+  bool force = 4;
 }
 message InviteCallResponse {
   Call call = 1;
