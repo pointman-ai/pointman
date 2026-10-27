@@ -251,7 +251,7 @@ SHARE_WAIT = 300   # seconds a share waits at most for its post
 def channel_of(c, p, thread_id: int | None, channel_id: int | None):
     """The channel a share goes in: the thread's, or the one named for a new thread, if the caller may post there."""
     if thread_id is None and channel_id is None:
-        raise ApiError(422, "invalid_request", "Say where: thread_id=<id>, or channel='#…' and a title for a new thread.")
+        raise ApiError(422, "invalid_request", "Say where: thread=<id>, or channel='#…' and a title for a new thread.")
     ch = board.channel(c, board.message(c, thread_id)["channel_id"] if thread_id is not None else channel_id)
     if not board.can_see(c, ch, p.member_id):
         raise ApiError(403, "forbidden", board.unseen(ch))
@@ -331,7 +331,7 @@ async def send(x: Call, *, path: str, to: str, into: str | None = None, thread_i
     if not path.strip().startswith(("/", "~/")):
         raise ApiError(422, "invalid_request", f"path: {path!r} is a file on {machine}: give it absolute or as ~/…")
     if thread_id is None and channel_id is not None and not (title or "").strip():
-        raise ApiError(422, "invalid_request", "A new thread needs a short title (or pass thread_id to post in one).")
+        raise ApiError(422, "invalid_request", "A new thread needs a short title (or pass thread to post in one).")
     deadline = time.monotonic() + max(0, min(wait, SHARE_WAIT))
     try:
         with db.transaction(x.c):

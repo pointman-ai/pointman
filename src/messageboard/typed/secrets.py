@@ -263,9 +263,9 @@ def where(c, p, thread_id: int | None, channel_id: int | None, title: str | None
     elif channel_id is not None:
         ch = board.channel(c, channel_id)
         if not (title or "").strip():
-            raise ApiError(422, "invalid_request", "A new thread needs a short title (or pass thread_id to post in one).")
+            raise ApiError(422, "invalid_request", "A new thread needs a short title (or pass thread to post in one).")
     else:
-        raise ApiError(422, "invalid_request", "Say where: thread_id=<id>, or channel='#…' and a title for a new thread.")
+        raise ApiError(422, "invalid_request", "Say where: thread=<id>, or channel='#…' and a title for a new thread.")
     if not board.can_see(c, ch, p.member_id):
         raise ApiError(403, "forbidden", board.unseen(ch))
     return ch
