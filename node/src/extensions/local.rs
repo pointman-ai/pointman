@@ -73,7 +73,7 @@ impl Extensions {
     }
 
     async fn call_local(&self, req: SocketExtCallRequest) -> Result<Line, Failure> {
-        let extension = text(&req.extension, "extension")?;
+        let extension = text(&req.extension.id, "extension")?;
         let extension = extension.as_str();
         let kind = text(&req.kind, "kind")?;
         let kind = kind.as_str();
@@ -121,7 +121,7 @@ impl Extensions {
     }
 
     async fn wait_local(&self, req: SocketExtWaitRequest) -> Result<Line, Failure> {
-        let extension = text(&req.extension, "extension")?;
+        let extension = text(&req.extension.id, "extension")?;
         let extension = extension.as_str();
         let event = text(&req.event, "event")?;
         let event = event.as_str();

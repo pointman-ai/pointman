@@ -295,7 +295,7 @@ pub fn restart_agents(a: &Restart, node: &dyn Node, out: &mut dyn Write) -> Resu
         .map_err(older)?;
     let (going, left): (Vec<_>, Vec<_>) = s.sessions.iter().partition(|x| x.will != "none");
     for x in left.iter().filter(|x| x.state == "missing") {
-        writeln!(out, "@{} has no session in this node.", x.handle)?;
+        writeln!(out, "@{} has no session in this node.", x.agent.name)?;
     }
     if going.is_empty() {
         let said = if !handles.is_empty() {
@@ -332,7 +332,7 @@ pub fn restart_agents(a: &Restart, node: &dyn Node, out: &mut dyn Write) -> Resu
             (_, _) if a.dry_run => state,
             _ => format!("{state}: once it's idle"),
         };
-        writeln!(out, "  {}{said}", who(&x.handle))?;
+        writeln!(out, "  {}{said}", who(&x.agent.name))?;
     }
     if a.dry_run {
         writeln!(out, "Dry run: nothing changed.")?;
@@ -382,7 +382,7 @@ pub fn restart_after_upgrade(
         &SocketAgentRestartRequest { outdated: Some(true), ..Default::default() },
     )
     .map_err(older)?;
-    let going: Vec<String> = v.sessions.iter().filter(|x| x.will != "none").map(|x| format!("@{}", x.handle)).collect();
+    let going: Vec<String> = v.sessions.iter().filter(|x| x.will != "none").map(|x| format!("@{}", x.agent.name)).collect();
     if going.is_empty() {
         writeln!(out, "  Agents' sessions: every one runs this build's settings.")?;
     } else {

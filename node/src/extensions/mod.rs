@@ -2263,7 +2263,7 @@ impl Extensions {
             .chars()
             .take(200)
             .collect();
-        let mut out = CredentialSignInResult { url: url.into(), prompt, item: item.clone(), ..Default::default() };
+        let mut out = CredentialSignInResult { url: url.into(), prompt, secret: crate::types::pointman::v1::SecretRef { name: item.clone(), ..Default::default() }.into(), ..Default::default() };
         // one that finishes by itself (EXT-69): the code the person enters on the page, and nothing to paste back
         if got.waits {
             let code: String = got.code.as_deref().unwrap_or("").chars().take(64).collect();
@@ -2290,7 +2290,7 @@ impl Extensions {
         let value = Some(got.value.as_str()).filter(|v| !v.is_empty());
         let value = value.ok_or_else(|| format!("{} didn't give a value", host.manifest.extension.name))?;
         let (message, version) = self.store_signed_in(&sign_in, &item, value).await?;
-        Ok((message, jobparams::value(&CredentialWaitResult { item, version, ..Default::default() })))
+        Ok((message, jobparams::value(&CredentialWaitResult { secret: crate::types::pointman::v1::SecretRef { name: item.clone(), ..Default::default() }.into(), version, ..Default::default() })))
     }
 
     /// `credential.code`: core gives the pasted code once, the extension turns it into the value, and
@@ -2316,7 +2316,7 @@ impl Extensions {
         let value = Some(got.value.as_str()).filter(|v| !v.is_empty());
         let value = value.ok_or_else(|| format!("{} didn't give a value", host.manifest.extension.name))?;
         let (message, version) = self.store_signed_in(&sign_in, &item, value).await?;
-        Ok((message, jobparams::value(&CredentialCodeResult { item, version, ..Default::default() })))
+        Ok((message, jobparams::value(&CredentialCodeResult { secret: crate::types::pointman::v1::SecretRef { name: item.clone(), ..Default::default() }.into(), version, ..Default::default() })))
     }
 
     /// A signed-in value into the vault: core makes the sign-in's one version, this node seals it to every machine
@@ -2411,7 +2411,7 @@ impl Drop for CancelOnDrop {
         if self.armed {
             let (host, cid) = (self.host.clone(), self.cid.clone());
             tokio::spawn(async move {
-                let stop = CommandCancelRequest { id: wire::command_id(&cid).into(), ..Default::default() };
+                let stop = CommandCancelRequest { command: wire::command_id(&cid).into(), ..Default::default() };
                 let _ = host.request(&stop, Duration::from_secs(10)).await;
             });
         }
@@ -2447,7 +2447,7 @@ impl NodeMethods for Extensions {
                     Ok(Reply::SecretList(SecretListResponse { names, ..Default::default() }))
                 }
                 Call::SecretGet(r) => {
-                    let name = r.name;
+                    let name = r.secret.name.clone();
                     if !manifest.allows_secret(&name) {
                         return Err(format!("{id} may not use the secret {name:?}: it isn't in its permissions"));
                     }
@@ -3187,15 +3187,15 @@ for line in sys.stdin:
         let started = CredentialSignInResult {
             url: "https://elevenlabs.io/app/settings/api-keys".into(),
             prompt: "Sign in, then paste the code the page shows.".into(),
-            item: "elevenlabs_key".into(),
+            secret: crate::types::pointman::v1::SecretRef { name: "elevenlabs_key".into(), ..Default::default() }.into(),
             code: Some("WXYZ-1234".into()),
             waits: Some(true),
             ..Default::default()
         };
         assert_eq!(jobparams::value(&started), job_fixture("credential.sign_in")["result"]);
-        let stored = CredentialCodeResult { item: "elevenlabs_key".into(), version: Some(4), ..Default::default() };
+        let stored = CredentialCodeResult { secret: crate::types::pointman::v1::SecretRef { name: "elevenlabs_key".into(), ..Default::default() }.into(), version: Some(4), ..Default::default() };
         assert_eq!(jobparams::value(&stored), job_fixture("credential.code")["result"]);
-        let waited = CredentialWaitResult { item: "elevenlabs_key".into(), version: None, ..Default::default() };
+        let waited = CredentialWaitResult { secret: crate::types::pointman::v1::SecretRef { name: "elevenlabs_key".into(), ..Default::default() }.into(), version: None, ..Default::default() };
         assert_eq!(jobparams::value(&waited), json!({"item": "elevenlabs_key"}), "version null: left out");
 
         for kind in BARE_KINDS {

@@ -479,7 +479,7 @@ impl Moves {
                 let ask = Ask::from_socket(req);
                 (ask.handle.clone(), Some(ask))
             }
-            _ => (socketwire::read::<SocketHandleRequest>(line).map_err(bad)?.handle, None),
+            _ => (socketwire::read::<SocketHandleRequest>(line).map_err(bad)?.agent.name.clone(), None),
         };
         if !sessions::valid_handle(&handle) {
             return Err("handle: the agent's name on the board, lowercase letters, digits, '-' and '_'".into());
@@ -498,12 +498,12 @@ impl Moves {
             Some(m) => m.view(handle),
             None => SocketAgentMoveStatusAnswer {
                 ok: true,
-                handle: handle.into(),
+                agent: crate::types::pointman::v1::MemberRef { name: handle.into(), ..Default::default() }.into(),
                 state: "none".into(),
                 ..Default::default()
             },
         };
-        v.machine = self.machine.clone();
+        v.machine = crate::types::pointman::v1::MachineRef { name: self.machine.clone(), ..Default::default() }.into();
         v
     }
 
@@ -742,7 +742,7 @@ impl Moves {
             Err(e) => return failed(format!("{JOB_KIND}'s params: {e}")),
         };
         let text = |s: &Option<String>| s.clone().filter(|s| !s.is_empty());
-        let machine = |m: Option<&MachineRef>| m.map(|m| m.value.clone()).filter(|m| !m.is_empty());
+        let machine = |m: Option<&MachineRef>| m.map(|m| m.name.clone()).filter(|m| !m.is_empty());
         let handle = p.agent.name.clone();
         if !sessions::valid_handle(&handle) {
             return failed("handle: the agent's name on the board".into());
@@ -1470,7 +1470,7 @@ mod tests {
             (c.size, c.relay.as_deref(), c.addrs.as_slice()),
             (48213, None, ["192.168.1.20:4433".to_string()].as_slice())
         );
-        assert_eq!((p.from_machine.value.as_str(), p.from_home.as_deref()), ("mac-m4", Some("/Users/james")));
+        assert_eq!((p.from_machine.name.as_str(), p.from_home.as_deref()), ("mac-m4", Some("/Users/james")));
     }
 
     #[test]

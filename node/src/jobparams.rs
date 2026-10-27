@@ -215,7 +215,8 @@ fn standard_value(f: &FieldDescriptor, kind: SingularKind, v: &Value, path: &str
                     (Value::String(s), _) if id_shaped(s) || m.field_by_name("name").is_none() => {
                         Ok(Some(json!({"id": s})))
                     }
-                    (Value::String(s), _) => Ok(Some(json!({"name": s}))),
+                    // (a leading @ or # off: the wire has neither; core's jobparams.py the same)
+                    (Value::String(s), _) => Ok(Some(json!({"name": s.strip_prefix(['@', '#']).unwrap_or(s)}))),
                     // core's number, for a kind whose id is a prefix and a number
                     (Value::Number(_), Some(n)) if m.options().and_then(|o| o.extension(&ext::ID_PREFIX)).is_some() => {
                         let prefix = m.options().and_then(|o| o.extension(&ext::ID_PREFIX)).unwrap_or_default();

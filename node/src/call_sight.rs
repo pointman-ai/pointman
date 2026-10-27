@@ -682,7 +682,7 @@ impl Sight {
         }
         let mut ask = cr::Look::default();
         if let Some(value) = share {
-            ask.share = crate::types::pointman::v1::CallShareRef { value, ..Default::default() }.into();
+            ask.share = crate::types::pointman::v1::CallShareRef { id: value, ..Default::default() }.into();
         }
         if let Some(r) = region {
             ask.region = cr::Region { x: r.x, y: r.y, w: r.w, h: r.h, ..Default::default() }.into();

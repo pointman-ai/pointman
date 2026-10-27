@@ -135,7 +135,7 @@ impl Restarts {
             return vec![]; // none named isn't every one, as it is for `agent.restart`
         }
         let marked: Vec<String> = match self.mark(handles, false, false).await {
-            Ok(said) => said.sessions.into_iter().filter(|s| s.will != "none").map(|s| s.handle).collect(),
+            Ok(said) => said.sessions.into_iter().filter(|s| s.will != "none").map(|s| s.agent.name.clone()).collect(),
             Err(e) => {
                 warn!("restarting sessions for their MCP servers: {e}");
                 vec![]
@@ -336,14 +336,15 @@ mod tests {
     #[test]
     fn asks_are_read_from_socket_lines() {
         let a = socketwire::read::<SocketAgentRestartRequest>(
-            r#"{"op":"agent.restart","handles":["loupe"],"dry_run":true}"#,
+            r#"{"op":"agent.restart","agents":[{"name":"loupe"}],"dry_run":true}"#,
         )
         .unwrap();
-        assert_eq!((a.handles, a.dry_run, a.outdated), (vec!["loupe".to_string()], Some(true), None));
+        let names = |a: &[crate::types::pointman::v1::MemberRef]| a.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
+        assert_eq!((names(&a.agents), a.dry_run, a.outdated), (vec!["loupe".to_string()], Some(true), None));
         let a = socketwire::read::<SocketAgentRestartRequest>(r#"{"op":"agent.restart.status"}"#).unwrap();
-        assert!(a.handles.is_empty() && a.dry_run.is_none() && a.outdated.is_none());
-        let a = socketwire::read::<SocketAgentRestartCancelRequest>(r#"{"op":"agent.restart.cancel","handles":["a"]}"#).unwrap();
-        assert_eq!(a.handles, ["a"]);
+        assert!(a.agents.is_empty() && a.dry_run.is_none() && a.outdated.is_none());
+        let a = socketwire::read::<SocketAgentRestartCancelRequest>(r#"{"op":"agent.restart.cancel","agents":[{"name":"a"}]}"#).unwrap();
+        assert_eq!(names(&a.agents), ["a"]);
     }
 
     #[test]
@@ -353,6 +354,6 @@ mod tests {
         for done in ["restarted", "put away", "closed", "failed", "cancelled"] {
             assert!(!r(done).pending(), "{done}");
         }
-        assert_eq!(r("waiting").view("loupe").handle, "loupe");
+        assert_eq!(r("waiting").view("loupe").agent.name, "loupe");
     }
 }

@@ -721,13 +721,13 @@ impl Stream {
                 Some(cmd) => {
                     let _ = orders.send(Order::Run(cmd));
                 }
-                None => warn!("a command whose id ({}) isn't a job's", c.id.value),
+                None => warn!("a command whose id ({}) isn't a job's", c.id),
             },
             K::Cancel(c) => match frames::cancel_of(c) {
                 Some(id) => {
                     let _ = orders.send(Order::Cancel(id));
                 }
-                None => warn!("a cancel whose id ({}) isn't a job's", c.id.value),
+                None => warn!("a cancel whose id ({}) isn't a job's", c.job.id),
             },
             K::CallRelay(r) => {
                 let sink = self.state.lock().unwrap().call_relay.clone();

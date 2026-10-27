@@ -2710,7 +2710,7 @@ impl Terminals {
                     return Err(format!("what {} signed is an extension's pane, not a call's", v.device.fingerprint));
                 }
                 v.matches(&[
-                    ("call", json!(call.value)),
+                    ("call", json!(call.id)),
                     ("target", target),
                     ("open_id", field("open_id")),
                     ("sealed_key_sha256", sha),
@@ -2730,7 +2730,7 @@ impl Terminals {
         if !self.used.lock().unwrap().first_use(&key)? {
             return Err(format!("this pane's key has been used before: each {kind} pane needs a fresh one"));
         }
-        info!("{kind} pane {}: signed by {}", p.pane.value, v.device.fingerprint);
+        info!("{kind} pane {}: signed by {}", p.pane.id, v.device.fingerprint);
         Ok(key)
     }
 
@@ -3061,7 +3061,7 @@ impl Terminals {
         let opened = TerminalOpenResult {
             terminal: TerminalRef { id: open.terminal, ..Default::default() }.into(),
             kind: terminal::Kind::KIND_SESSION.into(),
-            handle: Some(handle),
+            agent: crate::types::pointman::v1::MemberRef { name: handle, ..Default::default() }.into(),
             pane: Some(pane),
             cols: Some(cols.into()),
             rows: Some(rows.into()),
@@ -3311,7 +3311,7 @@ mod tests {
         let drive: TerminalDriveParams = jobparams::params(&crate::jobs::fixture_params("terminal.drive")).unwrap();
         assert_eq!(drive.op, terminal_drive_params::Op::OP_WAIT);
         assert_eq!(
-            (drive.pattern.as_deref(), drive.timeout.seconds, drive.handle.as_str()),
+            (drive.pattern.as_deref(), drive.timeout.seconds, drive.driver.name.as_str()),
             (Some("\\$ $"), 20, "scene")
         );
         assert!(jobparams::params::<TerminalDriveParams>(&json!({"terminal": {"id": "term_88"}, "op": "OP_SCROLL"}))

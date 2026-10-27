@@ -441,7 +441,7 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
 
 /// A run's number, as core gives it.
 fn run_number(r: Option<&RunRef>) -> Option<i64> {
-    r.and_then(|r| jobs::id_number(&r.value))
+    r.and_then(|r| jobs::id_number(&r.id))
 }
 
 /// An `agent.wake`'s message, checked field by field.
@@ -1402,7 +1402,7 @@ impl Waker {
                 let session_id = known.get(handle)?;
                 let last = latest.get(handle);
                 Some(AgentSessionOnMachine {
-                    handle: wire::member(handle).into(),
+                    agent: wire::member(handle).into(),
                     client: last.map(|l| l.client.clone()),
                     session_id: session_id.clone(),
                     thread: last.map(|l| l.thread).filter(|t| *t != 0).map(|t| wire::thread_id(t as i64)).into(),
@@ -2114,10 +2114,10 @@ impl Waker {
     }
 
     async fn prompt(&self, params: &AgentPromptParams) -> Result<(String, Value), Refused> {
-        let handle = Self::handle_of(&params.handle)?;
+        let handle = Self::handle_of(&params.agent.name)?;
         self.mcp_settled(&handle).await;
         if let Some(held) = self.held.lock().unwrap().get_mut(&handle) {
-            let run = run_number(params.run_id.as_option());
+            let run = run_number(params.run.as_option());
             let text = params.text.clone();
             held.push(Held::Prompt { run, text });
             info!("agent.prompt: @{handle} is being moved into the node: this waits for it");
@@ -2126,7 +2126,7 @@ impl Waker {
                 prompted("working"),
             ));
         }
-        let run_id = run_number(params.run_id.as_option());
+        let run_id = run_number(params.run.as_option());
         let text = params.text.as_str();
         if text.chars().count() > 20_000 {
             return Err("the text is over 20,000 characters".into());
@@ -2173,7 +2173,7 @@ impl Waker {
     }
 
     async fn stop(&self, params: &AgentStopParams) -> Result<(String, Value), String> {
-        let handle = Self::handle_of(&params.handle)?;
+        let handle = Self::handle_of(&params.agent.name)?;
         let what = self.close(&handle).await?.unwrap_or("session");
         Ok((format!("@{handle}'s {what} stopped"), jobparams::value(&AgentStopResult::default())))
     }

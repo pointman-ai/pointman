@@ -1235,7 +1235,7 @@ pub fn call_relay_out(r: &pb::CallRelayFrame) -> Option<Value> {
     let mut out = Obj::new();
     out.insert("t".into(), "call_relay".into());
     out.insert("call".into(), r.call.id.clone().into());
-    out.insert("agent".into(), r.agent.clone().into());
+    out.insert("agent".into(), handle_out(&r.agent));
     if r.n != 0 {
         out.insert("n".into(), r.n.into());
     }

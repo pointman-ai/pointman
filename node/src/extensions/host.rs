@@ -1024,7 +1024,7 @@ impl Host {
         }
         let work = self.work_dir.join(cid);
         let mut start = ext::CommandStartRequest {
-            id: wire::command_id(cid).into(),
+            command: wire::command_id(cid).into(),
             kind: kind.to_string(),
             params: wire::to_struct(&params).into(),
             work: work.to_string_lossy().into_owned(),
@@ -1065,7 +1065,7 @@ impl Host {
                     changed = cancel.changed(), if !asked_cancel => {
                         if changed.is_err() || *cancel.borrow() {
                             asked_cancel = true;
-                            let stop = ext::CommandCancelRequest { id: wire::command_id(cid).into(), ..Default::default() };
+                            let stop = ext::CommandCancelRequest { command: wire::command_id(cid).into(), ..Default::default() };
                             let _ = self.request(&stop, Duration::from_secs(10)).await;
                         }
                     }

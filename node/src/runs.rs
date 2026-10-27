@@ -229,7 +229,7 @@ fn preparing(
 ) -> SessionPrepareRequest {
     SessionPrepareRequest {
         run: wire::run_id(run_id).into(),
-        handle: wire::member(handle).into(),
+        agent: wire::member(handle).into(),
         client: client.to_string(),
         folder: folder.to_string_lossy().into_owned(),
         model: model.map(str::to_string),
@@ -249,7 +249,7 @@ fn ended_with(
     use session_ended_request::Status;
     SessionEndedRequest {
         run: wire::run_id(run_id).into(),
-        handle: wire::member(&meta.handle).into(),
+        agent: wire::member(&meta.handle).into(),
         client: meta.client.clone(),
         account: meta.account.clone(),
         status: match status {

@@ -362,11 +362,11 @@ async fn a_node_going_away_or_the_stream_dropping_ends_relayed_sessions() {
     };
     until("second join sent", || core.sent().len() == 2).await;
     let mut joined = from_core(json!({"op": "joined", "live": "run_813"}));
-    joined.agent = "nixbot".into();
+    joined.agent = pb::MemberRef { name: "nixbot".into(), ..Default::default() }.into();
     relay.clone().take(joined);
     joining.await.unwrap().unwrap();
     let mut text = from_core(json!({"op": "text", "seq": 4, "text": "Yes"}));
-    text.agent = "nixbot".into();
+    text.agent = pb::MemberRef { name: "nixbot".into(), ..Default::default() }.into();
     relay.clone().take(text);
     let mut here = from_core(json!({"op": "join"}));
     here.call = pb::CallRef { id: "call_9".into(), ..Default::default() }.into();
@@ -456,7 +456,7 @@ impl Wire for NetWire {
     fn send(&self, f: pb::CallRelayFrame) -> bool {
         let hosts = matches!(f.op, Some(cr::Op::Join(_) | cr::Op::Say(_) | cr::Op::Interrupt(_) | cr::Op::Leave(_)));
         let to = if hosts {
-            self.net.agents.lock().unwrap().get(&f.agent).cloned()
+            self.net.agents.lock().unwrap().get(&f.agent.name).cloned()
         } else {
             self.net.hosts.lock().unwrap().get(&f.call.id).cloned()
         };

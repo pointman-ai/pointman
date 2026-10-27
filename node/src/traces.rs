@@ -1708,7 +1708,7 @@ mod tests {
             ]
         );
         assert!(events.iter().enumerate().all(|(i, e)| e.seq == i as i64), "seq from 0 with no gaps");
-        assert!(events.iter().all(|e| e.run.value == "run_5"));
+        assert!(events.iter().all(|e| e.run.id == "run_5"));
         // the prompt, masked
         assert_eq!(events[2].text.as_deref(), Some(format!("Relight the loft. GH_TOKEN={SECRET}").as_str()));
         assert_eq!(events[2].at.seconds, 1_793_095_200);

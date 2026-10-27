@@ -495,12 +495,12 @@ mod tests {
     // The 21 ops and 2 lines as today's socket sends them, byte for byte (what the `json!` they replaced wrote).
 
     /// An agent by handle, as the socket names one (TYPES-20).
-    fn agent(handle: &str) -> buffa::MessageField<crate::types::pointman::v1::MemberRef> {
+    fn agent(handle: &str) -> buffa::MessageField<crate::types::pointman::v1::MemberRef, buffa::Inline<crate::types::pointman::v1::MemberRef>> {
         crate::types::pointman::v1::MemberRef { name: handle.into(), ..Default::default() }.into()
     }
 
     /// A machine by name.
-    fn machine(name: &str) -> buffa::MessageField<crate::types::pointman::v1::MachineRef> {
+    fn machine(name: &str) -> buffa::MessageField<crate::types::pointman::v1::MachineRef, buffa::Inline<crate::types::pointman::v1::MachineRef>> {
         crate::types::pointman::v1::MachineRef { name: name.into(), ..Default::default() }.into()
     }
 
