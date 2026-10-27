@@ -63,7 +63,9 @@ def test_only_a_node_or_an_app_opens_it_and_hello_comes_first(core):
                 pass
     with connect(c, core["mac"]) as (ws, welcome):
         assert welcome == {"t": "welcome", "protocol": 2, "core": welcome["core"], "node": "studio-rs", "ping": 20,
-                           "pane_resume": 60, "term_resume": 60}
+                           "pane_resume": 60, "term_resume": 60,
+                           "machine": {"id": welcome["machine"]["id"], "name": "studio"}}  # both halves (TYPES-20)
+        assert welcome["machine"]["id"].startswith("machine_")
     with connect(c, core["mac"], {**HELLO, "protocol": 99}) as (ws, err):
         assert err["t"] == "error" and "protocol" in err["error"]
         with pytest.raises(WebSocketDisconnect):

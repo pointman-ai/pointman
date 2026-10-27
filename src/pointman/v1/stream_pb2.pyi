@@ -135,20 +135,22 @@ class AppHelloFrame(_message.Message):
     def __init__(self, protocol: _Optional[int] = ..., app: _Optional[str] = ..., version: _Optional[str] = ..., after: _Optional[_Union[_refs_pb2.EventRef, _Mapping]] = ...) -> None: ...
 
 class NodeWelcomeFrame(_message.Message):
-    __slots__ = ("protocol", "core", "node", "ping", "pane_resume", "term_resume")
+    __slots__ = ("protocol", "core", "node", "ping", "pane_resume", "term_resume", "machine")
     PROTOCOL_FIELD_NUMBER: _ClassVar[int]
     CORE_FIELD_NUMBER: _ClassVar[int]
     NODE_FIELD_NUMBER: _ClassVar[int]
     PING_FIELD_NUMBER: _ClassVar[int]
     PANE_RESUME_FIELD_NUMBER: _ClassVar[int]
     TERM_RESUME_FIELD_NUMBER: _ClassVar[int]
+    MACHINE_FIELD_NUMBER: _ClassVar[int]
     protocol: int
     core: str
     node: str
     ping: _duration_pb2.Duration
     pane_resume: _duration_pb2.Duration
     term_resume: _duration_pb2.Duration
-    def __init__(self, protocol: _Optional[int] = ..., core: _Optional[str] = ..., node: _Optional[str] = ..., ping: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., pane_resume: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., term_resume: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
+    machine: _refs_pb2.MachineRef
+    def __init__(self, protocol: _Optional[int] = ..., core: _Optional[str] = ..., node: _Optional[str] = ..., ping: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., pane_resume: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., term_resume: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ...) -> None: ...
 
 class AppWelcomeFrame(_message.Message):
     __slots__ = ("protocol", "core", "app", "cursor", "ping", "keeps_shells")

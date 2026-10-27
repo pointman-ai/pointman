@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from messageboard.extensions import manifest
-from messageboard.server import db, spawning, unheard, waking
+from messageboard.server import db, names, spawning, unheard, waking
 from tests.conftest import put_in_catalogue
 from tests.fake_ext_node import stream_node
 from tests.fake_waker import FakeNode
@@ -275,6 +275,7 @@ def test_clients_are_in_the_catalogue_and_each_node_says_which_it_has(env):  # n
     james = app_token(env["data"], "james", "iPhone")
     conn = db.connect(env["data"] / "board.db")
     conn.execute("UPDATE tokens SET kind = 'node' WHERE name = 'mac'")
+    names.machine_number(conn, "studio")      # (a machine core knows, as its node's report makes it: TYPES-19)
     assert {"claude", "codex", "gemini"} <= set(catalogue(c, mac))
     codex = entry(c, james, "codex")
     assert (codex["kind"], codex["name"], codex["runsIn"], codex["state"], codex.get("version"), codex.get("nodes"),
