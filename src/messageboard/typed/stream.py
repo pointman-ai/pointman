@@ -35,7 +35,7 @@ from datetime import datetime, timedelta, timezone
 import protovalidate
 from google.protobuf import duration_pb2, json_format, struct_pb2, timestamp_pb2
 
-from pointman.v1 import blocks_pb2, refs_pb2, panes_pb2, people_pb2, signed_pb2, terminals_pb2
+from pointman.v1 import blocks_pb2, refs_pb2, panes_pb2, signed_pb2, terminals_pb2
 from pointman.v1 import stream_pb2 as S
 
 from . import jobparams
@@ -261,7 +261,7 @@ def _hello(d: dict) -> Frame:
     if d.get("machine") is not None:
         h.machine.name = _str(d["machine"], "machine")
     for call in d.get("calls") or []:   # the calls it hosts now (VOICE-16)
-        h.calls.add(value=_str(call, "calls"))
+        h.calls.add(id=_str(call, "calls"))
     return Frame(node_hello=h)
 
 
@@ -276,6 +276,8 @@ def _welcome(d: dict) -> Frame:
     for k in ("pane_resume", "term_resume"):
         if d.get(k) is not None:
             getattr(w, k).CopyFrom(_seconds(d[k], k))
+    if d.get("machine") is not None:    # {id, name}, as core fills it
+        w.machine.id, w.machine.name = _str(d["machine"]["id"], "machine"), _str(d["machine"]["name"], "machine")
     return Frame(node_welcome=w)
 
 
@@ -684,6 +686,8 @@ def _node_welcome(w: S.NodeWelcomeFrame) -> dict:
     for k in ("pane_resume", "term_resume"):
         if w.HasField(k):
             out[k] = _seconds_out(getattr(w, k))
+    if w.HasField("machine"):
+        out["machine"] = {"id": w.machine.id, "name": w.machine.name}
     return out
 
 

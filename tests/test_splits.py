@@ -74,7 +74,7 @@ def test_a_render_shared_by_two_machines_and_joined(farm, tmp_path):
     # an app sees the render, not its parts; a node sees every part
     james = app_token(farm["data"], "james", "iPhone")
     jobs = c.get(f"{WS}/jobs", headers=james).json()["jobs"]                         # ListJobs
-    assert [j["id"]["value"] for j in jobs if j["kind"] == "blender.render"] == [f"job_{rid}"]
+    assert [j["id"] for j in jobs if j["kind"] == "blender.render"] == [f"job_{rid}"]
     assert [r["id"] for r in c.get("/api/requests", headers=farm["james"]).json()] == [rid]
 
     # whichever machine is free takes the next part: studio the first, nixos the second

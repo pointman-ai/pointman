@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pointman.v1 import common_pb2, refs_pb2, secrets_pb2, secrets_service_pb2
 
-from ..server import board, db, secret_requests, vault
+from ..server import board, db, names as core_names, secret_requests, vault
 from ..server.v1 import secrets as v1_sec
 from ..server.v1.common import ApiError, decode, encode, not_found
 from ..server.v1.models import ExtensionSignInCode, NewSecret, Seal, Seals, SecretReveal
@@ -19,14 +19,15 @@ from .v1bits import link, checked, handle_of, members, paged_in_order, stamp, va
 Secret, SecretVersion, SignIn = secrets_pb2.Secret, secrets_pb2.SecretVersion, secrets_pb2.SignIn
 
 
-def secrets_pb(c, items) -> tuple[list[secrets_pb2.Secret], common_pb2.Linked]:
+def secrets_pb(c, ws, items) -> tuple[list[secrets_pb2.Secret], common_pb2.Linked]:
     """/v1's SecretOuts as Secrets, with every member they name, once."""
     ids, summaries = members(c, [h for q in items for h in [q.created_by, *q.access, *(v.stored_by for v in q.versions),
                                                            *(e.by for e in q.log)]])
+    own = core_names.secret_ids(c, ws, [q.name for q in items])   # their own ids (secret_5)
     out = []
     for q in items:
-        s = Secret(name=q.name, kind=value(Secret.Kind, q.kind), keys=q.keys or [], created_at=stamp(q.created_at),
-                   expired=q.expired, access=[ids[h] for h in q.access if h in ids],
+        s = Secret(name=q.name, id=f"secret_{own[q.name]}", kind=value(Secret.Kind, q.kind), keys=q.keys or [],
+                   created_at=stamp(q.created_at), expired=q.expired, access=[ids[h] for h in q.access if h in ids],
                    machines=[refs_pb2.MachineRef(name=m) for m in q.machines])
         for name in ("note", "version"):
             if getattr(q, name) is not None:
@@ -52,8 +53,8 @@ def secrets_pb(c, items) -> tuple[list[secrets_pb2.Secret], common_pb2.Linked]:
 
 
 def version_pb(item: str, v, ids) -> secrets_pb2.SecretVersion:
-    out = SecretVersion(secret=item, version=v.version, status=value(SecretVersion.Status, v.status, "STATUS_"),
-                        at=stamp(v.at))
+    out = SecretVersion(secret=refs_pb2.SecretRef(name=item), version=v.version,
+                        status=value(SecretVersion.Status, v.status, "STATUS_"), at=stamp(v.at))
     if v.machine is not None:
         out.machine.name = v.machine
     if v.expires_at:
@@ -63,8 +64,8 @@ def version_pb(item: str, v, ids) -> secrets_pb2.SecretVersion:
     return out
 
 
-def one(c, q):
-    (s,), linked = secrets_pb(c, [q])
+def one(x: Call, q):
+    (s,), linked = secrets_pb(x.c, x.w.id, [q])
     return s, linked
 
 
@@ -85,13 +86,16 @@ def sign_in_pb(q) -> secrets_pb2.SignIn:
     for name, field in (("url", "url"), ("prompt", "prompt"), ("code", "code"), ("item", "secret"),
                         ("version", "version"), ("error", "error")):
         if getattr(q, name) is not None:
-            setattr(out, field, getattr(q, name))
+            if field == "secret":
+                out.secret.name = q.item
+            else:
+                setattr(out, field, getattr(q, name))
     return out
 
 
 def ListSecrets(req: secrets_service_pb2.ListSecretsRequest, x: Call):
     some, more = paged_in_order(v1_sec.list_secrets(w=x.w, p=x.p, c=x.c), lambda q: q.name, req.page, 200, 200)
-    secrets, linked = secrets_pb(x.c, some)
+    secrets, linked = secrets_pb(x.c, x.w.id, some)
     out = secrets_service_pb2.ListSecretsResponse(secrets=secrets, linked=linked)
     if more:
         out.page.next = more
@@ -99,18 +103,19 @@ def ListSecrets(req: secrets_service_pb2.ListSecretsRequest, x: Call):
 
 
 def GetSecret(req: secrets_service_pb2.GetSecretRequest, x: Call):
-    s, linked = one(x.c, v1_sec.get_secret(req.secret, req.log_limit if req.HasField("log_limit") else 200,
+    s, linked = one(x, v1_sec.get_secret(req.secret.name, req.log_limit if req.HasField("log_limit") else 200,
                                            w=x.w, p=x.p, c=x.c))
     return link(x, secrets_service_pb2.GetSecretResponse(secret=s, linked=linked))
 
 
 def UpdateSecret(req: secrets_service_pb2.UpdateSecretRequest, x: Call):
-    v1_sec.may_manage(x.c, x.w, x.p, v1_sec.item_row(x.c, x.w, x.p, req.secret))
+    name = req.secret.name
+    v1_sec.may_manage(x.c, x.w, x.p, v1_sec.item_row(x.c, x.w, x.p, name))
     for ref in req.access_add:
-        v1_sec.give_access(req.secret, handle(x.c, ref), w=x.w, p=x.p, c=x.c)
+        v1_sec.give_access(name, handle(x.c, ref), w=x.w, p=x.p, c=x.c)
     for ref in req.access_remove:
-        v1_sec.remove_access(req.secret, handle(x.c, ref), w=x.w, p=x.p, c=x.c)
-    s, linked = one(x.c, v1_sec.get_secret(req.secret, 200, w=x.w, p=x.p, c=x.c))
+        v1_sec.remove_access(name, handle(x.c, ref), w=x.w, p=x.p, c=x.c)
+    s, linked = one(x, v1_sec.get_secret(name, 200, w=x.w, p=x.p, c=x.c))
     return link(x, secrets_service_pb2.UpdateSecretResponse(secret=s, linked=linked))
 
 
@@ -120,35 +125,37 @@ def RevokeSecret(req: secrets_service_pb2.RevokeSecretRequest, x: Call):
     if req.HasField("member"):
         return take_away(req, x)
     if x.p.token_kind == "app":
-        return secrets_service_pb2.RevokeSecretResponse(saved=v1_sec.revoke_secret(req.secret, w=x.w, p=x.p, c=x.c))
-    row = v1_sec.item_row(x.c, x.w, x.p, req.secret)
+        return secrets_service_pb2.RevokeSecretResponse(saved=v1_sec.revoke_secret(req.secret.name, w=x.w, p=x.p,
+                                                                                   c=x.c))
+    row = v1_sec.item_row(x.c, x.w, x.p, req.secret.name)
     if row["created_by"] != x.p.member_id:
         raise ApiError(403, "forbidden", f"only @{board.member(x.c, row['created_by'])['handle']} (who stored it) or a "
                                          "person in the app can revoke all of it: give `member` to take away one "
                                          "member's access")
     with db.transaction(x.c):
-        saved = vault.revoke(x.c, req.secret, x.p.member_id, "@" + x.p.handle)
+        saved = vault.revoke(x.c, req.secret.name, x.p.member_id, "@" + x.p.handle)
     return secrets_service_pb2.RevokeSecretResponse(saved=saved)
 
 
 def take_away(req: secrets_service_pb2.RevokeSecretRequest, x: Call):
     """revoke_secret with a handle: anyone with access takes a member's away, and anyone gives up their own."""
-    v1_sec.item_row(x.c, x.w, x.p, req.secret)
+    name = req.secret.name
+    v1_sec.item_row(x.c, x.w, x.p, name)
     m = board.member_by_handle(x.c, handle(x.c, req.member))
     if m is None:
         raise not_found("member")
-    if m["id"] != x.p.member_id and not vault.may_use_item(x.c, req.secret, x.p.member_id):
-        raise ApiError(403, "forbidden", f"only someone with access to {req.secret} can change who has it")
+    if m["id"] != x.p.member_id and not vault.may_use_item(x.c, name, x.p.member_id):
+        raise ApiError(403, "forbidden", f"only someone with access to {name} can change who has it")
     try:
         with db.transaction(x.c):
-            vault.take_away(x.c, req.secret, m["id"], x.p.member_id, "@" + x.p.handle)
+            vault.take_away(x.c, name, m["id"], x.p.member_id, "@" + x.p.handle)
     except board.BoardError as e:
         raise ApiError(400, "invalid_request", str(e)) from None
     return secrets_service_pb2.RevokeSecretResponse()
 
 
 async def RevealSecret(req: secrets_service_pb2.RevealSecretRequest, x: Call):
-    got = await v1_sec.reveal_secret(req.secret, SecretReveal(signed=signed(req.signed)), x.request, w=x.w, p=x.p)
+    got = await v1_sec.reveal_secret(req.secret.name, SecretReveal(signed=signed(req.signed)), x.request, w=x.w, p=x.p)
     return secrets_service_pb2.RevealSecretResponse(sealed=got.sealed, machine=refs_pb2.MachineRef(name=got.machine))
 
 
@@ -157,7 +164,7 @@ def AskSecret(req: secrets_service_pb2.AskSecretRequest, x: Call):
     the vault already, a decision for whoever stored it)."""
     try:
         with db.transaction(x.c):
-            mid = secret_requests.request(x.c, x.p.member_id, req.secret, req.why, decode("thread", req.thread.id))
+            mid = secret_requests.request(x.c, x.p.member_id, req.secret.name, req.why, decode("thread", req.thread.id))
             board.in_thread(x.c, x.p.member_id, mid, "posting")
             stored = "secret_access" in (db.loads(board.message(x.c, mid)["meta"], {}) or {})
     except board.BoardError as e:
@@ -166,12 +173,12 @@ def AskSecret(req: secrets_service_pb2.AskSecretRequest, x: Call):
 
 
 def CreateSecretVersion(req: secrets_service_pb2.CreateSecretVersionRequest, x: Call):
-    body = checked(NewSecret, name=req.secret, access=[handle(x.c, ref) for ref in req.access],
+    body = checked(NewSecret, name=req.secret.name, access=[handle(x.c, ref) for ref in req.access],
                    expires_hours=req.expires_in.ToTimedelta().total_seconds() / 3600 if req.HasField("expires_in")
                    else None, note=req.note, request=req.request.id if req.HasField("request") else None,
                    thread=req.thread.id if req.HasField("thread") else None)
     made = v1_sec.make_secret(body, w=x.w, p=x.p, c=x.c)
-    version = SecretVersion(id=made.id, secret=made.item,
+    version = SecretVersion(id=made.id, secret=refs_pb2.SecretRef(name=made.item),
                             status=SecretVersion.STATUS_READING)
     if made.version is not None:
         version.version = made.version
@@ -182,10 +189,10 @@ def CreateSecretVersion(req: secrets_service_pb2.CreateSecretVersionRequest, x: 
 
 def SealSecretVersion(req: secrets_service_pb2.SealSecretVersionRequest, x: Call):
     s = vault.get(x.c, decode("secret", req.secret_version.id))
-    if s is not None and s["item"] != req.secret:   # the version of another item: as one that isn't there
+    if s is not None and s["item"] != req.secret.name:   # the version of another item: as one that isn't there
         raise not_found("secret")
     body = checked(Seals, seals=[Seal(machine=x_.machine.name, sealed=x_.sealed) for x_ in req.seals])
-    secret, linked = one(x.c, v1_sec.store_seals(req.secret_version.id, body, w=x.w, p=x.p, c=x.c))
+    secret, linked = one(x, v1_sec.store_seals(req.secret_version.id, body, w=x.w, p=x.p, c=x.c))
     return link(x, secrets_service_pb2.SealSecretVersionResponse(secret=secret, linked=linked))
 
 

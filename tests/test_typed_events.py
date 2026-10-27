@@ -5,7 +5,7 @@ they link. Each test makes the real change and reads its event back."""
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_permissions import ask as ask_permission
 from tests.test_terminals import ask as ask_question, core  # noqa: F401  (core is a fixture)
-from tests.test_v1 import machine
+from tests.test_v1 import machine_ref
 
 NEXT = "/v1/workspaces/ws_1"
 
@@ -230,7 +230,7 @@ def test_threads_archived_and_restored(env):  # noqa: F811
 def test_calls_started_updated_and_ended(env):  # noqa: F811
     """VOICE-16: call.started, call.updated and call.ended, each with the call as it is now, in its thread's channel, so
     only those who can see the thread get them (cairn [21502])."""
-    machine(env)   # core has heard of it (TYPES-19)
+    machine_ref(env)   # core has heard of it (TYPES-19)
     c, james, scene, editor, mac = env["client"], env["james"], env["scene"], env["editor"], env["mac"]
     sql(env, "INSERT INTO node_machines (token_id, machine, bound_at) SELECT id, 'studio', 0 FROM tokens WHERE name = 'mac'")
     dm = ok(c.post(f"{NEXT}/dms:open", headers=james, json={"members": [{"name": "scene"}]}))["channel"]["id"]
@@ -297,7 +297,7 @@ def test_question_and_permission_cards(core):  # noqa: F811
     [p] = of(later, "permissionUpdated")
     assert p["thread"]["id"] == core["thread"] and p["permissionUpdated"]["post"]["author"]["id"].startswith("mem_")
     got = p["permissionUpdated"]["permission"]
-    assert got["id"] == perm["id"] and got["rule"] == perm["rule"] and got["machine"] == machine(env)
+    assert got["id"] == perm["id"] and got["rule"] == perm["rule"] and got["machine"] == machine_ref(env)
     assert got["state"] == "STATE_DECLINED" and got["decidedBy"]["id"].startswith("mem_")
     assert "james" in {m["handle"] for m in later["linked"]["members"]}
     # a card in a channel: everyone there hears it

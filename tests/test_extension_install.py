@@ -29,7 +29,7 @@ MACHINES: dict[str, dict] = {}      # each test's studio and loft, as answers na
 
 
 @pytest.fixture(autouse=True)
-def machines_made(env):  # noqa: F811
+def machines_made(stream_on, env):  # noqa: F811
     """studio and loft as core has heard of them (TYPES-19's machines), so a request can name each (TYPES-20)."""
     MACHINES.clear()
     MACHINES.update({name: machine(env, name) for name in ("studio", "loft")})

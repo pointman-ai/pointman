@@ -277,6 +277,8 @@ def current(x: Call, post: str) -> tuple[int, list[blocks_pb2.Block]]:
         raise ApiError(403, "forbidden", "you can only change your own posts")
     rows = read(x.c, [mid]).get(mid, [])
     draw(rows, q, convert.members_by_handle(x.c, record_handles([q])))
+    for b in rows:   # what they name with both halves, as GetPost gives them and a change sends them back
+        refs.fill(b, x)
     return mid, rows
 
 

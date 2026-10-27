@@ -37,7 +37,7 @@ def test_a_channel_made_renamed_given_a_topic_or_archived_is_an_event(env):  # n
     cid = made.json()["channel"]["id"]
     [e] = since(env, start, kinds={"channelUpdated"})
     info = e["channelUpdated"]["channel"]
-    assert e["channel"] == {"id": cid} and info["name"] == "loft" and info["topic"] == "Lighting"
+    assert e["channel"] == {"id": cid, "name": "loft"} and info["name"] == "loft" and info["topic"] == "Lighting"
     # a post in it moves its newest post, which isn't a channel.updated (thread.created says so)
     after = cursor(env)
     c.post("/v1/workspaces/ws_1/threads", headers=james, json={
@@ -51,7 +51,7 @@ def test_a_channel_made_renamed_given_a_topic_or_archived_is_an_event(env):  # n
     after = cursor(env)
     sql(env, "UPDATE channels SET archived = 1 WHERE id = ?", (int(cid[3:]),))
     [e] = since(env, after, kinds={"channelUpdated"})
-    assert e["channel"] == {"id": cid} and "channel" not in e["channelUpdated"]     # gone from the list
+    assert e["channel"] == {"id": cid, "name": "loft"} and "channel" not in e["channelUpdated"]     # gone from the list
     # a DM's reach only its members
     after = cursor(env, "editor")
     c.post("/api/dms", json={"handle": "scene"}, headers=james)

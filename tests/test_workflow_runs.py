@@ -50,7 +50,7 @@ def propose(c, who, name, person):
 def card_of(r) -> int:
     """The card's post, from ProposeWorkflow's answer."""
     assert r.status_code == 200, r.text
-    return int(r.json()["post"]["value"].split("_")[1])
+    return int(r.json()["post"]["id"].split("_")[1])
 
 
 def fire(env, name, event: dict) -> int:

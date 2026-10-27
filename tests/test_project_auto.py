@@ -143,7 +143,7 @@ def test_a_three_task_chain_runs_by_itself_in_auto_mode(env):
     move(c, scene, a, "Done")
     assert alerts(env) == [(b, ["scene"], "board", f"@scene {said_ready(b, f'{a} is done')}")]
     item = get(c, james, b)
-    listed = ok(c.get(f"{BASE}/posts", headers=james, params={"thread": item["work"]["thread"]["value"]}))
+    listed = ok(c.get(f"{BASE}/posts", headers=james, params={"thread": item["work"]["thread"]["id"]}))
     posts = listed["posts"]
     assert len(posts) == 1 and posts[0]["author"] == mid(c, james, "board")
     assert [r["object"] for r in listed["activity"][0]["refs"] if r["written"] == "@scene"] == [
@@ -400,7 +400,7 @@ def test_auto_mode_is_set_on_the_project_in_the_api_and_its_file(env):
     t = task(c, james, "A task")
     r = c.patch(f"{BASE}/tasks/{t}", headers=james, json={"changes": {"auto": True}})   # (a task has no auto)
     assert r.status_code == 400 and '"auto"' in r.json()["error"]["message"]
-    assert c.post(f"{BASE}/tasks", headers=james, json={"project": {"key": "PFE"}, "task": {
+    assert c.post(f"{BASE}/tasks", headers=james, json={"project": {"name": "PFE"}, "task": {
         "work": {"title": "x"}, "auto": True}}).status_code == 400
     assert ok(auto(c, james, True))["project"]["auto"] is True
     text, err = call(c, scene, "get_project_file", project="PFE")
@@ -440,8 +440,8 @@ def test_an_unknown_task_id_is_refused(env):
         assert err and (f"no task {named} in this workspace: give a ref like MB-12 (list_tasks(query=…) finds one "
                         "by its words or number)") in text, text
     general_id = channel_id(c, james, "general")
-    r = c.post(f"{BASE}/threads", headers=james, json={"channel": {"value": f"ch_{general_id}"}, "title": "t",
-                                                       "blocks": [{"text": {"markdown": "x"}}], "task": {"ref": "ZZ-1"}})
+    r = c.post(f"{BASE}/threads", headers=james, json={"channel": {"id": f"ch_{general_id}"}, "title": "t",
+                                                       "blocks": [{"text": {"markdown": "x"}}], "task": {"name": "ZZ-1"}})
     assert r.status_code == 400 and r.json()["error"]["message"].startswith("no task ZZ-1 in this workspace"), r.text
     r = c.post(f"/v1/node/channels/{general_id}/messages", headers=mac, json={"body": "x", "item": "PFE-999"})
     assert r.status_code == 400 and "no task PFE-999 in this workspace" in r.text
@@ -456,8 +456,8 @@ def test_a_post_in_an_items_thread_links_itself_and_the_task_lists_its_posts(env
     project(c, james, auto=False)
     t = task(c, james, "Grade it", doers=["scene"])
     tid = get(c, james, t)["id"]
-    own = ok(c.post(f"{BASE}/tasks/{t}:discuss", headers=james))["task"]["work"]["thread"]["value"]
-    reply = ok(c.post(f"{BASE}/posts", headers=james, json={"thread": {"value": own}, "blocks": [
+    own = ok(c.post(f"{BASE}/tasks/{t}:discuss", headers=james))["task"]["work"]["thread"]["id"]
+    reply = ok(c.post(f"{BASE}/posts", headers=james, json={"thread": {"id": own}, "blocks": [
         {"text": {"markdown": "how's the grade?"}}]}), 201)
     assert reply["post"]["item"] == {"task": tid}
     assert [x["state"]["category"] for x in reply["linked"]["tasks"] if x["id"] == tid] == ["CATEGORY_TODO"]
@@ -471,13 +471,13 @@ def test_a_post_in_an_items_thread_links_itself_and_the_task_lists_its_posts(env
     assert not err, text
     root = line(text, "id")
     post = lambda words, **more: c.post(f"{BASE}/posts", headers=james, json={  # noqa: E731
-        "thread": {"value": root}, "blocks": [{"text": {"markdown": words}}], **more})
+        "thread": {"id": root}, "blocks": [{"text": {"markdown": words}}], **more})
     assert post("nice", task={"ref": t.lower()}).status_code == 422     # (a ref is capitals, by design: [20823])
     reply2 = ok(post("nice", task={"ref": t}), 201)
     assert reply2["post"]["item"] == {"task": tid}
     plain = ok(post("not about it"), 201)["post"]
     assert "item" not in plain                       # (only the item's own thread links by default)
-    general_id = int(ok(c.get(f"{BASE}/threads/{root}", headers=james))["thread"]["channel"]["value"][3:])
+    general_id = int(ok(c.get(f"{BASE}/threads/{root}", headers=james))["thread"]["channel"]["id"][3:])
     n = int(tid["value"].split("_")[1])
     cli = c.post(f"/v1/node/channels/{general_id}/messages", headers=mac,
                  json={"body": "render done", "thread_id": int(root.removeprefix("thr_")), "item": f"item_{n}"}).json()

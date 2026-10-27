@@ -11,7 +11,11 @@
     "node": "studio",
     "ping": 20,
     "pane_resume": 60,
-    "term_resume": 60
+    "term_resume": 60,
+    "machine": {
+     "id": "machine_3",
+     "name": "studio"
+    }
    },
    "typed": {
     "nodeWelcome": {
@@ -20,7 +24,11 @@
      "node": "studio",
      "ping": "20s",
      "paneResume": "60s",
-     "termResume": "60s"
+     "termResume": "60s",
+     "machine": {
+      "id": "machine_3",
+      "name": "studio"
+     }
     }
    }
   },

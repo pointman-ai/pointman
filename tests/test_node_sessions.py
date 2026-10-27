@@ -622,7 +622,7 @@ def test_a_move_from_another_machine_is_a_job_for_its_node(core):
         cmd = command(ws)
         assert (cmd["id"], cmd["kind"], cmd["params"]["handle"]) == (jid, "agents.move", "spark-triage")
         # the CLI follows it: the node on the stream took it
-        got = c.get(f"{W}/jobs/{job['id']['value']}", headers=james).json()["job"]
+        got = c.get(f"{W}/jobs/{job['id']}", headers=james).json()["job"]
         assert (got["kind"], got["state"]) == ("agents.move", "STATE_RUNNING")
         taker = next(n for n in c.get(f"{W}/nodes", headers=james).json()["nodes"] if n["id"] == got["takenBy"])
         assert taker["machine"] == STUDIO_M and taker["via"] == "VIA_STREAM"
@@ -774,7 +774,7 @@ def test_a_move_to_another_machine_is_two_jobs_one_after_the_other(core):
                 "model": None, "mcp": "board", "mcp_servers": [], "mcp_records": [], "permissions": [],
                 "signed": None, "from": "studio", "from_folder": "/Users/j/spark", "from_home": "/Users/j"}
             # the CLI follows both
-            got = c.get(f"{W}/jobs/{one['id']['value']}", headers=james).json()["job"]
+            got = c.get(f"{W}/jobs/{one['id']}", headers=james).json()["job"]
             assert got["result"]["agentsMove"]["next"] == {"id": f"job_{second['id']}"}
             assert c.get(f"{W}/jobs/job_{second['id']}", headers=james).json()["job"]["machine"] == NIXOS_M
             assert command(there)["id"] == second["id"]

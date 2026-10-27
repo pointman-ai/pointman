@@ -157,7 +157,7 @@ def test_the_token_never_reads_or_posts_as_its_person(core):
     assert c.get(f"{WS}/posts", headers=node, params={"thread": secret_id}).status_code == 404
     words = [{"text": {"markdown": "as James?"}}]
     for method, path, body in (("POST", f"{WS}/posts", {"thread": {"id": thread}, "blocks": words}),
-                               ("POST", f"{WS}/threads", {"channel": general, "title": "x", "blocks": words}),
+                               ("POST", f"{WS}/threads", {"channel": {"id": general}, "title": "x", "blocks": words}),
                                ("POST", f"{ME}/pairings", {"pairing": {"name": "a phone"}}),
                                ("POST", f"{ME}/devices", {"device": {"name": "x", "key": device_key()[1],
                                                                      "kind": "KIND_DESKTOP"}}),
@@ -166,7 +166,7 @@ def test_the_token_never_reads_or_posts_as_its_person(core):
         assert r.status_code == 403, (method, path, r.text)
     # a node's own routes answer only as its machine: James's DM isn't there, and what it posts is the machine's
     assert c.get(f"/v1/node/messages/{secret_n}", headers=node).status_code == 404
-    posted = c.post(f"/v1/node/channels/{int(general['value'].split('_')[1])}/messages", headers=node,
+    posted = c.post(f"/v1/node/channels/{int(general.split('_')[1])}/messages", headers=node,
                     json={"body": "rendered"})
     assert posted.status_code == 200 and posted.json()["author"]["handle"] == "james-mbp"
     assert not rows(core, """SELECT 1 FROM messages m JOIN members a ON a.id = m.author_id
