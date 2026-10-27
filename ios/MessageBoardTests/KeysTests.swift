@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 237)
+        XCTAssertEqual(keys.actions.count, 240)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -195,6 +195,8 @@ final class KeysTests: XCTestCase {
             // sharing in your call (VOICE-35, call-video.md): S a screen or window, C the camera, ⇧S stops it all, ] puts
             // the next share on the stage
             "call.share_screen": ["s"], "call.share_camera": ["c"], "call.stop_sharing": ["shift+s"], "call.next_share": ["]"],
+            // a busy agent in your call (VOICE-40): → and ← (j, k) select a face, F force-invites the busy one selected
+            "call.next_face": ["right", "j"], "call.previous_face": ["left", "k"], "call.force_invite": ["f"],
             // calls with no command (VOICE-16, #pm-voice 21420 [21512]): ⇧⌘H starts, joins or leaves, as Slack's huddle key;
             // ⌥⌘3 opens the call you're in, beside ⌥⌘1 and ⌥⌘2's focus keys
             "thread.start_call": ["shift+cmd+h"], "go.call": ["opt+cmd+3"],

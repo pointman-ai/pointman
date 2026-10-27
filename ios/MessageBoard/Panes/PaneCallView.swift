@@ -27,6 +27,10 @@ struct PaneCallView: View {
     @State private var inviting = false
     /// the Mac's share picker: a screen or a window, the camera, a video pane
     @State private var picking = false
+    /// Force Invite asked for this busy agent: the question's up (VOICE-40)
+    @State private var forcing: CallLook.Busy?
+    /// the Mac's selected face (call.next_face, call.previous_face), by handle: what F's Force Invite is for
+    @State private var selectedFace: String?
     @Environment(\.openURL) private var openURL
 
     private var me: String? { model?.me?.handle }
@@ -46,7 +50,7 @@ struct PaneCallView: View {
                     .padding(.horizontal, Space.l).padding(.top, Space.m)
                 if staged, fit.captionsBeside {              // a phone on its side: the stage the whole height, captions beside
                     HStack(alignment: .top, spacing: 0) {
-                        CallStage(feed: feed, layout: fit.layout, stop: stopOne)
+                        CallStage(feed: feed, layout: fit.layout, stop: stopOne, busy: busy, selected: selectedFace, force: askForce)
                             .padding(.horizontal, Space.l).padding(.vertical, Space.m)
                         Divider().opacity(0.5)
                         VStack(spacing: 0) {
@@ -61,11 +65,12 @@ struct PaneCallView: View {
                     .frame(maxHeight: .infinity)
                 } else {
                     if staged {
-                        CallStage(feed: feed, layout: fit.layout, stop: stopOne)
+                        CallStage(feed: feed, layout: fit.layout, stop: stopOne, busy: busy, selected: selectedFace, force: askForce)
                             .frame(height: fit.height)
                             .padding(.horizontal, Space.l).padding(.vertical, Space.m)
                     } else {
-                        CallFaces(members: faces, me: me, muted: feed.muted && live, hand: feed.hand && live)
+                        CallFaces(members: faces, me: me, muted: feed.muted && live, hand: feed.hand && live, busy: busy,
+                                  selected: selectedFace, force: askForce)
                             .padding(.vertical, Space.m)
                     }
                     Divider().opacity(0.5)
@@ -94,7 +99,7 @@ struct PaneCallView: View {
                              leave: leave, end: callID == nil ? nil : endForAll,
                              invite: callID == nil ? nil : { inviting.toggle() },
                              sharing: !myShares.isEmpty, share: shareAction, stopSharing: stopSharing)
-                    .popover(isPresented: $inviting) { CallInvite(call: call, done: { inviting = false }) }
+                    .popover(isPresented: $inviting) { CallInvite(call: call, done: { inviting = false }, ask: inviteAsk) }
                     #if os(macOS)
                     .background {                             // a popover of its own: two on one view, one shows
                         Color.clear.popover(isPresented: $picking) { CallSharePicker(feed: feed, done: { picking = false }) }
@@ -104,6 +109,7 @@ struct PaneCallView: View {
             }
         }
         .background(.background)
+        .modifier(CallForceAsk(asking: $forcing) { b in Task { await model?.calls.forceInvite(b.member) } })
         .refTargets("The call", named.compactMap { n in n.url.map { RefTarget(n.name, $0, symbol: RefTargets.symbol($0)) } },
                     level: .header)                     // ⌥⌘L on the Mac: who's in it, its machine (MB-660)
         .onAppear {
@@ -135,6 +141,9 @@ struct PaneCallView: View {
             case .act("call.share_camera"): if live, mine { CallSharePicker.shareCamera(model) }
             case .act("call.stop_sharing"): stopSharing()
             case .act("call.next_share"): feed.nextOnStage()
+            case .act("call.next_face"): selectedFace = CallFaceKeys.step(faceOrder, from: selectedFace, by: 1)
+            case .act("call.previous_face"): selectedFace = CallFaceKeys.step(faceOrder, from: selectedFace, by: -1)
+            case .act("call.force_invite"): if live { forceSelected() }
             case .hold: return .handled
             default: return .ignored
             }
@@ -146,6 +155,52 @@ struct PaneCallView: View {
 
     /// this pane is this device's call: what it shares goes up it
     private var mine: Bool { callID != nil && callID == model?.calls.mine?.id }
+
+    /// the agents asked in that are finishing a run, not among the faces yet (VOICE-40); none once it has ended
+    private var busy: [CallLook.Busy] {
+        guard let call, let model, !feed.ended else { return [] }
+        let here = Set(faces.map(\.handle))
+        return model.busy(call, forced: mine ? model.calls.forced : []).filter { !here.contains($0.handle) }
+    }
+
+    /// every face in the order they're drawn, for the Mac's keys
+    private var faceOrder: [String] { faces.map(\.handle) + busy.map(\.handle) }
+
+    /// Force Invite on a busy face: only from this device's call (core takes it only from someone in it); asks first
+    private var askForce: ((CallLook.Busy) -> Void)? {
+        guard mine, live else { return nil }
+        return { b in
+            selectedFace = b.handle
+            forcing = b
+        }
+    }
+
+    /// The picker's Force Invite on the Mac: the popover goes, and the call asks, as F does (a window's alert, never one
+    /// inside a popover); the iPhone's and iPad's picker asks itself
+    private var inviteAsk: ((CallLook.Busy) -> Void)? {
+        #if os(macOS)
+        guard let askForce else { return nil }
+        return { b in
+            inviting = false
+            askForce(b)
+        }
+        #else
+        return nil
+        #endif
+    }
+
+    /// F on the Mac: the selected face's Force Invite, else the one busy face's; says why when there's none
+    private func forceSelected() {
+        switch CallFaceKeys.forceTarget(busy, selected: selectedFace) {
+        case .ask(let b):
+            guard let askForce else { return }
+            askForce(b)
+        case .notBusy(let handle): model?.notice = "@\(handle) isn't busy"
+        case .already(let handle): model?.notice = "@\(handle) is on its way in"
+        case .pick: model?.notice = "Select a busy face first (\(Keys.shared.keys("call.next_face").first?.symbol ?? "→"))"
+        case .none: model?.notice = "Nobody here is busy"
+        }
+    }
 
     /// what this device shares in this call
     private var myShares: [CallShare] { mine ? model?.calls.myShares ?? [] : [] }
@@ -324,12 +379,18 @@ struct CallStatus: View {
 }
 
 /// Each one in the call by face: lit while their voice plays, a hand when it's up, a slashed mic on this person's
-/// own while it's muted.
+/// own while it's muted. After them, the agents asked in that are finishing a run (VOICE-40): dimmed, with a clock, what
+/// they're busy with and Force Invite.
 struct CallFaces: View {
     let members: [CallRoom.Member]
     let me: String?
     let muted: Bool
     let hand: Bool
+    var busy: [CallLook.Busy] = []
+    /// the Mac's selected face (call.next_face), by handle
+    var selected: String? = nil
+    /// Force Invite on a busy face: asks first
+    var force: ((CallLook.Busy) -> Void)? = nil
 
     var body: some View {
         ViewThatFits(in: .horizontal) {                               // centred while they fit, else a row that scrolls
@@ -337,15 +398,20 @@ struct CallFaces: View {
             ScrollView(.horizontal, showsIndicators: false) { row }
         }
         .animation(.smooth(duration: 0.25), value: members)
+        .animation(.smooth(duration: 0.25), value: busy)
         .accessibilityIdentifier("call-faces")
     }
 
     private var row: some View {
-        let size: CGFloat = members.count > 6 ? 52 : 68
+        let size: CGFloat = members.count + busy.count > 6 ? 52 : 68
         return HStack(alignment: .top, spacing: Space.l) {
             ForEach(members) { m in
                 CallFace(member: m, isMe: m.handle == me, size: size, muted: m.handle == me && muted,
-                         hand: m.handle == me ? hand : m.hand)
+                         hand: m.handle == me ? hand : m.hand, selected: selected == m.handle)
+            }
+            ForEach(busy) { b in
+                CallFace(member: CallRoom.Member(handle: b.handle, role: .agent), isMe: false, size: size, muted: false, hand: false,
+                         busy: b, selected: selected == b.handle, force: force.map { f in { f(b) } })
             }
         }
         .padding(.horizontal, Space.l)
@@ -358,12 +424,23 @@ struct CallFace: View {
     let size: CGFloat
     let muted: Bool
     let hand: Bool
+    /// asked in and finishing a run (VOICE-40): dimmed, a clock, what it's busy with, and Force Invite
+    var busy: CallLook.Busy? = nil
+    /// the Mac's selected face: a ring
+    var selected = false
+    var force: (() -> Void)? = nil
     @Environment(AppModel.self) private var model: AppModel?
 
     var body: some View {
         VStack(spacing: Space.xs) {
             HandleAvatar(handle: member.handle, size: size)
+                .opacity(busy == nil ? 1 : 0.45)
                 .padding(4)
+                .overlay {
+                    if selected {
+                        Circle().strokeBorder(Tone.new, lineWidth: 2).padding(-2)
+                    }
+                }
                 .overlay {
                     Circle().strokeBorder(Tone.working, lineWidth: member.speaking ? 3 : 0)
                         .shadow(color: Tone.working.opacity(member.speaking ? 0.6 : 0), radius: member.speaking ? 8 : 0)
@@ -381,6 +458,10 @@ struct CallFace: View {
                         Image(systemName: "mic.slash.fill").font(.system(size: size * 0.2, weight: .semibold))
                             .foregroundStyle(.white).padding(5).background(Color.red, in: Circle())
                             .accessibilityLabel("muted")
+                    } else if busy != nil {
+                        Image(systemName: "clock.fill").font(.system(size: size * 0.2, weight: .semibold))
+                            .foregroundStyle(.secondary).padding(4).background(.background, in: Circle())
+                            .accessibilityHidden(true)
                     }
                 }
                 .scaleEffect(member.speaking ? 1.04 : 1)
@@ -392,13 +473,123 @@ struct CallFace: View {
                     .lineLimit(1)
             }
                 .frame(maxWidth: size + 24)
+            if let busy {
+                CallBusyLine(busy: busy, handle: member.handle, compact: size < 52, force: force)
+                    .frame(maxWidth: size + 72)
+            }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(isMe ? "You" : name)\(member.speaking ? ", speaking" : "")\(hand ? ", hand up" : "")\(muted ? ", muted" : "")")
+        .accessibilityElement(children: busy == nil ? .combine : .contain)
+        .accessibilityLabel(busy.map { "\(name), \(CallWords.busy($0))" }
+                            ?? "\(isMe ? "You" : name)\(member.speaking ? ", speaking" : "")\(hand ? ", hand up" : "")\(muted ? ", muted" : "")")
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("call-face-\(member.handle)")
     }
 
     private var name: String { TodayText.member(member.handle, in: model)?.name ?? member.handle }
+}
+
+/// What a busy agent is doing (VOICE-40): "Busy: finishing a run in #pm-voice", the thread a link (MB-656), and Force
+/// Invite while there's a run to stop.
+struct CallBusyLine: View {
+    let busy: CallLook.Busy
+    let handle: String
+    /// a small face's (the stage's column): its words a size smaller
+    var compact = false
+    var alignment: HorizontalAlignment = .center
+    var force: (() -> Void)? = nil
+
+    var body: some View {
+        VStack(alignment: alignment, spacing: Space.xs) {
+            Text(CallWords.busyLinked(busy))
+                .font(compact ? .caption2 : .caption).foregroundStyle(.secondary)
+                .multilineTextAlignment(alignment == .center ? .center : .leading)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("call-busy-\(handle)")
+            if let force, busy.forceable {
+                Button(action: force) {
+                    Text(CallBusyLine.forceTitle).font((compact ? Font.caption2 : .caption).weight(.semibold))
+                        .lineLimit(1).fixedSize()
+                        .padding(.horizontal, Space.s).padding(.vertical, 3)
+                        .background(Color.secondary.opacity(Fill.chip), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(CallBusyLine.help(handle))
+                .accessibilityIdentifier("call-force-\(handle)")
+            }
+        }
+    }
+
+    static let forceTitle = "Force Invite"
+
+    /// "Stop @loupe's run and bring it into the call (F)" on the Mac, with the key in force
+    @MainActor static func help(_ handle: String) -> String {
+        let words = "Stop @\(handle)'s run and bring it into the call"
+        #if os(macOS)
+        if let key = Keys.shared.keys("call.force_invite").first?.symbol { return "\(words) (\(key))" }
+        #endif
+        return words
+    }
+}
+
+/// Force Invite asks first (VOICE-40; James, 22556 [23219]): "Stop @loupe's run and bring it into the call?", then
+/// InviteCall with `force`. Return says yes, Esc no.
+struct CallForceAsk: ViewModifier {
+    @Binding var asking: CallLook.Busy?
+    let force: (CallLook.Busy) -> Void
+
+    func body(content: Content) -> some View {
+        content.alert(asking.map { CallForceAsk.question($0.handle) } ?? "",
+                      isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+                      presenting: asking) { b in
+            Button(CallBusyLine.forceTitle) { force(b) }.keyboardShortcut(.defaultAction)
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text(CallForceAsk.line)
+        }
+    }
+
+    static func question(_ handle: String) -> String { "Stop @\(handle)'s run and bring it into the call?" }
+    static let line = "Its run stops as your Stop would, and its thread says why. It joins as soon as the run has ended."
+}
+
+/// The Mac's keys on a call's faces (keys.toml's call.next_face, call.previous_face, call.force_invite): a selected face,
+/// and what F's Force Invite is for.
+enum CallFaceKeys {
+    enum Target: Equatable {
+        /// ask about this one
+        case ask(CallLook.Busy)
+        /// the selected face is in the call, not busy
+        case notBusy(String)
+        /// the selected face is busy with nothing left to stop: its run's stopping, or it's joining
+        case already(String)
+        /// several are busy and none is selected: pick one first
+        case pick
+        /// nobody's busy
+        case none
+    }
+
+    /// The next face (`by` 1) or the one before (-1), round the ends; the first or the last with none selected yet.
+    static func step(_ order: [String], from: String?, by: Int) -> String? {
+        guard !order.isEmpty else { return nil }
+        guard let from, let i = order.firstIndex(of: from) else { return by > 0 ? order.first : order.last }
+        return order[(i + by + order.count) % order.count]
+    }
+
+    /// F: the selected face when it's busy with a run to stop; with none selected, the one busy face there is.
+    static func forceTarget(_ busy: [CallLook.Busy], selected: String?) -> Target {
+        let open = busy.filter(\.forceable)
+        if let selected {
+            if let b = open.first(where: { $0.handle == selected }) { return .ask(b) }
+            if busy.contains(where: { $0.handle == selected }) { return .already(selected) }
+            if !open.isEmpty { return .notBusy(selected) }
+        }
+        switch open.count {
+        case 0: return .none
+        case 1: return .ask(open[0])
+        default: return .pick
+        }
+    }
 }
 
 /// The captions, newest at the bottom and followed as they come: a partial is grey until its final, and a final cut
@@ -678,21 +869,37 @@ struct CallNotJoinedView: View {
     }
 }
 
-/// Agents into the call (InviteCall): the workspace's agents not in it or asked already, each a tap.
+/// Agents into the call (InviteCall): the workspace's agents not in it or asked already, each a tap. Above them, the ones
+/// asked in that are finishing a run (VOICE-40): what they're busy with, and Force Invite, which asks first.
 struct CallInvite: View {
     let call: CallState?
     let done: () -> Void
+    /// Force Invite's question asked by the call view (the Mac's); nil, the picker asks itself
+    var ask: ((CallLook.Busy) -> Void)? = nil
     @Environment(AppModel.self) private var model: AppModel?
     @State private var problem: String?
+    @State private var forcing: CallLook.Busy?
 
     private var agents: [Member] {
         let asked = Set((call?.agents ?? []) + (call?.members.map(\.member) ?? []))
         return (model?.members ?? []).filter { $0.isAgent && !asked.contains("mem_\($0.id)") }.sorted { $0.handle < $1.handle }
     }
 
+    /// the call's busy agents, Force Invite's (only for this device's call: core takes it only from someone in it)
+    private var busy: [CallLook.Busy] {
+        guard let call, let model else { return [] }
+        return model.busy(call, forced: call.id == model.calls.mine?.id ? model.calls.forced : [])
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s) {
             Text("Invite an agent").font(.headline)
+            if !busy.isEmpty {
+                VStack(alignment: .leading, spacing: Space.s) {
+                    ForEach(busy) { b in busyRow(b) }
+                }
+                Divider()
+            }
             if agents.isEmpty {
                 Text("Every agent here is in the call or asked already.").font(.callout).foregroundStyle(.secondary)
             }
@@ -719,14 +926,53 @@ struct CallInvite: View {
             if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
         }
         .padding(Space.l)
-        .frame(minWidth: 260)
+        .frame(minWidth: busy.isEmpty ? 260 : 320)
+        .modifier(CallForceAsk(asking: $forcing) { b in Task { await model?.calls.forceInvite(b.member) } })
         .accessibilityIdentifier("call-invite-list")
     }
 
+    /// a busy agent: its face dimmed with a clock, what it's busy with (the run's thread a link), and Force Invite beside it
+    private func busyRow(_ b: CallLook.Busy) -> some View {
+        HStack(alignment: .center, spacing: Space.s) {
+            HandleAvatar(handle: b.handle, size: 22)
+                .opacity(0.45)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "clock.fill").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
+                        .padding(1.5).background(.background, in: Circle()).offset(x: 3, y: 3)
+                }
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: Space.xs) {
+                    Text(CallWords.name(b.handle, model: model)).lineLimit(1)
+                    Text("@" + b.handle).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Text(CallWords.busyLinked(b)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)          // wraps to "#board-eng", never "#board-…"
+                    .accessibilityIdentifier("call-busy-\(b.handle)")
+            }
+            Spacer(minLength: Space.s)
+            if b.forceable, call?.id == model?.calls.mine?.id {
+                Button { if let ask { ask(b) } else { forcing = b } } label: {
+                    Text(CallBusyLine.forceTitle).font(.caption.weight(.semibold)).lineLimit(1).fixedSize()
+                        .padding(.horizontal, Space.s).padding(.vertical, 3)
+                        .background(Color.secondary.opacity(Fill.chip), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(CallBusyLine.help(b.handle))
+                .accessibilityIdentifier("call-force-\(b.handle)")
+            }
+        }
+        .padding(.vertical, 2)
+        .contextMenu { RefMenuItems([RefTarget.member(b.handle)] + (b.thread.map { [RefTarget.thread($0, title: nil)] } ?? [])) }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("call-invite-busy-\(b.handle)")
+    }
+
+    /// InviteCall; the picker closes unless core says at once the agent's busy, when its row moves up with Force Invite
     private func invite(_ a: Member) {
         Task {
             do {
-                try await model?.calls.invite(["mem_\(a.id)"])
+                let call = try await model?.calls.invite(["mem_\(a.id)"])
+                if call?.busy.contains(where: { $0.agent == "mem_\(a.id)" }) == true { return }
                 done()
             } catch {
                 problem = LoadFailure.line("Couldn't invite @\(a.handle)", error)

@@ -522,7 +522,7 @@ actor ShareStandIn: CallsAPI {
         return self.call
     }
     func update(_ call: String, member: String, muted: Bool?, hand: Bool?) async throws -> CallState { self.call }
-    func invite(_ call: String, agents: [String]) async throws -> CallState { self.call }
+    func invite(_ call: String, agents: [String], force: Bool) async throws -> CallState { self.call }
     func show(_ call: String, blocks: [Components.Schemas.Block], text: String?) async throws -> Int { 501 }
     func end(_ call: String) async throws -> CallState { self.call }
     func get(_ call: String) async throws -> CallState { self.call }
