@@ -7,7 +7,7 @@ run as its /next route runs it. A secret's value is never taken: only its sealed
 import json
 from pathlib import Path
 
-from messageboard.server import commands, db, ext_commands, secret_access
+from messageboard.server import commands, db, ext_commands, names, secret_access
 from tests.test_approvals import call, james_device, signed
 from tests.test_permissions import NODE, in_background
 from tests.test_terminals import core, next_of, rows, stream  # noqa: F401  (core: a fixture)
@@ -435,6 +435,9 @@ def test_themes_list_and_new(core):  # noqa: F811
 
 def test_permission_rules_through_its_node_and_a_request_as_a_card(core):  # noqa: F811
     c = core["c"]
+    cx = db.connect(core["data"] / "board.db")
+    names.machine_number(cx, "studio")        # (a machine core knows, as its node's report makes it: TYPES-19)
+    cx.close()
     assert refused(run(core, "/permission-rules list")) == ("--machine or --machine-id is missing: usage: "
                                                             "/permission-rules list (--machine <machine name> | "
                                                             "--machine-id <machine id>)")

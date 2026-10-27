@@ -7,7 +7,7 @@ nodes with an agent it changes for; the grants from before move into a server ma
 import json
 from pathlib import Path
 
-from messageboard.server import db, mcp_servers, vault
+from messageboard.server import db, mcp_servers, names, vault
 from messageboard.typed import jobparams
 from tests.fake_waker import general, post, world  # noqa: F401  (world is a fixture)
 from tests.test_server import make_token
@@ -24,6 +24,7 @@ def connect(world):
 
 
 def approve(conn, machine: str, token: str = "mac") -> None:
+    names.machine_number(conn, machine)       # (a machine core knows, as its node's report makes it: TYPES-19)
     conn.execute("""INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key)
                     VALUES (?, ?, ?, ?, ?) ON CONFLICT (machine) DO UPDATE SET approved_key = excluded.approved_key""",
                  (machine, f"key-{machine}", token, db.now(), f"key-{machine}"))
@@ -170,7 +171,7 @@ def test_what_a_server_may_be(world):
             ({"url": "https://x.dev/mcp", "command": "npx"}, 400, "stdio server's"),
             ({"command": "npx", "headers": {"A": "secret:LINEAR_KEY"}}, 400, "http server's"),
             ({}, 400, "url"),
-            ({"url": "https://x.dev/mcp", "nodes": ["mac m4"]}, 400, "machine's name"),
+            ({"url": "https://x.dev/mcp", "nodes": ["mac m4"]}, 422, "mcp_server.scope.machines.name"),   # (a name's rule)
             ({"url": "https://x.dev/mcp", "headers": {"A": "secret:NOPE"}}, 400, "no NOPE in the workspace's vault"),
             ({"url": "https://x.dev/mcp", "headers": {"A": "secret:OLIVES"}}, 400, "isn't shared with you"),
             ({"url": "https://x.dev/mcp", "colour": "red"}, 400, 'no field named \\"colour\\"')):

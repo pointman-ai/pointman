@@ -8,6 +8,7 @@ from starlette.datastructures import QueryParams
 
 from messageboard.typed.routes import from_query, from_text
 from pointman.v1 import posts_service_pb2, projects_pb2, projects_service_pb2
+from tests.test_board import env  # noqa: F401  (a fixture)
 
 
 def test_a_date_is_its_day():
@@ -42,3 +43,60 @@ def test_a_repeated_field_takes_every_value_in_the_query():
     assert from_query(fields, QueryParams("project=MB&closed=true&after=x&limit=5")) == {
         "project": {"name": "MB"}, "closed": True, "page": {"after": "x", "limit": 5}}
 
+
+
+def test_a_reference_by_id_or_name_through_each_door(env):  # noqa: F811
+    """TYPES-20 (doors.py, refsnode [24494]): a path holds the id, and a call whose path ends in one has a twin by name
+    (`…/tasks:get?task=TY-1`, the body's for a POST or PATCH); a name in the id's place is read as the name. MCP and
+    slash take `task` (its name) or `task_id` (its id). A name nothing has is a 404, a pair that disagrees a 422, and
+    the answer's references have both halves."""
+    from tests.test_board import call
+
+    c, james, scene = env["client"], env["james"], env["scene"]
+    ws = "/v1/workspaces/ws_1"
+    assert c.post(f"{ws}/projects", headers=james,
+                  json={"project": {"key": "TY", "work": {"title": "Types"}}}).status_code == 201
+    made = c.post(f"{ws}/tasks", headers=james, json={"project": {"name": "TY"}, "task": {"work": {"title": "Doors"}}})
+    assert made.status_code == 201, made.text
+    task = made.json()["task"]
+    assert task["ref"] == "TY-1" and task["id"].startswith("task_")
+    assert made.json()["task"]["project"]["name"] == "TY" and made.json()["task"]["project"]["id"].startswith("project_")
+    for path in (f"{ws}/tasks/{task['id']}", f"{ws}/tasks:get?task=TY-1", f"{ws}/tasks:get?task={task['id']}",
+                 f"{ws}/tasks/TY-1"):
+        r = c.get(path, headers=james)
+        assert r.status_code == 200 and r.json()["task"]["id"] == task["id"], (path, r.text)
+    assert c.get(f"{ws}/tasks:get?task=TY-9", headers=james).status_code == 404
+    r = c.patch(f"{ws}/tasks:update", headers=james,
+                json={"task": {"id": task["id"], "name": "TY-1"}, "changes": {"work": {"title": "Twins"}}})
+    assert r.status_code == 200 and r.json()["task"]["work"]["title"] == "Twins", r.text
+    r = c.patch(f"{ws}/tasks:update", headers=james,
+                json={"task": {"id": "task_999999", "name": "TY-1"}, "changes": {"work": {"title": "No"}}})
+    assert r.status_code == 422 and "TY-1 is " in r.text, r.text
+    # MCP: its name (a leading @ or # off) or its id (or its number), never a name shaped as an id
+    for given in ({"task": "TY-1"}, {"task_id": task["id"]}, {"task_id": int(task["id"][5:])},
+                  {"task": "TY-1", "task_id": task["id"]}):
+        text, err = call(c, scene, "get_task", **given)
+        assert not err and "ref: TY-1" in text, (given, text)
+    text, err = call(c, scene, "get_task", task=task["id"])
+    assert err and "never shaped like an id" in text, text
+    text, err = call(c, scene, "get_task")
+    assert err, text
+    text, err = call(c, scene, "update_task", task="TY-1", doers_add=["@scene"], doers_add_ids=[env_member(env, "james")])
+    assert not err, text
+    doers = c.get(f"{ws}/tasks:get?task=TY-1", headers=james).json()["task"]["work"]["doers"]
+    assert {d["name"] for d in doers} == {"scene", "james"} and all(d["id"].startswith("mem_") for d in doers)
+    # slash: the same pair
+    r = c.post(f"{ws}/commands/tasks:run", headers=james, json={"args": f"get --task-id {task['id']}"})
+    assert r.status_code == 200 and '"ref": "TY-1"' in r.json()["reply"], r.text
+    r = c.post(f"{ws}/commands/tasks:run", headers=james, json={"args": "get TY-9"})
+    assert r.status_code == 404, r.text
+
+
+def env_member(env, handle: str) -> str:
+    from messageboard.server import db
+
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        return f"mem_{conn.execute('SELECT id FROM members WHERE handle = ?', (handle,)).fetchone()['id']}"
+    finally:
+        conn.close()
