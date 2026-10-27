@@ -49,7 +49,7 @@ extend google.protobuf.FieldOptions {
   repeated Caller set_by = 51007;
   // Its key in today's JSON, where that isn't its name (TYPES-20: `thread` is stored as `thread_id`). Unlike
   // json_name, the typed wire keeps the field's own name.
-  string v1_key = 51008;
+  string v1_key = 51013;
 }
 
 extend google.protobuf.MessageOptions {
