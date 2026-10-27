@@ -45,7 +45,7 @@ def new_post(c, headers, thread: str, text: str) -> dict:
 
 
 def new_task(c, headers, title: str, project: str = "MB") -> dict:
-    body = {"project": {"key": project}, "task": {"work": {"title": title}}}
+    body = {"project": {"name": project}, "task": {"work": {"title": title}}}
     return ok(c.post(f"{BASE}/tasks", json=body, headers=headers), 201)["task"]
 
 

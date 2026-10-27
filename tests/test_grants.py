@@ -129,7 +129,7 @@ def test_a_new_member_signs_in_and_their_device_is_in(core, issuer):
     you = me(core["client"], sam)
     assert you["handle"] == "sam-rivers" and you["name"] == "Sam Rivers" and you["kind"] == "KIND_PERSON"
     assert you["id"] == out["member"]["id"]
-    assert you["workspaces"] == [{"id": {"id": "ws_1"}, "slug": "james", "name": "James's board",
+    assert you["workspaces"] == [{"id": "ws_1", "slug": "james", "name": "James's board",
                                   "role": "ROLE_MEMBER", "traceDays": 90}]
     # already a device's (no Let in), named after it, and audited
     assert you["app"]["name"] == "Sam's iPhone" and you["app"]["device"] is True
@@ -295,7 +295,7 @@ def test_a_hosted_workspace_is_named_before_anyone_joins(tmp_path, monkeypatch, 
                                            "device": {"name": "Sam's Mac", "kind": "desktop"}})
         assert r.status_code == 200, r.text
         sam = {"Authorization": f"Bearer {r.json()['token']}"}
-        assert me(c, sam)["workspaces"] == [{"id": {"id": "ws_1"}, "slug": "acme", "name": "acme",
+        assert me(c, sam)["workspaces"] == [{"id": "ws_1", "slug": "acme", "name": "acme",
                                              "role": "ROLE_OWNER", "traceDays": 90}]
         # a second person, and a start again: still acme
         assert c.post("/v1/auth/grant", json={"grant": issuer.grant(ws="acme", sub="user_02", name="Ana"),

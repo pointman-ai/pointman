@@ -23,7 +23,7 @@ def stored(env, name="DEER_API_KEY"):
         conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
                      "VALUES (?, 'age1studio', 'mac', 0, 'age1studio')", (names.machine_number(conn, "studio"),))
     made = c.post(f"{W}/secrets/{name}/versions", json={}, headers=app).json()["secretVersion"]
-    c.post(f"{W}/secrets/{name}/versions/{made['id']['value']}:seal",
+    c.post(f"{W}/secrets/{name}/versions/{made['id']}:seal",
            json={"seals": [{"machine": {"name": "studio"}, "sealed": "SEALED"}]}, headers=app)
     return app
 
