@@ -312,7 +312,7 @@ struct MessageRow: View {
                     CallCard(message: message, call: call)
                 }
                 if let components = message.components, !message.deleted {   // stats, tables, charts… under its text
-                    PostComponentsView(components: components)
+                    PostComponentsView(components: components, post: message.id)
                 }
                 if let decision = message.decision, decision.options.count >= 2, !message.deleted {
                     DecisionCard(message: message, decision: decision)

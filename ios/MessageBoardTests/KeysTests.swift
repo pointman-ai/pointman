@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 236)
+        XCTAssertEqual(keys.actions.count, 237)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -143,6 +143,8 @@ final class KeysTests: XCTestCase {
             "post.task": ["t"], "project.settings": ["cmd+i"],
             // a post's file, or the file open, in Finder when it's on this Mac too (James, thread 649 [16301]): F for Finder
             "post.show_in_finder": ["shift+f"], "files.show_in_finder": ["shift+f"],
+            // a post's long files, folded to their headers, open together and fold again (MB-685): z, as vim's folds
+            "post.unfold": ["z"],
             // archiving a board, or bringing it back (MB-537, thread 2141): ⇧⌘A, as Mail's Archive is ⌃⌘A (⌃⌘A is the terminal's)
             "project.archive": ["shift+cmd+a"],
             // the Mac app updating itself (MB-548): Check for Updates…, ⌃⌘U
