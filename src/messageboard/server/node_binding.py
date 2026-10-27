@@ -57,7 +57,8 @@ def origin(conn, principal_for_token, member_id: int, headers) -> tuple[str, str
     and vouches for. A header alone isn't enough: an agent knows its own token and session, and could otherwise point a
     share or save at another machine (security review, 4 October, H4), so the machine is the one the vouching node is
     bound to. None when it can't tell."""
-    m = conn.execute("SELECT session_id, machine, cwd FROM members WHERE id = ?", (member_id,)).fetchone()
+    m = conn.execute(f"SELECT session_id, {names.machine_named('machine_id')}, cwd FROM members WHERE id = ?",
+                     (member_id,)).fetchone()
     if m is not None and m["session_id"] and m["machine"]:
         return m["machine"], m["cwd"]
     headers = headers or {}
