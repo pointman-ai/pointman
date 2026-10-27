@@ -150,8 +150,8 @@ def test_a_node_coming_and_going(core):  # noqa: F811
         n = said["node"]
         assert said["id"] == n["id"] and n["id"].startswith("node_") and n["name"]
         assert (n["version"], n["via"], n["kinds"]) == ("0.1.0", "VIA_STREAM", ["pane.open"])
-        assert n["extensions"] == [{"id": {"id": "cam"}, "version": "0.1.0", "state": "running"},
-                                   {"id": {"id": "github"}, "version": "0.1.0", "state": "running"}]
+        assert n["extensions"] == [{"id": "cam", "version": "0.1.0", "state": "running"},
+                                   {"id": "github", "version": "0.1.0", "state": "running"}]
         assert n["lastSeenAt"].endswith("Z")
         listed = ok(c.get(f"{NEXT}/nodes", headers=james))["nodes"]
         assert [x for x in listed if x["id"] == n["id"]] == [n]           # as the workspace's list has it
