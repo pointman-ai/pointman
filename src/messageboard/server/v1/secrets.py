@@ -346,13 +346,26 @@ def node_vault(machine: str, prefix: str, p=Depends(node), c: sqlite3.Connection
 
 
 @router.get("/node/vault/{name}", include_in_schema=False)
-def node_vault_seal(name: str, machine: str, p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> dict:
+def node_vault_seal(name: str, machine: str, extension: str | None = None,
+                    p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> dict:
     """This machine's seal of an extension's item, newest version: only the node's key opens it, with the
     version's `secret` id (the seal is bound to it). Each open is in the item's log."""
-    m = EXTENSION_ITEM.match(name)
-    if m is None:
-        raise ApiError(400, "invalid_request", "name: an extension's item, <extension>.<label> (like rota.work)")
-    machine, ws = _for_extension(c, p, machine, m.group(1))
+    m = EXTENSION_ITEM.fullmatch(name)
+    robot_id = None
+    if extension is not None:
+        # The node supplies the caller's identity, never a parameter from the extension.
+        # Named items need an explicit grant; owning a manifest isn't a grant.
+        machine, ws = _for_extension(c, p, machine, extension)
+        robot = c.execute("""SELECT m.id FROM members m JOIN workspace_members w ON w.member_id = m.id
+                             WHERE m.kind = 'robot' AND m.extension = ? AND w.workspace_id = ?""",
+                          (extension, ws)).fetchone()
+        if robot is None or not vault.may_use_item(c, name, robot["id"]):
+            raise ApiError(403, "forbidden", "this extension's robot has no grant for that vault item")
+        robot_id = robot["id"]
+    else:
+        if m is None:
+            raise ApiError(400, "invalid_request", "name: an extension's item, <extension>.<label> (like rota.work)")
+        machine, ws = _for_extension(c, p, machine, m.group(1))
     it = c.execute("SELECT * FROM vault_items WHERE name = ? AND workspace_id = ? AND revoked_at IS NULL",
                    (name, ws)).fetchone()
     cur = vault.current(c, name) if it is not None else None
@@ -360,7 +373,8 @@ def node_vault_seal(name: str, machine: str, p=Depends(node), c: sqlite3.Connect
     if sealed is None:
         raise not_found("secret")
     with core_db.transaction(c):
-        vault.log(c, "run", secret=cur, member_id=p.member_id, machine=machine, detail=f"{m.group(1)}, by its node")
+        vault.log(c, "run", secret=cur, member_id=robot_id or p.member_id, machine=machine,
+                  detail=f"{extension or m.group(1)}, by its node")
     return {"name": name, "secret": cur["id"], "version": cur["version"], "sealed": sealed}
 
 

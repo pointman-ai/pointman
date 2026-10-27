@@ -51,7 +51,7 @@ Kinds, types and codes are strings, so a later core can add more without breakin
 
 Every field of a step in `workflows.md` is a data input port with a type. A field is filled by a literal in `with` or by one data wire.
 
-A text literal may contain `{{ id.port }}`. Core derives a wire from each ref (flagged `derived` in the parsed graph) and renders the value as text. Refs to `record` or `list` outputs are refused (use `field` or `foreach`). A record or list literal (a call's `params`) may hold refs anywhere inside it, each with its derived wire and checked the same way (FLOW-30): a string that is one whole ref, `machine = "{{ machines.item }}"`, takes the value as it is, of its type (a number stays a number, and a record or list may go in whole); a string with text around its refs is text. There is one ref syntax: `{{ t.memo }}`, where `t` is a node id.
+A text literal may contain `{{ id.port }}`. Core derives a wire from each ref (flagged `derived` in the parsed graph) and renders the value as text. Refs to `record` or `list` outputs are refused (use `field` or `foreach`). A data wire whose source gave no value (a node that hasn't run on this way through, or a call whose answer has no such field) fails the run at its reader, rather than reading as empty (FLOW-31); a dry run reads it as empty. A record or list literal (a call's `params`) may hold refs anywhere inside it, each with its derived wire and checked the same way (FLOW-30): a string that is one whole ref, `machine = "{{ machines.item }}"`, takes the value as it is, of its type (a number stays a number, and a record or list may go in whole); a string with text around its refs is text. There is one ref syntax: `{{ t.memo }}`, where `t` is a node id.
 
 **Who-ports take a literal only.** `wake.agent`, `ask.person`, `needs_you.person` and `panel.person` are never filled by a wire or a `{{ }}` ref in version 1 (`E_LITERAL_ONLY`). Otherwise a webhook's body could choose who is woken or asked. `wait.from` takes a literal or a wire from `ask.by`.
 
@@ -93,6 +93,13 @@ take a literal only, as who-ports do. `timeout_minutes` defaults to 10. Its answ
 their names, each `any` (`{{ scan.new }}`, a wire from `scan.new`), since only the command knows them; `answer` is
 the whole record, for a `field` with an `as`; `items` its `items` list (empty when there is none). Out of `failed`,
 `why` says what went wrong.
+
+Its job goes to `machine`, or any machine, whose node says the extension is running now: on its stream, or in its
+heartbeat of the last two minutes. A machine that has the extension but isn't running it at the moment (starting,
+restarting after a node upgrade, an install or a settings change, or with an install of it open) gets 3 minutes to
+take the job (FLOW-36): a node takes only the kinds it runs, so the job waits in the queue until the extension is
+back. Not taken by then, the job is cancelled and the call fails, saying what the machine says of the extension. A
+machine that's off, or doesn't have the extension, fails the call at once.
 
 ### Flow
 
@@ -166,6 +173,7 @@ Only graph files are stored. There is no write-back to the old shape.
 ```toml
 name = "Canary fired"
 on = true
+# run_as = "release"   (optional: the extension's robot its runs act as; workflows.md, "Who, and what stops it…")
 
 [[node]]
 id = "t"
@@ -248,6 +256,9 @@ Every problem is `{code, at, message, fix, warning}`. `at` is a node, a port (`a
 | `W_JOIN_EXITS` (warning) | a join waits on both exits of one `if` | merge the branches |
 
 `validate` is one function of the file and the schema in core. The apps and CLI call it over the API.
+
+A save adds one code `validate` can't give, as it reads the workspace: `E_RUN_AS` at `run_as`, a handle that isn't an
+extension's robot here (name one, or take `run_as` out; FLOW-29).
 
 ## 10. API (FLOW-9)
 

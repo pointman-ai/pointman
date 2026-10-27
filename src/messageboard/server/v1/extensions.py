@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field
 from ...extensions import manifest
 from ...typed import jobparams
 from .. import (agent_extensions, audit, dependencies, ext_scope, extension_releases, github, github_app,
-               mcp_servers, node_binding, oauth, sessions, sign_ins, upgrades, vault)
+               mcp_servers, node_binding, oauth, robots, sessions, sign_ins, upgrades, vault)
 from .. import db as core_db
 from .common import CODES, ApiError, Workspace, caller, conn, encode, iso, not_found, person, workspace
 from .conversations import actor
@@ -493,6 +493,10 @@ def _install(c: sqlite3.Connection, w: Workspace, p, ext: str, m, every: bool, m
     was = ext_scope.scope(c, w.id, ext)
     scope = ext_scope.ALL if every or was == ext_scope.ALL else sorted({*was, *machines})
     ext_scope.put(c, w.id, ext, scope, want, p.member_id)
+    if m.run is not None:
+        # A non-posting extension needs an identity too, so a person can grant its
+        # named vault items before its first command. This creates no token or grant.
+        robots.extension_robot(c, w.id, ext)
     jobs = _jobs(c, w, p, ext, "extension.install", machines, want, None if m.client is not None else m.extension.version)
     ext_scope.changed(c, w.id, ext, "installed", by=p.member_id)
     audit.by(c, p, "extension.install", ext, {"nodes": ext_scope.ALL if every else machines, "scope": scope,

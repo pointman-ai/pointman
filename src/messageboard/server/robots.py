@@ -1,6 +1,7 @@
 """An extension's own robot (EXT-83, James, thread 6914 [21132]): the member what the extension posts comes from,
 @spacesheep rather than the machine that runs it. Automated, not an LLM (Member.Kind.KIND_ROBOT): it holds no token,
-can't sign in and is never woken by a mention. Made the first time a node posts for the extension, and kept in step
+can't sign in and is never woken by a mention. Made when its process is installed (or on the first post for an
+extension installed earlier), so it can be granted named vault items before running a command. Kept in step
 with its name in the workspace's catalogue, and its face (EXT-85, James, thread 21109 [21413])."""
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ log = logging.getLogger(__name__)
 
 
 def extension_robot(conn, workspace_id: int, ext: str) -> int:
-    """The member id of extension `ext`'s robot in this workspace: made on first use, a member of the workspace, its
+    """The member id of extension `ext`'s robot in this workspace: made on installation or first use, a member of the workspace, its
     handle the extension's id (or `<id>-ext` when a person or agent has that handle), its name the extension's."""
     entry = extension_releases.catalogue(conn, workspace_id=workspace_id).get(ext)
     name = entry.manifest.extension.name if entry is not None else ext

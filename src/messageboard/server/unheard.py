@@ -105,7 +105,7 @@ def sweep(conn) -> list[int]:
     if top <= row["last_id"]:
         return []
     found = conn.execute("""SELECT x.message_id, x.member_id, COALESCE(p.thread_id, p.id) AS root, p.channel_id,
-                                   p.author_id
+                                   p.author_id, p.meta
                             FROM mentions x JOIN messages p ON p.id = x.message_id
                             WHERE x.message_id > ? AND x.message_id <= ? AND p.deleted = 0
                             ORDER BY x.message_id""", (row["last_id"], top)).fetchall()
@@ -125,6 +125,8 @@ def sweep(conn) -> list[int]:
             m = conn.execute("SELECT * FROM members WHERE id = ?", (f["member_id"],)).fetchone()
             if m is None or m["kind"] not in ("agent", "robot") or m["id"] == me:
                 continue
+            if m["kind"] == "robot" and "answer" in (db.loads(f["meta"], {}) or {}):
+                continue    # a decision's answer to the robot that asked it (a workflow's ask, FLOW-29): the run hears
             got = reason(m, registered, woken, now, held, machines)
             if got is None:
                 continue
