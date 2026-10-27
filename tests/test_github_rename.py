@@ -17,11 +17,11 @@ def test_everything_named_by_the_repo_moves_with_it(env):  # noqa: F811
     project = c.post(f"{base}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}},
                      headers=james)                                                                 # CreateProject
     assert project.status_code == 201, project.text
-    iid = int(project.json()["project"]["id"]["value"].removeprefix("project_"))
+    iid = int(project.json()["project"]["id"].removeprefix("project_"))
     thread = c.post(f"{base}/threads", headers=james, json={                                         # CreateThread
-        "channel": {"value": f"ch_{general}"}, "title": "PR 7", "blocks": [{"text": {"markdown": "watching"}}]})
+        "channel": {"id": f"ch_{general}"}, "title": "PR 7", "blocks": [{"text": {"markdown": "watching"}}]})
     assert thread.status_code == 201, thread.text
-    root = int(thread.json()["thread"]["id"]["value"].removeprefix("thr_"))
+    root = int(thread.json()["thread"]["id"].removeprefix("thr_"))
     conn = db.connect(env["data"] / "board.db")
     try:
         t = time.time()

@@ -21,7 +21,7 @@ def test_a_reader_token_reads_and_nothing_else(env):  # noqa: F811
     general = channel_id(c, james, "general")
     assert c.get("/v1/workspaces/ws_1/threads", params={"channel": f"ch_{general}"}, headers=reader).status_code == 200
     assert c.head("/v1/me", headers=reader).status_code in (200, 405)
-    new = {"channel": {"value": f"ch_{general}"}, "title": "x", "blocks": [{"text": {"markdown": "x"}}]}
+    new = {"channel": {"id": f"ch_{general}"}, "title": "x", "blocks": [{"text": {"markdown": "x"}}]}
     for method, path, body in (("POST", "/v1/workspaces/ws_1/threads", new),
                                ("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
                                ("PATCH", "/v1/me", {"changes": {"name": "Not James"}}),

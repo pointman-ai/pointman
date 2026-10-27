@@ -39,12 +39,12 @@ def test_settings_are_set_shaped_versioned_and_reach_only_their_own_apps(env):  
     c, james = env["client"], env["james"]
     first = mine(c, james)
     assert first == {}                                  # version 0, no values set: the clients know the defaults
-    cursor = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]["value"]
+    cursor = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]["id"]
     r = c.patch("/v1/me/config", headers=james, json={"version": 0, "values": {ON_EXIT: "retry"}})
     assert r.status_code == 200, r.text
     got = r.json()["config"]
     assert got["version"] == 1 and got["values"] == {ON_EXIT: "retry"} and list(got["sources"]) == [ON_EXIT]
-    assert got["updatedBy"] == {m["handle"]: m["id"] for m in r.json()["linked"]["members"]}["james"]
+    assert got["updatedBy"] == {"id": {m["handle"]: m["id"] for m in r.json()["linked"]["members"]}["james"], "name": "james"}
     # another device with the old version: 409, with what's there now
     stale = c.patch("/v1/me/config", headers=james, json={"version": 0, "values": {ON_EXIT: "close"}})
     assert stale.status_code == 409 and stale.json()["error"]["current"]["values"][ON_EXIT] == "retry"

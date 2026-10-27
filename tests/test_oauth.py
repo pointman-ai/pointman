@@ -128,7 +128,7 @@ def test_the_app_signs_in_through_the_extensions_route(node):
     r = start(c, app, "sheep", ["studio"])
     assert r.status_code == 201, r.text
     got = r.json()["signIn"]
-    assert got["state"] == "STATE_OPEN" and "id" not in got and got["job"]["value"].startswith("job_")
+    assert got["state"] == "STATE_OPEN" and "id" not in got and got["job"]["id"].startswith("job_")
     assert got["url"].startswith(f"{up.base}/oauth/authorize?")
     assert "Signed in to Sheep" in follow_sign_in(up, c, got["url"])
     assert c.get("/api/vault/oauth.sheep.james", headers=node["james"]).json()["access"] == ["james"]
@@ -242,7 +242,7 @@ def sign_in(t, nodes=()) -> str:
     assert r.status_code == 201 and r.json()["signIn"]["state"] == "STATE_OPEN", r.text
     got = r.json()["signIn"]
     assert "Signed in to Sheep" in follow_sign_in(t["up"], t["c"], got["url"])
-    return t["conn"].execute("SELECT machine FROM requests WHERE id = ?", (int(got["job"]["value"][4:]),)).fetchone()[0]
+    return t["conn"].execute("SELECT machine FROM requests WHERE id = ?", (int(got["job"]["id"][4:]),)).fetchone()[0]
 
 
 def save(n, state: str | None = None, person: str = "james"):
@@ -375,7 +375,7 @@ def test_a_sign_in_starts_on_one_of_its_nodes(two, conn, monkeypatch):
     two["pump"].__exit__(None, None, None)             # its jobs stay queued, to see where each went
     r = c.post(f"{WS}/mcp-servers", headers=app, json={"name": "notion", "mcpServer": {
         "transport": "TRANSPORT_HTTP", "url": "https://mcp.notion.com/mcp", "oauth": True,
-        "scope": {"machines": [{"value": "studio"}, {"value": "laptop"}]}}})
+        "scope": {"machines": [{"name": "studio"}, {"name": "laptop"}]}}})
     assert r.status_code == 201, r.text
 
     def on(nodes=(), ext="notion"):
@@ -385,7 +385,7 @@ def test_a_sign_in_starts_on_one_of_its_nodes(two, conn, monkeypatch):
             return r.status_code, r.json()["error"]["message"]
         got = r.json()["signIn"]
         assert got["state"] == "STATE_STARTING"
-        return conn.execute("SELECT machine FROM requests WHERE id = ?", (int(got["job"]["value"][4:]),)).fetchone()[0]
+        return conn.execute("SELECT machine FROM requests WHERE id = ?", (int(got["job"]["id"][4:]),)).fetchone()[0]
 
     # both there, signed in on neither: the first; or the one named
     assert on() == "studio" and on(["laptop"]) == "laptop"

@@ -38,8 +38,8 @@ def with_sheep(env):  # noqa: F811
 def listed(c, who) -> dict:
     """The workspace's extensions by id (ListExtensions), each with its agents' handles (from Linked)."""
     got = ok(c.get(f"{WS}/extensions", headers=who))
-    handles = {m["id"]["value"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
-    return {e["id"]["value"]: {**e, "agents": [handles[a["value"]] for a in e.get("agents", [])]}
+    handles = {m["id"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
+    return {e["id"]: {**e, "agents": [handles[a["id"]] for a in e.get("agents", [])]}
             for e in got["extensions"]}
 
 
@@ -67,7 +67,7 @@ def test_the_list(env, monkeypatch):  # noqa: F811
     assert "signIn" not in spacesheep and spacesheep["adds"] == ["ADDS_GUIDANCE", "ADDS_LINKS"]
     sheep = first["sheep"]
     assert sheep["runsIn"] == "RUNS_IN_NODE" and "links" not in sheep
-    assert sheep["mcpServer"] == {"name": {"value": "sheep"}, "transport": "TRANSPORT_HTTP",       # the server it serves
+    assert sheep["mcpServer"] == {"name": {"id": "sheep"}, "transport": "TRANSPORT_HTTP",       # the server it serves
                                   "url": "https://mcp.example/mcp"}
     assert sheep["signIn"] == {"per": "PER_PERSON"} and sheep["adds"] == ["ADDS_MCP"]       # each person's own
     assert "links" not in blender
@@ -79,21 +79,22 @@ def test_the_list(env, monkeypatch):  # noqa: F811
                            {"id": "sheep", "version": "0.1.0", "state": "running"}]}
     c.post("/api/agent/heartbeat", json={"info": info}, headers=mac)
     now = listed(c, james)
-    node = now["blender"]["nodes"][0]["node"]["value"]
-    assert node.startswith("node_")
+    node = now["blender"]["nodes"][0]["node"]["id"]
+    studio = now["blender"]["nodes"][0]["machine"]
+    assert node.startswith("node_") and studio["name"] == "studio" and studio["id"].startswith("machine_")
     assert now["blender"]["state"] == "STATE_READY"
     status = {"installed": True, "gpu_users": [{"name": "DaVinci Resolve"}]}
-    assert now["blender"]["nodes"] == [{"node": {"value": node}, "machine": {"value": "studio"}, "via": "VIA_HEARTBEAT",
+    assert now["blender"]["nodes"] == [{"node": {"id": node}, "machine": studio, "via": "VIA_HEARTBEAT",
                                         "version": "0.1.0", "state": "running", "status": status,
                                         "events": {"blender.status": status}}]
     assert now["resolve"]["state"] == "STATE_READY" and now["resolve"]["nodes"][0]["status"]["project"] == "Loft Video"
-    assert now["sheep"]["state"] == "STATE_NEEDS_SIGN_IN" and now["sheep"]["nodes"][0]["machine"] == {"value": "studio"}
+    assert now["sheep"]["state"] == "STATE_NEEDS_SIGN_IN" and now["sheep"]["nodes"][0]["machine"] == studio
 
     monkeypatch.setenv("MB_GITHUB_WEBHOOK_SECRET", "s")
     assert listed(c, james)["github"]["github"]["connected"]
     ch = channel_id(c, env["james"], "general")
     ok(c.post(f"{WS}/github/follows", json={"follow": {"repo": "jamescalam/message-board",
-                                                         "channel": {"value": f"ch_{ch}"}}}, headers=james), 201)
+                                                         "channel": {"id": f"ch_{ch}"}}}, headers=james), 201)
     gh = listed(c, james)["github"]
     assert gh["state"] == "STATE_READY" and gh["signIn"]["signedIn"]
     assert gh["github"]["follows"][0]["repo"] == "jamescalam/message-board"

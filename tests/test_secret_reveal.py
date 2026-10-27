@@ -36,7 +36,7 @@ def a_machine(core, name):
     assert c.put("/api/agent/machine-key", headers=token,
                  json={"machine": name, "public_key": public}).status_code == 200
     fp = next(m["fingerprint"] for m in c.get("/v1/workspaces/ws_1/machines", headers=core["james"]).json()["machines"]
-              if m["name"] == {"value": name})
+              if m["name"] == name)
     r = c.post(f"/v1/workspaces/ws_1/machines/{name}:approve", headers=core["james"], json={"fingerprint": fp})
     assert r.status_code == 200, r.text
     return token
@@ -50,16 +50,17 @@ def vault(core):
     tokens = {m: a_machine(core, m) for m in ("studio", "laptop", "nixos")}
     made = c.post(f"/v1/workspaces/ws_1/secrets/{NAME}/versions", headers=james, json={})
     assert made.status_code == 201, made.text
-    version = made.json()["secretVersion"]["id"]["value"]
-    seals = [{"machine": {"value": m}, "sealed": f"sealed-for-{m}"} for m in ("studio", "laptop")]
+    version = made.json()["secretVersion"]["id"]
+    seals = [{"machine": {"name": m}, "sealed": f"sealed-for-{m}"} for m in ("studio", "laptop")]
     r = c.post(f"/v1/workspaces/ws_1/secrets/{NAME}/versions/{version}:seal", headers=james, json={"seals": seals})
     assert r.status_code == 200, r.text
     k, public = device_key()
-    r = c.post("/v1/me/devices", headers=james, json={"device": {"name": "iPhone", "key": public, "kind": "KIND_MOBILE"}})
+    r = c.post("/v1/me/devices", headers=james, json={"device": {"label": "iPhone", "key": public, "kind": "KIND_MOBILE"}})
     assert r.status_code == 201, r.text
     fp = r.json()["device"]["fingerprint"]
     pin(c, core["mac"], fp)
-    return {**core, "tokens": tokens, "k": k, "fp": fp, "secret": int(version[4:])}
+    ids = {m["name"]: m["id"] for m in c.get("/v1/workspaces/ws_1/machines", headers=james).json()["machines"]}
+    return {**core, "tokens": tokens, "k": k, "fp": fp, "secret": int(version[4:]), "machines": ids}
 
 
 def signed(v, **over):
@@ -71,9 +72,9 @@ def reveal(v, body, who=None, name=NAME):
     return v["c"].post(f"/v1/workspaces/ws_1/secrets/{name}:reveal", headers=who or v["james"], json={"signed": body})
 
 
-def came(machine: str) -> dict:
+def came(v, machine: str) -> dict:
     """RevealSecret's answer from `machine`'s node, its seal as it sent it."""
-    return {"sealed": "sealed-to-the-app", "machine": {"value": machine}}
+    return {"sealed": "sealed-to-the-app", "machine": {"id": v["machines"][machine], "name": machine}}
 
 
 def in_background(fn):
@@ -104,13 +105,14 @@ def test_an_online_holder_opens_it_and_seals_it_to_the_app(vault):
         t.join(15)
         r = out["r"]
         assert r.status_code == 200, r.text
-        assert r.json() == came("laptop")
+        assert r.json() == came(v, "laptop")
         assert reveal(v, body).status_code == 400                       # the same signature again: its nonce is spent
     got = c.get(f"/v1/workspaces/ws_1/secrets/{NAME}", headers=james).json()
-    log, people = got["secret"]["log"], {m["id"]["value"]: m["handle"] for m in got["linked"]["members"]}
+    log, people = got["secret"]["log"], {m["id"]: m["handle"] for m in got["linked"]["members"]}
     assert {k: log[0][k] for k in ("action", "version", "machine", "detail")} == {
-        "action": "ACTION_REVEALED", "version": 1, "machine": {"value": "laptop"}, "detail": v["fp"]}
-    assert people[log[0]["by"]["value"]] == "james"
+        "action": "ACTION_REVEALED", "version": 1, "machine": {"id": v["machines"]["laptop"], "name": "laptop"},
+        "detail": v["fp"]}
+    assert people[log[0]["by"]["id"]] == "james"
     [a] = rows(v, "SELECT target, detail FROM audit WHERE action = 'secret.reveal'")
     assert a["target"] == NAME and json.loads(a["detail"]) == {"machine": "laptop", "version": 1, "device": v["fp"]}
     # what passed through isn't kept: the job keeps what it was for
@@ -129,7 +131,7 @@ def test_each_holder_gets_its_own_seal(vault):
         assert cmd["machine"] == "studio" and cmd["params"]["sealed"] == "sealed-for-studio"
         answer(studio, cmd, {"status": "done", "result": {"sealed": "from-studio"}})
         t.join(15)
-        assert out["r"].json() == {"sealed": "from-studio", "machine": {"value": "studio"}}
+        assert out["r"].json() == {"sealed": "from-studio", "machine": {"id": v["machines"]["studio"], "name": "studio"}}
 
 
 def test_no_holder_online_is_a_conflict(vault):
@@ -246,7 +248,7 @@ def test_a_reveal_is_cores_own_job(vault):
         assert forged.status_code == 404
         answer(laptop, cmd, {"status": "done", "result": {"sealed": "sealed-to-the-app"}})
         t.join(15)
-        assert out["r"].json() == came("laptop")
+        assert out["r"].json() == came(v, "laptop")
 
 
 def test_the_spec_names_what_the_apps_generate_from(core):

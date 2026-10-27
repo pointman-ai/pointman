@@ -37,7 +37,7 @@ def test_the_node_and_core_sign_an_account_in_together(env):  # noqa: F811
                                                                   "result": result})
 
     # the app starts it; the node's job gives the extension's link back to the app
-    sid = start(c, app, "rota", ["studio"], form="account", label="Work").json()["signIn"]["id"]["value"]
+    sid = start(c, app, "rota", ["studio"], form="account", label="Work").json()["signIn"]["id"]
     req = take("credential.sign_in")
     assert req["params"]["person"] == "james"
     finish(req, "done", "Open the link and sign in for rota.work",
@@ -82,7 +82,7 @@ def test_a_sign_in_that_waits_finishes_once_the_page_says_yes(env):  # noqa: F81
     app = app_token(env["data"], "james", "iphone")
     gh = json.dumps({"kind": "env", "vars": {"GH_TOKEN": "gho_" + "g" * 36}})
 
-    sid = start(c, app, "github", ["studio"], form="account", label="work").json()["signIn"]["id"]["value"]
+    sid = start(c, app, "github", ["studio"], form="account", label="work").json()["signIn"]["id"]
     req = node.ask("POST", "/v1/node/requests/claim", json={"kinds": ["credential.sign_in"], "machine": "studio"})
     node.ask("PATCH", f"/v1/node/requests/{req['id']}", json={
         "status": "done", "message": "Open the link and sign in for github.work",

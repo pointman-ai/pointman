@@ -28,20 +28,20 @@ def test_github_connected_through_the_typed_routes(made):  # noqa: F811
     assert back.status_code == 200, back.text
     (inst,) = c.get(f"{NEXT}/github/installations", headers=james).json()["installations"]
     assert (inst["id"], inst["account"], inst["accountKind"], inst["repos"]) == (
-        {"value": "ghi_77"}, "pointman-ai", "ACCOUNT_KIND_ORGANIZATION", "REPOS_SELECTED")
+        {"id": "ghi_77"}, "pointman-ai", "ACCOUNT_KIND_ORGANIZATION", "REPOS_SELECTED")
 
     # the repos it covers, and a channel following one
     general = channel_id(c, made["env"]["james"], "general")
     (repo,) = c.get(f"{NEXT}/github/repos", headers=scene).json()["repos"]
     assert (repo["repo"], repo["private"], repo["account"]) == (REPO, True, "pointman-ai") and "followedIn" not in repo
-    r = c.post(f"{NEXT}/github/follows", headers=james, json={"follow": {"repo": REPO, "channel": {"value": f"ch_{general}"}}})
+    r = c.post(f"{NEXT}/github/follows", headers=james, json={"follow": {"repo": REPO, "channel": {"id": f"ch_{general}"}}})
     assert r.status_code == 201, r.text
     follow = r.json()["follow"]
-    assert follow["id"]["value"].startswith("ghf_") and follow["repo"] == REPO and follow["createdAt"].endswith("Z")
+    assert follow["id"].startswith("ghf_") and follow["repo"] == REPO and follow["createdAt"].endswith("Z")
     assert c.get(f"{NEXT}/github/follows", headers=james).json()["follows"] == [follow]
-    assert c.get(f"{NEXT}/github/repos", headers=james).json()["repos"][0]["followedIn"] == [{"value": f"ch_{general}"}]
+    assert c.get(f"{NEXT}/github/repos", headers=james).json()["repos"][0]["followedIn"] == [{"id": f"ch_{general}"}]
     r = c.post(f"{NEXT}/github/follows", headers=james, json={"follow": {"repo": "pointman-ai/elsewhere",
-                                                                         "channel": {"value": f"ch_{general}"}}})
+                                                                         "channel": {"id": f"ch_{general}"}}})
     assert r.status_code == 400 and "doesn't include pointman-ai/elsewhere" in r.text, r.text   # (not the App's)
     assert c.delete(f"{NEXT}/github/follows/{follow['id']['value']}", headers=james).status_code == 200
     assert c.get(f"{NEXT}/github/follows", headers=james).json() == {"linked": {}}
@@ -68,8 +68,8 @@ def test_the_app_offered_once_and_a_repo_renamed(env, fake):  # noqa: F811
     assert "app" not in c.get("/v1/github", headers=james).json()["github"]
     r = c.post(f"{NEXT}/github/apps:offer", headers=james, json={"org": "pointman-ai"})
     assert r.status_code == 200, r.text
-    thread = r.json()["thread"]["value"]
-    assert r.json()["sentTo"]["value"].startswith("mem_") and thread.startswith("thr_")
+    thread = r.json()["thread"]["id"]
+    assert r.json()["sentTo"]["id"].startswith("mem_") and thread.startswith("thr_")
     assert c.get(f"{NEXT}/threads/{thread}", headers=james).json()["thread"]["title"] == "Create the GitHub App"
     assert c.post(f"{NEXT}/github/apps:offer", headers=james, json={"org": "pointman-ai"}).status_code == 409
     assert c.post(f"{NEXT}/github/apps:offer", headers=james, json={"org": "../x"}).status_code == 422
