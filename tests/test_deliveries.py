@@ -4,7 +4,6 @@ an asset version, held on the machines when it came directly, and a post naming 
 faked by PATCHing their jobs, as a node's token does."""
 
 import hashlib
-import re
 
 import pytest
 from fastapi.testclient import TestClient
