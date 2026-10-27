@@ -58,7 +58,7 @@ def register(conn, handle: str, machine: str | None) -> None:
 
 def jobs(conn) -> list[dict]:
     return [{**dict(r), "params": db.loads(r["params"], {}), "result": db.loads(r["result"])}
-            for r in conn.execute("SELECT * FROM requests WHERE kind LIKE 'file.%' ORDER BY id")]
+            for r in conn.execute("SELECT *, (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE kind LIKE 'file.%' ORDER BY id")]
 
 
 def finish(c, headers, job_id: int, status: str = "done", message: str | None = None, **result):

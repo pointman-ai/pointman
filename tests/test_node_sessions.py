@@ -689,7 +689,7 @@ def approved_key(conn, machine="nixos", key=NIXOS_KEY):
 
 def jobs(conn) -> list[dict]:
     return [{**dict(r), "params": db.loads(r["params"], {}), "result": db.loads(r["result"])}
-            for r in conn.execute("SELECT * FROM requests WHERE kind = 'agents.move' ORDER BY id")]
+            for r in conn.execute("SELECT *, (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE kind = 'agents.move' ORDER BY id")]
 
 
 # where studio's node offers a sealed conversation: its iroh endpoint (node/src/moveoffer.rs)
@@ -857,7 +857,7 @@ def test_a_failed_second_job_resumes_the_agent_where_it_was(core):
         ("spark-triage", "S-spark", "/Users/j/spark", j2, False)
     assert "to" not in p and "conversation" not in p                   # a move within studio
     finish(c, nixos, j2, "failed")                                      # told again: no second job 3
-    job = conn.execute("SELECT * FROM requests WHERE id = ?", (j2,)).fetchone()
+    job = conn.execute("SELECT *, (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE id = ?", (j2,)).fetchone()
     agent_moves._back(conn, job, db.loads(job["params"], {}))           # nor when it's asked for again
     assert len([j for j in jobs(conn) if j["params"].get("back_from") == j2]) == 1
 

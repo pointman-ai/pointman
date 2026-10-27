@@ -94,7 +94,7 @@ def person(core, handle, **more) -> dict:
 
 def jobs(core, kind) -> list[dict]:
     return [{**r, "params": json.loads(r["params"])}
-            for r in sql(core, "SELECT * FROM requests WHERE kind = ? ORDER BY id", (kind,))]
+            for r in sql(core, "SELECT *, (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE kind = ? ORDER BY id", (kind,))]
 
 
 def live(core, thr=None, who="james") -> dict:

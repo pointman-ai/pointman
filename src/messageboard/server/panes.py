@@ -231,12 +231,13 @@ def save_snapshot(conn, member_id: int, key: str, fmt: str, title: str | None, c
                  (member_id, key, fmt, title, text, as_of))
 
 
-def queue(conn, params: dict, machine: str, p, workspace_id: int) -> int:
+def queue(conn, params: dict, machine: str, p, workspace_id: int, number: int | None = None) -> int:
+    """A pane's job for its machine's node (`number`: the machine's, when the caller has it already)."""
     t = db.now()
     return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
                                                  created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                         (OPEN_KIND, json.dumps(jobparams.params(OPEN_KIND, params)), p.handle, p.member_id,
-                         names.machine_number(conn, machine), workspace_id, t, t)).fetchone()[0]
+                         number or names.machine_number(conn, machine), workspace_id, t, t)).fetchone()[0]
 
 
 def open_pane(conn, *, p, workspace_id: int, machine: str, extension: str, pane: str, target: dict, context: dict,
@@ -269,17 +270,17 @@ def open_panes(conn, *, p, workspace_id: int, machines: list[str], extension: st
             raise Refused(429, "rate_limited", f"at most {OPEN_PER_PERSON} panes open at once{more}: close one")
         for machine in machines:
             key = key_of(extension, pane, target, machine if each else None)
+            number = names.machine_number(conn, machine)
             pid, = conn.execute("""INSERT INTO panes (workspace_id, member_id, opened_by, machine_id, extension, pane,
                                                       target, key, opened_at, token_id, format, group_of)
                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                                (workspace_id, p.member_id, opened_by, names.machine_number(conn, machine), extension,
-                                 pane, compact(target), key,
+                                (workspace_id, p.member_id, opened_by, number, extension, pane, compact(target), key,
                                  t, p.token_id, fmt, out[0][0] if out else None)).fetchone()
             params = {"pane": f"pane_{pid}", **({"call": call} if call else {"extension": extension, "open": pane}),
                       "target": target, "context": context, "viewer": {"person": p.handle}}
             if sealed:
                 params |= {k: sealed[k] for k in ("sealed_key", "open_id", "signed")}
-            rid = queue(conn, params, machine, p, workspace_id)
+            rid = queue(conn, params, machine, p, workspace_id, number)
             conn.execute("UPDATE panes SET request_id = ? WHERE id = ?", (rid, pid))
             audit.by(conn, p, "pane.opened", f"pane_{pid}", {"machine": machine, "extension": extension, "pane": pane}
                      | ({"call": call} if call else {})

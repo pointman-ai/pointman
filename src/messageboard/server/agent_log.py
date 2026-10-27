@@ -70,13 +70,13 @@ def panel(conn, workspace_id: int, since: float, days: int, tz: timezone) -> dic
 
 def agent_events(conn, workspace_id: int, start: float, end: float) -> list[dict]:
     """Agents arriving, leaving and renamed between start and end, newest first."""
-    names = {}
+    seen = {}
 
     def handle(member_id):
-        if member_id not in names:
+        if member_id not in seen:
             row = conn.execute("SELECT handle FROM members WHERE id = ?", (member_id,)).fetchone()
-            names[member_id] = row[0] if row else None
-        return names[member_id]
+            seen[member_id] = row[0] if row else None
+        return seen[member_id]
 
     out, logged = [], set()
     for r in conn.execute(f"""SELECT at, member_id, action, target, detail FROM audit WHERE workspace_id = ?

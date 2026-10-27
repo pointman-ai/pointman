@@ -73,7 +73,7 @@ def test_a_node_starts_an_agents_live_session_in_a_call(world):
     james_id = kept(data, "SELECT id FROM members WHERE handle = 'james'")
     conn = db.connect(data / "board.db")
     try:
-        run = dict(conn.execute("SELECT * FROM agent_runs WHERE id = ?", (got["run_id"],)).fetchone())
+        run = dict(conn.execute("SELECT *, (SELECT name FROM machines WHERE id = agent_runs.machine_id) AS machine FROM agent_runs WHERE id = ?", (got["run_id"],)).fetchone())
     finally:
         conn.close()
     assert (run["status"], run["channel_id"], run["thread_id"], run["trigger_message_id"], run["session_id"]) == \
