@@ -508,7 +508,7 @@ class StandInNode:
             self._stderr.append(f"[{method}, not its message] {e}\n")
             return
         if method.startswith("pane."):
-            view = self._panes.get(msg.pane.value if msg.pane else "")
+            view = self._panes.get(msg.pane.id if msg.pane else "")
             if view is not None:
                 view._took(method, msg)
             return

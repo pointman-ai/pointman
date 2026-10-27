@@ -8,7 +8,7 @@ from __future__ import annotations
 from google.protobuf import json_format, struct_pb2
 from pydantic import ValidationError
 
-from pointman.v1 import agents_pb2, agents_service_pb2 as svc, ids_pb2, people_pb2
+from pointman.v1 import agents_pb2, agents_service_pb2 as svc, refs_pb2, people_pb2
 
 from ..server.v1 import agents as v1_agents
 from ..server.v1.common import ApiError, decode, encode, not_found
@@ -105,18 +105,18 @@ def member_ids(c, handles) -> dict[str, str]:
     return {h: encode("member", n) for h, n in members_by_handle(c, handles).items()}
 
 
-def member_id(c, handle: str | None) -> ids_pb2.MemberId | None:
+def member_id(c, handle: str | None) -> refs_pb2.MemberRef | None:
     if not handle:
         return None
     got = member_ids(c, [handle]).get(handle.lstrip("@").lower())
-    return ids_pb2.MemberId(value=got) if got else None
+    return refs_pb2.MemberRef(id=got) if got else None
 
 
 def handle_of(c, ref: people_pb2.MemberRef, what: str = "agent") -> str:
     """A MemberRef as the handle /v1's routes take."""
     if ref.WhichOneof("kind") == "handle":
         return ref.handle.lstrip("@").lower()
-    row = c.execute("SELECT handle FROM members WHERE id = ?", (decode("member", ref.id.value),)).fetchone()
+    row = c.execute("SELECT handle FROM members WHERE id = ?", (decode("member", ref.id),)).fetchone()
     if row is None:
         raise not_found(what)
     return row["handle"]
@@ -129,14 +129,14 @@ TOOLS = {"board": agents_pb2.Agent.TOOLS_BOARD, "all": agents_pb2.Agent.TOOLS_AL
 
 def agent_pb(c, a) -> agents_pb2.Agent:
     """Today's AgentOut as an Agent."""
-    out = agents_pb2.Agent(id=ids_pb2.MemberId(value=a.id), handle=a.handle, name=a.name,
+    out = agents_pb2.Agent(id=a.id, handle=a.handle, name=a.name,
                            client=enum(agents_pb2.Client, a.client), tools=TOOLS.get(a.mcp, 0), resident=a.resident,
-                           behaviors=[ids_pb2.ExtensionId(value=b) for b in a.behaviors], mcp_servers=a.mcp_servers,
+                           behaviors=[refs_pb2.ExtensionRef(id=b) for b in a.behaviors], mcp_servers=a.mcp_servers,
                            permissions=a.permissions, voice_speed=a.voice_speed,
                            source=enum(agents_pb2.Agent.Source, a.source), wakes=a.wakes)
     put(out, "description", a.description)
     if a.machine:
-        out.machine.value = a.machine
+        out.machine.name = a.machine
     put(out, "folder", a.folder)
     put(out, "model", a.model)
     if a.limits.max_minutes is not None:
@@ -145,7 +145,7 @@ def agent_pb(c, a) -> agents_pb2.Agent:
     if a.limits.max_runs_per_hour is not None:
         out.limits.max_runs_per_hour = int(a.limits.max_runs_per_hour)
     if a.profile:
-        out.profile.value = a.profile
+        out.profile.id = a.profile
     put(out, "notes", a.notes)
     put(out, "voice", a.voice)
     put(out, "updated_at", stamp(a.updated_at))
@@ -166,14 +166,14 @@ def GetAgent(req: svc.GetAgentRequest, x: Call) -> svc.GetAgentResponse:
 
 # the settings an update may change, by the .proto's name: /v1's name for each, and its value from the typed one
 SETTINGS = {
-    "machine": ("machine", lambda m: m.machine.value if m.HasField("machine") else None),
+    "machine": ("machine", lambda m: m.machine.name if m.HasField("machine") else None),
     "folder": ("folder", lambda m: m.folder if m.HasField("folder") else None),
     "client": ("client", lambda m: word(agents_pb2.Client, m.client) if m.HasField("client") else None),
     "model": ("model", lambda m: m.model if m.HasField("model") else None),
     "tools": ("mcp", lambda m: word(agents_pb2.Agent.Tools, m.tools) if m.HasField("tools") else None),
     "resident": ("resident", lambda m: m.resident if m.HasField("resident") else None),
     "permissions": ("permissions", lambda m: list(m.permissions)),
-    "profile": ("profile", lambda m: m.profile.value if m.HasField("profile") else None),
+    "profile": ("profile", lambda m: m.profile.id if m.HasField("profile") else None),
     "notes": ("notes", lambda m: m.notes if m.HasField("notes") else None),
     "voice": ("voice", lambda m: m.voice if m.HasField("voice") else None),
     "voice_speed": ("voice_speed", lambda m: m.voice_speed if m.HasField("voice_speed") else None),
@@ -235,7 +235,7 @@ def UpdateAgent(req: svc.UpdateAgentRequest, x: Call) -> svc.UpdateAgentResponse
 
 
 def RegisterAgent(req: svc.RegisterAgentRequest, x: Call) -> svc.RegisterAgentResponse:
-    b = body(AgentRegistration, machine=req.machine.value, folder=req.folder,
+    b = body(AgentRegistration, machine=req.machine.name, folder=req.folder,
              client=word(agents_pb2.Client, req.client) if req.HasField("client") else None,
              model=req.model if req.HasField("model") else None,
              resident=req.resident if req.HasField("resident") else None,
@@ -246,8 +246,8 @@ def RegisterAgent(req: svc.RegisterAgentRequest, x: Call) -> svc.RegisterAgentRe
 
 def MoveAgent(req: svc.MoveAgentRequest, x: Call) -> svc.MoveAgentResponse:
     from .jobs import job_pb
-    b = body(AgentMove, **{"from": req.from_machine.value if req.HasField("from_machine") else None,
-                           "to": req.to_machine.value if req.HasField("to_machine") else None,
+    b = body(AgentMove, **{"from": req.from_machine.name if req.HasField("from_machine") else None,
+                           "to": req.to_machine.name if req.HasField("to_machine") else None,
                            "folder": req.folder if req.HasField("folder") else None, "dry_run": req.dry_run,
                            "signed": json_format.MessageToDict(req.signed) if req.HasField("signed") else None})
     j = job_pb(x.c, v1_agents.move_agent(handle_of(x.c, req.agent), b, x.request, w=x.w, p=x.p, c=x.c))
@@ -260,7 +260,7 @@ def GetAgentSession(req: svc.GetAgentSessionRequest, x: Call) -> svc.GetAgentSes
     put(out, "session_id", s.session_id)
     put(out, "folder", s.folder)
     if s.machine:
-        out.machine.value = s.machine
+        out.machine.name = s.machine
     put(out, "open", s.open)
     return svc.GetAgentSessionResponse(session=out, linked=linked(x, out))
 
@@ -269,9 +269,9 @@ def ListUnregisteredAgents(req: svc.ListUnregisteredAgentsRequest, x: Call) -> s
     got, nxt = page(v1_agents.unregistered_agents(w=x.w, p=x.p, c=x.c), req.page, key=lambda a: a.id)
     out = svc.ListUnregisteredAgentsResponse()
     for a in got:
-        u = out.agents.add(id=ids_pb2.MemberId(value=a.id), handle=a.handle, session=a.session, open=a.open)
+        u = out.agents.add(id=a.id, handle=a.handle, session=a.session, open=a.open)
         if a.machine:
-            u.machine.value = a.machine
+            u.machine.name = a.machine
         put(u, "folder", a.folder)
         put(u, "last_post_at", stamp(a.last_post_at))
         put(u, "renamed_at", stamp(a.renamed_at))
@@ -297,13 +297,13 @@ def items_of(c, rows) -> dict:
 
 def run_pb(c, r, known: dict | None = None) -> agents_pb2.Run:
     """Today's RunOut as a Run."""
-    out = agents_pb2.Run(id=ids_pb2.RunId(value=r.id), agent=ids_pb2.MemberId(value=r.agent.id),
-                         state=enum(agents_pb2.Run.State, r.status), channel=ids_pb2.ChannelId(value=r.channel),
+    out = agents_pb2.Run(id=r.id, agent=refs_pb2.MemberRef(id=r.agent.id),
+                         state=enum(agents_pb2.Run.State, r.status), channel=refs_pb2.ChannelRef(id=r.channel),
                          started_at=stamp(r.started_at))
     if r.thread:
-        out.thread.value = r.thread
+        out.thread.id = r.thread
     if r.trigger:
-        out.trigger.value = r.trigger
+        out.trigger.id = r.trigger
     put(out, "finished_at", stamp(r.finished_at))
     for f in ("activity", "steps", "summary", "error", "cost_usd"):
         put(out, f, getattr(r, f))
@@ -314,7 +314,7 @@ def run_pb(c, r, known: dict | None = None) -> agents_pb2.Run:
 
 def ListRuns(req: svc.ListRunsRequest, x: Call) -> svc.ListRunsResponse:
     limit = min(max(req.page.limit if req.page.HasField("limit") else 30, 1), 100)
-    got = v1_agents.list_runs(active=req.active, channel=req.channel.value if req.HasField("channel") else None,
+    got = v1_agents.list_runs(active=req.active, channel=req.channel.id if req.HasField("channel") else None,
                               agent=handle_of(x.c, req.agent) if req.HasField("agent") else None,
                               after=req.page.after if req.page.HasField("after") else None, limit=limit,
                               since=req.since.ToJsonString() if req.HasField("since") else None,
@@ -325,17 +325,17 @@ def ListRuns(req: svc.ListRunsRequest, x: Call) -> svc.ListRunsResponse:
 
 
 def GetRun(req: svc.GetRunRequest, x: Call) -> svc.GetRunResponse:
-    run = run_pb(x.c, v1_agents.get_run(req.run.value, w=x.w, p=x.p, c=x.c))
+    run = run_pb(x.c, v1_agents.get_run(req.run.id, w=x.w, p=x.p, c=x.c))
     return svc.GetRunResponse(run=run, linked=linked(x, run))
 
 
 def StopRun(req: svc.StopRunRequest, x: Call) -> svc.StopRunResponse:
-    run = run_pb(x.c, v1_agents.stop_run(req.run.value, w=x.w, p=x.p, c=x.c))
+    run = run_pb(x.c, v1_agents.stop_run(req.run.id, w=x.w, p=x.p, c=x.c))
     return svc.StopRunResponse(run=run, linked=linked(x, run))
 
 
 def ListRunActivity(req: svc.ListRunActivityRequest, x: Call) -> svc.ListRunActivityResponse:
-    got, nxt = page(v1_agents.run_activity(req.run.value, w=x.w, p=x.p, c=x.c), req.page)
+    got, nxt = page(v1_agents.run_activity(req.run.id, w=x.w, p=x.p, c=x.c), req.page)
     out = svc.ListRunActivityResponse()
     for a in got:
         put(out.activity.add(at=stamp(a.at), activity=a.activity), "steps", a.steps)
@@ -345,16 +345,16 @@ def ListRunActivity(req: svc.ListRunActivityRequest, x: Call) -> svc.ListRunActi
 # ---------------------------------------------------------------- at work, and available
 
 def at_work_pb(c, a, known: dict | None = None) -> agents_pb2.AtWork:
-    out = agents_pb2.AtWork(agent=ids_pb2.MemberId(value=a.agent.id), how=enum(agents_pb2.AtWork.How, a.how),
+    out = agents_pb2.AtWork(agent=refs_pb2.MemberRef(id=a.agent.id), how=enum(agents_pb2.AtWork.How, a.how),
                             state=enum(agents_pb2.AtWork.State, a.state))
     if a.machine:
-        out.machine.value = a.machine
+        out.machine.name = a.machine
     if a.run:
-        out.run.value = a.run
+        out.run.id = a.run
     if a.channel:
-        out.channel.value = a.channel
+        out.channel.id = a.channel
     if a.thread:
-        out.thread.value = a.thread
+        out.thread.id = a.thread
     put(out, "activity", a.activity)
     put(out, "since", stamp(a.since))
     put(out, "active_at", stamp(a.active_at))
@@ -380,17 +380,17 @@ def GetAtWork(req: svc.GetAtWorkRequest, x: Call) -> svc.GetAtWorkResponse:
 def available_pb(a) -> agents_pb2.Available:
     """Today's AvailableOut as an Available (GetThread's include_available too), with whether its account is out of
     usage and until when (its `limited`, board.available_members' read of unheard.limits)."""
-    m = agents_pb2.Available(member=ids_pb2.MemberId(value=a.member.id), status=enum(agents_pb2.Available.Status, a.status),
+    m = agents_pb2.Available(member=refs_pb2.MemberRef(id=a.member.id), status=enum(agents_pb2.Available.Status, a.status),
                              score=a.score)
     for f in ("registered", "activity", "description"):
         put(m, f, getattr(a, f))
     if a.machine:
-        m.machine.value = a.machine
+        m.machine.name = a.machine
     for f in ("last_active_at", "in_thread_at", "in_channel_at"):
         put(m, f, stamp(getattr(a, f)))
     if a.last_post is not None:
-        m.last_post.channel.value = a.last_post.channel
-        m.last_post.thread.value = a.last_post.thread
+        m.last_post.channel.id = a.last_post.channel
+        m.last_post.thread.id = a.last_post.thread
         put(m.last_post, "at", stamp(a.last_post.at))
     if a.limited is not None:
         m.out_of_usage = True
@@ -399,8 +399,8 @@ def available_pb(a) -> agents_pb2.Available:
 
 
 def ListAvailable(req: svc.ListAvailableRequest, x: Call) -> svc.ListAvailableResponse:
-    got, nxt = page(v1_agents.list_available(thread=req.thread.value if req.HasField("thread") else None,
-                                             channel=req.channel.value if req.HasField("channel") else None,
+    got, nxt = page(v1_agents.list_available(thread=req.thread.id if req.HasField("thread") else None,
+                                             channel=req.channel.id if req.HasField("channel") else None,
                                              w=x.w, p=x.p, c=x.c), req.page, key=lambda a: a.member.id)
     out = svc.ListAvailableResponse(available=[available_pb(a) for a in got])
     out.linked.CopyFrom(linked(x, *out.available))

@@ -33,7 +33,7 @@ from datetime import datetime, timedelta, timezone
 import protovalidate
 from google.protobuf import duration_pb2, json_format, struct_pb2, timestamp_pb2
 
-from pointman.v1 import blocks_pb2, ids_pb2, panes_pb2, people_pb2, signed_pb2, terminals_pb2
+from pointman.v1 import blocks_pb2, refs_pb2, panes_pb2, people_pb2, signed_pb2, terminals_pb2
 from pointman.v1 import stream_pb2 as S
 
 from . import jobparams
@@ -47,7 +47,7 @@ FORMATS = {"blocks": panes_pb2.PANE_FORMAT_BLOCKS, "board": panes_pb2.PANE_FORMA
 FORMAT_WORDS = {v: k for k, v in FORMATS.items()}
 MODES = {"read": terminals_pb2.Terminal.DRIVER_MODE_READ, "type": terminals_pb2.Terminal.DRIVER_MODE_TYPE}
 MODE_WORDS = {v: k for k, v in MODES.items()}
-CONTEXT_IDS = {"thread": ids_pb2.ThreadId, "post": ids_pb2.PostId, "file": ids_pb2.FileId}
+CONTEXT_IDS = {"thread": refs_pb2.ThreadRef, "post": refs_pb2.PostRef, "file": refs_pb2.FileRef}
 
 
 class Bad(Exception):
@@ -219,7 +219,7 @@ def frame_pb(d) -> Frame | None:
 def _offer(d: dict) -> S.NodeOffer:
     out = S.NodeOffer(kinds=[_str(k, "kinds") for k in _list(d.get("kinds"), "kinds")])
     for e in _list(d.get("extensions"), "extensions"):
-        x = out.extensions.add(id=ids_pb2.ExtensionId(value=_str(e["id"], "extensions.id")))
+        x = out.extensions.add(id=_str(e["id"], "extensions.id"))
         for k in ("version", "state"):
             if e.get(k) is not None:
                 setattr(x, k, _str(e[k], f"extensions.{k}"))
@@ -237,12 +237,12 @@ def _hello(d: dict) -> Frame:
         h = S.AppHelloFrame(protocol=_int(d["protocol"], "protocol"), app=_str(d.get("app") or "", "app"),
                             version=_str(d.get("version") or "", "version"))
         if d.get("after") is not None:
-            h.after.value = _str(d["after"], "after")
+            h.after.id = _str(d["after"], "after")
         return Frame(app_hello=h)
     h = S.NodeHelloFrame(protocol=_int(d["protocol"], "protocol"), node=_str(d.get("node") or "", "node"),
                          version=_str(d.get("version") or "", "version"), offer=_offer(d))
     if d.get("machine") is not None:
-        h.machine.value = _str(d["machine"], "machine")
+        h.machine.name = _str(d["machine"], "machine")
     for call in d.get("calls") or []:   # the calls it hosts now (VOICE-16)
         h.calls.add(value=_str(call, "calls"))
     return Frame(node_hello=h)
@@ -252,7 +252,7 @@ def _welcome(d: dict) -> Frame:
     if "app" in d:
         return Frame(app_welcome=S.AppWelcomeFrame(
             protocol=_int(d["protocol"], "protocol"), core=_str(d["core"], "core"), app=_str(d["app"], "app"),
-            cursor=ids_pb2.EventId(value=_str(d["cursor"], "cursor")), ping=_seconds(d["ping"], "ping"),
+            cursor=refs_pb2.EventRef(id=_str(d["cursor"], "cursor")), ping=_seconds(d["ping"], "ping"),
             keeps_shells=_bool(d.get("keeps_shells", False), "keeps_shells")))
     w = S.NodeWelcomeFrame(protocol=_int(d["protocol"], "protocol"), core=_str(d["core"], "core"),
                            node=_str(d["node"], "node"), ping=_seconds(d["ping"], "ping"))
@@ -284,10 +284,10 @@ def _command(d: dict) -> Frame:
     kind, params = _str(d["kind"], "kind"), d.get("params") or {}
     if not isinstance(params, dict):
         raise Bad("params: an object")
-    c = S.CommandFrame(id=_numbered(d["id"], ids_pb2.JobId, "job", "id"), kind=kind,
+    c = S.CommandFrame(id=_numbered(d["id"], refs_pb2.JobRef, "job", "id"), kind=kind,
                        params=jobparams.params_pb(kind, params))
     if d.get("machine") is not None:
-        c.machine.value = _str(d["machine"], "machine")
+        c.machine.name = _str(d["machine"], "machine")
     if d.get("created_at") is not None:
         c.created_at.CopyFrom(_time(d["created_at"], "created_at"))
     if d.get("created_by") is not None:
@@ -299,7 +299,7 @@ def _term_ctl(d: dict) -> Frame | None:
     op = d.get("op")
     out = TermCtl()
     if d.get("id") is not None:
-        out.id.value = _str(d["id"], "id")
+        out.id = _str(d["id"], "id")
     if op == "resize":
         out.resize.SetInParent()
         out.resize.cols, out.resize.rows = _int(d["cols"], "cols"), _int(d["rows"], "rows")
@@ -341,7 +341,7 @@ def _term_ctl(d: dict) -> Frame | None:
         out.resume.SetInParent()
         for c in _list(d.get("terminals"), "terminals"):
             try:                          # one that isn't a claim is passed over, as core passes it over
-                claim = TermCtl.Resume.Claim(id=ids_pb2.TerminalId(value=_str(c["id"], "terminals.id")),
+                claim = TermCtl.Resume.Claim(id=_str(c["id"], "terminals.id"),
                                              epoch=_int(c["epoch"], "terminals.epoch"))
             except (Bad, KeyError, TypeError, ValueError, AttributeError):
                 continue
@@ -355,7 +355,7 @@ def _term_ctl(d: dict) -> Frame | None:
 
 def _pane(d: dict) -> Frame | None:
     op = d.get("op")
-    out = Pane(id=ids_pb2.PaneId(value=_str(d["id"], "id")), seq=_int(d["seq"], "seq"))
+    out = Pane(id=_str(d["id"], "id"), seq=_int(d["seq"], "seq"))
     if op == "set":
         out.set.SetInParent()
         if "board" in d:
@@ -396,7 +396,7 @@ def _pane_ctl(d: dict) -> Frame | None:
     op = d.get("op")
     out = PaneCtl()
     if d.get("id") is not None:
-        out.id.value = _str(d["id"], "id")
+        out.id = _str(d["id"], "id")
     if op == "opened":
         o = out.opened
         o.format, o.title = FORMATS[d["format"]], _str(d.get("title") or "", "title")
@@ -472,13 +472,13 @@ def _pane_ctl(d: dict) -> Frame | None:
         out.resume.SetInParent()
         for c in _list(d.get("panes"), "panes"):
             try:                          # one that isn't a claim is passed over, as core passes it over
-                claim = PaneCtl.Resume.Claim(id=ids_pb2.PaneId(value=_str(c["id"], "panes.id")),
+                claim = PaneCtl.Resume.Claim(id=_str(c["id"], "panes.id"),
                                              target=_struct(c.get("target") or {}, "panes.target"),
                                              person=_handle(c["person"], "panes.person"))
                 if c.get("call"):   # a call's pane (VOICE-16): its call, in place of an extension and its pane
-                    claim.call.value = _str(c["call"], "panes.call")
+                    claim.call.id = _str(c["call"], "panes.call")
                 else:
-                    claim.extension.value = _str(c["extension"], "panes.extension")
+                    claim.extension.id = _str(c["extension"], "panes.extension")
                     claim.open = _str(c["open"], "panes.open")
                 if c.get("up") is not None:
                     claim.up = _int(c["up"], "panes.up")
@@ -515,7 +515,7 @@ def _call_relay(d: dict) -> Frame | None:
     op = d.get("op")
     if op not in RELAY_OPS:
         return None
-    out = Relay(call=ids_pb2.CallId(value=_str(d["call"], "call")), agent=_str(d["agent"], "agent"))
+    out = Relay(call=refs_pb2.CallRef(id=_str(d["call"], "call")), agent=_str(d["agent"], "agent"))
     if d.get("n"):
         out.n = _int(d["n"], "n")
     getattr(out, op).SetInParent()
@@ -532,7 +532,7 @@ def _call_relay(d: dict) -> Frame | None:
     elif op == "ack":
         out.ack.n = _int(d["acked"], "acked")
     elif op == "joined":
-        out.joined.live.value = _str(d["live"], "live")
+        out.joined.live.id = _str(d["live"], "live")
         if d.get("voice") is not None:
             out.joined.voice = _str(d["voice"], "voice")
         if d.get("voice_speed") is not None:
@@ -543,7 +543,7 @@ def _call_relay(d: dict) -> Frame | None:
     elif op == "look":
         out.look.id = _int(d["id"], "id")
         if d.get("share") is not None:
-            out.look.share.value = _str(d["share"], "share")
+            out.look.share.id = _str(d["share"], "share")
         if d.get("region") is not None:
             r = d["region"]
             if not isinstance(r, dict):
@@ -577,22 +577,22 @@ _IN = {
     "call": _call,
     "reply": _reply,
     "command": _command,
-    "cancel": lambda d: Frame(cancel=S.CancelFrame(id=_numbered(d["id"], ids_pb2.JobId, "job", "id"))),
+    "cancel": lambda d: Frame(cancel=S.CancelFrame(id=_numbered(d["id"], refs_pb2.JobRef, "job", "id"))),
     "update": lambda d: Frame(update=S.UpdateFrame(offer=_offer(d))),
     "error": lambda d: Frame(error=S.ErrorFrame(message=_str(d["error"], "error"))),
     "config": lambda d: Frame(config=S.ConfigFrame(version=_int(d["version"], "version"))),
     "themes": lambda d: Frame(themes=S.ThemesFrame(version=_int(d["version"], "version"))),
-    "gap": lambda d: Frame(gap=S.GapFrame(cursor=ids_pb2.EventId(value=_str(d["cursor"], "cursor")))),
-    "term": lambda d: Frame(term=S.TermFrame(id=ids_pb2.TerminalId(value=_str(d["id"], "id")),
+    "gap": lambda d: Frame(gap=S.GapFrame(cursor=refs_pb2.EventRef(id=_str(d["cursor"], "cursor")))),
+    "term": lambda d: Frame(term=S.TermFrame(id=_str(d["id"], "id"),
                                              seq=_int(d["seq"], "seq"), data=_bytes(d["data"], "data"))),
     "term_ctl": _term_ctl,
     "pane": _pane,
     "pane_ctl": _pane_ctl,
     "panes_held": lambda d: Frame(panes_held=S.PanesHeldFrame(
-        ids=[ids_pb2.PaneId(value=_str(i, "ids")) for i in _list(d.get("ids"), "ids")])),
+        ids=[refs_pb2.PaneRef(id=_str(i, "ids")) for i in _list(d.get("ids"), "ids")])),
     "traces_held": lambda d: Frame(traces_held=S.TracesHeldFrame(
-        runs=[ids_pb2.RunId(value=_str(i, "runs")) for i in _list(d.get("runs"), "runs")],
-        threads=[ids_pb2.ThreadId(value=_str(i, "threads")) for i in _list(d.get("threads"), "threads")])),
+        runs=[refs_pb2.RunRef(id=_str(i, "runs")) for i in _list(d.get("runs"), "runs")],
+        threads=[refs_pb2.ThreadRef(id=_str(i, "threads")) for i in _list(d.get("threads"), "threads")])),
     "call_relay": _call_relay,
 }
 
@@ -625,7 +625,7 @@ def frame_dict(f: Frame) -> dict | None:
 def _offer_out(o: S.NodeOffer) -> dict:
     exts = []
     for e in o.extensions:
-        x = {"id": e.id.value, "version": e.version, "state": e.state}
+        x = {"id": e.id, "version": e.version, "state": e.state}
         if e.today:
             x["today"] = [{"id": t.id, "title": t.title, "pane": t.pane, "target": as_json(t.target)} for t in e.today]
         exts.append(x)
@@ -636,7 +636,7 @@ def _offer_out(o: S.NodeOffer) -> dict:
 def _node_hello(h: S.NodeHelloFrame) -> dict:
     out = {"t": "hello", "protocol": h.protocol, "node": h.node}
     if h.HasField("machine"):
-        out["machine"] = h.machine.value
+        out["machine"] = h.machine.name
     if h.calls:
         out["calls"] = [c.value for c in h.calls]
     return {**out, "version": h.version, **_offer_out(h.offer)}
@@ -645,7 +645,7 @@ def _node_hello(h: S.NodeHelloFrame) -> dict:
 def _app_hello(h: S.AppHelloFrame) -> dict:
     out = {"t": "hello", "protocol": h.protocol, "kind": "app", "app": h.app, "version": h.version}
     if h.HasField("after"):
-        out["after"] = h.after.value
+        out["after"] = h.after.id
     return out
 
 
@@ -658,7 +658,7 @@ def _node_welcome(w: S.NodeWelcomeFrame) -> dict:
 
 
 def _app_welcome(w: S.AppWelcomeFrame) -> dict:
-    return {"t": "welcome", "protocol": w.protocol, "core": w.core, "app": w.app, "cursor": w.cursor.value,
+    return {"t": "welcome", "protocol": w.protocol, "core": w.core, "app": w.app, "cursor": w.cursor.id,
             "ping": _seconds_out(w.ping), "keeps_shells": w.keeps_shells}
 
 
@@ -672,7 +672,7 @@ def _call_out(c: S.CallFrame) -> dict:
 def _command_out(c: S.CommandFrame) -> dict:
     # as stream._command writes it: machine and created_by null when there's none
     return {"t": "command", "id": _number_of(c.id, "job"), "kind": c.kind, "params": jobparams.params_dict(c.params),
-            "machine": c.machine.value if c.HasField("machine") else None,
+            "machine": c.machine.name if c.HasField("machine") else None,
             "created_at": c.created_at.seconds + c.created_at.nanos / 1e9 if c.HasField("created_at") else None,
             "created_by": c.created_by.handle if c.HasField("created_by") else None}
 
@@ -681,7 +681,7 @@ def _term_ctl_out(f: S.TermCtlFrame) -> dict | None:
     op = f.WhichOneof("op")
     if op is None:
         return None
-    out: dict = {"t": "term_ctl", "id": f.id.value} if f.HasField("id") else {"t": "term_ctl"}
+    out: dict = {"t": "term_ctl", "id": f.id} if f.HasField("id") else {"t": "term_ctl"}
     out["op"] = op
     x = getattr(f, op)
     if op == "resize":
@@ -716,7 +716,7 @@ def _term_ctl_out(f: S.TermCtlFrame) -> dict | None:
         if x.HasField("screen"):
             out["screen"] = x.screen
     elif op == "resume":
-        out["terminals"] = [{"id": c.id.value, "epoch": c.epoch} for c in x.terminals]
+        out["terminals"] = [{"id": c.id, "epoch": c.epoch} for c in x.terminals]
     return out
 
 
@@ -724,7 +724,7 @@ def _pane_out(f: S.PaneFrame) -> dict | None:
     op = f.WhichOneof("op")
     if op is None:
         return None
-    out: dict = {"t": "pane", "id": f.id.value, "seq": f.seq, "op": op}
+    out: dict = {"t": "pane", "id": f.id, "seq": f.seq, "op": op}
     x = getattr(f, op)
     if op == "set":
         if x.HasField("board"):
@@ -751,7 +751,7 @@ def _pane_ctl_out(f: S.PaneCtlFrame) -> dict | None:
     op = f.WhichOneof("op")
     if op is None:
         return None
-    out: dict = {"t": "pane_ctl", "id": f.id.value} if f.HasField("id") else {"t": "pane_ctl"}
+    out: dict = {"t": "pane_ctl", "id": f.id} if f.HasField("id") else {"t": "pane_ctl"}
     out["op"] = op
     x = getattr(f, op)
     if op == "opened":
@@ -806,8 +806,8 @@ def _pane_ctl_out(f: S.PaneCtlFrame) -> dict | None:
         out["signed"] = {"device": s.device, "payload": s.payload, "signature": s.signature} \
             if x.HasField("signed") else None
     elif op == "resume":
-        out["panes"] = [{"id": c.id.value, "extension": c.extension.value, "open": c.open, "target": as_json(c.target),
-                         "person": c.person.handle, **({"call": c.call.value} if c.HasField("call") else {}),
+        out["panes"] = [{"id": c.id, "extension": c.extension.id, "open": c.open, "target": as_json(c.target),
+                         "person": c.person.handle, **({"call": c.call.id} if c.HasField("call") else {}),
                          **({"up": c.up} if c.HasField("up") else {})} for c in x.panes]
     return out
 
@@ -816,7 +816,7 @@ def _call_relay_out(r: S.CallRelayFrame) -> dict | None:
     op = r.WhichOneof("op")
     if op is None:
         return None
-    out = {"t": "call_relay", "call": r.call.value, "agent": r.agent, "op": op}
+    out = {"t": "call_relay", "call": r.call.id, "agent": r.agent, "op": op}
     if r.n:
         out["n"] = r.n
     m = getattr(r, op)
@@ -831,7 +831,7 @@ def _call_relay_out(r: S.CallRelayFrame) -> dict | None:
     elif op == "ack":
         out["acked"] = m.n
     elif op == "joined":
-        out["live"] = m.live.value
+        out["live"] = m.live.id
         out.update({k: getattr(m, k) for k in ("voice", "voice_speed") if m.HasField(k)})
     elif op == "say":
         out["text"] = m.text
@@ -840,7 +840,7 @@ def _call_relay_out(r: S.CallRelayFrame) -> dict | None:
     elif op == "look":
         out["id"] = m.id
         if m.HasField("share"):
-            out["share"] = m.share.value
+            out["share"] = m.share.id
         if m.HasField("region"):
             out["region"] = {k: getattr(m.region, k) for k in ("x", "y", "w", "h")}
     elif op == "looked":
@@ -878,8 +878,8 @@ _OUT = {
     "error": lambda e: {"t": "error", "error": e.message},
     "config": lambda c: {"t": "config", "version": c.version},
     "themes": lambda c: {"t": "themes", "version": c.version},
-    "gap": lambda g: {"t": "gap", "cursor": g.cursor.value},
-    "term": lambda t: {"t": "term", "id": t.id.value, "seq": t.seq, "data": _b64(t.data)},
+    "gap": lambda g: {"t": "gap", "cursor": g.cursor.id},
+    "term": lambda t: {"t": "term", "id": t.id, "seq": t.seq, "data": _b64(t.data)},
     "term_ctl": _term_ctl_out,
     "pane": _pane_out,
     "pane_ctl": _pane_ctl_out,

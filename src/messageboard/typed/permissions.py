@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from starlette.responses import Response
 
-from pointman.v1 import common_pb2, ids_pb2, permissions_pb2, permissions_service_pb2
+from pointman.v1 import common_pb2, refs_pb2, permissions_pb2, permissions_service_pb2
 
 from ..server import board, db, mcp_access, permissions
 from ..server.v1 import permissions as v1_perm
@@ -32,8 +32,8 @@ def signed(s) -> Signed:
 def permission_pb(c, q) -> tuple[permissions_pb2.Permission, common_pb2.Linked]:
     """/v1's Permission as the type's, with the members it names."""
     ids, summaries = members(c, [q.asked_by, q.decided_by])
-    out = permissions_pb2.Permission(id=ids_pb2.PermissionId(value=q.id), rule=q.rule, list=LISTS.get(q.list, 0),
-                                     machine=ids_pb2.MachineId(value=q.machine), file=q.file, why=q.why,
+    out = permissions_pb2.Permission(id=q.id, rule=q.rule, list=LISTS.get(q.list, 0),
+                                     machine=refs_pb2.MachineRef(name=q.machine), file=q.file, why=q.why,
                                      asked_by=ids.get(q.asked_by), state=value(State, q.state, "STATE_"))
     if q.decided_by in ids:
         out.decided_by.CopyFrom(ids[q.decided_by])
@@ -46,14 +46,14 @@ def permission_pb(c, q) -> tuple[permissions_pb2.Permission, common_pb2.Linked]:
 def CreatePermission(req: permissions_service_pb2.CreatePermissionRequest, x: Call):
     if not req.HasField("list"):
         return session_rule(req, x)
-    body = checked(NewPermission, rule=req.rule, list=NAMES[req.list], why=req.why, thread=req.thread.value,
-                   machine=req.machine.value if req.HasField("machine") else None)
+    body = checked(NewPermission, rule=req.rule, list=NAMES[req.list], why=req.why, thread=req.thread.id,
+                   machine=req.machine.name if req.HasField("machine") else None)
     q = v1_perm.request_permission(body, Response(), w=x.w, p=x.p, c=x.c)
     perm, linked = permission_pb(x.c, q)
     card = x.c.execute("SELECT message_id FROM permission_requests WHERE id = ?",
                        (decode("permission", q.id),)).fetchone()["message_id"]
     return link(x, permissions_service_pb2.CreatePermissionResponse(
-        permission=perm, linked=linked, post=ids_pb2.PostId(value=encode("post", card))))
+        permission=perm, linked=linked, post=refs_pb2.PostRef(id=encode("post", card))))
 
 
 def session_rule(req: permissions_service_pb2.CreatePermissionRequest, x: Call):
@@ -69,7 +69,7 @@ def session_rule(req: permissions_service_pb2.CreatePermissionRequest, x: Call):
     try:
         with db.transaction(x.c):
             mid = mcp_access.request_permission(x.c, x.p.member_id, req.rule, req.why,
-                                                decode("thread", req.thread.value))
+                                                decode("thread", req.thread.id))
             board.in_thread(x.c, x.p.member_id, mid, "posting")
     except board.BoardError as e:
         raise ApiError(400, "invalid_request", str(e)) from None
@@ -77,32 +77,32 @@ def session_rule(req: permissions_service_pb2.CreatePermissionRequest, x: Call):
     perm = permissions_pb2.Permission(rule=db.loads(board.message(x.c, mid)["meta"], {})["permission"]["rule"],
                                       why=req.why, asked_by=ids[me["handle"]], state=State.STATE_OPEN)
     if machine := permissions.machine_of(me):
-        perm.machine.value = machine
+        perm.machine.name = machine
     return link(x, permissions_service_pb2.CreatePermissionResponse(
-        permission=perm, linked=common_pb2.Linked(members=summaries), post=ids_pb2.PostId(value=encode("post", mid))))
+        permission=perm, linked=common_pb2.Linked(members=summaries), post=refs_pb2.PostRef(id=encode("post", mid))))
 
 
 def GetPermission(req: permissions_service_pb2.GetPermissionRequest, x: Call):
-    perm, linked = permission_pb(x.c, v1_perm.get_permission(req.permission.value, w=x.w, p=x.p, c=x.c))
+    perm, linked = permission_pb(x.c, v1_perm.get_permission(req.permission.id, w=x.w, p=x.p, c=x.c))
     return link(x, permissions_service_pb2.GetPermissionResponse(permission=perm, linked=linked))
 
 
 def ApprovePermission(req: permissions_service_pb2.ApprovePermissionRequest, x: Call):
-    q = v1_perm.approve_permission(req.permission.value, PermissionApproval(signed=signed(req.signed)),
+    q = v1_perm.approve_permission(req.permission.id, PermissionApproval(signed=signed(req.signed)),
                                    w=x.w, p=x.p, c=x.c)
     perm, linked = permission_pb(x.c, q)
     return link(x, permissions_service_pb2.ApprovePermissionResponse(permission=perm, linked=linked))
 
 
 def DeclinePermission(req: permissions_service_pb2.DeclinePermissionRequest, x: Call):
-    perm, linked = permission_pb(x.c, v1_perm.decline_permission(req.permission.value, w=x.w, p=x.p, c=x.c))
+    perm, linked = permission_pb(x.c, v1_perm.decline_permission(req.permission.id, w=x.w, p=x.p, c=x.c))
     return link(x, permissions_service_pb2.DeclinePermissionResponse(permission=perm, linked=linked))
 
 
 async def ListPermissionRules(req: permissions_service_pb2.ListPermissionRulesRequest, x: Call):
-    got = await v1_perm.list_permissions(req.machine.value, x.request, w=x.w, p=x.p)
+    got = await v1_perm.list_permissions(req.machine.name, x.request, w=x.w, p=x.p)
     return permissions_service_pb2.ListPermissionRulesResponse(
-        machine=ids_pb2.MachineId(value=got.machine), file=got.file,
+        machine=refs_pb2.MachineRef(name=got.machine), file=got.file,
         permission_rules=[permissions_pb2.PermissionRule(list=LISTS[name], rule=rule)
                           for name in LISTS for rule in got.lists.get(name, [])])
 

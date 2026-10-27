@@ -10,9 +10,9 @@ from google.type import date_pb2
 from pointman.v1 import (
     common_pb2,
     conversations_pb2,
-    ids_pb2,
     people_pb2,
     people_service_pb2,
+    refs_pb2,
     workspaces_pb2,
     workspaces_service_pb2,
 )
@@ -61,7 +61,7 @@ def workspace_pb(w, days: dict[int, int] | None = None) -> conversations_pb2.Wor
     """Today's WorkspaceOut (or the routes' Workspace) as a Workspace, with your role, and how many days it keeps its
     agents' runs' words (`days`, from trace_days(), by workspace)."""
     wid = w.id if isinstance(w.id, str) else f"ws_{w.id}"
-    out = conversations_pb2.Workspace(id=ids_pb2.WorkspaceId(value=wid), slug=w.slug, name=w.name,
+    out = conversations_pb2.Workspace(id=wid, slug=w.slug, name=w.name,
                                       role=ROLES.get(w.role, people_pb2.Member.ROLE_UNSPECIFIED))
     if getattr(w, "trace_days", None) is not None:
         out.trace_days = w.trace_days
@@ -83,7 +83,7 @@ def member_pb(m, unlock_all: bool | None = None, parents: dict[str, str] | None 
               extension: str | None = None) -> people_pb2.Member:
     """Today's MemberOut as a Member: `parents` has the ids of agents' sessions' parents, by handle; `extension` the
     extension a robot is the own account of (EXT-83)."""
-    out = people_pb2.Member(id=ids_pb2.MemberId(value=m.id), kind=KINDS.get(m.kind, 0), handle=m.handle, name=m.name,
+    out = people_pb2.Member(id=m.id, kind=KINDS.get(m.kind, 0), handle=m.handle, name=m.name,
                             role=ROLES.get(m.role, 0), online=m.online)
     if m.description is not None:
         out.description = m.description
@@ -93,18 +93,18 @@ def member_pb(m, unlock_all: bool | None = None, parents: dict[str, str] | None 
         out.avatar_url = m.avatar_url
     if m.session is not None:
         s = out.session
-        s.agent.value, s.open = m.id, m.session.open
+        s.agent.id, s.open = m.id, m.session.open
         if m.session.machine:
-            s.machine.value = m.session.machine
-            out.machine.value = m.session.machine
+            s.machine.name = m.session.machine
+            out.machine.name = m.session.machine
         if m.session.folder:
             s.folder = m.session.folder
         if m.session.parent and (parent := (parents or {}).get(m.session.parent)):
-            s.parent.value = parent
+            s.parent.id = parent
     if unlock_all is not None:
         out.unlock_all = unlock_all
     if extension:
-        out.extension.value = extension
+        out.extension.id = extension
     return out
 
 
@@ -144,7 +144,7 @@ def handle_of(x: Call, ref: people_pb2.MemberRef) -> str:
     """A MemberRef's handle: as given, or its id's."""
     if ref.WhichOneof("kind") == "handle":
         return ref.handle.lstrip("@").lower()
-    row = x.c.execute("SELECT handle FROM members WHERE id = ?", (int(ref.id.value.split("_", 1)[1]),)).fetchone()
+    row = x.c.execute("SELECT handle FROM members WHERE id = ?", (int(ref.id.split("_", 1)[1]),)).fetchone()
     if row is None:
         raise not_found("member")
     return row["handle"]
@@ -224,7 +224,7 @@ def ListAuditEvents(req: workspaces_service_pb2.ListAuditEventsRequest,
         if a.by and a.by in ids:
             e.by.value = ids[a.by]
         if a.app:
-            e.app.value = a.app
+            e.app.id = a.app
         if a.detail:
             json_format.ParseDict(a.detail, e.detail)
     out.linked.CopyFrom(convert.linked(x, *out.audit_events))
@@ -265,9 +265,9 @@ def GetProfile(req: people_service_pb2.GetProfileRequest, x: Call) -> people_ser
     if req.page.HasField("limit") and not 1 <= req.page.limit <= 100:
         raise ApiError(422, "invalid_request", "page.limit: 1 to 100")
     got = v1_conv.get_profile(handle_of(x, req.member), req.page.after if req.page.HasField("after") else None,
-                              req.page.limit if req.page.HasField("limit") else 30, w=x.w, p=x.p, c=x.c, x=x.ctx)
+                         req.page.limit if req.page.HasField("limit") else 30, w=x.w, p=x.p, c=x.c, x=x.ctx)
     s = got.stats
-    profile = workspaces_pb2.Profile(member=ids_pb2.MemberId(value=got.member.id), posts=s.posts, threads=s.threads)
+    profile = workspaces_pb2.Profile(member=refs_pb2.MemberRef(id=got.member.id), posts=s.posts, threads=s.threads)
     if s.first_post_at:
         profile.first_post_at.CopyFrom(stamp(s.first_post_at))
     if s.last_post_at:
@@ -276,7 +276,7 @@ def GetProfile(req: people_service_pb2.GetProfileRequest, x: Call) -> people_ser
     out = people_service_pb2.GetProfileResponse(profile=profile, member=members(x, [got.member])[0], posts=posts,
                                                 activity=activity)
     for ch in s.channels:
-        out.profile.channels.add(channel=ids_pb2.ChannelId(value=ch["id"]), posts=ch["posts"])
+        out.profile.channels.add(channel=refs_pb2.ChannelRef(id=ch["id"]), posts=ch["posts"])
     out.linked.CopyFrom(convert.linked(x, out.profile, *out.posts))
     if got.next:
         out.page.next = got.next

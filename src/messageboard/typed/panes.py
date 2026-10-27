@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from google.protobuf import json_format, struct_pb2
 
-from pointman.v1 import blocks_pb2, common_pb2, ids_pb2, panes_pb2, panes_service_pb2
+from pointman.v1 import blocks_pb2, common_pb2, refs_pb2, panes_pb2, panes_service_pb2
 
 from ..server import board, db, pane_agents, sessions, terminals
 from ..server import panes as relay
@@ -31,9 +31,9 @@ def pane_pb(q, ids) -> panes_pb2.Pane:
                format=value(panes_pb2.PaneFormat, q.format, "PANE_FORMAT_"),
                group=[pane_pb(g, ids) for g in q.group or []])
     if q.id:
-        out.id.value = q.id
+        out.id = q.id
     if q.machine:
-        out.machine.value = q.machine
+        out.machine.name = q.machine
     for name in ("title", "close_reason"):
         if getattr(q, name) is not None:
             setattr(out, name, getattr(q, name))
@@ -112,7 +112,7 @@ def layout_pb(c, q: LayoutOut) -> tuple[panes_pb2.PaneLayout, common_pb2.Linked]
     if q.updated_by in ids:
         out.updated_by.CopyFrom(ids[q.updated_by])
     if q.device is not None:
-        out.device.CopyFrom(panes_pb2.PaneDevice(id=ids_pb2.DeviceId(value=q.device.id), name=q.device.name,
+        out.device.CopyFrom(panes_pb2.PaneDevice(id=q.device.id, name=q.device.name,
                                                  shares=q.device.shares))
     return out, common_pb2.Linked(members=summaries)
 
@@ -141,7 +141,7 @@ def CreatePane(req: panes_service_pb2.CreatePaneRequest, x: Call) -> panes_servi
         return link(x, panes_service_pb2.CreatePaneResponse(pane=pane, linked=linked))
     one = lambda name: getattr(req, name) if req.HasField(name) else None   # noqa: E731
     body = checked(NewPane, extension=req.extension, open=req.open, target=plain(req.target),
-                   machine=req.machine.value if req.HasField("machine") else None,
+                   machine=req.machine.name if req.HasField("machine") else None,
                    context=context_dict(x.c, req.context) if req.HasField("context") else None,
                    sealed_key=one("sealed_key"), open_id=one("open_id"),
                    signed=signed(req.signed) if req.HasField("signed") else None)
@@ -159,18 +159,18 @@ def ListPanes(req: panes_service_pb2.ListPanesRequest, x: Call) -> panes_service
 
 
 def GetPane(req: panes_service_pb2.GetPaneRequest, x: Call) -> panes_service_pb2.GetPaneResponse:
-    (pane,), linked = panes_pb(x.c, [v1_panes.get_pane(req.pane.value, x.request, w=x.w, p=x.p, c=x.c)])
+    (pane,), linked = panes_pb(x.c, [v1_panes.get_pane(req.pane.id, x.request, w=x.w, p=x.p, c=x.c)])
     return link(x, panes_service_pb2.GetPaneResponse(pane=pane, linked=linked))
 
 
 async def DeletePane(req: panes_service_pb2.DeletePaneRequest, x: Call) -> panes_service_pb2.DeletePaneResponse:
-    await v1_panes.close_pane(req.pane.value, x.request, w=x.w, p=x.p, c=x.c)
+    await v1_panes.close_pane(req.pane.id, x.request, w=x.w, p=x.p, c=x.c)
     return panes_service_pb2.DeletePaneResponse()
 
 
 async def ControlPane(req: panes_service_pb2.ControlPaneRequest, x: Call) -> panes_service_pb2.ControlPaneResponse:
     body = PaneControlIn(signed=signed(req.signed) if req.HasField("signed") else None)
-    await v1_panes.control_pane(req.pane.value, body, x.request, w=x.w, p=x.p, c=x.c)
+    await v1_panes.control_pane(req.pane.id, body, x.request, w=x.w, p=x.p, c=x.c)
     return panes_service_pb2.ControlPaneResponse()
 
 

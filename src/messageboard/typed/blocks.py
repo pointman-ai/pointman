@@ -24,7 +24,7 @@ import math
 
 from google.protobuf import any_pb2, json_format, struct_pb2, timestamp_pb2
 
-from pointman.v1 import blocks_pb2, ids_pb2, traces_pb2, waterfall_pb2
+from pointman.v1 import blocks_pb2, refs_pb2, traces_pb2, waterfall_pb2
 
 from ..server import charts
 from .jsonout import as_json
@@ -53,7 +53,7 @@ class NoHome(Exception):
 # ---------------------------------------------------------------- the way in
 
 
-def block_pb(d: dict, who: dict[str, ids_pb2.MemberId] | None = None) -> blocks_pb2.Block:
+def block_pb(d: dict, who: dict[str, refs_pb2.MemberRef] | None = None) -> blocks_pb2.Block:
     """One of today's blocks as a Block: its family's when that holds all of it, else Custom, whole."""
     who = who or {}
     try:
@@ -73,7 +73,7 @@ def custom(d: dict) -> blocks_pb2.Block:
     rest = struct_pb2.Struct()
     rest.update({k: v for k, v in d.items() if k not in ("type", "id")})
     out.custom.type = str(d.get("type") or "")
-    out.custom.value.Pack(rest)
+    out.custom.id.Pack(rest)
     return out
 
 
@@ -190,7 +190,7 @@ def typed(d: dict, who: dict) -> blocks_pb2.Block:
         file = text_of(d["file"], "file")
         if not file.startswith("asset_"):
             raise NoHome("an image by its link")
-        ref = out.files.files.add(file=ids_pb2.FileId(value="file_" + file.removeprefix("asset_")))
+        ref = out.files.files.add(file=refs_pb2.FileRef(id="file_" + file.removeprefix("asset_")))
         for k in ("alt", "width", "height"):
             if d.get(k) is not None:
                 setattr(ref, k, d[k])
@@ -209,10 +209,10 @@ def typed(d: dict, who: dict) -> blocks_pb2.Block:
     return out
 
 
-def thread_pb(n) -> ids_pb2.ThreadId:
+def thread_pb(n) -> refs_pb2.ThreadRef:
     if not isinstance(n, int) or isinstance(n, bool) or n < 1:
         raise NoHome("a thread that isn't a thread's number")
-    return ids_pb2.ThreadId(value=f"thr_{n}")
+    return refs_pb2.ThreadRef(id=f"thr_{n}")
 
 
 def totals_pb(d: dict, out: waterfall_pb2.WaterfallView.Totals) -> None:
@@ -233,7 +233,7 @@ def waterfall_pb(d: dict, out: waterfall_pb2.WaterfallView) -> None:
     if d.get("thread") is not None:
         out.thread.CopyFrom(thread_pb(d["thread"]))
     if d.get("machine") is not None:
-        out.machine.value = text_of(d["machine"], "a waterfall's machine")
+        out.machine.name = text_of(d["machine"], "a waterfall's machine")
     for x in d.get("spans") or []:
         sp = out.spans.add(id=text_of(x.get("id"), "a span's id"), name=text_of(x.get("name"), "a span's name"),
                            start_ms=int(x["start_ms"]))
@@ -429,8 +429,8 @@ def block_dict(b: blocks_pb2.Block, handles: dict[str, str] | None = None) -> di
     out: dict = {}
     if family == "custom":
         rest = struct_pb2.Struct()
-        if not b.custom.value.Unpack(rest):
-            raise NoHome(f"a {b.custom.value.TypeName()} kept for {b.custom.type}")
+        if not b.custom.id.Unpack(rest):
+            raise NoHome(f"a {b.custom.id.TypeName()} kept for {b.custom.type}")
         return {"type": b.custom.type, **({"id": b.name} if b.HasField("name") else {}), **plain(rest)}
 
     def put(kind: str, **fields):
@@ -456,7 +456,7 @@ def block_dict(b: blocks_pb2.Block, handles: dict[str, str] | None = None) -> di
     elif family == "list" and b.list.style == B.List.STYLE_TIMELINE:
         put("timeline", events=[{k: v for k, v in {
             "id": i.id, "at": i.at.ToJsonString() if i.HasField("at") else None,
-            "who": handles[i.who.value] if i.HasField("who") else None,
+            "who": handles[i.who.id] if i.HasField("who") else None,
             "kind": i.badge if i.HasField("badge") else None,
             "markdown": i.markdown if i.HasField("markdown") else None}.items() if v is not None}
             for i in b.list.items])
@@ -484,7 +484,7 @@ def block_dict(b: blocks_pb2.Block, handles: dict[str, str] | None = None) -> di
         if len(b.files.files) != 1:
             raise NoHome("files other than one image")
         f = b.files.files[0]
-        put("image", file="asset_" + f.file.value.removeprefix("file_"), alt=f.alt if f.HasField("alt") else None,
+        put("image", file="asset_" + f.file.id.removeprefix("file_"), alt=f.alt if f.HasField("alt") else None,
             width=f.width if f.HasField("width") else None, height=f.height if f.HasField("height") else None)
     elif family == "empty":
         put("empty", title=b.empty.title or None, note=b.empty.note if b.empty.HasField("note") else None)
@@ -512,9 +512,9 @@ def waterfall_dict(v: waterfall_pb2.WaterfallView) -> dict:
     if v.compact:
         out["compact"] = True
     if v.HasField("thread"):
-        out["thread"] = int(v.thread.value.removeprefix("thr_"))
+        out["thread"] = int(v.thread.id.removeprefix("thr_"))
     if v.HasField("machine"):
-        out["machine"] = v.machine.value
+        out["machine"] = v.machine.name
     spans = []
     for sp in v.spans:
         x = {"id": sp.id, "parent": sp.parent if sp.HasField("parent") else None,
@@ -533,7 +533,7 @@ def waterfall_dict(v: waterfall_pb2.WaterfallView) -> dict:
 def traces_dict(v: traces_pb2.TracesView) -> dict:
     items = []
     for r in v.items:
-        items.append({"id": r.id, "thread": int(r.thread.value.removeprefix("thr_")), "title": r.title,
+        items.append({"id": r.id, "thread": int(r.thread.id.removeprefix("thr_")), "title": r.title,
                       "state": word(W.State, r.state, "STATE_"),
                       "start": r.start.ToJsonString() if r.HasField("start") else None,
                       "end": r.end.ToJsonString() if r.HasField("end") else None,
@@ -552,7 +552,7 @@ def item_dict(i: blocks_pb2.List.Item, handles: dict) -> dict:
     if i.HasField("at"):
         out["at"] = i.at.ToJsonString()
     if i.HasField("who"):
-        out["avatar"] = handles[i.who.value]
+        out["avatar"] = handles[i.who.id]
     if i.swipe:
         out["swipe"] = [button_dict(s) for s in i.swipe]
     return out

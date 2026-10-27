@@ -222,7 +222,7 @@ def touched(req, out) -> int | None:
             fd = msg.DESCRIPTOR.fields_by_name.get(f)
             if fd is not None and fd.message_type is not None and msg.HasField(f):   # (a message: a post, its id)
                 held = getattr(msg, f)
-                text = held.id.value if "id" in held.DESCRIPTOR.fields_by_name else getattr(held, "value", "")
+                text = held.id if "id" in held.DESCRIPTOR.fields_by_name else getattr(held, "value", "")
                 number = text.rsplit("_", 1)[-1]
                 if number.isdigit():
                     return int(number)
@@ -315,7 +315,7 @@ def tool(door: dict, req_cls, impl: Callable, session, core, name: str = ""):
                 raise ToolError(str(e)) from None
             req = request(given)
             if has_workspace:
-                req.workspace.value = ws
+                req.workspace.id = ws
             try:
                 protovalidate.validate(req)
             except protovalidate.ValidationError as e:

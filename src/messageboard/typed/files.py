@@ -11,7 +11,7 @@ from pathlib import PurePosixPath
 import anyio
 from google.protobuf import json_format, struct_pb2
 
-from pointman.v1 import common_pb2, conversations_pb2, files_pb2, files_service_pb2, ids_pb2
+from pointman.v1 import common_pb2, conversations_pb2, files_pb2, files_service_pb2, refs_pb2
 
 from ..server import audit, board, db, deliveries, design
 from ..server.v1 import files as v1_files
@@ -29,7 +29,7 @@ def rendition_pb(r, c=None) -> files_pb2.Rendition:
     """A rendition, and (given the connection) where its bytes are while the board hasn't got them."""
     out = files_pb2.Rendition(role=r.role, name=r.name, mime=r.mime or "", size=r.size or 0, sha256=r.sha256, url=r.url)
     for held in (deliveries.held_on(c, r.sha256) or []) if c is not None else []:
-        out.held_on.add(machine=ids_pb2.MachineId(value=held.get("machine") or ""), path=held.get("path") or "")
+        out.held_on.add(machine=refs_pb2.MachineRef(name=held.get("machine") or ""), path=held.get("path") or "")
     for name in ("width", "height", "stream_url"):
         if getattr(r, name) is not None:
             setattr(out, name, getattr(r, name))
@@ -43,7 +43,7 @@ def struct(d) -> struct_pb2.Struct | None:
 
 
 def version_pb(v, ids, c=None) -> files_pb2.FileVersion:
-    out = files_pb2.FileVersion(id=ids_pb2.FileVersionId(value=v.id), number=v.number, at=stamp(v.created_at),
+    out = files_pb2.FileVersion(id=v.id, number=v.number, at=stamp(v.created_at),
                                 notes=v.notes, renditions=[rendition_pb(r, c) for r in v.renditions],
                                 meta=struct(v.meta))
     if v.by in ids:
@@ -82,7 +82,7 @@ def files_pb(c, items) -> tuple[list[files_pb2.File], common_pb2.Linked]:
     ids, summaries = members(c, [v.by for q in items for v in [q.latest, *(q.versions or [])] if v])
     out = []
     for q in items:
-        f = File(id=ids_pb2.FileId(value=q.id), name=q.name, path=q.path, created_at=stamp(q.created_at),
+        f = File(id=q.id, name=q.name, path=q.path, created_at=stamp(q.created_at),
                  updated_at=stamp(q.updated_at), version_count=q.version_count, project=q.project,
                  open_notes=q.open_notes, versions=[version_pb(v, ids, c) for v in q.versions or []])
         if q.latest is not None:
@@ -113,17 +113,17 @@ def upload_pb(u) -> files_pb2.Upload:
                            via=files_pb2.Upload.VIA_BUCKET if u.via == "bucket" else files_pb2.Upload.VIA_CORE,
                            parts=[files_pb2.Upload.Part(number=x.number, size=x.size, url=x.url) for x in u.parts])
     if u.id:
-        out.id.value = u.id
+        out.id = u.id
     if u.part_size is not None:
         out.part_size = u.part_size
     return out
 
 
 def note_pb(n, ids) -> files_pb2.Note:
-    out = files_pb2.Note(id=ids_pb2.NoteId(value=n.id), file=ids_pb2.FileId(value=n.file), text=n.text,
+    out = files_pb2.Note(id=n.id, file=refs_pb2.FileRef(id=n.file), text=n.text,
                          resolved=n.resolved, created_at=stamp(n.created_at), updated_at=stamp(n.updated_at))
     if n.version:
-        out.version.value = n.version
+        out.version.id = n.version
     if n.timecode is not None:
         out.timecode.CopyFrom(duration(n.timecode))
     for name in ("x", "y"):
@@ -132,7 +132,7 @@ def note_pb(n, ids) -> files_pb2.Note:
     if n.author in ids:
         out.author.CopyFrom(ids[n.author])
     if n.post:
-        out.post.value = n.post
+        out.post.id = n.post
     if n.synced_at:
         out.synced_at.CopyFrom(stamp(n.synced_at))
     if isinstance(n.sync_info, dict):
@@ -159,7 +159,7 @@ def ListFiles(req: files_service_pb2.ListFilesRequest, x: Call) -> files_service
 
 
 def GetFile(req: files_service_pb2.GetFileRequest, x: Call) -> files_service_pb2.GetFileResponse:
-    f, linked = one(x.c, v1_files.get_file(req.file.value, x.request, w=x.w, p=x.p, c=x.c))
+    f, linked = one(x.c, v1_files.get_file(req.file.id, x.request, w=x.w, p=x.p, c=x.c))
     return link(x, files_service_pb2.GetFileResponse(file=f, linked=linked))
 
 
@@ -174,26 +174,26 @@ def CreateFile(req: files_service_pb2.CreateFileRequest, x: Call) -> files_servi
 
 
 def DeleteFile(req: files_service_pb2.DeleteFileRequest, x: Call) -> files_service_pb2.DeleteFileResponse:
-    v1_files.delete_file(req.file.value, x.request, w=x.w, p=x.p, c=x.c)
+    v1_files.delete_file(req.file.id, x.request, w=x.w, p=x.p, c=x.c)
     return files_service_pb2.DeleteFileResponse()
 
 
 def CreateFileVersion(req: files_service_pb2.CreateFileVersionRequest, x: Call):
     body = checked(NewVersion, renditions=renditions(req), caption=req.caption if req.HasField("caption") else None)
-    q = v1_files.new_version(req.file.value, body, x.request, req.request_id if req.HasField("request_id") else None,
+    q = v1_files.new_version(req.file.id, body, x.request, req.request_id if req.HasField("request_id") else None,
                              w=x.w, p=x.p, c=x.c)
     f, linked = one(x.c, q)
     return link(x, files_service_pb2.CreateFileVersionResponse(file=f, linked=linked))
 
 
 def ListFilePosts(req: files_service_pb2.ListFilePostsRequest, x: Call) -> files_service_pb2.ListFilePostsResponse:
-    every = v1_files.file_posts(req.file.value, x.request, w=x.w, p=x.p, c=x.c)
+    every = v1_files.file_posts(req.file.id, x.request, w=x.w, p=x.p, c=x.c)
     some, more = paged(every, lambda o: o.post.id, req.page, 50, 50, order=lambda i: -int(i.rsplit("_", 1)[1]))
     posts, _ = posts_pb(x.c, [o.post for o in some])
     out = files_service_pb2.ListFilePostsResponse(file_posts=[files_pb2.FilePost(
         post=post, thread=conversations_pb2.ThreadSummary(
-            id=ids_pb2.ThreadId(value=o.thread.id), title=o.thread.title or "",
-            channel=ids_pb2.ChannelId(value=o.thread.channel))) for o, post in zip(some, posts)])
+            id=o.thread.id, title=o.thread.title or "",
+            channel=refs_pb2.ChannelRef(id=o.thread.channel))) for o, post in zip(some, posts)])
     if more:
         out.page.next = more
     out.linked.CopyFrom(convert.linked(x, out))
@@ -208,11 +208,11 @@ def CreateUpload(req: files_service_pb2.CreateUploadRequest, x: Call) -> files_s
 
 def CompleteUpload(req: files_service_pb2.CompleteUploadRequest, x: Call):
     return files_service_pb2.CompleteUploadResponse(upload=upload_pb(
-        v1_files.complete_upload(req.upload.value, x.request, w=x.w, p=x.p, c=x.c)))
+        v1_files.complete_upload(req.upload.id, x.request, w=x.w, p=x.p, c=x.c)))
 
 
 def ListNotes(req: files_service_pb2.ListNotesRequest, x: Call) -> files_service_pb2.ListNotesResponse:
-    every = v1_files.list_notes(req.file.value, x.request, w=x.w, p=x.p, c=x.c)
+    every = v1_files.list_notes(req.file.id, x.request, w=x.w, p=x.p, c=x.c)
     some, more = paged_in_order(every, lambda n: n.id, req.page, 200, 500)
     notes, linked = notes_pb(x.c, some)
     out = files_service_pb2.ListNotesResponse(notes=notes, linked=linked)
@@ -222,22 +222,22 @@ def ListNotes(req: files_service_pb2.ListNotesRequest, x: Call) -> files_service
 
 
 def CreateNote(req: files_service_pb2.CreateNoteRequest, x: Call) -> files_service_pb2.CreateNoteResponse:
-    body = checked(NewNote, text=req.text, version=req.version.value if req.HasField("version") else None,
+    body = checked(NewNote, text=req.text, version=req.version.id if req.HasField("version") else None,
                    timecode=seconds(req.timecode) if req.HasField("timecode") else None,
                    x=req.x if req.HasField("x") else None, y=req.y if req.HasField("y") else None)
-    (note,), linked = notes_pb(x.c, [v1_files.new_note(req.file.value, body, x.request, w=x.w, p=x.p, c=x.c)])
+    (note,), linked = notes_pb(x.c, [v1_files.new_note(req.file.id, body, x.request, w=x.w, p=x.p, c=x.c)])
     return link(x, files_service_pb2.CreateNoteResponse(note=note, linked=linked))
 
 
 def UpdateNote(req: files_service_pb2.UpdateNoteRequest, x: Call) -> files_service_pb2.UpdateNoteResponse:
     body = checked(NoteChanges, text=req.text if req.HasField("text") else None,
                    resolved=req.resolved if req.HasField("resolved") else None)
-    (note,), linked = notes_pb(x.c, [v1_files.edit_note(req.note.value, body, x.request, w=x.w, p=x.p, c=x.c)])
+    (note,), linked = notes_pb(x.c, [v1_files.edit_note(req.note.id, body, x.request, w=x.w, p=x.p, c=x.c)])
     return link(x, files_service_pb2.UpdateNoteResponse(note=note, linked=linked))
 
 
 def DeleteNote(req: files_service_pb2.DeleteNoteRequest, x: Call) -> files_service_pb2.DeleteNoteResponse:
-    v1_files.delete_note(req.note.value, x.request, w=x.w, p=x.p, c=x.c)
+    v1_files.delete_note(req.note.id, x.request, w=x.w, p=x.p, c=x.c)
     return files_service_pb2.DeleteNoteResponse()
 
 

@@ -11,7 +11,7 @@ import json
 from fastapi import Response
 from google.protobuf import json_format, struct_pb2
 
-from pointman.v1 import ids_pb2, workflows_pb2, workflows_service_pb2 as svc
+from pointman.v1 import refs_pb2, workflows_pb2, workflows_service_pb2 as svc
 
 from ..server import audit
 from ..server import db as core_db
@@ -76,7 +76,7 @@ def name_of(x: Call, ref) -> str:
     if ref.WhichOneof("kind") == "name":
         return ref.name
     row = x.c.execute("SELECT name FROM workflows WHERE id = ? AND workspace_id = ?",
-                      (number(ref.id.value, "workflow"), x.w.id)).fetchone()
+                      (number(ref.id, "workflow"), x.w.id)).fetchone()
     if row is None:
         raise not_found("workflow")
     return row[0]
@@ -104,7 +104,7 @@ def manual_pb(x: Call, m: dict) -> workflows_pb2.WorkflowManualStart:
     Input = workflows_pb2.WorkflowManualStart.Input
     ids = members_by_handle(x.c, m["starters"])
     out = workflows_pb2.WorkflowManualStart(can_start=may_start(x, m),
-                                            starters=[ids_pb2.MemberId(value=encode("member", ids[h]))
+                                            starters=[refs_pb2.MemberRef(id=encode("member", ids[h]))
                                                       for h in m["starters"] if h in ids])
     for i in m["inputs"]:
         out.inputs.add(name=i["name"], type=word(Input.Type, "TYPE_", i.get("type", "text")),
@@ -117,7 +117,7 @@ def workflow_pb(out: WorkflowOut, row=None, x: Call | None = None) -> workflows_
     `x` (the caller) its live manual trigger's form."""
     w = Workflow(name=out.name, title=out.title, on=out.on, trigger=trigger(out.trigger), revision=out.revision)
     if row is not None:
-        w.id.value = f"flow_{row['id']}"
+        w.id = f"flow_{row['id']}"
         w.has_secret = bool(row["secret_salt"])
     if out.live_revision is not None:
         w.live_revision = out.live_revision
@@ -131,7 +131,7 @@ def workflow_pb(out: WorkflowOut, row=None, x: Call | None = None) -> workflows_
     if row is not None and x is not None and (m := live_manual(x.c, row)) is not None:
         w.manual.CopyFrom(manual_pb(x, m))
     if row is not None and row["enabled"] and row["enabled_by"] is not None:
-        w.switched_on_by.value = encode("member", row["enabled_by"])
+        w.switched_on_by.id = encode("member", row["enabled_by"])
     if row is not None and row["archived_at"] is not None:
         w.archived_at.CopyFrom(at(row["archived_at"]))
     return w
@@ -162,21 +162,21 @@ def run_pb(r, c=None) -> workflows_pb2.WorkflowRun:
         if w is not None:
             q.waiting = {"step": w["node"], "ask": w["ask"], "reply": w["reply"], "from": w["from_member"],
                          "until": w["until"]}
-    run = WorkflowRun(id=ids_pb2.WorkflowRunId(value=f"flowrun_{q.id}"),
+    run = WorkflowRun(id=f"flowrun_{q.id}",
                       state=word(WorkflowRun.State, "STATE_", q.state), step=q.step, revision=q.revision,
                       started_at=stamp(q.started_at), updated_at=stamp(q.updated_at), skipped=q.skipped,
                       event=struct(q.event))
     if r["acts_as"] is not None:
-        run.acts_as.value = encode("member", r["acts_as"])
+        run.acts_as.id = encode("member", r["acts_as"])
     if q.error:
         run.error = q.error
     if q.waiting:   # {ask, step}, {reply, from, after, until, step} or {until, step}: workflow_runs.do
         wait = run.waiting
         wait.step = str(q.waiting.get("step") or "")
         if q.waiting.get("ask") is not None:
-            wait.ask.value = encode("post", q.waiting["ask"])
+            wait.ask.id = encode("post", q.waiting["ask"])
         elif q.waiting.get("reply") is not None:
-            wait.reply.value = encode("post", q.waiting["reply"])
+            wait.reply.id = encode("post", q.waiting["reply"])
         if q.waiting.get("from") is not None:
             getattr(wait, "from").value = encode("member", q.waiting["from"])
         if q.waiting.get("until") is not None:
@@ -248,7 +248,7 @@ def GetWorkflow(req: svc.GetWorkflowRequest, x: Call) -> svc.GetWorkflowResponse
     saver = x.c.execute("SELECT saved_by FROM workflow_revisions WHERE workflow_id = ? AND revision = ?",
                         (row["id"], f.revision)).fetchone()
     if saver and saver[0] is not None:
-        out.file.saved_by.value = encode("member", saver[0])
+        out.file.saved_by.id = encode("member", saver[0])
     if f.revision != row["live_revision"] and (d := diff_against_live(x, row, f.text)) is not None:
         out.diff.CopyFrom(d)
     out.linked.CopyFrom(summaries(x, out.workflow, out.file))
@@ -340,15 +340,15 @@ def ProposeWorkflow(req: svc.ProposeWorkflowRequest, x: Call) -> svc.ProposeWork
     else:
         m = x.c.execute("""SELECT m.handle FROM members m JOIN workspace_members wm ON wm.member_id = m.id
                            WHERE m.id = ? AND wm.workspace_id = ?""",
-                        (number(req.person.id.value, "member"), x.w.id)).fetchone()
+                        (number(req.person.id, "member"), x.w.id)).fetchone()
         if m is None:
-            raise ApiError(422, "invalid_request", f"person: {req.person.id.value} isn't a member here")
+            raise ApiError(422, "invalid_request", f"person: {req.person.id} isn't a member here")
         handle = m["handle"]
     got = v1.ask_on(name, WorkflowAskOnIn(person=handle), w=x.w, p=x.p, c=x.c)
     person = x.c.execute("SELECT id FROM members WHERE handle = ?", (handle.lower(),)).fetchone()
-    out = svc.ProposeWorkflowResponse(post=ids_pb2.PostId(value=encode("post", got["post"])))
+    out = svc.ProposeWorkflowResponse(post=refs_pb2.PostRef(id=encode("post", got["post"])))
     if person:
-        out.person.value = encode("member", person[0])
+        out.person.id = encode("member", person[0])
     out.linked.CopyFrom(summaries(x, out))
     return out
 
@@ -373,12 +373,12 @@ def ListWorkflowEvents(req: svc.ListWorkflowEventsRequest, x: Call) -> svc.ListW
                        (row["id"], before or 2 ** 62, limit + 1)).fetchall()
     out = svc.ListWorkflowEventsResponse()
     for r in rows[:limit]:
-        e = out.events.add(id=ids_pb2.WorkflowEventId(value=f"flowevt_{r['id']}"), at=at(r["at"]),
+        e = out.events.add(id=f"flowevt_{r['id']}", at=at(r["at"]),
                            matched=bool(r["matched"]), event=struct(core_db.loads(r["event"], {})))
         if r["run_id"] is not None:
-            e.run.value = f"flowrun_{r['run_id']}"
+            e.run.id = f"flowrun_{r['run_id']}"
     if len(rows) > limit:
-        out.page.next = out.events[-1].id.value
+        out.page.next = out.events[-1].id
     return out
 
 
@@ -391,7 +391,7 @@ def ListWorkflowRuns(req: svc.ListWorkflowRunsRequest, x: Call) -> svc.ListWorkf
     out = svc.ListWorkflowRunsResponse(runs=[run_pb(r, x.c) for r in rows[:limit]])
     out.linked.CopyFrom(summaries(x, *out.runs))
     if len(rows) > limit:
-        out.page.next = out.runs[-1].id.value
+        out.page.next = out.runs[-1].id
     return out
 
 
@@ -522,7 +522,7 @@ def layout_pb(x: Call, workflow_id: int) -> workflows_pb2.WorkflowLayout:
     for node, xy in sorted((core_db.loads(row["nodes"], {}) or {}).items()):
         out.nodes[node].x, out.nodes[node].y = xy["x"], xy["y"]
     if row["updated_by"] is not None:
-        out.updated_by.value = encode("member", row["updated_by"])
+        out.updated_by.id = encode("member", row["updated_by"])
     out.updated_at.CopyFrom(at(row["updated_at"]))
     return out
 
