@@ -317,7 +317,7 @@ def edited(env, post) -> tuple:
 
 def test_a_chart_that_doesnt_check_says_where_and_one_redrawn_isnt_an_edit(env):  # noqa: F811
     """A chart's own check failing is a 422 saying where and why, as post_blocks says it; a change to a chart block
-    alone redraws it without marking the post edited (no notice), as board.update_chart's; any other change is an
+    alone redraws it without marking the post edited (no notice), as board.redraw_chart's; any other change is an
     edit (shipwright, thread 20439 [20641])."""
     c, james, scene = env["client"], env["james"], env["scene"]
     thr = thread(c, james)

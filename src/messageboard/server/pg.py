@@ -826,7 +826,15 @@ CREATE TABLE IF NOT EXISTS machine_metrics (
     load double precision
 );
 CREATE INDEX IF NOT EXISTS machine_metrics_t ON machine_metrics(machine, t);
-CREATE TABLE IF NOT EXISTS telemetry_layout (
+-- named for the old MCP tool until TYPES-16: a board from before keeps its row, under the new name
+DO $$ BEGIN
+    IF to_regclass('telemetry_layout') IS NOT NULL AND to_regclass('telemetry_layouts') IS NULL THEN
+        ALTER TABLE telemetry_layout RENAME TO telemetry_layouts;
+        ALTER TABLE telemetry_layouts RENAME CONSTRAINT telemetry_layout_pkey TO telemetry_layouts_pkey;
+        ALTER TABLE telemetry_layouts RENAME CONSTRAINT telemetry_layout_id_check TO telemetry_layouts_id_check;
+    END IF;
+END $$;
+CREATE TABLE IF NOT EXISTS telemetry_layouts (
     id bigint PRIMARY KEY CHECK (id = 1),
     panels text NOT NULL,
     updated_at double precision NOT NULL,

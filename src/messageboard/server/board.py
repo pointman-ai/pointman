@@ -496,7 +496,7 @@ def mark_thread_read(conn, thread_id: int, member_id: int, message_id: int | Non
     root = message(conn, thread_id)
     root_id = root["thread_id"] or root["id"]
     if message_id is None:
-        replies.read_thread(conn, member_id, root_id)
+        replies.read_sides(conn, member_id, root_id)
     else:
         side = conn.execute("SELECT side_of, also_in_thread FROM messages WHERE id = ?", (message_id,)).fetchone()
         if side and side["side_of"] is not None and conn.execute(
@@ -900,7 +900,7 @@ def _chart(spec: dict) -> tuple[dict, list[str]]:
     return chart.model_dump(mode="json"), [f"{w.code.value}: {w.message}" for w in warnings]
 
 
-def post_chart(conn, channel_id: int, author_id: int, spec: dict, *, text: str | None = None,
+def chart_post(conn, channel_id: int, author_id: int, spec: dict, *, text: str | None = None,
                thread_id: int | None = None, title: str | None = None,
                machine: str | None = None) -> tuple[int, list[str]]:
     """A chart post: kind 'chart' with the spec in meta['chart']. Its body is the caption, or the
@@ -915,7 +915,7 @@ def post_chart(conn, channel_id: int, author_id: int, spec: dict, *, text: str |
     return mid, warnings
 
 
-def update_chart(conn, message_id: int, member_id: int, *, spec: dict | None = None,
+def redraw_chart(conn, message_id: int, member_id: int, *, spec: dict | None = None,
                  append_rows: list[list] | None = None, text: str | None = None) -> tuple[dict, list[str]]:
     """Redraw a chart in place: a new spec, rows added to its data, or a new caption, its block keeping its id. It
     isn't an edit (no "edited", no new mentions): updated_at moves the channel's rev, so open apps reload."""

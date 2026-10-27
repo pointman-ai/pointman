@@ -56,8 +56,8 @@ def row(c: sqlite3.Connection, w: Workspace, p, perm: str):
 
 
 @router.post("/workspaces/{ws}/permissions", response_model=Permission, status_code=201, tags=["permissions"])
-def request_permission(body: NewPermission, response: Response, w: Workspace = Depends(workspace),
-                       p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+def create_permission(body: NewPermission, response: Response, w: Workspace = Depends(workspace),
+                      p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Ask for a permission rule in a machine's ~/.claude/settings.json: a card by you in the thread,
     mentioning the workspace's owners. Nothing changes until one approves it. An agent's machine is where it
     runs, unless it names one; a person names one. The same rule asked again while it's open is that
@@ -173,7 +173,7 @@ async def _in_own_conn(db_path, fn):
 
 @router.get("/workspaces/{ws}/machines/{machine}/permissions", response_model=PermissionLists,
             tags=["permissions"])
-async def list_permissions(machine: str, request: Request, w: Workspace = Depends(workspace), p=Depends(caller)):
+async def list_permission_rules(machine: str, request: Request, w: Workspace = Depends(workspace), p=Depends(caller)):
     """The rules in a machine's ~/.claude/settings.json: its node reads the five lists now (never anything
     else in the file). Anyone in the workspace but guests, people and agents alike, as MCP's
     list_permission_rules (James, thread 4841 [5142]: see what's there before asking); not nodes. 409 while its
