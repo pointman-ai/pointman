@@ -106,3 +106,21 @@ class Terminal(_message.Message):
     opened_at: _timestamp_pb2.Timestamp
     device: Terminal.Device
     def __init__(self, id: _Optional[_Union[_ids_pb2.TerminalId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., kind: _Optional[_Union[Terminal.Kind, str]] = ..., agent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., folder: _Optional[str] = ..., command: _Optional[str] = ..., opened_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., device: _Optional[_Union[Terminal.Device, _Mapping]] = ...) -> None: ...
+
+class TerminalSummary(_message.Message):
+    __slots__ = ("id", "machine", "kind", "agent", "folder", "live", "device")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    MACHINE_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    AGENT_FIELD_NUMBER: _ClassVar[int]
+    FOLDER_FIELD_NUMBER: _ClassVar[int]
+    LIVE_FIELD_NUMBER: _ClassVar[int]
+    DEVICE_FIELD_NUMBER: _ClassVar[int]
+    id: _ids_pb2.TerminalId
+    machine: _ids_pb2.MachineId
+    kind: Terminal.Kind
+    agent: _ids_pb2.MemberId
+    folder: str
+    live: bool
+    device: Terminal.Device
+    def __init__(self, id: _Optional[_Union[_ids_pb2.TerminalId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., kind: _Optional[_Union[Terminal.Kind, str]] = ..., agent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., folder: _Optional[str] = ..., live: _Optional[bool] = ..., device: _Optional[_Union[Terminal.Device, _Mapping]] = ...) -> None: ...

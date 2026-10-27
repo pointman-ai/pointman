@@ -243,6 +243,34 @@ message ProjectSummary {
   ProjectId id = 1;
   string key = 2;
   string title = 3;
+  // Archived: it shows as done (MB-659; a project has no State of its own, only archived_at).
+  bool archived = 4;
+}
+
+// What an initiative's chip draws (MB-659), as an epic's: its ref, title and state.
+message InitiativeSummary {
+  InitiativeId id = 1;
+  string ref = 2;
+  string title = 3;
+  State state = 4;
+}
+
+// What a milestone's chip draws (MB-659): pointman://project/KEY?milestone=N opens its project's board at it.
+message MilestoneSummary {
+  MilestoneId id = 1;
+  ProjectId project = 2;
+  string title = 3;
+  optional google.type.Date target = 4;
+  optional google.type.Date deadline = 5;
+}
+
+// What a sprint's chip draws (MB-659): pointman://project/KEY?sprint=N opens its project's board at it. Planned,
+// active or closed is its dates against today, as the board says it.
+message SprintSummary {
+  SprintId id = 1;
+  string name = 2;
+  google.type.Date start = 3;
+  google.type.Date finish = 4;
 }
 
 message Epic {

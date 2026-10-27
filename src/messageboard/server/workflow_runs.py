@@ -9,7 +9,10 @@ file said it at the revision the run started on.
   marked as the workflow's (meta `workflow`), so the loop guard doesn't count it (waking.py), and a board-event
   workflow never fires on its own runs' posts. At most WAKES_A_DAY a workflow, loops counting.
 - **A wait** is a row (workflow_waits): `ask` waits for the decision's answer (`on_decided`, from decisions.py), `wait`
-  for a reply or a time, which the clock looks at (`tick`).
+  for a reply or a time, `call` for its job (CVE-14), which the clock looks at (`tick`).
+- **A call** queues its extension's command as a job, as the workflow's person, with the params its schema allows, for
+  the machine it names (or any running the extension), unless no machine that can is on now; then it waits for the
+  job's answer (`_call`).
 - **An action that fails** is tried 3 times, a minute apart; then its failed exit, or the run fails, its person is
   told in Needs you, and after FAIL_LIMIT failed runs in a row the workflow switches itself off.
 - **Asking to switch one on** (`ask_on`): an agent drafts a workflow and asks a person, through @board's decision
@@ -20,9 +23,12 @@ file said it at the revision the run started on.
 from __future__ import annotations
 
 import datetime as dt
+import json
 import logging
 import zoneinfo
 from types import SimpleNamespace
+
+from jsonschema import Draft202012Validator
 
 from . import board, db, decisions, needs, pane_agents
 from . import workflows as wf
@@ -66,6 +72,11 @@ def advance(conn, rid: int) -> int:
 def _end(conn, run, state: str, why: str | None) -> None:
     conn.execute("""UPDATE workflow_runs SET state = ?, error = ?, waiting = NULL, resume_at = NULL, updated_at = ?
                     WHERE id = ?""", (state, why, db.now(), run["id"]))
+    # a call's job still open has nobody waiting for its answer now
+    conn.execute("""UPDATE requests SET status = 'cancelled', message = 'its workflow run ended', updated_at = ?
+                    WHERE status IN ('queued', 'running')
+                      AND id IN (SELECT job FROM workflow_waits WHERE run_id = ? AND job IS NOT NULL)""",
+                 (db.now(), run["id"]))
     conn.execute("DELETE FROM workflow_waits WHERE run_id = ?", (run["id"],))    # a graph's parked branches
     if state == "done":
         conn.execute("UPDATE workflows SET failures = 0 WHERE id = ?", (run["workflow_id"],))
@@ -242,10 +253,55 @@ def perform(conn, row, flow: wf.Workflow, run, node: str, kind: str, a: dict, ev
             return {"gave": {"pane": address}, "did": f"opened a pane at {address} for @{who['handle']}"}
         return {"outside": open_it}
 
+    if kind == "call":
+        return _call(conn, ws, person, a)
+
     if kind == "stop":
         return {"stop": a.get("as") or "done", "why": a.get("why") or None, "did": "stopped"}
 
     raise StepError(f"a {kind} node isn't run by this core yet")
+
+
+def _call(conn, ws: int, person: int | None, a: dict) -> dict:
+    """A call's job, queued inside the caller's transaction: its extension's command as the workflow's person (a member
+    who may ask machines for work), its params as the command's JSON Schema takes them, for its machine or any
+    running the extension; never one of core's own kinds, as POST /jobs refuses them. A machine that isn't running
+    it now, or none, fails it at once. Then it waits for the job (workflow_engine.jobs), up to its minutes."""
+    from . import ext_commands, terminals
+    from .v1.jobs import HIDDEN
+
+    kind, machine = a.get("kind"), a.get("machine")
+    if not isinstance(kind, str) or kind.startswith(HIDDEN + terminals.CORE_KINDS):
+        # an extension whose id is one of their prefixes (secret, pane: the manifest reserves only a few) never
+        # reaches a node as one of core's own commands, as the person
+        raise StepError(f"{kind} is one of core's own kinds, not an extension's command")
+    params = {} if a.get("params") is None else a["params"]
+    if not isinstance(params, dict):
+        raise StepError(f"params: {json.dumps(params, ensure_ascii=False)[:80]} isn't a record")
+    role = conn.execute("SELECT role FROM workspace_members WHERE workspace_id = ? AND member_id = ?",
+                        (ws, person)).fetchone() if person else None
+    if role is None or role["role"] == "guest":
+        raise StepError("the person it runs as can't ask machines for work here")
+    # (no registry: a core service's name never reaches a workspace's catalogue, extension_releases.poll)
+    found = {c.kind: (m, c) for m in ext_commands.manifests(None, conn, ws).values() for c in m.commands}
+    if kind not in found:
+        raise StepError(f"{kind} isn't a command of an extension in this workspace's catalogue")
+    m, command = found[kind]
+    if (problem := next(Draft202012Validator(command.params).iter_errors(params), None)) is not None:
+        raise StepError(f"params: {kind}: {problem.message}")
+    where = ext_commands.machines_running(conn, m.extension.id)
+    if machine is not None and machine not in where:
+        raise StepError(f"{machine} isn't running {m.extension.name} now (off, asleep or without it). Machines that "
+                        f"are: {', '.join(where) or 'none'}")
+    if not where:
+        raise StepError(f"no machine is running {m.extension.name} now")
+    who = board.member(conn, person)
+    t = db.now()
+    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id, created_at,
+                                                updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                       (kind, db.dumps(params), who["handle"], who["id"], machine, ws, t, t)).fetchone()[0]
+    return {"wait": {"job": rid, "until": t + a["minutes"] * 60},
+            "did": f"queued {kind} as job {rid} on {machine or 'any machine running it'}, as @{who['handle']}"}
 
 
 # ------------------------------------------------------------------------------------------- waking waits
@@ -332,6 +388,13 @@ def replies(conn) -> int:
     """Runs waiting for a reply that's come: each goes on with it (workflow_engine.replies). How many."""
     from . import workflow_engine
     return workflow_engine.replies(conn)
+
+
+def jobs(conn) -> int:
+    """Runs whose call waits on a job that has ended: each goes on with its answer, or failed
+    (workflow_engine.jobs). How many."""
+    from . import workflow_engine
+    return workflow_engine.jobs(conn)
 
 
 def close_v1_runs(conn) -> int:
@@ -443,11 +506,13 @@ def _own(conn, e, workflow_id: int) -> bool:
 
 
 def tick(db_path, ctx, *, minute: bool) -> int:
-    """The clock's look: replies that came, schedules and board events (once a minute), then every run that can go."""
+    """The clock's look: replies that came, calls' jobs that ended, schedules and board events (once a minute), then
+    every run that can go."""
     conn = db.connect(db_path)
     try:
         with db.transaction(conn):
             replies(conn)
+            jobs(conn)
             if minute:
                 schedules(conn)
         if minute:

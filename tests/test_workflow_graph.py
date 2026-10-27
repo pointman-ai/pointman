@@ -89,6 +89,25 @@ def test_who_is_woken_or_asked_is_written_never_wired():
     assert codes(graph.validate(ok)) == ["E_LITERAL_ONLY"]
 
 
+def test_a_calls_command_and_machine_are_written_and_its_answers_fields_are_outputs():
+    # (CVE-14) a webhook's body can't pick the command that runs as the workflow's person, nor its machine
+    def call(w, edges=()):
+        return graph.validate(G([("t", "trigger.webhook", {}), ("scan", "call", {"kind": "cve.scan", **w}),
+                                 ("say", "post", {"channel": "#security", "text": "{{ scan.new }} new"})],
+                                [["t.fire", "scan.in"], ["scan.done", "say.in"], *edges]))
+    assert call({}) == [] and call({"machine": "studio", "timeout_minutes": 30}) == []
+    assert call({}, [["t.event", "scan.params"]]) == []                       # its params may come from the event
+    assert codes(call({"kind": "{{ t.event }}"})) == ["E_LITERAL_ONLY"]
+    assert codes(call({}, [["t.event", "scan.machine"]])) == ["E_LITERAL_ONLY"]
+    assert codes(call({"kind": "scan"})) == ["E_LITERAL"] and codes(call({"timeout_minutes": 0})) == ["E_LITERAL"]
+    # any top-level field of its answer is an output, read as any; its whole answer is a record, read by a field
+    got = graph.validate(G([("t", "trigger.webhook", {}), ("scan", "call", {"kind": "cve.scan"}),
+                            ("i", "if", {"test": "above", "b": 0}), ("say", "post", {"text": "{{ scan.answer }}"})],
+                           [["t.fire", "scan.in"], ["scan.done", "i.in"], ["scan.new", "i.a"], ["i.true", "say.in"]]))
+    assert [(p["code"], p["at"]) for p in got] == [("E_TYPE", "scan.answer -> say.text")]
+    assert codes(call({}, [["scan.done", "scan.in"]])) == ["E_CYCLE"]                 # order ports stay its own
+
+
 def test_a_step_list_expands_as_the_reference_does():
     shorthand = {"name": "Canary fired", "trigger": {"id": "t", "kind": "trigger.canary"}, "steps": [
         {"id": "say", "kind": "post", "with": {"channel": "#security", "thread": "Canary",
@@ -340,6 +359,10 @@ def test_the_schema_has_every_node_kind_with_its_ports(env):  # noqa: F811
     assert ask["in"]["order"] and ask["in"].get("type", "") == ""
     assert ask["choice"]["out"] and ask["choice"]["type"] == "number" and ask["timed_out"]["order"]
     assert kinds["field"]["pure"] and not kinds["post"].get("pure")
+    call = {p["name"]: p for p in kinds["call"]["ports"]}
+    assert [n for n, p in call.items() if p.get("out")] == ["done", "items", "answer", "why", "failed"]
+    assert call["kind"]["required"] and call["kind"]["literalOnly"] and call["machine"]["literalOnly"]
+    assert call["params"]["type"] == "record" and call["timeout_minutes"]["type"] == "number"
     for k in kinds.values():      # each example is a graph file using its kind, with no problems (FLOW-11)
         nodes = tomllib.loads(k["example"])["node"]
         assert k["kind"] in {n["kind"] for n in nodes} and k["help"]

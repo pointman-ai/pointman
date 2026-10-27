@@ -1920,6 +1920,13 @@
      "thread": {
       "$ref": "#/components/schemas/ThreadId",
       "description": "Its thread: its card is a post there, and only those who can see the thread may join (VOICE-15)."
+     },
+     "waiting": {
+      "description": "Agents asked in that are finishing a run, while it's live: each joins the moment its run ends (VOICE-39), or now with InviteCall's `force` (VOICE-40). The apps show them as busy.",
+      "items": {
+       "$ref": "#/components/schemas/CallWait"
+      },
+      "type": "array"
      }
     },
     "type": "object"
@@ -2553,6 +2560,26 @@
      "call",
      "share"
     ],
+    "type": "object"
+   },
+   "CallWait": {
+    "description": "An agent asked into a call while it has a run going (VOICE-39, VOICE-40): it's busy until that run ends.",
+    "properties": {
+     "agent": {
+      "$ref": "#/components/schemas/MemberId"
+     },
+     "run": {
+      "$ref": "#/components/schemas/RunId",
+      "description": "The run it's finishing, and that run's thread; unset once the run has just ended and its join is on its way."
+     },
+     "since": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "thread": {
+      "$ref": "#/components/schemas/ThreadId"
+     }
+    },
     "type": "object"
    },
    "CancelFrame": {
@@ -9524,6 +9551,10 @@
      "call": {
       "$ref": "#/components/schemas/CallId"
      },
+     "force": {
+      "description": "Bring a busy agent in now (VOICE-40): its run is stopped as your Stop would, it's told why in that run's thread, and it joins once the run has ended. Only a run you can see. Without it, a busy agent joins when its run ends.",
+      "type": "boolean"
+     },
      "workspace": {
       "$ref": "#/components/schemas/WorkspaceId"
      }
@@ -12406,6 +12437,10 @@
       "description": "Goes up each time it changes: give it when you acknowledge or dismiss it.",
       "format": "int64",
       "type": "string"
+     },
+     "workflow": {
+      "$ref": "#/components/schemas/WorkflowId",
+      "description": "The workflow that put it there: a needs_you step's card, a draft waiting, or its failing (MB-657)."
      }
     },
     "type": "object"

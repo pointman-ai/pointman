@@ -627,7 +627,7 @@ def test_opening_a_pane_and_saving_a_layout_stay_quick(core):
         for _ in range(5):
             r = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY)
             next_of(node, "command")
-        assert statements(r) <= 12 and statements(r) <= statements(first) + 1
+        assert statements(r) <= 13 and statements(r) <= statements(first) + 1   # 12 before Linked's machine (MB-659)
         saved = c.patch("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout})
         assert statements(saved) <= 10                    # 8 before Linked looked its saver up again (TYPES-15)
         assert statements(c.get("/v1/workspaces/ws_1/layout", headers=james)) <= 7       # 5 (TYPES-15)

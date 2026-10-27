@@ -183,6 +183,89 @@ def test_not_while_the_agent_has_a_run_going(world):
     assert live(http, mac, "scene", pane, msg["id"]).status_code == 201
 
 
+def test_an_agent_asked_in_mid_run_joins_once_that_run_ends(world):
+    """VOICE-39 (James, 22556 [23195]): an agent asked into a live call while it has a run going is refused for now,
+    and core's tick invites it once that run ends; not while it's still going, and not after the call has ended."""
+    from messageboard.typed import calls
+
+    http, james, mac, node, data = (world[k] for k in ("http", "james", "mac", "node", "data"))
+    ch = general(http, james)
+    msg = post(http, james, ch, "@scene relight the loft")
+    rid = node.take("agent.wake")["params"]["run_id"]
+    conn = db.connect(data / "board.db")
+    try:
+        with db.transaction(conn):
+            mid, sid = (conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0]
+                        for h in ("james", "scene"))
+            cid = conn.execute("""INSERT INTO calls (workspace_id, thread_id, channel_id, machine, state, started_by,
+                                                     started_at, updated_at, agents)
+                                  VALUES (1, ?, ?, 'studio', 'live', ?, ?, ?, ?) RETURNING id""",
+                               (msg["id"], int(ch.removeprefix("ch_")) if isinstance(ch, str) else ch, mid,
+                                time.time(), time.time(), f"[{sid}]")).fetchone()[0]
+            pane = conn.execute("""INSERT INTO panes (workspace_id, member_id, opened_by, machine, extension, pane,
+                                                      target, key, format, title, opened_at)
+                                   VALUES (1, ?, ?, 'studio', '', 'call', ?, 'call', 'call', 'Call', ?)
+                                   RETURNING id""",
+                                (mid, mid, f'{{"call": "call_{cid}"}}', time.time())).fetchone()[0]
+        refused(live(http, mac, "scene", f"pane_{pane}", msg["id"]), 409, "conflict", "it joins the call once that ends")
+        waits = lambda: conn.execute("SELECT member_id FROM call_waits WHERE call_id = ?", (cid,)).fetchall()
+        invites = lambda: conn.execute("""SELECT params FROM requests WHERE kind = 'call.invite' AND params LIKE ?""",
+                                       (f'%call_{cid}"%',)).fetchall()
+        assert [w[0] for w in waits()] == [sid]
+        calls.tick(conn, lambda m: None)
+        assert invites() == [] and len(waits()) == 1, "not while its run goes"
+        node.finish(rid)
+        calls.tick(conn, lambda m: None)
+        assert len(invites()) == 1 and "scene" in invites()[0][0] and waits() == []
+        calls.tick(conn, lambda m: None)
+        assert len(invites()) == 1, "once"
+    finally:
+        conn.close()
+
+
+def test_a_forced_invite_stops_a_busy_agents_run_tells_it_and_brings_it_in(world):
+    """VOICE-40 (James, 22556 [23219]): the call lists a busy agent asked in as waiting, and InviteCall with force stops
+    its run as a person's Stop does, tells it why in that run's thread, and brings it in once the run has ended."""
+    from messageboard.typed import calls
+
+    http, james, mac, node, data = (world[k] for k in ("http", "james", "mac", "node", "data"))
+    ch = general(http, james)
+    msg = post(http, james, ch, "@scene relight the loft")
+    rid = node.take("agent.wake")["params"]["run_id"]
+    conn = db.connect(data / "board.db")
+    try:
+        with db.transaction(conn):
+            mid, sid = (conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0]
+                        for h in ("james", "scene"))
+            cid = conn.execute("""INSERT INTO calls (workspace_id, thread_id, channel_id, machine, state, started_by,
+                                                     started_at, updated_at, agents)
+                                  VALUES (1, ?, ?, 'studio', 'live', ?, ?, ?, '[]') RETURNING id""",
+                               (msg["id"], int(ch.removeprefix("ch_")) if isinstance(ch, str) else ch, mid,
+                                time.time(), time.time())).fetchone()[0]
+            conn.execute("INSERT INTO call_members (call_id, member_id, agent, joined_at, muted, hand) "
+                         "VALUES (?, ?, false, ?, false, false)", (cid, mid, time.time()))
+        url = f"/v1/workspaces/ws_1/calls/call_{cid}:invite"
+        r = http.post(url, json={"agents": [{"handle": "scene"}]}, headers=james)
+        assert r.status_code == 200, r.text                 # asked in, busy: it waits for its run
+        r = http.post(url, json={"agents": [{"handle": "scene"}], "force": True}, headers=james)
+        assert r.status_code == 200, r.text
+        waiting = r.json()["call"]["waiting"]
+        assert [w["agent"]["value"] for w in waiting] == [f"mem_{sid}"] and waiting[0]["run"]["value"] == f"run_{rid}"
+        assert conn.execute("SELECT status FROM agent_runs WHERE id = ?", (rid,)).fetchone()[0] == "cancelling"
+        assert node.take("agent.stop")["params"]["handle"] == "scene"
+        told = conn.execute("""SELECT body FROM messages WHERE (thread_id = ? OR id = ?) AND body LIKE '@scene %'
+                               AND body LIKE '%stopped this run to bring you into a call%'""",
+                            (msg["id"], msg["id"])).fetchall()
+        assert len(told) == 1, told
+        node.finish(rid, status="cancelled")
+        calls.tick(conn, lambda m: None)
+        assert conn.execute("SELECT count(*) FROM requests WHERE kind = 'call.invite' AND params LIKE ?",
+                            (f'%call_{cid}"%scene%',)).fetchone()[0] >= 1
+        assert conn.execute("SELECT count(*) FROM call_waits WHERE call_id = ?", (cid,)).fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
 def test_posts_wait_during_the_call_and_wake_the_agent_after(world):
     """James's pick 6 (thread 17032 [17048]): nothing goes into a call. The agent's new posts wait while its call's
     run goes, then wake it as usual, in the same session, with the params its live session started with."""

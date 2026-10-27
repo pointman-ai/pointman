@@ -150,6 +150,16 @@ message Machine {
   }
 }
 
+// What a machine's chip draws (MB-659): its name, its key's approval, and whether its node is there. Core can't
+// tell a Mac asleep from one switched off, or know a node is mid-update: both are offline, with when it was last seen.
+message MachineSummary {
+  MachineId name = 1;
+  Machine.State state = 2;
+  bool online = 3;
+  optional google.protobuf.Timestamp last_seen_at = 4;
+  optional string platform = 5;
+}
+
 // One node's health: its parts, and what each needs.
 message Health {
   option (google.api.resource) = { type: "pointman.ai/Health" pattern: "workspaces/{workspace}/health/{machine}" plural: "health" };

@@ -91,3 +91,15 @@ message Terminal {
     bool current = 3;
   }
 }
+
+// What a terminal's chip draws (MB-659): its machine, an agent's session or a shell, whether it's live, and the
+// device holding it (current: the reader's). A terminal has no State of its own: live is open on its machine.
+message TerminalSummary {
+  TerminalId id = 1;
+  MachineId machine = 2;
+  Terminal.Kind kind = 3;
+  optional MemberId agent = 4;
+  optional string folder = 5;
+  bool live = 6;
+  optional Terminal.Device device = 7;
+}

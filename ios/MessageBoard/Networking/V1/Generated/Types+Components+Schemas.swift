@@ -3443,6 +3443,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Call/thread`.
             internal var thread: Components.Schemas.ThreadId?
+            /// Agents asked in that are finishing a run, while it's live: each joins the moment its run ends (VOICE-39), or now with InviteCall's `force` (VOICE-40). The apps show them as busy.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Call/waiting`.
+            internal var waiting: [Components.Schemas.CallWait]?
             /// Creates a new `Call`.
             ///
             /// - Parameters:
@@ -3460,6 +3464,7 @@ extension Components {
             ///   - startedBy:
             ///   - state:
             ///   - thread: Its thread: its card is a post there, and only those who can see the thread may join (VOICE-15).
+            ///   - waiting: Agents asked in that are finishing a run, while it's live: each joins the moment its run ends (VOICE-39), or now with InviteCall's `force` (VOICE-40). The apps show them as busy.
             internal init(
                 agents: [Components.Schemas.MemberId]? = nil,
                 endReason: Components.Schemas.CallEndReason? = nil,
@@ -3474,7 +3479,8 @@ extension Components {
                 startedAt: Foundation.Date? = nil,
                 startedBy: Components.Schemas.MemberId? = nil,
                 state: Components.Schemas.CallState? = nil,
-                thread: Components.Schemas.ThreadId? = nil
+                thread: Components.Schemas.ThreadId? = nil,
+                waiting: [Components.Schemas.CallWait]? = nil
             ) {
                 self.agents = agents
                 self.endReason = endReason
@@ -3490,6 +3496,7 @@ extension Components {
                 self.startedBy = startedBy
                 self.state = state
                 self.thread = thread
+                self.waiting = waiting
             }
             internal enum CodingKeys: String, CodingKey {
                 case agents
@@ -3506,6 +3513,7 @@ extension Components {
                 case startedBy
                 case state
                 case thread
+                case waiting
             }
         }
         /// call.end: end a call it hosts for everyone, as a person asked (EndCall).
@@ -4634,6 +4642,45 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case call
                 case share
+            }
+        }
+        /// An agent asked into a call while it has a run going (VOICE-39, VOICE-40): it's busy until that run ends.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallWait`.
+        internal struct CallWait: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CallWait/agent`.
+            internal var agent: Components.Schemas.MemberId?
+            /// The run it's finishing, and that run's thread; unset once the run has just ended and its join is on its way.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallWait/run`.
+            internal var run: Components.Schemas.RunId?
+            /// - Remark: Generated from `#/components/schemas/CallWait/since`.
+            internal var since: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/CallWait/thread`.
+            internal var thread: Components.Schemas.ThreadId?
+            /// Creates a new `CallWait`.
+            ///
+            /// - Parameters:
+            ///   - agent:
+            ///   - run: The run it's finishing, and that run's thread; unset once the run has just ended and its join is on its way.
+            ///   - since:
+            ///   - thread:
+            internal init(
+                agent: Components.Schemas.MemberId? = nil,
+                run: Components.Schemas.RunId? = nil,
+                since: Foundation.Date? = nil,
+                thread: Components.Schemas.ThreadId? = nil
+            ) {
+                self.agent = agent
+                self.run = run
+                self.since = since
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agent
+                case run
+                case since
+                case thread
             }
         }
         /// - Remark: Generated from `#/components/schemas/CancelFrame`.
@@ -17445,6 +17492,10 @@ extension Components {
             internal var agents: [Components.Schemas.MemberRef]
             /// - Remark: Generated from `#/components/schemas/InviteCallRequest/call`.
             internal var call: Components.Schemas.CallId
+            /// Bring a busy agent in now (VOICE-40): its run is stopped as your Stop would, it's told why in that run's thread, and it joins once the run has ended. Only a run you can see. Without it, a busy agent joins when its run ends.
+            ///
+            /// - Remark: Generated from `#/components/schemas/InviteCallRequest/force`.
+            internal var force: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/InviteCallRequest/workspace`.
             internal var workspace: Components.Schemas.WorkspaceId?
             /// Creates a new `InviteCallRequest`.
@@ -17452,19 +17503,23 @@ extension Components {
             /// - Parameters:
             ///   - agents:
             ///   - call:
+            ///   - force: Bring a busy agent in now (VOICE-40): its run is stopped as your Stop would, it's told why in that run's thread, and it joins once the run has ended. Only a run you can see. Without it, a busy agent joins when its run ends.
             ///   - workspace:
             internal init(
                 agents: [Components.Schemas.MemberRef],
                 call: Components.Schemas.CallId,
+                force: Swift.Bool? = nil,
                 workspace: Components.Schemas.WorkspaceId? = nil
             ) {
                 self.agents = agents
                 self.call = call
+                self.force = force
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
                 case agents
                 case call
+                case force
                 case workspace
             }
         }
@@ -22513,6 +22568,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecord/version`.
             internal var version: Swift.String?
+            /// The workflow that put it there: a needs_you step's card, a draft waiting, or its failing (MB-657).
+            ///
+            /// - Remark: Generated from `#/components/schemas/NeedRecord/workflow`.
+            internal var workflow: Components.Schemas.WorkflowId?
             /// Creates a new `NeedRecord`.
             ///
             /// - Parameters:
@@ -22531,6 +22590,7 @@ extension Components {
             ///   - title: One line.
             ///   - updatedAt:
             ///   - version: Goes up each time it changes: give it when you acknowledge or dismiss it.
+            ///   - workflow: The workflow that put it there: a needs_you step's card, a draft waiting, or its failing (MB-657).
             internal init(
                 action: Components.Schemas.NeedRecordAction? = nil,
                 agent: Components.Schemas.MemberId? = nil,
@@ -22546,7 +22606,8 @@ extension Components {
                 thread: Components.Schemas.ThreadId? = nil,
                 title: Swift.String? = nil,
                 updatedAt: Foundation.Date? = nil,
-                version: Swift.String? = nil
+                version: Swift.String? = nil,
+                workflow: Components.Schemas.WorkflowId? = nil
             ) {
                 self.action = action
                 self.agent = agent
@@ -22563,6 +22624,7 @@ extension Components {
                 self.title = title
                 self.updatedAt = updatedAt
                 self.version = version
+                self.workflow = workflow
             }
             internal enum CodingKeys: String, CodingKey {
                 case action
@@ -22580,6 +22642,7 @@ extension Components {
                 case title
                 case updatedAt
                 case version
+                case workflow
             }
         }
         /// One button: it opens a link, or runs a node's command as the person who taps it.

@@ -133,7 +133,7 @@ class Follow(_message.Message):
     def __init__(self, post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., latest: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., unread: _Optional[int] = ..., done: _Optional[bool] = ..., reason: _Optional[_Union[Follow.Reason, str]] = ..., followed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class NeedRecord(_message.Message):
-    __slots__ = ("id", "state", "kind", "app", "title", "msg", "progress", "action", "version", "alert", "updated_at", "agent", "node", "thread", "post")
+    __slots__ = ("id", "state", "kind", "app", "title", "msg", "progress", "action", "version", "alert", "updated_at", "agent", "node", "thread", "post", "workflow")
     class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         STATE_UNSPECIFIED: _ClassVar[NeedRecord.State]
@@ -195,6 +195,7 @@ class NeedRecord(_message.Message):
     NODE_FIELD_NUMBER: _ClassVar[int]
     THREAD_FIELD_NUMBER: _ClassVar[int]
     POST_FIELD_NUMBER: _ClassVar[int]
+    WORKFLOW_FIELD_NUMBER: _ClassVar[int]
     id: _ids_pb2.NeedRecordId
     state: NeedRecord.State
     kind: NeedRecord.Kind
@@ -210,7 +211,22 @@ class NeedRecord(_message.Message):
     node: _ids_pb2.MachineId
     thread: _ids_pb2.ThreadId
     post: _ids_pb2.PostId
-    def __init__(self, id: _Optional[_Union[_ids_pb2.NeedRecordId, _Mapping]] = ..., state: _Optional[_Union[NeedRecord.State, str]] = ..., kind: _Optional[_Union[NeedRecord.Kind, str]] = ..., app: _Optional[str] = ..., title: _Optional[str] = ..., msg: _Optional[str] = ..., progress: _Optional[int] = ..., action: _Optional[_Union[NeedRecord.Action, _Mapping]] = ..., version: _Optional[int] = ..., alert: _Optional[bool] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., agent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., node: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ...) -> None: ...
+    workflow: _ids_pb2.WorkflowId
+    def __init__(self, id: _Optional[_Union[_ids_pb2.NeedRecordId, _Mapping]] = ..., state: _Optional[_Union[NeedRecord.State, str]] = ..., kind: _Optional[_Union[NeedRecord.Kind, str]] = ..., app: _Optional[str] = ..., title: _Optional[str] = ..., msg: _Optional[str] = ..., progress: _Optional[int] = ..., action: _Optional[_Union[NeedRecord.Action, _Mapping]] = ..., version: _Optional[int] = ..., alert: _Optional[bool] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., agent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., node: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., workflow: _Optional[_Union[_ids_pb2.WorkflowId, _Mapping]] = ...) -> None: ...
+
+class NeedRecordSummary(_message.Message):
+    __slots__ = ("id", "state", "title", "app", "dismissed")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    APP_FIELD_NUMBER: _ClassVar[int]
+    DISMISSED_FIELD_NUMBER: _ClassVar[int]
+    id: _ids_pb2.NeedRecordId
+    state: NeedRecord.State
+    title: str
+    app: str
+    dismissed: bool
+    def __init__(self, id: _Optional[_Union[_ids_pb2.NeedRecordId, _Mapping]] = ..., state: _Optional[_Union[NeedRecord.State, str]] = ..., title: _Optional[str] = ..., app: _Optional[str] = ..., dismissed: _Optional[bool] = ...) -> None: ...
 
 class Engagement(_message.Message):
     __slots__ = ("id", "thread", "task", "source", "query")

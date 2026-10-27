@@ -360,6 +360,20 @@ class Extension(_message.Message):
     npm: str
     def __init__(self, id: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., name: _Optional[str] = ..., version: _Optional[str] = ..., summary: _Optional[str] = ..., platforms: _Optional[_Iterable[str]] = ..., commands: _Optional[_Iterable[_Union[Package.Command, _Mapping]]] = ..., tools: _Optional[_Iterable[str]] = ..., settings: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., source: _Optional[_Union[Package.Source, _Mapping]] = ..., panes: _Optional[_Iterable[_Union[Package.Pane, _Mapping]]] = ..., kind: _Optional[_Union[Extension.Kind, str]] = ..., scope: _Optional[_Union[Extension.Scope, _Mapping]] = ..., runs_in: _Optional[_Union[Extension.RunsIn, str]] = ..., adds: _Optional[_Iterable[_Union[Extension.Adds, str]]] = ..., state: _Optional[_Union[Extension.State, str]] = ..., sign_in: _Optional[_Union[Extension.SignInState, _Mapping]] = ..., nodes: _Optional[_Iterable[_Union[Extension.OnNode, _Mapping]]] = ..., could_add: _Optional[_Iterable[_Union[_ids_pb2.MachineId, _Mapping]]] = ..., agents: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ..., outputs: _Optional[_Iterable[str]] = ..., files: _Optional[_Iterable[_Union[Extension.Files, _Mapping]]] = ..., links: _Optional[_Iterable[_Union[Extension.Link, _Mapping]]] = ..., github: _Optional[_Union[Extension.GithubDetail, _Mapping]] = ..., mcp_server: _Optional[_Union[McpServer, _Mapping]] = ..., profile: _Optional[_Union[Extension.Profile, _Mapping]] = ..., npm: _Optional[str] = ...) -> None: ...
 
+class ExtensionSummary(_message.Message):
+    __slots__ = ("id", "name", "state", "version", "update")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    UPDATE_FIELD_NUMBER: _ClassVar[int]
+    id: _ids_pb2.ExtensionId
+    name: str
+    state: Extension.State
+    version: str
+    update: str
+    def __init__(self, id: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., name: _Optional[str] = ..., state: _Optional[_Union[Extension.State, str]] = ..., version: _Optional[str] = ..., update: _Optional[str] = ...) -> None: ...
+
 class McpServer(_message.Message):
     __slots__ = ("name", "transport", "url", "command", "args", "oauth", "headers", "env", "scope", "agents", "signed_in")
     class Transport(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
