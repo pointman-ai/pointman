@@ -190,8 +190,17 @@ class Engine:
             at = f"{nid}.{p.name}"
             markdown = (n["kind"], p.name) in MARKDOWN and not self.dry
             if at in self.data:
-                value = self.value_of(self.data[at])
-                self.took(self.data[at], at, value)
+                frm = self.data[at]
+                fn, fp = frm.split(".", 1)
+                k_from = self.kinds.get(fn)
+                gave = self.evaluate(fn) if k_from is not None and k_from.pure else (self.out.get(fn) or {})
+                if fp not in gave and not self.dry:
+                    # FLOW-31: a wire whose source gave nothing fails the run, never reads as an empty value (a
+                    # dropped edge read every gate of release-pointman's flowrun_3 as false, and it released nothing)
+                    raise Unfit(nid, f"{at}: {frm} gave no value: {fn} hasn't run on this way through, or "
+                                     f"gave no {fp}")
+                value = gave.get(fp)
+                self.took(frm, at, value)
                 shown_text = neutral and p.type == "text" and (n["kind"], p.name) not in POSTS
                 got[p.name] = as_text(value, neutral=True, markdown=markdown) if shown_text else value
             elif p.name in w:

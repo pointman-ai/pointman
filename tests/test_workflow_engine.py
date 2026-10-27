@@ -603,6 +603,26 @@ def test_a_calls_answer_field_wired_to_an_if_reaches_it(cve):
     assert [text(b) for b in bodies(cve, "security")] == ["it changed"]
 
 
+def test_a_wire_whose_source_gave_nothing_fails_the_run(cve):
+    """FLOW-31's other half: an `if` reading a wire its source never filled fails the run, rather than taking false
+    and letting a release skip its steps in silence. A dry run still goes on, with nothing on the wire."""
+    g = G([T, ("scan", "call", {"kind": "cve.scan"}), ("i", "if", {"test": "is", "b": True}),
+           ("yes", "post", {"channel": "#security", "text": "it changed"}),
+           ("no", "post", {"channel": "#security", "text": "it didn't"})],
+          [["t.fire", "scan.in"], ["scan.done", "i.in"], ["scan.server", "i.a"], ["i.true", "yes.in"],
+           ["i.false", "no.in"]])
+    save(cve, "gate", g)
+    rid = fire(cve, "gate", {})
+    report(cve, job_of(cve, rid)["id"], "done", result={"text": "no server field"})
+    workflow_runs.tick(cve["data"] / "board.db", None, minute=False)
+    run = run_of(cve, rid)
+    assert run["state"] == "failed" and run["error"].startswith("i.a: scan.server gave no value"), run["error"]
+    assert ("i", 1, "failed") in outcomes(run) and bodies(cve, "security") == []
+    tried = cve["c"].post(f"{URL}/gate:test", headers=cve["james"], json={"event": {}})
+    assert tried.status_code == 200, tried.text
+    assert [s["step"] for s in tried.json()["steps"]][-1:] == ["no"]          # a dry run's sample has no server
+
+
 def test_switched_off_a_run_waiting_on_its_call_finishes_and_one_not_started_doesnt(cve):
     """FLOW-28 (boardsmith, #general 17856 [23746]): off stops the trigger and new starts, never a run going, whose
     call may be a deploy halfway; it finishes as whoever it acts as, and its log says it was switched off."""
