@@ -434,10 +434,10 @@ def keep_drawn(was, blocks) -> dict[str, str]:
         read_as.ClearField("id")
         if sent != read_as and sent != marker(kind):
             raise ApiError(422, "invalid_request", f"{where}: {THROUGH[kind]}")
-        ident = refs_pb2.BlockRef(id=b.id)
+        ident = b.id
         b.CopyFrom(marker(kind))
-        b.id.CopyFrom(ident)
-        kept[ident.value] = kind
+        b.id = ident
+        kept[ident] = kind
     if gone := [i for i in before if i not in kept]:
         raise ApiError(422, "invalid_request", f"blocks: {gone[0]} stays: {THROUGH[drawn(before[gone[0]])]}")
     return kept

@@ -35,7 +35,7 @@ def ListMemories(req: memory_service_pb2.ListMemoriesRequest, x: Call) -> memory
 
 def CreateMemory(req: memory_service_pb2.CreateMemoryRequest, x: Call) -> memory_service_pb2.CreateMemoryResponse:
     body = checked(NewMemory, text=req.text, kind=word(req.kind, Kind) if req.HasField("kind") else "note",
-                   refs=[p.value for p in req.posts])
+                   refs=[p.id for p in req.posts])
     m = v1_mem.new_memory(body, w=x.w, p=x.p, c=x.c)
     return link(x, memory_service_pb2.CreateMemoryResponse(memory=memory_pb(m)))
 
@@ -44,9 +44,9 @@ def UpdateMemory(req: memory_service_pb2.UpdateMemoryRequest, x: Call) -> memory
     refs = None
     if req.posts_add or req.posts_remove:   # the list changes by adding and taking away, so the rest stays
         now = [r.post for r in v1_mem.memory_out(x.c, x.p.member_id, v1_mem.own(x.c, x.p, req.memory.id)).refs]
-        gone = {p.value for p in req.posts_remove}
+        gone = {p.id for p in req.posts_remove}
         refs = [r for r in now if r not in gone]
-        refs += [p.value for p in req.posts_add if p.value not in refs]
+        refs += [p.id for p in req.posts_add if p.id not in refs]
         if len(refs) > 20:
             raise ApiError(422, "invalid_request", "posts_add: a memory comes from at most 20 posts")
     body = checked(MemoryChanges, text=req.text if req.HasField("text") else None,

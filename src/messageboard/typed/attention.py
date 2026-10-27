@@ -293,8 +293,8 @@ def CreateEngagement(req: svc.CreateEngagementRequest, x: Call) -> svc.CreateEng
     E = attention_pb2.Engagement
     if req.WhichOneof("subject") == "thread":
         subject = req.thread.id
-    elif req.task.WhichOneof("kind") == "ref":
-        subject = req.task.ref
+    elif req.task.name:
+        subject = req.task.name
     else:   # a TaskId's task_412 is today's item_412 (ids get their own prefixes at the switch)
         subject = "item_" + req.task.id.split("_", 1)[1]
     query = req.query if req.HasField("query") else None

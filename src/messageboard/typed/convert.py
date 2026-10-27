@@ -8,6 +8,8 @@ theirs, an item or workflow of the workspace)."""
 
 from __future__ import annotations
 
+import re
+
 from collections import defaultdict
 
 from google.api import field_behavior_pb2
@@ -19,15 +21,18 @@ from pointman.v1 import (agents_pb2, approvals_pb2, attention_pb2, calls_pb2, co
 
 from ..server.v1.common import encode
 
-ID_KINDS = {"pointman.v1.MemberId": "member", "pointman.v1.ChannelId": "channel", "pointman.v1.ThreadId": "thread",
-            "pointman.v1.PostId": "post", "pointman.v1.FileId": "file", "pointman.v1.TaskId": "item",
-            "pointman.v1.EpicId": "item", "pointman.v1.ProjectId": "item", "pointman.v1.WorkflowId": "workflow",
-            "pointman.v1.WorkflowRunId": "workflow_run", "pointman.v1.InitiativeId": "item",
-            "pointman.v1.MilestoneId": "milestone", "pointman.v1.SprintId": "sprint", "pointman.v1.MachineId": "machine",
-            "pointman.v1.RunId": "run", "pointman.v1.ExtensionId": "extension", "pointman.v1.PaneId": "pane",
-            "pointman.v1.CallId": "call", "pointman.v1.JobId": "job", "pointman.v1.ApprovalId": "approval",
-            "pointman.v1.NeedRecordId": "need_record", "pointman.v1.TerminalId": "terminal",
-            "pointman.v1.SecretName": "secret"}
+# the kind a Ref names, for Linked's summaries: an item's of any level
+ID_KINDS = {"pointman.v1.MemberRef": "member", "pointman.v1.ChannelRef": "channel", "pointman.v1.ThreadRef": "thread",
+            "pointman.v1.PostRef": "post", "pointman.v1.FileRef": "file", "pointman.v1.TaskRef": "item",
+            "pointman.v1.EpicRef": "item", "pointman.v1.ProjectRef": "item", "pointman.v1.WorkflowRef": "workflow",
+            "pointman.v1.WorkflowRunRef": "workflow_run", "pointman.v1.InitiativeRef": "item",
+            "pointman.v1.ItemRef": "item", "pointman.v1.MilestoneRef": "milestone", "pointman.v1.SprintRef": "sprint",
+            "pointman.v1.MachineRef": "machine", "pointman.v1.RunRef": "run", "pointman.v1.ExtensionRef": "extension",
+            "pointman.v1.PaneRef": "pane", "pointman.v1.CallRef": "call", "pointman.v1.JobRef": "job",
+            "pointman.v1.ApprovalRef": "approval", "pointman.v1.NeedRecordRef": "need_record",
+            "pointman.v1.TerminalRef": "terminal", "pointman.v1.SecretRef": "secret"}
+# summarised by name, as core keeps them today (TYPES-19 moves them to ids)
+BY_NAME = {"machine", "secret"}
 WHOLE = {"pointman.v1.Post": "post", "pointman.v1.Thread": "thread", "pointman.v1.Channel": "channel",
          "pointman.v1.Member": "member", "pointman.v1.Workflow": "workflow", "pointman.v1.WorkflowRun": "workflow_run"}
 LEVELS = {"task": ("task", refs_pb2.TaskRef, "task"), "epic": ("epic", refs_pb2.EpicRef, "epic"),
@@ -79,14 +84,14 @@ def items(c, ids) -> dict[int, refs_pb2.ObjectRef]:
     out = {}
     for r in c.execute(f"SELECT id, level FROM items WHERE id IN ({marks(ids)})", ids) if ids else []:
         field, cls, prefix = LEVELS.get(r["level"], LEVELS["task"])
-        out[r["id"]] = refs_pb2.ObjectRef(**{field: cls(value=f"{prefix}_{r['id']}")})
+        out[r["id"]] = refs_pb2.ObjectRef(**{field: cls(id=f"{prefix}_{r['id']}")})
     return out
 
 
 def item_ref(o: refs_pb2.ObjectRef) -> projects_pb2.ItemRef:
-    """An item's ObjectId as projects.proto's ItemRef."""
-    kind = o.WhichOneof("kind")
-    return projects_pb2.ItemRef(**{kind: getattr(o, kind)})
+    """An item's ObjectRef as an ItemRef."""
+    got = getattr(o, o.WhichOneof("kind"))
+    return refs_pb2.ItemRef(id=got.id, name=got.name)
 
 
 def members_by_handle(c, handles) -> dict[str, int]:
@@ -221,7 +226,9 @@ def text_ref_pb(r, block: refs_pb2.BlockRef | None, about: dict[int, refs_pb2.Ob
         out.object.url = r.ref.url or ident
     elif kind in OBJECTS and ident:
         field, cls = OBJECTS[kind]
-        getattr(out.object, field).CopyFrom(cls(value=ident))
+        # an id by its prefix (mem_7); a machine's or a vault item's name (mac-m4) as its name
+        named = "name" in cls.DESCRIPTOR.fields_by_name and not re.fullmatch(r"[a-z]+_[0-9]+", ident)
+        getattr(out.object, field).CopyFrom(cls(name=ident) if named else cls(id=ident))
     labelled(out, r.ref.label)
     return out
 
@@ -271,17 +278,16 @@ _OWN: dict = {}
 
 
 def own(d) -> tuple[str, object] | None:
-    """A resource's own id, its IDENTIFIER field (Job.id, Machine.name, Secret.name), as (kind, field): an answer
-    holding it whole doesn't summarise it again (MB-659; shipwright, 22629 [22866]). Only its own id type's (JobId
-    on a Job): a record keyed by another's id (a Follow by its PostId, an agent's settings by its MemberId) isn't
-    that one, and its summary still comes beside it."""
+    """A resource's own id, its IDENTIFIER field (Job.id; Machine's and Secret's name), as (kind, field): an answer
+    holding it whole doesn't summarise it again (MB-659; shipwright, 22629 [22866]). Only its own id, a string: a
+    record keyed by another's Ref (a Follow by its PostRef, an agent's settings by its MemberRef) isn't that one, and
+    its summary still comes beside it."""
     if d.full_name not in _OWN:
         f = next((f for f in d.fields if field_behavior_pb2.IDENTIFIER
                   in f.GetOptions().Extensions[field_behavior_pb2.field_behavior]), None)
-        if f is not None and f.message_type is not None and f.message_type.name != d.name + "Id":
-            f = None
-        kind = None if f is None else ID_KINDS.get(f.message_type.full_name) if f.message_type else \
-            {"pointman.v1.Secret": "secret"}.get(d.full_name)
+        kind = ID_KINDS.get(f"pointman.v1.{d.name}Ref") if f is not None and f.message_type is None else None
+        if kind in BY_NAME:
+            f = d.fields_by_name["name"]
         _OWN[d.full_name] = (kind, f) if kind else None
     return _OWN[d.full_name]
 
@@ -296,7 +302,7 @@ def walk(m, found: dict, present: dict) -> None:
             present[mine[0]].add(value if isinstance(value, str) else value.value)
     fields = m.DESCRIPTOR.fields_by_name   # a file at a version (a pinned FileRef, a ThreadFile): that version's summary
     if ("file" in fields and "version" in fields and fields["file"].message_type is not None
-            and fields["file"].message_type.full_name == "pointman.v1.FileId" and m.HasField("file")
+            and fields["file"].message_type.full_name == "pointman.v1.FileRef" and m.HasField("file")
             and m.HasField("version")):
         found["file_version"].add((m.file.id, m.version.id))
     for field, value in m.ListFields():
@@ -305,7 +311,9 @@ def walk(m, found: dict, present: dict) -> None:
             continue
         for v in value if field.is_repeated else [value]:
             if t.full_name in ID_KINDS:
-                found[ID_KINDS[t.full_name]].add(v.value)
+                kind = ID_KINDS[t.full_name]
+                if key := (v.name or v.id if kind in BY_NAME else v.id):
+                    found[kind].add(key)
             else:
                 walk(v, found, present)
 
@@ -488,7 +496,7 @@ def _machine(x, out, k, r, at):
     from ..server import db as core_db, needs, vault
     since = core_db.now() - needs.OFFLINE
     online = k in needs.streaming() or any(t is not None and t > since for t in (r["last_seen"], r["reported_at"]))
-    s = out.machines.add(name=refs_pb2.MachineRef(name=k), online=online,
+    s = out.machines.add(name=k, online=online,
                          state=state_of(nodes_pb2.Machine.State, vault.key_status(r)) if r["public_key"] else 0)
     if r["last_seen"] is not None:
         s.last_seen_at.CopyFrom(at(r["last_seen"]))
@@ -579,7 +587,7 @@ def _terminal(x, out, k, r, at):
 def _secret(x, out, k, r, at):
     from ..server import vault
     cur = r.get("current") or {}
-    s = out.secrets.add(name=refs_pb2.SecretRef(name=k), shared=k in vault.usable(x.c, [k], x.p.member_id),
+    s = out.secrets.add(name=k, shared=k in vault.usable(x.c, [k], x.p.member_id),
                         status=state_of(secrets_pb2.SecretVersion.Status, cur.get("status"), "STATUS_"),
                         expired=bool(cur.get("expires_at") and cur["expires_at"] < __import__("time").time()))
     if cur.get("version") is not None:

@@ -85,18 +85,17 @@ def placed(post: conversations_pb2.Post, activity: conversations_pb2.PostActivit
 def item_key(task) -> str:
     """A TaskRef as /v1 takes an item: its ref, or today's item_412 for task_412 (ids get their prefixes at the
     switch)."""
-    return task.ref if task.WhichOneof("kind") == "ref" else "item_" + task.id.split("_", 1)[1]
+    return task.name if task.name else "item_" + task.id.split("_", 1)[1]
 
 
 def handle_of(x: Call, ref, field: str) -> str:
     """A MemberRef as today's tools take a member: its handle (an id's member's)."""
-    kind = ref.WhichOneof("kind")
-    if kind == "handle":
-        return ref.handle.lstrip("@").lower()
+    if ref.name:
+        return ref.name.lower()
     row = x.c.execute("SELECT handle FROM members WHERE id = ?", (convert.number(ref.id),)).fetchone() \
-        if kind == "id" else None
+        if ref.id else None
     if row is None:
-        raise ApiError(422, "invalid_request", f"{field}: {ref.id} isn't anyone here" if kind
+        raise ApiError(422, "invalid_request", f"{field}: {ref.id} isn't anyone here" if ref.id
                        else f"{field}: each is a handle or an id")
     return row["handle"]
 
