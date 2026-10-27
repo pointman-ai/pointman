@@ -15,6 +15,7 @@ def studio(core) -> dict:  # noqa: F811
 
 def test_a_question_answered_through_the_typed_routes(core):  # noqa: F811
     c, james = core["c"], core["james"]
+    machine = studio(core)
     with stream(c, core["mac"], NODE) as node:
         made = ask(core).json()
         r = c.get(f"{NEXT}/questions/{made['id']}", headers=core["scene"])
@@ -22,7 +23,7 @@ def test_a_question_answered_through_the_typed_routes(core):  # noqa: F811
         q = r.json()["question"]
         assert q == {"id": made["id"], "kind": "KIND_PERMISSION", "state": "STATE_OPEN",
                      "text": "Bash command\n  rm -rf build\nDo you want to proceed? (cc @editor)",
-                     "options": OPTIONS, "machine": studio(core), "pane": "w1:p2"}
+                     "options": OPTIONS, "machine": machine, "pane": "w1:p2"}
         url = f"{NEXT}/questions/{made['id']}:answer"
         assert c.post(url, headers=core["scene"], json={"key": "1"}).status_code == 403    # a person's
         assert c.post(url, headers=core["editor"], json={"key": "1"}).status_code == 403   # not an owner
