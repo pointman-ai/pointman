@@ -176,7 +176,7 @@ def record_pb(r, agents: dict[str, str]) -> attention_pb2.NeedRecord:
     if r.agent and r.agent in agents:
         out.agent.id = agents[r.agent]
     if r.node:
-        out.node.value = r.node
+        out.node.name = r.node
     if r.thread:
         out.thread.id = r.thread
     if r.post:

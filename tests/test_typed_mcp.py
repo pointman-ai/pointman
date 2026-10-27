@@ -34,8 +34,12 @@ def field_at(method: str, at: list[str]):
     return f
 
 
-def json_type(d: dict, f) -> dict:
-    """What a tool's input schema says of a door's input, from its field's .proto type alone."""
+def json_type(d: dict, f, ref=None) -> dict:
+    """What a tool's input schema says of a door's input, from its field's .proto type alone; a reference's half
+    (`ref`, the reference it's one half of) its id as text or its number, its name as text (TYPES-20)."""
+    if ref is not None:
+        one = {"anyOf": [{"type": "string"}, {"type": "integer"}]} if d["ref"] == "id" else {"type": "string"}
+        return {"type": "array", "items": one} if ref.is_repeated else one
     m = f.message_type
     if m is not None and m.GetOptions().map_entry:   # a map: its entries, or (`_remove`) the keys to take off
         return ({"type": "array", "items": {"type": "string"}} if d["name"] == f"{f.name}_remove"
@@ -48,8 +52,6 @@ def json_type(d: dict, f) -> dict:
         else:
             one = {"type": {f.TYPE_BOOL: "boolean", f.TYPE_DOUBLE: "number", f.TYPE_FLOAT: "number",
                             f.TYPE_STRING: "string", f.TYPE_BYTES: "string"}.get(f.type, "integer")}
-    elif [x.name for x in m.fields] == ["value"] or (m.name.endswith("Ref") and m.oneofs):
-        one = {"anyOf": [{"type": "string"}, {"type": "integer"}]}   # an id or ref: its text, or its number
     elif m.full_name in TIMES:
         one = {"type": "string"}
     elif m.full_name == "pointman.v1.Block":
@@ -130,7 +132,8 @@ def test_each_tools_inputs_are_its_requests(env):  # noqa: F811
         assert set(schema.get("required", [])) == {d["name"] for d in m["fields"] if d["required"]}, name
         for d in m["fields"]:
             p = props[d["name"]]
-            assert plain(p) == json_type(d, field_at(m["method"], d["at"])), (name, d["name"], p)
+            ref = field_at(m["method"], d["at"][:-1]) if "ref" in d else None
+            assert plain(p) == json_type(d, field_at(m["method"], d["at"]), ref), (name, d["name"], p)
             assert p["description"].startswith(d["doc"]), (name, d["name"])
             assert all(limit in p["description"] for limit in d["limits"]), (name, d["name"])
 
@@ -157,9 +160,9 @@ def test_calls_through_the_tools(env):  # noqa: F811
     """Ids as text or numbers, a post's blocks as words, a task's fields inside its Work, kinds as words, dates as
     YYYY-MM-DD; the request checked as the route checks it; and the answer as text, its ids named."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    chans = {ch["name"]: ch["id"]["value"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]
+    chans = {ch["name"]: ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]
              if "name" in ch}
-    text, err = call(c, scene, "create_thread", channel=chans["general"], title="Types",
+    text, err = call(c, scene, "create_thread", channel_id=chans["general"], title="Types",
                      blocks=["Step 4: every tool."])
     assert not err, text
     thread = line(text, "id")
@@ -215,7 +218,7 @@ def test_a_read_cards_token_writes_nothing(core):  # noqa: F811
     from tests.test_approvals import approved_read
 
     a = approved_read(core)
-    token = {"Authorization": f"Bearer {approvals._live[int(a['id']['value'][4:])]}"}
+    token = {"Authorization": f"Bearer {approvals._live[int(a['id'][4:])]}"}
     text, err = call(core["c"], token, "create_post", thread=str(core["thread"]), blocks=["From a read card"])
     assert err and "only reads" in text
 
@@ -226,9 +229,9 @@ def test_what_a_tool_call_leaves_behind(env):  # noqa: F811
     from messageboard.server import db
 
     c, james, scene = env["client"], env["james"], env["scene"]
-    chans = {ch["name"]: ch["id"]["value"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]
+    chans = {ch["name"]: ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()["channels"]
              if "name" in ch}
-    made, err = call(c, james, "create_thread", channel=chans["general"], title="Here", blocks=["Who's here?"])
+    made, err = call(c, james, "create_thread", channel_id=chans["general"], title="Here", blocks=["Who's here?"])
     assert not err, made
     thread = line(made, "id")
     conn = db.connect(env["data"] / "board.db")

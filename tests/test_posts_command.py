@@ -11,14 +11,14 @@ BASE = "/v1/workspaces/ws_1"
 
 
 def thread(c, who) -> str:
-    return new_thread(c, who, "Types", "Step 1")["id"]["value"]
+    return new_thread(c, who, "Types", "Step 1")["id"]
 
 
 def run(c, who, text, thr=None):
     """RunCommand: /posts and the rest of the line, in thread `thr` if given."""
     name, _, args = text.removeprefix("/").partition(" ")
     r = c.post(f"{BASE}/commands/{name}:run", headers=who,
-               json={"args": args, **({"thread": {"value": thr}} if thr else {})})
+               json={"args": args, **({"thread": {"id": thr}} if thr else {})})
     return r.status_code, r.json()
 
 
@@ -32,10 +32,10 @@ def test_posts_create_list_get_delete(env):  # noqa: F811
     code, out = run(c, james, '/posts create "Release 50 is live."', thr)
     assert code == 200, out
     post = answer(out)["post"]
-    assert post["thread"]["value"] == thr and post["blocks"][0]["text"]["markdown"] == "Release 50 is live."
-    pid = post["id"]["value"]
+    assert post["thread"]["id"] == thr and post["blocks"][0]["text"]["markdown"] == "Release 50 is live."
+    pid = post["id"]
     code, out = run(c, james, "/posts list", thr)
-    assert code == 200 and pid in [q["id"]["value"] for q in answer(out)["posts"]]
+    assert code == 200 and pid in [q["id"] for q in answer(out)["posts"]]
     code, out = run(c, james, f"/posts list --thread {thr}")
     assert code == 200 and pid in out["reply"]
     code, out = run(c, james, f"/posts get {pid}")

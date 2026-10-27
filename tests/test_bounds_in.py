@@ -65,7 +65,7 @@ def test_an_items_estimate_is_bounded_however_it_comes_in(env):  # noqa: F811
        201)
     # CreateTask and UpdateTask: a 422 that names the field and says the bounds
     new = lambda estimate: c.post(f"{BASE}/tasks", headers=james, json={  # noqa: E731
-        "project": {"key": "MB"}, "task": {"work": {"title": "Huge"}, "estimate": estimate}})
+        "project": {"name": "MB"}, "task": {"work": {"title": "Huge"}, "estimate": estimate}})
     made = new(1000)
     assert made.status_code == 201 and made.json()["task"]["estimate"] == 1000
     ref = made.json()["task"]["ref"]
@@ -144,8 +144,8 @@ def test_a_notes_moment_and_spot(env):  # noqa: F811
     up = upload(c, james, png())
     f = ok(c.post(f"{BASE}/files", json={"name": "cut.png", "renditions": [{"sha256": up["sha256"], "name": "cut.png"}]},
                   headers=james), 201)["file"]
-    fid = f["id"]["value"]
-    note = lambda **body: c.post(f"{BASE}/notes", json={"file": {"value": fid}, **body}, headers=james)  # noqa: E731
+    fid = f["id"]
+    note = lambda **body: c.post(f"{BASE}/notes", json={"file": {"id": fid}, **body}, headers=james)  # noqa: E731
     made = note(text="end", timecode="604800s", x=1, y=0)
     assert made.status_code == 201, made.text
     for body in ({"timecode": "604801s"}, {"timecode": "-1s"}, {"x": 1.5}):

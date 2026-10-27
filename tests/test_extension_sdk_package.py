@@ -94,8 +94,8 @@ def test_a_command_runs_and_reports_as_on_a_node(demo, tmp_path):
         assert node.info == types.InitializeResponse(protocol=types.Protocol.PROTOCOL_TYPED, id="demo", version="0.2.0")
         done = node.run("demo.render", {"frames": 10}, cid="req-412")
     assert done.result == {"frames": 10, "quality": "high"}
-    assert done.progress == [types.ProgressRequest(id=types.CommandId(value="req-412"), fraction=0.5, stage="half",
-                                                   detail={"frames": 10})]
+    assert done.progress == [types.ProgressRequest(command=types.CommandRef(id="req-412"), fraction=0.5,
+                                                   stage="half", detail={"frames": 10})]
     assert done.checkpoints == [{"at": 5}]
     assert [(Path(o.path).name, o.kind, o.role) for o in done.outputs] == \
         [("out.txt", "text", types.OutputRequest.Role.ROLE_MAIN)]
@@ -129,7 +129,7 @@ def test_secrets_only_within_its_permissions(demo):
             node.call("demo.ask", {"name": "demo.spare"})
         assert node.call("demo.ask", {"what": "list", "prefix": "demo."}) == {"names": ["demo.work"]}
         assert node.call("demo.ask", {"what": "list", "prefix": ""}) == {"names": ["demo.work", "shared.key"]}
-        assert ("secret.get", types.SecretGetRequest(name="rota.work")) in node.asked
+        assert ("secret.get", types.SecretGetRequest(secret=types.SecretRef(name="rota.work"))) in node.asked
 
 
 def test_new_settings_start_it_again_with_them(demo):

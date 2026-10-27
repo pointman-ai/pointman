@@ -13,8 +13,8 @@ WS = "/v1/workspaces/ws_1"
 
 
 def a_note(c, who, fid, text) -> int:
-    note = ok(c.post(f"{WS}/notes", json={"file": {"value": fid}, "text": text}, headers=who), 201)["note"]
-    return int(note["id"]["value"].removeprefix("note_"))
+    note = ok(c.post(f"{WS}/notes", json={"file": {"id": fid}, "text": text}, headers=who), 201)["note"]
+    return int(note["id"].removeprefix("note_"))
 
 
 def a_file(c, who, channel=None) -> str:
@@ -22,8 +22,8 @@ def a_file(c, who, channel=None) -> str:
     up = upload(c, who, png())
     f = ok(c.post(f"{WS}/files", json={"name": "shot.png", "renditions": [{"sha256": up["sha256"], "name": "shot.png"}]},
                   headers=who), 201)["file"]
-    new_thread(c, who, "Shot", channel=channel, blocks=[{"files": {"files": [{"file": {"value": f["id"]["value"]}}]}}])
-    return f["id"]["value"]
+    new_thread(c, who, "Shot", channel=channel, blocks=[{"files": {"files": [{"file": {"id": f["id"]}}]}}])
+    return f["id"]
 
 
 def asset(fid: str) -> int:
@@ -46,7 +46,7 @@ def make_guest(env, handle):
 def in_a_dm(c, james):
     """James's DM with scene: its id."""
     c.post("/api/dms", json={"handle": "scene"}, headers=james)
-    return next(ch["id"]["value"] for ch in ok(c.get(f"{WS}/channels", headers=james))["channels"]
+    return next(ch["id"] for ch in ok(c.get(f"{WS}/channels", headers=james))["channels"]
                 if ch["kind"] == "KIND_DM")
 
 

@@ -94,9 +94,9 @@ PANE_METHODS = ("pane.open", "pane.input", "pane.context", "pane.close")
 
 
 def _id_of(value: Any) -> str | None:
-    """An id as the JSON has it: a message's ({"value": "pane_12"}: PaneId, RunId), or a bare one."""
+    """An id as the JSON has it: a Ref's ({"id": "pane_12"}: PaneRef, RunRef), or a bare one."""
     if isinstance(value, dict):
-        value = value.get("value")
+        value = value.get("id")
     if isinstance(value, (str, int)) and not isinstance(value, bool) and value != "":
         return str(value)
     return None
@@ -131,7 +131,7 @@ class Job:
     def __init__(self, ext: Extension, request: types.CommandStartRequest, work: Path):
         self._ext = ext
         self.request = request
-        self.id = request.id.value if request.id else ""
+        self.id = request.command.id if request.command else ""
         self.kind = request.kind
         self.params: dict = request.params or {}       # as its manifest's params say
         self.work = work
@@ -147,21 +147,22 @@ class Job:
         if self._cancel.is_set():
             raise Cancelled("cancelled")
 
-    def _cid(self) -> types.CommandId:
-        return types.CommandId(value=self.id)
+    def _ref(self) -> types.CommandRef:
+        return types.CommandRef(id=self.id)
 
     def progress(self, fraction: float | None, stage: str | None = None, **detail) -> None:
-        self._ext.notify(types.ProgressRequest(id=self._cid(), fraction=fraction, stage=stage, detail=detail or None))
+        self._ext.notify(types.ProgressRequest(command=self._ref(), fraction=fraction, stage=stage,
+                                               detail=detail or None))
 
     def save(self, state: Any) -> None:
         """A checkpoint: given back as `job.checkpoint` if the command restarts."""
-        self._ext.notify(types.CheckpointRequest(id=self._cid(), state=state))
+        self._ext.notify(types.CheckpointRequest(command=self._ref(), state=state))
 
     def output(self, path: str | Path, *, kind: str, role: str | int = "main", meta: dict | None = None) -> None:
         """A file it made, in its work folder. role: main (the one the node publishes), proxy, poster,
         thumb, contact_sheet, or an OutputRequest.Role."""
         r = role if isinstance(role, int) else ROLES[role]
-        self._ext.notify(types.OutputRequest(id=self._cid(), path=str(path), kind=kind, role=r, meta=meta or {}))
+        self._ext.notify(types.OutputRequest(command=self._ref(), path=str(path), kind=kind, role=r, meta=meta or {}))
 
 
 # ------------------------------------------------------------ a pane's edits, as the node applies them
@@ -673,7 +674,7 @@ class Pane:
     def close(self, reason: str = "closed") -> None:
         """Close it from the extension's side: what it showed is gone, say."""
         if self._ext._drop_pane(self, reason):
-            self._ext.notify(types.PaneClosedRequest(pane=types.PaneId(value=self.id), reason=reason))
+            self._ext.notify(types.PaneClosedRequest(pane=types.PaneRef(id=self.id), reason=reason))
 
     def on_input(self, fn: Callable[[types.PaneInput], Any]):
         """fn(event) for each tap, submit, select, scroll_end, resize or board gesture: a PaneInput, its
@@ -694,7 +695,7 @@ class Pane:
 
     def _send(self, message: Message) -> None:
         if getattr(message, "pane", None) is None:
-            message.pane = types.PaneId(value=self.id)
+            message.pane = types.PaneRef(id=self.id)
         msg = self._ext._notification(message)
         with self._lock:
             if self.closed is not None:
@@ -825,9 +826,9 @@ class Extension:
         self.notify(types.EventRequest(name=name, data=data))
 
     def secret(self, name: str, timeout: float = 30) -> str:
-        """A vault secret this extension may use (one of permissions.secrets), opened by the node
-        when it's needed. Never kept in settings or on disk."""
-        return self.request(types.SecretGetRequest(name=name), timeout).value
+        """A vault secret this extension may use (one of permissions.secrets), by its name, opened by the
+        node when it's needed. Never kept in settings or on disk."""
+        return self.request(types.SecretGetRequest(secret=types.SecretRef(name=name)), timeout).value
 
     def request(self, message: Message, timeout: float = 30) -> Message:
         """Ask the node something: a request message (types.OauthLoadRequest(person=…)), answered with its
@@ -903,20 +904,20 @@ class Extension:
             self._execute(job)
 
     def _execute(self, job: Job) -> None:
-        cid = job._cid()
+        ref = job._ref()
         try:
             if job.cancelled:
                 raise Cancelled("cancelled")
             result = self._handlers[job.kind](job)
-            self.notify(types.DoneRequest(id=cid, result=result))
+            self.notify(types.DoneRequest(command=ref, result=result))
         except Cancelled:
-            self.notify(types.FailedRequest(id=cid, error="cancelled", cancelled=True))
+            self.notify(types.FailedRequest(command=ref, error="cancelled", cancelled=True))
         except Retry as e:
-            self.notify(types.FailedRequest(id=cid, error=str(e) or "try again later", retry=True,
+            self.notify(types.FailedRequest(command=ref, error=str(e) or "try again later", retry=True,
                                             code=_code(e)))
         except Exception as e:  # noqa: BLE001
             self.log(traceback.format_exc())
-            self.notify(types.FailedRequest(id=cid, error=(str(e) or type(e).__name__)[:2000], code=_code(e)))
+            self.notify(types.FailedRequest(command=ref, error=(str(e) or type(e).__name__)[:2000], code=_code(e)))
         finally:
             self._jobs.pop(job.id, None)
 
@@ -951,9 +952,9 @@ class Extension:
         req = types.CommandStartRequest.from_json(p)
         if req.kind not in self._handlers:
             raise ValueError(f"{req.kind} isn't a command of {self.id}")
-        cid = req.id.value if req.id else ""
+        cid = req.command.id if req.command else ""
         if not cid:
-            raise ValueError("command.start has no id")
+            raise ValueError("command.start has no command")
         if cid in self._jobs:
             return types.CommandStartResponse(already=True).to_json()
         work = Path(req.work or self.node.get("work_dir") or ".")
@@ -968,7 +969,7 @@ class Extension:
 
     def _cancel(self, p: dict) -> dict:
         req = types.CommandCancelRequest.from_json(p)
-        job = self._jobs.get(req.id if req.id else "")
+        job = self._jobs.get(req.command.id if req.command else "")
         if job:
             job._cancel.set()
         return types.CommandCancelResponse(found=job is not None).to_json()
