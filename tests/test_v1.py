@@ -911,7 +911,7 @@ def test_agents_available_runs_and_stopping_one(env):
     assert sent == [("agent.stop", '{"handle": "scene"}')], sent
     c.post(f"/v1/workspaces/ws_1/runs/run_{rid}:stop", headers=james)          # again: nothing more
     audit = ok(c.get("/v1/workspaces/ws_1/auditEvents", headers=james))["auditEvents"]
-    assert audit[0]["action"] == "run.stop" and audit[0]["target"] == f"run_{rid}"
+    assert audit[0]["action"] == "run.stop" and audit[0]["target"] == {"run": {"id": f"run_{rid}"}}   # an ObjectRef
     c.patch(f"/api/runs/{rid}", json={"status": "cancelled"}, headers=mac)
     assert ok(c.get(f"/v1/workspaces/ws_1/runs/run_{rid}", headers=james))["run"]["finishedAt"]
     # each change is an event, with the run as it is now
@@ -2297,7 +2297,7 @@ def test_a_person_stores_a_secret_from_an_app_sealed_on_the_device(env):
         int(version["id"][4:]),)).fetchall()) == {"studio": "SEALED-studio", "nixos": "SEALED-nixos"}
     assert c.post(seal, json=seals, headers=app).status_code == 409
     audit = ok(c.get("/v1/workspaces/ws_1/auditEvents", headers=james))["auditEvents"]
-    assert any(a["action"] == "secret.store" and a["target"] == "GRAFANA_API_KEY" for a in audit)
+    assert any(a["action"] == "secret.store" and a["target"] == {"secret": version["secret"]} for a in audit)
 
 
 def test_a_secret_added_in_a_thread_says_so_there(env):
@@ -2420,7 +2420,8 @@ def test_an_agent_asks_to_use_a_secret_stored_already(env):
     assert text_of(r["reply"]).startswith("@scene Option 1: Let @scene use it")
     assert access() == ["james", "scene"]
     audit = ok(c.get("/v1/workspaces/ws_1/auditEvents", headers=james))["auditEvents"]
-    assert any(a["action"] == "secret.access_given" and a["target"] == "GRAFANA_API_KEY" for a in audit)
+    given = [a["target"]["secret"] for a in audit if a["action"] == "secret.access_given"]    # an ObjectRef, both halves
+    assert ("GRAFANA_API_KEY", True) in [(g["name"], g["id"].startswith("secret_")) for g in given], given
     text, err = call(c, scene, "ask_secret", secret="GRAFANA_API_KEY", why="again", thread=root)
     assert err and "already" in text
 

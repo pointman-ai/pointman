@@ -233,6 +233,16 @@ def line(text, field):
     return read(text, field)
 
 
+def machine_said(env, name: str) -> str:
+    """A machine as a typed tool's words name it: its name, then its id (`studio (machine_1)`, TYPES-20)."""
+    from messageboard.server import db as _db
+    conn = _db.connect(env["data"] / "board.db")
+    try:
+        return f"{name} (machine_{names.machine_number(conn, name, make=False)})"
+    finally:
+        conn.close()
+
+
 def num(typed_id):
     """A typed id's number (thr_5: 5), as /api's routes take it."""
     return int(typed_id.rsplit("_", 1)[1])
@@ -823,7 +833,7 @@ def test_each_claude_code_session_is_its_own_member(env):
         assert post["author"]["handle"] == "message-board-56"
         assert post["machine"] == "studio"                       # the computer it's on, beside its name
         text = call_as(env["scene"], "get_thread", thread=tid, include_posts=True)
-        assert line(text, "author").startswith("@message-board-56 (") and line(text, "machine") == "studio"
+        assert line(text, "author").startswith("@message-board-56 (") and line(text, "machine") == machine_said(env, "studio")
         me = next(m for m in c.get("/api/members", headers=james).json() if m["handle"] == "message-board-56")
         assert me["session"]["parent"] == "claude" and me["session"]["open"] and me["session"]["machine"] == "studio"
         # the same connection: known already, no second lookup
@@ -873,7 +883,7 @@ def test_posts_say_which_machine_they_came_from(env):
     text, _ = call(c, james, "get_thread", thread=tid, include_posts=True)
     posts = text.split("\nposts:\n")[1].split("\nactivity:")[0].split("\n  - ")
     assert [(line(x, "author").split()[0], "machine: " in x and line(x, "machine")) for x in posts] == \
-        [("@scene", "RTX box"), ("@scene", False), ("@james", False)]
+        [("@scene", machine_said(env, "RTX box")), ("@scene", False), ("@james", False)]
     # renamed everywhere: posts, sessions and their descriptions
     conn = _db.connect(env["data"] / "board.db")
     from messageboard.server import sessions as _sessions
