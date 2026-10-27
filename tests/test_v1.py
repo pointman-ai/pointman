@@ -2060,7 +2060,7 @@ def test_projects_items_moves_and_rank(env):
     # only the latest move undoes; undoing reopens it
     assert c.post(f"{base}/moves/{mv['id']}:undo", headers=james).status_code == 400
     back = ok(c.post(f"{base}/moves/{done['id']}:undo", headers=james))["move"]
-    assert back["undoOf"] == done["id"]
+    assert back["undoOf"] == {"id": done["id"]}
     it = ok(c.get(f"{base}/tasks/MB-2", headers=james))["task"]["work"]
     assert it["state"]["category"] == "CATEGORY_ACTIVE" and "outcome" not in it and "closedAt" not in it
     log = ok(c.get(f"{base}/moves", params={"task": "MB-2"}, headers=james))["moves"]   # (newest first)
@@ -2222,7 +2222,7 @@ def test_items_for_the_kanban_progress_working_and_threads(env):
     thread = ok(c.get(f"{base}/threads/{tid['id']}", headers=james))["thread"]
     assert thread["title"] == "MB-4 · Kanban" and work("MB-4")["thread"] == tid
     channels = ok(c.get(f"{base}/channels", headers=james))["channels"]
-    assert thread["channel"] == next(ch["id"] for ch in channels if ch.get("name") == "projects")
+    assert thread["channel"] == {"id": next(ch["id"] for ch in channels if ch.get("name") == "projects"), "name": "projects"}
     conn = db.connect(env["data"] / "board.db")
     try:
         conn.execute("INSERT INTO agent_runs (member_id, thread_id, status, started_at) VALUES (?, ?, 'running', ?)",
@@ -2275,8 +2275,8 @@ def test_a_person_stores_a_secret_from_an_app_sealed_on_the_device(env):
     version = made["secretVersion"]
     assert version["secret"]["name"] == "GRAFANA_API_KEY" and version["id"].startswith("sec_")
     assert version["version"] == 1                                                    # the refusal made nothing
-    assert made["sealTo"] == [{"machine": {"name": "nixos"}, "key": "age1nixos"},
-                              {"machine": {"name": "studio"}, "key": "age1studio"}]
+    assert made["sealTo"] == [{"machine": machine_ref(env, "nixos"), "key": "age1nixos"},
+                              {"machine": machine_ref(env), "key": "age1studio"}]
     assert c.post("/v1/workspaces/ws_1/secrets/X/versions", json={}, headers=scene).status_code == 403
     seals = {"seals": [{"machine": {"name": "studio"}, "sealed": "SEALED-studio"},
                        {"machine": {"name": "nixos"}, "sealed": "SEALED-nixos"}]}

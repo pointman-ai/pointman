@@ -62,10 +62,10 @@ def test_items_made_changed_and_moved(env):  # noqa: F811
     [made_project] = about(created, "itemCreated", "project", mb["id"])
     assert made_project["project"]["key"] == "MB" and made_project["project"]["initiative"] == {"id": init["id"], "name": "typed"}
     [made_epic] = about(created, "itemCreated", "epic", epic["id"])
-    assert made_epic["epic"]["ref"] == "MB-1" and made_epic["epic"]["project"] == mb["id"]
+    assert made_epic["epic"]["ref"] == "MB-1" and made_epic["epic"]["project"] == {"id": mb["id"], "name": "MB"}
     [made] = about(created, "itemCreated", "task", tid)
     t = made["task"]
-    assert t["ref"] == "MB-2" and t["project"] == mb["id"] and t["epic"] == epic["id"]
+    assert t["ref"] == "MB-2" and t["project"] == {"id": mb["id"], "name": "MB"} and t["epic"] == {"id": epic["id"], "name": "MB-1"}
     assert t["priority"] == "PRIORITY_HIGH" and t["work"]["state"]["category"] == "CATEGORY_ACTIVE"  # (as it is now)
     assert t["work"]["title"] == "Type every event"
     assert t["work"]["owner"] == {"id": james_id, "name": "james"} and t["work"]["doers"] == [{"id": scene_id, "name": "scene"}]
