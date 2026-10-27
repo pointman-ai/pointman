@@ -92,7 +92,7 @@ def test_what_goes_on_the_wire_is_stream_protos_frames(core):
 
     c = core["c"]
     with c.websocket_connect("/v1/stream", headers=core["mac"]) as ws:
-        ws.send_text(json.dumps({"nodeHello": {"protocol": 2, "node": "studio-rs", "machine": {"value": "studio"},
+        ws.send_text(json.dumps({"nodeHello": {"protocol": 2, "node": "studio-rs", "machine": {"name": "studio"},
                                                "version": "0.1.0", "offer": {"kinds": ["node_ping"]}}}))
         welcome = json.loads(ws.receive_text())
         assert welcome["nodeWelcome"]["protocol"] == 2 and welcome["nodeWelcome"]["ping"] == "20s"
@@ -458,7 +458,7 @@ def test_a_frame_with_a_number_out_of_bounds_is_dropped_and_said(core):
                      '"body": "{\\"info\\": {\\"hostname\\": \\"studio\\", \\"load\\": NaN}}"}}')
         assert replies(ws, 1)[1] == {"t": "reply", "id": 1, "status": 400,
                                      "body": {"detail": "body.info.load: NaN isn't a finite number"}}
-        ws.send_text('{"update": {"offer": {"kinds": ["node_ping"], "extensions": [{"id": {"value": "x"}, "n": 1e20}]}}}')
+        ws.send_text('{"update": {"offer": {"kinds": ["node_ping"], "extensions": [{"id": "x", "n": 1e20}]}}}')
         assert ws.receive_json() == {"t": "error", "error": "update frame dropped: update.offer.extensions[0].n: 1e+20 is "
                                                             "past ±2^53, the most a number may be"}
         ws.send_text('{"term": {"terminal": {"id": "term_1"}, "seq": 100000000000000000000, "data": ""}}')

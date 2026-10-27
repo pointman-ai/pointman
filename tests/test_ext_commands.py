@@ -240,8 +240,8 @@ def test_a_slash_command_runs_on_its_machine_and_the_post_shows_the_answer(tally
     assert r.status_code == 201, r.text
     p, who = r.json()["post"], handles(r.json())
     pid = p["id"]
-    assert who[p["author"]["value"]] == "mac" and answer(tally, pid) == []
-    assert ran(p)["state"] == "STATE_RUNNING" and who[ran(p)["askedBy"]["value"]] == "james"
+    assert who[p["author"]["id"]] == "mac" and answer(tally, pid) == []
+    assert ran(p)["state"] == "STATE_RUNNING" and who[ran(p)["askedBy"]["id"]] == "james"
     assert ran(p)["machine"] == {"value": "studio"} and ran(p)["command"] == "tally.bump"
     assert mentioned() == {}
     # wrong verbs and params are said at once; another word is an ordinary post
@@ -273,7 +273,7 @@ def test_a_slash_command_runs_on_its_machine_and_the_post_shows_the_answer(tally
     r = c.post(f"{WS}/posts/{pid}/actions/1:tap", headers=james)
     assert r.status_code == 200, r.text
     tapped = ran(r.json()["post"])
-    assert tapped["state"] == "STATE_RUNNING" and handles(r.json())[tapped["tappedBy"]["value"]] == "james"
+    assert tapped["state"] == "STATE_RUNNING" and handles(r.json())[tapped["tappedBy"]["id"]] == "james"
     assert c.post(f"{WS}/posts/{pid}/actions/0:tap", headers=james).status_code == 400   # still busy
     job = claim_and_finish(tally, "tally.reset", status="failed", message="the counter is locked")
     assert job["params"] == {}
@@ -486,7 +486,7 @@ def test_a_command_any_machine_runs_where_a_node_is_online(tally):
     def ran_on(text):
         r = say(tally, thr, text)
         assert r.status_code == 201, r.text
-        return ran(r.json()["post"])["machine"]["value"]
+        return ran(r.json()["post"])["machine"]["name"]
 
     assert ran_on("/tally usage") == "air"                                 # none online: the first by name
     hb = {"hostname": "studio", "extensions": [{"id": "tally", "version": "0.1.0", "state": "running"}]}

@@ -230,7 +230,7 @@ def live(c, headers, handle, machine, **body):
 def test_the_agents_own_node_starts_its_session_for_the_calls_starter(core):  # noqa: F811
     c = core["c"]
     cid = far_call(core)
-    root = int(ok(c.get(f"{WS}/calls/{cid}", headers=core["james"]))["call"]["thread"]["value"][4:])
+    root = int(ok(c.get(f"{WS}/calls/{cid}", headers=core["james"]))["call"]["thread"]["id"][4:])
     r = live(c, core["nixos"], "cairn", "nixos", call=cid, thread=root)
     assert r.status_code == 201, r.text
     run = sql(core, "SELECT * FROM agent_runs WHERE id = ?", (r.json()["run_id"],))[0]
@@ -254,7 +254,7 @@ def test_the_agents_own_node_starts_its_session_for_the_calls_starter(core):  # 
 def test_the_agents_node_names_only_the_call_and_core_takes_its_thread(core):  # noqa: F811
     c = core["c"]
     cid = far_call(core)
-    root = int(ok(c.get(f"{WS}/calls/{cid}", headers=core["james"]))["call"]["thread"]["value"][4:])
+    root = int(ok(c.get(f"{WS}/calls/{cid}", headers=core["james"]))["call"]["thread"]["id"][4:])
     r = live(c, core["nixos"], "cairn", "nixos", call=cid)           # a join frame has no thread: the call's own
     assert r.status_code == 201, r.text
     assert r.json()["thread"] == root
@@ -310,7 +310,7 @@ def test_an_agent_starts_a_call_and_its_seat_joins_when_its_run_ends(core):  # n
     theirs = start(core, thread(core), machine={"value": "studio"})["id"]
     assert c.post(f"{WS}/calls/{theirs}:end", headers=core["cairn"]).status_code == 403
     ended = ok(c.post(f"{WS}/calls/{cid}:end", headers=core["cairn"]))["call"]
-    assert ended["endReason"] == "END_REASON_ENDED" and ended["endedBy"]["value"] == member(core, "cairn")
+    assert ended["endReason"] == "END_REASON_ENDED" and ended["endedBy"]["id"] == member(core, "cairn")
     assert sql(core, "SELECT * FROM needs_records WHERE id = ?", (f"core/calls/{cid}",)) == []
 
 

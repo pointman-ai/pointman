@@ -231,18 +231,18 @@ def test_a_release_coming_in_tells_the_apps(gh):
         return [e["extensionUpdated"] for e in got.get("events", []) if "extensionUpdated" in e]
 
     def cursor():
-        return c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]["value"]
+        return c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]["id"]
 
     after = cursor()
     release(c, "pointman-ai/mb-rota", "v0.6.0")
     until(lambda: catalogue(c, james).get("rota"))
-    assert until(lambda: changes(after)) == [{"extension": {"value": "rota"}, "change": "CHANGE_CHANGED"}]   # by nobody
+    assert until(lambda: changes(after)) == [{"extension": {"id": "rota"}, "change": "CHANGE_CHANGED"}]   # by nobody
     after = cursor()
     release(c, "pointman-ai/mb-rota", "v0.6.0")                  # delivered twice: kept once, said once
     gh["fake"].releases["pointman-ai/mb-rota"]["v0.7.0"] = rota_files("0.7.0")
     release(c, "pointman-ai/mb-rota", "v0.7.0")
     until(lambda: catalogue(c, james)["rota"]["version"] == "0.7.0")
-    assert until(lambda: changes(after)) == [{"extension": {"value": "rota"}, "change": "CHANGE_CHANGED"}]
+    assert until(lambda: changes(after)) == [{"extension": {"id": "rota"}, "change": "CHANGE_CHANGED"}]
 
 
 def test_only_released_releases_from_a_connected_installation_come_in(gh):
@@ -539,7 +539,7 @@ def test_githubs_machine_half_comes_from_its_own_repo_and_is_one_github(gh):
     assert "nodes" not in e and "hookUrl" in e["github"]                   # the App's, as before
     c.post("/api/agent/heartbeat", headers=mac, json={"info": {"hostname": "studio", "extensions": [
         {"id": "github", "version": "0.2.0", "state": "running"}]}})
-    assert [(n["machine"]["value"], n["version"]) for n in github()["nodes"]] == [("studio", "0.2.0")]
+    assert [(n["machine"]["name"], n["version"]) for n in github()["nodes"]] == [("studio", "0.2.0")]
 
     # the "/" menu: core's /github with the extension's verbs, once it's on a machine
     r = c.post("/v1/node/health", headers=mac, json={"machine": "studio", "parts": [
@@ -618,7 +618,7 @@ def test_a_process_with_a_behaviour_keeps_its_skill_and_stays_a_process(gh):
     hb = {"hostname": "studio", "extensions": [{"id": "cutter", "version": "0.5.0", "state": "running"}]}
     assert c.post("/api/agent/heartbeat", json={"info": hb}, headers=gh["env"]["mac"]).status_code == 200
     got = cutter()
-    assert got["state"] == "STATE_READY" and [n["machine"]["value"] for n in got["nodes"]] == ["studio"]
+    assert got["state"] == "STATE_READY" and [n["machine"]["name"] for n in got["nodes"]] == ["studio"]
     conn = db.connect(gh["env"]["data"] / "board.db")
     try:
         assert "cutter" not in agent_extensions.behaviours(gh["env"]["app"].state.ctx.registry, conn, 1)
@@ -669,7 +669,7 @@ def test_a_release_gives_its_robot_its_face(gh):
         tid = new_thread(c, james, "Pages", "hi")["id"]
         r = c.post(f"{NEXT}/posts", headers=env["mac"],
                    json={"thread": {"id": tid}, "blocks": [{"text": {"markdown": "A comment"}}],
-                         "asExtension": {"value": "rota"}})
+                         "asExtension": {"id": "rota"}})
         assert r.status_code == 201, r.text
 
     assert release(c, "pointman-ai/mb-rota", "v0.6.0").status_code == 202

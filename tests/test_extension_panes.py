@@ -112,7 +112,7 @@ def counter(pane):
 
     @pane.on_context
     def looked(context):
-        seen[0] = context.thread.value if context.thread else "nothing"
+        seen[0] = context.thread.id if context.thread else "nothing"
         pane.show(blocks())
 
     @pane.on_close

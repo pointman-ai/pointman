@@ -78,7 +78,7 @@ def test_a_node_adds_installs_uninstalls_and_removes_with_its_own_token(gh):  # 
         r = c.post(f"{ws}/rota:install", json={"nodes": on("loft")}, headers=studio)
         assert r.status_code == 200, r.text
         assert (machines_of(r.json()["scope"]), [j["machine"] for j in r.json()["jobs"]]) == (["loft"], on("loft"))
-        job = r.json()["jobs"][0]["job"]["value"]
+        job = r.json()["jobs"][0]["job"]["id"]
         cmd = lo.command()
         assert (cmd["id"], cmd["kind"], cmd["params"]) == \
             (int(job.removeprefix("job_")), "extension.install", {"id": "rota", "version": "0.6.0"})
@@ -87,13 +87,13 @@ def test_a_node_adds_installs_uninstalls_and_removes_with_its_own_token(gh):  # 
         lo.report(cmd["id"], "done", "Rota 0.6.0 is running on loft")
         got = c.get(f"{W}/jobs/{job}", headers=studio)
         assert got.status_code == 200, got.text
-        asker = {m["id"]: m["handle"] for m in got.json()["linked"]["members"]}[got.json()["job"]["requestedBy"]["value"]]
+        asker = {m["id"]: m["handle"] for m in got.json()["linked"]["members"]}[got.json()["job"]["requestedBy"]["id"]]
         assert (got.json()["job"]["state"], asker) == ("STATE_DONE", "studio")
 
         # everywhere: every node there now, and those that join later
         r = c.post(f"{ws}/rota:install", json={}, headers=studio)
         assert r.status_code == 200 and r.json()["scope"] == {"all": True}, r.text
-        assert sorted(j["machine"]["value"] for j in r.json()["jobs"]) == ["loft", "studio"]
+        assert sorted(j["machine"]["name"] for j in r.json()["jobs"]) == ["loft", "studio"]
         assert (s.command()["kind"], lo.command()["kind"]) == ("extension.install", "extension.install")
 
         # off one node, then off every one
@@ -118,7 +118,7 @@ def test_a_node_sees_only_the_jobs_it_asked_for(gh):  # noqa: F811
     studio, loft = node_token(data, "studio"), node_token(data, "loft")
     with stream_node(c, studio, node="studio", machine="studio", kinds=KINDS):
         mine = c.post(f"{W}/extensions/blender:install", json={"nodes": on("studio")},
-                      headers=studio).json()["jobs"][0]["job"]["value"]
+                      headers=studio).json()["jobs"][0]["job"]["id"]
     # a render for studio, which now runs Blender (its heartbeat says so), with the file it takes (CreateJob checks both)
     beat = {"hostname": "studio", "extensions": [{"id": "blender", "version": "0.1.0", "state": "running"}]}
     assert c.post("/api/agent/heartbeat", json={"info": beat}, headers=studio).status_code == 200
@@ -149,7 +149,7 @@ def test_a_node_updates_another_but_never_signs_in_for_a_person(gh):  # noqa: F8
 
     r = fix(loft, "client/claude", "update")
     assert r.status_code == 200, r.text
-    job = r.json()["jobs"][0]["job"]["value"]
+    job = r.json()["jobs"][0]["job"]["id"]
     assert c.get(f"{W}/jobs/{job}", headers=loft).json()["job"]["kind"] == "health.fix"
     # a sign-in stays its person's
     r = fix(loft, "extension/swap/work", "auth")

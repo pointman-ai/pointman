@@ -124,7 +124,7 @@ def test_a_node_reads_what_an_agent_reads(env):
     assert READS <= set(known), READS - set(known)
     assert sorted(m for m in READS if "agents" in known[m]["callers"] and "nodes" not in known[m]["callers"]) == []
     agent = make_token(env["data"], "bystander", "member", "agent")      # in no DM, mentioned nowhere
-    start = ok(c.get(f"{W}/events", headers=james))["next"]["value"]
+    start = ok(c.get(f"{W}/events", headers=james))["next"]["id"]
     s = board(env)
     thread, run = s["thread"], f"run_{s['run']}"
     for route, params in (("channels", {}), ("threads", {"channel": s["general"]}), (f"threads/{thread}", {}),

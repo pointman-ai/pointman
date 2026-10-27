@@ -23,14 +23,14 @@ def test_only_the_node_running_an_extension_posts_for_it(env):  # noqa: F811
 
     r = post(mac)                                                 # a node, for no extension
     assert r.status_code == 403 and "as_extension names it" in r.text, r.text
-    r = post(mac, asExtension={"value": "spacesheep"})            # a node, for one it doesn't run
+    r = post(mac, asExtension={"id": "spacesheep"})            # a node, for one it doesn't run
     assert r.status_code == 403 and "isn't running spacesheep" in r.text, r.text
     running(env)
-    r = post(mac, asExtension={"value": "obs"})                   # ... still not that one
+    r = post(mac, asExtension={"id": "obs"})                   # ... still not that one
     assert r.status_code == 403 and "isn't running obs" in r.text, r.text
-    r = post(scene, asExtension={"value": "spacesheep"})          # an agent, setting the node's own field
+    r = post(scene, asExtension={"id": "spacesheep"})          # an agent, setting the node's own field
     assert r.status_code == 403 and "only nodes set it" in r.text, r.text
-    r = post(james, asExtension={"value": "spacesheep"})          # a person too
+    r = post(james, asExtension={"id": "spacesheep"})          # a person too
     assert r.status_code == 403 and "only nodes set it" in r.text, r.text
 
 
@@ -43,7 +43,7 @@ def test_an_extensions_post_comes_from_its_robot_with_its_tasks_and_links(env): 
     running(env)
     page = "https://spacesheep.dev/space/971ae1ce?comment=49a23c7f"
     body = {"thread": {"id": tid}, "blocks": [{"text": {"markdown": "@scene from spacesheep.dev: a comment"}}],
-            "asExtension": {"value": "spacesheep"}, "tasks": [{"ref": task["ref"]}], "links": [page]}
+            "asExtension": {"id": "spacesheep"}, "tasks": [{"ref": task["ref"]}], "links": [page]}
     post = ok(c.post(f"{NEXT}/posts", headers=mac, json=body), 201)["post"]
     assert post["links"] == [page] and post["tasks"] == [task["id"]]
     robot = ok(c.get(f"{NEXT}/members/{post['author']['value']}", headers=james))["member"]

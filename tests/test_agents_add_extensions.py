@@ -34,7 +34,7 @@ def test_an_agent_adds_and_removes_an_extension_in_the_slash_commands_words(gh):
     c, board, data, james = gh["client"], gh["env"], gh["env"]["data"], gh["james"]
     scene = board["scene"]
     node_token(data, "studio")
-    cursor = c.get(f"{WS}/events", headers=james).json()["next"]["value"]
+    cursor = c.get(f"{WS}/events", headers=james).json()["next"]["id"]
     assert c.post(f"{WS}/extensions", json={"repo": "rota"}, headers=james).status_code == 201
 
     text, err = call(c, scene, "install_extension", extension="rota", nodes=["studio"])
@@ -73,7 +73,7 @@ def test_an_agent_cant_bring_a_repo_in_or_set_up_an_mcp_server(gh):  # noqa: F81
     text, err = call(c, scene, "install_extension", extension="rota")
     assert err and "isn't in the workspace's catalogue" in text and "a person's" in text, text
     text, err = call(c, scene, "install_extension", extension="pointman-ai/mb-rota")
-    assert err and "extension.value: does not match" in text, text
+    assert err and "extension.id: does not match" in text, text
     r = slash(c, scene, "/add rota")
     assert r.status_code == 403 and "ask an owner or admin" in r.json()["error"]["message"]
     r = c.post(f"{WS}/extensions", json={"repo": "rota"}, headers=scene)
@@ -83,7 +83,7 @@ def test_an_agent_cant_bring_a_repo_in_or_set_up_an_mcp_server(gh):  # noqa: F81
     assert "rota" not in catalogue(c, james)
     # a name that's an option is refused before anything runs
     text, err = call(c, scene, "install_extension", extension="--url")
-    assert err and "extension.value: does not match" in text, text
+    assert err and "extension.id: does not match" in text, text
 
 
 def test_a_guest_agent_is_refused_and_another_workspaces_agent_finds_nothing(gh):  # noqa: F811

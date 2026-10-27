@@ -69,8 +69,8 @@ def test_install_and_remove_from_the_apps(env, tmp_path):  # noqa: F811
     r = c.post(f"{WS}/extensions/blender:install", json=ask, headers=james)
     assert r.status_code == 200, r.text
     assert (r.json()["extension"], r.json()["scope"], [j["machine"] for j in r.json()["jobs"]]) == \
-        ({"value": "blender"}, on("studio"), [{"value": "studio"}])
-    jid = r.json()["jobs"][0]["job"]["value"]
+        ({"id": "blender"}, on("studio"), [{"value": "studio"}])
+    jid = r.json()["jobs"][0]["job"]["id"]
     rid = int(jid.removeprefix("job_"))
     assert job(c, james, jid)["kind"] == "extension.install"              # in this workspace's jobs
     assert listed(c, james, "blender")["scope"] == on("studio")
@@ -95,7 +95,7 @@ def test_install_and_remove_from_the_apps(env, tmp_path):  # noqa: F811
         assert r.status_code == 200 and r.json()["scope"] == on(), r.text
         cmd = n.command()
         assert (cmd["id"], cmd["kind"], cmd["params"]["id"]) == \
-            (int(r.json()["jobs"][0]["job"]["value"].removeprefix("job_")), "extension.remove", "blender")
+            (int(r.json()["jobs"][0]["job"]["id"].removeprefix("job_")), "extension.remove", "blender")
         n.report(cmd["id"], "done", "blender is off on studio")
         got = job(c, james, f"job_{cmd['id']}")
         assert (got["kind"], got["state"], got["message"]) == \
@@ -153,9 +153,9 @@ def test_a_node_on_the_stream_and_its_heartbeat_list_it_once(env):  # noqa: F811
     hb = {"info": {"hostname": "studio", "extensions": running}}
     assert c.post("/v1/node/agent/heartbeat", json=hb, headers=mac).status_code == 200
     blender = lambda: listed(c, james, "blender")  # noqa: E731
-    assert [(n["machine"]["value"], n["via"]) for n in blender()["nodes"]] == [("studio", "VIA_HEARTBEAT")]
+    assert [(n["machine"]["name"], n["via"]) for n in blender()["nodes"]] == [("studio", "VIA_HEARTBEAT")]
     with stream_node(c, mac, node="studio", machine="studio", kinds=["node_ping"], extensions=running):
-        assert [(n["machine"]["value"], n["via"]) for n in blender()["nodes"]] == [("studio", "VIA_STREAM")]
+        assert [(n["machine"]["name"], n["via"]) for n in blender()["nodes"]] == [("studio", "VIA_STREAM")]
 
 
 def test_a_node_says_the_behaviours_it_has(env):  # noqa: F811
@@ -173,7 +173,7 @@ def test_a_node_says_the_behaviours_it_has(env):  # noqa: F811
     with stream_node(c, mac, node="studio", machine="studio", kinds=["extension.install", "extension.remove"],
                      extensions=has):
         spacesheep = listed(c, james, "spacesheep")
-        assert [(n["machine"]["value"], n["version"], n["state"]) for n in spacesheep["nodes"]] == [
+        assert [(n["machine"]["name"], n["version"], n["state"]) for n in spacesheep["nodes"]] == [
             ("studio", "0.2.1", "installed")]
     assert installs() == []
     conn.close()

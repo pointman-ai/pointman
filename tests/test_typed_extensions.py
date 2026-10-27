@@ -68,7 +68,7 @@ def test_installed_on_nodes_and_taken_out(catalogue):
     # an agent installs what the catalogue has: every node, ones that join later too (none is on now)
     r = c.post(f"{NEXT}/extensions/sheep:install", headers=scene, json={"want": ">=0.1,<1"})
     assert r.status_code == 200, r.text
-    assert r.json() == {"extension": {"value": "sheep"}, "scope": {"all": True}}
+    assert r.json() == {"extension": {"id": "sheep"}, "scope": {"all": True}}
     r = c.post(f"{NEXT}/extensions/sheep:install", headers=scene, json={"nodes": [{"value": "studio"}]})
     assert r.status_code == 404 and "studio" in r.text                  # no node there
     r = c.post(f"{NEXT}/extensions/sheep:install", headers=james, json={"want": "soon"})
@@ -78,14 +78,14 @@ def test_installed_on_nodes_and_taken_out(catalogue):
     assert r.status_code == 200, r.text
     assert c.post(f"{NEXT}/extensions/nothere:install", headers=james, json={}).status_code == 404
     r = c.post(f"{NEXT}/extensions/sheep:uninstall", headers=scene, json={})
-    assert r.status_code == 200 and r.json() == {"extension": {"value": "sheep"}, "scope": {}}, r.text
+    assert r.status_code == 200 and r.json() == {"extension": {"id": "sheep"}, "scope": {}}, r.text
     assert extensions(c, james)["sheep"]["scope"] == {}
 
     # approving a version that waits is an owner's or admin's: there's none waiting here
     assert c.post(f"{NEXT}/extensions/terse:approve", headers=scene, json={"version": "0.1.0"}).status_code == 403
     assert c.post(f"{NEXT}/extensions/terse:approve", headers=james, json={"version": "9.9.9"}).status_code == 404
     r = c.post(f"{NEXT}/extensions/terse:approve", headers=james, json={"version": "0.1.0"})
-    assert r.status_code == 200 and r.json() == {"extension": {"value": "terse"}, "version": "0.1.0"}, r.text
+    assert r.status_code == 200 and r.json() == {"extension": {"id": "terse"}, "version": "0.1.0"}, r.text
 
     # bringing a repo in and taking one out are a person's (or a node's), not an agent's
     r = c.post(f"{NEXT}/extensions", headers=scene, json={"repo": "pointman-ai/pointman-rota"})
@@ -104,7 +104,7 @@ def test_mcp_servers_are_their_own(catalogue):
     assert c.post(f"{NEXT}/mcp-servers", headers=scene, json=made).status_code == 403   # not an agent's
     r = c.post(f"{NEXT}/mcp-servers", headers=james, json=made)
     assert r.status_code == 201, r.text
-    assert r.json()["mcpServer"] == {"name": {"value": "linear"}, "transport": "TRANSPORT_HTTP",
+    assert r.json()["mcpServer"] == {"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP",
                                      "url": "https://mcp.linear.app/mcp", "scope": {"all": True}}
     assert c.post(f"{NEXT}/mcp-servers", headers=james, json=made).status_code == 409
     listed = extensions(c, james)["linear"]
@@ -125,7 +125,7 @@ def test_mcp_servers_are_their_own(catalogue):
         "updateMask": "transport,command,args", "changes": {"transport": "TRANSPORT_STDIO", "command": "npx",
                                                             "args": ["-y", "linear-mcp"]}})
     assert r.status_code == 200, r.text
-    assert r.json()["mcpServer"] == {"name": {"value": "linear"}, "transport": "TRANSPORT_STDIO", "command": "npx",
+    assert r.json()["mcpServer"] == {"name": {"id": "linear"}, "transport": "TRANSPORT_STDIO", "command": "npx",
                                      "args": ["-y", "linear-mcp"], "scope": {"all": True}}
     # where it is, a scope: every node, these machines, or none of them (on no machine), which a list alone
     # couldn't say, since [] is unset in proto's JSON (v1ext, thread 20439 [20893])
@@ -152,8 +152,8 @@ def test_what_agents_are_given(catalogue):
     r = c.post(f"{NEXT}/agents/scene/extensions:grant", headers=james, json={"name": "terse"})
     assert r.status_code == 200, r.text
     assert r.json()["extension"] == {"name": "terse", "kind": "KIND_BEHAVIOUR"}
-    assert c.get(f"{NEXT}/agents/scene", headers=james).json()["agent"]["behaviors"] == [{"value": "terse"}]
-    assert extensions(c, james)["terse"]["agents"][0]["value"].startswith("mem_")
+    assert c.get(f"{NEXT}/agents/scene", headers=james).json()["agent"]["behaviors"] == [{"id": "terse"}]
+    assert extensions(c, james)["terse"]["agents"][0]["id"].startswith("mem_")
     r = c.post(f"{NEXT}/agents/scene/extensions:grant", headers=james, json={"name": "claude.ai Gmail"})
     assert r.status_code == 200 and r.json()["extension"]["kind"] == "KIND_CONNECTOR", r.text
     assert c.get(f"{NEXT}/agents/scene", headers=james).json()["agent"]["mcpServers"] == ["claude.ai Gmail"]
@@ -169,21 +169,21 @@ def test_what_agents_are_given(catalogue):
 
 def test_signing_in(catalogue, fake):  # noqa: F811
     c, james, scene = catalogue["client"], catalogue["james"], catalogue["scene"]
-    assert c.post(f"{NEXT}/signIns", headers=scene, json={"extension": {"value": "github"}}).status_code == 403
+    assert c.post(f"{NEXT}/signIns", headers=scene, json={"extension": {"id": "github"}}).status_code == 403
     # GitHub's sign-in is the workspace's App install: none until the App is made
-    r = c.post(f"{NEXT}/signIns", headers=james, json={"extension": {"value": "github"}})
+    r = c.post(f"{NEXT}/signIns", headers=james, json={"extension": {"id": "github"}})
     assert r.status_code == 503 and "no GitHub App" in r.text
     github_app.save(CONVERSION)
-    r = c.post(f"{NEXT}/signIns", headers=james, json={"extension": {"value": "github"}})
+    r = c.post(f"{NEXT}/signIns", headers=james, json={"extension": {"id": "github"}})
     assert r.status_code == 201, r.text
     got = r.json()["signIn"]
     assert got["state"] == "STATE_OPEN" and "id" not in got
     assert got["url"].startswith("https://github.com/apps/message-board/installations/new?state=")
     # an MCP server's OAuth is signed in on a machine it's on: sheep is on none
-    r = c.post(f"{NEXT}/signIns", headers=james, json={"extension": {"value": "sheep"}})
+    r = c.post(f"{NEXT}/signIns", headers=james, json={"extension": {"id": "sheep"}})
     assert r.status_code == 409 and "no machine" in r.text, r.text
     # one of an extension's accounts, on the one machine its nodes come down to
-    r = c.post(f"{NEXT}/signIns", headers=james, json={"extension": {"value": "sheep"}, "form": "work"})
+    r = c.post(f"{NEXT}/signIns", headers=james, json={"extension": {"id": "sheep"}, "form": "work"})
     assert r.status_code == 400 and "one machine" in r.text, r.text
     assert c.post(f"{NEXT}/signIns", headers=james, json={}).status_code == 422
 
@@ -193,7 +193,7 @@ def test_an_extension_brought_in_from_its_repo(gh):  # noqa: F811
     r = c.post(f"{NEXT}/extensions", headers=james, json={"repo": "pointman-ai/mb-rota"})
     assert r.status_code == 201, r.text
     ext = r.json()["extension"]
-    assert (ext["id"], ext["version"], ext["kind"]) == ({"value": "rota"}, "0.6.0", "KIND_EXTENSION")
+    assert (ext["id"], ext["version"], ext["kind"]) == ("rota", "0.6.0", "KIND_EXTENSION")
     assert ext["source"]["repo"] == "pointman-ai/mb-rota" and ext["source"]["tag"] == "v0.6.0"
     assert "rota" in {e["id"] for e in ok(c.get(f"{NEXT}/extensions", headers=james))["extensions"]}
     r = c.post(f"{NEXT}/extensions", headers=james, json={"repo": "pointman-ai/mb-rota", "tag": "v9.9.9"})

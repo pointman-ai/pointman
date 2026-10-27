@@ -52,7 +52,7 @@ def test_core_keeps_each_page_and_lists_them(env):  # noqa: F811
     james = app_token(env["data"], "james", "iPhone")
     r = c.post("/v1/workspaces/ws_1/docs:publish", json={}, headers=james)
     assert r.status_code == 200, r.text
-    rid = int(r.json()["job"]["value"].removeprefix("job_"))
+    rid = int(r.json()["job"]["id"].removeprefix("job_"))
     job = c.post("/api/requests/claim", json={"kinds": ["docs.publish"], "machine": "studio"}, headers=mac).json()
     assert job["id"] == rid and job["params"]["commit"] == "main" and job["params"]["person"] == "james"
     pages = [{"name": "index", "title": "Pointman developer docs", "source": None, "sha": "1",
