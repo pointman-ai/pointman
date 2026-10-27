@@ -86,10 +86,10 @@ def made(c, tmp_path) -> dict:
 def video_open(core, **over) -> tuple[dict, dict]:
     """A video pane's open as the app makes it (CreatePane's request), and the payload it signed."""
     key, _ = sealed_key("studio", "video")
-    body = {"extension": "cam", "open": "live", "machine": {"name": "studio"}, "target": {"device": "0"},
+    body = {"extension": {"id": "cam"}, "open": "live", "machine": {"name": "studio"}, "target": {"device": "0"},
             "context": {"thread": {"id": "thr_11576"}}, "sealedKey": key, "openId": "open_" + os.urandom(8).hex()}
     body.update(over)
-    asked = {"op": "pane.open", "ws": "ws_1", "machine": body["machine"]["name"], "extension": body["extension"],
+    asked = {"op": "pane.open", "ws": "ws_1", "machine": body["machine"]["name"], "extension": body["extension"]["id"],
              "open": body["open"], "target": body["target"], "open_id": body["openId"],
              "sealed_key_sha256": hashlib.sha256(base64.b64decode(body["sealedKey"])).hexdigest()}
     return body, asked
@@ -148,14 +148,14 @@ def test_a_video_pane_opens_with_its_key_and_a_devices_signature(core):
         cli = make_token(core["data"], "james", "admin")
         assert c.post(URL, headers=cli, json={**body, "signed": signed}).status_code == 403
         # any other pane takes none of them
-        blocks = {"extension": "cam", "open": "cameras", "machine": {"name": "studio"}}
+        blocks = {"extension": {"id": "cam"}, "open": "cameras", "machine": {"name": "studio"}}
         for extra in ({"sealedKey": body["sealedKey"]}, {"openId": body["openId"]}, {"signed": signed}):
             r = c.post(URL, headers=james, json={**blocks, **extra})
             assert r.status_code == 422 and "a video or call pane's only" in r.json()["error"]["message"], r.text
         # a pane the catalogue doesn't know is a video one when its open brings a key, so it's signed too
-        assert c.post(URL, headers=james, json={"extension": "github", "open": "view", "machine": {"name": "studio"},
+        assert c.post(URL, headers=james, json={"extension": {"id": "github"}, "open": "view", "machine": {"name": "studio"},
                                                 "sealedKey": body["sealedKey"]}).status_code == 403
-        assert c.post(URL, headers=james, json={"extension": "github", "open": "view",
+        assert c.post(URL, headers=james, json={"extension": {"id": "github"}, "open": "view",
                                                 "openId": body["openId"]}).status_code == 422
         assert not rows(core, "SELECT 1 FROM panes")                       # nothing opened by any of those
 
@@ -304,7 +304,7 @@ def test_only_a_video_pane_opens_as_one(core):
     so does a video pane its node opens as anything else; only a video pane has paths of its own."""
     c, james = core["c"], core["james"]
     with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
-        r = c.post(URL, headers=james, json={"extension": "github", "open": "view", "machine": {"name": "studio"}})
+        r = c.post(URL, headers=james, json={"extension": {"id": "github"}, "open": "view", "machine": {"name": "studio"}})
         pid = r.json()["pane"]["id"]
         next_of(node, "command")
         node.send_json({"t": "pane_ctl", "id": pid, "op": "direct", "on": True})        # not a video pane: dropped

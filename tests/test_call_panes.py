@@ -68,7 +68,7 @@ def core(tmp_path, monkeypatch):
 def call_open(core, **over) -> tuple[dict, dict]:
     """A call pane's open as the app makes it (its key sealed with kind call), and the payload it signed."""
     key, _ = sealed_key("studio", "call")
-    return video_open(core, **{"extension": "voice", "open": "call", "target": {"thread": "thr_17032"}, "sealedKey": key,
+    return video_open(core, **{"extension": {"id": "voice"}, "open": "call", "target": {"thread": "thr_17032"}, "sealedKey": key,
                                **over})
 
 
@@ -126,7 +126,7 @@ def test_a_call_pane_opens_as_a_video_pane_does(core):
         assert r.status_code == 403 and "paired as a device" in r.json()["error"]["message"], r.text
         # the extension's blocks pane takes none of them
         for extra in ({"sealedKey": body["sealedKey"]}, {"openId": body["openId"]}, {"signed": signed}):
-            r = c.post(URL, headers=james, json={"extension": "voice", "open": "calls", "machine": {"name": "studio"},
+            r = c.post(URL, headers=james, json={"extension": {"id": "voice"}, "open": "calls", "machine": {"name": "studio"},
                                                  **extra})
             assert r.status_code == 422 and "a video or call pane's only" in r.json()["error"]["message"], r.text
         assert not rows(core, "SELECT 1 FROM panes")                       # nothing opened by any of those
@@ -280,7 +280,7 @@ def test_a_call_pane_opens_as_a_call_and_nothing_else_does(core):
         assert next_of(node, "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "close", "reason": why}
         assert next_of(app, "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "closed", "reason": why}
 
-        pid = c.post(URL, headers=james, json={"extension": "voice", "open": "calls",
+        pid = c.post(URL, headers=james, json={"extension": {"id": "voice"}, "open": "calls",
                                                "machine": {"name": "studio"}}).json()["pane"]["id"]
         next_of(node, "command")
         node.send_json({"t": "pane_ctl", "id": pid, "op": "direct", "on": True})        # not direct-only: dropped

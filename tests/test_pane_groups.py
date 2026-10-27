@@ -52,7 +52,7 @@ STUDIO = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio",
 AIR = {**STUDIO, "node": "air-rs", "machine": "air"}
 APP = {"t": "hello", "protocol": 2, "kind": "app", "app": "iPhone", "version": "2.0"}
 URL = "/v1/workspaces/ws_1/panes"
-LIVE = {"extension": "trace", "open": "live", "target": {}}
+LIVE = {"extension": {"id": "trace"}, "open": "live", "target": {}}
 
 
 def blocks(machine: str) -> list[dict]:

@@ -20,7 +20,7 @@ NODE = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "
         "kinds": ["pane.open"], "extensions": [GITHUB]}
 APP = {"t": "hello", "protocol": 2, "kind": "app", "app": "iPhone", "version": "2.0"}
 PR = {"url": "https://github.com/pointman-ai/pointman/pull/42"}
-BODY = {"extension": "github", "open": "view", "target": PR, "context": {"thread": {"id": "thr_4815"}, "item": "MB-339"}}
+BODY = {"extension": {"id": "github"}, "open": "view", "target": PR, "context": {"thread": {"id": "thr_4815"}, "item": {"name": "MB-1"}}}
 
 
 def state(value: str) -> dict:
@@ -38,7 +38,13 @@ def core(tmp_path, monkeypatch):
     monkeypatch.setenv("MB_STORAGE", "local")
     monkeypatch.setenv("MB_STREAM", "1")
     with TestClient(create_app(tmp_path)) as c:
-        yield {"c": c, "mac": make_token(tmp_path, "mac", "agent"), "james": make_token(tmp_path, "james", "admin"),
+        james = make_token(tmp_path, "james", "admin")
+        # the task a pane's context names (MB-1: a name nothing has is a 404)
+        assert c.post("/v1/workspaces/ws_1/projects", headers=james,
+                      json={"project": {"key": "MB", "work": {"title": "Board"}}}).status_code == 201
+        assert c.post("/v1/workspaces/ws_1/tasks", headers=james,
+                      json={"project": {"name": "MB"}, "task": {"work": {"title": "A"}}}).status_code == 201
+        yield {"c": c, "mac": make_token(tmp_path, "mac", "agent"), "james": james,
                "editor": make_token(tmp_path, "editor", "member", "human"),
                "scene": make_token(tmp_path, "scene", "member", "agent"), "data": tmp_path}
 
@@ -85,7 +91,7 @@ def test_a_pane_is_opened_filled_and_used_through_core(core):
             stream(c, core["editor"], APP) as stranger:
         assert c.post("/v1/workspaces/ws_1/panes", headers=core["scene"], json=BODY).status_code == 403  # agents: MB-344
         assert c.post("/v1/workspaces/ws_1/panes", headers=james,
-                      json={**BODY, "extension": "linear"}).status_code == 409             # one no node runs
+                      json={**BODY, "extension": {"id": "linear"}}).status_code == 409             # one no node runs
         r = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY)
         assert r.status_code == 201, r.text
         out = r.json()["pane"]
@@ -95,7 +101,7 @@ def test_a_pane_is_opened_filled_and_used_through_core(core):
         cmd = next_of(node, "command")
         assert cmd["kind"] == "pane.open" and cmd["machine"] == "studio"
         assert cmd["params"] == {"pane": pid, "extension": "github", "open": "view", "target": PR,
-                                 "context": {"thread": "thr_4815", "item": "MB-339"}, "viewer": {"person": "james"}}
+                                 "context": {"thread": "thr_4815", "item": "MB-1"}, "viewer": {"person": "james"}}
 
         node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "blocks", "title": "PR 42", "x": 1})
         want = {"t": "pane_ctl", "id": pid, "op": "opened", "format": "blocks", "title": "PR 42"}
@@ -239,7 +245,7 @@ def test_a_typed_panes_edits_are_passed_on_and_kept_all_or_none(soon, core):
     assert kept()["blocks"][0] == {"name": "h", "text": {"markdown": "PR 42 · merged"}}
     assert [b["name"] for b in kept()["blocks"]] == ["h", "t"]
     away = c.post("/v1/workspaces/ws_1/panes", headers=james,
-                  json={"extension": "github", "open": "view", "target": PR})
+                  json={"extension": {"id": "github"}, "open": "view", "target": PR})
     assert away.status_code in (200, 201), away.text
     snap = away.json()["pane"]["snapshot"]
     assert [b["name"] for b in snap["blocks"]] == ["h", "t"] and snap["blocks"][1]["list"]["items"][0]["title"] == "a.py"

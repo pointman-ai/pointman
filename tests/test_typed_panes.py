@@ -7,18 +7,13 @@ from tests.test_panes import APP, BLOCKS, NODE, PR, core, stream  # noqa: F401  
 from tests.test_terminals import next_of
 
 NEXT = "/v1/workspaces/ws_1"
-BODY = {"extension": "github", "open": "view", "target": PR,
+BODY = {"extension": {"id": "github"}, "open": "view", "target": PR,
         "context": {"thread": {"id": "thr_4815"}, "item": {"name": "MB-1"}, "agent": {"name": "scene"}}}
 
 
 def mb(core) -> dict:  # noqa: F811
-    """The task the context names (MB-1: a name nothing has is a 404), and the machine its node runs on (studio), as
-    an answer gives it."""
-    c, james = core["c"], core["james"]
-    assert c.post(f"{NEXT}/projects", headers=james, json={"project": {"key": "MB", "work": {"title": "Board"}}}
-                  ).status_code == 201
-    assert c.post(f"{NEXT}/tasks", headers=james, json={"project": {"name": "MB"}, "task": {"work": {"title": "A"}}}
-                  ).status_code == 201
+    """The machine its node runs on (studio), as an answer gives it (the task the context names, MB-1, is the
+    fixture's)."""
     return {"id": f"machine_{names.machine_number(db.connect(core['data'] / 'board.db'), 'studio')}", "name": "studio"}
 
 
@@ -71,7 +66,7 @@ def test_a_pane_opened_shown_and_closed_through_the_typed_routes(core):  # noqa:
 def test_what_a_typed_pane_open_refuses(core):  # noqa: F811
     c, james = core["c"], core["james"]
     mb(core)
-    for over, field in (({"extension": "Not Ok"}, "extension"), ({"open": "Not Ok"}, "open"),
+    for over, field in (({"extension": {"id": "Not Ok"}}, "extension.id"), ({"open": "Not Ok"}, "open"),
                         ({"openId": "short"}, "open_id"), ({"context": {"line": 0}}, "context.line"),
                         ({"context": {"item": {"name": "a b"}}}, "context.item.name")):
         r = c.post(f"{NEXT}/panes", headers=james, json={**BODY, **over})

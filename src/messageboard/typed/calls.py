@@ -1016,7 +1016,7 @@ def open_pane(req, x: Call):
     from .panes import context_dict
 
     c, p = x.c, x.p
-    if req.extension or req.open:
+    if req.HasField("extension") or req.open:
         raise ApiError(422, "invalid_request", "a call's pane has no extension or open: `call` names it")
     row = seen(x, req.call.id)
     if row["state"] != "live":
