@@ -250,7 +250,8 @@ def CreateDevice(req: you_service_pb2.CreateDeviceRequest, x: Call) -> you_servi
     kind = {people_pb2.Device.KIND_MOBILE: "mobile", people_pb2.Device.KIND_DESKTOP: "desktop"}.get(d.kind)
     response = Response()
     made = v1_terminals.add_device(v1(NewDevice, name=d.label, key=d.key, kind=kind), x.request, response, x.p, x.c)
-    return you_service_pb2.CreateDeviceResponse(device=device_pb(made, short_names(x)), existed=response.status_code == 200)
+    return you_service_pb2.CreateDeviceResponse(device=device_pb(made, short_names(x)),
+                                                existed=response.status_code == 200)
 
 
 def UpdateDevice(req: you_service_pb2.UpdateDeviceRequest, x: Call) -> you_service_pb2.UpdateDeviceResponse:

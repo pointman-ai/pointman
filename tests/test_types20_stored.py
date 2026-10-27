@@ -179,7 +179,8 @@ def test_allow_replays_an_old_setup_plan_moved_onto_the_refs(phone):
     conn = db.connect(w.data / "board.db")
     try:                                     # loupe, after what it needs
         assert [json.loads(r["params"])["id"] for r in conn.execute(
-            "SELECT params FROM requests WHERE kind = 'extension.install' AND machine = 'studio' ORDER BY id")] == \
+            "SELECT params FROM requests WHERE kind = 'extension.install' AND machine_id = "
+            "(SELECT id FROM machines WHERE name = 'studio') ORDER BY id")] == \
             ["opendesign", "loupe"]
     finally:
         conn.close()

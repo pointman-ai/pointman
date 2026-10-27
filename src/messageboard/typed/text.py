@@ -45,7 +45,8 @@ def view(msg, more: Callable[[str], str] = lambda after: f"more: after={after}")
     fields = msg.DESCRIPTOR.fields_by_name
     names = linked_names(msg.linked) if "linked" in fields and msg.HasField("linked") else {}
     shown = [f for f in msg.DESCRIPTOR.fields if f.name not in ("linked", "page") and present(msg, f)]
-    if len(shown) == 1 and shown[0].message_type is not None and not special(shown[0].message_type):
+    one = shown[0].message_type if len(shown) == 1 else None
+    if one is not None and not one.GetOptions().map_entry and not special(one):   # (a map's entry is a message too)
         f = shown[0]   # the one resource (a post) or list (posts) it answers: no header for it
         lines = listing(getattr(msg, f.name), names) if is_list(f) else item(getattr(msg, f.name), names, 0)
     else:

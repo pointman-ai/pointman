@@ -5,8 +5,7 @@ import re
 import secrets
 import time
 
-from messageboard.server import db
-from messageboard.server import names
+from messageboard.server import db, names
 from messageboard.server.admin import hash_token
 from tests import sealing
 from tests.fake_waker import on_node, open_run
@@ -29,7 +28,7 @@ def ok(r, status=200) -> dict:
     return r.json()
 
 
-def machine(env, name: str = "studio") -> dict:
+def machine_ref(env, name: str = "studio") -> dict:
     """A machine as an answer names it, its id and its name: made first if core hasn't heard of it yet, as a node's
     report makes it (TYPES-19), so a test naming one calls this before it does."""
     conn = db.connect(env["data"] / "board.db")
@@ -137,14 +136,14 @@ def test_apps_signed_in_as_you_and_signing_one_out(env):
 
 
 def test_nodes(env):
-    machine(env)   # core has heard of it (TYPES-19)
+    machine_ref(env)   # core has heard of it (TYPES-19)
     c, james, mac = env["client"], env["james"], env["mac"]
     c.post("/api/agent/heartbeat", json={"info": {"hostname": "studio", "platform": "macOS-26", "version": "0.1.0",
                                                   "disk_free_gb": 412.5}}, headers=mac)
     nodes = c.get("/v1/workspaces/ws_1/nodes", headers=james).json()["nodes"]
     assert len(nodes) == 1
     n = nodes[0]
-    assert n["id"].startswith("node_") and n["online"] and n["machine"] == machine(env)
+    assert n["id"].startswith("node_") and n["online"] and n["machine"] == machine_ref(env)
     assert n["diskFreeGb"] == 412.5
     # a node reads as its machine's own member (MB-549), and never posts as anyone
     assert c.get("/v1/workspaces/ws_1/channels", headers=mac).status_code == 200
@@ -381,7 +380,7 @@ def test_a_node_on_the_stream_says_so(env):
             {"id": "resolve", "version": "0.1.0", "state": "running", "credentials": [form]}]}}, headers=mac)
         n = ok(c.get(nodes, headers=james))["nodes"][0]
         typed_form = {"id": "account", "title": "Claude account", "help": "Sign in as the account.",
-                      "item": "resolve.{label}", "needed": 1, "signIn": True}      # (have 0 goes unsaid)
+                      "secret": {"name": "resolve.{label}"}, "needed": 1, "signIn": True}   # (have 0 goes unsaid)
         assert n["extensions"] == [{"id": "resolve", "version": "0.1.0", "state": "ready",
                                     "credentials": [typed_form]}]
         assert node.extensions == [{"id": "resolve", "version": "0.1.0", "state": "ready"}]   # left as it said
@@ -392,7 +391,7 @@ def test_a_node_on_the_stream_says_so(env):
 
 def test_a_python_node_lists_the_integrations_it_runs(env):
     """`mb nodes` and the Machines page: the Python node's extensions come from its heartbeat."""
-    machine(env)   # core has heard of it (TYPES-19)
+    machine_ref(env)   # core has heard of it (TYPES-19)
     c, james, mac = env["client"], env["james"], env["mac"]
     nodes = "/v1/workspaces/ws_1/nodes"
     info = {"hostname": "studio", "version": "0.1.0", "extensions": [
@@ -411,7 +410,8 @@ def test_a_python_node_lists_the_integrations_it_runs(env):
     # an extension's credential forms reach the apps (MB-154), only their known keys
     form = {"id": "account", "title": "Claude account", "help": "Run `claude setup-token`…", "item": "rota.{label}",
             "value": "sk-ant-oat\\d+-[A-Za-z0-9_-]{20,}", "placeholder": "sk-ant-oat01-…", "needed": 1, "have": 0}
-    typed_form = {k: v for k, v in form.items() if k != "have"}           # (have 0 goes unsaid)
+    typed_form = {**{k: v for k, v in form.items() if k not in ("have", "item")},   # (have 0 goes unsaid)
+                  "secret": {"name": "rota.{label}"}}                                # its vault item, a SecretRef
     info["extensions"] = [{"id": "rota", "version": "0.1.0", "state": "running",
                            "credentials": [{**form, "secret": "never passed on"}, "junk"]}]
     c.post("/api/agent/heartbeat", json={"info": info}, headers=mac)
@@ -428,12 +428,12 @@ def test_a_python_node_lists_the_integrations_it_runs(env):
     # (the deprecated …/integrations list went at the switch: the workspace's extensions list says it)
     listed = {e["name"]: e for e in ok(c.get("/v1/workspaces/ws_1/extensions", headers=james))["extensions"]}
     (on,) = listed["Open Design"]["nodes"]
-    assert (on["machine"], on["state"], on["version"], on["via"]) == (machine(env), "running", "0.1.0",
+    assert (on["machine"], on["state"], on["version"], on["via"]) == (machine_ref(env), "running", "0.1.0",
                                                                       "VIA_HEARTBEAT")
 
 
 def test_extensions_catalogue_workspace_view_and_request_kinds(env):
-    machine(env)   # core has heard of it (TYPES-19)
+    machine_ref(env)   # core has heard of it (TYPES-19)
     c, james, mac = env["client"], env["james"], env["mac"]
     cat = {e["id"]: e for e in ok(c.get("/v1/packages", headers=james))["packages"]}
     assert {"resolve", "blender"} <= set(cat)
@@ -449,7 +449,7 @@ def test_extensions_catalogue_workspace_view_and_request_kinds(env):
     try:
         ws = {e["id"]: e
               for e in ok(c.get("/v1/workspaces/ws_1/extensions", headers=james))["extensions"]}
-        assert [(n["machine"], n["state"]) for n in ws["resolve"]["nodes"]] == [(machine(env), "ready")]
+        assert [(n["machine"], n["state"]) for n in ws["resolve"]["nodes"]] == [(machine_ref(env), "ready")]
         assert ws["blender"].get("nodes", []) == []
     finally:
         streams.nodes.clear()
@@ -575,7 +575,7 @@ def test_files_uploads_and_posting_them(env):
         "renditions": [{"sha256": up2["sha256"], "name": "loft.png"}], "caption": "bluer"}, headers=scene), 201)
     assert v2["file"]["versionCount"] == 2 and [v["number"] for v in v2["file"]["versions"]] == [2, 1]
     scene_id = ok(c.get("/v1/me", headers=scene))["me"]["id"]
-    assert v2["file"]["latest"]["caption"] == "bluer" and v2["file"]["latest"]["by"] == scene_id
+    assert v2["file"]["latest"]["caption"] == "bluer" and v2["file"]["latest"]["by"] == {"id": scene_id, "name": "scene"}
     files = ok(c.get("/v1/workspaces/ws_1/files", params={"kind": "FILE_KIND_IMAGE"}, headers=editor))["files"]
     assert files[0]["id"] == f["id"] and files[0]["latest"]["number"] == 2
     # bytes that don't match their sha256 are refused, and the upload goes
@@ -1029,28 +1029,28 @@ def test_what_the_apps_draw(env):
     from messageboard.server import board
     from tests.test_charts import loss_spec
 
-    board.post_chart(conn, int(general[3:]), int(scene_id[4:]), loss_spec(), thread_id=int(tid[4:]))
+    board.chart_post(conn, int(general[3:]), int(scene_id[4:]), loss_spec(), thread_id=int(tid[4:]))
     last = ok(c.get("/v1/workspaces/ws_1/posts", params={"thread": tid}, headers=james))["posts"][-1]
     got = ok(c.get(f"/v1/workspaces/ws_1/posts/{last['id']}", headers=james))["post"]
     assert got["blocks"][1]["chart"]["title"] == "Loss by step"     # its chart is a block row (TYPES-12)
 
 
 def test_the_agent_registry(env):
-    machine(env)   # core has heard of it (TYPES-19)
+    machine_ref(env)   # core has heard of it (TYPES-19)
     c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
     start = ok(c.get("/v1/workspaces/ws_1/events", headers=james))["next"]["id"]
     url = "/v1/workspaces/ws_1/agents/scene"
     # its machine sets it up (a /spawn): the registry is seeded from that
     on_node(env["data"], "scene", "studio", "/Users/j/Documents/youtube/scene", model="opus")
     scene_cfg = ok(c.get(url, headers=james))["agent"]
-    assert scene_cfg["machine"] == machine(env) and scene_cfg["folder"] == "/Users/j/Documents/youtube/scene"
+    assert scene_cfg["machine"] == machine_ref(env) and scene_cfg["folder"] == "/Users/j/Documents/youtube/scene"
     assert scene_cfg["source"] == "SOURCE_NODE" and scene_cfg["wakes"] and scene_cfg["model"] == "opus"
     assert "scene" in {a["handle"] for a in ok(c.get("/v1/workspaces/ws_1/agents", headers=james))["agents"]}
     # an owner edits it: audited with what it was, and setting it up again no longer overwrites it
     got = ok(c.patch(url, json={"changes": {"resident": True, "limits": {"maxDuration": "1800s"}}},
                      headers=james))["agent"]
     assert got["resident"] and got["limits"]["maxDuration"] == "1800s"
-    assert got["source"] == "SOURCE_CORE" and got["updatedBy"] == ok(c.get("/v1/me", headers=james))["me"]["id"]
+    assert got["source"] == "SOURCE_CORE" and got["updatedBy"] == {"id": ok(c.get("/v1/me", headers=james))["me"]["id"], "name": "james"}
     audit = ok(c.get("/v1/workspaces/ws_1/auditEvents", headers=james))["auditEvents"][0]
     assert audit["action"] == "agent.settings" and audit["detail"]["before"]["resident"] == 0
     on_node(env["data"], "scene", "studio", "/elsewhere")
@@ -1224,7 +1224,7 @@ def test_a_node_opens_an_extensions_own_vault_items(env):
     """MB-106 (patchbay and shipwright, thread 2255 [2689]): rota's accounts as vault items named rota.<label>.
     A node gets its own machine's seal of one, only for an extension it reports installed; never other
     items, other machines' seals, or any of it as anyone but a node. Each open is logged."""
-    machine(env)   # core has heard of it (TYPES-19)
+    machine_ref(env)   # core has heard of it (TYPES-19)
     from messageboard.server import vault
 
     c, james, mac = env["client"], env["james"], env["mac"]
@@ -1243,7 +1243,8 @@ def test_a_node_opens_an_extensions_own_vault_items(env):
     assert [x["name"] for x in listed] == ["rota.personal", "rota.work"] and listed[0]["version"] == 1
     got = c.get("/v1/node/vault/rota.work", params=ask, headers=mac).json()
     assert got == {"name": "rota.work", "secret": got["secret"], "version": 1, "sealed": "sealed rota.work for studio"}
-    assert conn.execute("SELECT item FROM secrets WHERE id = ?", (got["secret"],)).fetchone()[0] == "rota.work"
+    assert conn.execute("SELECT i.name FROM secrets s JOIN vault_items i ON i.id = s.item_id WHERE s.id = ?",
+                        (got["secret"],)).fetchone()[0] == "rota.work"
     # not someone else's items, not another machine's seal, not as a person, not an extension it hasn't
     assert c.get("/v1/node/vault/OPENAI_API_KEY", params=ask, headers=mac).status_code == 400
     assert c.get("/v1/node/vault", params={**ask, "prefix": "OPENAI"}, headers=mac).status_code == 400
@@ -1251,7 +1252,7 @@ def test_a_node_opens_an_extensions_own_vault_items(env):
     assert c.get("/v1/node/vault/rota.work", params=ask, headers=james).status_code == 403
     assert c.get("/v1/node/vault/github.app", params=ask, headers=mac).status_code == 403
     log = ok(c.get("/v1/workspaces/ws_1/secrets/rota.work", headers=james))["secret"]["log"]
-    assert any(e["action"] == "ACTION_RUN" and e["machine"] == machine(env) and "rota" in e.get("detail", "")
+    assert any(e["action"] == "ACTION_RUN" and e["machine"] == machine_ref(env) and "rota" in e.get("detail", "")
                for e in log)
 
 
@@ -1280,7 +1281,8 @@ def test_a_node_opens_named_items_only_with_its_extension_robots_grant(env):
     got = read()
     assert got.status_code == 200, got.text
     assert got.json()["sealed"] == "sealed test credential"
-    log = conn.execute("SELECT member_id, machine, detail FROM vault_log WHERE secret_id = ? AND action = 'run'",
+    log = conn.execute("""SELECT l.member_id, mc.name AS machine, l.detail FROM vault_log l
+                          JOIN machines mc ON mc.id = l.machine_id WHERE l.secret_id = ? AND l.action = 'run'""",
                        (sid,)).fetchone()
     assert log["member_id"] == robot and log["machine"] == "studio" and "spacesheep" in log["detail"]
     assert read(extension="rota").status_code == 403
@@ -1331,7 +1333,8 @@ def test_a_node_cannot_open_another_workspaces_named_robot_secret(env):
     refused = c.get(url, params={"machine": "acme-node", "extension": "spacesheep"}, headers=acme)
     assert refused.status_code == 404, refused.text
     assert "sealed B" not in refused.text
-    assert conn.execute("SELECT COUNT(*) FROM vault_log WHERE secret_id = ? AND action = 'run' AND machine = ?",
+    assert conn.execute("""SELECT COUNT(*) FROM vault_log l JOIN machines mc ON mc.id = l.machine_id
+                           WHERE l.secret_id = ? AND l.action = 'run' AND mc.name = ?""",
                         (sid, "acme-node")).fetchone()[0] == 0
     assert c.get(url, params={"machine": "studio", "extension": "spacesheep"}, headers=mac).status_code == 200
 
@@ -1456,17 +1459,18 @@ def test_secrets_names_and_access_never_values(env):
 
 def test_machines_approved_by_their_fingerprint(env):
     c, james, mac = env["client"], env["james"], env["mac"]
+    machine_ref(env)   # core has heard of it (TYPES-19)
     public = sealing.public_key(sealing.new_key())
     c.put("/api/agent/machine-key", headers=mac, json={"machine": "studio", "public_key": public})
     m = next(k for k in ok(c.get("/v1/workspaces/ws_1/machines", headers=james))["machines"]
-             if k["name"]["name"] == "studio")
+             if k["name"] == "studio")
     assert m["state"] != "STATE_APPROVED" and m["fingerprint"]
     # only the key whose fingerprint the person compared
     approve = "/v1/workspaces/ws_1/machines/studio:approve"
     bad = c.post(approve, json={"fingerprint": "AAAA-BBBB"}, headers=james)
     assert bad.status_code == 400 and "don't approve" in bad.json()["error"]["message"]
     got = ok(c.post(approve, json={"fingerprint": m["fingerprint"]}, headers=james))["machine"]
-    assert got["state"] == "STATE_APPROVED" and got["approvedBy"] == ok(c.get("/v1/me", headers=james))["me"]["id"]
+    assert got["state"] == "STATE_APPROVED" and got["approvedBy"] == {"id": ok(c.get("/v1/me", headers=james))["me"]["id"], "name": "james"}
     # owners and admins, through an app: not an agent, a node, or another member
     olive = make_token(env["data"], "olive", "member", "human")
     for who in (env["scene"], mac, olive):
@@ -1476,14 +1480,14 @@ def test_machines_approved_by_their_fingerprint(env):
 
 
 def test_jobs_for_machines(env):
-    machine(env)   # core has heard of it (TYPES-19)
+    machine_ref(env)   # core has heard of it (TYPES-19)
     c, james, scene, mac, editor = env["client"], env["james"], env["scene"], env["mac"], env["editor"]
     jobs = "/v1/workspaces/ws_1/jobs"
     start = ok(c.get("/v1/workspaces/ws_1/events", headers=james))["next"]["id"]
     job = ok(c.post(jobs, json={"job": {"kind": "node_ping", "params": {"nodePing": {}},
                                         "machine": {"name": "studio"}}, "requestId": "j1"}, headers=scene), 201)["job"]
     assert job["id"].startswith("job_") and job["state"] == "STATE_QUEUED"
-    assert job["requestedBy"] == ok(c.get("/v1/me", headers=scene))["me"]["id"]
+    assert job["requestedBy"] == {"id": ok(c.get("/v1/me", headers=scene))["me"]["id"], "name": "scene"}
     assert ok(c.post(jobs, json={"job": {"kind": "node_ping"}, "requestId": "j1"}, headers=scene),
               201)["job"]["id"] == job["id"]
     # unknown kinds, and core's own commands, can't be asked for
@@ -1701,7 +1705,7 @@ def test_my_progress_for_unlocking_looks(env):
 
 
 def test_the_last_fields_the_apps_show(env):
-    machine(env)   # core has heard of it (TYPES-19)
+    machine_ref(env)   # core has heard of it (TYPES-19)
     c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
     # a version's timeline, meta and source, and a file's path (published by the Mac)
     import hashlib
@@ -1731,13 +1735,13 @@ def test_the_last_fields_the_apps_show(env):
     assert got["sync"]["id"] == s["id"]
     # an agent session's machine, folder and parent
     conn = db.connect(env["data"] / "board.db")
-    conn.execute("""UPDATE members SET session_id = 's1', session_status = 'busy', cwd = '/Users/j/loft',
-                    machine = 'studio', parent_id = (SELECT id FROM members WHERE handle = 'james')
+    conn.execute(f"""UPDATE members SET session_id = 's1', session_status = 'busy', cwd = '/Users/j/loft',
+                    machine_id = {names.machine_number(conn, 'studio')}, parent_id = (SELECT id FROM members WHERE handle = 'james')
                     WHERE handle = 'editor'""")
     members = ok(c.get("/v1/workspaces/ws_1/members", headers=james))
     ed = next(m for m in members["members"] if m["handle"] == "editor")
     james_id = next(m["id"] for m in members["members"] if m["handle"] == "james")
-    assert ed["session"] == {"machine": machine(env), "folder": "/Users/j/loft", "open": True,
+    assert ed["session"] == {"machine": machine_ref(env), "folder": "/Users/j/loft", "open": True,
                              "parent": {"id": james_id, "name": "james"}, "agent": {"id": ed["id"], "name": "editor"}}
     # core's status and the workspace's counts
     st = ok(c.get("/v1/workspaces/ws_1/status", headers=james))["workspaceStatus"]
@@ -1748,7 +1752,7 @@ def test_the_last_fields_the_apps_show(env):
 
 
 def test_signing_in_to_an_integration_on_v1(env, monkeypatch):
-    machine(env)   # core has heard of it (TYPES-19)
+    machine_ref(env)   # core has heard of it (TYPES-19)
     from messageboard.server.v1 import extensions as routes
 
     monkeypatch.setattr(routes, "SIGN_IN_WAIT", 0)          # (no node makes the link here)
@@ -1762,7 +1766,7 @@ def test_signing_in_to_an_integration_on_v1(env, monkeypatch):
     got = ok(c.post("/v1/workspaces/ws_1/signIns", json=start, headers=james), 201)["signIn"]
     assert got["state"] == "STATE_STARTING" and "url" not in got
     conn = db.connect(env["data"] / "board.db")
-    job = conn.execute("SELECT kind, status, machine FROM requests WHERE id = ?",
+    job = conn.execute(f"SELECT kind, status, {names.machine_named('machine_id')} FROM requests WHERE id = ?",
                        (int(got["job"]["id"][4:]),)).fetchone()
     assert tuple(job) == ("oauth_start", "queued", "studio")       # for studio's node, which makes the link
     # a person signs in for themselves
@@ -1770,7 +1774,7 @@ def test_signing_in_to_an_integration_on_v1(env, monkeypatch):
     assert c.post("/v1/workspaces/ws_1/signIns", json={**start, "extension": {"id": "Not-An-Id"}},
                   headers=james).status_code == 422
     sheep = next(e for e in ok(c.get("/v1/workspaces/ws_1/extensions", headers=james))["extensions"]
-                 if e["id"] == {"id": "sheep"})
+                 if e["id"] == "sheep")
     assert sheep["signIn"] == {"per": "PER_PERSON"} and sheep["state"] == "STATE_NEEDS_SIGN_IN"
 
 
@@ -1783,7 +1787,8 @@ def test_browsing_a_machines_folders(env):
              {"path": "renders/b.mov", "size": 20, "mtime": 9, "kind": "video"},
              {"path": "notes.txt", "size": 3, "mtime": 2, "kind": "other"}]
     conn = db.connect(env["data"] / "board.db")
-    conn.execute("INSERT INTO file_index (agent, updated_at, root, data) VALUES ('mac', ?, '~/Documents/youtube', ?)",
+    conn.execute("INSERT INTO file_index (member_id, updated_at, root, data) "
+                 "VALUES ((SELECT id FROM members WHERE handle = 'mac'), ?, '~/Documents/youtube', ?)",
                  (db.now(), gzip.compress(_json.dumps({"files": files}).encode())))
     top = ok(c.get("/v1/workspaces/ws_1/folder", headers=james))["folder"]
     entries = {e["name"]: e for e in top["entries"]}
@@ -1947,7 +1952,7 @@ def test_projects_planned_and_actual_dates(env):
 def test_mb_talks_to_v1(env):
     """`pointman` with an admin token (members, tokens, machines, nodes) and with a node's token (post,
     sync): the calls the Rust `pointman` makes (node/src/cli/)."""
-    machine(env)   # core has heard of it (TYPES-19)
+    machine_ref(env)   # core has heard of it (TYPES-19)
     from fastapi.testclient import TestClient
 
     c, mac, data = env["client"], env["mac"], env["data"]
@@ -1960,11 +1965,11 @@ def test_mb_talks_to_v1(env):
     assert "ci" in {t["name"] for t in adm.get("/v1/admin/tokens").json()}
     assert adm.delete("/v1/admin/tokens/ci").json()["revoked"] == 1
     c.post("/api/agent/heartbeat", json={"info": {"hostname": "studio", "version": "0.2"}}, headers=mac)
-    assert [n["machine"] for n in ok(adm.get("/v1/workspaces/ws_1/nodes"))["nodes"]] == [machine(env)]
+    assert [n["machine"] for n in ok(adm.get("/v1/workspaces/ws_1/nodes"))["nodes"]] == [machine_ref(env)]
     public = sealing.public_key(sealing.new_key())
     c.put("/api/agent/machine-key", json={"machine": "studio", "public_key": public}, headers=mac)
     fp = next(k for k in ok(adm.get("/v1/workspaces/ws_1/machines"))["machines"]
-              if k["name"]["name"] == "studio")["fingerprint"]
+              if k["name"] == "studio")["fingerprint"]
     r = adm.post("/v1/workspaces/ws_1/machines/studio:approve", json={"fingerprint": fp})
     assert ok(r)["machine"]["state"] == "STATE_APPROVED"
     # the node's token, as mb post and mb sync use it, through /v1/node
@@ -1993,7 +1998,7 @@ def test_projects_items_moves_and_rank(env):
         "title": "Projects", "owner": {"id": scene_id}}}}, headers=james), 201)["epic"]
     task = ok(c.post(f"{base}/tasks", json={"project": {"name": "MB"}, "task": {
         "epic": {"id": epic["id"], "name": epic["ref"]}, "priority": "PRIORITY_HIGH", "work": {
-            "title": "Core model", "kind": "bug", "doers": [{"id": scene_id}], "needs": [{"epic": {"id": epic["id"], "name": epic["ref"]}}],
+            "title": "Core model", "kind": "bug", "doers": [{"id": scene_id}], "needs": [{"id": epic["id"], "name": epic["ref"]}],
             "labels": ["core"]}}}, headers=scene), 201)["task"]
     assert (epic["ref"], task["ref"]) == ("MB-1", "MB-2")
     # each has a slug for its file, from its title and free in its project; a given one must be free
@@ -2016,8 +2021,8 @@ def test_projects_items_moves_and_rank(env):
     ini = c.post(f"{base}/initiatives", json={"initiative": {"work": {"title": "Ship"}}, "state": "Planned"},
                  headers=james)
     assert ok(ini, 201)["initiative"]["work"]["state"]["category"] == "CATEGORY_TODO"
-    assert task["project"] == mb["id"] and task["epic"] == epic["id"] and task["work"]["doers"] == [{"id": scene_id, "name": "scene"}]
-    assert task["work"]["doneWhen"] == ["pr.merged"] and task["work"]["needs"] == [{"epic": {"id": epic["id"], "name": epic["ref"]}}]
+    assert task["project"] == {"id": mb["id"], "name": "MB"} and task["epic"] == {"id": epic["id"], "name": epic["ref"]} and task["work"]["doers"] == [{"id": scene_id, "name": "scene"}]
+    assert task["work"]["doneWhen"] == ["pr.merged"] and task["work"]["needs"] == [{"id": epic["id"], "name": epic["ref"]}]
     assert task["work"]["attention"] == ["ATTENTION_BLOCKED"] and not task["work"].get("ready")
     # a task can't go under nothing, an initiative isn't under a project (CreateInitiative has no project to
     # give), and a stranger isn't a doer
@@ -2044,14 +2049,14 @@ def test_projects_items_moves_and_rank(env):
     assert r.status_code == 409 and r.json()["error"]["code"] == "conflict" and r.headers["ETag"] == str(rev + 1)
     r = c.patch(f"{base}/tasks/MB-2", json={"changes": {"priority": "whenever"}}, headers=james)
     assert r.status_code == 400 and "priority" in r.json()["error"]["message"]
-    r = ok(c.patch(f"{base}/tasks/MB-2", json={"needsRemove": [{"epic": {"id": epic["id"]}}],
+    r = ok(c.patch(f"{base}/tasks/MB-2", json={"needsRemove": [{"id": epic["id"]}],
                                                "reviewersAdd": [{"name": "james"}], "updateMask": "work.held"},
                    headers=james))["task"]["work"]
     assert "needs" not in r and r["reviewers"] == [{"id": james_id, "name": "james"}] and r["ready"]
 
     mv = ok(c.post(f"{base}/tasks/MB-2:transition", json={"to": "active", "reason": "starting"}, headers=scene))["move"]
     assert (mv["fromState"]["category"], mv["toState"]["category"], mv["by"]) == \
-        ("CATEGORY_BACKLOG", "CATEGORY_ACTIVE", {"id": scene_id})
+        ("CATEGORY_BACKLOG", "CATEGORY_ACTIVE", {"id": scene_id, "name": "scene"})
     done = ok(c.post(f"{base}/tasks/MB-2:transition", json={"to": "done"}, headers=scene))["move"]
     it = ok(c.get(f"{base}/tasks/MB-2", headers=james))["task"]["work"]
     assert it["state"]["category"] == "CATEGORY_DONE" and it["outcome"] == "OUTCOME_COMPLETED" and it["closedAt"]
@@ -2059,7 +2064,7 @@ def test_projects_items_moves_and_rank(env):
     # only the latest move undoes; undoing reopens it
     assert c.post(f"{base}/moves/{mv['id']}:undo", headers=james).status_code == 400
     back = ok(c.post(f"{base}/moves/{done['id']}:undo", headers=james))["move"]
-    assert back["undoOf"] == done["id"]
+    assert back["undoOf"] == {"id": done["id"]}
     it = ok(c.get(f"{base}/tasks/MB-2", headers=james))["task"]["work"]
     assert it["state"]["category"] == "CATEGORY_ACTIVE" and "outcome" not in it and "closedAt" not in it
     log = ok(c.get(f"{base}/moves", params={"task": "MB-2"}, headers=james))["moves"]   # (newest first)
@@ -2102,7 +2107,7 @@ def test_projects_items_moves_and_rank(env):
     m = c.post(f"{base}/milestones", json={"project": {"name": "MB"}, "milestone": {
         "slug": "v1", "title": "v1", "target": day("2026-11-01")}}, headers=james)
     m = ok(m, 201)["milestone"]
-    assert m["project"] == mb["id"]
+    assert m["project"] == {"id": mb["id"], "name": "MB"}
     # (filtered, on Postgres too: a parameter only compared with NULL has no type there)
     assert [x["name"] for x in ok(c.get(f"{base}/sprints", params={"team": "board"}, headers=james))["sprints"]] == \
         ["S1"]
@@ -2112,7 +2117,7 @@ def test_projects_items_moves_and_rank(env):
     assert [x["slug"] for x in ok(c.get(f"{base}/milestones", headers=james))["milestones"]] == ["v1"]
     it = ok(c.patch(f"{base}/tasks/MB-2", json={"changes": {"sprint": {"id": s["id"]}, "milestone": {"id": m["id"]}}},
                     headers=james))["task"]
-    assert (it["sprint"], it["milestone"]) == (s["id"], m["id"])
+    assert (it["sprint"], it["milestone"]) == ({"id": s["id"]}, {"id": m["id"]})
     assert [i["ref"] for i in ok(c.get(f"{base}/tasks", params={"milestone": m["id"]}, headers=james))[
         "tasks"]] == ["MB-2"]
 
@@ -2191,7 +2196,7 @@ def test_items_for_the_kanban_progress_working_and_threads(env):
     assert get("initiative", ini)["progress"] == {"todo": 1}           # its projects
     assert "progress" not in get("task", "MB-3")
     # never under itself
-    r = c.patch(f"{base}/epics/MB-1", json={"changes": {"parentEpic": sub}}, headers=james)
+    r = c.patch(f"{base}/epics/MB-1", json={"changes": {"parentEpic": {"id": sub}}}, headers=james)
     assert r.status_code == 400 and "itself" in r.json()["error"]["message"]
 
     # who's at work: an agent's live run that changed the item, or a live run in its thread
@@ -2221,7 +2226,7 @@ def test_items_for_the_kanban_progress_working_and_threads(env):
     thread = ok(c.get(f"{base}/threads/{tid['id']}", headers=james))["thread"]
     assert thread["title"] == "MB-4 · Kanban" and work("MB-4")["thread"] == tid
     channels = ok(c.get(f"{base}/channels", headers=james))["channels"]
-    assert thread["channel"] == next(ch["id"] for ch in channels if ch.get("name") == "projects")
+    assert thread["channel"] == {"id": next(ch["id"] for ch in channels if ch.get("name") == "projects"), "name": "projects"}
     conn = db.connect(env["data"] / "board.db")
     try:
         conn.execute("INSERT INTO agent_runs (member_id, thread_id, status, started_at) VALUES (?, ?, 'running', ?)",
@@ -2259,23 +2264,23 @@ def test_a_person_stores_a_secret_from_an_app_sealed_on_the_device(env):
     """MB-62 (loupe, thread 2333): core makes the version and names the machines to seal it to; the app
     seals it and sends the sealed copies; the version goes live. Core never has the value, and only a
     person in an app does this."""
-    machine(env, "nixos")   # core has heard of it (TYPES-19)
-    machine(env)   # core has heard of it (TYPES-19)
+    machine_ref(env, "nixos")   # core has heard of it (TYPES-19)
+    machine_ref(env)   # core has heard of it (TYPES-19)
     c, james, scene = env["client"], env["james"], env["scene"]
     app = app_token(env["data"], "james", "iphone")
     conn = db.connect(env["data"] / "board.db")
     r = c.post("/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions", json={}, headers=app)
     assert r.status_code == 409 and "approve" in r.json()["error"]["message"]         # nowhere to seal it yet
     for machine, approved in (("studio", "age1studio"), ("nixos", "age1nixos"), ("new", None)):
-        conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                     "VALUES (?, ?, 'mac', 0, ?)", (machine, approved or "age1new", approved))
+        conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                     "VALUES (?, ?, 'mac', 0, ?)", (names.machine_number(conn, machine), approved or "age1new", approved))
     made = ok(c.post("/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions", json={"access": [{"name": "scene"}]},
                      headers=app), 201)
     version = made["secretVersion"]
-    assert version["secret"] == "GRAFANA_API_KEY" and version["id"].startswith("sec_")
+    assert version["secret"]["name"] == "GRAFANA_API_KEY" and version["id"].startswith("sec_")
     assert version["version"] == 1                                                    # the refusal made nothing
-    assert made["sealTo"] == [{"machine": {"name": "nixos"}, "key": "age1nixos"},
-                              {"machine": {"name": "studio"}, "key": "age1studio"}]
+    assert made["sealTo"] == [{"machine": machine_ref(env, "nixos"), "key": "age1nixos"},
+                              {"machine": machine_ref(env), "key": "age1studio"}]
     assert c.post("/v1/workspaces/ws_1/secrets/X/versions", json={}, headers=scene).status_code == 403
     seals = {"seals": [{"machine": {"name": "studio"}, "sealed": "SEALED-studio"},
                        {"machine": {"name": "nixos"}, "sealed": "SEALED-nixos"}]}
@@ -2284,7 +2289,7 @@ def test_a_person_stores_a_secret_from_an_app_sealed_on_the_device(env):
     sealed = ok(c.post(seal, json=seals, headers=app))
     handles = {m["id"]: m["handle"] for m in sealed["linked"]["members"]}
     assert [handles[m["id"]] for m in sealed["secret"]["access"]] == ["james", "scene"]
-    assert dict(conn.execute("SELECT machine, sealed FROM secret_seals WHERE secret_id = ?", (
+    assert dict(conn.execute("SELECT mc.name, x.sealed FROM secret_seals x JOIN machines mc ON mc.id = x.machine_id WHERE x.secret_id = ?", (
         int(version["id"][4:]),)).fetchall()) == {"studio": "SEALED-studio", "nixos": "SEALED-nixos"}
     assert c.post(seal, json=seals, headers=app).status_code == 409
     audit = ok(c.get("/v1/workspaces/ws_1/auditEvents", headers=james))["auditEvents"]
@@ -2294,12 +2299,12 @@ def test_a_person_stores_a_secret_from_an_app_sealed_on_the_device(env):
 def test_a_secret_added_in_a_thread_says_so_there(env):
     """James, thread 649 [2978]: `/secrets add` in a thread leaves a post there once it's sealed (its name,
     version and who may use it, never the value), from the person and no machine; without a thread, none."""
-    machine(env)   # core has heard of it (TYPES-19)
+    machine_ref(env)   # core has heard of it (TYPES-19)
     c, james = env["client"], env["james"]
     app = app_token(env["data"], "james", "iphone")
     conn = db.connect(env["data"] / "board.db")
-    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                 "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
+    conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                 "VALUES (?, 'age1studio', 'mac', 0, 'age1studio')", (names.machine_number(conn, "studio"),))
     root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
                   json={"title": "Telemetry", "body": "the Grafana key goes here"}, headers=james).json()["id"]
     assert c.post("/v1/workspaces/ws_1/secrets/K/versions", json={"thread": {"id": "thr_999999"}},
@@ -2326,14 +2331,14 @@ def test_a_secret_added_in_a_thread_says_so_there(env):
 def test_an_agent_asks_for_a_secret_and_a_person_adds_it(env):
     """MB-67 (James [2332], loupe [2333]): ask_secret posts a request card, in the owner's Needs you;
     storing it from the app with `request` gives the agent access, marks the card stored and @mentions it."""
-    machine(env)   # core has heard of it (TYPES-19)
+    machine_ref(env)   # core has heard of it (TYPES-19)
     from tests.test_board import call
 
     c, james, scene = env["client"], env["james"], env["scene"]
     app = app_token(env["data"], "james", "iphone")
     conn = db.connect(env["data"] / "board.db")
-    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                 "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
+    conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                 "VALUES (?, 'age1studio', 'mac', 0, 'age1studio')", (names.machine_number(conn, "studio"),))
     root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
                   json={"title": "Dashboards", "body": "@scene build the Grafana board"}, headers=james).json()["id"]
     text, err = call(c, scene, "ask_secret", secret="GRAFANA_API_KEY", why="to read the dashboards", thread=root)
@@ -2341,7 +2346,7 @@ def test_an_agent_asks_for_a_secret_and_a_person_adds_it(env):
     got = ok(c.get("/v1/workspaces/ws_1/posts", params={"thread": f"thr_{root}"}, headers=james))
     ask, ids = got["posts"][-1], {m["handle"]: m["id"] for m in got["linked"]["members"]}
     [card] = [b["ask"] for b in ask["blocks"] if "ask" in b]
-    assert card == {"state": "STATE_OPEN", "asker": ids["scene"],                     # no answer: nobody stored it
+    assert card == {"state": "STATE_OPEN", "asker": {"id": ids["scene"], "name": "scene"},   # no answer: nobody stored it
                     "secret": {"name": "GRAFANA_API_KEY", "why": "to read the dashboards"}}
     assert "@james" in text_of(ask) and "GRAFANA_API_KEY" in text_of(ask)
     needs = lambda: ok(c.get("/v1/workspaces/ws_1/needsYou", headers=james)).get("items", [])  # noqa: E731
@@ -2354,11 +2359,11 @@ def test_an_agent_asks_for_a_secret_and_a_person_adds_it(env):
     ok(c.post(f"/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions/{made['id']}:seal",
               json={"seals": [{"machine": {"name": "studio"}, "sealed": "SEALED"}]}, headers=app))
     item = ok(c.get("/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY", headers=james))
-    assert ids["scene"] in item["secret"]["access"]
+    assert {"id": ids["scene"], "name": "scene"} in item["secret"]["access"]
     got = ok(c.get("/v1/workspaces/ws_1/posts", params={"thread": f"thr_{root}"}, headers=james))
     posts, handles = got["posts"], {m["id"]: m["handle"] for m in got["linked"]["members"]}
     [card] = [b["ask"] for p in posts if p["id"] == ask["id"] for b in p["blocks"] if "ask" in b]
-    assert card["state"] == "STATE_ANSWERED" and card["answer"]["by"] == ids["james"]    # stored, by james
+    assert card["state"] == "STATE_ANSWERED" and card["answer"]["by"] == {"id": ids["james"], "name": "james"}    # stored, by james
     assert handles[posts[-1]["author"]["id"]] == "james"
     assert text_of(posts[-1]).startswith("@scene **GRAFANA_API_KEY**")
     assert ask["id"] not in [x["post"]["id"] for x in needs()]
@@ -2370,14 +2375,14 @@ def test_an_agent_asks_to_use_a_secret_stored_already(env):
     """James stored GRAFANA_API_KEY from the app for shipwright, but only he could use it (thread 2318
     [2980]): ask_secret for a stored item is a decision for whoever stored it, and allowing it puts
     the agent on the item's access list (audited), with an answer that @mentions it."""
-    machine(env)   # core has heard of it (TYPES-19)
+    machine_ref(env)   # core has heard of it (TYPES-19)
     from tests.test_board import call
 
     c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
     app = app_token(env["data"], "james", "iphone")
     conn = db.connect(env["data"] / "board.db")
-    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                 "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
+    conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                 "VALUES (?, 'age1studio', 'mac', 0, 'age1studio')", (names.machine_number(conn, "studio"),))
     made = ok(c.post("/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions", json={}, headers=app),
               201)["secretVersion"]
     ok(c.post(f"/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions/{made['id']}:seal",
@@ -2420,14 +2425,14 @@ def test_asks_to_use_two_secrets_both_stay_open(env):
     """2318 [3175], [3176]: shipwright asked to use OTEL_EXPORTER_OTLP_ENDPOINT, then the token, and the
     second settled the first ("Asked again below"), so James couldn't allow the endpoint. An ask to use
     one secret is replaced only by asking for that secret again."""
-    machine(env)   # core has heard of it (TYPES-19)
+    machine_ref(env)   # core has heard of it (TYPES-19)
     from tests.test_board import call
 
     c, james, scene = env["client"], env["james"], env["scene"]
     app = app_token(env["data"], "james", "iphone")
     conn = db.connect(env["data"] / "board.db")
-    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                 "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
+    conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                 "VALUES (?, 'age1studio', 'mac', 0, 'age1studio')", (names.machine_number(conn, "studio"),))
     for name in ("OTLP_ENDPOINT", "OTLP_TOKEN"):
         made = ok(c.post(f"/v1/workspaces/ws_1/secrets/{name}/versions", json={}, headers=app), 201)["secretVersion"]
         ok(c.post(f"/v1/workspaces/ws_1/secrets/{name}/versions/{made['id']}:seal",
@@ -2441,10 +2446,10 @@ def test_asks_to_use_two_secrets_both_stay_open(env):
     endpoint, token = [(p["id"], b["ask"]) for p in posts() for b in p["blocks"] if "choice" in b.get("ask", {})]
     assert endpoint[1]["state"] == "STATE_OPEN" and token[1]["state"] == "STATE_OPEN"
     for post, _ in (endpoint, token):
-        ok(c.post(f"/v1/workspaces/ws_1/decisions/{post['id']}:answer", json={"choice": 1}, headers=james))
+        ok(c.post(f"/v1/workspaces/ws_1/decisions/{post}:answer", json={"choice": 1}, headers=james))
     scene_id = ok(c.get("/v1/me", headers=scene))["me"]["id"]
     for name in ("OTLP_ENDPOINT", "OTLP_TOKEN"):
-        assert scene_id in ok(c.get(f"/v1/workspaces/ws_1/secrets/{name}", headers=james))["secret"]["access"]
+        assert {"id": scene_id, "name": "scene"} in ok(c.get(f"/v1/workspaces/ws_1/secrets/{name}", headers=james))["secret"]["access"]
 
 
 def test_an_ask_for_a_server_or_a_rule_outlasts_a_later_question(env):
@@ -2481,14 +2486,14 @@ def test_a_shared_identity_is_never_given_a_secret(env):
     """[2998]: a request sent with the board's fallback @claude token, which every unnamed session uses,
     nearly gave them all GRAFANA_API_KEY. A member other sessions post through can't ask for a secret,
     and one asked before it was shared isn't given it."""
-    machine(env)   # core has heard of it (TYPES-19)
+    machine_ref(env)   # core has heard of it (TYPES-19)
     from tests.test_board import call
 
     c, james, scene = env["client"], env["james"], env["scene"]
     app = app_token(env["data"], "james", "iphone")
     conn = db.connect(env["data"] / "board.db")
-    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                 "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
+    conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                 "VALUES (?, 'age1studio', 'mac', 0, 'age1studio')", (names.machine_number(conn, "studio"),))
     made = ok(c.post("/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions", json={}, headers=app),
               201)["secretVersion"]
     ok(c.post(f"/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY/versions/{made['id']}:seal",
@@ -2528,7 +2533,7 @@ def test_the_apps_timings_are_kept_for_the_bench(env):
         ("send", "0.310s", None, ""), ("launch", "0.640s", None, "inbox"), ("thread", "0.072s", "cache", "50 posts")]
     first = got["timings"][-1]
     assert first["device"] == "James's iPhone" and first["app"] == "TIMING_APP_IOS" and first["build"] == "1.4 (212)"
-    assert [m["handle"] for m in got["linked"]["members"] if m["id"] == first["member"]] == ["james"]
+    assert [m["handle"] for m in got["linked"]["members"] if m["id"] == first["member"]["id"]] == ["james"]
     assert first["at"].startswith("2026-10-06T14:00:00") and first["id"].startswith("tim_")
     assert "page" not in got
     # one name, since a time, and a page at a time

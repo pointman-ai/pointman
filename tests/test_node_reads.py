@@ -96,16 +96,16 @@ def board(env) -> dict:
         conn.close()
     run = open_run(env["data"], "scene", int(thr[4:]), "s1")
     ok(c.post(f"{W}/projects", headers=james, json={"project": {"key": "MB", "work": {"title": "Message Board"}}}), 201)
-    task = ok(c.post(f"{W}/tasks", headers=james, json={"project": {"key": "MB"},
+    task = ok(c.post(f"{W}/tasks", headers=james, json={"project": {"name": "MB"},
                                                          "task": {"work": {"title": "Launch"}}}), 201)["task"]
-    dm = ok(c.post(f"{W}/dms:open", headers=james, json={"members": [{"handle": "scene"}]}))["channel"]
-    private = ok(c.post(f"{W}/threads", headers=james, json={"channel": dm["id"], "title": "Just us",
+    dm = ok(c.post(f"{W}/dms:open", headers=james, json={"members": [{"name": "scene"}]}))["channel"]
+    private = ok(c.post(f"{W}/threads", headers=james, json={"channel": {"id": dm["id"]}, "title": "Just us",
                                                              "blocks": words("between us")}), 201)["thread"]
     data = png()
     sha = hashlib.sha256(data).hexdigest()
     up = ok(c.post(f"{W}/uploads", headers=james, json={"sha256": sha, "size": str(len(data)), "mime": "image/png"}),
             201)["upload"]
-    assert ok(c.put(f"{W}/uploads/{up['id']['value']}", params={"offset": 0}, content=data, headers=james))["done"]
+    assert ok(c.put(f"{W}/uploads/{up['id']}", params={"offset": 0}, content=data, headers=james))["done"]
     file = ok(c.post(f"{W}/files", headers=james, json={"name": "loft.png", "renditions": [
         {"sha256": sha, "name": "loft.png"}]}), 201)["file"]
     return {"general": general, "thread": thr, "asked": asked["id"], "run": run, "task": task["ref"],
@@ -167,7 +167,7 @@ def test_a_node_writes_nothing_with_any_read(env, written):
     assert c.get(f"{W}/channels", headers=mac).status_code == 200    # its token's last use, stamped now
     written.clear()
     for name, door in sorted(reads.items()):
-        url = re.sub(r"\{([\w.]+)\}", lambda m: ids[m[1]], door["path"])
+        url = re.sub(r"\{([\w.]+)\}", lambda m: ids[m[1].removesuffix(".id")], door["path"])
         r = (c.get(url, params=queries.get(name, {}), headers=mac) if door["http"] == "GET" else
              c.request(door["http"], url, json=bodies[name], headers=mac))
         assert r.status_code < 500 and (r.status_code != 403 or r.json()["error"] != refusal(door)), (name, url, r.text)

@@ -27,7 +27,7 @@ from google.protobuf import json_format
 
 from pointman.v1 import blocks_pb2, refs_pb2
 
-from ..server import board, charts, decisions, post_blocks
+from ..server import answer, board, charts, decisions, post_blocks
 from ..server import db as core_db
 from ..server.v1 import conversations as v1_conv
 from ..server.v1.common import ApiError, not_found
@@ -247,13 +247,20 @@ def write(c, mid: int, blocks) -> None:
 
 
 def read(c, mids) -> dict[int, list[blocks_pb2.Block]]:
-    """Posts' blocks from their rows, by post: a post with none isn't there."""
+    """Posts' blocks from their rows, by post: a post with none isn't there. A post the answer read with its blocks
+    already (posts_page's `block_rows`, answer.py) isn't read again (TYPES-15)."""
     mids = sorted(set(mids))
     if not mids:
         return {}
+    have = answer.rows()
+    known = {m: have.messages[m]["block_rows"] for m in mids if have and "block_rows" in have.messages.get(m, {})}
+    rows = [{"id": n, "message_id": m, "parent_id": parent, "slot": slot, "position": at, "body": body}
+            for m, got in known.items() for n, parent, slot, at, body in got or []]
+    if rest := [m for m in mids if m not in known]:
+        rows += c.execute(f"SELECT id, message_id, parent_id, slot, position, body FROM post_blocks WHERE message_id "
+                          f"IN ({','.join('?' * len(rest))})", rest).fetchall()
     under = defaultdict(list)
-    for r in c.execute(f"SELECT id, message_id, parent_id, slot, body FROM post_blocks WHERE message_id IN "
-                       f"({','.join('?' * len(mids))}) ORDER BY position, id", mids):
+    for r in sorted(rows, key=lambda r: (r["position"], r["id"])):
         under[(r["message_id"], r["parent_id"], r["slot"])].append(r)
 
     def block(r) -> blocks_pb2.Block:
@@ -277,6 +284,8 @@ def current(x: Call, post: str) -> tuple[int, list[blocks_pb2.Block]]:
         raise ApiError(403, "forbidden", "you can only change your own posts")
     rows = read(x.c, [mid]).get(mid, [])
     draw(rows, q, convert.members_by_handle(x.c, record_handles([q])))
+    for b in rows:   # what they name with both halves, as GetPost gives them and a change sends them back
+        refs.fill(b, x)
     return mid, rows
 
 
@@ -304,7 +313,7 @@ def save(x: Call, mid: int, blocks, was=()) -> None:
     board.edit (its mentions, references, audit and edited time follow them), its files attached afresh and its rows
     rewritten. The drawn blocks it `was` stay as they were (keep_drawn). A card's post with no words of its own keeps
     its card's words as its body. A chart redrawn, and nothing else changed, isn't an edit (no edited mark, mentions
-    or audit), as board.update_chart's isn't: the post's updated time moves, so open apps reload it."""
+    or audit), as board.redraw_chart's isn't: the post's updated time moves, so open apps reload it."""
     kept = keep_drawn(was, blocks)
     text, attachments = check(x, blocks, kept)
     if redrawn(was, blocks):

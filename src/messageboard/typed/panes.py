@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from google.protobuf import json_format, struct_pb2
 
-from pointman.v1 import blocks_pb2, common_pb2, refs_pb2, panes_pb2, panes_service_pb2
+from pointman.v1 import blocks_pb2, common_pb2, panes_pb2, panes_service_pb2
 
 from ..server import panes as relay
 from ..server.v1 import panes as v1_panes

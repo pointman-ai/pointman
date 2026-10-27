@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 
-from . import agent_registry, audit, board, db, decisions, mcp_servers
+from . import agent_registry, audit, board, db, decisions, mcp_servers, names
 
 ALLOW = "Allow {server}"
 NOT_NOW = "Not now"
@@ -37,8 +37,8 @@ def servers_on(conn, machine: str | None) -> set[str] | None:
     project-scoped `mcp/<name>@<folder>` ones); None if it hasn't reported."""
     if not machine:
         return None
-    row = conn.execute("SELECT parts FROM node_health WHERE machine = ? ORDER BY reported_at DESC LIMIT 1",
-                       (machine,)).fetchone()
+    row = conn.execute("SELECT parts FROM node_health WHERE machine_id = ? ORDER BY reported_at DESC LIMIT 1",
+                       (names.machine_number(conn, machine, make=False),)).fetchone()
     if row is None:
         return None
     ids = [p.get("id", "") for p in db.loads(row["parts"], []) or []]
@@ -129,7 +129,7 @@ ALLOW_RULE = "Allow for @{handle}"
 BARE = re.compile(r"Bash\(\s*([A-Za-z0-9_./-]+)\s*\)")      # one word, no arguments, no wildcard
 
 
-def request_permission(conn, agent_id: int, rule: str, reason: str, thread_id: int) -> int:
+def create_permission(conn, agent_id: int, rule: str, reason: str, thread_id: int) -> int:
     """An agent's ask for a Claude Code permission rule ("Bash(gh pr merge:*)": James, thread 649 [4359]),
     as a decision in its thread for the workspace's owners (inside the caller's transaction). Allowed, the
     rule goes on its registry entry and its node adds it to its runs' allowed tools. Returns the post's id."""

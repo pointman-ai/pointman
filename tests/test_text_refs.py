@@ -52,7 +52,7 @@ def test_a_posts_references_come_back_as_spans_and_refs(env):  # noqa: F811
     assert said == [("@scene", "member"), (ref, "task"), (post_at, "post"),
                     (f"[the plan](pointman://item/{ref})", "task"),
                     ("https://github.com/pointman-ai/pointman/pull/42", "url")], said
-    assert all(r["block"] == p["blocks"][0]["id"] and r["state"] == "STATE_OPEN" for r in refs)
+    assert all(r["block"] == {"id": p["blocks"][0]["id"]} and r["state"] == "STATE_OPEN" for r in refs)
     # spans count UTF-16, so the emoji at the start (two units) moves them all by one more than its one code point
     assert (refs[0]["start"], refs[0]["end"]) == (3, 9)
     assert text.encode("utf-16-le")[6:18].decode("utf-16-le") == "@scene"
@@ -150,12 +150,12 @@ def test_a_post_that_names_tasks_is_about_each_of_them(env):  # noqa: F811
         return ok(c.get(f"{W}/tasks/{x['ref']}", headers=james))["task"]["work"].get("postCount", 0)
 
     got = post()
-    assert got["tasks"] == [x["id"] for x in (d, b, a)], got["tasks"]
+    assert got["tasks"] == [{"id": x["id"], "name": x["ref"]} for x in (d, b, a)], got["tasks"]
     assert got["item"] == {"task": {"id": d["id"], "name": d["ref"]}}                     # the one it carries
     assert all(listed(x) == [p["id"]] and count(x) == 1 for x in (a, b, d))
     # an edit: what it names now, and only that
     edit(c, scene, p, f"only {a['ref']} and {d['ref']} now")
-    assert post()["tasks"] == [x["id"] for x in (d, a)]
+    assert post()["tasks"] == [{"id": x["id"], "name": x["ref"]} for x in (d, a)]
     assert (listed(b), count(b), count(a), count(d)) == ([], 0, 1, 1)
     # a DM's post names it, but the task's card is the workspace's: not listed, not counted
     dm = ok(c.post(f"{W}/dms:open", json={"members": [{"name": "scene"}]}, headers=james))["channel"]["id"]
@@ -204,7 +204,7 @@ def test_workflows_and_their_runs_are_references_with_their_live_state(env):  # 
         (hello, "workflow", "STATE_OPEN"), (f"flowrun_{done}", "workflowRun", "STATE_DONE"),
         (ci, "workflow", "STATE_OPEN"), (run_at, "workflowRun", "STATE_OPEN"),
         (f"[the CI flow](pointman://workflow/{ci})", "workflow", "STATE_OPEN")], refs
-    assert refs[0]["object"] == {"workflow": {"id": hello}} and refs[4]["object"] == refs[2]["object"]
+    assert refs[0]["object"] == {"workflow": {"id": hello, "name": "say"}} and refs[4]["object"] == refs[2]["object"]
     assert refs[3]["object"] == {"workflowRun": {"id": f"flowrun_{waiting}"}}
     assert not any("label" in r for r in refs)          # their words are in Linked
     flows, runs = got["linked"]["workflows"], got["linked"]["workflowRuns"]

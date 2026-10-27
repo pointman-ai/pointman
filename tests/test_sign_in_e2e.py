@@ -5,7 +5,7 @@ made, and opens to the same value; neither it nor the code is in any job."""
 
 import json
 
-from messageboard.server import db
+from messageboard.server import db, names
 from tests import sealing
 from tests.fake_vault_node import Node
 from tests.test_board import env  # noqa: F401  (env is a fixture)
@@ -20,8 +20,8 @@ def test_the_node_and_core_sign_an_account_in_together(env):  # noqa: F811
     c = env["client"]
     conn = db.connect(env["data"] / "board.db")
     node = Node(env["app"], env["mac"])
-    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                 "VALUES ('studio', ?, 'mac', 0, ?)", (node.public, node.public))
+    conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                 "VALUES (?, ?, 'mac', 0, ?)", (names.machine_number(conn, "studio"), node.public, node.public))
     conn.commit()
     app = app_token(env["data"], "james", "iphone")
 
@@ -37,7 +37,7 @@ def test_the_node_and_core_sign_an_account_in_together(env):  # noqa: F811
                                                                   "result": result})
 
     # the app starts it; the node's job gives the extension's link back to the app
-    sid = start(c, app, "rota", ["studio"], form="account", label="Work").json()["signIn"]["id"]["value"]
+    sid = start(c, app, "rota", ["studio"], form="account", label="Work").json()["signIn"]["id"]
     req = take("credential.sign_in")
     assert req["params"]["person"] == "james"
     finish(req, "done", "Open the link and sign in for rota.work",
@@ -63,7 +63,8 @@ def test_the_node_and_core_sign_an_account_in_together(env):  # noqa: F811
 
     # what core keeps opens with the machine's key, to the value, bound to that version's number
     row = conn.execute("""SELECT x.sealed, s.id FROM secret_seals x JOIN secrets s ON s.id = x.secret_id
-                          WHERE s.item = 'rota.work' AND x.machine = 'studio'""").fetchone()
+                          JOIN vault_items i ON i.id = s.item_id JOIN machines mc ON mc.id = x.machine_id
+                          WHERE i.name = 'rota.work' AND mc.name = 'studio'""").fetchone()
     assert row["id"] == number and sealing.unseal(row["sealed"], node.key, row["id"]).decode() == TOKEN
     # and nowhere else: not in a job, its result or message
     jobs = json.dumps([dict(r) for r in conn.execute("SELECT params, message, result FROM requests").fetchall()])
@@ -76,13 +77,13 @@ def test_a_sign_in_that_waits_finishes_once_the_page_says_yes(env):  # noqa: F81
     c = env["client"]
     conn = db.connect(env["data"] / "board.db")
     node = Node(env["app"], env["mac"])
-    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                 "VALUES ('studio', ?, 'mac', 0, ?)", (node.public, node.public))
+    conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                 "VALUES (?, ?, 'mac', 0, ?)", (names.machine_number(conn, "studio"), node.public, node.public))
     conn.commit()
     app = app_token(env["data"], "james", "iphone")
     gh = json.dumps({"kind": "env", "vars": {"GH_TOKEN": "gho_" + "g" * 36}})
 
-    sid = start(c, app, "github", ["studio"], form="account", label="work").json()["signIn"]["id"]["value"]
+    sid = start(c, app, "github", ["studio"], form="account", label="work").json()["signIn"]["id"]
     req = node.ask("POST", "/v1/node/requests/claim", json={"kinds": ["credential.sign_in"], "machine": "studio"})
     node.ask("PATCH", f"/v1/node/requests/{req['id']}", json={
         "status": "done", "message": "Open the link and sign in for github.work",

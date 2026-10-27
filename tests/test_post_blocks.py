@@ -89,7 +89,7 @@ def test_a_post_carries_every_display_block(env):
     assert [b["id"] for b in drawn] == [b["id"] for b in EVERY]
     assert drawn[1]["children"][0] == EVERY[1]["children"][0] and drawn[2] == EVERY[2]
     chart = drawn[3]["spec"]
-    assert chart["title"] == "Minutes by suite" and chart["spec_version"] == "1.0"      # filled in, as board.post_chart's
+    assert chart["title"] == "Minutes by suite" and chart["spec_version"] == "1.0"  # filled in, as board.chart_post's
     assert not set(meta_of(env, p["id"])) & {"blocks", "blocks_version", "chart"}   # none of it in meta
     # a thread can start with them too
     ch = channel_id(c, env["mac"], "general")
@@ -145,7 +145,7 @@ def test_a_block_that_doesnt_check_refuses_the_post_saying_where_and_why(env):
     assert "not a column" in refused(c, env, thr, [{**table, "rows": [{"id": "r", "c": 1}]}])
     assert "3 cells for 2 columns" in refused(c, env, thr, [{**table, "rows": [{"id": "r", "cells": [1, 2, 3]}]}])
     assert "two rows with the id 'r'" in refused(c, env, thr, [{**table, "rows": [{"id": "r"}, {"id": "r"}]}])
-    # a chart's spec as board.post_chart's, with its path
+    # a chart's spec as board.chart_post's, with its path
     bad = json.loads(json.dumps(REPORT[3]))
     bad["spec"]["encoding"]["x"]["field"] = "suit"
     why = refused(c, env, thr, [bad])

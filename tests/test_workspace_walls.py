@@ -432,9 +432,9 @@ def test_b_cant_approve_as_machines_key_through_api(walls, a_machine):
     c = walls["c"]
     made(c.put("/api/agent/machine-key", headers=walls["anode"],
                json={"machine": "alpha-mac", "public_key": sealing.public_key(sealing.new_key())}))
-    before = sql(walls, "SELECT approved_key FROM machine_keys WHERE machine = 'alpha-mac'")[0]["approved_key"]
+    before = sql(walls, "SELECT approved_key FROM machine_keys WHERE machine_id = (SELECT id FROM machines WHERE name = 'alpha-mac')")[0]["approved_key"]
     c.post("/api/machines/approve", headers=walls["bea"], json={"machine": "alpha-mac"})
-    assert sql(walls, "SELECT approved_key FROM machine_keys WHERE machine = 'alpha-mac'")[0]["approved_key"] == before
+    assert sql(walls, "SELECT approved_key FROM machine_keys WHERE machine_id = (SELECT id FROM machines WHERE name = 'alpha-mac')")[0]["approved_key"] == before
 
 
 @gap("writes", "POST /api/dms opens a DM with A's person (and B's posts in it reach their inbox)",
@@ -461,13 +461,13 @@ def test_a_job_b_asks_for_through_api_is_bs(walls):
 
 
 @gap("writes", "PUT /api/telemetry/layout: B rearranges A's telemetry page (one row for the core)",
-     "app.py:3232, telemetry.py:146 (telemetry_layout id = 1); /v1's UpdateTelemetryLayout too",
+     "app.py:3232, telemetry.py:146 (telemetry_layouts id = 1); /v1's UpdateTelemetryLayout too",
      "a layout per workspace")
 def test_b_cant_rearrange_as_telemetry(walls):
     c = walls["c"]
     made(c.put("/api/telemetry/layout", headers=walls["ada"], json={"panels": [{"panel": "tokens"}]}))
     c.put("/api/telemetry/layout", headers=walls["bea"], json={"panels": [{"panel": "cpu"}]})
-    assert "cpu" not in str(sql(walls, "SELECT panels FROM telemetry_layout"))
+    assert "cpu" not in str(sql(walls, "SELECT panels FROM telemetry_layouts"))
 
 
 # ---------------------------------------------------------------- nodes
@@ -490,8 +490,10 @@ def test_bs_node_cant_take_as_jobs(walls, a_job):
      "names first, with no check the machine is its workspace's; app.py:1901 claims by machine",
      "a machine belongs to one workspace: bind it to the first node token of that workspace and refuse others")
 def test_bs_node_cant_take_as_machines_wakes(walls, a_machine):
-    sql(walls, """INSERT INTO requests (kind, params, created_by, machine, status, created_at, updated_at, workspace_id)
-                  VALUES ('agent.wake', ?, 'core', 'alpha-mac', 'queued', 0, 0, 1)""",
+    sql(walls, "INSERT INTO machines (name, created_at) VALUES ('alpha-mac', 0) "
+        "ON CONFLICT (name) DO NOTHING")   # as core makes it, the first time
+    sql(walls, """INSERT INTO requests (kind, params, created_by, machine_id, status, created_at, updated_at, workspace_id)
+                  VALUES ('agent.wake', ?, 'core', (SELECT id FROM machines WHERE name = 'alpha-mac'), 'queued', 0, 0, 1)""",
         (db.dumps({"handle": "axel", "prompt": "zebracorp: buy on Friday"}),))
     got = walls["c"].post("/api/requests/claim", headers=walls["bnode"],
                           json={"kinds": ["agent.wake"], "machine": "alpha-mac"})
@@ -679,7 +681,7 @@ def test_bs_mentions_dont_name_as_members(walls):
 def test_b_cant_spawn_on_as_machine(walls, a_machine):
     b = b_thread(walls)
     reply(walls, "bea", 2, b["thread"], "/spawn intruder claude alpha-mac")
-    assert not sql(walls, "SELECT 1 FROM requests WHERE kind = 'spawn' AND machine = 'alpha-mac'")
+    assert not sql(walls, "SELECT 1 FROM requests WHERE kind = 'spawn' AND machine_id = (SELECT id FROM machines WHERE name = 'alpha-mac')")
 
 
 @gap("writes", "/despawn in B's own thread takes A's agent away: its tokens revoked, its machine told to drop it",
@@ -687,7 +689,9 @@ def test_b_cant_spawn_on_as_machine(walls, a_machine):
      "only the agent's own workspace's people (or its spawner)")
 def test_b_cant_despawn_as_agent(walls, a_machine):
     ada = sql(walls, "SELECT id FROM members WHERE handle = 'ada'")[0]["id"]
-    sql(walls, "UPDATE members SET spawned_by = ?, spawned_machine = 'alpha-mac' WHERE handle = 'axel'", (ada,))
+    sql(walls, "INSERT INTO machines (name, created_at) VALUES ('alpha-mac', 0) "
+        "ON CONFLICT (name) DO NOTHING")   # as core makes it, the first time
+    sql(walls, "UPDATE members SET spawned_by = ?, spawned_machine_id = (SELECT id FROM machines WHERE name = 'alpha-mac') WHERE handle = 'axel'", (ada,))
     b = b_thread(walls)
     reply(walls, "bea", 2, b["thread"], "/despawn axel")
     assert sql(walls, "SELECT despawned_at FROM members WHERE handle = 'axel'")[0]["despawned_at"] is None
@@ -762,8 +766,10 @@ def test_bs_node_on_the_stream_gets_none_of_as_wakes(walls, a_machine):
 
     from tests.fake_waker import FakeNode
 
-    sql(walls, """INSERT INTO requests (kind, params, created_by, machine, status, created_at, updated_at, workspace_id)
-                  VALUES ('agent.wake', ?, 'core', 'alpha-mac', 'queued', 0, 0, 1)""",
+    sql(walls, "INSERT INTO machines (name, created_at) VALUES ('alpha-mac', 0) "
+        "ON CONFLICT (name) DO NOTHING")   # as core makes it, the first time
+    sql(walls, """INSERT INTO requests (kind, params, created_by, machine_id, status, created_at, updated_at, workspace_id)
+                  VALUES ('agent.wake', ?, 'core', (SELECT id FROM machines WHERE name = 'alpha-mac'), 'queued', 0, 0, 1)""",
         (db.dumps({"handle": "axel", "prompt": "zebracorp: buy on Friday"}),))
     try:
         node = FakeNode(walls["c"], walls["bnode"], walls["data"], machine="alpha-mac", kinds=["agent.wake"])
@@ -1008,7 +1014,7 @@ def test_bs_folders_show_none_of_as_files(walls):
 
 
 @gap("reads", "A memory B keeps can cite A's post, and its answer names that post's thread (its id; /v1's gave its "
-     "title)", "memory.remember / memory_hit (memory.py:150-161, 494-505): refs aren't checked against the workspace",
+     "title)", "memory.create / memory_hit (memory.py:150-161, 494-505): refs aren't checked against the workspace",
      "refs only to posts in the memory's workspace")
 def test_bs_memory_cant_cite_as_post(walls, a_thread):
     r = walls["c"].post("/v1/workspaces/ws_2/memories", headers=walls["bea"],
@@ -1192,10 +1198,13 @@ def a_trace(walls, a_thread):
     from tests.fake_waker import open_run
 
     for token, machine in (("anode", "alpha-mac"), ("bnode", "bravo-mac")):
-        sql(walls, "INSERT INTO node_machines (token_id, machine, bound_at) SELECT id, ?, ? FROM tokens WHERE name = ?",
-            (machine, time.time(), token))
+        sql(walls, "INSERT INTO machines (name, created_at) VALUES (?, 0) ON CONFLICT (name) DO NOTHING", (machine,))
+        sql(walls, "INSERT INTO node_machines (token_id, machine_id, bound_at) SELECT t.id, mc.id, ? FROM tokens t, "
+                   "machines mc WHERE t.name = ? AND mc.name = ?", (time.time(), token, machine))
     rid = open_run(walls["data"], "axel", a_thread["n"])
-    sql(walls, "UPDATE agent_runs SET machine = 'alpha-mac' WHERE id = ?", (rid,))
+    sql(walls, "INSERT INTO machines (name, created_at) VALUES ('alpha-mac', 0) "
+        "ON CONFLICT (name) DO NOTHING")   # as core makes it, the first time
+    sql(walls, "UPDATE agent_runs SET machine_id = (SELECT id FROM machines WHERE name = 'alpha-mac') WHERE id = ?", (rid,))
     made(walls["c"].post(f"/v1/workspaces/ws_1/runs/run_{rid}/events:append", headers=walls["anode"], json={
         "events": [{"seq": 0, "kind": "KIND_TOOL_CALL", "tool": "Read", "call": "tu_1", "text": "{}"},
                    {"seq": 1, "kind": "KIND_TOOL_RESULT", "call": "tu_1", "text": "zebracorp signs on Friday"}]}))

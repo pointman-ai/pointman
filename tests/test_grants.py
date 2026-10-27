@@ -128,13 +128,13 @@ def test_a_new_member_signs_in_and_their_device_is_in(core, issuer):
     sam = {"Authorization": f"Bearer {out['token']}"}
     you = me(core["client"], sam)
     assert you["handle"] == "sam-rivers" and you["name"] == "Sam Rivers" and you["kind"] == "KIND_PERSON"
-    assert you["id"] == {"value": out["member"]["id"]}
-    assert you["workspaces"] == [{"id": {"value": "ws_1"}, "slug": "james", "name": "James's board",
+    assert you["id"] == out["member"]["id"]
+    assert you["workspaces"] == [{"id": {"id": "ws_1"}, "slug": "james", "name": "James's board",
                                   "role": "ROLE_MEMBER", "traceDays": 90}]
     # already a device's (no Let in), named after it, and audited
     assert you["app"]["name"] == "Sam's iPhone" and you["app"]["device"] is True
     granted = audit(core["client"], core["james"], "auth.grant")
-    assert len(granted) == 1 and granted[0]["target"] == you["app"]["id"]["value"]
+    assert len(granted) == 1 and granted[0]["target"] == you["app"]["id"]
     # their WorkOS user is who they are here from now on
     conn = db.connect(core["data"] / "board.db")
     row = conn.execute("SELECT * FROM identities WHERE tool = 'workos'").fetchone()
@@ -295,7 +295,7 @@ def test_a_hosted_workspace_is_named_before_anyone_joins(tmp_path, monkeypatch, 
                                            "device": {"name": "Sam's Mac", "kind": "desktop"}})
         assert r.status_code == 200, r.text
         sam = {"Authorization": f"Bearer {r.json()['token']}"}
-        assert me(c, sam)["workspaces"] == [{"id": {"value": "ws_1"}, "slug": "acme", "name": "acme",
+        assert me(c, sam)["workspaces"] == [{"id": {"id": "ws_1"}, "slug": "acme", "name": "acme",
                                              "role": "ROLE_OWNER", "traceDays": 90}]
         # a second person, and a start again: still acme
         assert c.post("/v1/auth/grant", json={"grant": issuer.grant(ws="acme", sub="user_02", name="Ana"),
@@ -385,7 +385,7 @@ def test_a_removal_takes_the_machines_they_added_too(core, issuer):
     c = core["client"]
     phone = trade(core, issuer.grant(), name="Sam's Mac", kind="desktop").json()
     r = c.post("/v1/me/machines", headers={"Authorization": f"Bearer {phone['token']}"},
-               json={"myMachine": {"machine": {"value": "sams-mbp"}}})
+               json={"myMachine": {"machine": {"name": "sams-mbp"}}})
     assert r.status_code == 201, r.text
     node = {"Authorization": f"Bearer {r.json()['token']}"}
     assert c.get("/v1/me", headers=node).status_code == 200

@@ -10,8 +10,7 @@ from tests.fake_ext_node import stream_node
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_extension_releases import gh, other_workspace  # noqa: F401  (gh is a fixture)
 from tests.test_node_health import PARTS
-from tests.test_typed_jobs import machine
-from tests.test_v1 import app_token
+from tests.test_v1 import app_token, machine_ref as machine
 
 KINDS = ["extension.install", "extension.remove"]
 W = "/v1/workspaces/ws_1"
@@ -23,14 +22,24 @@ def stream_on(monkeypatch):
     monkeypatch.setenv("MB_STREAM", "1")
 
 
-MACHINES: dict[str, dict] = {}      # each test's studio and loft, as answers name them: {id, name}
+class Machines(dict):
+    """Each test's machines by name, as answers name them ({id, name}): looked up when a test first names one, so a
+    machine a node token made (machines.add) is that one, and one nothing has made yet is made, as a node's report
+    makes it (TYPES-19), so a request can name it (TYPES-20)."""
+    env: dict | None = None
+
+    def __missing__(self, name: str) -> dict:
+        self[name] = machine(self.env, name)
+        return self[name]
+
+
+MACHINES = Machines()
 
 
 @pytest.fixture(autouse=True)
-def machines_made(gh):  # noqa: F811
-    """studio and loft as core has heard of them (TYPES-19's machines), so a request can name each (TYPES-20)."""
+def machines_known(stream_on, gh):  # noqa: F811
     MACHINES.clear()
-    MACHINES.update({name: machine(gh["env"], name) for name in ("studio", "loft")})
+    MACHINES.env = gh["env"]
 
 
 def node_token(data, machine: str, workspace_id: int = 1, person: str = "james") -> dict:
@@ -177,7 +186,7 @@ def test_a_node_asks_another_for_a_fresh_report(gh):  # noqa: F811
     assert r.status_code == 200, r.text
     [job] = r.json()["jobs"]
     assert (job["machine"], job["action"]) == (MACHINES["studio"], "ACTION_CHECK")
-    got = c.get(f"{W}/jobs/{job['job']['value']}", headers=loft).json()["job"]
+    got = c.get(f"{W}/jobs/{job['job']['id']}", headers=loft).json()["job"]
     assert (got["kind"], got["machine"]) == ("health.check", MACHINES["studio"])
     assert audited(data, "health.check") == []      # a check changes nothing, so nothing to audit
     # another workspace's node asks nothing here

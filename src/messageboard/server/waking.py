@@ -24,7 +24,7 @@ import uuid
 from collections.abc import Callable
 
 from ..typed import jobparams
-from . import agent_moves, audit, board, db, dependencies, mcp_servers, otel, replies, settings, spawning
+from . import agent_moves, audit, board, db, dependencies, mcp_servers, names, otel, replies, settings, spawning
 from .sessions import end_leases
 
 log = logging.getLogger("messageboard.waking")
@@ -53,7 +53,7 @@ CHANNEL_GRACE = 10
 # much each call: 98% of mac-m4's tokens were cache reads, at a median 365k a call ([23766])
 ROTATE_AT = 200_000
 
-SETTINGS = """SELECT m.handle, s.machine, s.folder, s.client, s.model, s.mcp, s.limits, s.behaviors, s.mcp_servers,
+SETTINGS = f"""SELECT m.handle, {names.machine_named('s.machine_id')}, s.folder, s.client, s.model, s.mcp, s.limits, s.behaviors, s.mcp_servers,
                      s.permissions, s.profile, s.notes, s.resident
               FROM agent_settings s JOIN members m ON m.id = s.member_id AND m.kind = 'agent'"""
 
@@ -104,9 +104,10 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
     conversation it was in (MB-418)."""
     t = db.now()
     before = {r["handle"]: (r["state"], r["state_since"]) for r in conn.execute(
-        "SELECT handle, state, state_since FROM resident_sessions WHERE machine = ?", (machine,))}
-    here = {r[0] for r in conn.execute("""SELECT m.handle FROM agent_settings s JOIN members m ON m.id = s.member_id
-                                          WHERE s.machine = ? AND m.despawned_at IS NULL""", (machine,))}
+        """SELECT m.handle, r.state, r.state_since FROM resident_sessions r JOIN members m ON m.id = r.member_id
+           WHERE r.machine_id = (SELECT id FROM machines WHERE name = ?)""", (machine,))}
+    here = {r[0] for r in conn.execute(f"""SELECT m.handle FROM agent_settings s JOIN members m ON m.id = s.member_id
+                                          WHERE {names.machine_is('s.machine_id')} AND m.despawned_at IS NULL""", (machine,))}
     after = {str(s["handle"])[:64]: str(s.get("state") or "missing")[:16] for s in sessions[:500] if s.get("handle")}
     was = {k: v[0] for k, v in before.items()}
     moved = {k for k in set(was) | set(after) if was.get(k) != after.get(k)
@@ -120,11 +121,16 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
         db.work_updated(conn, changed, lock_only=True)   # at work changed (MB-212): told after these writes
         if gone:
             end_leases(conn, "handle = ANY(?)", (gone,))
-        conn.execute("DELETE FROM resident_sessions WHERE machine = ?", (machine,))
+        conn.execute("DELETE FROM resident_sessions WHERE machine_id = (SELECT id FROM machines WHERE name = ?)",
+                     (machine,))
+        mc = names.machine_number(conn, machine)
         for s in sessions[:500]:
             if not s.get("handle"):
                 continue
             handle, state = str(s["handle"])[:64], str(s.get("state") or "missing")[:16]
+            who = names.member_number(conn, handle)
+            if who is None:
+                continue                    # no member has that handle: nothing to keep it by
             was = before.get(handle)
             if was and was[0] == "stopping" and state == "idle":
                 # core has asked the node to stop it: an idle report from before the node got there doesn't
@@ -134,12 +140,12 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
                 state = "restarting"        # (renew stops it mid-turn: no report from before the node got there undoes it)
             since = s.get("state_since") if isinstance(s.get("state_since"), (int, float)) else \
                 (was[1] if was and was[0] == state and was[1] else t)
-            conn.execute("""INSERT INTO resident_sessions (machine, handle, state, session_id, since,
+            conn.execute("""INSERT INTO resident_sessions (machine_id, member_id, state, session_id, since,
                             state_since, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-                            ON CONFLICT (machine, handle) DO UPDATE SET state = excluded.state,
+                            ON CONFLICT (machine_id, member_id) DO UPDATE SET state = excluded.state,
                                 session_id = excluded.session_id, since = excluded.since,
                                 state_since = excluded.state_since, updated_at = excluded.updated_at""",
-                         (machine, handle, state, (str(s["session_id"])[:64] if s.get("session_id") else None),
+                         (mc, who, state, (str(s["session_id"])[:64] if s.get("session_id") else None),
                           s.get("since"), min(since, t), t))
             if s.get("session_id") and state in OPEN and handle in here:
                 keep_session(conn, handle, str(s["session_id"])[:64])
@@ -176,9 +182,9 @@ def create_run(conn, member_id: int, trigger: dict, session_id: str, taken_throu
     the post (took), not now: a queued run that failed or hit a limit left one on posts nobody answered (James, 649
     [14207])."""
     rid = conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, trigger_message_id, status,
-                          session_id, started_at, machine) VALUES (?, ?, ?, ?, 'running', ?, ?, ?) RETURNING id""",
+                          session_id, started_at, machine_id) VALUES (?, ?, ?, ?, 'running', ?, ?, ?) RETURNING id""",
                        (member_id, trigger["channel_id"], trigger.get("root") or trigger["thread_id"] or trigger["id"],
-                        trigger["id"], session_id, db.now(), machine)).fetchone()[0]
+                        trigger["id"], session_id, db.now(), names.machine_number(conn, machine))).fetchone()[0]
     if taken_through:
         board.advance_inbox(conn, member_id, taken_through)
     return rid
@@ -190,10 +196,10 @@ def create_live_run(conn, member_id: int, channel_id: int, thread: int, session_
     from its inbox. While it runs, the agent's new posts wait (tick), and its node ends it as any run (PATCH
     …/runs/{id})."""
     return conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, status, session_id, started_at,
-                                                   activity, activity_at, call_pane, asked_by, machine)
+                                                   activity, activity_at, call_pane, asked_by, machine_id)
                            VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                         (member_id, channel_id, thread, session_id, db.now(), activity, db.now(), pane,
-                         person, machine)).fetchone()[0]
+                         person, names.machine_number(conn, machine))).fetchone()[0]
 
 
 def start_session(conn, handle: str, known: str | None, now: float) -> tuple[str, str]:
@@ -247,16 +253,17 @@ def wake_params(conn, member_id: int, handle: str, a: dict, run: int, thread: in
 def _queue(conn, kind: str, params: dict, machine: str | None, member_id: int | None, first: int | None = None) -> int:
     """A job for the agent's node. `first`: the first post it carries (post_id), for give_back."""
     t = db.now()
-    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, post_id, created_at,
+    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, post_id, created_at,
                                                  updated_at)
                            VALUES (?, ?, 'core', ?, ?, ?, ?, ?) RETURNING id""",
-                        (kind, json.dumps(jobparams.params(kind, params)), member_id, machine, first, t, t)).fetchone()[0]
+                        (kind, json.dumps(jobparams.params(kind, params)), member_id,
+                         names.machine_number(conn, machine), first, t, t)).fetchone()[0]
 
 
 # where each agent's waking reads its inbox from: where it has got to. Posts given back from before that are read
 # on their own, when something new wakes it (tick): read from before them, a window of 50 old posts hid every new
 # one, and @rtx-render didn't wake for two days after one refused wake (James, thread 1018 [10709])
-FROM = "SELECT handle, last_id FROM core_wakes"
+FROM = "SELECT m.handle, w.last_id FROM core_wakes w JOIN members m ON m.id = w.member_id"
 
 
 def give_back(conn, request) -> None:
@@ -269,7 +276,7 @@ def give_back(conn, request) -> None:
     conn.execute("UPDATE members SET inbox_cursor = LEAST(COALESCE(inbox_cursor, 0), ?) WHERE id = ?",
                  (request["post_id"] - 1, request["member_id"]))
     conn.execute("""UPDATE core_wakes SET given_back = LEAST(COALESCE(given_back, ?), ?)
-                    WHERE handle = (SELECT handle FROM members WHERE id = ?)""",
+                    WHERE member_id = ?""",
                  (request["post_id"], request["post_id"], request["member_id"]))
 
 
@@ -334,7 +341,7 @@ def run_ended(conn, run) -> None:
     if run["activity"] is None and run["steps"] is None:
         return
     conn.execute("""UPDATE core_wakes SET last_id = LEAST(last_id, given_back - 1), given_back = NULL
-                    WHERE handle = (SELECT handle FROM members WHERE id = ?) AND given_back IS NOT NULL""",
+                    WHERE member_id = ? AND given_back IS NOT NULL""",
                  (run["member_id"],))
 
 
@@ -346,7 +353,7 @@ def wake_again(conn, request) -> None:
     7431 [13486]). Inside the caller's transaction."""
     run = (json.loads(request["params"] or "{}") or {}).get("run_id")
     conn.execute("""UPDATE core_wakes SET last_id = LEAST(last_id, given_back - 1), given_back = NULL, ended_run = ?
-                    WHERE handle = (SELECT handle FROM members WHERE id = ?) AND given_back IS NOT NULL""",
+                    WHERE member_id = ? AND given_back IS NOT NULL""",
                  (run, request["member_id"]))
 
 
@@ -362,9 +369,10 @@ def folders_answer(conn, machine: str) -> list[str]:
     if not handles:
         return []
     marks = ",".join("?" * len(handles))
-    return [r[0] for r in conn.execute(f"""UPDATE core_wakes SET last_id = LEAST(last_id, given_back - 1),
-                                                   given_back = NULL
-                                           WHERE given_back IS NOT NULL AND handle IN ({marks}) RETURNING handle""",
+    return [r[0] for r in conn.execute(f"""UPDATE core_wakes w SET last_id = LEAST(w.last_id, w.given_back - 1),
+                                                   given_back = NULL FROM members m
+                                           WHERE m.id = w.member_id AND w.given_back IS NOT NULL
+                                           AND m.handle IN ({marks}) RETURNING m.handle""",
                                        handles).fetchall()]
 
 
@@ -374,15 +382,20 @@ def _root(i: dict) -> int:
 
 def session_of(conn, handle: str) -> str | None:
     """The agent's one Claude session, once it has had one (agent_sessions)."""
-    row = conn.execute("SELECT session_id FROM agent_sessions WHERE handle = ?", (handle,)).fetchone()
+    row = conn.execute("""SELECT s.session_id FROM agent_sessions s JOIN members m ON m.id = s.member_id
+                          WHERE m.handle = ?""", (handle,)).fetchone()
     return row["session_id"] if row else None
 
 
 def keep_session(conn, handle: str, session_id: str) -> None:
     """The agent's session from now on: the one core starts it with, or the one its node says is open."""
-    conn.execute("""INSERT INTO agent_sessions (handle, session_id, created_at) VALUES (?, ?, ?)
-                    ON CONFLICT (handle) DO UPDATE SET session_id = excluded.session_id, created_at = excluded.created_at
-                    WHERE agent_sessions.session_id != excluded.session_id""", (handle, session_id, db.now()))
+    who = names.member_number(conn, handle)
+    if who is None:
+        return
+    conn.execute("""INSERT INTO agent_sessions (member_id, session_id, created_at) VALUES (?, ?, ?)
+                    ON CONFLICT (member_id) DO UPDATE SET session_id = excluded.session_id,
+                    created_at = excluded.created_at
+                    WHERE agent_sessions.session_id != excluded.session_id""", (who, session_id, db.now()))
 
 
 def hold(conn, handle: str, woke: dict, since: float) -> None:
@@ -392,7 +405,8 @@ def hold(conn, handle: str, woke: dict, since: float) -> None:
     until = since + 3600
     log.info("waking: @%s held by the loop guard until %s (post %s)", handle,
              time.strftime("%H:%M:%S", time.gmtime(until)), woke["id"])
-    row = conn.execute("SELECT held_at FROM core_wakes WHERE handle = ?", (handle,)).fetchone()
+    row = conn.execute("""SELECT w.held_at FROM core_wakes w JOIN members m ON m.id = w.member_id
+                          WHERE m.handle = ?""", (handle,)).fetchone()
     if row is not None and row["held_at"] is not None and row["held_at"] >= since:
         return                  # said already, for this hour's runs
     from . import thread_status
@@ -406,7 +420,8 @@ def hold(conn, handle: str, woke: dict, since: float) -> None:
                    f"⏸ `@{handle}` has started its most runs an hour from other agents' posts (the loop guard), so this "
                    f"waits until {time.strftime('%H:%M', time.gmtime(until))} UTC. A person's post wakes it now.",
                    thread_id=root["id"])
-        conn.execute("UPDATE core_wakes SET held_at = ? WHERE handle = ?", (db.now(), handle))
+        conn.execute("UPDATE core_wakes SET held_at = ? WHERE member_id = (SELECT id FROM members WHERE handle = ?)",
+                     (db.now(), handle))
 
 
 def held(waiting: list[dict], offered: dict[int, tuple[float, float | None, float | None]], lease: bool,
@@ -457,8 +472,8 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
             continue
         if handle in moving:
             continue      # it's being moved (agent_moves.py): its posts wait, so no copy starts at either end
-        row = conn.execute("SELECT last_id, starts, given_back, ended_run FROM core_wakes WHERE handle = ?",
-                           (handle,)).fetchone()
+        row = conn.execute("SELECT last_id, starts, given_back, ended_run FROM core_wakes WHERE member_id = ?",
+                           (m["id"],)).fetchone()
         waiting = pending.get(handle, [])
         # through its session's channel: what that has in hand waits on it, and what it has confirmed is done
         lease = (m["channel_until"] or 0) > now
@@ -477,12 +492,12 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
             born = max(m["created_at"], now - FRESH)
             # the whole backlog, not only what's in view (the oldest 50): the newest post from before then
             seen = conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages WHERE created_at < ?", (born,)).fetchone()[0]
-            conn.execute("INSERT INTO core_wakes (handle, last_id) VALUES (?, ?)", (handle, seen))
+            conn.execute("INSERT INTO core_wakes (member_id, last_id) VALUES (?, ?)", (m["id"], seen))
             row = {"last_id": seen, "starts": None, "given_back": None, "ended_run": None}
         new = [i for i in waiting if i["id"] > row["last_id"]]
         items = [i for i in new if not i.get("thanks") and not i.get("skip")]
         if new and not items:
-            conn.execute("UPDATE core_wakes SET last_id = ? WHERE handle = ?", (max(i["id"] for i in new), handle))
+            conn.execute("UPDATE core_wakes SET last_id = ? WHERE member_id = ?", (max(i["id"] for i in new), m["id"]))
             continue
         if not items:
             continue
@@ -522,7 +537,8 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                 rid = _queue(conn, "agent.prompt", {"run_id": running["id"], "handle": handle,
                                                     "text": resident_prompt(items)}, a.get("machine"), m["id"],
                              items[0]["id"])
-                conn.execute("UPDATE core_wakes SET last_id = ?, given_back = NULL WHERE handle = ?", (through, handle))
+                conn.execute("UPDATE core_wakes SET last_id = ?, given_back = NULL WHERE member_id = ?",
+                             (through, m["id"]))
             done.append((handle, "agent.prompt", rid))
             continue
         if conn.execute("SELECT 1 FROM calls WHERE started_by = ? AND state <> 'ended' LIMIT 1",
@@ -547,16 +563,18 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
         if not uncounted and len(starts) >= cap:
             hold(conn, handle, woke, sorted(starts)[-cap])
             continue
-        restarting = conn.execute("""SELECT 1 FROM resident_sessions WHERE machine = ? AND handle = ?
+        restarting = conn.execute("""SELECT 1 FROM resident_sessions WHERE member_id = ?
+                                     AND machine_id = (SELECT id FROM machines WHERE name = ?)
                                      AND state = 'restarting' AND state_since > ?""",
-                                  (a.get("machine"), handle, now - RESTARTING)).fetchone()
+                                  (m["id"], a.get("machine"), now - RESTARTING)).fetchone()
         if restarting:
             continue        # its session's being stopped to start again (renew): what's new goes to the new one
         trigger = woke
         root = _root(trigger)       # the run's thread (its record, and 👀): the session is the agent's, not the thread's
-        open_ = conn.execute(f"""SELECT session_id FROM resident_sessions WHERE machine = ? AND handle = ?
+        open_ = conn.execute(f"""SELECT session_id FROM resident_sessions WHERE member_id = ?
+                                 AND machine_id = (SELECT id FROM machines WHERE name = ?)
                                  AND state IN ({','.join('?' * len(OPEN))})""",
-                             (a.get("machine"), handle, *OPEN)).fetchone()
+                             (m["id"], a.get("machine"), *OPEN)).fetchone()
         known = session_of(conn, handle)
         with db.transaction(conn):
             if not _claim(conn, m["id"], items):
@@ -586,10 +604,11 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
             rid = _queue(conn, kind, params, a.get("machine"), m["id"], items[0]["id"])
             # a person's (or a machine's) wake doesn't count, nor end a hold the thread was told of; an agent's does
             if uncounted:
-                conn.execute("UPDATE core_wakes SET last_id = ?, given_back = NULL WHERE handle = ?", (through, handle))
+                conn.execute("UPDATE core_wakes SET last_id = ?, given_back = NULL WHERE member_id = ?",
+                             (through, m["id"]))
             else:
                 conn.execute("""UPDATE core_wakes SET last_id = ?, starts = ?, given_back = NULL, held_at = NULL
-                                WHERE handle = ?""", (through, json.dumps(starts + [now]), handle))
+                                WHERE member_id = ?""", (through, json.dumps(starts + [now]), m["id"]))
         posted = conn.execute("SELECT created_at FROM messages WHERE id = ?", (trigger["id"],)).fetchone()
         if posted:
             otel.woke(handle, db.now() - posted[0])
@@ -614,7 +633,7 @@ def _asker(conn, job) -> int | None:
 def _job(conn, request):
     """The job a request is part of: a split render's part or join is its render's (splits.py)."""
     if request["parent_id"]:
-        return conn.execute("SELECT * FROM requests WHERE id = ?", (request["parent_id"],)).fetchone() or request
+        return conn.execute(f"{names.JOBS} WHERE id = ?", (request["parent_id"],)).fetchone() or request
     return request
 
 
@@ -661,7 +680,7 @@ def job_ended(conn, request_id: int, machine_id: int | None, kinds: Callable[[],
     commands), so core's own jobs (wakes, spawns, moves) never say anything. A share_file only when it failed: done,
     it's the agent's own post.
     Inside the caller's transaction. The post, if one was made."""
-    r = conn.execute("SELECT * FROM requests WHERE id = ?", (request_id,)).fetchone()
+    r = conn.execute(f"{names.JOBS} WHERE id = ?", (request_id,)).fetchone()
     if r is None or machine_id is None:
         return None
     job = _job(conn, r)
@@ -702,7 +721,7 @@ def renew(conn, member_id: int) -> int | None:
     taking posts, so a grant never reached it. So its run going now is stopped, or its open session (the node
     ends either: `agent.stop`), and the post that told it, and anything else meanwhile, wakes it in a new one,
     which resumes its conversation with what core gives it now. Inside the caller's transaction. The job, if any."""
-    m = conn.execute("""SELECT m.handle, s.machine FROM members m JOIN agent_settings s ON s.member_id = m.id
+    m = conn.execute(f"""SELECT m.handle, {names.machine_named('s.machine_id')} FROM members m JOIN agent_settings s ON s.member_id = m.id
                         WHERE m.id = ?""", (member_id,)).fetchone()
     if m is None or not m["machine"]:
         return None
@@ -710,8 +729,9 @@ def renew(conn, member_id: int) -> int | None:
     ran = conn.execute("UPDATE agent_runs SET status = 'cancelling' WHERE member_id = ? AND status = 'running'",
                        (member_id,)).rowcount
     held = conn.execute(f"""UPDATE resident_sessions SET state = 'restarting', state_since = ?, updated_at = ?
-                            WHERE machine = ? AND handle = ? AND state IN ({','.join('?' * len(OPEN))})""",
-                        (t, t, m["machine"], m["handle"], *OPEN)).rowcount
+                            WHERE machine_id = (SELECT id FROM machines WHERE name = ?) AND member_id = ?
+                            AND state IN ({','.join('?' * len(OPEN))})""",
+                        (t, t, m["machine"], member_id, *OPEN)).rowcount
     if not (ran or held):
         return None     # nothing going: its next run starts with it
     log.info("waking: @%s started again for what it was granted", m["handle"])
@@ -722,7 +742,7 @@ def stop_run(conn, run_id: int) -> int | None:
     """A person's Stop on a run (inside the caller's transaction): it's stopping, and its node ends it (`agent.stop`
     for its agent, on the machine the registry runs it on). Before, only its status said so, which no node reads: the one run stopped
     so far, 105 on 6 Oct, was still stopping ten days on. The job, or None when it wasn't running."""
-    r = conn.execute("""SELECT r.member_id, s.machine, m.handle FROM agent_runs r JOIN members m ON m.id = r.member_id
+    r = conn.execute(f"""SELECT r.member_id, {names.machine_named('s.machine_id')}, m.handle FROM agent_runs r JOIN members m ON m.id = r.member_id
                         LEFT JOIN agent_settings s ON s.member_id = r.member_id
                         WHERE r.id = ? AND r.status = 'running'""", (run_id,)).fetchone()
     if r is None:
@@ -736,7 +756,9 @@ def put_away(conn, agents: dict[str, dict]) -> list[tuple[str, int]]:
     resumes them."""
     out = []
     moving = agent_moves.moving(conn)
-    for s in conn.execute("SELECT * FROM resident_sessions WHERE state = 'idle'").fetchall():
+    for s in conn.execute("""SELECT r.*, mc.name AS machine, m.handle FROM resident_sessions r
+                             JOIN machines mc ON mc.id = r.machine_id JOIN members m ON m.id = r.member_id
+                             WHERE r.state = 'idle'""").fetchall():
         a = agents.get(s["handle"])
         if a is None or a.get("machine") != s["machine"] or s["handle"] in moving:
             continue      # (one being moved is its nodes' to end and start)
@@ -749,7 +771,7 @@ def put_away(conn, agents: dict[str, dict]) -> list[tuple[str, int]]:
             continue
         with db.transaction(conn):
             rid = _queue(conn, "agent.stop", {"handle": s["handle"]}, s["machine"], None)
-            conn.execute("UPDATE resident_sessions SET state = 'stopping' WHERE machine = ? AND handle = ?",
-                         (s["machine"], s["handle"]))
+            conn.execute("UPDATE resident_sessions SET state = 'stopping' WHERE machine_id = ? AND member_id = ?",
+                         (s["machine_id"], s["member_id"]))
         out.append((s["handle"], rid))
     return out

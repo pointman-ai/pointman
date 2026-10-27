@@ -17,6 +17,9 @@ wires, kept in core, one node a write transaction, so it runs with every machine
   any wait does, no thread held: its answer's top-level fields are its outputs, its list `items`, out of done; its
   job's error, its machine off or no answer within its timeout_minutes go out of failed with `why`, else the run
   fails. A job still open when the call stops waiting, or its run ends, is cancelled.
+- **Run steps** (FLOW-37) wait on their workflow.run job the same way: its result is the step's outputs, out of done or
+  failed alike (`ran_of`), why it failed is its exit code and stderr's end (`_script_failed`), and a node that hasn't
+  taken it in 3 minutes is one to upgrade (`_claimed`). A script that failed is never run again.
 - **Failure:** an action that fails is tried 3 times a minute apart (one that can't be done, at once); then its
   `failed` exit, or the run fails. A limit (500 node runs, 200 items, 20 wakes a day) fails the run.
 - **What it records:** each wire as it's taken (`wires`: a data wire's value as its reader read it, an order wire with
@@ -34,10 +37,10 @@ import json
 import logging
 import re
 
-from . import db
+from . import db, names
 from . import workflow_graph as graph
 from . import workflows as wf
-from .workflow_runs import RETRY_SECONDS, TRIES, Limit, StepError, _end, _failed, perform
+from .workflow_runs import RETRY_SECONDS, RUN_KIND, TRIES, Limit, StepError, _end, _failed, perform
 
 log = logging.getLogger(__name__)
 
@@ -45,7 +48,8 @@ MAX_NODE_RUNS = 500
 MAX_ITEMS = 200
 VALUE_SHOWN = 4000              # a value on a wire, as JSON, at most: longer is kept cut short, as text
 READERS = ("post", "wake", "ask", "panel", "needs_you")          # what reads text a person or agent sees
-EFFECTS = (*READERS, "wait", "call", "stop")                       # each has a line in the log: what it did
+EFFECTS = (*READERS, "wait", "call", "run", "stop")                # each has a line in the log: what it did
+JOBS = ("call", "run")                                             # waits on a job a machine does
 MARKDOWN = {("post", "text"), ("ask", "text")}                     # escaped as a post's Markdown
 POSTS = {("post", "reply_to"), ("post", "thread"), ("wake", "thread"), ("ask", "thread"), ("wait", "reply_in"),
          ("panel", "thread")}                                      # a post, by its id
@@ -205,7 +209,9 @@ class Engine:
                 got[p.name] = as_text(value, neutral=True, markdown=markdown) if shown_text else value
             elif p.name in w:
                 value = w[p.name]
-                if isinstance(value, str) and "{{" in value:
+                if p.verbatim:              # a run step's script, as the file has it
+                    pass
+                elif isinstance(value, str) and "{{" in value:
                     value = self.fill(value, at, neutral=neutral, markdown=markdown)
                 elif isinstance(value, (dict, list)) and any("{{" in t for t in graph.ref_texts(value)):
                     value = self.filled(value, at, neutral=neutral)
@@ -261,7 +267,7 @@ class Engine:
             self.ran(nid, "failed")
             self.said(nid, error=failing)
             if self.order.get(f"{nid}.failed"):
-                self.out[nid] = {"why": failing} if kind == "call" else {}
+                self.out[nid] = {"why": failing} if kind in JOBS else {}
                 self.send(nid, "failed")
                 return {"went": nid}
             return {"fail": f"{nid}: {failing}"}
@@ -359,6 +365,10 @@ class Engine:
         if kind == "call":
             return {"kind": a.get("kind"), "machine": a.get("machine"), "params": a.get("params"),
                     "minutes": a.get("timeout_minutes") or graph.CALL_MINUTES}
+        if kind == "run":
+            return {"machine": a.get("machine"), "shell": a.get("shell") or "bash", "script": a.get("script") or "",
+                    "secrets": list(a.get("secrets") or []), "input": a.get("input"),
+                    "minutes": a.get("timeout_minutes") or graph.RUN_MINUTES}
         return {"as": a.get("as") or "done", "why": a.get("why") or ""}
 
     def post(self, value, typed: bool):
@@ -427,6 +437,11 @@ def dry_act(nid: str, kind: str, a: dict) -> dict:
         return {"gave": {"items": [f"<{nid}'s first item>", f"<{nid}'s second item>"]},
                 "did": f"run {a['kind']} on {a.get('machine') or 'a machine running it'}, then wait for its answer "
                        f"(up to {a['minutes']} min)"}
+    if kind == "run":
+        names = ", ".join(a["secrets"]) or "no secrets"
+        return {"gave": {"answer": {}, "text": f"<{nid}'s output>", "code": 0},
+                "did": f"run its {a['shell']} script ({len(a['script'].encode())} bytes) on {a['machine']} as the "
+                       f"workflow's robot, with {names}, then wait for it (up to {a['minutes']} min)"}
     if kind == "panel":
         return {"gave": {}, "did": f"open a pane for @{a['person']}"
                 + (f" with: {a['instructions']}" if a.get("instructions") else "")}
@@ -733,6 +748,37 @@ def answer_of(result) -> dict:
     return {**fields, "answer": fields, "items": items if isinstance(items, list) else []}
 
 
+def ran_of(result) -> dict:
+    """A run step's outputs from its job's result (FLOW-37), done or failed alike: stdout's JSON object's top-level
+    fields by their names and the whole as `answer`, or stdout as `text`, and its exit `code`."""
+    r = result if isinstance(result, dict) else {}
+    answer = r.get("answer") if isinstance(r.get("answer"), dict) else None
+    out = {**(answer or {}), "answer": answer or {}}
+    if isinstance(r.get("text"), str):
+        out["text"] = r["text"]
+    if isinstance(r.get("code"), int) and not isinstance(r.get("code"), bool):
+        out["code"] = r["code"]
+    return out
+
+
+def _script_failed(job, minutes: int) -> str | None:
+    """Why a run step's script failed, from its job's result: its exit code and stderr's end, its timeout, or too much
+    output; None when it never ran (a refused secret: the job's own message says)."""
+    r = db.loads(job["result"], None)
+    if not isinstance(r, dict):
+        return None
+    tail = (r.get("stderr") or "").strip() if isinstance(r.get("stderr"), str) else ""
+    if r.get("timed_out"):
+        why = f"timed out after {minutes} min, so it was killed"
+    elif r.get("too_long"):
+        why = "its stdout was over 256 KB"
+    elif isinstance(r.get("code"), int) and r["code"] != 0:
+        why = f"exit {r['code']}"
+    else:
+        return None
+    return f"{why}: {tail}" if tail else why
+
+
 def _ended(job) -> str:
     """Why a call's job that ended other than done failed it: its node's word on it."""
     said = job["message"] if job["message"] and job["message"] != job["kind"] else None
@@ -759,12 +805,13 @@ def _late(conn, wait, job) -> str:
 
 def _called(conn, run, row, flow, event, wait, *, gave: dict | None = None, why: str | None = None) -> None:
     """Inside the caller's transaction: parked call `wait` goes on, out of done with its answer (`gave`), or, failed
-    (`why`), out of its failed exit with why, else the run fails and its person hears."""
+    (`why`), out of its failed exit with why (and a run step's outputs, `gave`), else the run fails and its person
+    hears."""
     nid = wait["node"]
     if why is None:
         _resume(conn, run, flow, event, wait, "done", gave or {}, did=f"answered (job {wait['job']})")
         return
-    e = _resume(conn, run, flow, event, wait, "failed", {"why": why}, error=why)
+    e = _resume(conn, run, flow, event, wait, "failed", {**(gave or {}), "why": why}, error=why)
     if e.order.get(f"{nid}.failed"):
         return
     run = conn.execute("SELECT * FROM workflow_runs WHERE id = ?", (run["id"],)).fetchone()
@@ -775,7 +822,17 @@ def _called(conn, run, row, flow, event, wait, *, gave: dict | None = None, why:
 def _took(conn, run, row, flow, event, wait) -> None:
     """Inside the caller's transaction: parked call `wait`'s job ended, or its time ran out first: it goes on with its
     answer, or failed, saying why."""
-    job = conn.execute("SELECT * FROM requests WHERE id = ?", (wait["job"],)).fetchone()
+    job = conn.execute(f"{names.JOBS} WHERE id = ?", (wait["job"],)).fetchone()
+    if job is not None and job["kind"] == RUN_KIND:
+        gave = ran_of(db.loads(job["result"], None))
+        if job["status"] == "done":
+            _called(conn, run, row, flow, event, wait, gave=gave)
+        elif job["status"] not in ("queued", "running"):
+            minutes = (db.loads(job["params"], None) or {}).get("timeout_minutes") or graph.RUN_MINUTES
+            _called(conn, run, row, flow, event, wait, gave=gave, why=_script_failed(job, minutes) or _ended(job))
+        else:
+            _called(conn, run, row, flow, event, wait, why=_late(conn, wait, job))
+        return
     if job is not None and job["status"] == "done":
         _called(conn, run, row, flow, event, wait, gave=answer_of(db.loads(job["result"], None)))
     elif job is not None and job["status"] not in ("queued", "running"):
@@ -791,13 +848,21 @@ def _claimed(conn, run, row, flow, event, wait) -> None:
     from . import ext_commands
     from .workflow_runs import RESTARTING
 
-    job = conn.execute("SELECT * FROM requests WHERE id = ?", (wait["job"],)).fetchone()
+    job = conn.execute(f"{names.JOBS} WHERE id = ?", (wait["job"],)).fetchone()
     if job is not None and job["status"] == "running":
         conn.execute("UPDATE workflow_waits SET claim_by = NULL WHERE id = ?", (wait["id"],))
         _next_due(conn, run["id"])
         return
     if job is None or job["status"] != "queued":
         _took(conn, run, row, flow, event, wait)                    # it ended meanwhile, or it's gone
+        return
+    if job["kind"] == RUN_KIND:
+        # online, yet its node didn't take the job: one from before FLOW-37 doesn't run scripts
+        conn.execute("""UPDATE requests SET status = 'cancelled', message = 'no node there took it in time',
+                            updated_at = ? WHERE id = ? AND status = 'queued'""", (db.now(), job["id"]))
+        why = (f"{job['machine']}'s node didn't take its script (job {job['id']}) in {RESTARTING // 60} min, so it never "
+               f"ran: upgrade the node on {job['machine']}, since run steps need a node from FLOW-37 on; cancelled it")
+        _called(conn, run, row, flow, event, wait, why=why)
         return
     conn.execute("""UPDATE requests SET status = 'cancelled', message = 'its extension didn''t start in time',
                         updated_at = ? WHERE id = ? AND status = 'queued'""", (db.now(), job["id"]))

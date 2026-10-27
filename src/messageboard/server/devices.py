@@ -32,7 +32,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 
-from . import db, node_binding, panes
+from . import db, names, node_binding, panes
 
 PREFIX = b"pointman-sig-v1\n"       # what every signature covers, before the payload
 CLOCK_SECONDS = 60                  # a signature's `ts` within this of core's clock
@@ -201,12 +201,13 @@ def pinned_report(conn, machine: str, value) -> None:
     if not isinstance(value, list):
         return
     pinned = json.dumps(list(dict.fromkeys(n for n in map(normalized, value) if n))[:MAX_PINNED])
-    row = conn.execute("SELECT devices FROM machine_devices WHERE machine = ?", (machine,)).fetchone()
+    n = names.machine_number(conn, machine)
+    row = conn.execute("SELECT devices FROM machine_devices WHERE machine_id = ?", (n,)).fetchone()
     if row is not None and row["devices"] == pinned:
         return
-    conn.execute("""INSERT INTO machine_devices (machine, devices, updated_at) VALUES (?, ?, ?)
-                    ON CONFLICT (machine) DO UPDATE SET devices = excluded.devices, updated_at = excluded.updated_at""",
-                 (machine, pinned, db.now()))
+    conn.execute("""INSERT INTO machine_devices (machine_id, devices, updated_at) VALUES (?, ?, ?)
+                    ON CONFLICT (machine_id) DO UPDATE SET devices = excluded.devices, updated_at = excluded.updated_at""",
+                 (n, pinned, db.now()))
 
 
 def pinned_on(conn, machines: list[str]) -> dict[str, list[str]]:
@@ -214,13 +215,15 @@ def pinned_on(conn, machines: list[str]) -> dict[str, list[str]]:
     if not machines:
         return {}
     return {r["machine"]: json.loads(r["devices"]) for r in conn.execute(
-        f"SELECT machine, devices FROM machine_devices WHERE machine IN ({','.join('?' * len(machines))})", machines)}
+        f"""SELECT mc.name AS machine, d.devices FROM machine_devices d JOIN machines mc ON mc.id = d.machine_id
+            WHERE mc.name IN ({','.join('?' * len(machines))})""", machines)}
 
 
 def roots(conn, workspace_ids) -> dict[str, list[str]]:
     """The roots on these workspaces' machines: each one's fingerprint, and the machines that pinned it."""
     out: dict[str, list[str]] = {}
-    for r in conn.execute("SELECT machine, devices FROM machine_devices ORDER BY machine"):
+    for r in conn.execute("""SELECT mc.name AS machine, d.devices FROM machine_devices d
+                             JOIN machines mc ON mc.id = d.machine_id ORDER BY mc.name"""):
         if node_binding.workspace_of_machine(conn, r["machine"]) in workspace_ids:
             for fp in json.loads(r["devices"]):
                 out.setdefault(fp, []).append(r["machine"])

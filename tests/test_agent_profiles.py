@@ -254,7 +254,7 @@ def test_spawn_from_a_profile(world):
     exts = {e["id"]: e for e in c.get(f"{BASE}/extensions", headers=james).json()["extensions"]}
     assert (exts["loupe"]["kind"], exts["loupe"]["adds"], exts["loupe"]["runsIn"]) == (
         "KIND_PROFILE", ["ADDS_AGENT"], "RUNS_IN_NODE")
-    assert exts["loupe"]["agents"] == [got["id"]] and exts["loupe"]["state"] == "STATE_READY"
+    assert exts["loupe"]["agents"] == [{"id": got["id"], "name": "ux2"}] and exts["loupe"]["state"] == "STATE_READY"
     # and "/" offers it after --profile (thread 7431 [13557]), not as a type: /api's menu and ListCommands
     for cmds, optional in (({cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]},
                             "optional"),
@@ -395,7 +395,7 @@ def test_a_profile_spawn_needs_a_node_that_runs_profiles(world):
     installed(c, off, "offbox")
     post = say(c, james, tid, "/spawn ux3 --profile loupe offbox").json()
     assert post["meta"]["spawn"]["status"] == "spawning" and post["meta"]["spawn"]["machine"] == "offbox"
-    job = kept(data, "SELECT params FROM requests WHERE kind = 'spawn' AND machine = 'offbox' AND status = 'queued'")
+    job = kept(data, "SELECT params FROM requests WHERE kind = 'spawn' AND machine_id = (SELECT id FROM machines WHERE name = 'offbox') AND status = 'queued'")
     assert json.loads(job)["profile"] == "loupe"
     # a word that's neither a client nor a profile is the machine, and a new agent needs a type
     for text in ("/spawn nope", "/spawn ux2 nope"):
@@ -449,7 +449,7 @@ def test_owners_set_and_clear_an_agents_profile(world):
     assert r.status_code == 200 and r.json()["agent"]["profile"] == {"id": "loupe"} and \
         r.json()["agent"]["source"] == "SOURCE_CORE"
     for bad, status, why in (("blender", 400, "isn't an agent profile"), ("nothing", 400, "isn't an agent profile"),
-                             ("Bad!", 422, "changes.profile.value")):
+                             ("Bad!", 422, "changes.profile.id")):
         r = profile(bad)
         assert r.status_code == status and why in r.json()["error"]["message"], (bad, r.text)
     audit = kept(data, "SELECT detail FROM audit WHERE action = 'agent.settings' ORDER BY id DESC LIMIT 1")
