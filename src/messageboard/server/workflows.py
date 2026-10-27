@@ -103,6 +103,7 @@ class Workflow:
     chain: bool = True                                   # the graph is a chain of steps (workflow_graph.chain)
     warnings: list[dict] = field(default_factory=list)
     text: str = ""                                       # the graph file it's kept as
+    run_as: str | None = None                            # the robot its runs act as (FLOW-29), a bare handle
 
 
 class Problems(Exception):
@@ -130,7 +131,7 @@ def parse(text: str, *, sent: bool = False) -> Workflow:
     c = graph.chain(r.graph)
     return Workflow(name=r.name, on=r.on, trigger={"kind": trig["kind"].removeprefix("trigger."), **fields},
                     where=where, steps=[Step(s["id"], s["kind"], s["args"], s["when"]) for s in c.steps] if c else [],
-                    graph=r.graph, chain=c is not None, warnings=r.warnings, text=r.text)
+                    graph=r.graph, chain=c is not None, warnings=r.warnings, text=r.text, run_as=r.run_as)
 
 
 def _conditions(raw, at: str, say, steps_before: list[Step] | None) -> list[dict]:
@@ -241,6 +242,38 @@ def get(conn, workspace_id: int, name: str):
     return conn.execute("SELECT * FROM workflows WHERE workspace_id = ? AND name = ?", (workspace_id, name)).fetchone()
 
 
+def robot(conn, workspace_id: int, handle: str):
+    """The members row of extension robot @`handle` in this workspace (EXT-83: an extension's own account, which holds
+    no token), or None: never a person, an agent, core's @board or @github, or a machine's node."""
+    return conn.execute("""SELECT m.* FROM members m JOIN workspace_members w ON w.member_id = m.id
+                           WHERE m.handle = ? AND m.kind = 'robot' AND m.extension IS NOT NULL
+                             AND w.workspace_id = ?""", (handle.removeprefix("@").lower(), workspace_id)).fetchone()
+
+
+def owner(conn, workspace_id: int, member_id: int) -> bool:
+    """Whether `member_id` is a person who owns this workspace: who may change who a workflow runs as (FLOW-29)."""
+    return conn.execute("""SELECT 1 FROM workspace_members w JOIN members m ON m.id = w.member_id
+                           WHERE w.workspace_id = ? AND w.member_id = ? AND w.role = 'owner' AND m.kind = 'human'""",
+                        (workspace_id, member_id)).fetchone() is not None
+
+
+def run_as_now(conn, row) -> str | None:
+    """Who workflow `row` runs as now (FLOW-29): the robot the revision that runs names, or (off) the newest's, as
+    live_text reads it; None for whoever switches it on, or for one that isn't saved yet."""
+    if row is None:
+        return None
+    try:
+        return parse(live_text(conn, row)).run_as
+    except Problems:
+        return None
+
+
+def _run_as_change(name: str, was: str | None, now: str | None) -> str:
+    said = lambda h: f"as @{h}" if h else "as whoever switches it on"    # noqa: E731
+    return (f"only the workspace's owners change who {name} runs as: it runs {said(was)}, and this would run it "
+            f"{said(now)}")
+
+
 def title(row) -> str:
     """What a workflow's file calls it (its `name`), or its own name when the file no longer parses (as /v1's)."""
     try:
@@ -263,7 +296,9 @@ def save(conn, workspace_id: int, name: str, text: str, *, member_id: int, perso
     true` it then runs that revision as them (live_revision, enabled_by). An agent's save is a draft: it switches
     nothing, and a workflow that's on keeps running the revision a person saved, so an agent (one a webhook's text
     talked into it, say) can't change or stop it. The person it runs as is told there's a draft (docs/dev/workflows.md;
-    patchbay's review, #security 18010 [18471])."""
+    patchbay's review, #security 18010 [18471]). Its `run_as` must name an extension's robot here (Problems), and only
+    the workspace's owners change it from who it runs as now (NotOwner; FLOW-29): `run_as` in what's returned is
+    (before, after) when it changed, for the audit."""
     w = parse(text, sent=True)
     text = w.text
     row = get(conn, workspace_id, name)
@@ -271,6 +306,13 @@ def save(conn, workspace_id: int, name: str, text: str, *, member_id: int, perso
         raise Refused(f"{name} is archived: restore it first")
     if revision is not None and (row["revision"] if row else 0) != revision:
         raise Stale(row["revision"] if row else 0)
+    if w.run_as and robot(conn, workspace_id, w.run_as) is None:
+        raise Problems([graph.problem("E_RUN_AS", "run_as", f"@{w.run_as} isn't an extension's robot in this "
+                                                            "workspace.", "Name an extension's robot (its id, like "
+                                                                          "release), or take run_as out.")])
+    was = run_as_now(conn, row)
+    if w.run_as != was and not owner(conn, workspace_id, member_id):
+        raise NotOwner(_run_as_change(name, was, w.run_as))
     now = db.now()
     rev = row["revision"] + 1 if row else 1
     if row is None:
@@ -292,7 +334,7 @@ def save(conn, workspace_id: int, name: str, text: str, *, member_id: int, perso
         conn.execute("""UPDATE workflows SET enabled = ?, enabled_by = ?, live_revision = ?, failures = 0
                         WHERE id = ?""", (on, member_id if on else None, rev if on else None, wid))
         return {"id": wid, "revision": rev, "on": on, "draft": False, "live": rev if on else None,
-                "warnings": w.warnings}
+                "warnings": w.warnings, "run_as": (was, w.run_as) if w.run_as != was else None}
     on = bool(row and row["enabled"])
     person_row = board_person(conn, row["enabled_by"]) if on else None
     if person_row:
@@ -303,7 +345,7 @@ def save(conn, workspace_id: int, name: str, text: str, *, member_id: int, perso
             "msg": f"Revision {rev} is a draft; revision {row['live_revision']} still runs. Save the draft to run it.",
             "for": [person_row["handle"]]}, "workflows")
     return {"id": wid, "revision": rev, "on": on, "draft": True, "live": row["live_revision"] if on else None,
-            "warnings": w.warnings}
+            "warnings": w.warnings, "run_as": None}
 
 
 class Rejected(Exception):
@@ -580,6 +622,11 @@ class Refused(Exception):
     """Not now (409): it's archived, or the revision was turned down."""
 
 
+class NotOwner(Refused):
+    """A change to who a workflow runs as (its `run_as`, FLOW-29) by someone who isn't one of the workspace's owners:
+    403 where it's asked for, refused as any Refused is where it isn't (a tap on ask_on's card)."""
+
+
 def board_person(conn, member_id: int | None):
     """The person who hears about a workflow `member_id` switched on (their Needs you): themselves, or an agent's
     person (oauth.person_of), since Needs you is people's. Their members row, or None."""
@@ -610,7 +657,8 @@ def switch(conn, row, *, on: bool, member_id: int, revision: int | None = None) 
     """Inside the caller's transaction (FLOW-28; James, #general 17856 [23723]): workflow `row` switched on at
     `revision` (the newest unless given), its runs then acting as `member_id`, an agent's as that agent; or off, which
     stops its trigger and new starts while a run going on finishes. The revision's file must parse (Problems), and
-    its `on` line isn't read: that's a person's save's. Refused while it's archived, and for a revision a person turned
+    its `on` line isn't read: that's a person's save's. One whose `run_as` isn't who it runs as now is the owners' to
+    switch on (NotOwner; FLOW-29). Refused while it's archived, and for a revision a person turned
     down; ValueError for one it hasn't. Whoever it was on as hears when it isn't them. What changed, for the audit,
     or None when nothing did."""
     from . import needs
@@ -632,7 +680,9 @@ def switch(conn, row, *, on: bool, member_id: int, revision: int | None = None) 
         raise ValueError(f"{row['name']} has no revision {rev}: its newest is {row['revision']}")
     if row["rejected_revision"] == rev:
         raise Refused(f"a person turned revision {rev} down: save a new one")
-    parse(kept["text"])
+    flow = parse(kept["text"])
+    if flow.run_as != (was := run_as_now(conn, row)) and not owner(conn, row["workspace_id"], member_id):
+        raise NotOwner(_run_as_change(row["name"], was, flow.run_as))      # an older revision's robot, say
     if row["enabled"] and row["live_revision"] == rev and row["enabled_by"] == member_id:
         return None
     conn.execute("""UPDATE workflows SET enabled = 1, enabled_by = ?, live_revision = ?, failures = 0, updated_at = ?
@@ -641,7 +691,7 @@ def switch(conn, row, *, on: bool, member_id: int, revision: int | None = None) 
         needs.clear(conn, row["workspace_id"], f"workflows/{row['name']}/draft", "workflows")   # no draft waits
     if row["enabled"]:
         _tell_switched(conn, row, member_id, f"revision {rev} on", on=True)
-    return {"revision": rev}
+    return {"revision": rev, **({"run_as": f"@{flow.run_as}"} if flow.run_as else {})}
 
 
 def archive(conn, row, *, member_id: int) -> dict | None:
@@ -692,12 +742,22 @@ def saw(conn, row, event: dict) -> int | None:
         else:
             from . import workflow_engine
             machine = db.dumps(workflow_engine.start())
-            # it acts as whoever has it on now, to its end (FLOW-28): a later switch-on lends it nothing
+            # it acts as whoever has it on now, to its end (FLOW-28): a later switch-on lends it nothing; or as the
+            # robot its file names (FLOW-29), which must still be one here: else it fails now, never acting as a person
+            acts, why = row["enabled_by"] or row["made_by"], None
+            if w.run_as:
+                bot = robot(conn, row["workspace_id"], w.run_as)
+                acts = bot["id"] if bot is not None else None
+                why = None if bot is not None else (f"@{w.run_as} isn't an extension's robot in this workspace now: "
+                                                    "the run didn't start")
             run_id = conn.execute("""INSERT INTO workflow_runs (workflow_id, revision, event, state, started_at, updated_at,
-                                                               machine, acts_as)
-                                     VALUES (?, ?, ?, 'queued', ?, ?, ?, ?) RETURNING id""",
-                                  (row["id"], row["live_revision"] or row["revision"], db.dumps(event), now,
-                                   now, machine, row["enabled_by"] or row["made_by"])).fetchone()[0]
+                                                               machine, acts_as, error)
+                                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                                  (row["id"], row["live_revision"] or row["revision"], db.dumps(event),
+                                   "failed" if why else "queued", now, now, machine, acts, why)).fetchone()[0]
+            if why:
+                from .workflow_runs import _failed
+                _failed(conn, row, w, why)
     conn.execute("INSERT INTO workflow_events (workflow_id, event, matched, run_id, at) VALUES (?, ?, ?, ?, ?)",
                  (row["id"], db.dumps(event), matched, run_id, now))
     conn.execute("""DELETE FROM workflow_events WHERE workflow_id = ? AND (at < ? OR id <= COALESCE(

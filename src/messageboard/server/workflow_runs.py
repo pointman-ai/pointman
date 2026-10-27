@@ -5,7 +5,10 @@ file said it at the revision the run started on.
 - **Who it acts as:** @board posts and opens panes, as auto mode does (project_auto.py), naming the workflow; a
   workflow runs only while someone has it switched on, and each run acts for whoever had it on when it was queued
   (`acts_as`, FLOW-28): a person, or an agent, never a person an agent switched it on for. Switched off, its trigger
-  and starts stop, and a run already going finishes.
+  and starts stop, and a run already going finishes. A file that says `run_as` (FLOW-29) acts as that extension's
+  robot instead, pinned the same way: its calls' jobs, posts, wakes and asks are the robot's (panels and Needs you stay
+  @board's), each call is in the audit as the robot's, with the workflow, and a failed run tells whoever switched it
+  on, since a robot has no Needs you. Its commands' secret reads are EXT-100's: each extension's robot's own grants.
 - **The actions** (`perform`): post, wake, ask, wait, Needs you, a panel, stop, their inputs resolved by the runner.
 - **A wake** is @board's post @mentioning the agent, the event fenced below it as data, never instructions. It's
   marked as the workflow's (meta `workflow`), so the loop guard doesn't count it (waking.py), and a board-event
@@ -32,7 +35,7 @@ from types import SimpleNamespace
 
 from jsonschema import Draft202012Validator
 
-from . import board, db, decisions, needs, pane_agents
+from . import audit, board, db, decisions, needs, pane_agents
 from . import workflows as wf
 
 log = logging.getLogger(__name__)
@@ -92,8 +95,10 @@ def _failed(conn, row, flow: wf.Workflow, why: str, run=None) -> None:
     off = n >= FAIL_LIMIT
     if off:
         conn.execute("UPDATE workflows SET enabled = 0 WHERE id = ?", (row["id"],))
-    person = wf.board_person(conn, (run["acts_as"] if run is not None else None) or row["enabled_by"]
-                             or row["made_by"])
+    acts = run["acts_as"] if run is not None else None
+    if acts is not None and board.member(conn, acts)["kind"] == "robot":
+        acts = None         # a robot it runs as (FLOW-29) has no Needs you: whoever switched it on hears
+    person = wf.board_person(conn, acts or row["enabled_by"] or row["made_by"])
     handle = person["handle"] if person else None
     if handle:
         title = f"Workflow {flow.name} " + ("switched itself off" if off else "failed")
@@ -153,8 +158,12 @@ def perform(conn, row, flow: wf.Workflow, run, node: str, kind: str, a: dict, ev
     from .thread_status import board_member
 
     ws = row["workspace_id"]
-    me = board_member(conn)
     person = run["acts_as"] or row["enabled_by"] or row["made_by"]     # pinned when it was queued (FLOW-28)
+    if flow.run_as and run["acts_as"] is None:
+        raise StepError(f"it runs as @{flow.run_as}, and this run was queued as no one: it never acts as a person")
+    # what it posts, wakes and asks: the robot's it runs as (FLOW-29), else @board's
+    board_id = board_member(conn)
+    me = person if flow.run_as else board_id
     # `trigger`: a board event's wake counts for the loop guard (board.py's pending items), a webhook's doesn't
     mark = {"workflow": {"id": row["id"], "run": run["id"], "step": node, "trigger": flow.trigger.get("kind")}}
 
@@ -247,7 +256,7 @@ def perform(conn, row, flow: wf.Workflow, run, node: str, kind: str, a: dict, ev
             spec = {"extension": str(a["extension"]).lower(), "open": str(a.get("pane") or "view").lower(), "target": {}}
         if a.get("instructions"):
             spec["instructions"] = a["instructions"][:wf.MAX_TEXT]
-        opener = SimpleNamespace(handle="board", member_id=me)
+        opener = SimpleNamespace(handle="board", member_id=board_id)
 
         def open_it() -> dict:      # after the step's transaction: the layout's save is a transaction of its own
             try:
@@ -258,7 +267,12 @@ def perform(conn, row, flow: wf.Workflow, run, node: str, kind: str, a: dict, ev
         return {"outside": open_it}
 
     if kind == "call":
-        return _call(conn, ws, person, a)
+        got = _call(conn, ws, person, a)
+        # who asked a machine for work, for which workflow (FLOW-29: a robot's run says the robot and the workflow)
+        audit.record(conn, person, "workflow.call", f"flow_{row['id']}", {
+            "run": f"flowrun_{run['id']}", "node": node, "job": got["wait"]["job"], "kind": a.get("kind")},
+            workspace_id=ws)
+        return got
 
     if kind == "stop":
         return {"stop": a.get("as") or "done", "why": a.get("why") or None, "did": "stopped"}
@@ -336,8 +350,9 @@ def ask_on(conn, row, person: dict, by: dict) -> int:
     cut = lambda t: t if len(t) <= STEP_SHOWN else t[:STEP_SHOWN - 1] + "… (cut short)"   # noqa: E731
     lines = "\n".join(f"{n}. {cut(s['would'])}" for n, s in enumerate(steps, 1))
     title = re.sub(r"([\\`*_\[\]<>|~])", r"\\\1", " ".join(flow.name.split()))      # one line, no Markdown
+    runs = f"It runs as @{flow.run_as}, an extension's robot." if flow.run_as else "It runs as you."
     rest = (f"{by['handle']} drafted workflow **{row['name']}** ({title}, revision {row['revision']}, a {kind} "
-            f"trigger) and asks you to switch it on. It runs as you.\n\nWhat each step would do, with a sample "
+            f"trigger) and asks you to switch it on. {runs}\n\nWhat each step would do, with a sample "
             f"event:\n{lines}").replace("@", "@\u2060")
     cid = board.dm(conn, [me, person["id"]])
     heading = f"Switch on {row['name']}?"
@@ -378,8 +393,10 @@ def _enable_answered(conn, message_id: int, member_id: int, choice: int | None) 
         board.post(conn, m["channel_id"], me, f"Not switched on: {str(e)[:300]}", thread_id=thread,
                    reply_to=message_id)
         return
+    robot = wf.parse(row["text"]).run_as        # (its @ mentions no one: a robot never reads)
+    runs = f"@\u2060{robot}, an extension's robot" if robot else f"@{who['handle']}"
     board.post(conn, m["channel_id"], me, f"Switched on: {row['name']} revision {row['revision']} runs as "
-                                          f"@{who['handle']}.", thread_id=thread, reply_to=message_id)
+                                          f"{runs}.", thread_id=thread, reply_to=message_id)
 
 
 def on_decided(conn, message_id: int, member_id: int, choice: int | None) -> None:

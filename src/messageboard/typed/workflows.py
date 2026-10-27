@@ -447,6 +447,8 @@ def SwitchWorkflow(req: svc.SwitchWorkflowRequest, x: Call) -> svc.SwitchWorkflo
         raise ApiError(422, "invalid_request", str(e)[:2000], more={"problems": e.problems}) from None
     except ValueError as e:
         raise ApiError(422, "invalid_request", f"revision: {e}") from None
+    except wf.NotOwner as e:
+        raise ApiError(403, "forbidden", str(e)) from None
     except wf.Refused as e:
         raise ApiError(409, "conflict", str(e)) from None
     row = wf.get(x.c, x.w.id, name)

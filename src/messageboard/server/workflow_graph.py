@@ -31,6 +31,7 @@ MAX_WAIT_MINUTES = 7 * 24 * 60
 CALL_MINUTES = 10                # how long a call waits for its job's answer, unless its timeout_minutes says
 COMMAND = re.compile(r"[a-z][a-z0-9_-]*\.[a-z][a-z0-9_]*")   # an extension's command: <extension>.<verb>
 ID = re.compile(r"[a-z0-9_]{1,64}")
+RUN_AS = re.compile(r"@?[A-Za-z0-9][A-Za-z0-9_-]{0,63}")    # a member's handle (a robot's: FLOW-29)
 PORT_AT = re.compile(r"([a-z0-9_]+)\.([A-Za-z0-9_]+)")
 TEMPLATE = re.compile(r"\{\{\s*([^{}]*?)\s*\}\}")          # any {{ … }} in a literal
 REF = re.compile(r"(\w+)\.(\w+)")                           # what's inside one: node.port
@@ -854,10 +855,12 @@ def diff(old: dict, new: dict, catalog: dict[str, Kind] = CATALOG) -> dict:
 
 @dataclass
 class Read:
-    """A file as core reads it: its name, on switch and graph (as far as it reads), every problem, and the graph file
-    a save keeps (`text`: as written for a graph, the expansion for a step list; empty when it doesn't read)."""
+    """A file as core reads it: its name, on switch, who it runs as and graph (as far as it reads), every problem, and
+    the graph file a save keeps (`text`: as written for a graph, the expansion for a step list; empty when it doesn't
+    read)."""
     name: str | None = None
     on: bool = False
+    run_as: str | None = None    # a robot's handle, bare and lowercase (FLOW-29): who its runs act as
     graph: dict = field(default_factory=lambda: {"nodes": [], "edges": []})
     problems: list[dict] = field(default_factory=list)
     text: str = ""
@@ -899,7 +902,7 @@ def read_steps(steps: dict, catalog: dict[str, Kind] = CATALOG) -> Read:
     """A step list sent as data (ValidateWorkflow's `steps`: {name, on, trigger: {id, kind, with}, steps: [{id, kind,
     with, conditions, after}]}), expanded to a graph."""
     r = Read(steps=True)
-    _meta({k: v for k, v in steps.items() if k in ("name", "on")}, {"name", "on"}, r.problems.append)
+    _meta({k: v for k, v in steps.items() if k in ("name", "on")}, {"name", "on"}, r.problems.append)  # (no run_as)
     sl = {"name": steps.get("name"), "on": steps.get("on", False), "trigger": steps.get("trigger") or {},
           "steps": [{**s, "if": s.get("conditions") or []} for s in steps.get("steps") or []]}
     return _checked(_from_steps(sl, catalog, r), catalog)
@@ -910,7 +913,10 @@ def _checked(got: Read, catalog: dict[str, Kind]) -> Read:
     return got
 
 
-def _meta(data: dict, known: set[str], say) -> tuple[str | None, bool]:
+def _meta(data: dict, known: set[str], say) -> tuple[str | None, bool, str | None]:
+    """The file's top-level fields: its name, on, and run_as (FLOW-29: a robot's handle, checked against the workspace
+    when it's saved)."""
+    known = known | {"run_as"}
     for k in sorted(set(data) - known):
         say(problem("E_FIELD", k, f"{k} isn't a workflow's field.", f"A file has {', '.join(sorted(known))}."))
     name = data.get("name")
@@ -922,13 +928,19 @@ def _meta(data: dict, known: set[str], say) -> tuple[str | None, bool]:
     on = data.get("on", False)
     if not isinstance(on, bool):
         say(problem("E_LITERAL", "on", "on is true or false.", "Give on true or false."))
-    return (name.strip() if isinstance(name, str) else None), on is True
+    run_as = data.get("run_as")
+    if run_as is not None and not (isinstance(run_as, str) and RUN_AS.fullmatch(run_as)):
+        say(problem("E_LITERAL", "run_as", "run_as is a robot's handle, like \"release\".",
+                    "Name the extension's robot it runs as, or take run_as out to run as whoever switches it on."))
+        run_as = None
+    return ((name.strip() if isinstance(name, str) else None), on is True,
+            run_as.removeprefix("@").lower() if run_as else None)
 
 
 def _from_graph(data: dict, catalog: dict[str, Kind]) -> Read:
     r = Read()
     say = r.problems.append
-    r.name, r.on = _meta(data, {"name", "on", "node", "edge"}, say)
+    r.name, r.on, r.run_as = _meta(data, {"name", "on", "node", "edge"}, say)
     raw_nodes, raw_edges = data.get("node", []), data.get("edge", [])
     if not isinstance(raw_nodes, list) or not all(isinstance(n, dict) for n in raw_nodes):
         say(problem("E_PARSE", "node", "Nodes are [[node]] tables.", "Write each node as a [[node]] table."))
@@ -977,13 +989,13 @@ def _steps_of_file(data: dict, problems: list[dict]) -> dict:
     """A step list as the old file writes it ([trigger] with its kind, [[step]] with an id and one kind's table, `if`)
     as data for `expand`; what doesn't read so goes in `problems`."""
     say = problems.append
-    name, on = _meta(data, {"name", "on", "trigger", "step"}, say)
+    name, on, run_as = _meta(data, {"name", "on", "trigger", "step"}, say)
     trig = data.get("trigger")
     if not isinstance(trig, dict):
         say(problem("E_NO_TRIGGER", "trigger", "A step list starts with a [trigger] table.",
                     "Add [trigger] with its kind."))
         trig = {}
-    sl = {"name": name, "on": on, "steps": [],
+    sl = {"name": name, "on": on, "run_as": run_as, "steps": [],
           "trigger": {"id": "t", "kind": trig.get("kind"), "with": {k: v for k, v in trig.items() if k != "kind"}}}
     raw = data.get("step", [])
     if not isinstance(raw, list) or not all(isinstance(s, dict) for s in raw):
@@ -1011,8 +1023,9 @@ def _steps_of_file(data: dict, problems: list[dict]) -> dict:
 def _from_steps(sl: dict, catalog: dict[str, Kind], r: Read) -> Read:
     r.name = sl["name"].strip() if isinstance(sl.get("name"), str) and sl["name"].strip() else None
     r.on = sl.get("on") is True
+    r.run_as = sl.get("run_as")
     r.graph = expand(sl, catalog, r.problems)
-    r.text = dump(r.name or "", r.on, r.graph) if r.name else ""
+    r.text = dump(r.name or "", r.on, r.graph, r.run_as) if r.name else ""
     return r
 
 
@@ -1335,9 +1348,10 @@ def _key(k: str) -> str:
     return k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else json.dumps(k, ensure_ascii=False)
 
 
-def dump(name: str, on: bool, graph: dict) -> str:
-    """`graph` as a graph file (section 8): name and on, each [[node]] with its [node.with], each [[edge]]."""
-    lines = [f"name = {_toml(name)}", f"on = {_toml(on)}", ""]
+def dump(name: str, on: bool, graph: dict, run_as: str | None = None) -> str:
+    """`graph` as a graph file (section 8): name, on and run_as (when it has one), each [[node]] with its [node.with],
+    each [[edge]]."""
+    lines = [f"name = {_toml(name)}", f"on = {_toml(on)}", *([f"run_as = {_toml(run_as)}"] if run_as else []), ""]
     for n in graph.get("nodes") or []:
         lines += ["[[node]]", f"id = {_toml(n['id'])}", f"kind = {_toml(n['kind'])}"]
         w = {k: v for k, v in (n.get("with") or {}).items() if v is not None}

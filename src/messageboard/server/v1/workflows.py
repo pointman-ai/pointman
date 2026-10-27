@@ -94,7 +94,8 @@ def put_workflow_file(name: str, body: WorkflowFileIn, response: Response, if_ma
     """Save a workflow's file (making it, if the name is new), checked whole: a 422 lists every problem with where it
     is. With If-Match (the revision you read), refused (409) when it's changed since. Only a person's save switches
     it on or off: with `on = true` that revision then runs, as them. An agent's save is a draft (`draft: true`) that
-    switches nothing: one that's on keeps running the revision a person saved, and that person is told."""
+    switches nothing: one that's on keeps running the revision a person saved, and that person is told. Its `run_as`
+    names an extension's robot its runs act as, and only the workspace's owners change it (403; FLOW-29), audited."""
     if w.role == "guest":
         raise ApiError(403, "forbidden", "guests read workflows; members and agents write them")
     if not wf.NAME.fullmatch(name):
@@ -109,6 +110,12 @@ def put_workflow_file(name: str, body: WorkflowFileIn, response: Response, if_ma
                           revision=int(tag) if tag else None)
             if dry_run:
                 raise _DryRun(out)
+            if out["run_as"]:       # an owner changed who it runs as (FLOW-29)
+                from .. import audit
+                was, now = out["run_as"]
+                audit.by(c, p, "workflow.run_as", f"flow_{out['id']}", {
+                    "name": name, "revision": out["revision"], "from": f"@{was}" if was else None,
+                    "to": f"@{now}" if now else None}, workspace_id=w.id)
     except _DryRun as d:
         return WorkflowSaved(name=name, revision=d.out["revision"], on=d.out["on"], draft=d.out["draft"],
                              live_revision=d.out["live"], saved=False)
@@ -116,6 +123,8 @@ def put_workflow_file(name: str, body: WorkflowFileIn, response: Response, if_ma
         raise ApiError(422, "invalid_request", str(e)[:2000], more={"problems": e.problems}) from None
     except wf.Stale as e:
         raise ApiError(409, "conflict", str(e), {"ETag": str(e.revision)}, more={"revision": e.revision}) from None
+    except wf.NotOwner as e:
+        raise ApiError(403, "forbidden", str(e)) from None
     except wf.Refused as e:
         raise ApiError(409, "conflict", str(e)) from None
     response.headers["ETag"] = str(out["revision"])

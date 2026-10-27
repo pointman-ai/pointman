@@ -166,6 +166,7 @@ Only graph files are stored. There is no write-back to the old shape.
 ```toml
 name = "Canary fired"
 on = true
+# run_as = "release"   (optional: the extension's robot its runs act as; workflows.md, "Who, and what stops it…")
 
 [[node]]
 id = "t"
@@ -248,6 +249,9 @@ Every problem is `{code, at, message, fix, warning}`. `at` is a node, a port (`a
 | `W_JOIN_EXITS` (warning) | a join waits on both exits of one `if` | merge the branches |
 
 `validate` is one function of the file and the schema in core. The apps and CLI call it over the API.
+
+A save adds one code `validate` can't give, as it reads the workspace: `E_RUN_AS` at `run_as`, a handle that isn't an
+extension's robot here (name one, or take `run_as` out; FLOW-29).
 
 ## 10. API (FLOW-9)
 
