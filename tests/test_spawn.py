@@ -118,7 +118,7 @@ def spawn_card(text: str, handle: str, label: str) -> bool:
     """A /spawn post as an agent reads it: its spawn card, for that agent's folder, spawning on studio."""
     card = json.loads(next(x for x in text.splitlines() if "] spawn: " in x).split("] spawn: ", 1)[1])
     return (card["folder"], card["label"], card["machine"], card["state"]) == \
-        (f"~/agents/{handle}", label, {"value": "studio"}, "STATE_SPAWNING")
+        (f"~/agents/{handle}", label, {"name": "studio"}, "STATE_SPAWNING")
 
 
 def test_spawn_over_mcp(world):
@@ -645,7 +645,7 @@ def test_v1_posts_carry_the_spawn_card(world):
     (they drew the post's text once they moved to /v1), and it follows the agent: spawning, ready,
     failed, despawned. Other posts have none. Typed: the post's spawn block, its author who asked."""
     c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
-    posts = lambda: {p["id"]["value"]: p for p in c.get(f"{BASE}/posts", params={  # noqa: E731
+    posts = lambda: {p["id"]: p for p in c.get(f"{BASE}/posts", params={  # noqa: E731
         "thread": f"thr_{tid}", "limit": 50}, headers=james).json()["posts"]}
     card = lambda p: next((b["spawn"] for b in p["blocks"] if "spawn" in b), None)  # noqa: E731
     mid = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn helper codex studio ~/work/helper\nwrite the docs"},
@@ -654,7 +654,7 @@ def test_v1_posts_carry_the_spawn_card(world):
     spawn = card(post)
     helper = c.get(f"{BASE}/members/@helper", headers=james).json()["member"]["id"]
     james_id = c.get(f"{BASE}/members/@james", headers=james).json()["member"]["id"]
-    assert spawn == {"agent": helper, "client": "codex", "label": spawn["label"], "machine": {"value": "studio"},
+    assert spawn == {"agent": helper, "client": "codex", "label": spawn["label"], "machine": {"name": "studio"},
                      "folder": "~/work/helper", "state": "STATE_SPAWNING", "task": "write the docs"}
     assert spawn["label"] and post["author"] == james_id
     assert all(card(p) is None for id_, p in posts().items() if id_ != f"post_{mid}")

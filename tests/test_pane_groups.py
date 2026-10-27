@@ -129,10 +129,10 @@ def test_a_group_opens_on_every_node_that_runs_it(core):
         assert r.status_code == 201, r.text
         out = r.json()["pane"]
         group = out.pop("group")
-        assert [(g["machine"]["value"], g["state"], g.get("group")) for g in group] == [
+        assert [(g["machine"]["name"], g["state"], g.get("group")) for g in group] == [
             ("air", "STATE_OPENING", None), ("studio", "STATE_OPENING", None)]
-        assert out == group[0] and out["id"]["value"].startswith("pane_")              # the first, as one pane is
-        a, s = group[0]["id"]["value"], group[1]["id"]["value"]
+        assert out == group[0] and out["id"].startswith("pane_")              # the first, as one pane is
+        a, s = group[0]["id"], group[1]["id"]
         assert a != s
         for node, pid, machine in ((air, a, "air"), (studio, s, "studio")):
             cmd = next_of(node, "command")
@@ -152,11 +152,11 @@ def test_a_group_opens_on_every_node_that_runs_it(core):
         app.send_json(tap)
         assert next_of(studio, "pane") == tap
         listed = c.get(URL, headers=james).json()["panes"]
-        assert [(p["id"]["value"], p["machine"]["value"], p["state"], p.get("group")) for p in listed] == \
+        assert [(p["id"], p["machine"]["name"], p["state"], p.get("group")) for p in listed] == \
             [(a, "air", "STATE_OPEN", None), (s, "studio", "STATE_OPEN", None)]
         assert c.delete(f"{URL}/{s}", headers=james).status_code == 200
         assert next_of(studio, "pane_ctl") == {"t": "pane_ctl", "id": s, "op": "close", "reason": "closed"}
-        assert [p["id"]["value"] for p in c.get(URL, headers=james).json()["panes"]] == [a]
+        assert [p["id"] for p in c.get(URL, headers=james).json()["panes"]] == [a]
     eventually(lambda: len(rows(core, "SELECT 1 FROM audit WHERE action = 'pane.opened'")) == 2)
     opened = [json.loads(r["detail"]) for r in rows(core, "SELECT detail FROM audit WHERE action = 'pane.opened' "
                                                           "ORDER BY id")]
@@ -168,21 +168,21 @@ def test_a_named_machine_opens_just_that_one(core):
     with stream(c, core["studio"], STUDIO) as studio, stream(c, core["air"], AIR) as air, \
             stream(c, james, APP) as app:
         group = c.post(URL, headers=james, json=LIVE).json()["pane"]["group"]
-        filled(air, app, group[0]["id"]["value"], "air")
-        filled(studio, app, group[1]["id"]["value"], "studio")
+        filled(air, app, group[0]["id"], "air")
+        filled(studio, app, group[1]["id"], "studio")
         kept(core, "air", "studio")
-        r = c.post(URL, headers=james, json={**LIVE, "machine": {"value": "studio"}})
+        r = c.post(URL, headers=james, json={**LIVE, "machine": {"name": "studio"}})
         assert r.status_code == 201, r.text
         out = r.json()["pane"]
-        assert out["machine"] == {"value": "studio"} and out["state"] == "STATE_OPENING" and "group" not in out
+        assert out["machine"] == {"name": "studio"} and out["state"] == "STATE_OPENING" and "group" not in out
         assert out["snapshot"]["blocks"] == blocks("studio")              # that machine's own, drawn at once
-        assert next_of(studio, "command")["params"]["pane"] == out["id"]["value"]
+        assert next_of(studio, "command")["params"]["pane"] == out["id"]
         # a pane that isn't declared all opens on one machine, as ever
         one = c.post(URL, headers=james, json={**LIVE, "open": "runs"}).json()["pane"]
-        assert one["machine"] == {"value": "air"} and "group" not in one
-        assert next_of(air, "command")["params"]["pane"] == one["id"]["value"]
+        assert one["machine"] == {"id": "air"} and "group" not in one
+        assert next_of(air, "command")["params"]["pane"] == one["id"]
         # a machine that doesn't run it: 409, as for any pane
-        assert c.post(URL, headers=james, json={**LIVE, "machine": {"value": "nixos"}}).status_code == 409
+        assert c.post(URL, headers=james, json={**LIVE, "machine": {"name": "nixos"}}).status_code == 409
 
 
 @pytest.fixture
@@ -202,28 +202,28 @@ def test_an_away_node_with_a_snapshot_joins_as_away(soon, core):
         with stream(c, core["studio"], STUDIO) as studio:
             with stream(c, core["air"], AIR) as air:
                 group = c.post(URL, headers=james, json=LIVE).json()["pane"]["group"]
-                filled(air, app, group[0]["id"]["value"], "air")
-                filled(studio, app, group[1]["id"]["value"], "studio")
+                filled(air, app, group[0]["id"], "air")
+                filled(studio, app, group[1]["id"], "studio")
                 kept(core, "air", "studio")
             # the Air asleep: studio opens, and the Air joins as away, with what it last showed
             r = c.post(URL, headers=james, json=LIVE)
             assert r.status_code == 201, r.text
             out = r.json()["pane"]
-            assert [(g["machine"]["value"], g["state"], "id" in g) for g in out["group"]] == \
+            assert [(g["machine"]["name"], g["state"], "id" in g) for g in out["group"]] == \
                 [("studio", "STATE_OPENING", True), ("air", "STATE_AWAY", False)]
-            assert out["id"] == out["group"][0]["id"] and out["machine"] == {"value": "studio"}
+            assert out["id"] == out["group"][0]["id"] and out["machine"] == {"name": "studio"}
             assert out["group"][0]["snapshot"]["blocks"] == blocks("studio")
             away = out["group"][1]
             assert away["snapshot"]["blocks"] == blocks("air") and away["snapshot"]["asOf"].endswith("Z")
             assert away["format"] == "PANE_FORMAT_BLOCKS" and away["title"] == "Live · air"
-            assert next_of(studio, "command")["params"]["pane"] == out["id"]["value"]
+            assert next_of(studio, "command")["params"]["pane"] == out["id"]
             # the Air's own, named: away, as one pane is
-            one = c.post(URL, headers=james, json={**LIVE, "machine": {"value": "air"}}).json()["pane"]
+            one = c.post(URL, headers=james, json={**LIVE, "machine": {"name": "air"}}).json()["pane"]
             assert one["state"] == "STATE_AWAY" and one["snapshot"]["blocks"] == blocks("air") and "group" not in one
         # every node away: the first away one answers, and the group is what each last showed
         out = c.post(URL, headers=james, json=LIVE).json()["pane"]
-        assert out["state"] == "STATE_AWAY" and "id" not in out and out["machine"] == {"value": "air"}
-        assert [(g["machine"]["value"], g["state"]) for g in out["group"]] == [("air", "STATE_AWAY"),
+        assert out["state"] == "STATE_AWAY" and "id" not in out and out["machine"] == {"id": "air"}
+        assert [(g["machine"]["name"], g["state"]) for g in out["group"]] == [("air", "STATE_AWAY"),
                                                                               ("studio", "STATE_AWAY")]
 
 
@@ -233,7 +233,7 @@ def test_a_node_back_claims_its_member_again(core):
     c, james = core["c"], core["james"]
     with stream(c, james, APP) as app, stream(c, core["studio"], STUDIO) as studio:
         with stream(c, core["air"], AIR) as air:
-            a, s = (g["id"]["value"] for g in c.post(URL, headers=james, json=LIVE).json()["pane"]["group"])
+            a, s = (g["id"] for g in c.post(URL, headers=james, json=LIVE).json()["pane"]["group"])
             filled(air, app, a, "air")
             filled(studio, app, s, "studio")
         eventually(lambda: states(core) == {a: "STATE_AWAY", s: "STATE_OPEN"})
@@ -252,7 +252,7 @@ def test_a_group_counts_every_member_against_the_limit(core, monkeypatch):
     c, james = core["c"], core["james"]
     with stream(c, core["studio"], STUDIO), stream(c, core["air"], AIR):
         assert c.post(URL, headers=james, json=LIVE).status_code == 201
-        assert c.post(URL, headers=james, json={**LIVE, "machine": {"value": "air"}}).status_code == 201
+        assert c.post(URL, headers=james, json={**LIVE, "machine": {"name": "air"}}).status_code == 201
         r = c.post(URL, headers=james, json=LIVE)
         assert r.status_code == 429 and "opens on 2 machines" in r.json()["error"]["message"]
         assert len(listed(core)) == 3                                      # none of that group opened
@@ -276,15 +276,15 @@ def three(core):
 def opened_group(core, nodes, app) -> list[str]:
     """A group opened on each of `nodes` (by name) and filled: its ids, the first first."""
     group = core["c"].post(URL, headers=core["james"], json=LIVE).json()["pane"]["group"]
-    ids = [g["id"]["value"] for g in group]
+    ids = [g["id"] for g in group]
     for node, g in zip(nodes, group):
-        filled(node, app, g["id"]["value"], g["machine"]["value"])
+        filled(node, app, g["id"], g["machine"]["name"])
     return ids
 
 
 def states(core) -> dict[str, str]:
     """ListPanes: James's panes open now, by id, and their states."""
-    return {p["id"]["value"]: p["state"] for p in core["c"].get(URL, headers=core["james"]).json().get("panes", [])}
+    return {p["id"]: p["state"] for p in core["c"].get(URL, headers=core["james"]).json().get("panes", [])}
 
 
 def listed(core) -> set[str]:

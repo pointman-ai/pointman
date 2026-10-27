@@ -87,7 +87,7 @@ def core(tmp_path, monkeypatch):
             r = c.post("/v1/me/devices", headers=headers, json={"device": {
                 "name": name, "key": keys[name], "kind": "KIND_MOBILE" if "iP" in name else "KIND_DESKTOP"}})
             assert r.status_code == 201, r.text
-            ids[name] = r.json()["device"]["id"]["value"]
+            ids[name] = r.json()["device"]["id"]
         conn = db.connect(tmp_path / "board.db")
         who = {h: conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0] for h in ("james", "scene")}
         general = conn.execute("SELECT id FROM channels WHERE name = 'general'").fetchone()[0]
@@ -120,8 +120,8 @@ def share(c, headers, device: str, on: bool):
 def test_each_device_keeps_its_own_panes_and_a_token_with_no_device_reads_the_shared_ones(core):
     c = core["c"]
     mac = layout(c, core["mac"])
-    assert "version" not in mac and mac["device"] == {"id": {"value": core["mac_id"]}, "name": "James's Mac mini"}
-    assert save(c, core["mac"], 0, "thr_1")["device"]["id"] == {"value": core["mac_id"]}   # not sharing: no `shares`
+    assert "version" not in mac and mac["device"] == {"id": {"id": core["mac_id"]}, "name": "James's Mac mini"}
+    assert save(c, core["mac"], 0, "thr_1")["device"]["id"] == {"id": core["mac_id"]}   # not sharing: no `shares`
     assert save(c, core["phone"], 0, "thr_2")["version"] == 1                 # its own: from 0, no conflict
     assert threads_in(layout(c, core["mac"])) == ["thr_1"]
     phone = layout(c, core["phone"])
@@ -131,7 +131,7 @@ def test_each_device_keeps_its_own_panes_and_a_token_with_no_device_reads_the_sh
     assert "device" not in save(c, core["cli"], 0, "thr_3")
     assert threads_in(layout(c, core["mac"])) == ["thr_1"]                    # the devices' own stay theirs
     stale = c.patch(L, headers=core["mac"], json={"version": 0, "windows": windows("thr_9")})
-    assert stale.status_code == 409 and stale.json()["error"]["current"]["device"]["id"] == {"value": core["mac_id"]}
+    assert stale.status_code == 409 and stale.json()["error"]["current"]["device"]["id"] == {"id": core["mac_id"]}
     assert threads_in(stale.json()["error"]["current"]) == ["thr_1"]
     # the device list says which share (none, until their person says)
     assert [d["shares"] for d in c.get("/v1/me/devices", headers=core["mac"]).json()["devices"]] == [False, False]
@@ -146,7 +146,7 @@ def test_sharing_on_moves_a_device_onto_the_shared_layout_and_off_gives_it_a_cop
     r = share(c, core["phone"], mac_id, True)
     assert r.status_code == 200, r.text
     d = r.json()["device"]
-    assert (d["id"], d["name"], d["shares"]) == ({"value": mac_id}, "James's Mac mini", True)
+    assert (d["id"], d["name"], d["shares"]) == ({"id": mac_id}, "James's Mac mini", True)
     mac = layout(c, core["mac"])
     assert threads_in(mac) == ["thr_1"] and mac["version"] == 1 and mac["device"]["shares"] is True
     assert threads_in(layout(c, core["cli"])) == ["thr_1"]                    # the shared one now
@@ -160,7 +160,7 @@ def test_sharing_on_moves_a_device_onto_the_shared_layout_and_off_gives_it_a_cop
     assert c.patch(L, headers=core["mac"], json={"version": 4, "windows": windows("thr_8")}).status_code == 409
     # the iPhone stops sharing: a copy of the shared one is its own, at the version it had
     d = share(c, core["phone"], phone_id, False).json()["device"]
-    assert (d["id"], d["name"], d["shares"]) == ({"value": phone_id}, "James's iPhone", False)
+    assert (d["id"], d["name"], d["shares"]) == ({"id": phone_id}, "James's iPhone", False)
     phone = layout(c, core["phone"])
     assert threads_in(phone) == ["thr_1", "thr_7"] and phone["version"] == saved["version"]
     save(c, core["phone"], phone["version"], "thr_9")
@@ -184,7 +184,7 @@ def test_a_layout_updated_reaches_only_the_apps_that_use_that_layout(core):
         save(c, core["mac"], 0, "thr_1")
         e = next_of(mac, "event")
         assert e["type"] == "layout.updated" and threads_in(sent(e)) == ["thr_1"]
-        assert sent(e)["device"]["id"] == {"value": core["mac_id"]}
+        assert sent(e)["device"]["id"] == {"id": core["mac_id"]}
         quiet(phone)
         quiet(cli)
         save(c, core["cli"], 0, "thr_2")                                       # the shared one: nobody shares yet
@@ -209,7 +209,7 @@ def test_a_layout_updated_reaches_only_the_apps_that_use_that_layout(core):
         quiet(phone)
         quiet(mac)
     # the long poll gives each token the same as the stream
-    first = c.get("/v1/workspaces/ws_1/events", headers=core["phone"]).json()["next"]["value"]
+    first = c.get("/v1/workspaces/ws_1/events", headers=core["phone"]).json()["next"]["id"]
     save(c, core["mac"], 1, "thr_5")
     assert c.get(f"/v1/workspaces/ws_1/events?after={first}", headers=core["phone"]).json().get("events", []) == []
     got = c.get(f"/v1/workspaces/ws_1/events?after={first}", headers=core["mac"]).json()["events"]
@@ -236,7 +236,7 @@ def test_the_layout_from_before_goes_to_the_first_device_that_reads_it(core):
     with stream(c, core["mac"]) as mac:
         got = layout(c, core["mac"])                                            # the Mac reads first: it keeps it
         assert threads_in(got) == ["thr_1", "thr_2", "thr_3"] and got["version"] == 2
-        assert got["device"] == {"id": {"value": core["mac_id"]}, "name": "James's Mac mini"}     # not sharing
+        assert got["device"] == {"id": {"id": core["mac_id"]}, "name": "James's Mac mini"}     # not sharing
         assert next_of(mac, "event")["type"] == "layout.updated"
     phone = layout(c, core["phone"])
     assert "version" not in phone and "windows" not in phone and "shares" not in phone["device"]
@@ -271,11 +271,11 @@ def test_a_device_signed_in_again_is_still_that_device(core):
     save(c, core["phone"], 0, "thr_1")
     again = app_token(core["data"], "james", "iPhone again")
     r = c.post("/v1/me/devices", headers=again,
-               json={"device": {"name": "James's iPhone", "key": core["phone_key"], "kind": "KIND_MOBILE"}})
-    assert r.json()["existed"] and r.json()["device"]["id"] == {"value": core["phone_id"]}, r.text
+               json={"device": {"label": "James's iPhone", "key": core["phone_key"], "kind": "KIND_MOBILE"}})
+    assert r.json()["existed"] and r.json()["device"]["id"] == {"id": core["phone_id"]}, r.text
     assert r.json()["device"]["current"]
     got = layout(c, again)
-    assert got["device"]["id"] == {"value": core["phone_id"]} and threads_in(got) == ["thr_1"]
+    assert got["device"]["id"] == {"id": core["phone_id"]} and threads_in(got) == ["thr_1"]
     assert "device" not in layout(c, core["phone"])
 
 

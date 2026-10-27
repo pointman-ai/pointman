@@ -77,7 +77,7 @@ def made(c, tmp_path) -> dict:
     james = make_token(tmp_path, "james", "admin")
     device(tmp_path, "james")
     k, public = device_key()
-    r = c.post("/v1/me/devices", headers=james, json={"device": {"name": "iPhone", "key": public, "kind": "KIND_MOBILE"}})
+    r = c.post("/v1/me/devices", headers=james, json={"device": {"label": "iPhone", "key": public, "kind": "KIND_MOBILE"}})
     assert r.status_code == 201, r.text
     fp = r.json()["device"]["fingerprint"]
     return {"c": c, "data": tmp_path, "james": james, "k": k, "fp": fp, "mac": make_token(tmp_path, "mac", "agent")}
@@ -86,10 +86,10 @@ def made(c, tmp_path) -> dict:
 def video_open(core, **over) -> tuple[dict, dict]:
     """A video pane's open as the app makes it (CreatePane's request), and the payload it signed."""
     key, _ = sealed_key("studio", "video")
-    body = {"extension": "cam", "open": "live", "machine": {"value": "studio"}, "target": {"device": "0"},
+    body = {"extension": "cam", "open": "live", "machine": {"name": "studio"}, "target": {"device": "0"},
             "context": {"thread": {"id": "thr_11576"}}, "sealedKey": key, "openId": "open_" + os.urandom(8).hex()}
     body.update(over)
-    asked = {"op": "pane.open", "ws": "ws_1", "machine": body["machine"]["value"], "extension": body["extension"],
+    asked = {"op": "pane.open", "ws": "ws_1", "machine": body["machine"]["name"], "extension": body["extension"],
              "open": body["open"], "target": body["target"], "open_id": body["openId"],
              "sealed_key_sha256": hashlib.sha256(base64.b64decode(body["sealedKey"])).hexdigest()}
     return body, asked
@@ -100,7 +100,7 @@ def opened(core, node, app) -> str:
     body, asked = video_open(core)
     r = core["c"].post(URL, headers=core["james"], json={**body, "signed": sign(core["k"], core["fp"], **asked)})
     assert r.status_code == 201, r.text
-    pid = r.json()["pane"]["id"]["value"]
+    pid = r.json()["pane"]["id"]
     assert next_of(node, "command")["params"]["pane"] == pid
     node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "video", "title": "Camera", "video": VIDEO,
                     "direct": DIRECT})
@@ -148,12 +148,12 @@ def test_a_video_pane_opens_with_its_key_and_a_devices_signature(core):
         cli = make_token(core["data"], "james", "admin")
         assert c.post(URL, headers=cli, json={**body, "signed": signed}).status_code == 403
         # any other pane takes none of them
-        blocks = {"extension": "cam", "open": "cameras", "machine": {"value": "studio"}}
+        blocks = {"extension": "cam", "open": "cameras", "machine": {"name": "studio"}}
         for extra in ({"sealedKey": body["sealedKey"]}, {"openId": body["openId"]}, {"signed": signed}):
             r = c.post(URL, headers=james, json={**blocks, **extra})
             assert r.status_code == 422 and "a video or call pane's only" in r.json()["error"]["message"], r.text
         # a pane the catalogue doesn't know is a video one when its open brings a key, so it's signed too
-        assert c.post(URL, headers=james, json={"extension": "github", "open": "view", "machine": {"value": "studio"},
+        assert c.post(URL, headers=james, json={"extension": "github", "open": "view", "machine": {"name": "studio"},
                                                 "sealedKey": body["sealedKey"]}).status_code == 403
         assert c.post(URL, headers=james, json={"extension": "github", "open": "view",
                                                 "openId": body["openId"]}).status_code == 422
@@ -162,8 +162,8 @@ def test_a_video_pane_opens_with_its_key_and_a_devices_signature(core):
         r = c.post(URL, headers=james, json={**body, "signed": signed})
         assert r.status_code == 201, r.text
         out = r.json()["pane"]
-        pid = out["id"]["value"]
-        assert (out["state"], out["format"], out["machine"]) == ("STATE_OPENING", "PANE_FORMAT_VIDEO", {"value": "studio"})
+        pid = out["id"]
+        assert (out["state"], out["format"], out["machine"]) == ("STATE_OPENING", "PANE_FORMAT_VIDEO", {"name": "studio"})
         assert "snapshot" not in out
         cmd = next_of(node, "command")
         assert cmd["kind"] == "pane.open" and cmd["params"] == {
@@ -191,7 +191,7 @@ def test_a_video_panes_frames_never_go_through_core(core):
     c, james = core["c"], core["james"]
     with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
         body, asked = video_open(core)
-        pid = c.post(URL, headers=james, json={**body, "signed": sign(core["k"], core["fp"], **asked)}).json()["pane"]["id"]["value"]
+        pid = c.post(URL, headers=james, json={**body, "signed": sign(core["k"], core["fp"], **asked)}).json()["pane"]["id"]
         next_of(node, "command")
         for bad in ({"codec": "mjpeg", "width": 0, "height": 720, "fps": 15},
                     {"codec": "MJPEG!", "width": 1280, "height": 720, "fps": 15},
@@ -204,7 +204,7 @@ def test_a_video_panes_frames_never_go_through_core(core):
         assert next_of(app, "pane", "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "opened", "format": "video",
                                                     "title": "MacBook Pro Camera", "video": VIDEO, "direct": DIRECT}
         listed = c.get(URL, headers=james).json()["panes"]
-        assert [(p["id"]["value"], p["state"], p["format"]) for p in listed] == [(pid, "STATE_OPEN", "PANE_FORMAT_VIDEO")]
+        assert [(p["id"], p["state"], p["format"]) for p in listed] == [(pid, "STATE_OPEN", "PANE_FORMAT_VIDEO")]
 
         # frames from the node, whatever they say, never reach the apps
         node.send_json({"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": [{"name": "t", "text": {"markdown": "a frame"}}]})
@@ -244,7 +244,7 @@ def test_a_video_panes_sound_passes_in_its_opened(core):
     c, james = core["c"], core["james"]
     with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
         body, asked = video_open(core)
-        pid = c.post(URL, headers=james, json={**body, "signed": sign(core["k"], core["fp"], **asked)}).json()["pane"]["id"]["value"]
+        pid = c.post(URL, headers=james, json={**body, "signed": sign(core["k"], core["fp"], **asked)}).json()["pane"]["id"]
         next_of(node, "command")
         frame = {"t": "pane_ctl", "id": pid, "op": "opened", "format": "video", "title": "Camera", "video": VIDEO}
         # as they are on the wire, those no Frame holds too (a rate of 48000.5, channels true, "aac"): the standard
@@ -304,8 +304,8 @@ def test_only_a_video_pane_opens_as_one(core):
     so does a video pane its node opens as anything else; only a video pane has paths of its own."""
     c, james = core["c"], core["james"]
     with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
-        r = c.post(URL, headers=james, json={"extension": "github", "open": "view", "machine": {"value": "studio"}})
-        pid = r.json()["pane"]["id"]["value"]
+        r = c.post(URL, headers=james, json={"extension": "github", "open": "view", "machine": {"name": "studio"}})
+        pid = r.json()["pane"]["id"]
         next_of(node, "command")
         node.send_json({"t": "pane_ctl", "id": pid, "op": "direct", "on": True})        # not a video pane: dropped
         node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "video", "title": "x", "video": VIDEO})
@@ -314,7 +314,7 @@ def test_only_a_video_pane_opens_as_one(core):
         assert next_of(app, "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "closed", "reason": why}
 
         body, asked = video_open(core)
-        pid = c.post(URL, headers=james, json={**body, "signed": sign(core["k"], core["fp"], **asked)}).json()["pane"]["id"]["value"]
+        pid = c.post(URL, headers=james, json={**body, "signed": sign(core["k"], core["fp"], **asked)}).json()["pane"]["id"]
         next_of(node, "command")
         node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "blocks", "title": "x"})
         why = "opened as a video pane"

@@ -26,7 +26,7 @@ def test_a_stream_holding_the_trace_gets_its_run_events(core):
         held(ws, threads=[f"thr_{core['a']}"])
         append(core, words(core))
         got = event(ws, "run.events")["event"]["runEvents"]
-    assert got["run"]["value"] == rid
+    assert got["run"]["id"] == rid
     assert [e.get("seq", "0") for e in got["events"]] == ["0", "1", "2"]
     long = got["events"][1]
     assert long["cut"] is True and len(long["text"].encode()) == 2048           # 2 KB live; ListRunEvents has 16
@@ -44,7 +44,7 @@ def test_its_words_are_withheld_from_who_doesnt_read_them(core):
 
 def test_no_other_stream_and_no_long_poll_gets_them(core):
     run(core, status="running")
-    start = ok(core["c"].get(f"{WS}/events", headers=core["james"]))["next"]["value"]
+    start = ok(core["c"].get(f"{WS}/events", headers=core["james"]))["next"]["id"]
     with stream(core["c"], core["james"], APP) as ws:
         held(ws, threads=[f"thr_{core['b']}"])                     # another thread's trace
         append(core, words(core))

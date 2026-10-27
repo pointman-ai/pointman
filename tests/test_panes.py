@@ -55,7 +55,7 @@ def opened(core, node, app, body=BODY):
     """A pane opened, taken by the node, and filled: its id."""
     r = core["c"].post("/v1/workspaces/ws_1/panes", headers=core["james"], json=body)
     assert r.status_code == 201, r.text
-    pid = r.json()["pane"]["id"]["value"]
+    pid = r.json()["pane"]["id"]
     assert next_of(node, "command")["params"]["pane"] == pid
     node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "blocks", "title": "PR 42"})
     assert next_of(app, "pane_ctl")["op"] == "opened"
@@ -89,8 +89,8 @@ def test_a_pane_is_opened_filled_and_used_through_core(core):
         r = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY)
         assert r.status_code == 201, r.text
         out = r.json()["pane"]
-        pid = out["id"]["value"]
-        assert pid.startswith("pane_") and out["state"] == "STATE_OPENING" and out["machine"] == {"value": "studio"}
+        pid = out["id"]
+        assert pid.startswith("pane_") and out["state"] == "STATE_OPENING" and out["machine"] == {"name": "studio"}
         assert "snapshot" not in out
         cmd = next_of(node, "command")
         assert cmd["kind"] == "pane.open" and cmd["machine"] == "studio"
@@ -133,7 +133,7 @@ def test_a_pane_is_opened_filled_and_used_through_core(core):
         assert next_of(node, "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "resend"}
 
         listed = c.get("/v1/workspaces/ws_1/panes", headers=james).json()["panes"]
-        assert [(p["id"]["value"], p["state"], p["format"], p["title"]) for p in listed] == \
+        assert [(p["id"], p["state"], p["format"], p["title"]) for p in listed] == \
             [(pid, "STATE_OPEN", "PANE_FORMAT_BLOCKS", "PR 42")]
         assert c.get("/v1/workspaces/ws_1/panes", headers=core["editor"]).json().get("panes", []) == []
         assert c.get(f"/v1/workspaces/ws_1/panes/{pid}", headers=core["editor"]).status_code == 404
@@ -193,7 +193,7 @@ def test_a_pane_draws_its_last_content_at_once_and_while_its_node_is_away(soon, 
     with stream(c, core["mac"], NODE) as node:
         again = c.post("/v1/workspaces/ws_1/panes", headers=james, json={**BODY, "context": None}).json()["pane"]
         assert again["state"] == "STATE_OPENING" and stat(again["snapshot"]) == "Merged"
-        assert next_of(node, "command")["params"]["pane"] == again["id"]["value"]
+        assert next_of(node, "command")["params"]["pane"] == again["id"]
     # another target is another view, with nothing kept for it yet
     other = c.post("/v1/workspaces/ws_1/panes", headers=james, json={**BODY, "target": {"url": PR["url"] + "0"}})
     assert other.status_code == 409
@@ -211,7 +211,7 @@ def test_a_typed_panes_edits_are_passed_on_and_kept_all_or_none(soon, core):
     with stream(c, james, APP) as app:
         with stream(c, core["mac"], NODE) as node:
             r = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY)
-            pid = r.json()["pane"]["id"]["value"]
+            pid = r.json()["pane"]["id"]
             assert next_of(node, "command")["params"]["pane"] == pid
             node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "blocks", "title": "PR 42"})
             next_of(app, "pane_ctl")
@@ -259,7 +259,7 @@ def test_edits_that_dont_apply_to_core_s_snapshot_leave_none(core):
 def test_a_page_says_which_file_to_load(core):
     c, james = core["c"], core["james"]
     with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
-        pid = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY).json()["pane"]["id"]["value"]
+        pid = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY).json()["pane"]["id"]
         next_of(node, "command")
         for bad in ("../../etc/passwd", "a/../../b", "/abs", "", None):
             node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "page", "title": "x", "path": bad})
@@ -272,7 +272,7 @@ def test_a_page_says_which_file_to_load(core):
 def test_a_pages_files_come_through_its_frames_to_the_app_that_asked(core):
     c, james = core["c"], core["james"]
     with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as mac, stream(c, james, APP) as ipad:
-        pid = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY).json()["pane"]["id"]["value"]
+        pid = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY).json()["pane"]["id"]
         next_of(node, "command")
         node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "page", "title": "x", "path": "index.html"})
         next_of(mac, "pane_ctl")
@@ -305,7 +305,7 @@ def test_frames_that_dont_check_are_dropped(core):
         for at, value in (("pane.set.blocks", "x"), ("pane.set.blocks", {"type": "stack"}),   # not a list
                           ("pane.seq", -1)):
             node.send_text(stream_wire.text_with(empty, at, value))              # no Frame: dropped
-        node.send_text('{"pane": {"id": {"value": "%s"}, "seq": "1", "patch": [{"op": "replace", "path": "b"}]}}'
+        node.send_text('{"pane": {"id": {"id": "%s"}, "seq": "1", "patch": [{"op": "replace", "path": "b"}]}}'
                        % pid)                                          # protocol 1's patch: no op of 2's, skipped
         for bad in ({"t": "pane", "id": pid, "seq": 1, "op": "input", "event": {"kind": "tap"}},  # an app's op
                     {"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": BLOCKS},          # an old seq
@@ -347,7 +347,7 @@ def test_numbers_the_apps_cant_take_are_dropped(core):
         # a width of true is no Frame (one of "640" is: the standard JSON reads it as 640)
         node.send_text(stream_wire.text_with({"t": "pane", "id": pid, "seq": 1, "op": "set", "blocks": [image()]},
                                              "pane.set.blocks", [image(width=True)]))
-        node.send_text('{"pane": {"id": {"value": "%s"}, "seq": "1", "set": {"blocks": [{"name": "shot", "files": '
+        node.send_text('{"pane": {"id": {"id": "%s"}, "seq": "1", "set": {"blocks": [{"name": "shot", "files": '
                        '{"files": [{"file": {"id": "file_5"}, "width": NaN}]}}]}}}' % pid)
         assert next_of(node, "error")["error"] == \
             "pane frame dropped: pane.set.blocks[0].files.files[0].width: NaN isn't a finite number"
@@ -356,7 +356,7 @@ def test_numbers_the_apps_cant_take_are_dropped(core):
         node.send_json({"t": "pane", "id": pid, "seq": 2, "op": "edit", "edits": [{"replace": {"block": image(width=4096)}}]})
         assert next_of(app, "pane")["seq"] == 2
         # an app's input with one doesn't reach the node; the next does
-        app.send_text('{"pane": {"id": {"value": "%s"}, "seq": "0", "input": {"kind": "resize", "fields": {"width": 1e400}}}}'
+        app.send_text('{"pane": {"id": {"id": "%s"}, "seq": "0", "input": {"kind": "resize", "fields": {"width": 1e400}}}}'
                       % pid)
         app.send_json({"t": "pane", "id": pid, "seq": 1, "op": "input", "event": {"kind": "resize", "width": 390}})
         assert next_of(node, "pane")["event"] == {"kind": "resize", "width": 390}
@@ -527,7 +527,7 @@ def test_a_node_back_within_the_minute_claims_its_panes_and_carries_on(core, mon
     """James, thread 6216: a node's stream dropping (a blip, a restart of core) mustn't lose the panes it
     shows. They wait for it; it claims them straight after its hello and sends their content afresh."""
     c, james = core["c"], core["james"]
-    listed = lambda: {p["id"]["value"]: p["state"]                                                  # noqa: E731
+    listed = lambda: {p["id"]: p["state"]                                                  # noqa: E731
                       for p in c.get("/v1/workspaces/ws_1/panes", headers=james).json().get("panes", [])}
     with stream_wire.opened(c, core["mac"]) as ws:     # a node holds its panes for this long
         ws.send_json(NODE)
@@ -590,7 +590,7 @@ def test_panes_left_open_by_the_last_core_wait_for_their_nodes(tmp_path, monkeyp
     finally:
         cx.close()
     with TestClient(create_app(tmp_path)) as c:
-        listed = lambda: {p["id"]["value"]: p["state"]                                              # noqa: E731
+        listed = lambda: {p["id"]: p["state"]                                              # noqa: E731
                           for p in c.get("/v1/workspaces/ws_1/panes", headers=james).json().get("panes", [])}
         eventually(lambda: listed() == {pid: "STATE_AWAY", other: "STATE_AWAY"})
         with stream(c, james, APP) as app:
@@ -659,7 +659,7 @@ def test_an_app_says_which_panes_it_shows_and_those_it_lost_close(core, monkeypa
     """loupe, thread 5179 [6170]: a force-quit app is back within the grace, so its old panes would stay open.
     Its panes_held names what it shows; its token's other panes close, any just opened spared."""
     c = core["c"]
-    listed = lambda: {p["id"]["value"]                                                              # noqa: E731
+    listed = lambda: {p["id"]                                                              # noqa: E731
                       for p in c.get("/v1/workspaces/ws_1/panes", headers=core["james"]).json().get("panes", [])}
     with stream(c, core["mac"], NODE) as node, stream(c, core["james"], APP) as app:
         kept, lost = opened(core, node, app), opened(core, node, app)

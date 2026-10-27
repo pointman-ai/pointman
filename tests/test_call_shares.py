@@ -20,20 +20,20 @@ def share(core, cid, kind, title="MacBook Pro Camera", who="james", status=200, 
 
 
 def stop(core, cid, sid, who="james", status=200):  # noqa: F811
-    r = core["c"].post(f"{WS}/calls/{cid}/shares:stop", headers=core[who], json={"share": {"value": sid}})
+    r = core["c"].post(f"{WS}/calls/{cid}/shares:stop", headers=core[who], json={"share": {"id": sid}})
     assert r.status_code == status, r.text
     return r.json()
 
 
 def node_says(core, cid, sid, who="mac", status=200, **body):  # noqa: F811
-    r = core["c"].post(f"{WS}/calls/{cid}/shares:report", headers=core[who], json={"share": {"value": sid}, **body})
+    r = core["c"].post(f"{WS}/calls/{cid}/shares:report", headers=core[who], json={"share": {"id": sid}, **body})
     assert r.status_code == status, r.text
     return r.json()
 
 
 def in_call(core, *handles) -> str:  # noqa: F811
     """A live call james joined, its node reporting `handles` in it (their call panes attached)."""
-    cid = live(core)["id"]["value"]
+    cid = live(core)["id"]
     for h in handles[1:]:
         ok(core["c"].post(f"{WS}/calls/{cid}:join", headers=core[h]))
     report(core, cid, [person(core, h) for h in handles])
@@ -65,31 +65,31 @@ def test_a_person_in_the_call_shares_and_core_asks_its_node(core):  # noqa: F811
     cid = in_call(core, "james")
     got = share(core, cid, "camera")
     cam = got["share"]
-    assert cam["id"]["value"].startswith("share_") and cam["no"] == 1 and cam["kind"] == "KIND_CAMERA"
-    assert cam["member"]["value"] == member(core, "james") and cam["title"] == "MacBook Pro Camera" and cam["startedAt"]
+    assert cam["id"].startswith("share_") and cam["no"] == 1 and cam["kind"] == "KIND_CAMERA"
+    assert cam["member"]["id"] == member(core, "james") and cam["title"] == "MacBook Pro Camera" and cam["startedAt"]
     assert "liveAt" not in cam and "endedAt" not in cam and "pane" not in cam
     assert got["call"]["shares"] == [cam]
     [job] = jobs(core, "call.share")
-    assert job["machine"] == "studio" and job["params"] == {"call": cid, "share": cam["id"]["value"], "no": 1,
+    assert job["machine"] == "studio" and job["params"] == {"call": cid, "share": cam["id"], "no": 1,
                                                             "member": "james", "kind": "camera",
                                                             "title": "MacBook Pro Camera"}
     [audit] = sql(core, "SELECT * FROM audit WHERE action = 'call.share'")
-    assert audit["target"] == cam["id"]["value"]
+    assert audit["target"] == cam["id"]
     # one camera and one screen each: a second camera is refused with the one there
     scr = share(core, cid, "screen", "Display 1")["share"]
     assert scr["no"] == 2 and scr["kind"] == "KIND_SCREEN"
     r = share(core, cid, "camera", "Studio Display Camera", status=409)
     assert r["error"]["share"]["id"] == cam["id"]
     # the node's first frame makes it live, once
-    first = node_says(core, cid, cam["id"]["value"], liveAt=stamp(time.time()))["call"]["shares"][0]["liveAt"]
-    again = node_says(core, cid, cam["id"]["value"], liveAt=stamp(time.time() + 5))["call"]["shares"][0]["liveAt"]
+    first = node_says(core, cid, cam["id"], liveAt=stamp(time.time()))["call"]["shares"][0]["liveAt"]
+    again = node_says(core, cid, cam["id"], liveAt=stamp(time.time() + 5))["call"]["shares"][0]["liveAt"]
     assert again == first
     # its person stops it: the node drops its frames (call.unshare), and a new one takes the next number
-    shares = stop(core, cid, cam["id"]["value"])["call"]["shares"]
+    shares = stop(core, cid, cam["id"])["call"]["shares"]
     assert [s["id"] for s in shares] == [scr["id"]]                    # the live ones while it's live
     [job] = jobs(core, "call.unshare")
-    assert job["params"] == {"call": cid, "share": cam["id"]["value"]}
-    stop(core, cid, cam["id"]["value"])                                # stopped already: as it was
+    assert job["params"] == {"call": cid, "share": cam["id"]}
+    stop(core, cid, cam["id"])                                # stopped already: as it was
     assert len(jobs(core, "call.unshare")) == 1
     cam2 = share(core, cid, "camera", "Studio Display Camera")["share"]
     assert cam2["no"] == 3
@@ -105,9 +105,9 @@ def test_a_person_in_the_call_shares_and_core_asks_its_node(core):  # noqa: F811
 
 def test_only_a_person_in_the_live_call_shares(core):  # noqa: F811
     c = core["c"]
-    starting = start(core, thread(core), machine={"value": "studio"})["id"]["value"]
+    starting = start(core, thread(core), machine={"name": "studio"})["id"]
     assert share(core, starting, "camera", status=409)["error"]["message"].startswith("this call isn't live")
-    cid = live(core)["id"]["value"]
+    cid = live(core)["id"]
     share(core, cid, "camera", status=409)                            # joined, but its node hasn't them in it yet
     report(core, cid, [person(core, "james")])
     share(core, cid, "camera", who="rose", status=409)                # not in it
@@ -116,7 +116,7 @@ def test_only_a_person_in_the_live_call_shares(core):  # noqa: F811
     share(core, cid, "camera", title="   ", status=422)
     share(core, cid, "camera", pane={"id": f"pane_{pane(core)}"}, status=422)    # a pane only with KIND_PANE
     share(core, cid, "pane", "Studio camera", status=422)              # and KIND_PANE names one
-    sid = share(core, cid, "camera")["share"]["id"]["value"]
+    sid = share(core, cid, "camera")["share"]["id"]
     ok(c.post(f"{WS}/calls/{cid}:join", headers=core["rose"]))
     report(core, cid, [person(core, "james"), person(core, "rose")])
     stop(core, cid, sid, who="rose", status=403)                      # only whoever shares it stops it
@@ -129,7 +129,7 @@ def test_a_video_pane_of_yours_once_and_four_a_call(core):  # noqa: F811
     cid = in_call(core, "james", "rose")
     mine = pane(core)
     shown = share(core, cid, "pane", "Studio camera", pane={"id": f"pane_{mine}"})["share"]
-    assert shown["kind"] == "KIND_PANE" and shown["pane"]["value"] == f"pane_{mine}"
+    assert shown["kind"] == "KIND_PANE" and shown["pane"]["id"] == f"pane_{mine}"
     assert share(core, cid, "pane", "Studio camera", pane={"id": f"pane_{mine}"}, status=409)["error"]["share"]["id"] \
         == shown["id"]                                                  # each pane once
     share(core, cid, "pane", "Rose's", pane={"id": f"pane_{pane(core, 'rose')}"}, status=404)   # someone else's
@@ -143,19 +143,19 @@ def test_a_video_pane_of_yours_once_and_four_a_call(core):  # noqa: F811
     close(core, mine)
     assert shown["id"] not in [s["id"] for s in get(core, cid)["shares"]]     # only live ones while the call is
     assert sql(core, "SELECT end_reason FROM call_shares WHERE id = ?",
-               (int(shown["id"]["value"][6:]),))[0]["end_reason"] == "pane_closed"
-    assert [j["params"]["share"] for j in jobs(core, "call.unshare")] == [shown["id"]["value"]]
+               (int(shown["id"][6:]),))[0]["end_reason"] == "pane_closed"
+    assert [j["params"]["share"] for j in jobs(core, "call.unshare")] == [shown["id"]]
     share(core, cid, "pane", "A fifth", pane={"id": f"pane_{pane(core)}"})   # room again
 
 
 def test_shares_end_when_their_person_goes_and_when_the_node_says(core):  # noqa: F811
     c = core["c"]
     cid = in_call(core, "james", "rose")
-    james = share(core, cid, "screen", "Display 1")["share"]["id"]["value"]
-    rose = share(core, cid, "camera", who="rose")["share"]["id"]["value"]
+    james = share(core, cid, "screen", "Display 1")["share"]["id"]
+    rose = share(core, cid, "camera", who="rose")["share"]["id"]
     # leaving ends theirs
     ok(c.post(f"{WS}/calls/{cid}:leave", headers=core["james"]))
-    assert [s["id"]["value"] for s in get(core, cid)["shares"]] == [rose]
+    assert [s["id"] for s in get(core, cid)["shares"]] == [rose]
     # its node no longer reporting someone in it ends theirs
     report(core, cid, [person(core, "james")])
     assert get(core, cid).get("shares", []) == []
@@ -164,15 +164,15 @@ def test_shares_end_when_their_person_goes_and_when_the_node_says(core):  # noqa
     assert reasons == {james: "left", rose: "left"}
     # their call pane closing ends theirs, once no other of theirs is in the call
     ok(c.post(f"{WS}/calls/{cid}:join", headers=core["james"]))
-    cam = share(core, cid, "camera")["share"]["id"]["value"]
+    cam = share(core, cid, "camera")["share"]["id"]
     key, target = panes.key_of("", "", {"call": cid}), panes.compact({"call": cid})
     mac, phone = (pane(core, fmt="call", target=target, key=key) for _ in range(2))
     close(core, mac)
-    assert [s["id"]["value"] for s in get(core, cid)["shares"]] == [cam]    # the phone's is still in it
+    assert [s["id"] for s in get(core, cid)["shares"]] == [cam]    # the phone's is still in it
     close(core, phone)
     assert get(core, cid).get("shares", []) == []
     # the node: no frame in 15 s (or its device stopped): ended, with no call.unshare (it ended it)
-    scr = share(core, cid, "screen", "Display 1")["share"]["id"]["value"]
+    scr = share(core, cid, "screen", "Display 1")["share"]["id"]
     unshares = len(jobs(core, "call.unshare"))
     node_says(core, cid, scr, who="nixos", ended=True, status=403)     # only the call's node
     node_says(core, cid, scr, who="james", ended=True, status=403)
@@ -190,12 +190,12 @@ def test_shares_end_when_their_person_goes_and_when_the_node_says(core):  # noqa
 def test_the_card_keeps_each_shares_span_never_an_image(core):  # noqa: F811
     c = core["c"]
     call = live(core)
-    cid = call["id"]["value"]
+    cid = call["id"]
     report(core, cid, [person(core, "james")])
     now = time.time()
     ok(c.post(f"{WS}/calls/{cid}:caption", headers=core["mac"], json={"captions": [
-        {"speaker": {"value": member(core, "james")}, "text": "Look at this", "at": stamp(now)}]}))
-    scr = share(core, cid, "screen", "Display 1")["share"]["id"]["value"]
+        {"speaker": {"id": member(core, "james")}, "text": "Look at this", "at": stamp(now)}]}))
+    scr = share(core, cid, "screen", "Display 1")["share"]["id"]
     share(core, cid, "camera")                                          # never live: not on the card
     node_says(core, cid, scr, liveAt=stamp(now))
     sql(core, "UPDATE call_shares SET live_at = ?, started_at = ? WHERE id = ?", (now + 1, now, int(scr[6:])))
@@ -207,11 +207,11 @@ def test_the_card_keeps_each_shares_span_never_an_image(core):  # noqa: F811
         items, lines = calls.transcript_items(conn, int(cid[5:]))
     finally:
         conn.close()
-    card = ok(c.get(f"{WS}/posts/{call['post']['value']}", headers=core["james"]))["post"]
+    card = ok(c.get(f"{WS}/posts/{call['post']['id']}", headers=core["james"]))["post"]
     [shown] = [b["list"] for b in card["blocks"] if "list" in b]
     assert [(i["title"], i.get("subtitle")) for i in shown["items"]] == [
         ("James: Look at this", None), ("James shared their screen (Display 1)", "7 min")]
-    assert shown["items"][1]["who"]["value"] == member(core, "james") and shown["items"][1]["id"] == f"share_{scr[6:]}"
+    assert shown["items"][1]["who"]["id"] == member(core, "james") and shown["items"][1]["id"] == f"share_{scr[6:]}"
     until = time.strftime("%H:%M:%S", time.gmtime(now + 421))
     assert lines[1] == ("", now + 1, f"James shared their screen (Display 1) until {until}")
     assert not any("image" in b for b in card["blocks"])

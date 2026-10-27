@@ -108,7 +108,7 @@ def work(env):  # noqa: F811
     """A task, and a thread whose first post names it: a run woken there is on it."""
     c, james = env["client"], env["james"]
     ok(c.post(f"{NEXT}/projects", headers=james, json={"project": {"key": "MB", "work": {"title": "Message Board"}}}), 201)
-    ok(c.post(f"{NEXT}/tasks", headers=james, json={"project": {"key": "MB"}, "task": {"work": {"title": "At work"}}}),
+    ok(c.post(f"{NEXT}/tasks", headers=james, json={"project": {"name": "MB"}, "task": {"work": {"title": "At work"}}}),
        201)                                                                                                    # MB-1
     general = channel_id(c, james, "general")
     root = new_thread(c, james, "Work", "@scene MB-1 please", channel=f"ch_{general}")

@@ -22,7 +22,7 @@ def grant(core, pid: str, **over) -> dict:
 
 
 def cursor(c, headers) -> str:
-    return c.get("/v1/workspaces/ws_1/events", headers=headers).json()["next"]["value"]
+    return c.get("/v1/workspaces/ws_1/events", headers=headers).json()["next"]["id"]
 
 
 def controls(c, headers, after: str) -> list[dict]:
@@ -56,7 +56,7 @@ def test_a_signed_grant_goes_to_the_node_and_its_word_lets_control_through(core)
         # a video pane's frames still go direct, but for control's input, which comes this way
         assert next_of(node, "pane") == {"t": "pane", "id": pid, "seq": 0, "op": "input", "event": pointer}
         eventually(lambda: controls(c, james, since)[-1:] == [
-            {"pane": {"value": pid}, "machine": {"value": "studio"}, "extension": {"value": "cam"},
+            {"pane": {"id": pid}, "machine": {"name": "studio"}, "extension": {"id": "cam"},
              "by": member(core, "james"), "device": "iPhone",
              "until": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(until))}])
 

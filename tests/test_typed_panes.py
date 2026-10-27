@@ -17,7 +17,7 @@ def mb(core) -> dict:  # noqa: F811
     c, james = core["c"], core["james"]
     assert c.post(f"{NEXT}/projects", headers=james, json={"project": {"key": "MB", "work": {"title": "Board"}}}
                   ).status_code == 201
-    assert c.post(f"{NEXT}/tasks", headers=james, json={"project": {"key": "MB"}, "task": {"work": {"title": "A"}}}
+    assert c.post(f"{NEXT}/tasks", headers=james, json={"project": {"name": "MB"}, "task": {"work": {"title": "A"}}}
                   ).status_code == 201
     return {"id": f"machine_{names.machine_number(db.connect(core['data'] / 'board.db'), 'studio')}", "name": "studio"}
 
