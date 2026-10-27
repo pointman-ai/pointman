@@ -95,9 +95,9 @@ HAND_WRITTEN: list[dict] = [
 # "command verb" when only that verb is
 LOCAL = ["init", "run", "node", "restart", "gc", "hook", "allow", "channel", "push", "post", "import-mcp", "mcp",
          "agents restart", "agents export", "agents add", "agents remove", "machine fingerprint", "machine key",
-         "devices add", "devices remove", "secrets run", "permissions add", "permissions remove", "config edit",
-         "config set", "config unset", "themes check", "projects export", "projects apply", "projects check",
-         "workflows edit"]
+         "devices add", "devices remove", "secrets run", "permissions add", "permissions remove", "config list",
+         "config edit", "config set", "config unset", "themes check", "projects export", "projects apply",
+         "projects check", "workflows edit"]
 
 
 def apps_only(d: dict) -> bool:
