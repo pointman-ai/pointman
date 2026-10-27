@@ -27,8 +27,8 @@ use tokio_tungstenite::tungstenite::Message;
 
 pub const TOKEN: &str = "node-test-token-0123456789";
 /// The agents the stand-in core lists (ListAgents), mem_100 on, in this order.
-pub const AGENTS: [&str; 11] =
-    ["scene", "scout", "mbtest", "ranger", "panels", "loupe", "asker", "cairn", "editor", "design", "foreman"];
+pub const AGENTS: [&str; 12] =
+    ["scene", "scout", "mbtest", "ranger", "panels", "loupe", "asker", "cairn", "editor", "design", "foreman", "stray"];
 
 #[derive(Debug)]
 pub enum Event {
