@@ -1,7 +1,7 @@
 """permissions_service.proto's PermissionService in core (TYPES-5): each call is today's /v1 route underneath
 (v1/permissions.py), answered as the .proto's messages. /v1's handles become MemberRefs, its list names an enum. A
 rule for an agent's own session (CreatePermission without a list: TYPES-7) goes through
-mcp_access.request_permission: a decision on its post, with no id of its own."""
+mcp_access.create_permission: a decision on its post, with no id of its own."""
 
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ def CreatePermission(req: permissions_service_pb2.CreatePermissionRequest, x: Ca
         return session_rule(req, x)
     body = checked(NewPermission, rule=req.rule, list=NAMES[req.list], why=req.why, thread=req.thread.id,
                    machine=req.machine.name if req.HasField("machine") else None)
-    q = v1_perm.request_permission(body, Response(), w=x.w, p=x.p, c=x.c)
+    q = v1_perm.create_permission(body, Response(), w=x.w, p=x.p, c=x.c)
     perm, linked = permission_pb(x.c, q)
     card = x.c.execute("SELECT message_id FROM permission_requests WHERE id = ?",
                        (decode("permission", q.id),)).fetchone()["message_id"]
@@ -68,8 +68,8 @@ def session_rule(req: permissions_service_pb2.CreatePermissionRequest, x: Call):
                                                "rule is for wherever you run")
     try:
         with db.transaction(x.c):
-            mid = mcp_access.request_permission(x.c, x.p.member_id, req.rule, req.why,
-                                                decode("thread", req.thread.id))
+            mid = mcp_access.create_permission(x.c, x.p.member_id, req.rule, req.why,
+                                               decode("thread", req.thread.id))
             board.in_thread(x.c, x.p.member_id, mid, "posting")
     except board.BoardError as e:
         raise ApiError(400, "invalid_request", str(e)) from None
@@ -100,7 +100,7 @@ def DeclinePermission(req: permissions_service_pb2.DeclinePermissionRequest, x: 
 
 
 async def ListPermissionRules(req: permissions_service_pb2.ListPermissionRulesRequest, x: Call):
-    got = await v1_perm.list_permissions(req.machine.name, x.request, w=x.w, p=x.p)
+    got = await v1_perm.list_permission_rules(req.machine.name, x.request, w=x.w, p=x.p)
     return permissions_service_pb2.ListPermissionRulesResponse(
         machine=refs_pb2.MachineRef(name=got.machine), file=got.file,
         permission_rules=[permissions_pb2.PermissionRule(list=LISTS[name], rule=rule)

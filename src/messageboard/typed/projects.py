@@ -24,7 +24,7 @@ from pointman.v1 import common_pb2, refs_pb2, projects_pb2 as pr
 from pointman.v1 import projects_service_pb2 as ps
 from pointman.v1 import text_pb2
 
-from ..server import db as core_db, projects as pj
+from ..server import answer, db as core_db, projects as pj
 from ..server.v1 import items as v1_items, project_files as v1_files
 from ..server.v1.common import ApiError, not_found
 from ..server.v1.models import (ConnectProject, ItemChanges, ItemOut, MilestoneOut, MoveOut, NewItem, NewMilestone,
@@ -168,12 +168,19 @@ class Typed:
     """Today's items as typed messages, with the summaries of what they link: the ids come from their rows, in a fixed
     number of queries however many items."""
 
-    def __init__(self, c, items: list[ItemOut]):
-        self.c, self.items = c, items
+    COLUMNS = ("id", "level", "owner_id", "lead_id", "parent_id", "project_id", "sprint_id", "milestone_id",
+               "channel_id", "thread_id")
+
+    def __init__(self, c, items: list[ItemOut], sources: dict[int, tuple | None] | None = None):
+        """`sources`: projects' sources read already (a project's extension, open and target; None: core's own)."""
+        self.c, self.items, self.sources = c, items, sources or {}
         ids = [number(i.id) for i in items]
-        self.rows = {r["id"]: dict(r) for r in c.execute(
-            f"""SELECT id, level, owner_id, lead_id, parent_id, project_id, sprint_id, milestone_id, channel_id, thread_id
-                FROM items WHERE id IN ({marks(ids)})""", ids)} if ids else {}
+        have = answer.rows()     # the rows today's items_out read (answer.py): not read again (TYPES-15)
+        if have is not None and all(n in have.items and all(k in have.items[n] for k in self.COLUMNS) for n in ids):
+            self.rows = {n: {k: have.items[n][k] for k in self.COLUMNS} for n in ids}
+        else:
+            self.rows = {r["id"]: dict(r) for r in c.execute(
+                f"SELECT {', '.join(self.COLUMNS)} FROM items WHERE id IN ({marks(ids)})", ids)} if ids else {}
         self.people: dict[int, dict[str, list[int]]] = {}
         self.links: dict[int, dict[str, list[int]]] = {}
         if ids:
@@ -344,7 +351,8 @@ class Typed:
             p.priority = enum_of(i.priority, pr.Task.Priority, "PRIORITY")
         if i.archived_at:
             p.archived_at.CopyFrom(stamp(i.archived_at))
-        src = self.c.execute("SELECT extension, open, target FROM project_sources WHERE item_id = ?", (n,)).fetchone()
+        src = self.sources[n] if n in self.sources else \
+            self.c.execute("SELECT extension, open, target FROM project_sources WHERE item_id = ?", (n,)).fetchone()
         if src is not None:
             p.source.extension.id, p.source.open = src[0], src[1]
             p.source.target.update(core_db.loads(src[2], {}) or {})
@@ -726,10 +734,18 @@ def RestoreProject(req: ps.RestoreProjectRequest, x: Call) -> ps.RestoreProjectR
 
 
 def ListProjects(req: ps.ListProjectsRequest, x: Call) -> ps.ListProjectsResponse:
-    keys = [p.key for p in v1_files.list_projects(archived=req.archived, w=x.w, p=x.p, c=x.c)]
-    rows = [v1_items.item_row(x.c, x.w, k) for k in keys]
-    items = v1_items.items_out(x.c, rows, x.p.member_id)
-    t = Typed(x.c, items)
+    # /v1's list (project_sources.listing), each with its item and where its board comes from, in one statement
+    rows = [dict(r) for r in x.c.execute(
+        f"""SELECT i.*, s.item_id AS source_of, s.extension AS source_extension, s.open AS source_open,
+                   s.target AS source_target
+            FROM items i LEFT JOIN project_sources s ON s.item_id = i.id
+            WHERE i.workspace_id = ? AND i.level = 'project' AND i.archived_at IS {'NOT NULL' if req.archived else 'NULL'}
+            ORDER BY i.ref""", (x.w.id,))]
+    sources = {r["id"]: (r["source_extension"], r["source_open"], r["source_target"]) if r["source_of"] else None
+               for r in rows}
+    items = v1_items.items_out(x.c, [{k: v for k, v in r.items() if not k.startswith("source_")} for r in rows],
+                               x.p.member_id)
+    t = Typed(x.c, items, sources)
     projects = [t.project(i) for i in items]
     return ps.ListProjectsResponse(projects=projects, linked=summaries(x, *projects))
 

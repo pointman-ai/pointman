@@ -123,6 +123,7 @@ message JobParams {
     CallEndParams call_end = 41;
     CallShareParams call_share = 42;
     CallUnshareParams call_unshare = 43;
+    WorkflowRunParams workflow_run = 44;
     // An extension's own command's (rota.status): what its manifest says it takes, free-form here.
     google.protobuf.Struct extension = 100;
   }
@@ -163,6 +164,7 @@ message JobResult {
     RescanResult rescan = 34;
     DocsPublishResult docs_publish = 35;
     RenderJoinResult render_join = 36;
+    WorkflowRunResult workflow_run = 44;
     // An extension's own command's answer.
     google.protobuf.Struct extension = 100;
   }
@@ -1116,4 +1118,54 @@ message CallEndParams {
   CallRef call = 1 [(buf.validate.field).required = true];
   // Who ended it.
   MemberRef by = 2;
+}
+
+// workflow.run: a workflow's `run` step (FLOW-37, docs/dev/workflow-graph.md): its script, as the owner-saved file has
+// it, run on this machine as the workflow's robot. Core queues it only for the machine the step names, and only a node
+// bound to that machine takes it. It carries the secrets' names, never their values: the node fetches this job's seals
+// (GET /v1/node/jobs/{job}/secrets, which checks the robot's grants again) and opens them with its own key. The script
+// runs from a fresh empty folder with only PATH (the node's own), HOME and POINTMAN_STATE_DIR (a folder kept for this
+// workflow on this machine), LANG, TZ=UTC, POINTMAN_WORKFLOW, POINTMAN_RUN and the secrets; `input` as JSON on stdin.
+message WorkflowRunParams {
+  // Its workflow and run: POINTMAN_WORKFLOW and POINTMAN_RUN. The state folder is the workflow's.
+  WorkflowRef workflow = 1 [(buf.validate.field).required = true];
+  WorkflowRunRef run = 2 [(buf.validate.field).required = true];
+  // The step's node in the graph (refresh).
+  string node = 3 [(buf.validate.field).string.pattern = "^[a-z0-9_]{1,64}$"];
+  // What runs it.
+  Shell shell = 4 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  // The script's text: at most 48 KB.
+  string script = 5 [(buf.validate.field).string = {min_len: 1, max_bytes: 49152}];
+  // Vault items' names, each given as an env var of its name.
+  repeated string secrets = 6 [(buf.validate.field).repeated = {
+    max_items: 20, unique: true, items: {string: {pattern: "^[A-Za-z_][A-Za-z0-9_]{0,63}$"}}}];
+  // Given as JSON on stdin ({} when none).
+  google.protobuf.Struct input = 7;
+  // When it's killed, and the step fails.
+  uint32 timeout_minutes = 8 [(buf.validate.field).uint32 = {gte: 1, lte: 1440}];
+  // The workflow's revision the run started on, whose file has the script.
+  uint32 revision = 9;
+
+  enum Shell {
+    SHELL_UNSPECIFIED = 0;
+    SHELL_BASH = 1;
+    SHELL_PYTHON3 = 2;
+  }
+}
+
+// What a script gave, each secret's value masked in all of it before it left the node. Done when it exited 0; a
+// non-zero exit, its timeout or too much output fails the job, with this as its result too.
+message WorkflowRunResult {
+  // Its exit code (128 + the signal's number when a signal ended it); unset when it was killed at its timeout.
+  optional int32 code = 1;
+  // stdout, when it's a JSON object: each top-level field is an output of the step.
+  google.protobuf.Struct answer = 2;
+  // stdout, when it isn't: as text.
+  optional string text = 3;
+  // stderr's last 4 KB.
+  optional string stderr = 4 [(buf.validate.field).string.max_bytes = 4096];
+  // Killed at its timeout_minutes.
+  optional bool timed_out = 5;
+  // stdout was over 256 KB: `text` has its first 256 KB.
+  optional bool too_long = 6;
 }

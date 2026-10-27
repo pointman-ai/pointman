@@ -1028,7 +1028,7 @@ def test_what_the_apps_draw(env):
     from messageboard.server import board
     from tests.test_charts import loss_spec
 
-    board.post_chart(conn, int(general[3:]), int(scene_id[4:]), loss_spec(), thread_id=int(tid[4:]))
+    board.chart_post(conn, int(general[3:]), int(scene_id[4:]), loss_spec(), thread_id=int(tid[4:]))
     last = ok(c.get("/v1/workspaces/ws_1/posts", params={"thread": tid}, headers=james))["posts"][-1]
     got = ok(c.get(f"/v1/workspaces/ws_1/posts/{last['id']}", headers=james))["post"]
     assert got["blocks"][1]["chart"]["title"] == "Loss by step"     # its chart is a block row (TYPES-12)
@@ -2116,7 +2116,7 @@ def test_projects_items_moves_and_rank(env):
     assert [x["slug"] for x in ok(c.get(f"{base}/milestones", headers=james))["milestones"]] == ["v1"]
     it = ok(c.patch(f"{base}/tasks/MB-2", json={"changes": {"sprint": {"id": s["id"]}, "milestone": {"id": m["id"]}}},
                     headers=james))["task"]
-    assert (it["sprint"], it["milestone"]) == (s["id"], m["id"])
+    assert (it["sprint"], it["milestone"]) == ({"id": s["id"]}, {"id": m["id"]})
     assert [i["ref"] for i in ok(c.get(f"{base}/tasks", params={"milestone": m["id"]}, headers=james))[
         "tasks"]] == ["MB-2"]
 

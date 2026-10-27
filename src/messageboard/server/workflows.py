@@ -243,10 +243,12 @@ def get(conn, workspace_id: int, name: str):
 
 
 def robot(conn, workspace_id: int, handle: str):
-    """The members row of extension robot @`handle` in this workspace (EXT-83: an extension's own account, which holds
-    no token), or None: never a person, an agent, core's @board or @github, or a machine's node."""
+    """The members row of robot @`handle` in this workspace, an extension's own account (EXT-83) or one of the
+    workspace's own an owner made (FLOW-37: robots.workspace_robot), neither holding a token; or None: never a person,
+    an agent, core's @board or @github, or a machine's node."""
     return conn.execute(f"""SELECT m.*, {names.member_machines('m')} FROM members m JOIN workspace_members w ON w.member_id = m.id
-                           WHERE m.handle = ? AND m.kind = 'robot' AND m.extension IS NOT NULL
+                           WHERE m.handle = ? AND m.kind = 'robot'
+                             AND (m.extension IS NOT NULL OR m.robot_by IS NOT NULL)
                              AND w.workspace_id = ?""", (handle.removeprefix("@").lower(), workspace_id)).fetchone()
 
 
@@ -307,9 +309,9 @@ def save(conn, workspace_id: int, name: str, text: str, *, member_id: int, perso
     if revision is not None and (row["revision"] if row else 0) != revision:
         raise Stale(row["revision"] if row else 0)
     if w.run_as and robot(conn, workspace_id, w.run_as) is None:
-        raise Problems([graph.problem("E_RUN_AS", "run_as", f"@{w.run_as} isn't an extension's robot in this "
-                                                            "workspace.", "Name an extension's robot (its id, like "
-                                                                          "release), or take run_as out.")])
+        raise Problems([graph.problem("E_RUN_AS", "run_as", f"@{w.run_as} isn't a robot in this workspace.",
+                                      "Name an extension's robot (its id, like release) or one an owner made for "
+                                      "the workspace (pointman members create --kind robot), or take run_as out.")])
     was = run_as_now(conn, row)
     mine = owner(conn, workspace_id, member_id)
     if w.run_as != was and not mine:
@@ -761,7 +763,7 @@ def saw(conn, row, event: dict) -> int | None:
             if w.run_as:
                 bot = robot(conn, row["workspace_id"], w.run_as)
                 acts = bot["id"] if bot is not None else None
-                why = None if bot is not None else (f"@{w.run_as} isn't an extension's robot in this workspace now: "
+                why = None if bot is not None else (f"@{w.run_as} isn't a robot in this workspace now: "
                                                     "the run didn't start")
             run_id = conn.execute("""INSERT INTO workflow_runs (workflow_id, revision, event, state, started_at, updated_at,
                                                                machine, acts_as, error)

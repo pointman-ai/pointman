@@ -76,7 +76,7 @@ def test_a_handle_moves_to_its_member_through_a_rename_and_one_key_keeps_todays_
     conn.execute("CREATE TABLE t19_wakes (handle text PRIMARY KEY, last_id bigint NOT NULL)")
     conn.execute("CREATE TABLE t19_notes (id integer PRIMARY KEY, author text)")
     conn.executemany("INSERT INTO t19_wakes VALUES (?, ?)",
-                     [("scene", 10), ("cutter", 5), ("editor", 8), ("ghost", 1)])
+                     [("scene", 10), ("editor", 8), ("cutter", 5), ("ghost", 1)])     # (today's row first: older)
     conn.executemany("INSERT INTO t19_notes VALUES (?, ?)", [(1, "Scene"), (2, "cutter"), (3, "ghost"), (4, None)])
 
     # cutter is editor's old handle and shares its key with editor's own row: today's stays. ghost was nobody's

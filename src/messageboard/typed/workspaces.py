@@ -297,6 +297,22 @@ def UpdateMember(req: people_service_pb2.UpdateMemberRequest, x: Call) -> people
     return people_service_pb2.UpdateMemberResponse(member=members(x, [m])[0])
 
 
+def CreateMember(req: people_service_pb2.CreateMemberRequest, x: Call) -> people_service_pb2.CreateMemberResponse:
+    from ..server import robots
+    from ..server import workflows as wf
+
+    if not wf.owner(x.c, x.w.id, x.p.member_id):
+        raise ApiError(403, "forbidden", "only the workspace's owners make its robots")
+    try:
+        with core_db.transaction(x.c):
+            rid = robots.workspace_robot(x.c, x.w.id, req.handle, req.name.strip(), x.p.member_id)
+            audit.by(x.c, x.p, "robot.create", f"@{req.handle}", {"member": rid, "name": req.name.strip()}, x.w.id)
+    except robots.Taken as e:
+        raise ApiError(409, "conflict", str(e)) from None
+    return people_service_pb2.CreateMemberResponse(member=members(x, [v1_people.member_row(x.c, x.ctx, x.w,
+                                                                                          req.handle)])[0])
+
+
 def GetProfile(req: people_service_pb2.GetProfileRequest, x: Call) -> people_service_pb2.GetProfileResponse:
     if req.page.HasField("limit") and not 1 <= req.page.limit <= 100:
         raise ApiError(422, "invalid_request", "page.limit: 1 to 100")
@@ -324,6 +340,6 @@ IMPLS = {
                                                         GetWorkspaceStatus)},
     "ApiCallService.ListApiCalls": ListApiCalls,
     "AuditEventService.ListAuditEvents": ListAuditEvents,
-    **{f"MemberService.{fn.__name__}": fn for fn in (ListMembers, GetMember, UpdateMember)},
+    **{f"MemberService.{fn.__name__}": fn for fn in (ListMembers, GetMember, UpdateMember, CreateMember)},
     "ProfileService.GetProfile": GetProfile,
 }
