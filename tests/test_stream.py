@@ -297,7 +297,7 @@ def test_an_app_gets_events_live_and_makes_calls(core):
         t = new_thread(c, scene, "Loft", "Too blue?")
         e = events(ws, 1)[0]
         assert e["t"] == "event" and e["type"] == "thread.created" and said(e) == "Too blue?"
-        assert e["event"]["thread"] == {"value": t} and e["cursor"].startswith("evt_")
+        assert e["event"]["thread"] == {"id": t} and e["cursor"].startswith("evt_")
         # calls, with the app's own token: what it may do over HTTPS, nothing more
         ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/v1/me"})
         assert replies(ws, 1)[1]["body"]["me"]["handle"] == "james"
@@ -313,7 +313,7 @@ def test_an_app_gets_events_live_and_makes_calls(core):
         cursor = e["cursor"]
     # back after a while: from its cursor, what it missed
     r = c.post("/v1/workspaces/ws_1/posts", headers=scene,
-               json={"thread": {"value": t}, "blocks": [{"text": {"markdown": "warmer"}}]})
+               json={"thread": {"id": t}, "blocks": [{"text": {"markdown": "warmer"}}]})
     assert r.status_code == 201, r.text
     with connect(c, james, {**APP, "after": cursor}) as (ws, _):
         missed = first(ws, "post.created")

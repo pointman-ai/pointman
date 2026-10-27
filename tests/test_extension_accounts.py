@@ -15,11 +15,11 @@ def running(env, ext: str = "spacesheep", machine: str = "studio") -> None:  # n
 
 def test_only_the_node_running_an_extension_posts_for_it(env):  # noqa: F811
     c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
-    tid = new_thread(c, james, "Pages", "hi")["id"]["value"]
+    tid = new_thread(c, james, "Pages", "hi")["id"]
 
     def post(who, **more):
         return c.post(f"{NEXT}/posts", headers=who,
-                      json={"thread": {"value": tid}, "blocks": [{"text": {"markdown": "A comment"}}], **more})
+                      json={"thread": {"id": tid}, "blocks": [{"text": {"markdown": "A comment"}}], **more})
 
     r = post(mac)                                                 # a node, for no extension
     assert r.status_code == 403 and "as_extension names it" in r.text, r.text
@@ -39,10 +39,10 @@ def test_an_extensions_post_comes_from_its_robot_with_its_tasks_and_links(env): 
 
     c, james, mac = env["client"], env["james"], env["mac"]
     task = project_task(c, james)
-    tid = new_thread(c, james, "Pages", "hi")["id"]["value"]
+    tid = new_thread(c, james, "Pages", "hi")["id"]
     running(env)
     page = "https://spacesheep.dev/space/971ae1ce?comment=49a23c7f"
-    body = {"thread": {"value": tid}, "blocks": [{"text": {"markdown": "@scene from spacesheep.dev: a comment"}}],
+    body = {"thread": {"id": tid}, "blocks": [{"text": {"markdown": "@scene from spacesheep.dev: a comment"}}],
             "asExtension": {"value": "spacesheep"}, "tasks": [{"ref": task["ref"]}], "links": [page]}
     post = ok(c.post(f"{NEXT}/posts", headers=mac, json=body), 201)["post"]
     assert post["links"] == [page] and post["tasks"] == [task["id"]]
@@ -63,13 +63,13 @@ def test_anyone_may_give_a_post_tasks_and_links(env):  # noqa: F811
 
     c, james, scene = env["client"], env["james"], env["scene"]
     task = project_task(c, james)
-    tid = new_thread(c, james, "Pages", "hi")["id"]["value"]
+    tid = new_thread(c, james, "Pages", "hi")["id"]
     post = ok(c.post(f"{NEXT}/posts", headers=scene, json={
-        "thread": {"value": tid}, "blocks": [{"text": {"markdown": "Done"}}], "tasks": [{"ref": task["ref"]}],
+        "thread": {"id": tid}, "blocks": [{"text": {"markdown": "Done"}}], "tasks": [{"ref": task["ref"]}],
         "links": ["https://example.com/a", "https://example.com/a"]}), 201)["post"]
     assert post["tasks"] == [task["id"]] and post["links"] == ["https://example.com/a"]   # once each
     r = c.post(f"{NEXT}/posts", headers=scene, json={
-        "thread": {"value": tid}, "blocks": [{"text": {"markdown": "x"}}], "links": ["http://example.com"]})
+        "thread": {"id": tid}, "blocks": [{"text": {"markdown": "x"}}], "links": ["http://example.com"]})
     assert r.status_code == 422 and "links" in r.text, r.text                               # https only
 
 
@@ -81,11 +81,11 @@ def test_a_posts_links_are_rows_that_go_with_it(env):  # noqa: F811
     from tests.test_typed_conversations import ok
 
     c, james = env["client"], env["james"]
-    tid = new_thread(c, james, "Pages", "hi")["id"]["value"]
+    tid = new_thread(c, james, "Pages", "hi")["id"]
     page = "https://spacesheep.dev/space/971ae1ce?comment=49a23c7f"
     post = ok(c.post(f"{NEXT}/posts", headers=james, json={
-        "thread": {"value": tid}, "blocks": [{"text": {"markdown": "See the page"}}], "links": [page]}), 201)["post"]
-    pid = int(post["id"]["value"].split("_")[1])
+        "thread": {"id": tid}, "blocks": [{"text": {"markdown": "See the page"}}], "links": [page]}), 201)["post"]
+    pid = int(post["id"].split("_")[1])
     conn = db.connect(env["data"] / "board.db")
     try:
         assert [r["post_id"] for r in conn.execute("SELECT post_id FROM post_links WHERE url = ?", (page,))] == [pid]

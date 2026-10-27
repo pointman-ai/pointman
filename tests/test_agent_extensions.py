@@ -42,10 +42,10 @@ def commands(c, who) -> dict:
 
 def test_in_a_thread(catalogue):
     c, james = catalogue["client"], app_token(catalogue["data"], "james", "iPhone")
-    thr = new_thread(c, james, "Scene", "hi")["id"]["value"]
+    thr = new_thread(c, james, "Scene", "hi")["id"]
 
     def post(text, who=james):
-        return c.post(f"{WS}/posts", json={"thread": {"value": thr}, "blocks": [{"text": {"markdown": text}}]},
+        return c.post(f"{WS}/posts", json={"thread": {"id": thr}, "blocks": [{"text": {"markdown": text}}]},
                       headers=who)
 
     def said(text) -> str:

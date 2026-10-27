@@ -120,7 +120,7 @@ def catalogue(c, headers) -> dict:
     """The catalogue's packages (ListPackages, one page of all), by id."""
     r = c.get("/v1/packages", headers=headers, params={"limit": 200})
     assert r.status_code == 200 and not r.json().get("page", {}).get("next"), r.text
-    return {p["id"]["value"]: p for p in r.json().get("packages", [])}
+    return {p["id"]: p for p in r.json().get("packages", [])}
 
 
 def versions(c, headers, ext: str) -> list[dict]:
@@ -139,7 +139,7 @@ def listed(c, headers) -> dict:
     """The workspace's extensions (ListExtensions), by id."""
     r = c.get("/v1/workspaces/ws_1/extensions", headers=headers)
     assert r.status_code == 200, r.text
-    return {e["id"]["value"]: e for e in r.json()["extensions"]}
+    return {e["id"]: e for e in r.json()["extensions"]}
 
 
 def until(fn, seconds: float = 5.0):
@@ -364,7 +364,7 @@ def test_pointman_core_ext_lists_and_takes_out(gh):
 
     from messageboard.cli import RemoteAdmin, core_ext
     http = TestClient(gh["env"]["app"], headers=gh["james"])
-    ws = http.get("/v1/me").json()["me"]["workspaces"][0]["id"]["value"]
+    ws = http.get("/v1/me").json()["me"]["workspaces"][0]["id"]
     added = http.post(f"/v1/workspaces/{ws}/extensions", json={"repo": "pointman-ai/mb-rota", "tag": None})
     assert added.status_code < 300 and added.json()["extension"]["source"]["tag"] == "v0.6.0", added.text
     admin = RemoteAdmin("", "", http=http)
@@ -531,7 +531,7 @@ def test_githubs_machine_half_comes_from_its_own_repo_and_is_one_github(gh):
 
     def github():
         r = c.get("/v1/workspaces/ws_1/extensions", headers=james)
-        mine = [e for e in r.json()["extensions"] if e["id"]["value"] == "github"]
+        mine = [e for e in r.json()["extensions"] if e["id"] == "github"]
         assert len(mine) == 1
         return mine[0]
     e = github()
@@ -556,11 +556,11 @@ def test_githubs_machine_half_comes_from_its_own_repo_and_is_one_github(gh):
     general = channel_id(c, gh["env"]["james"], "general")
     thr = c.post("/v1/workspaces/ws_1/threads", headers=james, json={
         "channel": {"id": f"ch_{general}"}, "title": "GitHub", "blocks": [{"text": {"markdown": "hi"}}]}).json()
-    thr = thr["thread"]["id"]["value"]
+    thr = thr["thread"]["id"]
 
     def post(text):
         return c.post("/v1/workspaces/ws_1/posts", headers=james, json={
-            "thread": {"value": thr}, "blocks": [{"text": {"markdown": text}}]})
+            "thread": {"id": thr}, "blocks": [{"text": {"markdown": text}}]})
     r = post("/github add work")
     assert r.status_code == 201, r.text
     [answer] = [b["extensionAnswer"] for b in r.json()["post"]["blocks"] if "extensionAnswer" in b]
@@ -666,9 +666,9 @@ def test_a_release_gives_its_robot_its_face(gh):
         return kept(data, "SELECT avatar_sha FROM members WHERE extension = 'rota'")
 
     def post() -> None:
-        tid = new_thread(c, james, "Pages", "hi")["id"]["value"]
+        tid = new_thread(c, james, "Pages", "hi")["id"]
         r = c.post(f"{NEXT}/posts", headers=env["mac"],
-                   json={"thread": {"value": tid}, "blocks": [{"text": {"markdown": "A comment"}}],
+                   json={"thread": {"id": tid}, "blocks": [{"text": {"markdown": "A comment"}}],
                          "asExtension": {"value": "rota"}})
         assert r.status_code == 201, r.text
 

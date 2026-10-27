@@ -28,7 +28,7 @@ def listed(c, who, ext: str) -> dict:
     """One of the workspace's extensions (ListExtensions)."""
     r = c.get(f"{WS}/extensions", headers=who)
     assert r.status_code == 200, r.text
-    return next(e for e in r.json()["extensions"] if e["id"]["value"] == ext)
+    return next(e for e in r.json()["extensions"] if e["id"] == ext)
 
 
 def job(c, who, jid: str) -> dict:
@@ -40,7 +40,7 @@ def job(c, who, jid: str) -> dict:
 
 def on(*machines: str) -> dict:
     """Where an extension is meant to be (Extension.Scope): these machines; none, nowhere."""
-    return {"machines": [{"value": m} for m in machines]} if machines else {}
+    return {"machines": [{"name": m} for m in machines]} if machines else {}
 
 
 def test_install_and_remove_from_the_apps(env, tmp_path):  # noqa: F811

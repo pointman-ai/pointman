@@ -147,12 +147,12 @@ def installed(env, machine="studio"):
 
 
 def thread(env) -> str:
-    return new_thread(env["client"], env["iphone"], "Counts", "hi")["id"]["value"]
+    return new_thread(env["client"], env["iphone"], "Counts", "hi")["id"]
 
 
 def say(env, thr: str, text: str, who=None):
     """`text` posted in thread `thr` (CreatePost), as James's iPhone unless `who`."""
-    return env["client"].post(f"{WS}/posts", json={"thread": {"value": thr}, "blocks": [{"text": {"markdown": text}}]},
+    return env["client"].post(f"{WS}/posts", json={"thread": {"id": thr}, "blocks": [{"text": {"markdown": text}}]},
                               headers=who or env["iphone"])
 
 
@@ -171,7 +171,7 @@ def words(post: dict) -> str:
 
 
 def handles(answer: dict) -> dict[str, str]:
-    return {m["id"]["value"]: m["handle"] for m in answer["linked"]["members"]}
+    return {m["id"]: m["handle"] for m in answer["linked"]["members"]}
 
 
 def commands(c, who) -> list[dict]:
@@ -239,7 +239,7 @@ def test_a_slash_command_runs_on_its_machine_and_the_post_shows_the_answer(tally
     r = post("/tally bump 3")
     assert r.status_code == 201, r.text
     p, who = r.json()["post"], handles(r.json())
-    pid = p["id"]["value"]
+    pid = p["id"]
     assert who[p["author"]["value"]] == "mac" and answer(tally, pid) == []
     assert ran(p)["state"] == "STATE_RUNNING" and who[ran(p)["askedBy"]["value"]] == "james"
     assert ran(p)["machine"] == {"value": "studio"} and ran(p)["command"] == "tally.bump"
@@ -288,7 +288,7 @@ def test_a_first_answer_that_fails_says_why(tally):
     thr = thread(tally)
     p = ok(say(tally, thr, "/tally usage"), 201)["post"]
     claim_and_finish(tally, "tally.usage", status="failed", message="no counters yet")
-    now = got(tally, p["id"]["value"])["post"]
+    now = got(tally, p["id"])["post"]
     assert words(now) == "Tally couldn't do `/tally …`: no counters yet" and ran(now)["state"] == "STATE_FAILED"
 
 
@@ -329,7 +329,7 @@ def test_an_answer_opens_its_pane_beside_the_thread_for_whoever_asked(tally):
         p = ok(say(tally, thr, "/tally usage"), 201)["post"]
         assert ran(p)["askedOn"] == {"id": f"dev_{device}"}
         claim_and_finish(tally, "tally.usage", status="done", result={"text": "3 counters", "pane": pane})
-        return got(tally, p["id"]["value"])["post"]
+        return got(tally, p["id"])["post"]
 
     now = ask({"open": "counters", "target": {"counter": "all"}})
     assert words(now) == "3 counters" and ran(now)["pane"]["open"] == "counters"
@@ -352,7 +352,7 @@ def test_an_answer_opens_its_pane_beside_the_thread_for_whoever_asked(tally):
     p = ok(say(tally, thr, "/tally usage", other), 201)["post"]
     assert "askedOn" not in ran(p)
     claim_and_finish(tally, "tally.usage", status="done", result={"text": "3 counters", "pane": {"open": "counters"}})
-    now = got(tally, p["id"]["value"])["post"]
+    now = got(tally, p["id"])["post"]
     assert words(now) == "3 counters" and "pane" not in ran(now)
     assert "pane: it opens for a person who ran the command from an app" in ran(now)["problems"]
 
@@ -462,7 +462,7 @@ def test_an_answer_opens_an_all_pane_with_no_machine(tally):
     thr = thread(tally)
     p = ok(say(tally, thr, "/tally usage"), 201)["post"]
     claim_and_finish(tally, "tally.usage", status="done", result={"text": "3 counters", "pane": {"open": "counters"}})
-    now = ran(got(tally, p["id"]["value"])["post"])
+    now = ran(got(tally, p["id"])["post"])
     assert now["pane"]["open"] == "counters", now
     conn = db.connect(tally["data"] / "board.db")
     member = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]

@@ -59,8 +59,8 @@ def test_an_agent_adds_and_removes_an_extension_in_the_slash_commands_words(gh):
     assert set(audited(data, "extension.remove")) == {"scene"}
     assert changes(data, "rota")[-1] == ("uninstalled", "scene") and ("installed", "scene") in changes(data, "rota")
     page = c.get(f"{WS}/events", params={"after": cursor}, headers=james).json()
-    ids = {m["handle"]: m["id"]["value"] for m in page.get("linked", {}).get("members", [])}
-    assert {"extension": {"value": "rota"}, "change": "CHANGE_INSTALLED", "by": {"value": ids["scene"]}} in [
+    ids = {m["handle"]: m["id"] for m in page.get("linked", {}).get("members", [])}
+    assert {"extension": {"id": "rota"}, "change": "CHANGE_INSTALLED", "by": {"id": ids["scene"], "name": "scene"}} in [
         e["extensionUpdated"] for e in page.get("events", []) if "extensionUpdated" in e]
     # and a catalogue it can't change
     assert c.delete(f"{WS}/extensions/rota", headers=scene).status_code == 403

@@ -39,16 +39,16 @@ def catalogue(c, headers) -> dict:
     """The workspace's extensions by id (ListExtensions)."""
     r = c.get(f"{W}/extensions", headers=headers)
     assert r.status_code == 200, r.text
-    return {e["id"]["value"]: e for e in r.json()["extensions"]}
+    return {e["id"]: e for e in r.json()["extensions"]}
 
 
 def machines_of(scope: dict) -> list[str] | str:
     """A scope as today's said it: "all", or the machines'."""
-    return "all" if scope.get("all") else [m["value"] for m in scope.get("machines", [])]
+    return "all" if scope.get("all") else [m["name"] for m in scope.get("machines", [])]
 
 
 def on(*machines) -> list[dict]:
-    return [{"value": m} for m in machines]
+    return [{"name": m} for m in machines]
 
 
 def audited(data, action: str) -> list[str]:
@@ -83,11 +83,11 @@ def test_a_node_adds_installs_uninstalls_and_removes_with_its_own_token(gh):  # 
         assert (cmd["id"], cmd["kind"], cmd["params"]) == \
             (int(job.removeprefix("job_")), "extension.install", {"id": "rota", "version": "0.6.0"})
         # the node follows it, as `pm add` does: in the open jobs, then by itself once it's done
-        assert [j["id"]["value"] for j in c.get(f"{W}/jobs", params={"open": "true"}, headers=studio).json()["jobs"]] == [job]
+        assert [j["id"] for j in c.get(f"{W}/jobs", params={"open": "true"}, headers=studio).json()["jobs"]] == [job]
         lo.report(cmd["id"], "done", "Rota 0.6.0 is running on loft")
         got = c.get(f"{W}/jobs/{job}", headers=studio)
         assert got.status_code == 200, got.text
-        asker = {m["id"]["value"]: m["handle"] for m in got.json()["linked"]["members"]}[got.json()["job"]["requestedBy"]["value"]]
+        asker = {m["id"]: m["handle"] for m in got.json()["linked"]["members"]}[got.json()["job"]["requestedBy"]["value"]]
         assert (got.json()["job"]["state"], asker) == ("STATE_DONE", "studio")
 
         # everywhere: every node there now, and those that join later
@@ -125,8 +125,8 @@ def test_a_node_sees_only_the_jobs_it_asked_for(gh):  # noqa: F811
     theirs = c.post(f"{W}/jobs", json={"job": {"kind": "blender.render", "machine": {"value": "studio"},
                                                "params": {"extension": {"file": "/loft/shot.blend"}}}}, headers=james)
     assert theirs.status_code == 201, theirs.text
-    theirs = theirs.json()["job"]["id"]["value"]
-    ids = lambda h: [j["id"]["value"] for j in c.get(f"{W}/jobs", headers=h).json().get("jobs", [])]  # noqa: E731
+    theirs = theirs.json()["job"]["id"]
+    ids = lambda h: [j["id"] for j in c.get(f"{W}/jobs", headers=h).json().get("jobs", [])]  # noqa: E731
     # a person sees both; the node that asked sees its own; another node neither
     assert {mine, theirs} <= set(ids(james))
     assert ids(studio) == [mine]

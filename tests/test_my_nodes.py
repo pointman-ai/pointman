@@ -12,21 +12,21 @@ WS = "/v1/workspaces/ws_1"
 
 
 def add(c, headers, name):
-    return c.post(f"{ME}/machines", headers=headers, json={"myMachine": {"machine": {"value": name}}})
+    return c.post(f"{ME}/machines", headers=headers, json={"myMachine": {"machine": {"name": name}}})
 
 
 def mine(c, headers) -> list[str]:
     """The machines `headers`' person added, by name, oldest first."""
     r = c.get(f"{ME}/machines", headers=headers)
     assert r.status_code == 200, r.text
-    return [m["machine"]["value"] for m in r.json().get("myMachines", [])]
+    return [m["machine"]["name"] for m in r.json().get("myMachines", [])]
 
 
 def audited(c, headers, action) -> list[dict]:
     """The workspace's audit events of this action, each with `by` as its member's handle (from Linked)."""
     got = c.get(f"{WS}/auditEvents", headers=headers, params={"limit": 200}).json()
-    handles = {m["id"]["value"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
-    return [{**a, "by": handles.get(a.get("by", {}).get("value"))} for a in got["auditEvents"] if a["action"] == action]
+    handles = {m["id"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
+    return [{**a, "by": handles.get(a.get("by", {}).get("id"))} for a in got["auditEvents"] if a["action"] == action]
 
 
 def made(c, headers, name) -> dict:
@@ -148,7 +148,7 @@ def test_the_token_never_reads_or_posts_as_its_person(core):
     secret = c.post(f"{WS}/threads", headers=james,
                     json={"channel": dm_id, "title": "Pay", "blocks": [{"text": {"markdown": "between us"}}]})
     assert secret.status_code == 201, secret.text
-    secret_id = secret.json()["thread"]["id"]["value"]
+    secret_id = secret.json()["thread"]["id"]
     secret_n = int(secret_id.split("_")[1])
     # the apps' routes: it reads them as its machine (MB-549), never as James, so his DM isn't there; it writes none
     chans = c.get(f"{WS}/channels", headers=node)
@@ -156,7 +156,7 @@ def test_the_token_never_reads_or_posts_as_its_person(core):
     assert c.get(f"{WS}/posts", headers=node, params={"thread": thread}).status_code == 200
     assert c.get(f"{WS}/posts", headers=node, params={"thread": secret_id}).status_code == 404
     words = [{"text": {"markdown": "as James?"}}]
-    for method, path, body in (("POST", f"{WS}/posts", {"thread": {"value": thread}, "blocks": words}),
+    for method, path, body in (("POST", f"{WS}/posts", {"thread": {"id": thread}, "blocks": words}),
                                ("POST", f"{WS}/threads", {"channel": general, "title": "x", "blocks": words}),
                                ("POST", f"{ME}/pairings", {"pairing": {"name": "a phone"}}),
                                ("POST", f"{ME}/devices", {"device": {"name": "x", "key": device_key()[1],

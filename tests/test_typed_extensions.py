@@ -31,14 +31,14 @@ def catalogue(env):  # noqa: F811
 def extensions(c, who) -> dict:
     r = c.get(f"{NEXT}/extensions", headers=who)
     assert r.status_code == 200, r.text
-    return {e["id"]["value"]: e for e in r.json()["extensions"]}
+    return {e["id"]: e for e in r.json()["extensions"]}
 
 
 def test_the_catalogue_and_the_workspaces_list(catalogue):
     c, james, scene, mac = catalogue["client"], catalogue["james"], catalogue["scene"], catalogue["mac"]
     r = c.get("/v1/packages", headers=mac)                          # nodes read it too
     assert r.status_code == 200, r.text
-    packages = {p["id"]["value"]: p for p in r.json()["packages"]}
+    packages = {p["id"]: p for p in r.json()["packages"]}
     sheep = packages["sheep"]
     assert (sheep["name"], sheep["version"], sheep["platforms"]) == ("Sheep", "0.1.0", ["macos-arm64"])
     assert sheep["source"]["repo"] == "pointman-ai/pointman-sheep" and sheep["source"]["tag"] == "v0.1.0"
@@ -195,7 +195,7 @@ def test_an_extension_brought_in_from_its_repo(gh):  # noqa: F811
     ext = r.json()["extension"]
     assert (ext["id"], ext["version"], ext["kind"]) == ({"value": "rota"}, "0.6.0", "KIND_EXTENSION")
     assert ext["source"]["repo"] == "pointman-ai/mb-rota" and ext["source"]["tag"] == "v0.6.0"
-    assert "rota" in {e["id"]["value"] for e in ok(c.get(f"{NEXT}/extensions", headers=james))["extensions"]}
+    assert "rota" in {e["id"] for e in ok(c.get(f"{NEXT}/extensions", headers=james))["extensions"]}
     r = c.post(f"{NEXT}/extensions", headers=james, json={"repo": "pointman-ai/mb-rota", "tag": "v9.9.9"})
     assert r.status_code >= 400 and "v9.9.9" in r.text, r.text
     assert c.get("/v1/packages/rota/versions", headers=james).json()["versions"] == [

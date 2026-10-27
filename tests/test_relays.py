@@ -80,7 +80,7 @@ def core(tmp_path, monkeypatch, cloud):
                    json={"device": {"name": "James's Mac", "key": device_key()[1], "kind": "KIND_DESKTOP"}})
         assert r.status_code == 201, r.text
         conn = db.connect(tmp_path / "board.db")
-        mac_id = decode("device", r.json()["device"]["id"]["value"])
+        mac_id = decode("device", r.json()["device"]["id"])
         yield {"c": c, "conn": conn, "studio": studio, "james": james, "mac": mac, "mac_id": mac_id, "calls": calls,
                "cloud": cloud}
         conn.close()
