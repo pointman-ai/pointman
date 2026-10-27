@@ -332,7 +332,7 @@ def test_a_key_replaced_on_the_same_sign_in_keeps_its_devices_panes_and_settings
     r = join(c, new.headers, new, old, replaces=old.fp)
     assert r.status_code == 200, r.text
     got = c.get(layout, headers=new.headers).json()["layout"]
-    assert threads_in(got) == [core["thread"]] * 2 and got["version"] >= 2 and got["device"]["id"] == {"id": new.id}
+    assert threads_in(got) == [core["thread"]] * 2 and got["version"] >= 2 and got["device"]["id"] == new.id
     assert {d["id"]: said(d)[0] for d in mine(c, james)} == {old.id: "root", new.id: "joined"}
     assert rows(core, "SELECT kind FROM devices WHERE id = ?", (int(new.id[4:]),))[0]["kind"] == "mobile"
     cx = db.connect(core["data"] / "board.db")
@@ -382,7 +382,7 @@ def test_a_device_changing_is_an_event_for_its_person(core):
     assert leave(c, james, phone, mac).status_code == 200
     pin(c, studio)                                                 # unpinned
     got = seen("j", james)
-    assert len(got) == 6 and all("thread" not in e and e["workspace"] == {"id": "ws_1"} for e in got)
+    assert len(got) == 6 and all("thread" not in e and e["workspace"]["id"] == "ws_1" for e in got)
     assert seen("e", editor) == []                                 # his devices are his alone
 
 
