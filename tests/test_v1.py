@@ -2016,7 +2016,7 @@ def test_projects_items_moves_and_rank(env):
     ini = c.post(f"{base}/initiatives", json={"initiative": {"work": {"title": "Ship"}}, "state": "Planned"},
                  headers=james)
     assert ok(ini, 201)["initiative"]["work"]["state"]["category"] == "CATEGORY_TODO"
-    assert task["project"] == mb["id"] and task["epic"] == epic["id"] and task["work"]["doers"] == [{"id": scene_id, "name": "scene"}]
+    assert task["project"] == {"id": mb["id"], "name": "MB"} and task["epic"] == {"id": epic["id"], "name": epic["ref"]} and task["work"]["doers"] == [{"id": scene_id, "name": "scene"}]
     assert task["work"]["doneWhen"] == ["pr.merged"] and task["work"]["needs"] == [{"id": epic["id"], "name": epic["ref"]}]
     assert task["work"]["attention"] == ["ATTENTION_BLOCKED"] and not task["work"].get("ready")
     # a task can't go under nothing, an initiative isn't under a project (CreateInitiative has no project to
