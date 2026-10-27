@@ -467,7 +467,7 @@ async def StoreSecret(req: secrets_service_pb2.StoreSecretRequest, x: Call):
             out.stored.id = encode("secret", got["secret"])
             out.unsealed.extend(refs_pb2.MachineRef(name=m) for m in got["unsealed"])
             out.saved_before.extend((got["before"] or (None, []))[1])
-    item, _ = one(x.c, v1_sec.get_secret(name, 20, w=x.w, p=x.p, c=x.c))   # its last few uses
+    item, _ = one(x, v1_sec.get_secret(name, 20, w=x.w, p=x.p, c=x.c))   # its last few uses
     out.secret.CopyFrom(item)
     return link(x, out)
 
