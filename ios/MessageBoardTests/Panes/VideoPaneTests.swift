@@ -107,8 +107,8 @@ final class VideoPaneTests: XCTestCase {
     func testTheListSaysWhichPanesAreVideo() throws {
         let json = #"""
         {"extensions": [
-          {"id": {"value": "cam"}, "name": "Cam", "version": "0.1.0", "panes": [{"id": "live", "title": "Camera", "format": "FORMAT_VIDEO", "opens": ["OPENS_MENU", "OPENS_COMMAND"]}], "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"value": "node_2"}, "machine": {"value": "nixos"}, "via": "VIA_STREAM", "state": "running"}, {"node": {"value": "node_1"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}, {"node": {"value": "node_3"}, "machine": {"value": "studio"}, "via": "VIA_STREAM", "state": "off"}]},
-          {"id": {"value": "rota"}, "name": "Rota", "version": "0.10.0", "panes": [{"id": "board", "title": "Rota board", "format": "FORMAT_BLOCKS", "opens": ["OPENS_MENU"]}], "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"value": "node_1"}, "via": "VIA_STREAM", "state": "running"}]}]}
+          {"id": {"id": "cam"}, "name": "Cam", "version": "0.1.0", "panes": [{"id": "live", "title": "Camera", "format": "FORMAT_VIDEO", "opens": ["OPENS_MENU", "OPENS_COMMAND"]}], "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"id": "node_2"}, "machine": {"name": "nixos"}, "via": "VIA_STREAM", "state": "running"}, {"node": {"id": "node_1"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}, {"node": {"id": "node_3"}, "machine": {"name": "studio"}, "via": "VIA_STREAM", "state": "off"}]},
+          {"id": {"id": "rota"}, "name": "Rota", "version": "0.10.0", "panes": [{"id": "board", "title": "Rota board", "format": "FORMAT_BLOCKS", "opens": ["OPENS_MENU"]}], "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"id": "node_1"}, "via": "VIA_STREAM", "state": "running"}]}]}
         """#
         let list = try Typed.extensions(json)
         let before = (ExtensionPanes.onLink, ExtensionPanes.menu, ExtensionPanes.formats, ExtensionPanes.running)
@@ -209,7 +209,7 @@ final class VideoPaneTests: XCTestCase {
     private static func screen(format: String) throws -> [BoardV1.Extension] {
         let json = """
         {"extensions": [
-          {"id": {"value": "screen"}, "name": "Screen", "version": "0.1.0", "panes": [{"id": "live", "title": "Screen", "format": "FORMAT_\(format.uppercased())", "opens": ["OPENS_MENU"]}], "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"value": "node_1"}, "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}]}]}
+          {"id": {"id": "screen"}, "name": "Screen", "version": "0.1.0", "panes": [{"id": "live", "title": "Screen", "format": "FORMAT_\(format.uppercased())", "opens": ["OPENS_MENU"]}], "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE", "nodes": [{"node": {"id": "node_1"}, "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "state": "running"}]}]}
         """
         return try Typed.extensions(json)
     }

@@ -13,14 +13,14 @@ import SwiftUI
 
 /// The stand-in core for these checks: Needs you's records, and each act asked of it with its body.
 enum NeedsMenuCore {
-    /// "POST /v1/workspaces/ws_1/needsYou:clear {"post":{"value":"post_9101"},"reason":"REASON_COMPLETE"}" (the typed calls)
+    /// "POST /v1/workspaces/ws_1/needsYou:clear {"post":{"id": "post_9101"},"reason":"REASON_COMPLETE"}" (the typed calls)
     static let acts = Locked<[String]>([])
     /// false: a core before release 45, which answers a dismiss as a route it hasn't got
     static let dismissRoute = Locked(true)
 
     static func answer(_ method: String, _ path: String, _ body: String) -> (Int, String) {
         if path.hasSuffix("/me") {
-            return (200, #"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
+            return (200, #"{"me": {"id": {"id": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
         }
         if method == "POST", path.hasSuffix("/needsYou:clear") || path.hasSuffix("/needRecords:acknowledge") || path.hasSuffix("/needRecords:dismiss") {
             if path.hasSuffix(":dismiss"), !dismissRoute.withLock({ $0 }) {
@@ -242,7 +242,7 @@ private struct NeedsMenuTransport: ClientTransport {
     let next = table?.selectedRow ?? -1
     await until { !acts().isEmpty && model.needsPending.isEmpty }
     check("⌘↩ marks the selected one complete: off at once with Undo, the selection on to the next, then done {complete}",
-          picked == 1 && goneAtOnce && next == 1 && acts() == [#"POST \#(TypedJSON.path("/needsYou:clear")) {"post":{"value":"post_9101"},"reason":"REASON_COMPLETE"}"#]
+          picked == 1 && goneAtOnce && next == 1 && acts() == [#"POST \#(TypedJSON.path("/needsYou:clear")) {"post":{"id": "post_9101"},"reason":"REASON_COMPLETE"}"#]
           && model.needsYou == 3,
           "selected \(picked) → \(next), at once \(goneAtOnce), badge \(model.needsYou), \(said())")
 
@@ -254,8 +254,8 @@ private struct NeedsMenuTransport: ClientTransport {
     await press("cmd+delete", window: window, gap: 0.2)
     await until { acts().count == 3 && model.needsPending.isEmpty }
     check("⌘⌫ dismisses: a done record's is a seen, a blocked one's a dismiss, each at the version shown",
-          Array(acts().dropFirst()) == [#"POST \#(TypedJSON.path("/needRecords:acknowledge")) {"record":{"value":"mac-m4\/health\/build"},"version":"4"}"#,
-                                        #"POST \#(TypedJSON.path("/needRecords:dismiss")) {"record":{"value":"mac-m4\/terminals\/term_42\/id\/apply"},"version":"7"}"#]
+          Array(acts().dropFirst()) == [#"POST \#(TypedJSON.path("/needRecords:acknowledge")) {"record":{"id": "mac-m4\/health\/build"},"version":"4"}"#,
+                                        #"POST \#(TypedJSON.path("/needRecords:dismiss")) {"record":{"id": "mac-m4\/terminals\/term_42\/id\/apply"},"version":"7"}"#]
           && shown == ["post_9102"] && model.needsYou == 1,
           said())
 
@@ -276,7 +276,7 @@ private struct NeedsMenuTransport: ClientTransport {
     }
     await until { acts().count == 4 && model.needsPending.isEmpty }
     check("the menu's Dismiss: off with Undo, then done {dismissed}",
-          acts().last == #"POST \#(TypedJSON.path("/needsYou:clear")) {"post":{"value":"post_9102"},"reason":"REASON_DISMISSED"}"# && shown.isEmpty, said())
+          acts().last == #"POST \#(TypedJSON.path("/needsYou:clear")) {"post":{"id": "post_9102"},"reason":"REASON_DISMISSED"}"# && shown.isEmpty, said())
 
     // 5. a core with no dismiss (before release 45): the record's back, the app says so, and its menu says it can't be
     // dismissed yet

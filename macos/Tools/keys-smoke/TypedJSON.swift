@@ -1,9 +1,9 @@
 import Foundation
 
 /// Answers as the typed calls send them (TYPES-11), for the checks' stand-in cores: protobuf's JSON, camelCase, each id
-/// its own message (`{"value": "post_7110"}`), kinds as prefixed enums, and what an answer names in its `linked`.
+/// its own message (`{"id": "post_7110"}`), kinds as prefixed enums, and what an answer names in its `linked`.
 enum TypedJSON {
-    static func id(_ prefix: String, _ n: Int) -> [String: Any] { ["value": "\(prefix)_\(n)"] }
+    static func id(_ prefix: String, _ n: Int) -> [String: Any] { ["id": "\(prefix)_\(n)"] }
 
     /// A member's summary, as Linked carries it.
     static func member(_ n: Int, _ handle: String, _ name: String, person: Bool = false) -> [String: Any] {

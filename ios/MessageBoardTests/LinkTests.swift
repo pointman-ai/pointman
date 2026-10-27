@@ -232,7 +232,7 @@ enum JumpBoard {
     static func model() throws -> AppModel {
         let api = API(baseURL: URL(string: "https://jumps-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
-        let me = #"{"me": {"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
+        let me = #"{"me": {"id": {"id": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
         let head: [String: Any] = [
             "thread": Typed.thread(5000, title: "Jumps", replies: 299, extra: ["createdAt": at(5000), "lastPostAt": at(5299)]),
             "posts": (5250...5299).map(post), "earlier": "c5250", "linked": linked,
@@ -488,7 +488,7 @@ final class TaskLinkTests: XCTestCase {
         let api = API(baseURL: URL(string: "https://tasks-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
         model.columns = false
-        let me = #"{"me": {"id": {"value": "mem_1"}, "handle": "james", "name": "James Briggs", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "james", "name": "James", "role": "ROLE_OWNER"}]}}"#
+        let me = #"{"me": {"id": {"id": "mem_1"}, "handle": "james", "name": "James Briggs", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "james", "name": "James", "role": "ROLE_OWNER"}]}}"#
         let card = Typed.string(["task": Typed.task(12, "Ship the relay", "In progress", "active", ref: "PFE-12", revision: 3,
                                                     work: ["postCount": 1])])
         let page = Typed.string(["posts": [Typed.post(705, thread: 700, author: 2, text: "On it", extra: about)],
@@ -583,7 +583,7 @@ final class TaskLinkTests: XCTestCase {
         try await model.projects.setAuto("PFE", true, api: api, ws: "ws_1")
         XCTAssertEqual(model.projects.projects.first?.auto, true)
         // only `auto` is sent: nothing else of the project changes
-        XCTAssertEqual(patches.withLock { $0 }, [#"{"changes":{"auto":true},"project":{"id":{"value":"project_1"}},"updateMask":"auto"}"#])
+        XCTAssertEqual(patches.withLock { $0 }, [#"{"changes":{"auto":true},"project":{"id":{"id": "project_1"}},"updateMask":"auto"}"#])
 
         refuse.withLock { $0 = true }
         do {
@@ -592,7 +592,7 @@ final class TaskLinkTests: XCTestCase {
         } catch {
             XCTAssertTrue(LoadFailure(error).message.contains("owner"), LoadFailure(error).message)
         }
-        XCTAssertEqual(patches.withLock { $0.last }, #"{"changes":{"auto":false},"project":{"id":{"value":"project_1"}},"updateMask":"auto"}"#,
+        XCTAssertEqual(patches.withLock { $0.last }, #"{"changes":{"auto":false},"project":{"id":{"id": "project_1"}},"updateMask":"auto"}"#,
                        "a false goes named in the mask")
         XCTAssertEqual(model.projects.projects.first?.auto, true, "back as it was")
         XCTAssertFalse(ProjectSettingsView.autoLine.isEmpty)
@@ -607,7 +607,7 @@ final class TaskLinkTests: XCTestCase {
         let made = Locked(false), renamed = Locked(false), lists = Locked(0)
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+                return (200, Data(#"{"me": {"id": {"id": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if method == "GET", path == Typed.path("/projects") {
                 lists.withLock { $0 += 1 }

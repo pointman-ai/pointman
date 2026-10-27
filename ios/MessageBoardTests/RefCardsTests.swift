@@ -139,17 +139,17 @@ final class RefCardsTests: XCTestCase {
                 ["start": start, "end": start + (written as NSString).length, "written": written, "object": object, "state": state]))
         }
         let linked = Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json([
-            "tasks": [["id": ["value": "task_660"], "ref": "MB-660", "title": "Apps"]],
-            "projects": [["id": ["value": "proj_1"], "key": "MB", "title": "Message board"]]])))
+            "tasks": [["id": ["id": "task_660"], "ref": "MB-660", "title": "Apps"]],
+            "projects": [["id": ["id": "proj_1"], "key": "MB", "title": "Message board"]]])))
         let text = "Built on mac-m4 by run_5611 for MB, see MB-660, @loupe and `mac-m4`."
         let refs = PostRefs.of([
-            try ref(9, "mac-m4", ["machine": ["value": "mac-m4"]]),
-            try ref(19, "run_5611", ["run": ["value": "run_5611"]]),
-            try ref(32, "MB", ["project": ["value": "proj_1"]]),
-            try ref(40, "MB-660", ["task": ["value": "task_660"]], state: "STATE_DONE"),
-            try ref(48, "@loupe", ["member": ["value": "mem_290"]]),
-            try ref(60, "mac-m4", ["machine": ["value": "mac-m4"]]),                       // in code: left alone
-            try ref(0, "Built", ["task": ["value": "task_9"]], state: "STATE_NO_ACCESS"),   // not yours: words only
+            try ref(9, "mac-m4", ["machine": ["name": "mac-m4"]]),
+            try ref(19, "run_5611", ["run": ["id": "run_5611"]]),
+            try ref(32, "MB", ["project": ["id": "proj_1"]]),
+            try ref(40, "MB-660", ["task": ["id": "task_660"]], state: "STATE_DONE"),
+            try ref(48, "@loupe", ["member": ["id": "mem_290"]]),
+            try ref(60, "mac-m4", ["machine": ["name": "mac-m4"]]),                       // in code: left alone
+            try ref(0, "Built", ["task": ["id": "task_9"]], state: "STATE_NO_ACCESS"),   // not yours: words only
         ], block: nil, linked: linked)
         XCTAssertEqual(refs.map(\.url.absoluteString), ["pointman://machine/mac-m4", "pointman://run/run_5611", "pointman://project/MB",
                                                         "pointman://item/MB-660", "pointman://machine/mac-m4"])
@@ -176,25 +176,25 @@ final class RefCardsTests: XCTestCase {
                 ["start": 0, "end": (written as NSString).length, "written": written, "object": object, "state": "STATE_OPEN"]))
         }
         let linked = Linked(try BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json([
-            "extensions": [["id": ["value": "youtube"], "name": "YouTube", "state": "STATE_READY", "update": "0.4.1"]],
-            "calls": [["id": ["value": "call_5"], "state": "STATE_LIVE", "members": [["value": "mem_1"], ["value": "mem_2"]]]],
-            "jobs": [["id": ["value": "job_9"], "kind": "youtube.upload", "state": "STATE_CANCELLED"]],
-            "approvals": [["id": ["value": "apr_4"], "summary": "Run deploy.sh", "state": "STATE_PENDING"]],
-            "needRecords": [["id": ["value": "workflows/canary/draft"], "title": "Canary's draft", "state": "STATE_BLOCKED"]],
-            "secrets": [["name": ["value": "github-token"], "shared": false]],
-            "machines": [["name": ["value": "nixos"], "online": false]],
-            "runs": [["id": ["value": "run_5611"], "state": "STATE_CANCELLING"]],
-            "projects": [["id": ["value": "proj_2"], "key": "OLD", "archived": true]]])))
+            "extensions": [["id": ["id": "youtube"], "name": "YouTube", "state": "STATE_READY", "update": "0.4.1"]],
+            "calls": [["id": ["id": "call_5"], "state": "STATE_LIVE", "members": [["id": "mem_1"], ["id": "mem_2"]]]],
+            "jobs": [["id": ["id": "job_9"], "kind": "youtube.upload", "state": "STATE_CANCELLED"]],
+            "approvals": [["id": ["id": "apr_4"], "summary": "Run deploy.sh", "state": "STATE_PENDING"]],
+            "needRecords": [["id": ["id": "workflows/canary/draft"], "title": "Canary's draft", "state": "STATE_BLOCKED"]],
+            "secrets": [["name": ["name": "github-token"], "shared": false]],
+            "machines": [["name": ["name": "nixos"], "online": false]],
+            "runs": [["id": ["id": "run_5611"], "state": "STATE_CANCELLING"]],
+            "projects": [["id": ["id": "proj_2"], "key": "OLD", "archived": true]]])))
         let refs = PostRefs.of([
-            try ref("youtube", ["extension": ["value": "youtube"]]),
-            try ref("call_5", ["call": ["value": "call_5"]]),
-            try ref("job_9", ["job": ["value": "job_9"]]),
-            try ref("apr_4", ["approval": ["value": "apr_4"]]),
-            try ref("the draft", ["needRecord": ["value": "workflows/canary/draft"]]),
-            try ref("github-token", ["secret": ["value": "github-token"]]),
-            try ref("nixos", ["machine": ["value": "nixos"]]),
-            try ref("run_5611", ["run": ["value": "run_5611"]]),
-            try ref("OLD", ["project": ["value": "proj_2"]]),
+            try ref("youtube", ["extension": ["id": "youtube"]]),
+            try ref("call_5", ["call": ["id": "call_5"]]),
+            try ref("job_9", ["job": ["id": "job_9"]]),
+            try ref("apr_4", ["approval": ["id": "apr_4"]]),
+            try ref("the draft", ["needRecord": ["id": "workflows/canary/draft"]]),
+            try ref("github-token", ["secret": ["name": "github-token"]]),
+            try ref("nixos", ["machine": ["name": "nixos"]]),
+            try ref("run_5611", ["run": ["id": "run_5611"]]),
+            try ref("OLD", ["project": ["id": "proj_2"]]),
         ], block: nil, linked: linked)
         XCTAssertEqual(refs.map(\.url.absoluteString), [
             "pointman://extension/youtube", "pointman://call/call_5", "pointman://job/job_9", "pointman://approval/apr_4",
@@ -589,7 +589,7 @@ final class RefCardsTests: XCTestCase {
     /// 404). Nothing goes to a real board.
     private static func model(answer: @escaping @Sendable (String) -> (Int, String)?) async throws -> AppModel {
         let api = API(baseURL: URL(string: "https://refcards-\(UUID().uuidString).invalid")!, token: "mb_refcards")
-        let me = #"{"me": {"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
+        let me = #"{"me": {"id": {"id": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
         let projects = Typed.string(["projects": ["VOICE", "AGC", "MB"].enumerated().map { i, key in
             Typed.project(10 + i, key: key, title: key)
         }])

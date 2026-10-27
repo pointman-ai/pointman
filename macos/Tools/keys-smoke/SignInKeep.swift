@@ -166,7 +166,7 @@ final class SignInCore: @unchecked Sendable {
             placeholder: "github_pat_…", needed: 0, signIn: true)]),
     ])]
     model.extensions = (try? BoardV1.decode(Components.Schemas.ListExtensionsResponse.self,
-                                            from: Data(#"{"extensions": [{"id": {"value": "github"}, "name": "GitHub", "version": "0.7.0"}]}"#.utf8)))
+                                            from: Data(#"{"extensions": [{"id": {"id": "github"}, "name": "GitHub", "version": "0.7.0"}]}"#.utf8)))
         .map(BoardV1.Extension.listed)
     let now = Date().timeIntervalSince1970
     let james = member(9, "james", "James Briggs", kind: "human")

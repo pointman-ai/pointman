@@ -576,7 +576,7 @@ struct BoardV1 {
             case .ok(let ok):
                 let page = try ok.body.json
                 return ((page.installations ?? []).map {
-                    GitHubInstallation(id: $0.id?.value ?? "", account: $0.account ?? "", accountKind: BoardV1.word($0.accountKind, "ACCOUNT_KIND_"),
+                    GitHubInstallation(id: $0.id?.id ?? "", account: $0.account ?? "", accountKind: BoardV1.word($0.accountKind, "ACCOUNT_KIND_"),
                                        repos: BoardV1.word($0.repos, "REPOS_") ?? "selected", suspended: $0.suspended ?? false)
                 }, page.page?.next)
             case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -599,7 +599,7 @@ struct BoardV1 {
             case .ok(let ok):
                 let page = try ok.body.json
                 return ((page.repos ?? []).map {
-                    GitHubRepo(account: $0.account ?? "", followedIn: ($0.followedIn ?? []).compactMap(\.value), isPrivate: $0._private ?? false,
+                    GitHubRepo(account: $0.account ?? "", followedIn: ($0.followedIn ?? []).compactMap(\.id), isPrivate: $0._private ?? false,
                                repo: $0.repo ?? "")
                 }, page.page?.next)
             case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -674,14 +674,14 @@ struct BoardV1 {
 
 extension BoardV1.App {
     init(_ a: Components.Schemas.App) {
-        self.init(id: a.id?.value ?? "", name: a.name ?? "", current: a.current ?? false, device: a.device ?? false,
+        self.init(id: a.id?.id ?? "", name: a.name ?? "", current: a.current ?? false, device: a.device ?? false,
                   lastUsedAt: BoardV1.seconds(a.lastUsedAt))
     }
 }
 
 extension BoardV1.GitHubFollow {
     init(_ f: Components.Schemas.GithubFollow) {
-        self.init(id: f.id?.value ?? "", channel: f.channel.value ?? "", repo: f.repo ?? "")
+        self.init(id: f.id?.id ?? "", channel: f.channel.id ?? "", repo: f.repo ?? "")
     }
 }
 
@@ -873,15 +873,15 @@ extension BoardV1.Agent {
     /// core's Agent; nil without a handle. Who edited it last comes from the response's members.
     init?(_ a: Components.Schemas.Agent?, linked: Linked) {
         guard let a, let handle = a.handle else { return nil }
-        self.init(id: a.id?.value ?? "", handle: handle, name: a.name ?? handle, description: a.description,
-                  machine: a.machine?.value, folder: a.folder, client: BoardV1.word(a.client, "CLIENT_"), model: a.model,
+        self.init(id: a.id?.id ?? "", handle: handle, name: a.name ?? handle, description: a.description,
+                  machine: a.machine?.name, folder: a.folder, client: BoardV1.word(a.client, "CLIENT_"), model: a.model,
                   mcp: BoardV1.word(a.tools, "TOOLS_"), resident: a.resident,
                   limits: a.limits.map { l in
                       BoardV1.AgentLimits(maxBudgetUsd: l.maxBudgetUsd, maxMinutes: BoardV1.minutes(l.maxDuration),
                                           maxRunsPerHour: l.maxRunsPerHour.map(Double.init))
                   },
-                  behaviors: a.behaviors?.compactMap(\.value), mcpServers: a.mcpServers, permissions: a.permissions,
-                  profile: a.profile?.value, notes: a.notes, voice: a.voice, voiceSpeed: a.voiceSpeed,
+                  behaviors: a.behaviors?.compactMap(\.id), mcpServers: a.mcpServers, permissions: a.permissions,
+                  profile: a.profile?.id, notes: a.notes, voice: a.voice, voiceSpeed: a.voiceSpeed,
                   source: BoardV1.word(a.source, "SOURCE_"), updatedAt: a.updatedAt,
                   updatedBy: linked.member(a.updatedBy)?.handle, wakes: a.wakes)
     }
@@ -946,13 +946,13 @@ extension BoardV1 {
 
 extension BoardV1.Me {
     init(_ m: Components.Schemas.Me) {
-        self.init(id: m.id?.value ?? "", handle: m.handle ?? "", name: m.name ?? "", kind: BoardV1.word(m.kind, "KIND_") ?? "person",
+        self.init(id: m.id?.id ?? "", handle: m.handle ?? "", name: m.name ?? "", kind: BoardV1.word(m.kind, "KIND_") ?? "person",
                   description: m.description, avatarUrl: m.avatarUrl, workspaces: (m.workspaces ?? []).map(BoardV1.Workspace.init))
     }
 }
 
 extension BoardV1.Workspace {
     init(_ w: Components.Schemas.Workspace) {
-        self.init(id: w.id?.value ?? "", name: w.name ?? "", role: BoardV1.word(w.role, "ROLE_") ?? "member", slug: w.slug ?? "")
+        self.init(id: w.id?.id ?? "", name: w.name ?? "", role: BoardV1.word(w.role, "ROLE_") ?? "member", slug: w.slug ?? "")
     }
 }

@@ -208,9 +208,9 @@ import SwiftUI
         let asked = groupSent.frames.last
         let event = asked.flatMap(paneEvent)
         check("trace: ↩ on the second machine's span asks that machine's pane, with its own ids",
-              onRun?.hasPrefix("nixos/r:") == true && asked?.pane?.id?.value == "pane_nix" && event?["kind"] as? String == "open"
+              onRun?.hasPrefix("nixos/r:") == true && asked?.pane?.id?.id == "pane_nix" && event?["kind"] as? String == "open"
                 && event?["block"] as? String == "tr" && (event?["span"] as? String).map { "nixos/" + $0 } == onRun,
-              "on \(onRun ?? "none"), sent to \(asked?.pane?.id?.value ?? "nothing"): \(event ?? [:])")
+              "on \(onRun ?? "none"), sent to \(asked?.pane?.id?.id ?? "nothing"): \(event ?? [:])")
     }
 
     window.orderOut(nil)

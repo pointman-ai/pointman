@@ -32,7 +32,7 @@ struct ItemRef: Hashable, Codable {
 
     /// Someone a typed answer names, by their summary in its Linked: their handle, their profile, their picture. One it
     /// has no summary for has left the workspace.
-    init(member: Components.Schemas.MemberId, _ linked: Linked) {
+    init(member: Components.Schemas.MemberRef, _ linked: Linked) {
         id = member.value ?? ""
         guard let s = linked.member(member), let handle = s.handle else {
             state = .missing
@@ -61,12 +61,12 @@ struct ItemRef: Hashable, Codable {
         state = ProjectsModel.closed(BoardV1.word(category, "CATEGORY_") ?? "") ? .done : .open
     }
 
-    init(task: Components.Schemas.TaskId, _ linked: Linked) {
+    init(task: Components.Schemas.TaskRef, _ linked: Linked) {
         let s = linked.task(task)
         self.init(item: task.number ?? 0, ref: s?.ref, title: s?.title, category: s?.state?.category, linked: s != nil)
     }
 
-    init(epic: Components.Schemas.EpicId, _ linked: Linked) {
+    init(epic: Components.Schemas.EpicRef, _ linked: Linked) {
         let s = linked.epic(epic)
         self.init(item: epic.number ?? 0, ref: s?.ref, title: s?.title, category: s?.state?.category, linked: s != nil)
     }

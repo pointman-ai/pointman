@@ -111,7 +111,7 @@ extension BoardEvent {
     /// A typed event as the apps act on it, with the page's Linked; nil for one without an id, or of a kind this app
     /// doesn't know.
     init?(_ e: TypedEvent, linked: Linked) {
-        guard let cursor = e.id?.value, let type = Self.kind(of: e) else { return nil }
+        guard let cursor = e.id?.id, let type = Self.kind(of: e) else { return nil }
         let held = (e.threadArchived?.thread ?? e.threadRestored?.thread).flatMap { V1Models.thread($0, linked: linked) }   // MB-638
         let call = (e.callStarted?.call ?? e.callUpdated?.call ?? e.callEnded?.call).flatMap(CallState.init)   // VOICE-16
         self.init(type: type, cursor: cursor, channel: e.channel?.number ?? held?.channelId,
@@ -182,7 +182,7 @@ extension BoardEvent {
         if let p = e.layoutUpdated { layout = p.layout.map { PaneLayout($0, linked: linked) } }
         if let p = e.configUpdated { config = p.config.map { AppConfig($0, linked: linked) } }
         if let p = e.paneControlled {
-            paneControl = PaneControl(machine: p.machine?.value, pane: p.pane?.value, ext: p._extension?.value,
+            paneControl = PaneControl(machine: p.machine?.name, pane: p.pane?.id, ext: p._extension?.id,
                                       person: linked.member(p.by)?.handle, device: p.device, until: BoardV1.seconds(p.until))
         }
     }

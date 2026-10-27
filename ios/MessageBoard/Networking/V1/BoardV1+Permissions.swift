@@ -72,8 +72,8 @@ extension BoardV1 {
 extension V1Models {
     /// A permission request from the typed calls: who asked and who decided by handle, its list as the file's key.
     static func permission(_ p: Components.Schemas.Permission, linked: Linked) -> PermissionRequest? {
-        guard let id = p.id?.value else { return nil }
-        return PermissionRequest(id: id, rule: p.rule ?? "", list: BoardV1.permissionList(p.list) ?? "", machine: p.machine?.value ?? "",
+        guard let id = p.id?.id else { return nil }
+        return PermissionRequest(id: id, rule: p.rule ?? "", list: BoardV1.permissionList(p.list) ?? "", machine: p.machine?.name ?? "",
                                  file: p.file ?? "", why: p.why, askedBy: linked.member(p.askedBy)?.handle,
                                  state: BoardV1.word(p.state, "STATE_") ?? "", decidedBy: linked.member(p.decidedBy)?.handle,
                                  device: p.device, result: p.result)

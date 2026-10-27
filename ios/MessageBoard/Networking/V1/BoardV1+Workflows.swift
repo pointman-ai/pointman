@@ -152,7 +152,7 @@ extension BoardV1.WorkflowListed {
         self.init(name: w.name ?? "", title: w.title ?? "", on: w.on ?? false, trigger: BoardV1.word(w.trigger, "WORKFLOW_TRIGGER_KIND_") ?? "",
                   revision: Int(w.revision ?? 0), liveRevision: w.liveRevision.map(Int.init), lastRun: BoardV1.word(w.lastRun, "STATE_"),
                   lastRunAt: BoardV1.seconds(w.lastRunAt), hasSecret: w.hasSecret ?? false, rejectedRevision: w.rejectedRevision.map(Int.init),
-                  id: w.id?.value)
+                  id: w.id?.id)
     }
 }
 

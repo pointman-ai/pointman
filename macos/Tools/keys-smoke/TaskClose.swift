@@ -56,7 +56,7 @@ final class TaskCloseCore: @unchecked Sendable {
         let n = named.flatMap { Int($0.split(separator: ":")[0].replacingOccurrences(of: "task_", with: "").replacingOccurrences(of: "PFE-", with: "")) }
         let notFound = (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+            return (200, Data(#"{"me": {"id": {"id": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         switch (method, verb) {
         case ("GET", nil) where bare == TypedJSON.path("/projects") && path.contains("archived=true"):
@@ -168,7 +168,7 @@ private struct TaskCloseTransport: ClientTransport {
     for _ in 0..<20 where card(13)?.category != "done" || changes().isEmpty { await settle(0.25) }
     await settle(0.6)
     check("⌥⌘X closes the selected card as not needed: one move to done, outcome not_planned, \"Not needed\" on its card",
-          changes() == [#"POST \#(TypedJSON.path("/tasks/task_13:transition")) {"outcome":"OUTCOME_NOT_PLANNED","task":{"id":{"value":"task_13"}},"to":"done"}"#]
+          changes() == [#"POST \#(TypedJSON.path("/tasks/task_13:transition")) {"outcome":"OUTCOME_NOT_PLANNED","task":{"id":{"id": "task_13"}},"to":"done"}"#]
           && card(13).flatMap(ProjectsModel.outcome) == "Not needed" && projects.lastMove?.text == "PFE-13 closed: not needed"
           && !MacActions(model: model, nav: nav).can("task.close_not_needed"), said())
     await shoot("not-needed")
@@ -193,7 +193,7 @@ private struct TaskCloseTransport: ClientTransport {
     for _ in 0..<20 where card(14)?.category != "done" { await settle(0.25) }
     await settle(0.8)
     check("typing 12 and Return closes it as a duplicate of PFE-12: duplicate_of sent, \"Duplicate of PFE-12\" on its card",
-          changes().last == #"POST \#(TypedJSON.path("/tasks/task_14:transition")) {"duplicateOf":{"ref":"PFE-12"},"outcome":"OUTCOME_DUPLICATE","task":{"id":{"value":"task_14"}},"to":"done"}"#
+          changes().last == #"POST \#(TypedJSON.path("/tasks/task_14:transition")) {"duplicateOf":{"ref":"PFE-12"},"outcome":"OUTCOME_DUPLICATE","task":{"id":{"id": "task_14"}},"to":"done"}"#
           && card(14)?.duplicateKeys == ["PFE-12"] && card(14).flatMap(ProjectsModel.outcome) == "Duplicate of PFE-12"
           && window.attachedSheet == nil, said())
     await shoot("duplicate")
@@ -253,7 +253,7 @@ private struct TaskCloseTransport: ClientTransport {
     for _ in 0..<20 where card(15)?.category != "done" { await settle(0.25) }
     await settle(0.6)
     check("its Close as › Done closes it as done (outcome completed)",
-          changes().last == #"POST \#(TypedJSON.path("/tasks/task_15:transition")) {"outcome":"OUTCOME_COMPLETED","task":{"id":{"value":"task_15"}},"to":"done"}"#
+          changes().last == #"POST \#(TypedJSON.path("/tasks/task_15:transition")) {"outcome":"OUTCOME_COMPLETED","task":{"id":{"id": "task_15"}},"to":"done"}"#
           && card(15)?.category == "done", said())
     await shoot("done")
 

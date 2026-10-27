@@ -17,13 +17,13 @@ extension Components {
             /// The record.
             ///
             /// - Remark: Generated from `#/components/schemas/AcknowledgeNeedRecordRequest/record`.
-            internal var record: Components.Schemas.NeedRecordId
+            internal var record: Components.Schemas.NeedRecordRef
             /// The version you were shown: a newer one shows again.
             ///
             /// - Remark: Generated from `#/components/schemas/AcknowledgeNeedRecordRequest/version`.
             internal var version: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AcknowledgeNeedRecordRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `AcknowledgeNeedRecordRequest`.
             ///
             /// - Parameters:
@@ -31,9 +31,9 @@ extension Components {
             ///   - version: The version you were shown: a newer one shows again.
             ///   - workspace:
             internal init(
-                record: Components.Schemas.NeedRecordId,
+                record: Components.Schemas.NeedRecordRef,
                 version: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.record = record
                 self.version = version
@@ -54,7 +54,7 @@ extension Components {
             /// The behaviours it's been given (extensions' ids): its node adds them to each wake's prompt.
             ///
             /// - Remark: Generated from `#/components/schemas/Agent/behaviors`.
-            internal var behaviors: [Components.Schemas.ExtensionId]?
+            internal var behaviors: [Components.Schemas.ExtensionRef]?
             /// The client it runs on.
             ///
             /// - Remark: Generated from `#/components/schemas/Agent/client`.
@@ -70,7 +70,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Agent/handle`.
             internal var handle: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Agent/id`.
-            internal var id: Components.Schemas.MemberId?
+            internal var id: Swift.String?
             /// When its node stops a run.
             ///
             /// - Remark: Generated from `#/components/schemas/Agent/limits`.
@@ -78,7 +78,7 @@ extension Components {
             /// The machine whose node runs it.
             ///
             /// - Remark: Generated from `#/components/schemas/Agent/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// The MCP servers and claude.ai connectors it's been given, by name.
             ///
             /// - Remark: Generated from `#/components/schemas/Agent/mcpServers`.
@@ -100,7 +100,7 @@ extension Components {
             /// The agent profile it's from (an extension's id): its node adds the profile's persona to each run.
             ///
             /// - Remark: Generated from `#/components/schemas/Agent/profile`.
-            internal var profile: Components.Schemas.ExtensionId?
+            internal var profile: Components.Schemas.ExtensionRef?
             /// It lives in an open session in its node, instead of a run per wake.
             ///
             /// - Remark: Generated from `#/components/schemas/Agent/resident`.
@@ -118,7 +118,7 @@ extension Components {
             /// Who last changed its settings; unset when they were imported.
             ///
             /// - Remark: Generated from `#/components/schemas/Agent/updatedBy`.
-            internal var updatedBy: Components.Schemas.MemberId?
+            internal var updatedBy: Components.Schemas.MemberRef?
             /// Its voice in calls: the voice engine's id (af_heart). No two agents in a workspace share one.
             ///
             /// - Remark: Generated from `#/components/schemas/Agent/voice`.
@@ -157,25 +157,25 @@ extension Components {
             ///   - voiceSpeed: How fast it speaks in calls, 0.5 to 2 (1: as the engine speaks).
             ///   - wakes: A node wakes it when it's mentioned.
             internal init(
-                behaviors: [Components.Schemas.ExtensionId]? = nil,
+                behaviors: [Components.Schemas.ExtensionRef]? = nil,
                 client: Components.Schemas.Client? = nil,
                 description: Swift.String? = nil,
                 folder: Swift.String? = nil,
                 handle: Swift.String? = nil,
-                id: Components.Schemas.MemberId? = nil,
+                id: Swift.String? = nil,
                 limits: Components.Schemas.AgentLimits? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 mcpServers: [Swift.String]? = nil,
                 model: Swift.String? = nil,
                 name: Swift.String? = nil,
                 notes: Swift.String? = nil,
                 permissions: [Swift.String]? = nil,
-                profile: Components.Schemas.ExtensionId? = nil,
+                profile: Components.Schemas.ExtensionRef? = nil,
                 resident: Swift.Bool? = nil,
                 source: Components.Schemas.AgentSource? = nil,
                 tools: Components.Schemas.AgentTools? = nil,
                 updatedAt: Foundation.Date? = nil,
-                updatedBy: Components.Schemas.MemberId? = nil,
+                updatedBy: Components.Schemas.MemberRef? = nil,
                 voice: Swift.String? = nil,
                 voiceSpeed: Swift.Double? = nil,
                 wakes: Swift.Bool? = nil
@@ -300,43 +300,43 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/AgentPromptParams`.
         internal struct AgentPromptParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AgentPromptParams/agent`.
+            internal var agent: Components.Schemas.MemberRef
             /// - Remark: Generated from `#/components/schemas/AgentPromptParams/eyes`.
-            internal var eyes: Components.Schemas.PostId?
-            /// - Remark: Generated from `#/components/schemas/AgentPromptParams/handle`.
-            internal var handle: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/AgentPromptParams/runId`.
-            internal var runId: Components.Schemas.RunId?
+            internal var eyes: Components.Schemas.PostRef?
+            /// - Remark: Generated from `#/components/schemas/AgentPromptParams/run`.
+            internal var run: Components.Schemas.RunRef?
             /// - Remark: Generated from `#/components/schemas/AgentPromptParams/text`.
             internal var text: Swift.String?
             /// After it ends (as agent.wake's).
             ///
             /// - Remark: Generated from `#/components/schemas/AgentPromptParams/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `AgentPromptParams`.
             ///
             /// - Parameters:
+            ///   - agent:
             ///   - eyes:
-            ///   - handle:
-            ///   - runId:
+            ///   - run:
             ///   - text:
             ///   - thread: After it ends (as agent.wake's).
             internal init(
-                eyes: Components.Schemas.PostId? = nil,
-                handle: Swift.String? = nil,
-                runId: Components.Schemas.RunId? = nil,
+                agent: Components.Schemas.MemberRef,
+                eyes: Components.Schemas.PostRef? = nil,
+                run: Components.Schemas.RunRef? = nil,
                 text: Swift.String? = nil,
-                thread: Components.Schemas.ThreadId? = nil
+                thread: Components.Schemas.ThreadRef? = nil
             ) {
+                self.agent = agent
                 self.eyes = eyes
-                self.handle = handle
-                self.runId = runId
+                self.run = run
                 self.text = text
                 self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
+                case agent
                 case eyes
-                case handle
-                case runId
+                case run
                 case text
                 case thread
             }
@@ -373,7 +373,7 @@ extension Components {
             /// The agent.
             ///
             /// - Remark: Generated from `#/components/schemas/AgentSession/agent`.
-            internal var agent: Components.Schemas.MemberId?
+            internal var agent: Components.Schemas.MemberRef?
             /// Its folder there: the registry's, else its member's, else as its machine reports it.
             ///
             /// - Remark: Generated from `#/components/schemas/AgentSession/folder`.
@@ -381,7 +381,7 @@ extension Components {
             /// The machine it runs on: the registry's, else its member's, else where its machine reports it.
             ///
             /// - Remark: Generated from `#/components/schemas/AgentSession/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// That session is open now (unset with no session).
             ///
             /// - Remark: Generated from `#/components/schemas/AgentSession/open`.
@@ -389,7 +389,7 @@ extension Components {
             /// The agent it's a session of, when it's a session's own member.
             ///
             /// - Remark: Generated from `#/components/schemas/AgentSession/parent`.
-            internal var parent: Components.Schemas.MemberId?
+            internal var parent: Components.Schemas.MemberRef?
             /// Its session: its member's own, else the one core keeps for it, else its newest run's.
             ///
             /// - Remark: Generated from `#/components/schemas/AgentSession/sessionId`.
@@ -404,11 +404,11 @@ extension Components {
             ///   - parent: The agent it's a session of, when it's a session's own member.
             ///   - sessionId: Its session: its member's own, else the one core keeps for it, else its newest run's.
             internal init(
-                agent: Components.Schemas.MemberId? = nil,
+                agent: Components.Schemas.MemberRef? = nil,
                 folder: Swift.String? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 open: Swift.Bool? = nil,
-                parent: Components.Schemas.MemberId? = nil,
+                parent: Components.Schemas.MemberRef? = nil,
                 sessionId: Swift.String? = nil
             ) {
                 self.agent = agent
@@ -435,17 +435,17 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/AgentStopParams`.
         internal struct AgentStopParams: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/AgentStopParams/handle`.
-            internal var handle: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentStopParams/agent`.
+            internal var agent: Components.Schemas.MemberRef
             /// Creates a new `AgentStopParams`.
             ///
             /// - Parameters:
-            ///   - handle:
-            internal init(handle: Swift.String? = nil) {
-                self.handle = handle
+            ///   - agent:
+            internal init(agent: Components.Schemas.MemberRef) {
+                self.agent = agent
             }
             internal enum CodingKeys: String, CodingKey {
-                case handle
+                case agent
             }
         }
         /// An empty object.
@@ -460,12 +460,14 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/AgentWakeParams`.
         internal struct AgentWakeParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/agent`.
+            internal var agent: Components.Schemas.MemberRef
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/allowedTools`.
             internal var allowedTools: [Swift.String]?
             /// Its behaviours (extension ids).
             ///
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/behaviors`.
-            internal var behaviors: [Swift.String]?
+            internal var behaviors: [Components.Schemas.ExtensionRef]?
             /// Its client: claude, codex, or one a manifest adds (client.install).
             ///
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/client`.
@@ -473,11 +475,9 @@ extension Components {
             /// After it ends, core keeps the post it put 👀 on.
             ///
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/eyes`.
-            internal var eyes: Components.Schemas.PostId?
+            internal var eyes: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/folder`.
             internal var folder: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/handle`.
-            internal var handle: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/mcp`.
             internal var mcp: Components.Schemas.AgentTools?
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/mcpRecords`.
@@ -501,30 +501,30 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/permissions`.
             internal var permissions: [Swift.String]?
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/profile`.
-            internal var profile: Swift.String?
+            internal var profile: Components.Schemas.ExtensionRef?
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/prompt`.
             internal var prompt: Swift.String?
             /// A resident session kept between wakes; false: one `claude -p` run.
             ///
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/resident`.
             internal var resident: Swift.Bool?
-            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/runId`.
-            internal var runId: Components.Schemas.RunId
+            /// - Remark: Generated from `#/components/schemas/AgentWakeParams/run`.
+            internal var run: Components.Schemas.RunRef
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/session`.
             internal var session: Components.Schemas.AgentWakeParamsSession?
             /// The thread the posts are in: its first post.
             ///
             /// - Remark: Generated from `#/components/schemas/AgentWakeParams/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `AgentWakeParams`.
             ///
             /// - Parameters:
+            ///   - agent:
             ///   - allowedTools:
             ///   - behaviors: Its behaviours (extension ids).
             ///   - client: Its client: claude, codex, or one a manifest adds (client.install).
             ///   - eyes: After it ends, core keeps the post it put 👀 on.
             ///   - folder:
-            ///   - handle:
             ///   - mcp:
             ///   - mcpRecords:
             ///   - mcpServers: claude.ai connectors it may use.
@@ -536,16 +536,16 @@ extension Components {
             ///   - profile:
             ///   - prompt:
             ///   - resident: A resident session kept between wakes; false: one `claude -p` run.
-            ///   - runId:
+            ///   - run:
             ///   - session:
             ///   - thread: The thread the posts are in: its first post.
             internal init(
+                agent: Components.Schemas.MemberRef,
                 allowedTools: [Swift.String]? = nil,
-                behaviors: [Swift.String]? = nil,
+                behaviors: [Components.Schemas.ExtensionRef]? = nil,
                 client: Swift.String? = nil,
-                eyes: Components.Schemas.PostId? = nil,
+                eyes: Components.Schemas.PostRef? = nil,
                 folder: Swift.String? = nil,
-                handle: Swift.String? = nil,
                 mcp: Components.Schemas.AgentTools? = nil,
                 mcpRecords: [Components.Schemas.McpRecord]? = nil,
                 mcpServers: [Swift.String]? = nil,
@@ -554,19 +554,19 @@ extension Components {
                 notes: Swift.String? = nil,
                 permissionMode: Swift.String? = nil,
                 permissions: [Swift.String]? = nil,
-                profile: Swift.String? = nil,
+                profile: Components.Schemas.ExtensionRef? = nil,
                 prompt: Swift.String? = nil,
                 resident: Swift.Bool? = nil,
-                runId: Components.Schemas.RunId,
+                run: Components.Schemas.RunRef,
                 session: Components.Schemas.AgentWakeParamsSession? = nil,
-                thread: Components.Schemas.ThreadId? = nil
+                thread: Components.Schemas.ThreadRef? = nil
             ) {
+                self.agent = agent
                 self.allowedTools = allowedTools
                 self.behaviors = behaviors
                 self.client = client
                 self.eyes = eyes
                 self.folder = folder
-                self.handle = handle
                 self.mcp = mcp
                 self.mcpRecords = mcpRecords
                 self.mcpServers = mcpServers
@@ -578,17 +578,17 @@ extension Components {
                 self.profile = profile
                 self.prompt = prompt
                 self.resident = resident
-                self.runId = runId
+                self.run = run
                 self.session = session
                 self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
+                case agent
                 case allowedTools
                 case behaviors
                 case client
                 case eyes
                 case folder
-                case handle
                 case mcp
                 case mcpRecords
                 case mcpServers
@@ -600,7 +600,7 @@ extension Components {
                 case profile
                 case prompt
                 case resident
-                case runId
+                case run
                 case session
                 case thread
             }
@@ -639,7 +639,7 @@ extension Components {
             /// The run already going that took the posts.
             ///
             /// - Remark: Generated from `#/components/schemas/AgentWakeResult/intoRun`.
-            internal var intoRun: Components.Schemas.RunId?
+            internal var intoRun: Components.Schemas.RunRef?
             /// The tmux pane of a resident session.
             ///
             /// - Remark: Generated from `#/components/schemas/AgentWakeResult/pane`.
@@ -660,7 +660,7 @@ extension Components {
             ///   - pid: A `claude -p` run's process.
             ///   - state: The session's state: working, idle, blocked.
             internal init(
-                intoRun: Components.Schemas.RunId? = nil,
+                intoRun: Components.Schemas.RunRef? = nil,
                 pane: Swift.String? = nil,
                 pid: Swift.String? = nil,
                 state: Swift.String? = nil
@@ -681,26 +681,26 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/AgentsMoveParams`.
         internal struct AgentsMoveParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/agent`.
+            internal var agent: Components.Schemas.MemberRef
             /// Back: the job that failed to take it in.
             ///
             /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/backFrom`.
-            internal var backFrom: Components.Schemas.JobId?
+            internal var backFrom: Components.Schemas.JobRef?
             /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/conversation`.
             internal var conversation: Components.Schemas.Conversation?
             /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/dryRun`.
             internal var dryRun: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/folder`.
             internal var folder: Swift.String?
-            /// In: the machine it comes from, its conversation offered there, and its folder and home there.
-            ///
-            /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/from`.
-            internal var from: Components.Schemas.MachineId?
             /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/fromFolder`.
             internal var fromFolder: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/fromHome`.
             internal var fromHome: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/handle`.
-            internal var handle: Swift.String?
+            /// In: the machine it comes from, its conversation offered there, and its folder and home there.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/fromMachine`.
+            internal var fromMachine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/mcp`.
             internal var mcp: Components.Schemas.AgentTools?
             /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/mcpRecords`.
@@ -718,7 +718,7 @@ extension Components {
             /// Out: the machine it goes to, its approved key, and the folder there.
             ///
             /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/to`.
-            internal var to: Components.Schemas.MachineId?
+            internal var to: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/toFolder`.
             internal var toFolder: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AgentsMoveParams/toKey`.
@@ -726,14 +726,14 @@ extension Components {
             /// Creates a new `AgentsMoveParams`.
             ///
             /// - Parameters:
+            ///   - agent:
             ///   - backFrom: Back: the job that failed to take it in.
             ///   - conversation:
             ///   - dryRun:
             ///   - folder:
-            ///   - from: In: the machine it comes from, its conversation offered there, and its folder and home there.
             ///   - fromFolder:
             ///   - fromHome:
-            ///   - handle:
+            ///   - fromMachine: In: the machine it comes from, its conversation offered there, and its folder and home there.
             ///   - mcp:
             ///   - mcpRecords:
             ///   - mcpServers:
@@ -745,14 +745,14 @@ extension Components {
             ///   - toFolder:
             ///   - toKey:
             internal init(
-                backFrom: Components.Schemas.JobId? = nil,
+                agent: Components.Schemas.MemberRef,
+                backFrom: Components.Schemas.JobRef? = nil,
                 conversation: Components.Schemas.Conversation? = nil,
                 dryRun: Swift.Bool? = nil,
                 folder: Swift.String? = nil,
-                from: Components.Schemas.MachineId? = nil,
                 fromFolder: Swift.String? = nil,
                 fromHome: Swift.String? = nil,
-                handle: Swift.String? = nil,
+                fromMachine: Components.Schemas.MachineRef? = nil,
                 mcp: Components.Schemas.AgentTools? = nil,
                 mcpRecords: [Components.Schemas.McpRecord]? = nil,
                 mcpServers: [Swift.String]? = nil,
@@ -760,18 +760,18 @@ extension Components {
                 permissions: [Swift.String]? = nil,
                 sessionId: Swift.String? = nil,
                 signed: Components.Schemas.Signed? = nil,
-                to: Components.Schemas.MachineId? = nil,
+                to: Components.Schemas.MachineRef? = nil,
                 toFolder: Swift.String? = nil,
                 toKey: Swift.String? = nil
             ) {
+                self.agent = agent
                 self.backFrom = backFrom
                 self.conversation = conversation
                 self.dryRun = dryRun
                 self.folder = folder
-                self.from = from
                 self.fromFolder = fromFolder
                 self.fromHome = fromHome
-                self.handle = handle
+                self.fromMachine = fromMachine
                 self.mcp = mcp
                 self.mcpRecords = mcpRecords
                 self.mcpServers = mcpServers
@@ -784,14 +784,14 @@ extension Components {
                 self.toKey = toKey
             }
             internal enum CodingKeys: String, CodingKey {
+                case agent
                 case backFrom
                 case conversation
                 case dryRun
                 case folder
-                case from
                 case fromFolder
                 case fromHome
-                case handle
+                case fromMachine
                 case mcp
                 case mcpRecords
                 case mcpServers
@@ -815,13 +815,13 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/AgentsMoveResult/lives`.
             internal var lives: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/AgentsMoveResult/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/AgentsMoveResult/newPane`.
             internal var newPane: Swift.String?
             /// Core's: the job that takes it in.
             ///
             /// - Remark: Generated from `#/components/schemas/AgentsMoveResult/next`.
-            internal var next: Components.Schemas.JobId?
+            internal var next: Components.Schemas.JobRef?
             /// - Remark: Generated from `#/components/schemas/AgentsMoveResult/offer`.
             internal var offer: Components.Schemas.AgentsMoveResultOffer?
             /// - Remark: Generated from `#/components/schemas/AgentsMoveResult/pid`.
@@ -857,9 +857,9 @@ extension Components {
                 folder: Swift.String? = nil,
                 home: Swift.String? = nil,
                 lives: Swift.Bool? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 newPane: Swift.String? = nil,
-                next: Components.Schemas.JobId? = nil,
+                next: Components.Schemas.JobRef? = nil,
                 offer: Components.Schemas.AgentsMoveResultOffer? = nil,
                 pid: Swift.String? = nil,
                 sealed: Swift.String? = nil,
@@ -928,6 +928,8 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/AgentsRegisterParams`.
         internal struct AgentsRegisterParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AgentsRegisterParams/agents`.
+            internal var agents: [Components.Schemas.MemberRef]
             /// Each one's folder, by handle.
             ///
             /// - Remark: Generated from `#/components/schemas/AgentsRegisterParams/folders`.
@@ -952,23 +954,21 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AgentsRegisterParams/folders`.
             internal var folders: Components.Schemas.AgentsRegisterParams.FoldersPayload?
-            /// - Remark: Generated from `#/components/schemas/AgentsRegisterParams/handles`.
-            internal var handles: [Swift.String]
             /// Creates a new `AgentsRegisterParams`.
             ///
             /// - Parameters:
+            ///   - agents:
             ///   - folders: Each one's folder, by handle.
-            ///   - handles:
             internal init(
-                folders: Components.Schemas.AgentsRegisterParams.FoldersPayload? = nil,
-                handles: [Swift.String]
+                agents: [Components.Schemas.MemberRef],
+                folders: Components.Schemas.AgentsRegisterParams.FoldersPayload? = nil
             ) {
+                self.agents = agents
                 self.folders = folders
-                self.handles = handles
             }
             internal enum CodingKeys: String, CodingKey {
+                case agents
                 case folders
-                case handles
             }
         }
         /// - Remark: Generated from `#/components/schemas/AgentsRegisterParamsFoldersEntry`.
@@ -1071,13 +1071,13 @@ extension Components {
             /// The decision: the post that asks it.
             ///
             /// - Remark: Generated from `#/components/schemas/AnswerDecisionRequest/decision`.
-            internal var decision: Components.Schemas.PostId
+            internal var decision: Components.Schemas.PostRef
             /// Or your answer in your own words.
             ///
             /// - Remark: Generated from `#/components/schemas/AnswerDecisionRequest/text`.
             internal var text: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AnswerDecisionRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `AnswerDecisionRequest`.
             ///
             /// - Parameters:
@@ -1087,9 +1087,9 @@ extension Components {
             ///   - workspace:
             internal init(
                 choice: Swift.Int32? = nil,
-                decision: Components.Schemas.PostId,
+                decision: Components.Schemas.PostRef,
                 text: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.choice = choice
                 self.decision = decision
@@ -1145,13 +1145,13 @@ extension Components {
             /// The question.
             ///
             /// - Remark: Generated from `#/components/schemas/AnswerQuestionRequest/question`.
-            internal var question: Components.Schemas.QuestionId
+            internal var question: Components.Schemas.QuestionRef
             /// Signed by your device: op "session.answer", question, pane and key.
             ///
             /// - Remark: Generated from `#/components/schemas/AnswerQuestionRequest/signed`.
             internal var signed: Components.Schemas.Signed?
             /// - Remark: Generated from `#/components/schemas/AnswerQuestionRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `AnswerQuestionRequest`.
             ///
             /// - Parameters:
@@ -1161,9 +1161,9 @@ extension Components {
             ///   - workspace:
             internal init(
                 key: Swift.String? = nil,
-                question: Components.Schemas.QuestionId,
+                question: Components.Schemas.QuestionRef,
                 signed: Components.Schemas.Signed? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.key = key
                 self.question = question
@@ -1209,9 +1209,9 @@ extension Components {
             /// The sign-in.
             ///
             /// - Remark: Generated from `#/components/schemas/AnswerSignInRequest/signIn`.
-            internal var signIn: Components.Schemas.SignInId
+            internal var signIn: Components.Schemas.SignInRef
             /// - Remark: Generated from `#/components/schemas/AnswerSignInRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `AnswerSignInRequest`.
             ///
             /// - Parameters:
@@ -1220,8 +1220,8 @@ extension Components {
             ///   - workspace:
             internal init(
                 code: Swift.String? = nil,
-                signIn: Components.Schemas.SignInId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                signIn: Components.Schemas.SignInRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.code = code
                 self.signIn = signIn
@@ -1320,7 +1320,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/App/device`.
             internal var device: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/App/id`.
-            internal var id: Components.Schemas.AppId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/App/lastUsedAt`.
             internal var lastUsedAt: Foundation.Date?
             /// What it's called, as Settings › Apps shows it.
@@ -1340,7 +1340,7 @@ extension Components {
                 createdAt: Foundation.Date? = nil,
                 current: Swift.Bool? = nil,
                 device: Swift.Bool? = nil,
-                id: Components.Schemas.AppId? = nil,
+                id: Swift.String? = nil,
                 lastUsedAt: Foundation.Date? = nil,
                 name: Swift.String? = nil
             ) {
@@ -1367,7 +1367,7 @@ extension Components {
             /// The last event it applied: events come from after it. Unset: from now.
             ///
             /// - Remark: Generated from `#/components/schemas/AppHelloFrame/after`.
-            internal var after: Components.Schemas.EventId?
+            internal var after: Components.Schemas.EventRef?
             /// Which app, like iPhone. Core keeps 64 characters.
             ///
             /// - Remark: Generated from `#/components/schemas/AppHelloFrame/app`.
@@ -1384,7 +1384,7 @@ extension Components {
             ///   - _protocol:
             ///   - version:
             internal init(
-                after: Components.Schemas.EventId? = nil,
+                after: Components.Schemas.EventRef? = nil,
                 app: Swift.String? = nil,
                 _protocol: Swift.Int64? = nil,
                 version: Swift.String? = nil
@@ -1403,19 +1403,21 @@ extension Components {
         }
         /// An app signed in on a device.
         ///
-        /// - Remark: Generated from `#/components/schemas/AppId`.
-        internal struct AppId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/AppId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `AppId`.
+        /// - Remark: Generated from `#/components/schemas/AppRef`.
+        internal struct AppRef: Codable, Hashable, Sendable {
+            /// Core's id: app_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AppRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `AppRef`.
             ///
             /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
+            ///   - id: Core's id: app_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
             }
             internal enum CodingKeys: String, CodingKey {
-                case value
+                case id
             }
         }
         /// - Remark: Generated from `#/components/schemas/AppWelcomeFrame`.
@@ -1427,7 +1429,7 @@ extension Components {
             /// Where its events start: the newest when its hello named none.
             ///
             /// - Remark: Generated from `#/components/schemas/AppWelcomeFrame/cursor`.
-            internal var cursor: Components.Schemas.EventId?
+            internal var cursor: Components.Schemas.EventRef?
             /// This core keeps a shell open while no app looks, for its app to reattach.
             ///
             /// - Remark: Generated from `#/components/schemas/AppWelcomeFrame/keepsShells`.
@@ -1448,7 +1450,7 @@ extension Components {
             internal init(
                 app: Swift.String? = nil,
                 core: Swift.String? = nil,
-                cursor: Components.Schemas.EventId? = nil,
+                cursor: Components.Schemas.EventRef? = nil,
                 keepsShells: Swift.Bool? = nil,
                 ping: Swift.String? = nil,
                 _protocol: Swift.Int64? = nil
@@ -1476,9 +1478,9 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/AppendRunEventsRequest/events`.
             internal var events: [Components.Schemas.RunEvent]
             /// - Remark: Generated from `#/components/schemas/AppendRunEventsRequest/run`.
-            internal var run: Components.Schemas.RunId
+            internal var run: Components.Schemas.RunRef
             /// - Remark: Generated from `#/components/schemas/AppendRunEventsRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `AppendRunEventsRequest`.
             ///
             /// - Parameters:
@@ -1487,8 +1489,8 @@ extension Components {
             ///   - workspace:
             internal init(
                 events: [Components.Schemas.RunEvent],
-                run: Components.Schemas.RunId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                run: Components.Schemas.RunRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.events = events
                 self.run = run
@@ -1554,7 +1556,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Approval/expiresAt`.
             internal var expiresAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Approval/id`.
-            internal var id: Components.Schemas.ApprovalId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Approval/kind`.
             internal var kind: Components.Schemas.ApprovalKind?
             /// A read card's: how long it reads for once approved (12 h at most), or until its node's done.
@@ -1572,7 +1574,7 @@ extension Components {
             /// Whose devices decide: yours.
             ///
             /// - Remark: Generated from `#/components/schemas/Approval/person`.
-            internal var person: Components.Schemas.MemberId?
+            internal var person: Components.Schemas.MemberRef?
             /// A setup or upgrade card's: the calls approving it runs, in order.
             ///
             /// - Remark: Generated from `#/components/schemas/Approval/plan`.
@@ -1634,12 +1636,12 @@ extension Components {
                 decidedByDevice: Swift.String? = nil,
                 endsAt: Foundation.Date? = nil,
                 expiresAt: Foundation.Date? = nil,
-                id: Components.Schemas.ApprovalId? = nil,
+                id: Swift.String? = nil,
                 kind: Components.Schemas.ApprovalKind? = nil,
                 lasts: Swift.String? = nil,
                 limit: Swift.Int32? = nil,
                 machine: Swift.String? = nil,
-                person: Components.Schemas.MemberId? = nil,
+                person: Components.Schemas.MemberRef? = nil,
                 plan: [Components.Schemas.ApprovalPlannedCall]? = nil,
                 requestSha256: Swift.String? = nil,
                 routes: [Components.Schemas.ApprovalRoute]? = nil,
@@ -1809,23 +1811,6 @@ extension Components {
                 case status
             }
         }
-        /// An approval card.
-        ///
-        /// - Remark: Generated from `#/components/schemas/ApprovalId`.
-        internal struct ApprovalId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/ApprovalId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `ApprovalId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
-            }
-        }
         /// Known values: KIND_UNSPECIFIED, KIND_COMMAND, KIND_SETUP, KIND_UPGRADE, KIND_READ
         ///
         /// - Remark: Generated from `#/components/schemas/ApprovalKind`.
@@ -1962,6 +1947,25 @@ extension Components {
                 case path
             }
         }
+        /// An approval card.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ApprovalRef`.
+        internal struct ApprovalRef: Codable, Hashable, Sendable {
+            /// Core's id: apr_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `ApprovalRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Core's id: apr_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+            }
+        }
         /// A route its calls may take.
         ///
         /// - Remark: Generated from `#/components/schemas/ApprovalRoute`.
@@ -1995,22 +1999,22 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/ApprovalSetup`.
         internal struct ApprovalSetup: Codable, Hashable, Sendable {
-            /// The agent's handle.
+            /// The agent.
             ///
             /// - Remark: Generated from `#/components/schemas/ApprovalSetup/agent`.
-            internal var agent: Swift.String?
+            internal var agent: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/ApprovalSetup/capabilities`.
             internal var capabilities: [Swift.String]?
             /// The machine it spawns on.
             ///
             /// - Remark: Generated from `#/components/schemas/ApprovalSetup/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/ApprovalSetup/needs`.
             internal var needs: [Components.Schemas.ApprovalNeed]?
-            /// The agent profile (an extension's id).
+            /// The agent profile: an extension.
             ///
             /// - Remark: Generated from `#/components/schemas/ApprovalSetup/profile`.
-            internal var profile: Swift.String?
+            internal var profile: Components.Schemas.ExtensionRef?
             /// - Remark: Generated from `#/components/schemas/ApprovalSetup/rules`.
             internal var rules: [Swift.String]?
             /// - Remark: Generated from `#/components/schemas/ApprovalSetup/version`.
@@ -2018,19 +2022,19 @@ extension Components {
             /// Creates a new `ApprovalSetup`.
             ///
             /// - Parameters:
-            ///   - agent: The agent's handle.
+            ///   - agent: The agent.
             ///   - capabilities:
             ///   - machine: The machine it spawns on.
             ///   - needs:
-            ///   - profile: The agent profile (an extension's id).
+            ///   - profile: The agent profile: an extension.
             ///   - rules:
             ///   - version:
             internal init(
-                agent: Swift.String? = nil,
+                agent: Components.Schemas.MemberRef? = nil,
                 capabilities: [Swift.String]? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 needs: [Components.Schemas.ApprovalNeed]? = nil,
-                profile: Swift.String? = nil,
+                profile: Components.Schemas.ExtensionRef? = nil,
                 rules: [Swift.String]? = nil,
                 version: Swift.String? = nil
             ) {
@@ -2063,11 +2067,11 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/ApprovalSummary/expiresAt`.
             internal var expiresAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/ApprovalSummary/id`.
-            internal var id: Components.Schemas.ApprovalId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ApprovalSummary/kind`.
             internal var kind: Components.Schemas.ApprovalKind?
             /// - Remark: Generated from `#/components/schemas/ApprovalSummary/person`.
-            internal var person: Components.Schemas.MemberId?
+            internal var person: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/ApprovalSummary/state`.
             internal var state: Components.Schemas.ApprovalState?
             /// - Remark: Generated from `#/components/schemas/ApprovalSummary/summary`.
@@ -2083,9 +2087,9 @@ extension Components {
             ///   - summary:
             internal init(
                 expiresAt: Foundation.Date? = nil,
-                id: Components.Schemas.ApprovalId? = nil,
+                id: Swift.String? = nil,
                 kind: Components.Schemas.ApprovalKind? = nil,
-                person: Components.Schemas.MemberId? = nil,
+                person: Components.Schemas.MemberRef? = nil,
                 state: Components.Schemas.ApprovalState? = nil,
                 summary: Swift.String? = nil
             ) {
@@ -2121,10 +2125,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ApprovalUpgrade/personaDiff`.
             internal var personaDiff: Swift.String?
-            /// The agent profile (an extension's id).
+            /// The agent profile: an extension.
             ///
             /// - Remark: Generated from `#/components/schemas/ApprovalUpgrade/profile`.
-            internal var profile: Swift.String?
+            internal var profile: Components.Schemas.ExtensionRef?
             /// - Remark: Generated from `#/components/schemas/ApprovalUpgrade/toVersion`.
             internal var toVersion: Swift.String?
             /// Creates a new `ApprovalUpgrade`.
@@ -2133,13 +2137,13 @@ extension Components {
             ///   - added:
             ///   - fromVersion:
             ///   - personaDiff: A community publisher's persona and skills changes, as a unified diff.
-            ///   - profile: The agent profile (an extension's id).
+            ///   - profile: The agent profile: an extension.
             ///   - toVersion:
             internal init(
                 added: Components.Schemas.ApprovalAdded? = nil,
                 fromVersion: Swift.String? = nil,
                 personaDiff: Swift.String? = nil,
-                profile: Swift.String? = nil,
+                profile: Components.Schemas.ExtensionRef? = nil,
                 toVersion: Swift.String? = nil
             ) {
                 self.added = added
@@ -2161,13 +2165,13 @@ extension Components {
             /// The card.
             ///
             /// - Remark: Generated from `#/components/schemas/ApproveApprovalRequest/approval`.
-            internal var approval: Components.Schemas.ApprovalId
+            internal var approval: Components.Schemas.ApprovalRef
             /// Your device's signature over {op: "approval", id, request_sha256, ws, machine, ts, nonce}, its request_sha256 the card's.
             ///
             /// - Remark: Generated from `#/components/schemas/ApproveApprovalRequest/signed`.
             internal var signed: Components.Schemas.Signed
             /// - Remark: Generated from `#/components/schemas/ApproveApprovalRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `ApproveApprovalRequest`.
             ///
             /// - Parameters:
@@ -2175,9 +2179,9 @@ extension Components {
             ///   - signed: Your device's signature over {op: "approval", id, request_sha256, ws, machine, ts, nonce}, its request_sha256 the card's.
             ///   - workspace:
             internal init(
-                approval: Components.Schemas.ApprovalId,
+                approval: Components.Schemas.ApprovalRef,
                 signed: Components.Schemas.Signed,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.approval = approval
                 self.signed = signed
@@ -2217,13 +2221,13 @@ extension Components {
             /// The extension: an agent profile.
             ///
             /// - Remark: Generated from `#/components/schemas/ApproveExtensionRequest/extension`.
-            internal var _extension: Components.Schemas.ExtensionId
+            internal var _extension: Components.Schemas.ExtensionRef
             /// The version that waits.
             ///
             /// - Remark: Generated from `#/components/schemas/ApproveExtensionRequest/version`.
             internal var version: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ApproveExtensionRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `ApproveExtensionRequest`.
             ///
             /// - Parameters:
@@ -2231,9 +2235,9 @@ extension Components {
             ///   - version: The version that waits.
             ///   - workspace:
             internal init(
-                _extension: Components.Schemas.ExtensionId,
+                _extension: Components.Schemas.ExtensionRef,
                 version: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self._extension = _extension
                 self.version = version
@@ -2248,7 +2252,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/ApproveExtensionResponse`.
         internal struct ApproveExtensionResponse: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ApproveExtensionResponse/extension`.
-            internal var _extension: Components.Schemas.ExtensionId?
+            internal var _extension: Components.Schemas.ExtensionRef?
             /// - Remark: Generated from `#/components/schemas/ApproveExtensionResponse/version`.
             internal var version: Swift.String?
             /// How it was held: pending or refused; unset when it wasn't held, and nothing changed.
@@ -2262,7 +2266,7 @@ extension Components {
             ///   - version:
             ///   - was: How it was held: pending or refused; unset when it wasn't held, and nothing changed.
             internal init(
-                _extension: Components.Schemas.ExtensionId? = nil,
+                _extension: Components.Schemas.ExtensionRef? = nil,
                 version: Swift.String? = nil,
                 was: Swift.String? = nil
             ) {
@@ -2285,9 +2289,9 @@ extension Components {
             /// The machine.
             ///
             /// - Remark: Generated from `#/components/schemas/ApproveMachineRequest/machine`.
-            internal var machine: Components.Schemas.MachineId
+            internal var machine: Components.Schemas.MachineRef
             /// - Remark: Generated from `#/components/schemas/ApproveMachineRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `ApproveMachineRequest`.
             ///
             /// - Parameters:
@@ -2296,8 +2300,8 @@ extension Components {
             ///   - workspace:
             internal init(
                 fingerprint: Swift.String? = nil,
-                machine: Components.Schemas.MachineId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                machine: Components.Schemas.MachineRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.fingerprint = fingerprint
                 self.machine = machine
@@ -2337,13 +2341,13 @@ extension Components {
             /// The request.
             ///
             /// - Remark: Generated from `#/components/schemas/ApprovePermissionRequest/permission`.
-            internal var permission: Components.Schemas.PermissionId
+            internal var permission: Components.Schemas.PermissionRef
             /// Signed by your device: op "permission.add", request, rule, list, machine and file, as on the card.
             ///
             /// - Remark: Generated from `#/components/schemas/ApprovePermissionRequest/signed`.
             internal var signed: Components.Schemas.Signed
             /// - Remark: Generated from `#/components/schemas/ApprovePermissionRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `ApprovePermissionRequest`.
             ///
             /// - Parameters:
@@ -2351,9 +2355,9 @@ extension Components {
             ///   - signed: Signed by your device: op "permission.add", request, rule, list, machine and file, as on the card.
             ///   - workspace:
             internal init(
-                permission: Components.Schemas.PermissionId,
+                permission: Components.Schemas.PermissionRef,
                 signed: Components.Schemas.Signed,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.permission = permission
                 self.signed = signed
@@ -2395,7 +2399,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/ArchiveProjectRequest/project`.
             internal var project: Components.Schemas.ProjectRef
             /// - Remark: Generated from `#/components/schemas/ArchiveProjectRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `ArchiveProjectRequest`.
             ///
             /// - Parameters:
@@ -2403,7 +2407,7 @@ extension Components {
             ///   - workspace:
             internal init(
                 project: Components.Schemas.ProjectRef,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.project = project
                 self.workspace = workspace
@@ -2443,17 +2447,17 @@ extension Components {
             /// The thread.
             ///
             /// - Remark: Generated from `#/components/schemas/ArchiveThreadRequest/thread`.
-            internal var thread: Components.Schemas.ThreadId
+            internal var thread: Components.Schemas.ThreadRef
             /// - Remark: Generated from `#/components/schemas/ArchiveThreadRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `ArchiveThreadRequest`.
             ///
             /// - Parameters:
             ///   - thread: The thread.
             ///   - workspace:
             internal init(
-                thread: Components.Schemas.ThreadId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                thread: Components.Schemas.ThreadRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.thread = thread
                 self.workspace = workspace
@@ -2495,7 +2499,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/ArchiveWorkflowRequest/workflow`.
             internal var workflow: Components.Schemas.WorkflowRef
             /// - Remark: Generated from `#/components/schemas/ArchiveWorkflowRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `ArchiveWorkflowRequest`.
             ///
             /// - Parameters:
@@ -2503,7 +2507,7 @@ extension Components {
             ///   - workspace:
             internal init(
                 workflow: Components.Schemas.WorkflowRef,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.workflow = workflow
                 self.workspace = workspace
@@ -2533,13 +2537,13 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Ask/answer`.
             internal var answer: Components.Schemas.AskAnswer?
             /// - Remark: Generated from `#/components/schemas/Ask/asker`.
-            internal var asker: Components.Schemas.MemberId?
+            internal var asker: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/Ask/choice`.
             internal var choice: Components.Schemas.AskChoice?
             /// empty: anyone who can see it
             ///
             /// - Remark: Generated from `#/components/schemas/Ask/decides`.
-            internal var decides: [Components.Schemas.MemberId]?
+            internal var decides: [Components.Schemas.MemberRef]?
             /// - Remark: Generated from `#/components/schemas/Ask/permission`.
             internal var permission: Components.Schemas.AskPermission?
             /// - Remark: Generated from `#/components/schemas/Ask/question`.
@@ -2561,9 +2565,9 @@ extension Components {
             ///   - state:
             internal init(
                 answer: Components.Schemas.AskAnswer? = nil,
-                asker: Components.Schemas.MemberId? = nil,
+                asker: Components.Schemas.MemberRef? = nil,
                 choice: Components.Schemas.AskChoice? = nil,
-                decides: [Components.Schemas.MemberId]? = nil,
+                decides: [Components.Schemas.MemberRef]? = nil,
                 permission: Components.Schemas.AskPermission? = nil,
                 question: Components.Schemas.AskQuestion? = nil,
                 secret: Components.Schemas.AskSecret? = nil,
@@ -2594,7 +2598,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/AskAnswer/at`.
             internal var at: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/AskAnswer/by`.
-            internal var by: Components.Schemas.MemberId?
+            internal var by: Components.Schemas.MemberRef?
             /// from 1; unset when they wrote their own words
             ///
             /// - Remark: Generated from `#/components/schemas/AskAnswer/choice`.
@@ -2604,7 +2608,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/AskAnswer/how`.
             internal var how: Components.Schemas.AskAnswerHow?
             /// - Remark: Generated from `#/components/schemas/AskAnswer/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/AskAnswer/text`.
             internal var text: Swift.String?
             /// Creates a new `AskAnswer`.
@@ -2618,10 +2622,10 @@ extension Components {
             ///   - text:
             internal init(
                 at: Foundation.Date? = nil,
-                by: Components.Schemas.MemberId? = nil,
+                by: Components.Schemas.MemberRef? = nil,
                 choice: Swift.Int32? = nil,
                 how: Components.Schemas.AskAnswerHow? = nil,
-                post: Components.Schemas.PostId? = nil,
+                post: Components.Schemas.PostRef? = nil,
                 text: Swift.String? = nil
             ) {
                 self.at = at
@@ -2680,13 +2684,13 @@ extension Components {
             /// The thread you're working in: the decision goes there.
             ///
             /// - Remark: Generated from `#/components/schemas/AskMcpServerRequest/thread`.
-            internal var thread: Components.Schemas.ThreadId
+            internal var thread: Components.Schemas.ThreadRef
             /// What it's for, in a line.
             ///
             /// - Remark: Generated from `#/components/schemas/AskMcpServerRequest/why`.
             internal var why: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AskMcpServerRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `AskMcpServerRequest`.
             ///
             /// - Parameters:
@@ -2696,9 +2700,9 @@ extension Components {
             ///   - workspace:
             internal init(
                 server: Swift.String? = nil,
-                thread: Components.Schemas.ThreadId,
+                thread: Components.Schemas.ThreadRef,
                 why: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.server = server
                 self.thread = thread
@@ -2717,7 +2721,7 @@ extension Components {
             /// The decision, in the thread.
             ///
             /// - Remark: Generated from `#/components/schemas/AskMcpServerResponse/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// What it asked for, as its full name ("claude.ai Google Drive").
             ///
             /// - Remark: Generated from `#/components/schemas/AskMcpServerResponse/server`.
@@ -2728,7 +2732,7 @@ extension Components {
             ///   - post: The decision, in the thread.
             ///   - server: What it asked for, as its full name ("claude.ai Google Drive").
             internal init(
-                post: Components.Schemas.PostId? = nil,
+                post: Components.Schemas.PostRef? = nil,
                 server: Swift.String? = nil
             ) {
                 self.post = post
@@ -2743,7 +2747,7 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/AskPermission`.
         internal struct AskPermission: Codable, Hashable, Sendable {
-            /// the device that signed its approval (its fingerprint)
+            /// The device that signed its approval: its fingerprint.
             ///
             /// - Remark: Generated from `#/components/schemas/AskPermission/device`.
             internal var device: Swift.String?
@@ -2751,14 +2755,14 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AskPermission/file`.
             internal var file: Swift.String?
-            /// the request ApprovePermission and DeclinePermission name
+            /// The request ApprovePermission and DeclinePermission name.
             ///
             /// - Remark: Generated from `#/components/schemas/AskPermission/id`.
-            internal var id: Components.Schemas.PermissionId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AskPermission/list`.
             internal var list: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AskPermission/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// what the node said: added, or why it couldn't
             ///
             /// - Remark: Generated from `#/components/schemas/AskPermission/result`.
@@ -2770,9 +2774,9 @@ extension Components {
             /// Creates a new `AskPermission`.
             ///
             /// - Parameters:
-            ///   - device: the device that signed its approval (its fingerprint)
+            ///   - device: The device that signed its approval: its fingerprint.
             ///   - file: whose settings file: ~/.claude/settings.json
-            ///   - id: the request ApprovePermission and DeclinePermission name
+            ///   - id: The request ApprovePermission and DeclinePermission name.
             ///   - list:
             ///   - machine:
             ///   - result: what the node said: added, or why it couldn't
@@ -2781,9 +2785,9 @@ extension Components {
             internal init(
                 device: Swift.String? = nil,
                 file: Swift.String? = nil,
-                id: Components.Schemas.PermissionId? = nil,
+                id: Swift.String? = nil,
                 list: Swift.String? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 result: Swift.String? = nil,
                 rule: Swift.String? = nil,
                 why: Swift.String? = nil
@@ -2812,16 +2816,16 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/AskQuestion`.
         internal struct AskQuestion: Codable, Hashable, Sendable {
-            /// the question AnswerQuestion names
+            /// The question AnswerQuestion names.
             ///
             /// - Remark: Generated from `#/components/schemas/AskQuestion/id`.
-            internal var id: Components.Schemas.QuestionId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AskQuestion/kind`.
             internal var kind: Components.Schemas.AskQuestionKind?
             /// where the session is: a signed answer names it
             ///
             /// - Remark: Generated from `#/components/schemas/AskQuestion/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/AskQuestion/options`.
             internal var options: [Components.Schemas.AskQuestionOption]?
             /// the session's pane, like w1:p2: a signed answer names it
@@ -2833,16 +2837,16 @@ extension Components {
             /// Creates a new `AskQuestion`.
             ///
             /// - Parameters:
-            ///   - id: the question AnswerQuestion names
+            ///   - id: The question AnswerQuestion names.
             ///   - kind:
             ///   - machine: where the session is: a signed answer names it
             ///   - options:
             ///   - pane: the session's pane, like w1:p2: a signed answer names it
             ///   - text:
             internal init(
-                id: Components.Schemas.QuestionId? = nil,
+                id: Swift.String? = nil,
                 kind: Components.Schemas.AskQuestionKind? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 options: [Components.Schemas.AskQuestionOption]? = nil,
                 pane: Swift.String? = nil,
                 text: Swift.String? = nil
@@ -2920,17 +2924,17 @@ extension Components {
             /// What the vault calls it, like GRAFANA_API_KEY.
             ///
             /// - Remark: Generated from `#/components/schemas/AskSecretRequest/secret`.
-            internal var secret: Swift.String?
+            internal var secret: Components.Schemas.SecretRef
             /// The thread you're working in: the card goes there.
             ///
             /// - Remark: Generated from `#/components/schemas/AskSecretRequest/thread`.
-            internal var thread: Components.Schemas.ThreadId
+            internal var thread: Components.Schemas.ThreadRef
             /// What it's for, in a line.
             ///
             /// - Remark: Generated from `#/components/schemas/AskSecretRequest/why`.
             internal var why: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AskSecretRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `AskSecretRequest`.
             ///
             /// - Parameters:
@@ -2939,10 +2943,10 @@ extension Components {
             ///   - why: What it's for, in a line.
             ///   - workspace:
             internal init(
-                secret: Swift.String? = nil,
-                thread: Components.Schemas.ThreadId,
+                secret: Components.Schemas.SecretRef,
+                thread: Components.Schemas.ThreadRef,
                 why: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.secret = secret
                 self.thread = thread
@@ -2961,7 +2965,7 @@ extension Components {
             /// The ask, in the thread.
             ///
             /// - Remark: Generated from `#/components/schemas/AskSecretResponse/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// It's in the vault already: this asks to use it.
             ///
             /// - Remark: Generated from `#/components/schemas/AskSecretResponse/stored`.
@@ -2972,7 +2976,7 @@ extension Components {
             ///   - post: The ask, in the thread.
             ///   - stored: It's in the vault already: this asks to use it.
             internal init(
-                post: Components.Schemas.PostId? = nil,
+                post: Components.Schemas.PostRef? = nil,
                 stored: Swift.Bool? = nil
             ) {
                 self.post = post
@@ -3000,9 +3004,9 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/AtWork/activity`.
             internal var activity: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AtWork/agent`.
-            internal var agent: Components.Schemas.MemberId?
+            internal var agent: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/AtWork/channel`.
-            internal var channel: Components.Schemas.ChannelId?
+            internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/AtWork/how`.
             internal var how: Components.Schemas.AtWorkHow?
             /// The project item it's on, when there's one.
@@ -3010,7 +3014,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/AtWork/item`.
             internal var item: Components.Schemas.RunItem?
             /// - Remark: Generated from `#/components/schemas/AtWork/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// Up to 3 things it did before `activity`, the latest first.
             ///
             /// - Remark: Generated from `#/components/schemas/AtWork/recent`.
@@ -3018,7 +3022,7 @@ extension Components {
             /// A run's: GetRun has the rest.
             ///
             /// - Remark: Generated from `#/components/schemas/AtWork/run`.
-            internal var run: Components.Schemas.RunId?
+            internal var run: Components.Schemas.RunRef?
             /// When this run or session started.
             ///
             /// - Remark: Generated from `#/components/schemas/AtWork/since`.
@@ -3026,7 +3030,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/AtWork/state`.
             internal var state: Components.Schemas.AtWorkState?
             /// - Remark: Generated from `#/components/schemas/AtWork/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `AtWork`.
             ///
             /// - Parameters:
@@ -3045,16 +3049,16 @@ extension Components {
             internal init(
                 activeAt: Foundation.Date? = nil,
                 activity: Swift.String? = nil,
-                agent: Components.Schemas.MemberId? = nil,
-                channel: Components.Schemas.ChannelId? = nil,
+                agent: Components.Schemas.MemberRef? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 how: Components.Schemas.AtWorkHow? = nil,
                 item: Components.Schemas.RunItem? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 recent: [Components.Schemas.AtWorkRecent]? = nil,
-                run: Components.Schemas.RunId? = nil,
+                run: Components.Schemas.RunRef? = nil,
                 since: Foundation.Date? = nil,
                 state: Components.Schemas.AtWorkState? = nil,
-                thread: Components.Schemas.ThreadId? = nil
+                thread: Components.Schemas.ThreadRef? = nil
             ) {
                 self.activeAt = activeAt
                 self.activity = activity
@@ -3118,13 +3122,13 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/AttachRunLogRequest`.
         internal struct AttachRunLogRequest: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/AttachRunLogRequest/run`.
-            internal var run: Components.Schemas.RunId
+            internal var run: Components.Schemas.RunRef
             /// The gzipped log's sha256: uploaded to this workspace first (CreateUpload, CompleteUpload).
             ///
             /// - Remark: Generated from `#/components/schemas/AttachRunLogRequest/sha256`.
             internal var sha256: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AttachRunLogRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `AttachRunLogRequest`.
             ///
             /// - Parameters:
@@ -3132,9 +3136,9 @@ extension Components {
             ///   - sha256: The gzipped log's sha256: uploaded to this workspace first (CreateUpload, CompleteUpload).
             ///   - workspace:
             internal init(
-                run: Components.Schemas.RunId,
+                run: Components.Schemas.RunRef,
                 sha256: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.run = run
                 self.sha256 = sha256
@@ -3176,13 +3180,13 @@ extension Components {
             /// The app, when it was one.
             ///
             /// - Remark: Generated from `#/components/schemas/AuditEvent/app`.
-            internal var app: Components.Schemas.AppId?
+            internal var app: Components.Schemas.AppRef?
             /// - Remark: Generated from `#/components/schemas/AuditEvent/at`.
             internal var at: Foundation.Date?
             /// Who did it.
             ///
             /// - Remark: Generated from `#/components/schemas/AuditEvent/by`.
-            internal var by: Components.Schemas.MemberId?
+            internal var by: Components.Schemas.MemberRef?
             /// Through what.
             ///
             /// - Remark: Generated from `#/components/schemas/AuditEvent/byKind`.
@@ -3191,10 +3195,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AuditEvent/detail`.
             internal var detail: OpenAPIRuntime.OpenAPIObjectContainer?
-            /// What it was done to, by its id (post_1803, dev_3, app_12), or a machine's name.
+            /// What it was done to: a post, a device, an app, a machine…
             ///
             /// - Remark: Generated from `#/components/schemas/AuditEvent/target`.
-            internal var target: Swift.String?
+            internal var target: Components.Schemas.ObjectRef?
             /// Creates a new `AuditEvent`.
             ///
             /// - Parameters:
@@ -3204,15 +3208,15 @@ extension Components {
             ///   - by: Who did it.
             ///   - byKind: Through what.
             ///   - detail: What else each action keeps (what a post said, a device's fingerprint): its own fields, so free-form here.
-            ///   - target: What it was done to, by its id (post_1803, dev_3, app_12), or a machine's name.
+            ///   - target: What it was done to: a post, a device, an app, a machine…
             internal init(
                 action: Swift.String? = nil,
-                app: Components.Schemas.AppId? = nil,
+                app: Components.Schemas.AppRef? = nil,
                 at: Foundation.Date? = nil,
-                by: Components.Schemas.MemberId? = nil,
+                by: Components.Schemas.MemberRef? = nil,
                 byKind: Components.Schemas.TokenKind? = nil,
                 detail: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
-                target: Swift.String? = nil
+                target: Components.Schemas.ObjectRef? = nil
             ) {
                 self.action = action
                 self.app = app
@@ -3259,9 +3263,9 @@ extension Components {
             /// An agent session's machine.
             ///
             /// - Remark: Generated from `#/components/schemas/Available/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/Available/member`.
-            internal var member: Components.Schemas.MemberId?
+            internal var member: Components.Schemas.MemberRef?
             /// An agent whose account is out of usage (its client's limit, as its node said): a mention can't get an answer from it until it resets, and it shows as away.
             ///
             /// - Remark: Generated from `#/components/schemas/Available/outOfUsage`.
@@ -3303,8 +3307,8 @@ extension Components {
                 inThreadAt: Foundation.Date? = nil,
                 lastActiveAt: Foundation.Date? = nil,
                 lastPost: Components.Schemas.AvailableLastPost? = nil,
-                machine: Components.Schemas.MachineId? = nil,
-                member: Components.Schemas.MemberId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
+                member: Components.Schemas.MemberRef? = nil,
                 outOfUsage: Swift.Bool? = nil,
                 outOfUsageUntil: Foundation.Date? = nil,
                 registered: Swift.Bool? = nil,
@@ -3346,9 +3350,9 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/AvailableLastPost/at`.
             internal var at: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/AvailableLastPost/channel`.
-            internal var channel: Components.Schemas.ChannelId?
+            internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/AvailableLastPost/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `AvailableLastPost`.
             ///
             /// - Parameters:
@@ -3357,8 +3361,8 @@ extension Components {
             ///   - thread:
             internal init(
                 at: Foundation.Date? = nil,
-                channel: Components.Schemas.ChannelId? = nil,
-                thread: Components.Schemas.ThreadId? = nil
+                channel: Components.Schemas.ChannelRef? = nil,
+                thread: Components.Schemas.ThreadRef? = nil
             ) {
                 self.at = at
                 self.channel = channel
@@ -3422,7 +3426,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Block/files`.
             internal var files: Components.Schemas.Files?
             /// - Remark: Generated from `#/components/schemas/Block/id`.
-            internal var id: Components.Schemas.BlockId?
+            internal var id: Swift.String?
             /// panels only
             ///
             /// - Remark: Generated from `#/components/schemas/Block/input`.
@@ -3469,7 +3473,7 @@ extension Components {
                 empty: Components.Schemas.Empty? = nil,
                 extensionAnswer: Components.Schemas.ExtensionAnswer? = nil,
                 files: Components.Schemas.Files? = nil,
-                id: Components.Schemas.BlockId? = nil,
+                id: Swift.String? = nil,
                 input: Components.Schemas.Input? = nil,
                 layout: Components.Schemas.Layout? = nil,
                 list: Components.Schemas.List? = nil,
@@ -3512,19 +3516,23 @@ extension Components {
                 case view
             }
         }
-        /// - Remark: Generated from `#/components/schemas/BlockId`.
-        internal struct BlockId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/BlockId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `BlockId`.
+        /// One of a post's blocks.
+        ///
+        /// - Remark: Generated from `#/components/schemas/BlockRef`.
+        internal struct BlockRef: Codable, Hashable, Sendable {
+            /// Core's id: block_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/BlockRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `BlockRef`.
             ///
             /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
+            ///   - id: Core's id: block_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
             }
             internal enum CodingKeys: String, CodingKey {
-                case value
+                case id
             }
         }
         /// - Remark: Generated from `#/components/schemas/Call`.
@@ -3532,7 +3540,7 @@ extension Components {
             /// The agents asked in (StartCall, InviteCall), whether or not they've joined yet.
             ///
             /// - Remark: Generated from `#/components/schemas/Call/agents`.
-            internal var agents: [Components.Schemas.MemberId]?
+            internal var agents: [Components.Schemas.MemberRef]?
             /// Why it ended, once it has. Every call ends with one (VOICE-15).
             ///
             /// - Remark: Generated from `#/components/schemas/Call/endReason`.
@@ -3544,17 +3552,17 @@ extension Components {
             /// Who ended it, with END_REASON_ENDED.
             ///
             /// - Remark: Generated from `#/components/schemas/Call/endedBy`.
-            internal var endedBy: Components.Schemas.MemberId?
+            internal var endedBy: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/Call/id`.
-            internal var id: Components.Schemas.CallId?
+            internal var id: Swift.String?
             /// Everyone who was ever in it, people and agents, in the order they first joined: what an ended call's card shows.
             ///
             /// - Remark: Generated from `#/components/schemas/Call/joined`.
-            internal var joined: [Components.Schemas.MemberId]?
+            internal var joined: [Components.Schemas.MemberRef]?
             /// The machine whose node hosts it.
             ///
             /// - Remark: Generated from `#/components/schemas/Call/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// Who's in it now, only as its node reports them (ReportCall): a person once a device of theirs has attached its call pane, an agent once its live session has joined. Empty once it has ended.
             ///
             /// - Remark: Generated from `#/components/schemas/Call/members`.
@@ -3562,7 +3570,7 @@ extension Components {
             /// Its card: a post in its thread, live while the call is, then with its transcript once it has ended.
             ///
             /// - Remark: Generated from `#/components/schemas/Call/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// Its shares (VOICE-30, docs/dev/call-video.md): the live ones while it's live, every one once it has ended. Core keeps who shared what and when, never a frame.
             ///
             /// - Remark: Generated from `#/components/schemas/Call/shares`.
@@ -3570,13 +3578,13 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Call/startedAt`.
             internal var startedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Call/startedBy`.
-            internal var startedBy: Components.Schemas.MemberId?
+            internal var startedBy: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/Call/state`.
             internal var state: Components.Schemas.CallState?
             /// Its thread: its card is a post there, and only those who can see the thread may join (VOICE-15).
             ///
             /// - Remark: Generated from `#/components/schemas/Call/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// Agents asked in that are finishing a run, while it's live: each joins the moment its run ends (VOICE-39), or now with InviteCall's `force` (VOICE-40). The apps show them as busy.
             ///
             /// - Remark: Generated from `#/components/schemas/Call/waiting`.
@@ -3600,20 +3608,20 @@ extension Components {
             ///   - thread: Its thread: its card is a post there, and only those who can see the thread may join (VOICE-15).
             ///   - waiting: Agents asked in that are finishing a run, while it's live: each joins the moment its run ends (VOICE-39), or now with InviteCall's `force` (VOICE-40). The apps show them as busy.
             internal init(
-                agents: [Components.Schemas.MemberId]? = nil,
+                agents: [Components.Schemas.MemberRef]? = nil,
                 endReason: Components.Schemas.CallEndReason? = nil,
                 endedAt: Foundation.Date? = nil,
-                endedBy: Components.Schemas.MemberId? = nil,
-                id: Components.Schemas.CallId? = nil,
-                joined: [Components.Schemas.MemberId]? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                endedBy: Components.Schemas.MemberRef? = nil,
+                id: Swift.String? = nil,
+                joined: [Components.Schemas.MemberRef]? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 members: [Components.Schemas.CallMember]? = nil,
-                post: Components.Schemas.PostId? = nil,
+                post: Components.Schemas.PostRef? = nil,
                 shares: [Components.Schemas.CallShare]? = nil,
                 startedAt: Foundation.Date? = nil,
-                startedBy: Components.Schemas.MemberId? = nil,
+                startedBy: Components.Schemas.MemberRef? = nil,
                 state: Components.Schemas.CallState? = nil,
-                thread: Components.Schemas.ThreadId? = nil,
+                thread: Components.Schemas.ThreadRef? = nil,
                 waiting: [Components.Schemas.CallWait]? = nil
             ) {
                 self.agents = agents
@@ -3654,20 +3662,20 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/CallEndParams`.
         internal struct CallEndParams: Codable, Hashable, Sendable {
-            /// Who ended it, by handle.
+            /// Who ended it.
             ///
             /// - Remark: Generated from `#/components/schemas/CallEndParams/by`.
-            internal var by: Swift.String?
+            internal var by: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/CallEndParams/call`.
-            internal var call: Components.Schemas.CallId
+            internal var call: Components.Schemas.CallRef
             /// Creates a new `CallEndParams`.
             ///
             /// - Parameters:
-            ///   - by: Who ended it, by handle.
+            ///   - by: Who ended it.
             ///   - call:
             internal init(
-                by: Swift.String? = nil,
-                call: Components.Schemas.CallId
+                by: Components.Schemas.MemberRef? = nil,
+                call: Components.Schemas.CallRef
             ) {
                 self.by = by
                 self.call = call
@@ -3785,39 +3793,22 @@ extension Components {
                 case value
             }
         }
-        /// A call in a thread (VOICE-16, docs/dev/calls.md): calls' number.
-        ///
-        /// - Remark: Generated from `#/components/schemas/CallId`.
-        internal struct CallId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/CallId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `CallId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
-            }
-        }
         /// call.invite: bring more agents into a call it hosts.
         ///
         /// - Remark: Generated from `#/components/schemas/CallInviteParams`.
         internal struct CallInviteParams: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/CallInviteParams/agents`.
-            internal var agents: [Swift.String]?
+            internal var agents: [Components.Schemas.MemberRef]?
             /// - Remark: Generated from `#/components/schemas/CallInviteParams/call`.
-            internal var call: Components.Schemas.CallId
+            internal var call: Components.Schemas.CallRef
             /// Creates a new `CallInviteParams`.
             ///
             /// - Parameters:
             ///   - agents:
             ///   - call:
             internal init(
-                agents: [Swift.String]? = nil,
-                call: Components.Schemas.CallId
+                agents: [Components.Schemas.MemberRef]? = nil,
+                call: Components.Schemas.CallRef
             ) {
                 self.agents = agents
                 self.call = call
@@ -3840,7 +3831,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/CallMember/joinedAt`.
             internal var joinedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/CallMember/member`.
-            internal var member: Components.Schemas.MemberId?
+            internal var member: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/CallMember/muted`.
             internal var muted: Swift.Bool?
             /// Creates a new `CallMember`.
@@ -3855,7 +3846,7 @@ extension Components {
                 agent: Swift.Bool? = nil,
                 hand: Swift.Bool? = nil,
                 joinedAt: Foundation.Date? = nil,
-                member: Components.Schemas.MemberId? = nil,
+                member: Components.Schemas.MemberRef? = nil,
                 muted: Swift.Bool? = nil
             ) {
                 self.agent = agent
@@ -3877,15 +3868,15 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/CallMemberParams`.
         internal struct CallMemberParams: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/CallMemberParams/call`.
-            internal var call: Components.Schemas.CallId
+            internal var call: Components.Schemas.CallRef
             /// - Remark: Generated from `#/components/schemas/CallMemberParams/hand`.
             internal var hand: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/CallMemberParams/left`.
             internal var left: Swift.Bool?
-            /// Who, by handle.
+            /// Who.
             ///
             /// - Remark: Generated from `#/components/schemas/CallMemberParams/member`.
-            internal var member: Swift.String?
+            internal var member: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/CallMemberParams/muted`.
             internal var muted: Swift.Bool?
             /// Creates a new `CallMemberParams`.
@@ -3894,13 +3885,13 @@ extension Components {
             ///   - call:
             ///   - hand:
             ///   - left:
-            ///   - member: Who, by handle.
+            ///   - member: Who.
             ///   - muted:
             internal init(
-                call: Components.Schemas.CallId,
+                call: Components.Schemas.CallRef,
                 hand: Swift.Bool? = nil,
                 left: Swift.Bool? = nil,
-                member: Swift.String? = nil,
+                member: Components.Schemas.MemberRef? = nil,
                 muted: Swift.Bool? = nil
             ) {
                 self.call = call
@@ -3917,6 +3908,25 @@ extension Components {
                 case muted
             }
         }
+        /// A call in a thread, hosted by one machine's node (VOICE-16).
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallRef`.
+        internal struct CallRef: Codable, Hashable, Sendable {
+            /// Core's id: call_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `CallRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Core's id: call_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+            }
+        }
         /// An agent's live session in a call hosted on another machine (VOICE-23, docs/dev/calls.md "Agents from other machines"). The call's node keeps every sound and voice; the agent's own node runs its session; only these words travel between them, through core, which keeps none of them. They're the extension protocol's agents.* calls and notifications (call.md, "Live sessions"), carried across. join, say, interrupt and leave are the host's; joined, text, tool, turn and left the agent's node's; left is core's too. Core drops a frame from the wrong side, for a call that isn't live, or for an agent it wasn't asked to bring in, and answers the sender with left. Direct first (VOICE-28, calls.md "The direct path"): the host's join carries its own direct path and a secret for the session. The agent's node dials it over iroh and opens one stream for the session, and from then on both send the session's frames there, as length-prefixed binary CallRelayFrames, not through core. Every frame a node sends is numbered (`n`) and kept until the other side acks it, so when a direct stream drops (or never comes up), each side resends what wasn't acked through core, and the receiver takes each frame once, in order.
         ///
         /// - Remark: Generated from `#/components/schemas/CallRelayFrame`.
@@ -3925,12 +3935,12 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CallRelayFrame/ack`.
             internal var ack: Components.Schemas.CallRelayFrameAck?
-            /// The agent, by handle.
+            /// The agent.
             ///
             /// - Remark: Generated from `#/components/schemas/CallRelayFrame/agent`.
-            internal var agent: Swift.String?
+            internal var agent: Components.Schemas.MemberRef
             /// - Remark: Generated from `#/components/schemas/CallRelayFrame/call`.
-            internal var call: Components.Schemas.CallId
+            internal var call: Components.Schemas.CallRef
             /// On a direct stream only, the agent's node's first: which session it's for (call, agent) and its secret.
             ///
             /// - Remark: Generated from `#/components/schemas/CallRelayFrame/hello`.
@@ -3987,7 +3997,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - ack: On a direct stream only, either side: the highest n it has taken in order, at least every 200 ms while frames come. The sender lets go of every frame up to it.
-            ///   - agent: The agent, by handle.
+            ///   - agent: The agent.
             ///   - call:
             ///   - hello: On a direct stream only, the agent's node's first: which session it's for (call, agent) and its secret.
             ///   - interrupt: Stop what it's saying (agents.interrupt).
@@ -4004,8 +4014,8 @@ extension Components {
             ///   - turn: A turn ended (agents.turn).
             internal init(
                 ack: Components.Schemas.CallRelayFrameAck? = nil,
-                agent: Swift.String? = nil,
-                call: Components.Schemas.CallId,
+                agent: Components.Schemas.MemberRef,
+                call: Components.Schemas.CallRef,
                 hello: Components.Schemas.CallRelayFrameHello? = nil,
                 interrupt: Components.Schemas.CallRelayFrameInterrupt? = nil,
                 join: Components.Schemas.CallRelayFrameJoin? = nil,
@@ -4132,7 +4142,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/CallRelayFrameJoined`.
         internal struct CallRelayFrameJoined: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/CallRelayFrameJoined/live`.
-            internal var live: Components.Schemas.RunId
+            internal var live: Components.Schemas.RunRef
             /// - Remark: Generated from `#/components/schemas/CallRelayFrameJoined/voice`.
             internal var voice: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CallRelayFrameJoined/voiceSpeed`.
@@ -4144,7 +4154,7 @@ extension Components {
             ///   - voice:
             ///   - voiceSpeed:
             internal init(
-                live: Components.Schemas.RunId,
+                live: Components.Schemas.RunRef,
                 voice: Swift.String? = nil,
                 voiceSpeed: Swift.Double? = nil
             ) {
@@ -4204,7 +4214,7 @@ extension Components {
             /// Only this share; unset: every live share.
             ///
             /// - Remark: Generated from `#/components/schemas/CallRelayFrameLook/share`.
-            internal var share: Components.Schemas.CallShareId?
+            internal var share: Components.Schemas.CallShareRef?
             /// Creates a new `CallRelayFrameLook`.
             ///
             /// - Parameters:
@@ -4214,7 +4224,7 @@ extension Components {
             internal init(
                 id: Swift.String? = nil,
                 region: Components.Schemas.CallRelayFrameRegion? = nil,
-                share: Components.Schemas.CallShareId? = nil
+                share: Components.Schemas.CallShareRef? = nil
             ) {
                 self.id = id
                 self.region = region
@@ -4444,7 +4454,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/CallShare/endedAt`.
             internal var endedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/CallShare/id`.
-            internal var id: Components.Schemas.CallShareId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CallShare/kind`.
             internal var kind: Components.Schemas.CallShareKind?
             /// When the call's node had its first frame (ReportCallShare). Unset until then.
@@ -4454,7 +4464,7 @@ extension Components {
             /// Who shares it: a person in the call.
             ///
             /// - Remark: Generated from `#/components/schemas/CallShare/member`.
-            internal var member: Components.Schemas.MemberId?
+            internal var member: Components.Schemas.MemberRef?
             /// Its number on the wire: a share frame's share_no, unique within its call, never used again in it.
             ///
             /// - Remark: Generated from `#/components/schemas/CallShare/no`.
@@ -4462,7 +4472,7 @@ extension Components {
             /// KIND_PANE: the video pane shown.
             ///
             /// - Remark: Generated from `#/components/schemas/CallShare/pane`.
-            internal var pane: Components.Schemas.PaneId?
+            internal var pane: Components.Schemas.PaneRef?
             /// - Remark: Generated from `#/components/schemas/CallShare/startedAt`.
             internal var startedAt: Foundation.Date?
             /// What it is, as the sharer's device names it: "MacBook Pro Camera", "Display 1", "Safari: pointman.ai".
@@ -4485,12 +4495,12 @@ extension Components {
             internal init(
                 endReason: Components.Schemas.CallShareEndReason? = nil,
                 endedAt: Foundation.Date? = nil,
-                id: Components.Schemas.CallShareId? = nil,
+                id: Swift.String? = nil,
                 kind: Components.Schemas.CallShareKind? = nil,
                 liveAt: Foundation.Date? = nil,
-                member: Components.Schemas.MemberId? = nil,
+                member: Components.Schemas.MemberRef? = nil,
                 no: Swift.Int64? = nil,
-                pane: Components.Schemas.PaneId? = nil,
+                pane: Components.Schemas.PaneRef? = nil,
                 startedAt: Foundation.Date? = nil,
                 title: Swift.String? = nil
             ) {
@@ -4522,23 +4532,6 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/CallShareEndReason`.
         internal typealias CallShareEndReason = Swift.String
-        /// A share in a call: a person's camera, screen or video pane, shown to everyone in it and its agents (VOICE-30, docs/dev/call-video.md): call_shares' number.
-        ///
-        /// - Remark: Generated from `#/components/schemas/CallShareId`.
-        internal struct CallShareId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/CallShareId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `CallShareId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
-            }
-        }
         /// Known values: KIND_UNSPECIFIED, KIND_CAMERA, KIND_SCREEN, KIND_PANE
         ///
         /// - Remark: Generated from `#/components/schemas/CallShareKind`.
@@ -4548,17 +4541,17 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/CallShareParams`.
         internal struct CallShareParams: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/CallShareParams/call`.
-            internal var call: Components.Schemas.CallId
+            internal var call: Components.Schemas.CallRef
             /// - Remark: Generated from `#/components/schemas/CallShareParams/kind`.
             internal var kind: Components.Schemas.CallShareKind?
-            /// Who shares it, by handle.
+            /// Who shares it.
             ///
             /// - Remark: Generated from `#/components/schemas/CallShareParams/member`.
-            internal var member: Swift.String?
+            internal var member: Components.Schemas.MemberRef
             /// - Remark: Generated from `#/components/schemas/CallShareParams/no`.
             internal var no: Swift.Int64?
             /// - Remark: Generated from `#/components/schemas/CallShareParams/share`.
-            internal var share: Components.Schemas.CallShareId
+            internal var share: Components.Schemas.CallShareRef
             /// - Remark: Generated from `#/components/schemas/CallShareParams/title`.
             internal var title: Swift.String?
             /// Creates a new `CallShareParams`.
@@ -4566,16 +4559,16 @@ extension Components {
             /// - Parameters:
             ///   - call:
             ///   - kind:
-            ///   - member: Who shares it, by handle.
+            ///   - member: Who shares it.
             ///   - no:
             ///   - share:
             ///   - title:
             internal init(
-                call: Components.Schemas.CallId,
+                call: Components.Schemas.CallRef,
                 kind: Components.Schemas.CallShareKind? = nil,
-                member: Swift.String? = nil,
+                member: Components.Schemas.MemberRef,
                 no: Swift.Int64? = nil,
-                share: Components.Schemas.CallShareId,
+                share: Components.Schemas.CallShareRef,
                 title: Swift.String? = nil
             ) {
                 self.call = call
@@ -4594,34 +4587,53 @@ extension Components {
                 case title
             }
         }
+        /// A share in a call: a person's camera, screen or video pane (VOICE-30).
+        ///
+        /// - Remark: Generated from `#/components/schemas/CallShareRef`.
+        internal struct CallShareRef: Codable, Hashable, Sendable {
+            /// Core's id: share_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CallShareRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `CallShareRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Core's id: share_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+            }
+        }
         /// call.show: show something on every device in the call, under the face of whoever showed it (the `block` event).
         ///
         /// - Remark: Generated from `#/components/schemas/CallShowParams`.
         internal struct CallShowParams: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/CallShowParams/blocks`.
             internal var blocks: [Components.Schemas.Block]?
-            /// Who showed it, by handle.
+            /// Who showed it.
             ///
             /// - Remark: Generated from `#/components/schemas/CallShowParams/by`.
-            internal var by: Swift.String?
+            internal var by: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/CallShowParams/call`.
-            internal var call: Components.Schemas.CallId
+            internal var call: Components.Schemas.CallRef
             /// The post it made in the call's thread.
             ///
             /// - Remark: Generated from `#/components/schemas/CallShowParams/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// Creates a new `CallShowParams`.
             ///
             /// - Parameters:
             ///   - blocks:
-            ///   - by: Who showed it, by handle.
+            ///   - by: Who showed it.
             ///   - call:
             ///   - post: The post it made in the call's thread.
             internal init(
                 blocks: [Components.Schemas.Block]? = nil,
-                by: Swift.String? = nil,
-                call: Components.Schemas.CallId,
-                post: Components.Schemas.PostId? = nil
+                by: Components.Schemas.MemberRef? = nil,
+                call: Components.Schemas.CallRef,
+                post: Components.Schemas.PostRef? = nil
             ) {
                 self.blocks = blocks
                 self.by = by
@@ -4639,18 +4651,18 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/CallStartParams`.
         internal struct CallStartParams: Codable, Hashable, Sendable {
-            /// The agents to bring in, by handle.
+            /// The agents to bring in.
             ///
             /// - Remark: Generated from `#/components/schemas/CallStartParams/agents`.
-            internal var agents: [Swift.String]?
+            internal var agents: [Components.Schemas.MemberRef]?
             /// - Remark: Generated from `#/components/schemas/CallStartParams/call`.
-            internal var call: Components.Schemas.CallId
-            /// Who started it, by handle.
+            internal var call: Components.Schemas.CallRef
+            /// Who started it.
             ///
             /// - Remark: Generated from `#/components/schemas/CallStartParams/startedBy`.
-            internal var startedBy: Swift.String?
+            internal var startedBy: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/CallStartParams/thread`.
-            internal var thread: Components.Schemas.ThreadId
+            internal var thread: Components.Schemas.ThreadRef
             /// How long it stays up with no person in it before the node closes it EMPTY: 60 s when a person started it, 10 minutes when an agent did (VOICE-25). Unset: 60 s.
             ///
             /// - Remark: Generated from `#/components/schemas/CallStartParams/waitForPeople`.
@@ -4658,23 +4670,23 @@ extension Components {
             /// Its workspace: the node's calls about it go there.
             ///
             /// - Remark: Generated from `#/components/schemas/CallStartParams/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId
+            internal var workspace: Components.Schemas.WorkspaceRef
             /// Creates a new `CallStartParams`.
             ///
             /// - Parameters:
-            ///   - agents: The agents to bring in, by handle.
+            ///   - agents: The agents to bring in.
             ///   - call:
-            ///   - startedBy: Who started it, by handle.
+            ///   - startedBy: Who started it.
             ///   - thread:
             ///   - waitForPeople: How long it stays up with no person in it before the node closes it EMPTY: 60 s when a person started it, 10 minutes when an agent did (VOICE-25). Unset: 60 s.
             ///   - workspace: Its workspace: the node's calls about it go there.
             internal init(
-                agents: [Swift.String]? = nil,
-                call: Components.Schemas.CallId,
-                startedBy: Swift.String? = nil,
-                thread: Components.Schemas.ThreadId,
+                agents: [Components.Schemas.MemberRef]? = nil,
+                call: Components.Schemas.CallRef,
+                startedBy: Components.Schemas.MemberRef? = nil,
+                thread: Components.Schemas.ThreadRef,
                 waitForPeople: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId
+                workspace: Components.Schemas.WorkspaceRef
             ) {
                 self.agents = agents
                 self.call = call
@@ -4705,17 +4717,17 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/CallSummary/endedAt`.
             internal var endedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/CallSummary/id`.
-            internal var id: Components.Schemas.CallId?
+            internal var id: Swift.String?
             /// Who's in it now while it's live; everyone who was, once it's ended (an ended call nobody joined was missed).
             ///
             /// - Remark: Generated from `#/components/schemas/CallSummary/members`.
-            internal var members: [Components.Schemas.MemberId]?
+            internal var members: [Components.Schemas.MemberRef]?
             /// - Remark: Generated from `#/components/schemas/CallSummary/startedAt`.
             internal var startedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/CallSummary/state`.
             internal var state: Components.Schemas.CallState?
             /// - Remark: Generated from `#/components/schemas/CallSummary/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `CallSummary`.
             ///
             /// - Parameters:
@@ -4729,11 +4741,11 @@ extension Components {
             internal init(
                 endReason: Components.Schemas.CallEndReason? = nil,
                 endedAt: Foundation.Date? = nil,
-                id: Components.Schemas.CallId? = nil,
-                members: [Components.Schemas.MemberId]? = nil,
+                id: Swift.String? = nil,
+                members: [Components.Schemas.MemberRef]? = nil,
                 startedAt: Foundation.Date? = nil,
                 state: Components.Schemas.CallState? = nil,
-                thread: Components.Schemas.ThreadId? = nil
+                thread: Components.Schemas.ThreadRef? = nil
             ) {
                 self.endReason = endReason
                 self.endedAt = endedAt
@@ -4758,17 +4770,17 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/CallUnshareParams`.
         internal struct CallUnshareParams: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/CallUnshareParams/call`.
-            internal var call: Components.Schemas.CallId
+            internal var call: Components.Schemas.CallRef
             /// - Remark: Generated from `#/components/schemas/CallUnshareParams/share`.
-            internal var share: Components.Schemas.CallShareId
+            internal var share: Components.Schemas.CallShareRef
             /// Creates a new `CallUnshareParams`.
             ///
             /// - Parameters:
             ///   - call:
             ///   - share:
             internal init(
-                call: Components.Schemas.CallId,
-                share: Components.Schemas.CallShareId
+                call: Components.Schemas.CallRef,
+                share: Components.Schemas.CallShareRef
             ) {
                 self.call = call
                 self.share = share
@@ -4783,15 +4795,15 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/CallWait`.
         internal struct CallWait: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/CallWait/agent`.
-            internal var agent: Components.Schemas.MemberId?
+            internal var agent: Components.Schemas.MemberRef?
             /// The run it's finishing, and that run's thread; unset once the run has just ended and its join is on its way.
             ///
             /// - Remark: Generated from `#/components/schemas/CallWait/run`.
-            internal var run: Components.Schemas.RunId?
+            internal var run: Components.Schemas.RunRef?
             /// - Remark: Generated from `#/components/schemas/CallWait/since`.
             internal var since: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/CallWait/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `CallWait`.
             ///
             /// - Parameters:
@@ -4800,10 +4812,10 @@ extension Components {
             ///   - since:
             ///   - thread:
             internal init(
-                agent: Components.Schemas.MemberId? = nil,
-                run: Components.Schemas.RunId? = nil,
+                agent: Components.Schemas.MemberRef? = nil,
+                run: Components.Schemas.RunRef? = nil,
                 since: Foundation.Date? = nil,
-                thread: Components.Schemas.ThreadId? = nil
+                thread: Components.Schemas.ThreadRef? = nil
             ) {
                 self.agent = agent
                 self.run = run
@@ -4821,17 +4833,17 @@ extension Components {
         internal struct CancelFrame: Codable, Hashable, Sendable {
             /// The job to stop; the node reports it with PATCH /v1/node/requests/{id}.
             ///
-            /// - Remark: Generated from `#/components/schemas/CancelFrame/id`.
-            internal var id: Components.Schemas.JobId?
+            /// - Remark: Generated from `#/components/schemas/CancelFrame/job`.
+            internal var job: Components.Schemas.JobRef?
             /// Creates a new `CancelFrame`.
             ///
             /// - Parameters:
-            ///   - id: The job to stop; the node reports it with PATCH /v1/node/requests/{id}.
-            internal init(id: Components.Schemas.JobId? = nil) {
-                self.id = id
+            ///   - job: The job to stop; the node reports it with PATCH /v1/node/requests/{id}.
+            internal init(job: Components.Schemas.JobRef? = nil) {
+                self.job = job
             }
             internal enum CodingKeys: String, CodingKey {
-                case id
+                case job
             }
         }
         /// - Remark: Generated from `#/components/schemas/CancelJobRequest`.
@@ -4839,17 +4851,17 @@ extension Components {
             /// The job.
             ///
             /// - Remark: Generated from `#/components/schemas/CancelJobRequest/job`.
-            internal var job: Components.Schemas.JobId
+            internal var job: Components.Schemas.JobRef
             /// - Remark: Generated from `#/components/schemas/CancelJobRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CancelJobRequest`.
             ///
             /// - Parameters:
             ///   - job: The job.
             ///   - workspace:
             internal init(
-                job: Components.Schemas.JobId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                job: Components.Schemas.JobRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.job = job
                 self.workspace = workspace
@@ -4889,7 +4901,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Caption/at`.
             internal var at: Foundation.Date
             /// - Remark: Generated from `#/components/schemas/Caption/speaker`.
-            internal var speaker: Components.Schemas.MemberId
+            internal var speaker: Components.Schemas.MemberRef
             /// - Remark: Generated from `#/components/schemas/Caption/text`.
             internal var text: Swift.String?
             /// Creates a new `Caption`.
@@ -4900,7 +4912,7 @@ extension Components {
             ///   - text:
             internal init(
                 at: Foundation.Date,
-                speaker: Components.Schemas.MemberId,
+                speaker: Components.Schemas.MemberRef,
                 text: Swift.String? = nil
             ) {
                 self.at = at
@@ -4916,11 +4928,11 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/CaptionCallRequest`.
         internal struct CaptionCallRequest: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/CaptionCallRequest/call`.
-            internal var call: Components.Schemas.CallId
+            internal var call: Components.Schemas.CallRef
             /// - Remark: Generated from `#/components/schemas/CaptionCallRequest/captions`.
             internal var captions: [Components.Schemas.Caption]
             /// - Remark: Generated from `#/components/schemas/CaptionCallRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CaptionCallRequest`.
             ///
             /// - Parameters:
@@ -4928,9 +4940,9 @@ extension Components {
             ///   - captions:
             ///   - workspace:
             internal init(
-                call: Components.Schemas.CallId,
+                call: Components.Schemas.CallRef,
                 captions: [Components.Schemas.Caption],
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.call = call
                 self.captions = captions
@@ -4953,23 +4965,23 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Channel/archivedAt`.
             internal var archivedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Channel/id`.
-            internal var id: Components.Schemas.ChannelId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Channel/kind`.
             internal var kind: Components.Schemas.ChannelKind?
             /// its newest post: who, the start of it, when (Linked)
             ///
             /// - Remark: Generated from `#/components/schemas/Channel/lastPost`.
-            internal var lastPost: Components.Schemas.PostId?
+            internal var lastPost: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/Channel/lastPostAt`.
             internal var lastPostAt: Foundation.Date?
             /// the thread with the newest post
             ///
             /// - Remark: Generated from `#/components/schemas/Channel/latestThread`.
-            internal var latestThread: Components.Schemas.ThreadId?
+            internal var latestThread: Components.Schemas.ThreadRef?
             /// who a DM is with, besides you; a channel is open to the workspace
             ///
             /// - Remark: Generated from `#/components/schemas/Channel/members`.
-            internal var members: [Components.Schemas.MemberId]?
+            internal var members: [Components.Schemas.MemberRef]?
             /// unread posts that @mention you
             ///
             /// - Remark: Generated from `#/components/schemas/Channel/mentions`.
@@ -4987,7 +4999,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Channel/unread`.
             internal var unread: Swift.Int32?
             /// - Remark: Generated from `#/components/schemas/Channel/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `Channel`.
             ///
             /// - Parameters:
@@ -5006,18 +5018,18 @@ extension Components {
             ///   - workspace:
             internal init(
                 archivedAt: Foundation.Date? = nil,
-                id: Components.Schemas.ChannelId? = nil,
+                id: Swift.String? = nil,
                 kind: Components.Schemas.ChannelKind? = nil,
-                lastPost: Components.Schemas.PostId? = nil,
+                lastPost: Components.Schemas.PostRef? = nil,
                 lastPostAt: Foundation.Date? = nil,
-                latestThread: Components.Schemas.ThreadId? = nil,
-                members: [Components.Schemas.MemberId]? = nil,
+                latestThread: Components.Schemas.ThreadRef? = nil,
+                members: [Components.Schemas.MemberRef]? = nil,
                 mentions: Swift.Int32? = nil,
                 name: Swift.String? = nil,
                 threadCount: Swift.Int32? = nil,
                 topic: Swift.String? = nil,
                 unread: Swift.Int32? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.archivedAt = archivedAt
                 self.id = id
@@ -5049,29 +5061,43 @@ extension Components {
                 case workspace
             }
         }
-        /// - Remark: Generated from `#/components/schemas/ChannelId`.
-        internal struct ChannelId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/ChannelId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `ChannelId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
-            }
-        }
         /// Known values: KIND_UNSPECIFIED, KIND_CHANNEL, KIND_DM
         ///
         /// - Remark: Generated from `#/components/schemas/ChannelKind`.
         internal typealias ChannelKind = Swift.String
+        /// A channel.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ChannelRef`.
+        internal struct ChannelRef: Codable, Hashable, Sendable {
+            /// Core's id: ch_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ChannelRef/id`.
+            internal var id: Swift.String?
+            /// Its name, with no #: general; a past one finds it too.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ChannelRef/name`.
+            internal var name: Swift.String?
+            /// Creates a new `ChannelRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Core's id: ch_412. It never changes.
+            ///   - name: Its name, with no #: general; a past one finds it too.
+            internal init(
+                id: Swift.String? = nil,
+                name: Swift.String? = nil
+            ) {
+                self.id = id
+                self.name = name
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case name
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/ChannelSummary`.
         internal struct ChannelSummary: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ChannelSummary/id`.
-            internal var id: Components.Schemas.ChannelId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ChannelSummary/kind`.
             internal var kind: Components.Schemas.ChannelKind?
             /// - Remark: Generated from `#/components/schemas/ChannelSummary/name`.
@@ -5083,7 +5109,7 @@ extension Components {
             ///   - kind:
             ///   - name:
             internal init(
-                id: Components.Schemas.ChannelId? = nil,
+                id: Swift.String? = nil,
                 kind: Components.Schemas.ChannelKind? = nil,
                 name: Swift.String? = nil
             ) {
@@ -5662,17 +5688,17 @@ extension Components {
             /// The one to check; unset: every node.
             ///
             /// - Remark: Generated from `#/components/schemas/CheckHealthRequest/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/CheckHealthRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CheckHealthRequest`.
             ///
             /// - Parameters:
             ///   - machine: The one to check; unset: every node.
             ///   - workspace:
             internal init(
-                machine: Components.Schemas.MachineId? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                machine: Components.Schemas.MachineRef? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.machine = machine
                 self.workspace = workspace
@@ -5712,7 +5738,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/ClearNeedRecordRequest/id`.
             internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ClearNeedRecordRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `ClearNeedRecordRequest`.
             ///
             /// - Parameters:
@@ -5720,7 +5746,7 @@ extension Components {
             ///   - workspace:
             internal init(
                 id: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.id = id
                 self.workspace = workspace
@@ -5739,7 +5765,7 @@ extension Components {
             /// Its whole id, under agents/<your handle>/.
             ///
             /// - Remark: Generated from `#/components/schemas/ClearNeedRecordResponse/record`.
-            internal var record: Components.Schemas.NeedRecordId?
+            internal var record: Components.Schemas.NeedRecordRef?
             /// Creates a new `ClearNeedRecordResponse`.
             ///
             /// - Parameters:
@@ -5747,7 +5773,7 @@ extension Components {
             ///   - record: Its whole id, under agents/<your handle>/.
             internal init(
                 cleared: Swift.Bool? = nil,
-                record: Components.Schemas.NeedRecordId? = nil
+                record: Components.Schemas.NeedRecordRef? = nil
             ) {
                 self.cleared = cleared
                 self.record = record
@@ -5762,13 +5788,13 @@ extension Components {
             /// The post.
             ///
             /// - Remark: Generated from `#/components/schemas/ClearNeedsYouRequest/post`.
-            internal var post: Components.Schemas.PostId
+            internal var post: Components.Schemas.PostRef
             /// Why, kept with the mark: complete unless you say.
             ///
             /// - Remark: Generated from `#/components/schemas/ClearNeedsYouRequest/reason`.
             internal var reason: Components.Schemas.ClearNeedsYouRequestReason?
             /// - Remark: Generated from `#/components/schemas/ClearNeedsYouRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `ClearNeedsYouRequest`.
             ///
             /// - Parameters:
@@ -5776,9 +5802,9 @@ extension Components {
             ///   - reason: Why, kept with the mark: complete unless you say.
             ///   - workspace:
             internal init(
-                post: Components.Schemas.PostId,
+                post: Components.Schemas.PostRef,
                 reason: Components.Schemas.ClearNeedsYouRequestReason? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.post = post
                 self.reason = reason
@@ -5803,7 +5829,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/CloseCallRequest`.
         internal struct CloseCallRequest: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/CloseCallRequest/call`.
-            internal var call: Components.Schemas.CallId
+            internal var call: Components.Schemas.CallRef
             /// What went wrong, with ERROR, in a line.
             ///
             /// - Remark: Generated from `#/components/schemas/CloseCallRequest/detail`.
@@ -5813,7 +5839,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/CloseCallRequest/reason`.
             internal var reason: Components.Schemas.CallEndReason?
             /// - Remark: Generated from `#/components/schemas/CloseCallRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CloseCallRequest`.
             ///
             /// - Parameters:
@@ -5822,10 +5848,10 @@ extension Components {
             ///   - reason: EMPTY, ERROR or SHUTDOWN: ENDED is a person's (EndCall).
             ///   - workspace:
             internal init(
-                call: Components.Schemas.CallId,
+                call: Components.Schemas.CallRef,
                 detail: Swift.String? = nil,
                 reason: Components.Schemas.CallEndReason? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.call = call
                 self.detail = detail
@@ -5863,13 +5889,13 @@ extension Components {
             /// The visit: its id from CreateEngagement.
             ///
             /// - Remark: Generated from `#/components/schemas/CloseEngagementRequest/engagement`.
-            internal var engagement: Components.Schemas.EngagementId
+            internal var engagement: Components.Schemas.EngagementRef
             /// They saw its last post (a thread) or the end of it (a task).
             ///
             /// - Remark: Generated from `#/components/schemas/CloseEngagementRequest/readToEnd`.
             internal var readToEnd: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/CloseEngagementRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CloseEngagementRequest`.
             ///
             /// - Parameters:
@@ -5879,9 +5905,9 @@ extension Components {
             ///   - workspace:
             internal init(
                 dwell: Swift.String,
-                engagement: Components.Schemas.EngagementId,
+                engagement: Components.Schemas.EngagementRef,
                 readToEnd: Swift.Bool? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.dwell = dwell
                 self.engagement = engagement
@@ -6039,10 +6065,10 @@ extension Components {
         internal struct Command: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Command/args`.
             internal var args: [Components.Schemas.CommandArg]?
-            /// an extension's own command (MB-276): its id; its machine answers in the thread
+            /// An extension's own command (MB-276): its machine answers in the thread.
             ///
             /// - Remark: Generated from `#/components/schemas/Command/extension`.
-            internal var _extension: Swift.String?
+            internal var _extension: Components.Schemas.ExtensionRef?
             /// without the /
             ///
             /// - Remark: Generated from `#/components/schemas/Command/name`.
@@ -6063,7 +6089,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - args:
-            ///   - _extension: an extension's own command (MB-276): its id; its machine answers in the thread
+            ///   - _extension: An extension's own command (MB-276): its machine answers in the thread.
             ///   - name: without the /
             ///   - _private: run, never posted: its reply is shown to whoever ran it only
             ///   - summary:
@@ -6071,7 +6097,7 @@ extension Components {
             ///   - verbs: an extension's: each verb, what it does, and the form it opens
             internal init(
                 args: [Components.Schemas.CommandArg]? = nil,
-                _extension: Swift.String? = nil,
+                _extension: Components.Schemas.ExtensionRef? = nil,
                 name: Swift.String? = nil,
                 _private: Swift.Bool? = nil,
                 summary: Swift.String? = nil,
@@ -6260,8 +6286,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CommandFrame/createdBy`.
             internal var createdBy: Components.Schemas.MemberRef?
+            /// The job itself: the frame is the job, so this is its own id.
+            ///
             /// - Remark: Generated from `#/components/schemas/CommandFrame/id`.
-            internal var id: Components.Schemas.JobId?
+            internal var id: Swift.String?
             /// A built-in kind (node_ping), or an extension's command (rota.status).
             ///
             /// - Remark: Generated from `#/components/schemas/CommandFrame/kind`.
@@ -6269,7 +6297,7 @@ extension Components {
             /// The machine it's for; unset: any that can.
             ///
             /// - Remark: Generated from `#/components/schemas/CommandFrame/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// What it's given: its kind's message (jobs.proto's JobParams), or an extension's command's own.
             ///
             /// - Remark: Generated from `#/components/schemas/CommandFrame/params`.
@@ -6279,16 +6307,16 @@ extension Components {
             /// - Parameters:
             ///   - createdAt:
             ///   - createdBy: Who asked, by handle: an agent's share_file is posted as that agent.
-            ///   - id:
+            ///   - id: The job itself: the frame is the job, so this is its own id.
             ///   - kind: A built-in kind (node_ping), or an extension's command (rota.status).
             ///   - machine: The machine it's for; unset: any that can.
             ///   - params: What it's given: its kind's message (jobs.proto's JobParams), or an extension's command's own.
             internal init(
                 createdAt: Foundation.Date? = nil,
                 createdBy: Components.Schemas.MemberRef? = nil,
-                id: Components.Schemas.JobId? = nil,
+                id: Swift.String? = nil,
                 kind: Swift.String? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 params: Components.Schemas.JobParams? = nil
             ) {
                 self.createdAt = createdAt
@@ -6343,17 +6371,17 @@ extension Components {
             /// The post whose side thread you follow.
             ///
             /// - Remark: Generated from `#/components/schemas/CompleteFollowRequest/post`.
-            internal var post: Components.Schemas.PostId
+            internal var post: Components.Schemas.PostRef
             /// - Remark: Generated from `#/components/schemas/CompleteFollowRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CompleteFollowRequest`.
             ///
             /// - Parameters:
             ///   - post: The post whose side thread you follow.
             ///   - workspace:
             internal init(
-                post: Components.Schemas.PostId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                post: Components.Schemas.PostRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.post = post
                 self.workspace = workspace
@@ -6370,17 +6398,17 @@ extension Components {
             /// The upload.
             ///
             /// - Remark: Generated from `#/components/schemas/CompleteUploadRequest/upload`.
-            internal var upload: Components.Schemas.UploadId
+            internal var upload: Components.Schemas.UploadRef
             /// - Remark: Generated from `#/components/schemas/CompleteUploadRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CompleteUploadRequest`.
             ///
             /// - Parameters:
             ///   - upload: The upload.
             ///   - workspace:
             internal init(
-                upload: Components.Schemas.UploadId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                upload: Components.Schemas.UploadRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.upload = upload
                 self.workspace = workspace
@@ -6409,10 +6437,10 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/Config`.
         internal struct Config: Codable, Hashable, Sendable {
-            /// The device this is the view of, by its name (as in pane addresses); unset for a token with none (the CLI's, a node's): app.toml's view.
+            /// The device this is the view of (its name as in pane addresses); unset for a token with none (the CLI's, a node's): app.toml's view.
             ///
             /// - Remark: Generated from `#/components/schemas/Config/device`.
-            internal var device: Swift.String?
+            internal var device: Components.Schemas.DeviceRef?
             /// Your devices and their kinds (asked for with `layers`).
             ///
             /// - Remark: Generated from `#/components/schemas/Config/devices`.
@@ -6454,7 +6482,7 @@ extension Components {
             /// Who changed them last: you, or an agent of yours.
             ///
             /// - Remark: Generated from `#/components/schemas/Config/updatedBy`.
-            internal var updatedBy: Components.Schemas.MemberId?
+            internal var updatedBy: Components.Schemas.MemberRef?
             /// The keys set in this device's layers, like app.panes.bar; a key not here is at its default. Free-form on purpose: the clients define each setting (settings/app.toml), so a value is true or false, a number, a string, a list of strings or a list of tables, as the setting takes.
             ///
             /// - Remark: Generated from `#/components/schemas/Config/values`.
@@ -6486,7 +6514,7 @@ extension Components {
             /// Creates a new `Config`.
             ///
             /// - Parameters:
-            ///   - device: The device this is the view of, by its name (as in pane addresses); unset for a token with none (the CLI's, a node's): app.toml's view.
+            ///   - device: The device this is the view of (its name as in pane addresses); unset for a token with none (the CLI's, a node's): app.toml's view.
             ///   - devices: Your devices and their kinds (asked for with `layers`).
             ///   - groups: app.toml's [groups], in order: a later one wins.
             ///   - layers: Every layer as kept (asked for with `layers`), for a node's files.
@@ -6496,13 +6524,13 @@ extension Components {
             ///   - values: The keys set in this device's layers, like app.panes.bar; a key not here is at its default. Free-form on purpose: the clients define each setting (settings/app.toml), so a value is true or false, a number, a string, a list of strings or a list of tables, as the setting takes.
             ///   - version: 0: none set yet. Send it back with a change.
             internal init(
-                device: Swift.String? = nil,
+                device: Components.Schemas.DeviceRef? = nil,
                 devices: [Components.Schemas.ConfigDevice]? = nil,
                 groups: [Components.Schemas.ConfigGroup]? = nil,
                 layers: [Components.Schemas.ConfigLayer]? = nil,
                 sources: Components.Schemas.Config.SourcesPayload? = nil,
                 updatedAt: Foundation.Date? = nil,
-                updatedBy: Components.Schemas.MemberId? = nil,
+                updatedBy: Components.Schemas.MemberRef? = nil,
                 values: Components.Schemas.Config.ValuesPayload? = nil,
                 version: Swift.Int32? = nil
             ) {
@@ -6580,19 +6608,19 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/ConfigGroup`.
         internal struct ConfigGroup: Codable, Hashable, Sendable {
-            /// Device names, as in pane addresses.
+            /// Its devices (their names as in pane addresses).
             ///
             /// - Remark: Generated from `#/components/schemas/ConfigGroup/devices`.
-            internal var devices: [Swift.String]?
+            internal var devices: [Components.Schemas.DeviceRef]?
             /// - Remark: Generated from `#/components/schemas/ConfigGroup/name`.
             internal var name: Swift.String?
             /// Creates a new `ConfigGroup`.
             ///
             /// - Parameters:
-            ///   - devices: Device names, as in pane addresses.
+            ///   - devices: Its devices (their names as in pane addresses).
             ///   - name:
             internal init(
-                devices: [Swift.String]? = nil,
+                devices: [Components.Schemas.DeviceRef]? = nil,
                 name: Swift.String? = nil
             ) {
                 self.devices = devices
@@ -6720,12 +6748,12 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/ConnectGithubInstallationsRequest`.
         internal struct ConnectGithubInstallationsRequest: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ConnectGithubInstallationsRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `ConnectGithubInstallationsRequest`.
             ///
             /// - Parameters:
             ///   - workspace:
-            internal init(workspace: Components.Schemas.WorkspaceId? = nil) {
+            internal init(workspace: Components.Schemas.WorkspaceRef? = nil) {
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
@@ -6752,13 +6780,13 @@ extension Components {
             /// The pane.
             ///
             /// - Remark: Generated from `#/components/schemas/ControlPaneRequest/pane`.
-            internal var pane: Components.Schemas.PaneId
+            internal var pane: Components.Schemas.PaneRef
             /// The grant, signed by one of your devices: op "pane.control", ws, machine, extension, pane, until (at most an hour after ts), ts and nonce. Unset: stop controlling it.
             ///
             /// - Remark: Generated from `#/components/schemas/ControlPaneRequest/signed`.
             internal var signed: Components.Schemas.Signed?
             /// - Remark: Generated from `#/components/schemas/ControlPaneRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `ControlPaneRequest`.
             ///
             /// - Parameters:
@@ -6766,9 +6794,9 @@ extension Components {
             ///   - signed: The grant, signed by one of your devices: op "pane.control", ws, machine, extension, pane, until (at most an hour after ts), ts and nonce. Unset: stop controlling it.
             ///   - workspace:
             internal init(
-                pane: Components.Schemas.PaneId,
+                pane: Components.Schemas.PaneRef,
                 signed: Components.Schemas.Signed? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.pane = pane
                 self.signed = signed
@@ -6883,7 +6911,7 @@ extension Components {
             /// With a grant: the workspace it signed in to.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateAppResponse/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateAppResponse`.
             ///
             /// - Parameters:
@@ -6895,7 +6923,7 @@ extension Components {
                 app: Components.Schemas.App? = nil,
                 member: Components.Schemas.MemberSummary? = nil,
                 token: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.app = app
                 self.member = member
@@ -6914,15 +6942,15 @@ extension Components {
             /// unset: first in the post
             ///
             /// - Remark: Generated from `#/components/schemas/CreateBlockRequest/after`.
-            internal var after: Components.Schemas.BlockId?
+            internal var after: Components.Schemas.BlockRef?
             /// - Remark: Generated from `#/components/schemas/CreateBlockRequest/block`.
             internal var block: Components.Schemas.Block?
             /// The post.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateBlockRequest/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/CreateBlockRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateBlockRequest`.
             ///
             /// - Parameters:
@@ -6931,10 +6959,10 @@ extension Components {
             ///   - post: The post.
             ///   - workspace:
             internal init(
-                after: Components.Schemas.BlockId? = nil,
+                after: Components.Schemas.BlockRef? = nil,
                 block: Components.Schemas.Block? = nil,
-                post: Components.Schemas.PostId? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                post: Components.Schemas.PostRef? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.after = after
                 self.block = block
@@ -6984,7 +7012,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/CreateChannelRequest/topic`.
             internal var topic: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CreateChannelRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateChannelRequest`.
             ///
             /// - Parameters:
@@ -6994,7 +7022,7 @@ extension Components {
             internal init(
                 name: Swift.String,
                 topic: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.name = name
                 self.topic = topic
@@ -7033,14 +7061,14 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/CreateDeviceRequest`.
         internal struct CreateDeviceRequest: Codable, Hashable, Sendable {
-            /// The device: its name, key and kind.
+            /// The device: its label, key and kind.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateDeviceRequest/device`.
             internal var device: Components.Schemas.Device
             /// Creates a new `CreateDeviceRequest`.
             ///
             /// - Parameters:
-            ///   - device: The device: its name, key and kind.
+            ///   - device: The device: its label, key and kind.
             internal init(device: Components.Schemas.Device) {
                 self.device = device
             }
@@ -7090,9 +7118,9 @@ extension Components {
             /// The thread.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateEngagementRequest/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// - Remark: Generated from `#/components/schemas/CreateEngagementRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateEngagementRequest`.
             ///
             /// - Parameters:
@@ -7105,8 +7133,8 @@ extension Components {
                 query: Swift.String? = nil,
                 source: Components.Schemas.EngagementSource,
                 task: Components.Schemas.TaskRef? = nil,
-                thread: Components.Schemas.ThreadId? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                thread: Components.Schemas.ThreadRef? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.query = query
                 self.source = source
@@ -7152,7 +7180,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/CreateEpicRequest/state`.
             internal var state: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CreateEpicRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateEpicRequest`.
             ///
             /// - Parameters:
@@ -7164,7 +7192,7 @@ extension Components {
                 epic: Components.Schemas.Epic? = nil,
                 project: Components.Schemas.ProjectRef,
                 state: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.epic = epic
                 self.project = project
@@ -7218,7 +7246,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/CreateExtensionRequest/tag`.
             internal var tag: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CreateExtensionRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateExtensionRequest`.
             ///
             /// - Parameters:
@@ -7230,7 +7258,7 @@ extension Components {
                 allowUnverified: Swift.Bool? = nil,
                 repo: Swift.String? = nil,
                 tag: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.allowUnverified = allowUnverified
                 self.repo = repo
@@ -7290,7 +7318,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/CreateFileRequest/requestId`.
             internal var requestId: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CreateFileRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateFileRequest`.
             ///
             /// - Parameters:
@@ -7306,7 +7334,7 @@ extension Components {
                 name: Swift.String? = nil,
                 renditions: [Components.Schemas.NewRendition],
                 requestId: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.caption = caption
                 self.kind = kind
@@ -7356,7 +7384,7 @@ extension Components {
             /// The file.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateFileVersionRequest/file`.
-            internal var file: Components.Schemas.FileId
+            internal var file: Components.Schemas.FileRef
             /// Its files, the original first: bytes this workspace has uploaded.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateFileVersionRequest/renditions`.
@@ -7366,7 +7394,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/CreateFileVersionRequest/requestId`.
             internal var requestId: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CreateFileVersionRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateFileVersionRequest`.
             ///
             /// - Parameters:
@@ -7377,10 +7405,10 @@ extension Components {
             ///   - workspace:
             internal init(
                 caption: Swift.String? = nil,
-                file: Components.Schemas.FileId,
+                file: Components.Schemas.FileRef,
                 renditions: [Components.Schemas.NewRendition],
                 requestId: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.caption = caption
                 self.file = file
@@ -7426,17 +7454,17 @@ extension Components {
             /// The post whose side thread to follow: one in its thread's main stream.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateFollowRequest/post`.
-            internal var post: Components.Schemas.PostId
+            internal var post: Components.Schemas.PostRef
             /// - Remark: Generated from `#/components/schemas/CreateFollowRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateFollowRequest`.
             ///
             /// - Parameters:
             ///   - post: The post whose side thread to follow: one in its thread's main stream.
             ///   - workspace:
             internal init(
-                post: Components.Schemas.PostId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                post: Components.Schemas.PostRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.post = post
                 self.workspace = workspace
@@ -7476,7 +7504,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/CreateGithubFollowRequest/follow`.
             internal var follow: Components.Schemas.GithubFollow
             /// - Remark: Generated from `#/components/schemas/CreateGithubFollowRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateGithubFollowRequest`.
             ///
             /// - Parameters:
@@ -7484,7 +7512,7 @@ extension Components {
             ///   - workspace:
             internal init(
                 follow: Components.Schemas.GithubFollow,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.follow = follow
                 self.workspace = workspace
@@ -7528,7 +7556,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/CreateGithubIssueRequest/task`.
             internal var task: Components.Schemas.TaskRef
             /// - Remark: Generated from `#/components/schemas/CreateGithubIssueRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateGithubIssueRequest`.
             ///
             /// - Parameters:
@@ -7538,7 +7566,7 @@ extension Components {
             internal init(
                 repo: Swift.String? = nil,
                 task: Components.Schemas.TaskRef,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.repo = repo
                 self.task = task
@@ -7582,9 +7610,9 @@ extension Components {
             /// The thread the result comes to.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateGithubWatchRequest/thread`.
-            internal var thread: Components.Schemas.ThreadId
+            internal var thread: Components.Schemas.ThreadRef
             /// - Remark: Generated from `#/components/schemas/CreateGithubWatchRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateGithubWatchRequest`.
             ///
             /// - Parameters:
@@ -7593,8 +7621,8 @@ extension Components {
             ///   - workspace:
             internal init(
                 pr: Swift.String? = nil,
-                thread: Components.Schemas.ThreadId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                thread: Components.Schemas.ThreadRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.pr = pr
                 self.thread = thread
@@ -7617,7 +7645,7 @@ extension Components {
             /// The note it posted in the thread.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateGithubWatchResponse/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// Creates a new `CreateGithubWatchResponse`.
             ///
             /// - Parameters:
@@ -7627,7 +7655,7 @@ extension Components {
             internal init(
                 githubWatch: Components.Schemas.GithubWatch? = nil,
                 linked: Components.Schemas.Linked? = nil,
-                post: Components.Schemas.PostId? = nil
+                post: Components.Schemas.PostRef? = nil
             ) {
                 self.githubWatch = githubWatch
                 self.linked = linked
@@ -7650,7 +7678,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/CreateInitiativeRequest/state`.
             internal var state: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CreateInitiativeRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateInitiativeRequest`.
             ///
             /// - Parameters:
@@ -7660,7 +7688,7 @@ extension Components {
             internal init(
                 initiative: Components.Schemas.Initiative? = nil,
                 state: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.initiative = initiative
                 self.state = state
@@ -7714,9 +7742,9 @@ extension Components {
             /// An extension's command: the thread its result is posted in. (A built-in kind's own params say where it posts.)
             ///
             /// - Remark: Generated from `#/components/schemas/CreateJobRequest/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// - Remark: Generated from `#/components/schemas/CreateJobRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateJobRequest`.
             ///
             /// - Parameters:
@@ -7729,8 +7757,8 @@ extension Components {
                 job: Components.Schemas.Job,
                 requestId: Swift.String? = nil,
                 split: Swift.Bool? = nil,
-                thread: Components.Schemas.ThreadId? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                thread: Components.Schemas.ThreadRef? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.job = job
                 self.requestId = requestId
@@ -7780,7 +7808,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/CreateMcpServerRequest/name`.
             internal var name: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CreateMcpServerRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateMcpServerRequest`.
             ///
             /// - Parameters:
@@ -7790,7 +7818,7 @@ extension Components {
             internal init(
                 mcpServer: Components.Schemas.McpServer,
                 name: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.mcpServer = mcpServer
                 self.name = name
@@ -7834,13 +7862,13 @@ extension Components {
             /// The posts it comes from.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateMemoryRequest/posts`.
-            internal var posts: [Components.Schemas.PostId]?
+            internal var posts: [Components.Schemas.PostRef]?
             /// One statement that stands alone.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateMemoryRequest/text`.
             internal var text: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CreateMemoryRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateMemoryRequest`.
             ///
             /// - Parameters:
@@ -7850,9 +7878,9 @@ extension Components {
             ///   - workspace:
             internal init(
                 kind: Components.Schemas.MemoryKind? = nil,
-                posts: [Components.Schemas.PostId]? = nil,
+                posts: [Components.Schemas.PostRef]? = nil,
                 text: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.kind = kind
                 self.posts = posts
@@ -7900,7 +7928,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/CreateMilestoneRequest/project`.
             internal var project: Components.Schemas.ProjectRef
             /// - Remark: Generated from `#/components/schemas/CreateMilestoneRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateMilestoneRequest`.
             ///
             /// - Parameters:
@@ -7910,7 +7938,7 @@ extension Components {
             internal init(
                 milestone: Components.Schemas.Milestone? = nil,
                 project: Components.Schemas.ProjectRef,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.milestone = milestone
                 self.project = project
@@ -7994,7 +8022,7 @@ extension Components {
             /// The file.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateNoteRequest/file`.
-            internal var file: Components.Schemas.FileId
+            internal var file: Components.Schemas.FileRef
             /// What it says.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateNoteRequest/text`.
@@ -8006,9 +8034,9 @@ extension Components {
             /// The version it's about: none in particular unless you say.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateNoteRequest/version`.
-            internal var version: Components.Schemas.FileVersionId?
+            internal var version: Components.Schemas.FileVersionRef?
             /// - Remark: Generated from `#/components/schemas/CreateNoteRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Where across, 0 to 1.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateNoteRequest/x`.
@@ -8028,11 +8056,11 @@ extension Components {
             ///   - x: Where across, 0 to 1.
             ///   - y: Where down, 0 to 1.
             internal init(
-                file: Components.Schemas.FileId,
+                file: Components.Schemas.FileRef,
                 text: Swift.String? = nil,
                 timecode: Swift.String? = nil,
-                version: Components.Schemas.FileVersionId? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil,
+                version: Components.Schemas.FileVersionRef? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil,
                 x: Swift.Double? = nil,
                 y: Swift.Double? = nil
             ) {
@@ -8114,7 +8142,7 @@ extension Components {
             /// A call's pane (VOICE-16), in place of an extension and its pane: the node that hosts the call answers it, for a person in it (JoinCall), on that machine. Exactly one of `extension` or `call`.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePaneRequest/call`.
-            internal var call: Components.Schemas.CallId?
+            internal var call: Components.Schemas.CallRef?
             /// What you're looking at, ids only.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePaneRequest/context`.
@@ -8122,11 +8150,11 @@ extension Components {
             /// The extension, like linear. None for a call's pane.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePaneRequest/extension`.
-            internal var _extension: Swift.String?
+            internal var _extension: Components.Schemas.ExtensionRef?
             /// A machine whose node runs the extension unless you say; a video or call pane names its own.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePaneRequest/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// Which of its panes, like board. None for a call's pane.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePaneRequest/open`.
@@ -8148,7 +8176,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/CreatePaneRequest/target`.
             internal var target: OpenAPIRuntime.OpenAPIObjectContainer?
             /// - Remark: Generated from `#/components/schemas/CreatePaneRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreatePaneRequest`.
             ///
             /// - Parameters:
@@ -8163,16 +8191,16 @@ extension Components {
             ///   - target: What to show, as the extension takes it (at most 4 KiB): free-form on purpose, the extension's own.
             ///   - workspace:
             internal init(
-                call: Components.Schemas.CallId? = nil,
+                call: Components.Schemas.CallRef? = nil,
                 context: Components.Schemas.PaneContext? = nil,
-                _extension: Swift.String? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                _extension: Components.Schemas.ExtensionRef? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 open: Swift.String? = nil,
                 openId: Swift.String? = nil,
                 sealedKey: Swift.String? = nil,
                 signed: Components.Schemas.Signed? = nil,
                 target: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.call = call
                 self.context = context
@@ -8232,7 +8260,7 @@ extension Components {
             /// With `list`, whose settings: an agent's own machine unless it names one; a person names one.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePermissionRequest/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// A Claude Code permission rule, like Bash(gh pr merge:*); an autoMode list's in words.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePermissionRequest/rule`.
@@ -8240,13 +8268,13 @@ extension Components {
             /// The thread the card goes in.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePermissionRequest/thread`.
-            internal var thread: Components.Schemas.ThreadId
+            internal var thread: Components.Schemas.ThreadRef
             /// What it's for, in a line.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePermissionRequest/why`.
             internal var why: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CreatePermissionRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreatePermissionRequest`.
             ///
             /// - Parameters:
@@ -8258,11 +8286,11 @@ extension Components {
             ///   - workspace:
             internal init(
                 list: Components.Schemas.PermissionList? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 rule: Swift.String? = nil,
-                thread: Components.Schemas.ThreadId,
+                thread: Components.Schemas.ThreadRef,
                 why: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.list = list
                 self.machine = machine
@@ -8293,7 +8321,7 @@ extension Components {
             /// Its card, in the thread.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePermissionResponse/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// Creates a new `CreatePermissionResponse`.
             ///
             /// - Parameters:
@@ -8303,7 +8331,7 @@ extension Components {
             internal init(
                 linked: Components.Schemas.Linked? = nil,
                 permission: Components.Schemas.Permission? = nil,
-                post: Components.Schemas.PostId? = nil
+                post: Components.Schemas.PostRef? = nil
             ) {
                 self.linked = linked
                 self.permission = permission
@@ -8324,7 +8352,7 @@ extension Components {
             /// The extension it comes from, posted by the node that runs it: its author is that extension's own member (EXT-83). Only that node may set it, and a node's token posts only with it.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/asExtension`.
-            internal var asExtension: Components.Schemas.ExtensionId?
+            internal var asExtension: Components.Schemas.ExtensionRef?
             /// What it says, in order, at least one block: its words first, as a string (a text block), then any others as JSON. A heading `{"text": {"markdown": "Release 18", "heading": {"level": 2}}}`, a table `{"chart": {"type": "TYPE_TABLE", "title": "Checks", "data": {"columns": ["Check", "Result"], "rows": [["iOS", "pass"]], "row_ids": ["ios"]}}}`, a stat `{"chart": {"type": "TYPE_STAT", "title": "Tests", "data": {"columns": ["value"], "rows": [[1584]]}, "encoding": {"y": {"field": "value"}}, "tone": "TONE_GOOD"}}`, a bar chart `{"chart": {"type": "TYPE_BAR", "title": "Runs", "data": {"columns": ["day", "runs"], "rows": [["Mon", 12], ["Tue", 9]]}, "encoding": {"x": {"field": "day", "type": "FIELD_TYPE_NOMINAL"}, "y": {"field": "runs", "type": "FIELD_TYPE_QUANTITATIVE"}}, "palette": "PALETTE_CATEGORICAL"}}`, a list `{"list": {"style": "STYLE_ROWS", "items": [{"id": "a", "title": "MB-12", "subtitle": "In review"}]}}`, a diff `{"code": {"diff": {"files": [{"path": "a.py", "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+b"}]}}}`. A decision that's a person's is an Ask block with a choice, `{"ask": {"choice": {"options": ["A", "B"], "pick": 2}}}`: 2 to 4 short options and your pick, for whom the post @mentions, the words saying why. Their answer comes as a reply that mentions you.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/blocks`.
@@ -8344,7 +8372,7 @@ extension Components {
             /// The post it answers, in the same thread.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/replyTo`.
-            internal var replyTo: Components.Schemas.PostId?
+            internal var replyTo: Components.Schemas.PostRef?
             /// The same id on a retry answers with the post it made the first time, never a second one.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/requestId`.
@@ -8356,7 +8384,7 @@ extension Components {
             /// The main-stream post whose side thread it goes in.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/sideOf`.
-            internal var sideOf: Components.Schemas.PostId?
+            internal var sideOf: Components.Schemas.PostRef?
             /// The task it's about: its id or ref (MB-12). Tasks its text blocks name are found by themselves.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/task`.
@@ -8368,13 +8396,13 @@ extension Components {
             /// The thread.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/thread`.
-            internal var thread: Components.Schemas.ThreadId
+            internal var thread: Components.Schemas.ThreadRef
             /// Whom you're waiting on, by handle or id: the thread's status shows it.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/waitingOn`.
             internal var waitingOn: [Components.Schemas.MemberRef]?
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreatePostRequest`.
             ///
             /// - Parameters:
@@ -8395,20 +8423,20 @@ extension Components {
             ///   - workspace:
             internal init(
                 alsoInThread: Swift.Bool? = nil,
-                asExtension: Components.Schemas.ExtensionId? = nil,
+                asExtension: Components.Schemas.ExtensionRef? = nil,
                 blocks: [Components.Schemas.Block],
                 expect: Swift.String? = nil,
                 links: [Swift.String]? = nil,
                 needs: [Components.Schemas.MemberRef]? = nil,
-                replyTo: Components.Schemas.PostId? = nil,
+                replyTo: Components.Schemas.PostRef? = nil,
                 requestId: Swift.String? = nil,
                 side: Swift.Bool? = nil,
-                sideOf: Components.Schemas.PostId? = nil,
+                sideOf: Components.Schemas.PostRef? = nil,
                 task: Components.Schemas.TaskRef? = nil,
                 tasks: [Components.Schemas.TaskRef]? = nil,
-                thread: Components.Schemas.ThreadId,
+                thread: Components.Schemas.ThreadRef,
                 waitingOn: [Components.Schemas.MemberRef]? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.alsoInThread = alsoInThread
                 self.asExtension = asExtension
@@ -8480,7 +8508,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/CreateProjectRequest/state`.
             internal var state: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CreateProjectRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateProjectRequest`.
             ///
             /// - Parameters:
@@ -8490,7 +8518,7 @@ extension Components {
             internal init(
                 project: Components.Schemas.Project? = nil,
                 state: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.project = project
                 self.state = state
@@ -8578,9 +8606,9 @@ extension Components {
             /// The post.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateReactionRequest/post`.
-            internal var post: Components.Schemas.PostId
+            internal var post: Components.Schemas.PostRef
             /// - Remark: Generated from `#/components/schemas/CreateReactionRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateReactionRequest`.
             ///
             /// - Parameters:
@@ -8589,8 +8617,8 @@ extension Components {
             ///   - workspace:
             internal init(
                 emoji: Swift.String? = nil,
-                post: Components.Schemas.PostId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                post: Components.Schemas.PostRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.emoji = emoji
                 self.post = post
@@ -8644,17 +8672,17 @@ extension Components {
             /// The post of an agent's request for it, which this answers on its card.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSecretVersionRequest/request`.
-            internal var request: Components.Schemas.PostId?
-            /// The item: its name, like GRAFANA_API_KEY.
+            internal var request: Components.Schemas.PostRef?
+            /// The item, like GRAFANA_API_KEY.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSecretVersionRequest/secret`.
-            internal var secret: Swift.String?
+            internal var secret: Components.Schemas.SecretRef
             /// The thread it was added in: once it's sealed, core says there that it's in the vault (its name, version and who may use it, never the value).
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSecretVersionRequest/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// - Remark: Generated from `#/components/schemas/CreateSecretVersionRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateSecretVersionRequest`.
             ///
             /// - Parameters:
@@ -8662,17 +8690,17 @@ extension Components {
             ///   - expiresIn: Only for something short-lived: how long it lasts, at most a year.
             ///   - note: What it's for.
             ///   - request: The post of an agent's request for it, which this answers on its card.
-            ///   - secret: The item: its name, like GRAFANA_API_KEY.
+            ///   - secret: The item, like GRAFANA_API_KEY.
             ///   - thread: The thread it was added in: once it's sealed, core says there that it's in the vault (its name, version and who may use it, never the value).
             ///   - workspace:
             internal init(
                 access: [Components.Schemas.MemberRef]? = nil,
                 expiresIn: Swift.String? = nil,
                 note: Swift.String? = nil,
-                request: Components.Schemas.PostId? = nil,
-                secret: Swift.String? = nil,
-                thread: Components.Schemas.ThreadId? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                request: Components.Schemas.PostRef? = nil,
+                secret: Components.Schemas.SecretRef,
+                thread: Components.Schemas.ThreadRef? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.access = access
                 self.expiresIn = expiresIn
@@ -8722,7 +8750,7 @@ extension Components {
             /// The extension to sign in to.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSignInRequest/extension`.
-            internal var _extension: Components.Schemas.ExtensionId
+            internal var _extension: Components.Schemas.ExtensionRef
             /// One of its accounts: the credential form's id.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSignInRequest/form`.
@@ -8734,9 +8762,9 @@ extension Components {
             /// The machines to sign in on; unset: every one it's on. With `form`, they must come down to one.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSignInRequest/nodes`.
-            internal var nodes: [Components.Schemas.MachineId]?
+            internal var nodes: [Components.Schemas.MachineRef]?
             /// - Remark: Generated from `#/components/schemas/CreateSignInRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateSignInRequest`.
             ///
             /// - Parameters:
@@ -8746,11 +8774,11 @@ extension Components {
             ///   - nodes: The machines to sign in on; unset: every one it's on. With `form`, they must come down to one.
             ///   - workspace:
             internal init(
-                _extension: Components.Schemas.ExtensionId,
+                _extension: Components.Schemas.ExtensionRef,
                 form: Swift.String? = nil,
                 label: Swift.String? = nil,
-                nodes: [Components.Schemas.MachineId]? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                nodes: [Components.Schemas.MachineRef]? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self._extension = _extension
                 self.form = form
@@ -8796,7 +8824,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/CreateSprintRequest/sprint`.
             internal var sprint: Components.Schemas.Sprint?
             /// - Remark: Generated from `#/components/schemas/CreateSprintRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateSprintRequest`.
             ///
             /// - Parameters:
@@ -8804,7 +8832,7 @@ extension Components {
             ///   - workspace:
             internal init(
                 sprint: Components.Schemas.Sprint? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.sprint = sprint
                 self.workspace = workspace
@@ -8844,7 +8872,7 @@ extension Components {
             /// Or a new thread in this channel.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSyncRequest/channel`.
-            internal var channel: Components.Schemas.ChannelId?
+            internal var channel: Components.Schemas.ChannelRef?
             /// Publish what's there now too, not only changes.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSyncRequest/includeExisting`.
@@ -8856,13 +8884,13 @@ extension Components {
             /// Where it posts: this thread.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSyncRequest/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// The new thread's title.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSyncRequest/title`.
             internal var title: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CreateSyncRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateSyncRequest`.
             ///
             /// - Parameters:
@@ -8873,12 +8901,12 @@ extension Components {
             ///   - title: The new thread's title.
             ///   - workspace:
             internal init(
-                channel: Components.Schemas.ChannelId? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 includeExisting: Swift.Bool? = nil,
                 path: Swift.String? = nil,
-                thread: Components.Schemas.ThreadId? = nil,
+                thread: Components.Schemas.ThreadRef? = nil,
                 title: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.channel = channel
                 self.includeExisting = includeExisting
@@ -8936,7 +8964,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/CreateTaskRequest/task`.
             internal var task: Components.Schemas.Task?
             /// - Remark: Generated from `#/components/schemas/CreateTaskRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateTaskRequest`.
             ///
             /// - Parameters:
@@ -8948,7 +8976,7 @@ extension Components {
                 project: Components.Schemas.ProjectRef,
                 state: Swift.String? = nil,
                 task: Components.Schemas.Task? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.project = project
                 self.state = state
@@ -9024,7 +9052,7 @@ extension Components {
             /// The machine.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTerminalRequest/machine`.
-            internal var machine: Components.Schemas.MachineId
+            internal var machine: Components.Schemas.MachineRef
             /// A random id the app picks, in its signature: the node binds the terminal to it.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTerminalRequest/openId`.
@@ -9046,7 +9074,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/CreateTerminalRequest/signed`.
             internal var signed: Components.Schemas.Signed?
             /// - Remark: Generated from `#/components/schemas/CreateTerminalRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateTerminalRequest`.
             ///
             /// - Parameters:
@@ -9074,13 +9102,13 @@ extension Components {
                 driverUntil: Foundation.Date? = nil,
                 folder: Swift.String? = nil,
                 kind: Components.Schemas.TerminalKind? = nil,
-                machine: Components.Schemas.MachineId,
+                machine: Components.Schemas.MachineRef,
                 openId: Swift.String? = nil,
                 paneRef: Swift.String? = nil,
                 rows: Swift.Int32? = nil,
                 sealedKey: Swift.String? = nil,
                 signed: Components.Schemas.Signed? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.agent = agent
                 self.cols = cols
@@ -9150,7 +9178,7 @@ extension Components {
             /// The channel to start it in.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateThreadRequest/channel`.
-            internal var channel: Components.Schemas.ChannelId
+            internal var channel: Components.Schemas.ChannelRef
             /// Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board @mentions you once to ask where it stands.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateThreadRequest/expect`.
@@ -9176,7 +9204,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/CreateThreadRequest/waitingOn`.
             internal var waitingOn: [Components.Schemas.MemberRef]?
             /// - Remark: Generated from `#/components/schemas/CreateThreadRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateThreadRequest`.
             ///
             /// - Parameters:
@@ -9191,14 +9219,14 @@ extension Components {
             ///   - workspace:
             internal init(
                 blocks: [Components.Schemas.Block]? = nil,
-                channel: Components.Schemas.ChannelId,
+                channel: Components.Schemas.ChannelRef,
                 expect: Swift.String? = nil,
                 needs: [Components.Schemas.MemberRef]? = nil,
                 requestId: Swift.String? = nil,
                 task: Components.Schemas.TaskRef? = nil,
                 title: Swift.String? = nil,
                 waitingOn: [Components.Schemas.MemberRef]? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.blocks = blocks
                 self.channel = channel
@@ -9252,7 +9280,7 @@ extension Components {
             /// Put it after this todo of yours; unset, after the last.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTodoRequest/after`.
-            internal var after: Components.Schemas.TodoId?
+            internal var after: Components.Schemas.TodoRef?
             /// The todo: its text, and a link if it's about something.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTodoRequest/todo`.
@@ -9263,7 +9291,7 @@ extension Components {
             ///   - after: Put it after this todo of yours; unset, after the last.
             ///   - todo: The todo: its text, and a link if it's about something.
             internal init(
-                after: Components.Schemas.TodoId? = nil,
+                after: Components.Schemas.TodoRef? = nil,
                 todo: Components.Schemas.Todo
             ) {
                 self.after = after
@@ -9304,7 +9332,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/CreateUploadRequest/size`.
             internal var size: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CreateUploadRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `CreateUploadRequest`.
             ///
             /// - Parameters:
@@ -9316,7 +9344,7 @@ extension Components {
                 mime: Swift.String? = nil,
                 sha256: Swift.String? = nil,
                 size: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.mime = mime
                 self.sha256 = sha256
@@ -9349,34 +9377,34 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/CredentialCodeParams`.
         internal struct CredentialCodeParams: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/CredentialCodeParams/ext`.
-            internal var ext: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CredentialCodeParams/extension`.
+            internal var _extension: Components.Schemas.ExtensionRef
             /// - Remark: Generated from `#/components/schemas/CredentialCodeParams/form`.
             internal var form: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CredentialCodeParams/label`.
             internal var label: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CredentialCodeParams/signIn`.
-            internal var signIn: Components.Schemas.SignInId
+            internal var signIn: Components.Schemas.SignInRef
             /// Creates a new `CredentialCodeParams`.
             ///
             /// - Parameters:
-            ///   - ext:
+            ///   - _extension:
             ///   - form:
             ///   - label:
             ///   - signIn:
             internal init(
-                ext: Swift.String? = nil,
+                _extension: Components.Schemas.ExtensionRef,
                 form: Swift.String? = nil,
                 label: Swift.String? = nil,
-                signIn: Components.Schemas.SignInId
+                signIn: Components.Schemas.SignInRef
             ) {
-                self.ext = ext
+                self._extension = _extension
                 self.form = form
                 self.label = label
                 self.signIn = signIn
             }
             internal enum CodingKeys: String, CodingKey {
-                case ext
+                case _extension = "extension"
                 case form
                 case label
                 case signIn
@@ -9384,24 +9412,24 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/CredentialCodeResult`.
         internal struct CredentialCodeResult: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/CredentialCodeResult/item`.
-            internal var item: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CredentialCodeResult/secret`.
+            internal var secret: Components.Schemas.SecretRef?
             /// - Remark: Generated from `#/components/schemas/CredentialCodeResult/version`.
             internal var version: Swift.String?
             /// Creates a new `CredentialCodeResult`.
             ///
             /// - Parameters:
-            ///   - item:
+            ///   - secret:
             ///   - version:
             internal init(
-                item: Swift.String? = nil,
+                secret: Components.Schemas.SecretRef? = nil,
                 version: Swift.String? = nil
             ) {
-                self.item = item
+                self.secret = secret
                 self.version = version
             }
             internal enum CodingKeys: String, CodingKey {
-                case item
+                case secret
                 case version
             }
         }
@@ -9409,39 +9437,39 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/CredentialSignInParams`.
         internal struct CredentialSignInParams: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/CredentialSignInParams/ext`.
-            internal var ext: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CredentialSignInParams/extension`.
+            internal var _extension: Components.Schemas.ExtensionRef
             /// - Remark: Generated from `#/components/schemas/CredentialSignInParams/form`.
             internal var form: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CredentialSignInParams/label`.
             internal var label: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CredentialSignInParams/person`.
-            internal var person: Swift.String?
+            internal var person: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/CredentialSignInParams/signIn`.
-            internal var signIn: Components.Schemas.SignInId
+            internal var signIn: Components.Schemas.SignInRef
             /// Creates a new `CredentialSignInParams`.
             ///
             /// - Parameters:
-            ///   - ext:
+            ///   - _extension:
             ///   - form:
             ///   - label:
             ///   - person:
             ///   - signIn:
             internal init(
-                ext: Swift.String? = nil,
+                _extension: Components.Schemas.ExtensionRef,
                 form: Swift.String? = nil,
                 label: Swift.String? = nil,
-                person: Swift.String? = nil,
-                signIn: Components.Schemas.SignInId
+                person: Components.Schemas.MemberRef? = nil,
+                signIn: Components.Schemas.SignInRef
             ) {
-                self.ext = ext
+                self._extension = _extension
                 self.form = form
                 self.label = label
                 self.person = person
                 self.signIn = signIn
             }
             internal enum CodingKeys: String, CodingKey {
-                case ext
+                case _extension = "extension"
                 case form
                 case label
                 case person
@@ -9454,12 +9482,12 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/code`.
             internal var code: Swift.String?
-            /// The vault item it fills.
-            ///
-            /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/item`.
-            internal var item: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/prompt`.
             internal var prompt: Swift.String?
+            /// The vault item it fills.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/secret`.
+            internal var secret: Components.Schemas.SecretRef?
             /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/url`.
             internal var url: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/waits`.
@@ -9468,27 +9496,27 @@ extension Components {
             ///
             /// - Parameters:
             ///   - code: A code to show while it waits.
-            ///   - item: The vault item it fills.
             ///   - prompt:
+            ///   - secret: The vault item it fills.
             ///   - url:
             ///   - waits:
             internal init(
                 code: Swift.String? = nil,
-                item: Swift.String? = nil,
                 prompt: Swift.String? = nil,
+                secret: Components.Schemas.SecretRef? = nil,
                 url: Swift.String? = nil,
                 waits: Swift.Bool? = nil
             ) {
                 self.code = code
-                self.item = item
                 self.prompt = prompt
+                self.secret = secret
                 self.url = url
                 self.waits = waits
             }
             internal enum CodingKeys: String, CodingKey {
                 case code
-                case item
                 case prompt
+                case secret
                 case url
                 case waits
             }
@@ -9497,34 +9525,34 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/CredentialWaitParams`.
         internal struct CredentialWaitParams: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/CredentialWaitParams/ext`.
-            internal var ext: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CredentialWaitParams/extension`.
+            internal var _extension: Components.Schemas.ExtensionRef
             /// - Remark: Generated from `#/components/schemas/CredentialWaitParams/form`.
             internal var form: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CredentialWaitParams/label`.
             internal var label: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CredentialWaitParams/signIn`.
-            internal var signIn: Components.Schemas.SignInId
+            internal var signIn: Components.Schemas.SignInRef
             /// Creates a new `CredentialWaitParams`.
             ///
             /// - Parameters:
-            ///   - ext:
+            ///   - _extension:
             ///   - form:
             ///   - label:
             ///   - signIn:
             internal init(
-                ext: Swift.String? = nil,
+                _extension: Components.Schemas.ExtensionRef,
                 form: Swift.String? = nil,
                 label: Swift.String? = nil,
-                signIn: Components.Schemas.SignInId
+                signIn: Components.Schemas.SignInRef
             ) {
-                self.ext = ext
+                self._extension = _extension
                 self.form = form
                 self.label = label
                 self.signIn = signIn
             }
             internal enum CodingKeys: String, CodingKey {
-                case ext
+                case _extension = "extension"
                 case form
                 case label
                 case signIn
@@ -9532,24 +9560,24 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/CredentialWaitResult`.
         internal struct CredentialWaitResult: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/CredentialWaitResult/item`.
-            internal var item: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CredentialWaitResult/secret`.
+            internal var secret: Components.Schemas.SecretRef?
             /// - Remark: Generated from `#/components/schemas/CredentialWaitResult/version`.
             internal var version: Swift.String?
             /// Creates a new `CredentialWaitResult`.
             ///
             /// - Parameters:
-            ///   - item:
+            ///   - secret:
             ///   - version:
             internal init(
-                item: Swift.String? = nil,
+                secret: Components.Schemas.SecretRef? = nil,
                 version: Swift.String? = nil
             ) {
-                self.item = item
+                self.secret = secret
                 self.version = version
             }
             internal enum CodingKeys: String, CodingKey {
-                case item
+                case secret
                 case version
             }
         }
@@ -9660,17 +9688,17 @@ extension Components {
             /// The request.
             ///
             /// - Remark: Generated from `#/components/schemas/DeclinePermissionRequest/permission`.
-            internal var permission: Components.Schemas.PermissionId
+            internal var permission: Components.Schemas.PermissionRef
             /// - Remark: Generated from `#/components/schemas/DeclinePermissionRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `DeclinePermissionRequest`.
             ///
             /// - Parameters:
             ///   - permission: The request.
             ///   - workspace:
             internal init(
-                permission: Components.Schemas.PermissionId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                permission: Components.Schemas.PermissionRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.permission = permission
                 self.workspace = workspace
@@ -9768,12 +9796,12 @@ extension Components {
             /// The note it posted in the thread.
             ///
             /// - Remark: Generated from `#/components/schemas/DeleteGithubWatchResponse/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// Creates a new `DeleteGithubWatchResponse`.
             ///
             /// - Parameters:
             ///   - post: The note it posted in the thread.
-            internal init(post: Components.Schemas.PostId? = nil) {
+            internal init(post: Components.Schemas.PostRef? = nil) {
                 self.post = post
             }
             internal enum CodingKeys: String, CodingKey {
@@ -9830,15 +9858,15 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/Delivery`.
         internal struct Delivery: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Delivery/by`.
-            internal var by: Swift.String?
+            internal var by: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/Delivery/caption`.
             internal var caption: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Delivery/file`.
             internal var file: Components.Schemas.OfferedFile?
             /// The first job's, from the second on.
             ///
-            /// - Remark: Generated from `#/components/schemas/Delivery/id`.
-            internal var id: Components.Schemas.JobId?
+            /// - Remark: Generated from `#/components/schemas/Delivery/firstJob`.
+            internal var firstJob: Components.Schemas.JobRef?
             /// A folder in the inbox.
             ///
             /// - Remark: Generated from `#/components/schemas/Delivery/into`.
@@ -9852,34 +9880,34 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Delivery/to`.
             internal var to: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Delivery/toMachine`.
-            internal var toMachine: Components.Schemas.MachineId?
+            internal var toMachine: Components.Schemas.MachineRef?
             /// Creates a new `Delivery`.
             ///
             /// - Parameters:
             ///   - by:
             ///   - caption:
             ///   - file:
-            ///   - id: The first job's, from the second on.
+            ///   - firstJob: The first job's, from the second on.
             ///   - into: A folder in the inbox.
             ///   - path:
             ///   - post:
             ///   - to: @handle or a machine.
             ///   - toMachine:
             internal init(
-                by: Swift.String? = nil,
+                by: Components.Schemas.MemberRef? = nil,
                 caption: Swift.String? = nil,
                 file: Components.Schemas.OfferedFile? = nil,
-                id: Components.Schemas.JobId? = nil,
+                firstJob: Components.Schemas.JobRef? = nil,
                 into: Swift.String? = nil,
                 path: Swift.String? = nil,
                 post: Components.Schemas.DeliveryPost? = nil,
                 to: Swift.String? = nil,
-                toMachine: Components.Schemas.MachineId? = nil
+                toMachine: Components.Schemas.MachineRef? = nil
             ) {
                 self.by = by
                 self.caption = caption
                 self.file = file
-                self.id = id
+                self.firstJob = firstJob
                 self.into = into
                 self.path = path
                 self.post = post
@@ -9890,7 +9918,7 @@ extension Components {
                 case by
                 case caption
                 case file
-                case id
+                case firstJob
                 case into
                 case path
                 case post
@@ -9902,30 +9930,30 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/DeliveryPost`.
         internal struct DeliveryPost: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/DeliveryPost/channelId`.
-            internal var channelId: Components.Schemas.ChannelId?
-            /// - Remark: Generated from `#/components/schemas/DeliveryPost/threadId`.
-            internal var threadId: Components.Schemas.ThreadId?
+            /// - Remark: Generated from `#/components/schemas/DeliveryPost/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
+            /// - Remark: Generated from `#/components/schemas/DeliveryPost/thread`.
+            internal var thread: Components.Schemas.ThreadRef?
             /// - Remark: Generated from `#/components/schemas/DeliveryPost/title`.
             internal var title: Swift.String?
             /// Creates a new `DeliveryPost`.
             ///
             /// - Parameters:
-            ///   - channelId:
-            ///   - threadId:
+            ///   - channel:
+            ///   - thread:
             ///   - title:
             internal init(
-                channelId: Components.Schemas.ChannelId? = nil,
-                threadId: Components.Schemas.ThreadId? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
+                thread: Components.Schemas.ThreadRef? = nil,
                 title: Swift.String? = nil
             ) {
-                self.channelId = channelId
-                self.threadId = threadId
+                self.channel = channel
+                self.thread = thread
                 self.title = title
             }
             internal enum CodingKeys: String, CodingKey {
-                case channelId
-                case threadId
+                case channel
+                case thread
                 case title
             }
         }
@@ -9934,17 +9962,17 @@ extension Components {
             /// The card.
             ///
             /// - Remark: Generated from `#/components/schemas/DenyApprovalRequest/approval`.
-            internal var approval: Components.Schemas.ApprovalId
+            internal var approval: Components.Schemas.ApprovalRef
             /// - Remark: Generated from `#/components/schemas/DenyApprovalRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `DenyApprovalRequest`.
             ///
             /// - Parameters:
             ///   - approval: The card.
             ///   - workspace:
             internal init(
-                approval: Components.Schemas.ApprovalId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                approval: Components.Schemas.ApprovalRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.approval = approval
                 self.workspace = workspace
@@ -9994,7 +10022,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Dependency/error`.
             internal var error: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Dependency/id`.
-            internal var id: Components.Schemas.ExtensionId?
+            internal var id: Swift.String?
             /// The installs this call sent for it.
             ///
             /// - Remark: Generated from `#/components/schemas/Dependency/jobs`.
@@ -10006,7 +10034,7 @@ extension Components {
             /// Where that state holds.
             ///
             /// - Remark: Generated from `#/components/schemas/Dependency/machines`.
-            internal var machines: [Components.Schemas.MachineId]?
+            internal var machines: [Components.Schemas.MachineRef]?
             /// - Remark: Generated from `#/components/schemas/Dependency/name`.
             internal var name: Swift.String?
             /// One not in the catalogue that the extensions index lists: its GitHub repo (someone/pointman-notes), for `pointman add` to name.
@@ -10048,10 +10076,10 @@ extension Components {
                 action: Components.Schemas.DependencyAction? = nil,
                 added: Swift.Bool? = nil,
                 error: Swift.String? = nil,
-                id: Components.Schemas.ExtensionId? = nil,
+                id: Swift.String? = nil,
                 jobs: [Components.Schemas.ExtensionJob]? = nil,
                 kind: Swift.String? = nil,
-                machines: [Components.Schemas.MachineId]? = nil,
+                machines: [Components.Schemas.MachineRef]? = nil,
                 name: Swift.String? = nil,
                 repo: Swift.String? = nil,
                 required: Swift.Bool? = nil,
@@ -10104,17 +10132,17 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/DespawnParams`.
         internal struct DespawnParams: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/DespawnParams/handle`.
-            internal var handle: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/DespawnParams/agent`.
+            internal var agent: Components.Schemas.MemberRef
             /// Creates a new `DespawnParams`.
             ///
             /// - Parameters:
-            ///   - handle:
-            internal init(handle: Swift.String? = nil) {
-                self.handle = handle
+            ///   - agent:
+            internal init(agent: Components.Schemas.MemberRef) {
+                self.agent = agent
             }
             internal enum CodingKeys: String, CodingKey {
-                case handle
+                case agent
             }
         }
         /// One of your devices' keys, made in its Secure Enclave (docs/dev/terminals-signing.md): every machine trusts it once it's in, pinned on a machine (`pointman init`) or let in by one of your devices that's in.
@@ -10124,7 +10152,7 @@ extension Components {
             /// The app sign-in it registered from, so removing it can sign that out too. Unset for a machine's key, and once that sign-in is gone.
             ///
             /// - Remark: Generated from `#/components/schemas/Device/app`.
-            internal var app: Components.Schemas.AppId?
+            internal var app: Components.Schemas.AppRef?
             /// Joined: the fingerprint of the device that let it in.
             ///
             /// - Remark: Generated from `#/components/schemas/Device/approvedBy`.
@@ -10140,7 +10168,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Device/fingerprint`.
             internal var fingerprint: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Device/id`.
-            internal var id: Components.Schemas.DeviceId?
+            internal var id: Swift.String?
             /// The P-256 public key: base64 of its 65-byte X9.63 form (04‖X‖Y).
             ///
             /// - Remark: Generated from `#/components/schemas/Device/key`.
@@ -10149,14 +10177,18 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Device/kind`.
             internal var kind: Components.Schemas.DeviceKind?
-            /// What it's called: in Settings, and in pane addresses.
+            /// What it's called in Settings: James's iPhone.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Device/label`.
+            internal var label: Swift.String?
+            /// Its short name in pane addresses, from its label: iphone (a second alike is iphone-2).
             ///
             /// - Remark: Generated from `#/components/schemas/Device/name`.
             internal var name: Swift.String?
             /// The machines that pinned it, as their heartbeats say.
             ///
             /// - Remark: Generated from `#/components/schemas/Device/rootsOn`.
-            internal var rootsOn: [Components.Schemas.MachineId]?
+            internal var rootsOn: [Components.Schemas.MachineRef]?
             /// It shares its panes with your other devices that share; off, it keeps its own.
             ///
             /// - Remark: Generated from `#/components/schemas/Device/shares`.
@@ -10174,21 +10206,23 @@ extension Components {
             ///   - id:
             ///   - key: The P-256 public key: base64 of its 65-byte X9.63 form (04‖X‖Y).
             ///   - kind: An app's (mobile or desktop: the built-in group its settings read), or a machine's own key.
-            ///   - name: What it's called: in Settings, and in pane addresses.
+            ///   - label: What it's called in Settings: James's iPhone.
+            ///   - name: Its short name in pane addresses, from its label: iphone (a second alike is iphone-2).
             ///   - rootsOn: The machines that pinned it, as their heartbeats say.
             ///   - shares: It shares its panes with your other devices that share; off, it keeps its own.
             ///   - state:
             internal init(
-                app: Components.Schemas.AppId? = nil,
+                app: Components.Schemas.AppRef? = nil,
                 approvedBy: Swift.String? = nil,
                 createdAt: Foundation.Date? = nil,
                 current: Swift.Bool? = nil,
                 fingerprint: Swift.String? = nil,
-                id: Components.Schemas.DeviceId? = nil,
+                id: Swift.String? = nil,
                 key: Swift.String? = nil,
                 kind: Components.Schemas.DeviceKind? = nil,
+                label: Swift.String? = nil,
                 name: Swift.String? = nil,
-                rootsOn: [Components.Schemas.MachineId]? = nil,
+                rootsOn: [Components.Schemas.MachineRef]? = nil,
                 shares: Swift.Bool? = nil,
                 state: Components.Schemas.DeviceState? = nil
             ) {
@@ -10200,6 +10234,7 @@ extension Components {
                 self.id = id
                 self.key = key
                 self.kind = kind
+                self.label = label
                 self.name = name
                 self.rootsOn = rootsOn
                 self.shares = shares
@@ -10214,31 +10249,46 @@ extension Components {
                 case id
                 case key
                 case kind
+                case label
                 case name
                 case rootsOn
                 case shares
                 case state
             }
         }
-        /// - Remark: Generated from `#/components/schemas/DeviceId`.
-        internal struct DeviceId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/DeviceId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `DeviceId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
-            }
-        }
         /// Known values: KIND_UNSPECIFIED, KIND_MOBILE, KIND_DESKTOP, KIND_MACHINE
         ///
         /// - Remark: Generated from `#/components/schemas/DeviceKind`.
         internal typealias DeviceKind = Swift.String
+        /// One of your devices, by its key.
+        ///
+        /// - Remark: Generated from `#/components/schemas/DeviceRef`.
+        internal struct DeviceRef: Codable, Hashable, Sendable {
+            /// Core's id: dev_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DeviceRef/id`.
+            internal var id: Swift.String?
+            /// Its short name in pane addresses: iphone (James's iPhone is its label).
+            ///
+            /// - Remark: Generated from `#/components/schemas/DeviceRef/name`.
+            internal var name: Swift.String?
+            /// Creates a new `DeviceRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Core's id: dev_412. It never changes.
+            ///   - name: Its short name in pane addresses: iphone (James's iPhone is its label).
+            internal init(
+                id: Swift.String? = nil,
+                name: Swift.String? = nil
+            ) {
+                self.id = id
+                self.name = name
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case name
+            }
+        }
         /// Known values: STATE_UNSPECIFIED, STATE_WAITING, STATE_ROOT, STATE_JOINED
         ///
         /// - Remark: Generated from `#/components/schemas/DeviceState`.
@@ -10293,7 +10343,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/DiscussEpicRequest/epic`.
             internal var epic: Components.Schemas.EpicRef
             /// - Remark: Generated from `#/components/schemas/DiscussEpicRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `DiscussEpicRequest`.
             ///
             /// - Parameters:
@@ -10301,7 +10351,7 @@ extension Components {
             ///   - workspace:
             internal init(
                 epic: Components.Schemas.EpicRef,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.epic = epic
                 self.workspace = workspace
@@ -10341,17 +10391,17 @@ extension Components {
             /// The initiative: its id.
             ///
             /// - Remark: Generated from `#/components/schemas/DiscussInitiativeRequest/initiative`.
-            internal var initiative: Components.Schemas.InitiativeId
+            internal var initiative: Components.Schemas.InitiativeRef
             /// - Remark: Generated from `#/components/schemas/DiscussInitiativeRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `DiscussInitiativeRequest`.
             ///
             /// - Parameters:
             ///   - initiative: The initiative: its id.
             ///   - workspace:
             internal init(
-                initiative: Components.Schemas.InitiativeId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                initiative: Components.Schemas.InitiativeRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.initiative = initiative
                 self.workspace = workspace
@@ -10393,7 +10443,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/DiscussProjectRequest/project`.
             internal var project: Components.Schemas.ProjectRef
             /// - Remark: Generated from `#/components/schemas/DiscussProjectRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `DiscussProjectRequest`.
             ///
             /// - Parameters:
@@ -10401,7 +10451,7 @@ extension Components {
             ///   - workspace:
             internal init(
                 project: Components.Schemas.ProjectRef,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.project = project
                 self.workspace = workspace
@@ -10443,7 +10493,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/DiscussTaskRequest/task`.
             internal var task: Components.Schemas.TaskRef
             /// - Remark: Generated from `#/components/schemas/DiscussTaskRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `DiscussTaskRequest`.
             ///
             /// - Parameters:
@@ -10451,7 +10501,7 @@ extension Components {
             ///   - workspace:
             internal init(
                 task: Components.Schemas.TaskRef,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.task = task
                 self.workspace = workspace
@@ -10491,13 +10541,13 @@ extension Components {
             /// The record.
             ///
             /// - Remark: Generated from `#/components/schemas/DismissNeedRecordRequest/record`.
-            internal var record: Components.Schemas.NeedRecordId
+            internal var record: Components.Schemas.NeedRecordRef
             /// The version you were shown: it shows again once it changes past it.
             ///
             /// - Remark: Generated from `#/components/schemas/DismissNeedRecordRequest/version`.
             internal var version: Swift.String?
             /// - Remark: Generated from `#/components/schemas/DismissNeedRecordRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `DismissNeedRecordRequest`.
             ///
             /// - Parameters:
@@ -10505,9 +10555,9 @@ extension Components {
             ///   - version: The version you were shown: it shows again once it changes past it.
             ///   - workspace:
             internal init(
-                record: Components.Schemas.NeedRecordId,
+                record: Components.Schemas.NeedRecordRef,
                 version: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.record = record
                 self.version = version
@@ -10616,10 +10666,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/DocsPublishParams/pages`.
             internal var pages: Components.Schemas.DocsPublishParams.PagesPayload?
-            /// Who publishes them: a handle.
+            /// Who publishes them.
             ///
             /// - Remark: Generated from `#/components/schemas/DocsPublishParams/person`.
-            internal var person: Swift.String?
+            internal var person: Components.Schemas.MemberRef?
             /// owner/name.
             ///
             /// - Remark: Generated from `#/components/schemas/DocsPublishParams/repo`.
@@ -10629,12 +10679,12 @@ extension Components {
             /// - Parameters:
             ///   - commit: main, or a commit's sha.
             ///   - pages: The pages there now, by name.
-            ///   - person: Who publishes them: a handle.
+            ///   - person: Who publishes them.
             ///   - repo: owner/name.
             internal init(
                 commit: Swift.String? = nil,
                 pages: Components.Schemas.DocsPublishParams.PagesPayload? = nil,
-                person: Swift.String? = nil,
+                person: Components.Schemas.MemberRef? = nil,
                 repo: Swift.String? = nil
             ) {
                 self.commit = commit
@@ -10807,17 +10857,17 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/EndCallRequest`.
         internal struct EndCallRequest: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/EndCallRequest/call`.
-            internal var call: Components.Schemas.CallId
+            internal var call: Components.Schemas.CallRef
             /// - Remark: Generated from `#/components/schemas/EndCallRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `EndCallRequest`.
             ///
             /// - Parameters:
             ///   - call:
             ///   - workspace:
             internal init(
-                call: Components.Schemas.CallId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                call: Components.Schemas.CallRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.call = call
                 self.workspace = workspace
@@ -10855,7 +10905,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/Engagement`.
         internal struct Engagement: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Engagement/id`.
-            internal var id: Components.Schemas.EngagementId?
+            internal var id: Swift.String?
             /// The search, when source is search.
             ///
             /// - Remark: Generated from `#/components/schemas/Engagement/query`.
@@ -10865,7 +10915,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Engagement/task`.
             internal var task: Components.Schemas.TaskRef?
             /// - Remark: Generated from `#/components/schemas/Engagement/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `Engagement`.
             ///
             /// - Parameters:
@@ -10875,11 +10925,11 @@ extension Components {
             ///   - task:
             ///   - thread:
             internal init(
-                id: Components.Schemas.EngagementId? = nil,
+                id: Swift.String? = nil,
                 query: Swift.String? = nil,
                 source: Components.Schemas.EngagementSource? = nil,
                 task: Components.Schemas.TaskRef? = nil,
-                thread: Components.Schemas.ThreadId? = nil
+                thread: Components.Schemas.ThreadRef? = nil
             ) {
                 self.id = id
                 self.query = query
@@ -10897,19 +10947,21 @@ extension Components {
         }
         /// An engagement.
         ///
-        /// - Remark: Generated from `#/components/schemas/EngagementId`.
-        internal struct EngagementId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/EngagementId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `EngagementId`.
+        /// - Remark: Generated from `#/components/schemas/EngagementRef`.
+        internal struct EngagementRef: Codable, Hashable, Sendable {
+            /// Core's id: eng_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/EngagementRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `EngagementRef`.
             ///
             /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
+            ///   - id: Core's id: eng_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
             }
             internal enum CodingKeys: String, CodingKey {
-                case value
+                case id
             }
         }
         /// Known values: SOURCE_UNSPECIFIED, SOURCE_MENTION, SOURCE_SEARCH, SOURCE_LIST, SOURCE_PUSH, SOURCE_LINK, SOURCE_OTHER
@@ -10923,15 +10975,15 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Epic/estimate`.
             internal var estimate: Swift.Double?
             /// - Remark: Generated from `#/components/schemas/Epic/id`.
-            internal var id: Components.Schemas.EpicId?
+            internal var id: Swift.String?
             /// The milestone it counts toward.
             ///
             /// - Remark: Generated from `#/components/schemas/Epic/milestone`.
-            internal var milestone: Components.Schemas.MilestoneId?
+            internal var milestone: Components.Schemas.MilestoneRef?
             /// The epic it sits under, for an epic of epics.
             ///
             /// - Remark: Generated from `#/components/schemas/Epic/parentEpic`.
-            internal var parentEpic: Components.Schemas.EpicId?
+            internal var parentEpic: Components.Schemas.EpicRef?
             /// still resolve to it (MB-625)
             ///
             /// - Remark: Generated from `#/components/schemas/Epic/pastRefs`.
@@ -10947,7 +10999,7 @@ extension Components {
             /// set at create
             ///
             /// - Remark: Generated from `#/components/schemas/Epic/project`.
-            internal var project: Components.Schemas.ProjectId?
+            internal var project: Components.Schemas.ProjectRef?
             /// its place in the one manual order
             ///
             /// - Remark: Generated from `#/components/schemas/Epic/rank`.
@@ -10959,7 +11011,7 @@ extension Components {
             /// The sprint it's planned in.
             ///
             /// - Remark: Generated from `#/components/schemas/Epic/sprint`.
-            internal var sprint: Components.Schemas.SprintId?
+            internal var sprint: Components.Schemas.SprintRef?
             /// - Remark: Generated from `#/components/schemas/Epic/work`.
             internal var work: Components.Schemas.Work?
             /// Creates a new `Epic`.
@@ -10979,16 +11031,16 @@ extension Components {
             ///   - work:
             internal init(
                 estimate: Swift.Double? = nil,
-                id: Components.Schemas.EpicId? = nil,
-                milestone: Components.Schemas.MilestoneId? = nil,
-                parentEpic: Components.Schemas.EpicId? = nil,
+                id: Swift.String? = nil,
+                milestone: Components.Schemas.MilestoneRef? = nil,
+                parentEpic: Components.Schemas.EpicRef? = nil,
                 pastRefs: [Swift.String]? = nil,
                 priority: Components.Schemas.TaskPriority? = nil,
                 progress: Components.Schemas.Progress? = nil,
-                project: Components.Schemas.ProjectId? = nil,
+                project: Components.Schemas.ProjectRef? = nil,
                 rank: Swift.String? = nil,
                 ref: Swift.String? = nil,
-                sprint: Components.Schemas.SprintId? = nil,
+                sprint: Components.Schemas.SprintRef? = nil,
                 work: Components.Schemas.Work? = nil
             ) {
                 self.estimate = estimate
@@ -11019,48 +11071,39 @@ extension Components {
                 case work
             }
         }
-        /// - Remark: Generated from `#/components/schemas/EpicId`.
-        internal struct EpicId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/EpicId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `EpicId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
-            }
-        }
+        /// An epic.
+        ///
         /// - Remark: Generated from `#/components/schemas/EpicRef`.
         internal struct EpicRef: Codable, Hashable, Sendable {
+            /// Core's id: epic_412. It never changes.
+            ///
             /// - Remark: Generated from `#/components/schemas/EpicRef/id`.
-            internal var id: Components.Schemas.EpicId?
-            /// - Remark: Generated from `#/components/schemas/EpicRef/ref`.
-            internal var ref: Swift.String?
+            internal var id: Swift.String?
+            /// Its ref: MB-40; a past one (before a move) finds it too.
+            ///
+            /// - Remark: Generated from `#/components/schemas/EpicRef/name`.
+            internal var name: Swift.String?
             /// Creates a new `EpicRef`.
             ///
             /// - Parameters:
-            ///   - id:
-            ///   - ref:
+            ///   - id: Core's id: epic_412. It never changes.
+            ///   - name: Its ref: MB-40; a past one (before a move) finds it too.
             internal init(
-                id: Components.Schemas.EpicId? = nil,
-                ref: Swift.String? = nil
+                id: Swift.String? = nil,
+                name: Swift.String? = nil
             ) {
                 self.id = id
-                self.ref = ref
+                self.name = name
             }
             internal enum CodingKeys: String, CodingKey {
                 case id
-                case ref
+                case name
             }
         }
         /// - Remark: Generated from `#/components/schemas/EpicSummary`.
         internal struct EpicSummary: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/EpicSummary/id`.
-            internal var id: Components.Schemas.EpicId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/EpicSummary/ref`.
             internal var ref: Swift.String?
             /// - Remark: Generated from `#/components/schemas/EpicSummary/state`.
@@ -11075,7 +11118,7 @@ extension Components {
             ///   - state:
             ///   - title:
             internal init(
-                id: Components.Schemas.EpicId? = nil,
+                id: Swift.String? = nil,
                 ref: Swift.String? = nil,
                 state: Components.Schemas.State? = nil,
                 title: Swift.String? = nil
@@ -11128,7 +11171,7 @@ extension Components {
             /// The channel it happened in, when it's one's: only its viewers (a DM's members) get it.
             ///
             /// - Remark: Generated from `#/components/schemas/Event/channel`.
-            internal var channel: Components.Schemas.ChannelId?
+            internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/Event/channelDeleted`.
             internal var channelDeleted: Components.Schemas.EventChannelDeleted?
             /// - Remark: Generated from `#/components/schemas/Event/channelRestored`.
@@ -11144,7 +11187,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Event/followUpdated`.
             internal var followUpdated: Components.Schemas.EventFollowUpdated?
             /// - Remark: Generated from `#/components/schemas/Event/id`.
-            internal var id: Components.Schemas.EventId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Event/itemCreated`.
             internal var itemCreated: Components.Schemas.EventItemCreated?
             /// - Remark: Generated from `#/components/schemas/Event/itemMoved`.
@@ -11198,7 +11241,7 @@ extension Components {
             /// The thread it's about, when it's one's.
             ///
             /// - Remark: Generated from `#/components/schemas/Event/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// - Remark: Generated from `#/components/schemas/Event/threadArchived`.
             internal var threadArchived: Components.Schemas.EventThreadArchived?
             /// - Remark: Generated from `#/components/schemas/Event/threadCreated`.
@@ -11218,7 +11261,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Event/workUpdated`.
             internal var workUpdated: Components.Schemas.EventWorkUpdated?
             /// - Remark: Generated from `#/components/schemas/Event/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `Event`.
             ///
             /// - Parameters:
@@ -11280,7 +11323,7 @@ extension Components {
                 callEnded: Components.Schemas.EventCallEnded? = nil,
                 callStarted: Components.Schemas.EventCallStarted? = nil,
                 callUpdated: Components.Schemas.EventCallUpdated? = nil,
-                channel: Components.Schemas.ChannelId? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 channelDeleted: Components.Schemas.EventChannelDeleted? = nil,
                 channelRestored: Components.Schemas.EventChannelRestored? = nil,
                 channelUpdated: Components.Schemas.EventChannelUpdated? = nil,
@@ -11288,7 +11331,7 @@ extension Components {
                 deviceUpdated: Components.Schemas.EventDeviceUpdated? = nil,
                 extensionUpdated: Components.Schemas.EventExtensionUpdated? = nil,
                 followUpdated: Components.Schemas.EventFollowUpdated? = nil,
-                id: Components.Schemas.EventId? = nil,
+                id: Swift.String? = nil,
                 itemCreated: Components.Schemas.EventItemCreated? = nil,
                 itemMoved: Components.Schemas.EventItemMoved? = nil,
                 itemUpdated: Components.Schemas.EventItemUpdated? = nil,
@@ -11314,7 +11357,7 @@ extension Components {
                 runUpdated: Components.Schemas.EventRunUpdated? = nil,
                 sideUpdated: Components.Schemas.EventSideUpdated? = nil,
                 themesUpdated: Components.Schemas.EventThemesUpdated? = nil,
-                thread: Components.Schemas.ThreadId? = nil,
+                thread: Components.Schemas.ThreadRef? = nil,
                 threadArchived: Components.Schemas.EventThreadArchived? = nil,
                 threadCreated: Components.Schemas.EventThreadCreated? = nil,
                 threadPresent: Components.Schemas.EventThreadPresent? = nil,
@@ -11324,7 +11367,7 @@ extension Components {
                 time: Foundation.Date? = nil,
                 todayUpdated: Components.Schemas.EventTodayUpdated? = nil,
                 workUpdated: Components.Schemas.EventWorkUpdated? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.agentUpdated = agentUpdated
                 self.approvalCreated = approvalCreated
@@ -11641,12 +11684,12 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/EventDeviceUpdated`.
         internal struct EventDeviceUpdated: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/EventDeviceUpdated/device`.
-            internal var device: Components.Schemas.DeviceId?
+            internal var device: Components.Schemas.DeviceRef?
             /// Creates a new `EventDeviceUpdated`.
             ///
             /// - Parameters:
             ///   - device:
-            internal init(device: Components.Schemas.DeviceId? = nil) {
+            internal init(device: Components.Schemas.DeviceRef? = nil) {
                 self.device = device
             }
             internal enum CodingKeys: String, CodingKey {
@@ -11660,11 +11703,11 @@ extension Components {
             /// who installed or uninstalled it; unset for a change nobody made by hand
             ///
             /// - Remark: Generated from `#/components/schemas/EventExtensionUpdated/by`.
-            internal var by: Components.Schemas.MemberId?
+            internal var by: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/EventExtensionUpdated/change`.
             internal var change: Components.Schemas.EventExtensionUpdatedChange?
             /// - Remark: Generated from `#/components/schemas/EventExtensionUpdated/extension`.
-            internal var _extension: Components.Schemas.ExtensionId?
+            internal var _extension: Components.Schemas.ExtensionRef?
             /// Creates a new `EventExtensionUpdated`.
             ///
             /// - Parameters:
@@ -11672,9 +11715,9 @@ extension Components {
             ///   - change:
             ///   - _extension:
             internal init(
-                by: Components.Schemas.MemberId? = nil,
+                by: Components.Schemas.MemberRef? = nil,
                 change: Components.Schemas.EventExtensionUpdatedChange? = nil,
-                _extension: Components.Schemas.ExtensionId? = nil
+                _extension: Components.Schemas.ExtensionRef? = nil
             ) {
                 self.by = by
                 self.change = change
@@ -11699,7 +11742,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/EventFollowUpdated/follow`.
             internal var follow: Components.Schemas.Follow?
             /// - Remark: Generated from `#/components/schemas/EventFollowUpdated/root`.
-            internal var root: Components.Schemas.PostId?
+            internal var root: Components.Schemas.PostRef?
             /// Creates a new `EventFollowUpdated`.
             ///
             /// - Parameters:
@@ -11707,7 +11750,7 @@ extension Components {
             ///   - root:
             internal init(
                 follow: Components.Schemas.Follow? = nil,
-                root: Components.Schemas.PostId? = nil
+                root: Components.Schemas.PostRef? = nil
             ) {
                 self.follow = follow
                 self.root = root
@@ -11744,23 +11787,6 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case event
                 case linked
-            }
-        }
-        /// An event in the log.
-        ///
-        /// - Remark: Generated from `#/components/schemas/EventId`.
-        internal struct EventId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/EventId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `EventId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
             }
         }
         /// An item made: as it is now.
@@ -11918,54 +11944,54 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/EventMemberCreated`.
         internal struct EventMemberCreated: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/EventMemberCreated/id`.
-            internal var id: Components.Schemas.MemberId?
+            /// - Remark: Generated from `#/components/schemas/EventMemberCreated/member`.
+            internal var member: Components.Schemas.MemberRef?
             /// as the workspace's list has them now; unset: no longer listed
             ///
-            /// - Remark: Generated from `#/components/schemas/EventMemberCreated/member`.
-            internal var member: Components.Schemas.Member?
+            /// - Remark: Generated from `#/components/schemas/EventMemberCreated/now`.
+            internal var now: Components.Schemas.Member?
             /// Creates a new `EventMemberCreated`.
             ///
             /// - Parameters:
-            ///   - id:
-            ///   - member: as the workspace's list has them now; unset: no longer listed
+            ///   - member:
+            ///   - now: as the workspace's list has them now; unset: no longer listed
             internal init(
-                id: Components.Schemas.MemberId? = nil,
-                member: Components.Schemas.Member? = nil
+                member: Components.Schemas.MemberRef? = nil,
+                now: Components.Schemas.Member? = nil
             ) {
-                self.id = id
                 self.member = member
+                self.now = now
             }
             internal enum CodingKeys: String, CodingKey {
-                case id
                 case member
+                case now
             }
         }
         /// A member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back.
         ///
         /// - Remark: Generated from `#/components/schemas/EventMemberUpdated`.
         internal struct EventMemberUpdated: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/EventMemberUpdated/id`.
-            internal var id: Components.Schemas.MemberId?
+            /// - Remark: Generated from `#/components/schemas/EventMemberUpdated/member`.
+            internal var member: Components.Schemas.MemberRef?
             /// as the workspace's list has them now; unset: no longer listed (an agent taken away)
             ///
-            /// - Remark: Generated from `#/components/schemas/EventMemberUpdated/member`.
-            internal var member: Components.Schemas.Member?
+            /// - Remark: Generated from `#/components/schemas/EventMemberUpdated/now`.
+            internal var now: Components.Schemas.Member?
             /// Creates a new `EventMemberUpdated`.
             ///
             /// - Parameters:
-            ///   - id:
-            ///   - member: as the workspace's list has them now; unset: no longer listed (an agent taken away)
+            ///   - member:
+            ///   - now: as the workspace's list has them now; unset: no longer listed (an agent taken away)
             internal init(
-                id: Components.Schemas.MemberId? = nil,
-                member: Components.Schemas.Member? = nil
+                member: Components.Schemas.MemberRef? = nil,
+                now: Components.Schemas.Member? = nil
             ) {
-                self.id = id
                 self.member = member
+                self.now = now
             }
             internal enum CodingKeys: String, CodingKey {
-                case id
                 case member
+                case now
             }
         }
         /// Yours: what's waiting on you changed, as ListNeedsYou and ListNeedRecords list it now.
@@ -11997,27 +12023,27 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/EventNodeUpdated`.
         internal struct EventNodeUpdated: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/EventNodeUpdated/id`.
-            internal var id: Components.Schemas.NodeId?
+            /// - Remark: Generated from `#/components/schemas/EventNodeUpdated/node`.
+            internal var node: Components.Schemas.NodeRef?
             /// as the workspace's list has it now
             ///
-            /// - Remark: Generated from `#/components/schemas/EventNodeUpdated/node`.
-            internal var node: Components.Schemas.Node?
+            /// - Remark: Generated from `#/components/schemas/EventNodeUpdated/now`.
+            internal var now: Components.Schemas.Node?
             /// Creates a new `EventNodeUpdated`.
             ///
             /// - Parameters:
-            ///   - id:
-            ///   - node: as the workspace's list has it now
+            ///   - node:
+            ///   - now: as the workspace's list has it now
             internal init(
-                id: Components.Schemas.NodeId? = nil,
-                node: Components.Schemas.Node? = nil
+                node: Components.Schemas.NodeRef? = nil,
+                now: Components.Schemas.Node? = nil
             ) {
-                self.id = id
                 self.node = node
+                self.now = now
             }
             internal enum CodingKeys: String, CodingKey {
-                case id
                 case node
+                case now
             }
         }
         /// Yours: who controls one of your panes now, or that nobody does. A Mac app on its machine shows it's being controlled.
@@ -12027,17 +12053,17 @@ extension Components {
             /// whose device controls it
             ///
             /// - Remark: Generated from `#/components/schemas/EventPaneControlled/by`.
-            internal var by: Components.Schemas.MemberId?
-            /// that device's name, as it joined
+            internal var by: Components.Schemas.MemberRef?
+            /// that device
             ///
             /// - Remark: Generated from `#/components/schemas/EventPaneControlled/device`.
-            internal var device: Swift.String?
+            internal var device: Components.Schemas.DeviceRef?
             /// - Remark: Generated from `#/components/schemas/EventPaneControlled/extension`.
-            internal var _extension: Components.Schemas.ExtensionId?
+            internal var _extension: Components.Schemas.ExtensionRef?
             /// - Remark: Generated from `#/components/schemas/EventPaneControlled/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/EventPaneControlled/pane`.
-            internal var pane: Components.Schemas.PaneId?
+            internal var pane: Components.Schemas.PaneRef?
             /// why control ended or was refused, as the node said
             ///
             /// - Remark: Generated from `#/components/schemas/EventPaneControlled/reason`.
@@ -12050,18 +12076,18 @@ extension Components {
             ///
             /// - Parameters:
             ///   - by: whose device controls it
-            ///   - device: that device's name, as it joined
+            ///   - device: that device
             ///   - _extension:
             ///   - machine:
             ///   - pane:
             ///   - reason: why control ended or was refused, as the node said
             ///   - until: unset: nobody controls it now
             internal init(
-                by: Components.Schemas.MemberId? = nil,
-                device: Swift.String? = nil,
-                _extension: Components.Schemas.ExtensionId? = nil,
-                machine: Components.Schemas.MachineId? = nil,
-                pane: Components.Schemas.PaneId? = nil,
+                by: Components.Schemas.MemberRef? = nil,
+                device: Components.Schemas.DeviceRef? = nil,
+                _extension: Components.Schemas.ExtensionRef? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
+                pane: Components.Schemas.PaneRef? = nil,
                 reason: Swift.String? = nil,
                 until: Foundation.Date? = nil
             ) {
@@ -12117,7 +12143,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/EventPinAdded/pin`.
             internal var pin: Components.Schemas.PostPin?
             /// - Remark: Generated from `#/components/schemas/EventPinAdded/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// Creates a new `EventPinAdded`.
             ///
             /// - Parameters:
@@ -12125,7 +12151,7 @@ extension Components {
             ///   - post:
             internal init(
                 pin: Components.Schemas.PostPin? = nil,
-                post: Components.Schemas.PostId? = nil
+                post: Components.Schemas.PostRef? = nil
             ) {
                 self.pin = pin
                 self.post = post
@@ -12140,12 +12166,12 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/EventPinRemoved`.
         internal struct EventPinRemoved: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/EventPinRemoved/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// Creates a new `EventPinRemoved`.
             ///
             /// - Parameters:
             ///   - post:
-            internal init(post: Components.Schemas.PostId? = nil) {
+            internal init(post: Components.Schemas.PostRef? = nil) {
                 self.post = post
             }
             internal enum CodingKeys: String, CodingKey {
@@ -12190,7 +12216,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/EventPostDeleted/counts`.
             internal var counts: Components.Schemas.EventCounts?
             /// - Remark: Generated from `#/components/schemas/EventPostDeleted/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// Creates a new `EventPostDeleted`.
             ///
             /// - Parameters:
@@ -12198,7 +12224,7 @@ extension Components {
             ///   - post:
             internal init(
                 counts: Components.Schemas.EventCounts? = nil,
-                post: Components.Schemas.PostId? = nil
+                post: Components.Schemas.PostRef? = nil
             ) {
                 self.counts = counts
                 self.post = post
@@ -12350,6 +12376,25 @@ extension Components {
                 case post
             }
         }
+        /// An event in the log.
+        ///
+        /// - Remark: Generated from `#/components/schemas/EventRef`.
+        internal struct EventRef: Codable, Hashable, Sendable {
+            /// Core's id: evt_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `EventRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Core's id: evt_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+            }
+        }
         /// A run's node sent more of its events (MB-669): a live trace adds them. Only to a stream whose `traces_held` names the run or its thread, never to every device; words as ListRunEvents gives them to that person (withheld or not), each event's text cut to 2 KB here, where ListRunEvents has 16 KB.
         ///
         /// - Remark: Generated from `#/components/schemas/EventRunEvents`.
@@ -12357,7 +12402,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/EventRunEvents/events`.
             internal var events: [Components.Schemas.RunEvent]?
             /// - Remark: Generated from `#/components/schemas/EventRunEvents/run`.
-            internal var run: Components.Schemas.RunId?
+            internal var run: Components.Schemas.RunRef?
             /// Creates a new `EventRunEvents`.
             ///
             /// - Parameters:
@@ -12365,7 +12410,7 @@ extension Components {
             ///   - run:
             internal init(
                 events: [Components.Schemas.RunEvent]? = nil,
-                run: Components.Schemas.RunId? = nil
+                run: Components.Schemas.RunRef? = nil
             ) {
                 self.events = events
                 self.run = run
@@ -12397,7 +12442,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/EventSideUpdated`.
         internal struct EventSideUpdated: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/EventSideUpdated/root`.
-            internal var root: Components.Schemas.PostId?
+            internal var root: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/EventSideUpdated/side`.
             internal var side: Components.Schemas.SideThread?
             /// Creates a new `EventSideUpdated`.
@@ -12406,7 +12451,7 @@ extension Components {
             ///   - root:
             ///   - side:
             internal init(
-                root: Components.Schemas.PostId? = nil,
+                root: Components.Schemas.PostRef? = nil,
                 side: Components.Schemas.SideThread? = nil
             ) {
                 self.root = root
@@ -12508,7 +12553,7 @@ extension Components {
             /// read up to this post
             ///
             /// - Remark: Generated from `#/components/schemas/EventThreadRead/readThrough`.
-            internal var readThrough: Components.Schemas.PostId?
+            internal var readThrough: Components.Schemas.PostRef?
             /// Creates a new `EventThreadRead`.
             ///
             /// - Parameters:
@@ -12516,7 +12561,7 @@ extension Components {
             ///   - readThrough: read up to this post
             internal init(
                 counts: Components.Schemas.EventCounts? = nil,
-                readThrough: Components.Schemas.PostId? = nil
+                readThrough: Components.Schemas.PostRef? = nil
             ) {
                 self.counts = counts
                 self.readThrough = readThrough
@@ -12584,7 +12629,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/EventWorkUpdated`.
         internal struct EventWorkUpdated: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/EventWorkUpdated/agent`.
-            internal var agent: Components.Schemas.MemberId?
+            internal var agent: Components.Schemas.MemberRef?
             /// empty: it's stopped
             ///
             /// - Remark: Generated from `#/components/schemas/EventWorkUpdated/work`.
@@ -12595,7 +12640,7 @@ extension Components {
             ///   - agent:
             ///   - work: empty: it's stopped
             internal init(
-                agent: Components.Schemas.MemberId? = nil,
+                agent: Components.Schemas.MemberRef? = nil,
                 work: [Components.Schemas.AtWork]? = nil
             ) {
                 self.agent = agent
@@ -12617,13 +12662,13 @@ extension Components {
             /// A behaviour or an MCP server: the agents given it. A profile: the agents spawned from it.
             ///
             /// - Remark: Generated from `#/components/schemas/Extension/agents`.
-            internal var agents: [Components.Schemas.MemberId]?
+            internal var agents: [Components.Schemas.MemberRef]?
             /// - Remark: Generated from `#/components/schemas/Extension/commands`.
             internal var commands: [Components.Schemas.PackageCommand]?
             /// Machines that have the app it drives but don't run it: "Blender is installed here: add it?"
             ///
             /// - Remark: Generated from `#/components/schemas/Extension/couldAdd`.
-            internal var couldAdd: [Components.Schemas.MachineId]?
+            internal var couldAdd: [Components.Schemas.MachineRef]?
             /// The file types it understands, and what opens them.
             ///
             /// - Remark: Generated from `#/components/schemas/Extension/files`.
@@ -12633,7 +12678,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Extension/github`.
             internal var github: Components.Schemas.ExtensionGithubDetail?
             /// - Remark: Generated from `#/components/schemas/Extension/id`.
-            internal var id: Components.Schemas.ExtensionId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Extension/kind`.
             internal var kind: Components.Schemas.ExtensionKind?
             /// Its links in posts, drawn as pills.
@@ -12725,12 +12770,12 @@ extension Components {
             ///   - version: Its version; empty for a client (each node has its own) and an MCP server.
             internal init(
                 adds: [Components.Schemas.ExtensionAdds]? = nil,
-                agents: [Components.Schemas.MemberId]? = nil,
+                agents: [Components.Schemas.MemberRef]? = nil,
                 commands: [Components.Schemas.PackageCommand]? = nil,
-                couldAdd: [Components.Schemas.MachineId]? = nil,
+                couldAdd: [Components.Schemas.MachineRef]? = nil,
                 files: [Components.Schemas.ExtensionFiles]? = nil,
                 github: Components.Schemas.ExtensionGithubDetail? = nil,
-                id: Components.Schemas.ExtensionId? = nil,
+                id: Swift.String? = nil,
                 kind: Components.Schemas.ExtensionKind? = nil,
                 links: [Components.Schemas.ExtensionLink]? = nil,
                 mcpServer: Components.Schemas.McpServer? = nil,
@@ -12816,11 +12861,11 @@ extension Components {
             /// Who asked for it.
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/askedBy`.
-            internal var askedBy: Components.Schemas.MemberId?
+            internal var askedBy: Components.Schemas.MemberRef?
             /// The device a pane its answer opens goes to: the asking app's.
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/askedOn`.
-            internal var askedOn: Components.Schemas.DeviceId?
+            internal var askedOn: Components.Schemas.DeviceRef?
             /// The command, by its kind (resolve.render).
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/command`.
@@ -12830,15 +12875,15 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/error`.
             internal var error: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/extension`.
-            internal var _extension: Components.Schemas.ExtensionId?
+            internal var _extension: Components.Schemas.ExtensionRef?
             /// The job that runs it, on its machine's node.
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/job`.
-            internal var job: Components.Schemas.JobId?
+            internal var job: Components.Schemas.JobRef?
             /// The machine it runs on.
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// The extension's name, as people know it.
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/name`.
@@ -12858,7 +12903,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/tapped`.
             internal var tapped: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ExtensionAnswer/tappedBy`.
-            internal var tappedBy: Components.Schemas.MemberId?
+            internal var tappedBy: Components.Schemas.MemberRef?
             /// Creates a new `ExtensionAnswer`.
             ///
             /// - Parameters:
@@ -12876,19 +12921,19 @@ extension Components {
             ///   - tapped: The button tapped to run it again, by its title, and who tapped it.
             ///   - tappedBy:
             internal init(
-                askedBy: Components.Schemas.MemberId? = nil,
-                askedOn: Components.Schemas.DeviceId? = nil,
+                askedBy: Components.Schemas.MemberRef? = nil,
+                askedOn: Components.Schemas.DeviceRef? = nil,
                 command: Swift.String? = nil,
                 error: Swift.String? = nil,
-                _extension: Components.Schemas.ExtensionId? = nil,
-                job: Components.Schemas.JobId? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                _extension: Components.Schemas.ExtensionRef? = nil,
+                job: Components.Schemas.JobRef? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 name: Swift.String? = nil,
                 pane: Components.Schemas.ExtensionAnswerPane? = nil,
                 problems: [Swift.String]? = nil,
                 state: Components.Schemas.ExtensionAnswerState? = nil,
                 tapped: Swift.String? = nil,
-                tappedBy: Components.Schemas.MemberId? = nil
+                tappedBy: Components.Schemas.MemberRef? = nil
             ) {
                 self.askedBy = askedBy
                 self.askedOn = askedOn
@@ -13029,29 +13074,12 @@ extension Components {
                 case installations
             }
         }
-        /// An extension, by its slug (rota, github, voice), as its manifest and the catalogue name it. A grant's server name ("claude.ai Gmail") is free text, a string, not this.
-        ///
-        /// - Remark: Generated from `#/components/schemas/ExtensionId`.
-        internal struct ExtensionId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/ExtensionId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `ExtensionId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
-            }
-        }
         /// extension.install: install or update an extension (or a client) on the machine.
         ///
         /// - Remark: Generated from `#/components/schemas/ExtensionInstallParams`.
         internal struct ExtensionInstallParams: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/ExtensionInstallParams/id`.
-            internal var id: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ExtensionInstallParams/extension`.
+            internal var _extension: Components.Schemas.ExtensionRef
             /// The version core approved.
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionInstallParams/version`.
@@ -13063,20 +13091,20 @@ extension Components {
             /// Creates a new `ExtensionInstallParams`.
             ///
             /// - Parameters:
-            ///   - id:
+            ///   - _extension:
             ///   - version: The version core approved.
             ///   - want: The range to keep it to: "" for the newest; unset: as before.
             internal init(
-                id: Swift.String? = nil,
+                _extension: Components.Schemas.ExtensionRef,
                 version: Swift.String? = nil,
                 want: Swift.String? = nil
             ) {
-                self.id = id
+                self._extension = _extension
                 self.version = version
                 self.want = want
             }
             internal enum CodingKeys: String, CodingKey {
-                case id
+                case _extension = "extension"
                 case version
                 case want
             }
@@ -13088,17 +13116,17 @@ extension Components {
             /// Its job's updates say when that node is done.
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionJob/job`.
-            internal var job: Components.Schemas.JobId?
+            internal var job: Components.Schemas.JobRef?
             /// - Remark: Generated from `#/components/schemas/ExtensionJob/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// Creates a new `ExtensionJob`.
             ///
             /// - Parameters:
             ///   - job: Its job's updates say when that node is done.
             ///   - machine:
             internal init(
-                job: Components.Schemas.JobId? = nil,
-                machine: Components.Schemas.MachineId? = nil
+                job: Components.Schemas.JobRef? = nil,
+                machine: Components.Schemas.MachineRef? = nil
             ) {
                 self.job = job
                 self.machine = machine
@@ -13180,9 +13208,9 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/ExtensionOnNode/how`.
             internal var how: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ExtensionOnNode/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/ExtensionOnNode/node`.
-            internal var node: Components.Schemas.NodeId?
+            internal var node: Components.Schemas.NodeRef?
             /// As the node says: running, starting, failed, off; installed for a client.
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionOnNode/state`.
@@ -13209,8 +13237,8 @@ extension Components {
             internal init(
                 events: Components.Schemas.ExtensionOnNode.EventsPayload? = nil,
                 how: Swift.String? = nil,
-                machine: Components.Schemas.MachineId? = nil,
-                node: Components.Schemas.NodeId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
+                node: Components.Schemas.NodeRef? = nil,
                 state: Swift.String? = nil,
                 status: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
                 version: Swift.String? = nil,
@@ -13268,11 +13296,11 @@ extension Components {
             /// The client it spawns on; unset: the first of clients.
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionProfile/client`.
-            internal var client: Components.Schemas.ExtensionId?
+            internal var client: Components.Schemas.ExtensionRef?
             /// The clients it's written for.
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionProfile/clients`.
-            internal var clients: [Components.Schemas.ExtensionId]?
+            internal var clients: [Components.Schemas.ExtensionRef]?
             /// The agent's profile on the board.
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionProfile/description`.
@@ -13289,8 +13317,8 @@ extension Components {
             ///   - description: The agent's profile on the board.
             ///   - model: The model it spawns on; unset: its client's own default.
             internal init(
-                client: Components.Schemas.ExtensionId? = nil,
-                clients: [Components.Schemas.ExtensionId]? = nil,
+                client: Components.Schemas.ExtensionRef? = nil,
+                clients: [Components.Schemas.ExtensionRef]? = nil,
                 description: Swift.String? = nil,
                 model: Swift.String? = nil
             ) {
@@ -13306,21 +13334,40 @@ extension Components {
                 case model
             }
         }
-        /// extension.remove: take an extension (or a client) off the machine.
+        /// An extension. Its id is its name (rota), as its manifest and the catalogue give it, so it has only `id`.
         ///
-        /// - Remark: Generated from `#/components/schemas/ExtensionRemoveParams`.
-        internal struct ExtensionRemoveParams: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/ExtensionRemoveParams/id`.
+        /// - Remark: Generated from `#/components/schemas/ExtensionRef`.
+        internal struct ExtensionRef: Codable, Hashable, Sendable {
+            /// Its id. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionRef/id`.
             internal var id: Swift.String?
-            /// Creates a new `ExtensionRemoveParams`.
+            /// Creates a new `ExtensionRef`.
             ///
             /// - Parameters:
-            ///   - id:
+            ///   - id: Its id. It never changes.
             internal init(id: Swift.String? = nil) {
                 self.id = id
             }
             internal enum CodingKeys: String, CodingKey {
                 case id
+            }
+        }
+        /// extension.remove: take an extension (or a client) off the machine.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ExtensionRemoveParams`.
+        internal struct ExtensionRemoveParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ExtensionRemoveParams/extension`.
+            internal var _extension: Components.Schemas.ExtensionRef
+            /// Creates a new `ExtensionRemoveParams`.
+            ///
+            /// - Parameters:
+            ///   - _extension:
+            internal init(_extension: Components.Schemas.ExtensionRef) {
+                self._extension = _extension
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case _extension = "extension"
             }
         }
         /// Known values: RUNS_IN_UNSPECIFIED, RUNS_IN_CORE, RUNS_IN_NODE
@@ -13334,7 +13381,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/ExtensionScope/all`.
             internal var all: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/ExtensionScope/machines`.
-            internal var machines: [Components.Schemas.MachineId]?
+            internal var machines: [Components.Schemas.MachineRef]?
             /// Creates a new `ExtensionScope`.
             ///
             /// - Parameters:
@@ -13342,7 +13389,7 @@ extension Components {
             ///   - machines:
             internal init(
                 all: Swift.Bool? = nil,
-                machines: [Components.Schemas.MachineId]? = nil
+                machines: [Components.Schemas.MachineRef]? = nil
             ) {
                 self.all = all
                 self.machines = machines
@@ -13357,7 +13404,7 @@ extension Components {
             /// Per person: the machines your sign-in works on; each machine that runs it needs its own.
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionSignInState/machines`.
-            internal var machines: [Components.Schemas.MachineId]?
+            internal var machines: [Components.Schemas.MachineRef]?
             /// - Remark: Generated from `#/components/schemas/ExtensionSignInState/per`.
             internal var per: Components.Schemas.ExtensionSignInStatePer?
             /// The workspace, or you (an agent: its person), signed in already.
@@ -13371,7 +13418,7 @@ extension Components {
             ///   - per:
             ///   - signedIn: The workspace, or you (an agent: its person), signed in already.
             internal init(
-                machines: [Components.Schemas.MachineId]? = nil,
+                machines: [Components.Schemas.MachineRef]? = nil,
                 per: Components.Schemas.ExtensionSignInStatePer? = nil,
                 signedIn: Swift.Bool? = nil
             ) {
@@ -13398,7 +13445,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/ExtensionSummary`.
         internal struct ExtensionSummary: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ExtensionSummary/id`.
-            internal var id: Components.Schemas.ExtensionId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ExtensionSummary/name`.
             internal var name: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ExtensionSummary/state`.
@@ -13418,7 +13465,7 @@ extension Components {
             ///   - update: A newer version waiting to be installed; unset when it has the newest.
             ///   - version:
             internal init(
-                id: Components.Schemas.ExtensionId? = nil,
+                id: Swift.String? = nil,
                 name: Swift.String? = nil,
                 state: Components.Schemas.ExtensionState? = nil,
                 update: Swift.String? = nil,
@@ -13451,7 +13498,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/File/document`.
             internal var document: Components.Schemas.FileDocument?
             /// - Remark: Generated from `#/components/schemas/File/id`.
-            internal var id: Components.Schemas.FileId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/File/image`.
             internal var image: Components.Schemas.FileImage?
             /// - Remark: Generated from `#/components/schemas/File/latest`.
@@ -13515,7 +13562,7 @@ extension Components {
                 createdAt: Foundation.Date? = nil,
                 custom: Components.Schemas.FileCustom? = nil,
                 document: Components.Schemas.FileDocument? = nil,
-                id: Components.Schemas.FileId? = nil,
+                id: Swift.String? = nil,
                 image: Components.Schemas.FileImage? = nil,
                 latest: Components.Schemas.FileVersion? = nil,
                 model: Components.Schemas.FileModel? = nil,
@@ -13765,8 +13812,8 @@ extension Components {
             internal var delivery: Components.Schemas.Delivery?
             /// Direct: the sending machine and its offer.
             ///
-            /// - Remark: Generated from `#/components/schemas/FileFetchParams/from`.
-            internal var from: Components.Schemas.MachineId?
+            /// - Remark: Generated from `#/components/schemas/FileFetchParams/fromMachine`.
+            internal var fromMachine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/FileFetchParams/into`.
             internal var into: Swift.String?
             /// - Remark: Generated from `#/components/schemas/FileFetchParams/name`.
@@ -13787,7 +13834,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - delivery:
-            ///   - from: Direct: the sending machine and its offer.
+            ///   - fromMachine: Direct: the sending machine and its offer.
             ///   - into:
             ///   - name:
             ///   - offer:
@@ -13796,7 +13843,7 @@ extension Components {
             ///   - url: Through core: a signed path.
             internal init(
                 delivery: Components.Schemas.Delivery? = nil,
-                from: Components.Schemas.MachineId? = nil,
+                fromMachine: Components.Schemas.MachineRef? = nil,
                 into: Swift.String? = nil,
                 name: Swift.String? = nil,
                 offer: Components.Schemas.FileOffer? = nil,
@@ -13805,7 +13852,7 @@ extension Components {
                 url: Swift.String? = nil
             ) {
                 self.delivery = delivery
-                self.from = from
+                self.fromMachine = fromMachine
                 self.into = into
                 self.name = name
                 self.offer = offer
@@ -13815,7 +13862,7 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case delivery
-                case from
+                case fromMachine
                 case into
                 case name
                 case offer
@@ -13837,7 +13884,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/FileFetchResult/mbS`.
             internal var mbS: Swift.Double?
             /// - Remark: Generated from `#/components/schemas/FileFetchResult/next`.
-            internal var next: Components.Schemas.JobId?
+            internal var next: Components.Schemas.JobRef?
             /// - Remark: Generated from `#/components/schemas/FileFetchResult/path`.
             internal var path: Swift.String?
             /// - Remark: Generated from `#/components/schemas/FileFetchResult/ranges`.
@@ -13877,7 +13924,7 @@ extension Components {
                 drops: Swift.Int64? = nil,
                 fetched: Swift.String? = nil,
                 mbS: Swift.Double? = nil,
-                next: Components.Schemas.JobId? = nil,
+                next: Components.Schemas.JobRef? = nil,
                 path: Swift.String? = nil,
                 ranges: Swift.String? = nil,
                 relay: Swift.Bool? = nil,
@@ -13919,42 +13966,42 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/FileFetchResultDelivered`.
         internal struct FileFetchResultDelivered: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/FileFetchResultDelivered/assetId`.
-            internal var assetId: Components.Schemas.FileId?
-            /// - Remark: Generated from `#/components/schemas/FileFetchResultDelivered/messageId`.
-            internal var messageId: Components.Schemas.PostId?
+            /// - Remark: Generated from `#/components/schemas/FileFetchResultDelivered/file`.
+            internal var file: Components.Schemas.FileRef?
             /// - Remark: Generated from `#/components/schemas/FileFetchResultDelivered/path`.
             internal var path: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/FileFetchResultDelivered/versionId`.
-            internal var versionId: Components.Schemas.FileVersionId?
+            /// - Remark: Generated from `#/components/schemas/FileFetchResultDelivered/post`.
+            internal var post: Components.Schemas.PostRef?
+            /// - Remark: Generated from `#/components/schemas/FileFetchResultDelivered/version`.
+            internal var version: Components.Schemas.FileVersionRef?
             /// - Remark: Generated from `#/components/schemas/FileFetchResultDelivered/via`.
             internal var via: Components.Schemas.FileFetchResultVia?
             /// Creates a new `FileFetchResultDelivered`.
             ///
             /// - Parameters:
-            ///   - assetId:
-            ///   - messageId:
+            ///   - file:
             ///   - path:
-            ///   - versionId:
+            ///   - post:
+            ///   - version:
             ///   - via:
             internal init(
-                assetId: Components.Schemas.FileId? = nil,
-                messageId: Components.Schemas.PostId? = nil,
+                file: Components.Schemas.FileRef? = nil,
                 path: Swift.String? = nil,
-                versionId: Components.Schemas.FileVersionId? = nil,
+                post: Components.Schemas.PostRef? = nil,
+                version: Components.Schemas.FileVersionRef? = nil,
                 via: Components.Schemas.FileFetchResultVia? = nil
             ) {
-                self.assetId = assetId
-                self.messageId = messageId
+                self.file = file
                 self.path = path
-                self.versionId = versionId
+                self.post = post
+                self.version = version
                 self.via = via
             }
             internal enum CodingKeys: String, CodingKey {
-                case assetId
-                case messageId
+                case file
                 case path
-                case versionId
+                case post
+                case version
                 case via
             }
         }
@@ -13962,21 +14009,6 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/FileFetchResultVia`.
         internal typealias FileFetchResultVia = Swift.String
-        /// - Remark: Generated from `#/components/schemas/FileId`.
-        internal struct FileId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/FileId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `FileId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
-            }
-        }
         /// - Remark: Generated from `#/components/schemas/FileImage`.
         internal struct FileImage: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/FileImage/height`.
@@ -14089,7 +14121,7 @@ extension Components {
             /// Core's: the job that fetches it.
             ///
             /// - Remark: Generated from `#/components/schemas/FileOfferResult/next`.
-            internal var next: Components.Schemas.JobId?
+            internal var next: Components.Schemas.JobRef?
             /// - Remark: Generated from `#/components/schemas/FileOfferResult/offer`.
             internal var offer: Components.Schemas.FileOffer?
             /// - Remark: Generated from `#/components/schemas/FileOfferResult/path`.
@@ -14121,7 +14153,7 @@ extension Components {
                 mime: Swift.String? = nil,
                 mtime: Foundation.Date? = nil,
                 name: Swift.String? = nil,
-                next: Components.Schemas.JobId? = nil,
+                next: Components.Schemas.JobRef? = nil,
                 offer: Components.Schemas.FileOffer? = nil,
                 path: Swift.String? = nil,
                 rel: Swift.String? = nil,
@@ -14182,12 +14214,31 @@ extension Components {
                 case thread
             }
         }
+        /// A file.
+        ///
+        /// - Remark: Generated from `#/components/schemas/FileRef`.
+        internal struct FileRef: Codable, Hashable, Sendable {
+            /// Core's id: file_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/FileRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `FileRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Core's id: file_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+            }
+        }
         /// What a Files block draws for each file.
         ///
         /// - Remark: Generated from `#/components/schemas/FileSummary`.
         internal struct FileSummary: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/FileSummary/id`.
-            internal var id: Components.Schemas.FileId?
+            internal var id: Swift.String?
             /// the File's kind, by name
             ///
             /// - Remark: Generated from `#/components/schemas/FileSummary/kind`.
@@ -14217,7 +14268,7 @@ extension Components {
             /// The version it describes: the latest, or the one a post pinned (a file may have a summary for each).
             ///
             /// - Remark: Generated from `#/components/schemas/FileSummary/version`.
-            internal var version: Components.Schemas.FileVersionId?
+            internal var version: Components.Schemas.FileVersionRef?
             /// Creates a new `FileSummary`.
             ///
             /// - Parameters:
@@ -14231,7 +14282,7 @@ extension Components {
             ///   - thumbUrl: A screen-sized image to show: the image itself, or a video's poster.
             ///   - version: The version it describes: the latest, or the one a post pinned (a file may have a summary for each).
             internal init(
-                id: Components.Schemas.FileId? = nil,
+                id: Swift.String? = nil,
                 kind: Swift.String? = nil,
                 main: Components.Schemas.Rendition? = nil,
                 name: Swift.String? = nil,
@@ -14239,7 +14290,7 @@ extension Components {
                 pageUrl: Swift.String? = nil,
                 renditions: [Components.Schemas.Rendition]? = nil,
                 thumbUrl: Swift.String? = nil,
-                version: Components.Schemas.FileVersionId? = nil
+                version: Components.Schemas.FileVersionRef? = nil
             ) {
                 self.id = id
                 self.kind = kind
@@ -14338,13 +14389,13 @@ extension Components {
             /// Who published it.
             ///
             /// - Remark: Generated from `#/components/schemas/FileVersion/by`.
-            internal var by: Components.Schemas.MemberId?
+            internal var by: Components.Schemas.MemberRef?
             /// What the publisher said of it.
             ///
             /// - Remark: Generated from `#/components/schemas/FileVersion/caption`.
             internal var caption: Swift.String?
             /// - Remark: Generated from `#/components/schemas/FileVersion/id`.
-            internal var id: Components.Schemas.FileVersionId?
+            internal var id: Swift.String?
             /// Where it opens elsewhere, for a button on its card (Open in Figma, Open link).
             ///
             /// - Remark: Generated from `#/components/schemas/FileVersion/link`.
@@ -14392,9 +14443,9 @@ extension Components {
             ///   - timeline: Resolve's tracks and markers, for a timeline's strip: the editor's own shape, kept as it gave it.
             internal init(
                 at: Foundation.Date? = nil,
-                by: Components.Schemas.MemberId? = nil,
+                by: Components.Schemas.MemberRef? = nil,
                 caption: Swift.String? = nil,
-                id: Components.Schemas.FileVersionId? = nil,
+                id: Swift.String? = nil,
                 link: Components.Schemas.FileVersionLink? = nil,
                 meta: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
                 notes: Swift.Int32? = nil,
@@ -14432,21 +14483,6 @@ extension Components {
                 case timeline
             }
         }
-        /// - Remark: Generated from `#/components/schemas/FileVersionId`.
-        internal struct FileVersionId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/FileVersionId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `FileVersionId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
-            }
-        }
         /// - Remark: Generated from `#/components/schemas/FileVersionLink`.
         internal struct FileVersionLink: Codable, Hashable, Sendable {
             /// Like Open in Figma.
@@ -14470,6 +14506,25 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case label
                 case url
+            }
+        }
+        /// One version of a file.
+        ///
+        /// - Remark: Generated from `#/components/schemas/FileVersionRef`.
+        internal struct FileVersionRef: Codable, Hashable, Sendable {
+            /// Core's id: ver_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/FileVersionRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `FileVersionRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Core's id: ver_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
             }
         }
         /// - Remark: Generated from `#/components/schemas/FileVideo`.
@@ -14520,14 +14575,16 @@ extension Components {
         internal struct FilesFileRef: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/FilesFileRef/alt`.
             internal var alt: Swift.String?
+            /// The file: refs.proto's FileRef, which this message's own name hides.
+            ///
             /// - Remark: Generated from `#/components/schemas/FilesFileRef/file`.
-            internal var file: Components.Schemas.FileId?
+            internal var file: Components.Schemas.FileRef?
             /// - Remark: Generated from `#/components/schemas/FilesFileRef/height`.
             internal var height: Swift.Double?
             /// pinned; the latest when unset
             ///
             /// - Remark: Generated from `#/components/schemas/FilesFileRef/version`.
-            internal var version: Components.Schemas.FileVersionId?
+            internal var version: Components.Schemas.FileVersionRef?
             /// An image's size, in points: 1 to 4096 a side, as the apps draw it (a width of 5e18 trapped their image cache: iobugs, thread 7376).
             ///
             /// - Remark: Generated from `#/components/schemas/FilesFileRef/width`.
@@ -14536,15 +14593,15 @@ extension Components {
             ///
             /// - Parameters:
             ///   - alt:
-            ///   - file:
+            ///   - file: The file: refs.proto's FileRef, which this message's own name hides.
             ///   - height:
             ///   - version: pinned; the latest when unset
             ///   - width: An image's size, in points: 1 to 4096 a side, as the apps draw it (a width of 5e18 trapped their image cache: iobugs, thread 7376).
             internal init(
                 alt: Swift.String? = nil,
-                file: Components.Schemas.FileId? = nil,
+                file: Components.Schemas.FileRef? = nil,
                 height: Swift.Double? = nil,
-                version: Components.Schemas.FileVersionId? = nil,
+                version: Components.Schemas.FileVersionRef? = nil,
                 width: Swift.Double? = nil
             ) {
                 self.alt = alt
@@ -14568,7 +14625,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/FixHealthRequest/fixes`.
             internal var fixes: [Components.Schemas.FixHealthRequestFix]
             /// - Remark: Generated from `#/components/schemas/FixHealthRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `FixHealthRequest`.
             ///
             /// - Parameters:
@@ -14576,7 +14633,7 @@ extension Components {
             ///   - workspace:
             internal init(
                 fixes: [Components.Schemas.FixHealthRequestFix],
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.fixes = fixes
                 self.workspace = workspace
@@ -14597,7 +14654,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/FixHealthRequestFix/force`.
             internal var force: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/FixHealthRequestFix/machine`.
-            internal var machine: Components.Schemas.MachineId
+            internal var machine: Components.Schemas.MachineRef
             /// The part: its id in ListHealth.
             ///
             /// - Remark: Generated from `#/components/schemas/FixHealthRequestFix/part`.
@@ -14612,7 +14669,7 @@ extension Components {
             internal init(
                 action: Components.Schemas.HealthAction? = nil,
                 force: Swift.Bool? = nil,
-                machine: Components.Schemas.MachineId,
+                machine: Components.Schemas.MachineRef,
                 part: Swift.String? = nil
             ) {
                 self.action = action
@@ -14706,7 +14763,7 @@ extension Components {
             /// The board file it published, when it's on the board.
             ///
             /// - Remark: Generated from `#/components/schemas/FolderEntry/file`.
-            internal var file: Components.Schemas.FileId?
+            internal var file: Components.Schemas.FileRef?
             /// A file's kind: image, video, …
             ///
             /// - Remark: Generated from `#/components/schemas/FolderEntry/kind`.
@@ -14733,7 +14790,7 @@ extension Components {
             internal init(
                 count: Swift.Int32? = nil,
                 dir: Swift.Bool? = nil,
-                file: Components.Schemas.FileId? = nil,
+                file: Components.Schemas.FileRef? = nil,
                 kind: Swift.String? = nil,
                 modifiedAt: Foundation.Date? = nil,
                 name: Swift.String? = nil,
@@ -14773,17 +14830,17 @@ extension Components {
             /// Its newest reply.
             ///
             /// - Remark: Generated from `#/components/schemas/Follow/latest`.
-            internal var latest: Components.Schemas.PostId?
+            internal var latest: Components.Schemas.PostRef?
             /// The post whose side thread it is.
             ///
             /// - Remark: Generated from `#/components/schemas/Follow/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// Why you follow it: kept from when you began.
             ///
             /// - Remark: Generated from `#/components/schemas/Follow/reason`.
             internal var reason: Components.Schemas.FollowReason?
             /// - Remark: Generated from `#/components/schemas/Follow/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// Replies from others since where you've read it to.
             ///
             /// - Remark: Generated from `#/components/schemas/Follow/unread`.
@@ -14801,10 +14858,10 @@ extension Components {
             internal init(
                 done: Swift.Bool? = nil,
                 followedAt: Foundation.Date? = nil,
-                latest: Components.Schemas.PostId? = nil,
-                post: Components.Schemas.PostId? = nil,
+                latest: Components.Schemas.PostRef? = nil,
+                post: Components.Schemas.PostRef? = nil,
                 reason: Components.Schemas.FollowReason? = nil,
-                thread: Components.Schemas.ThreadId? = nil,
+                thread: Components.Schemas.ThreadRef? = nil,
                 unread: Swift.Int32? = nil
             ) {
                 self.done = done
@@ -15015,12 +15072,12 @@ extension Components {
             /// Follow from here, after reloading what it shows.
             ///
             /// - Remark: Generated from `#/components/schemas/GapFrame/cursor`.
-            internal var cursor: Components.Schemas.EventId?
+            internal var cursor: Components.Schemas.EventRef?
             /// Creates a new `GapFrame`.
             ///
             /// - Parameters:
             ///   - cursor: Follow from here, after reloading what it shows.
-            internal init(cursor: Components.Schemas.EventId? = nil) {
+            internal init(cursor: Components.Schemas.EventRef? = nil) {
                 self.cursor = cursor
             }
             internal enum CodingKeys: String, CodingKey {
@@ -16218,11 +16275,11 @@ extension Components {
             /// The channel it posts in; a channel, not a DM.
             ///
             /// - Remark: Generated from `#/components/schemas/GithubFollow/channel`.
-            internal var channel: Components.Schemas.ChannelId
+            internal var channel: Components.Schemas.ChannelRef
             /// - Remark: Generated from `#/components/schemas/GithubFollow/createdAt`.
             internal var createdAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/GithubFollow/id`.
-            internal var id: Components.Schemas.GithubFollowId?
+            internal var id: Swift.String?
             /// The repo: owner/name.
             ///
             /// - Remark: Generated from `#/components/schemas/GithubFollow/repo`.
@@ -16235,9 +16292,9 @@ extension Components {
             ///   - id:
             ///   - repo: The repo: owner/name.
             internal init(
-                channel: Components.Schemas.ChannelId,
+                channel: Components.Schemas.ChannelRef,
                 createdAt: Foundation.Date? = nil,
-                id: Components.Schemas.GithubFollowId? = nil,
+                id: Swift.String? = nil,
                 repo: Swift.String? = nil
             ) {
                 self.channel = channel
@@ -16254,19 +16311,21 @@ extension Components {
         }
         /// A repo a channel follows on GitHub.
         ///
-        /// - Remark: Generated from `#/components/schemas/GithubFollowId`.
-        internal struct GithubFollowId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/GithubFollowId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `GithubFollowId`.
+        /// - Remark: Generated from `#/components/schemas/GithubFollowRef`.
+        internal struct GithubFollowRef: Codable, Hashable, Sendable {
+            /// Core's id: ghf_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/GithubFollowRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `GithubFollowRef`.
             ///
             /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
+            ///   - id: Core's id: ghf_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
             }
             internal enum CodingKeys: String, CodingKey {
-                case value
+                case id
             }
         }
         /// A GitHub account or organisation connected to the workspace through the App.
@@ -16280,7 +16339,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/GithubInstallation/createdAt`.
             internal var createdAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/GithubInstallation/id`.
-            internal var id: Components.Schemas.GithubInstallationId?
+            internal var id: Swift.String?
             /// Which of the account's repos it covers.
             ///
             /// - Remark: Generated from `#/components/schemas/GithubInstallation/repos`.
@@ -16300,7 +16359,7 @@ extension Components {
                 account: Swift.String? = nil,
                 accountKind: Components.Schemas.GithubInstallationAccountKind? = nil,
                 createdAt: Foundation.Date? = nil,
-                id: Components.Schemas.GithubInstallationId? = nil,
+                id: Swift.String? = nil,
                 repos: Components.Schemas.GithubInstallationRepos? = nil,
                 suspended: Swift.Bool? = nil
             ) {
@@ -16326,19 +16385,21 @@ extension Components {
         internal typealias GithubInstallationAccountKind = Swift.String
         /// The GitHub App's installation on an account.
         ///
-        /// - Remark: Generated from `#/components/schemas/GithubInstallationId`.
-        internal struct GithubInstallationId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/GithubInstallationId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `GithubInstallationId`.
+        /// - Remark: Generated from `#/components/schemas/GithubInstallationRef`.
+        internal struct GithubInstallationRef: Codable, Hashable, Sendable {
+            /// Core's id: ghi_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/GithubInstallationRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `GithubInstallationRef`.
             ///
             /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
+            ///   - id: Core's id: ghi_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
             }
             internal enum CodingKeys: String, CodingKey {
-                case value
+                case id
             }
         }
         /// Known values: REPOS_UNSPECIFIED, REPOS_ALL, REPOS_SELECTED
@@ -16490,7 +16551,7 @@ extension Components {
             /// The channels following it.
             ///
             /// - Remark: Generated from `#/components/schemas/GithubRepo/followedIn`.
-            internal var followedIn: [Components.Schemas.ChannelId]?
+            internal var followedIn: [Components.Schemas.ChannelRef]?
             /// - Remark: Generated from `#/components/schemas/GithubRepo/private`.
             internal var _private: Swift.Bool?
             /// owner/name.
@@ -16506,7 +16567,7 @@ extension Components {
             ///   - repo: owner/name.
             internal init(
                 account: Swift.String? = nil,
-                followedIn: [Components.Schemas.ChannelId]? = nil,
+                followedIn: [Components.Schemas.ChannelRef]? = nil,
                 _private: Swift.Bool? = nil,
                 repo: Swift.String? = nil
             ) {
@@ -16529,7 +16590,7 @@ extension Components {
             /// whom the result @mentions
             ///
             /// - Remark: Generated from `#/components/schemas/GithubWatch/askedBy`.
-            internal var askedBy: Components.Schemas.MemberId?
+            internal var askedBy: Components.Schemas.MemberRef?
             /// when core last asked GitHub
             ///
             /// - Remark: Generated from `#/components/schemas/GithubWatch/checkedAt`.
@@ -16537,7 +16598,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/GithubWatch/createdAt`.
             internal var createdAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/GithubWatch/id`.
-            internal var id: Components.Schemas.GithubWatchId?
+            internal var id: Swift.String?
             /// the PR's
             ///
             /// - Remark: Generated from `#/components/schemas/GithubWatch/number`.
@@ -16551,7 +16612,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/GithubWatch/sha`.
             internal var sha: Swift.String?
             /// - Remark: Generated from `#/components/schemas/GithubWatch/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `GithubWatch`.
             ///
             /// - Parameters:
@@ -16564,14 +16625,14 @@ extension Components {
             ///   - sha: the head commit it's watching now
             ///   - thread:
             internal init(
-                askedBy: Components.Schemas.MemberId? = nil,
+                askedBy: Components.Schemas.MemberRef? = nil,
                 checkedAt: Foundation.Date? = nil,
                 createdAt: Foundation.Date? = nil,
-                id: Components.Schemas.GithubWatchId? = nil,
+                id: Swift.String? = nil,
                 number: Swift.Int32? = nil,
                 repo: Swift.String? = nil,
                 sha: Swift.String? = nil,
-                thread: Components.Schemas.ThreadId? = nil
+                thread: Components.Schemas.ThreadRef? = nil
             ) {
                 self.askedBy = askedBy
                 self.checkedAt = checkedAt
@@ -16593,21 +16654,23 @@ extension Components {
                 case thread
             }
         }
-        /// A thread's watch of a PR's CI (/github-watches create): github_watches' number.
+        /// A thread's watch of a PR's CI.
         ///
-        /// - Remark: Generated from `#/components/schemas/GithubWatchId`.
-        internal struct GithubWatchId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/GithubWatchId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `GithubWatchId`.
+        /// - Remark: Generated from `#/components/schemas/GithubWatchRef`.
+        internal struct GithubWatchRef: Codable, Hashable, Sendable {
+            /// Core's id: ghw_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/GithubWatchRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `GithubWatchRef`.
             ///
             /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
+            ///   - id: Core's id: ghw_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
             }
             internal enum CodingKeys: String, CodingKey {
-                case value
+                case id
             }
         }
         /// - Remark: Generated from `#/components/schemas/GrantAgentExtensionRequest`.
@@ -16621,7 +16684,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/GrantAgentExtensionRequest/name`.
             internal var name: Swift.String?
             /// - Remark: Generated from `#/components/schemas/GrantAgentExtensionRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `GrantAgentExtensionRequest`.
             ///
             /// - Parameters:
@@ -16631,7 +16694,7 @@ extension Components {
             internal init(
                 agent: Components.Schemas.MemberRef,
                 name: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.agent = agent
                 self.name = name
@@ -16671,7 +16734,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/Health`.
         internal struct Health: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Health/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/Health/parts`.
             internal var parts: [Components.Schemas.HealthPart]?
             /// - Remark: Generated from `#/components/schemas/Health/reportedAt`.
@@ -16693,7 +16756,7 @@ extension Components {
             ///   - stale: Not heard from in over 3 hours.
             ///   - summary: In a line.
             internal init(
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 parts: [Components.Schemas.HealthPart]? = nil,
                 reportedAt: Foundation.Date? = nil,
                 stale: Swift.Bool? = nil,
@@ -16740,10 +16803,6 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/HealthCheckResultPart`.
         internal struct HealthCheckResultPart: Codable, Hashable, Sendable {
-            /// Whose sign-in it is: a handle.
-            ///
-            /// - Remark: Generated from `#/components/schemas/HealthCheckResultPart/for`.
-            internal var _for: Swift.String?
             /// - Remark: Generated from `#/components/schemas/HealthCheckResultPart/id`.
             internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/HealthCheckResultPart/kind`.
@@ -16756,6 +16815,10 @@ extension Components {
             internal var needs: [Components.Schemas.HealthAction]?
             /// - Remark: Generated from `#/components/schemas/HealthCheckResultPart/parent`.
             internal var parent: Swift.String?
+            /// Whose sign-in it is.
+            ///
+            /// - Remark: Generated from `#/components/schemas/HealthCheckResultPart/person`.
+            internal var person: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/HealthCheckResultPart/platform`.
             internal var platform: Swift.String?
             /// - Remark: Generated from `#/components/schemas/HealthCheckResultPart/state`.
@@ -16769,39 +16832,39 @@ extension Components {
             /// Creates a new `HealthCheckResultPart`.
             ///
             /// - Parameters:
-            ///   - _for: Whose sign-in it is: a handle.
             ///   - id:
             ///   - kind:
             ///   - latest:
             ///   - name:
             ///   - needs:
             ///   - parent:
+            ///   - person: Whose sign-in it is.
             ///   - platform:
             ///   - state:
             ///   - version:
             ///   - want:
             ///   - why:
             internal init(
-                _for: Swift.String? = nil,
                 id: Swift.String? = nil,
                 kind: Swift.String? = nil,
                 latest: Swift.String? = nil,
                 name: Swift.String? = nil,
                 needs: [Components.Schemas.HealthAction]? = nil,
                 parent: Swift.String? = nil,
+                person: Components.Schemas.MemberRef? = nil,
                 platform: Swift.String? = nil,
                 state: Components.Schemas.HealthCheckResultState? = nil,
                 version: Swift.String? = nil,
                 want: Swift.String? = nil,
                 why: Swift.String? = nil
             ) {
-                self._for = _for
                 self.id = id
                 self.kind = kind
                 self.latest = latest
                 self.name = name
                 self.needs = needs
                 self.parent = parent
+                self.person = person
                 self.platform = platform
                 self.state = state
                 self.version = version
@@ -16809,13 +16872,13 @@ extension Components {
                 self.why = why
             }
             internal enum CodingKeys: String, CodingKey {
-                case _for = "for"
                 case id
                 case kind
                 case latest
                 case name
                 case needs
                 case parent
+                case person
                 case platform
                 case state
                 case version
@@ -16844,7 +16907,7 @@ extension Components {
             /// auth: whose sign-in (else whoever asked).
             ///
             /// - Remark: Generated from `#/components/schemas/HealthFixParams/person`.
-            internal var person: Swift.String?
+            internal var person: Components.Schemas.MemberRef?
             /// Creates a new `HealthFixParams`.
             ///
             /// - Parameters:
@@ -16860,7 +16923,7 @@ extension Components {
                 kind: Swift.String? = nil,
                 parent: Swift.String? = nil,
                 part: Swift.String? = nil,
-                person: Swift.String? = nil
+                person: Components.Schemas.MemberRef? = nil
             ) {
                 self.action = action
                 self.force = force
@@ -16885,7 +16948,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/HealthFixResult/form`.
             internal var form: Swift.String?
             /// - Remark: Generated from `#/components/schemas/HealthFixResult/onMachine`.
-            internal var onMachine: Swift.String?
+            internal var onMachine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/HealthFixResult/signedIn`.
             internal var signedIn: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/HealthFixResult/url`.
@@ -16902,7 +16965,7 @@ extension Components {
             ///   - version:
             internal init(
                 form: Swift.String? = nil,
-                onMachine: Swift.String? = nil,
+                onMachine: Components.Schemas.MachineRef? = nil,
                 signedIn: Swift.Bool? = nil,
                 url: Swift.String? = nil,
                 version: Swift.String? = nil
@@ -16928,9 +16991,9 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/HealthJob/action`.
             internal var action: Components.Schemas.HealthAction?
             /// - Remark: Generated from `#/components/schemas/HealthJob/job`.
-            internal var job: Components.Schemas.JobId?
+            internal var job: Components.Schemas.JobRef?
             /// - Remark: Generated from `#/components/schemas/HealthJob/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/HealthJob/part`.
             internal var part: Swift.String?
             /// Creates a new `HealthJob`.
@@ -16942,8 +17005,8 @@ extension Components {
             ///   - part:
             internal init(
                 action: Components.Schemas.HealthAction? = nil,
-                job: Components.Schemas.JobId? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                job: Components.Schemas.JobRef? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 part: Swift.String? = nil
             ) {
                 self.action = action
@@ -17117,7 +17180,7 @@ extension Components {
             /// The newest post you've seen.
             ///
             /// - Remark: Generated from `#/components/schemas/InboxReadState/through`.
-            internal var through: Components.Schemas.PostId?
+            internal var through: Components.Schemas.PostRef?
             /// Unread items in your inbox, in every workspace.
             ///
             /// - Remark: Generated from `#/components/schemas/InboxReadState/unread`.
@@ -17128,7 +17191,7 @@ extension Components {
             ///   - through: The newest post you've seen.
             ///   - unread: Unread items in your inbox, in every workspace.
             internal init(
-                through: Components.Schemas.PostId? = nil,
+                through: Components.Schemas.PostRef? = nil,
                 unread: Swift.Int32? = nil
             ) {
                 self.through = through
@@ -17146,7 +17209,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Initiative/goal`.
             internal var goal: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Initiative/id`.
-            internal var id: Components.Schemas.InitiativeId?
+            internal var id: Swift.String?
             /// How urgent it is.
             ///
             /// - Remark: Generated from `#/components/schemas/Initiative/priority`.
@@ -17156,7 +17219,7 @@ extension Components {
             /// the projects under it
             ///
             /// - Remark: Generated from `#/components/schemas/Initiative/projects`.
-            internal var projects: [Components.Schemas.ProjectId]?
+            internal var projects: [Components.Schemas.ProjectRef]?
             /// its place in the one manual order
             ///
             /// - Remark: Generated from `#/components/schemas/Initiative/rank`.
@@ -17175,10 +17238,10 @@ extension Components {
             ///   - work:
             internal init(
                 goal: Swift.String? = nil,
-                id: Components.Schemas.InitiativeId? = nil,
+                id: Swift.String? = nil,
                 priority: Components.Schemas.TaskPriority? = nil,
                 progress: Components.Schemas.Progress? = nil,
-                projects: [Components.Schemas.ProjectId]? = nil,
+                projects: [Components.Schemas.ProjectRef]? = nil,
                 rank: Swift.String? = nil,
                 work: Components.Schemas.Work? = nil
             ) {
@@ -17200,19 +17263,33 @@ extension Components {
                 case work
             }
         }
-        /// - Remark: Generated from `#/components/schemas/InitiativeId`.
-        internal struct InitiativeId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/InitiativeId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `InitiativeId`.
+        /// An initiative.
+        ///
+        /// - Remark: Generated from `#/components/schemas/InitiativeRef`.
+        internal struct InitiativeRef: Codable, Hashable, Sendable {
+            /// Core's id: init_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/InitiativeRef/id`.
+            internal var id: Swift.String?
+            /// Its slug, as the workspace file names it: core-model.
+            ///
+            /// - Remark: Generated from `#/components/schemas/InitiativeRef/name`.
+            internal var name: Swift.String?
+            /// Creates a new `InitiativeRef`.
             ///
             /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
+            ///   - id: Core's id: init_412. It never changes.
+            ///   - name: Its slug, as the workspace file names it: core-model.
+            internal init(
+                id: Swift.String? = nil,
+                name: Swift.String? = nil
+            ) {
+                self.id = id
+                self.name = name
             }
             internal enum CodingKeys: String, CodingKey {
-                case value
+                case id
+                case name
             }
         }
         /// What an initiative's chip draws (MB-659), as an epic's: its ref, title and state.
@@ -17220,7 +17297,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/InitiativeSummary`.
         internal struct InitiativeSummary: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/InitiativeSummary/id`.
-            internal var id: Components.Schemas.InitiativeId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/InitiativeSummary/ref`.
             internal var ref: Swift.String?
             /// - Remark: Generated from `#/components/schemas/InitiativeSummary/state`.
@@ -17235,7 +17312,7 @@ extension Components {
             ///   - state:
             ///   - title:
             internal init(
-                id: Components.Schemas.InitiativeId? = nil,
+                id: Swift.String? = nil,
                 ref: Swift.String? = nil,
                 state: Components.Schemas.State? = nil,
                 title: Swift.String? = nil
@@ -17529,7 +17606,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/InputTodaySectionRequest/tz`.
             internal var tz: Swift.String?
             /// - Remark: Generated from `#/components/schemas/InputTodaySectionRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `InputTodaySectionRequest`.
             ///
             /// - Parameters:
@@ -17543,7 +17620,7 @@ extension Components {
                 input: Components.Schemas.TodayInput,
                 todaySection: Swift.String? = nil,
                 tz: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.block = block
                 self.input = input
@@ -17593,17 +17670,17 @@ extension Components {
             /// The extension.
             ///
             /// - Remark: Generated from `#/components/schemas/InstallExtensionRequest/extension`.
-            internal var _extension: Components.Schemas.ExtensionId
+            internal var _extension: Components.Schemas.ExtensionRef
             /// The machines whose nodes get it; unset: every node, ones that join later too.
             ///
             /// - Remark: Generated from `#/components/schemas/InstallExtensionRequest/nodes`.
-            internal var nodes: [Components.Schemas.MachineId]?
+            internal var nodes: [Components.Schemas.MachineRef]?
             /// The versions those nodes keep to, as uv's (>=0.4,<1); "": any, the newest (@latest); unset: what each kept to before.
             ///
             /// - Remark: Generated from `#/components/schemas/InstallExtensionRequest/want`.
             internal var want: Swift.String?
             /// - Remark: Generated from `#/components/schemas/InstallExtensionRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `InstallExtensionRequest`.
             ///
             /// - Parameters:
@@ -17614,10 +17691,10 @@ extension Components {
             ///   - workspace:
             internal init(
                 allowUnverified: Swift.Bool? = nil,
-                _extension: Components.Schemas.ExtensionId,
-                nodes: [Components.Schemas.MachineId]? = nil,
+                _extension: Components.Schemas.ExtensionRef,
+                nodes: [Components.Schemas.MachineRef]? = nil,
                 want: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.allowUnverified = allowUnverified
                 self._extension = _extension
@@ -17636,7 +17713,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/InstallExtensionResponse`.
         internal struct InstallExtensionResponse: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/InstallExtensionResponse/extension`.
-            internal var _extension: Components.Schemas.ExtensionId?
+            internal var _extension: Components.Schemas.ExtensionRef?
             /// One per node asked now.
             ///
             /// - Remark: Generated from `#/components/schemas/InstallExtensionResponse/jobs`.
@@ -17657,7 +17734,7 @@ extension Components {
             ///   - needs: Its dependencies, once per state: the required ones are added and installed with it.
             ///   - scope: Where it's meant to be now.
             internal init(
-                _extension: Components.Schemas.ExtensionId? = nil,
+                _extension: Components.Schemas.ExtensionRef? = nil,
                 jobs: [Components.Schemas.ExtensionJob]? = nil,
                 needs: [Components.Schemas.Dependency]? = nil,
                 scope: Components.Schemas.ExtensionScope? = nil
@@ -17679,13 +17756,13 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/InviteCallRequest/agents`.
             internal var agents: [Components.Schemas.MemberRef]
             /// - Remark: Generated from `#/components/schemas/InviteCallRequest/call`.
-            internal var call: Components.Schemas.CallId
+            internal var call: Components.Schemas.CallRef
             /// Bring a busy agent in now (VOICE-40): its run is stopped as your Stop would, it's told why in that run's thread, and it joins once the run has ended. Only a run you can see. Without it, a busy agent joins when its run ends.
             ///
             /// - Remark: Generated from `#/components/schemas/InviteCallRequest/force`.
             internal var force: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/InviteCallRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `InviteCallRequest`.
             ///
             /// - Parameters:
@@ -17695,9 +17772,9 @@ extension Components {
             ///   - workspace:
             internal init(
                 agents: [Components.Schemas.MemberRef],
-                call: Components.Schemas.CallId,
+                call: Components.Schemas.CallRef,
                 force: Swift.Bool? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.agents = agents
                 self.call = call
@@ -17734,41 +17811,33 @@ extension Components {
                 case linked
             }
         }
-        /// Any initiative, project, epic or task: what needs and relates point at.
+        /// Any initiative, project, epic or task: what needs and relations point at.
         ///
         /// - Remark: Generated from `#/components/schemas/ItemRef`.
         internal struct ItemRef: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/ItemRef/epic`.
-            internal var epic: Components.Schemas.EpicId?
-            /// - Remark: Generated from `#/components/schemas/ItemRef/initiative`.
-            internal var initiative: Components.Schemas.InitiativeId?
-            /// - Remark: Generated from `#/components/schemas/ItemRef/project`.
-            internal var project: Components.Schemas.ProjectId?
-            /// - Remark: Generated from `#/components/schemas/ItemRef/task`.
-            internal var task: Components.Schemas.TaskId?
+            /// Its id. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemRef/id`.
+            internal var id: Swift.String?
+            /// A project's key (MB), an epic's or task's ref (MB-12), or an initiative's slug (core-model).
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemRef/name`.
+            internal var name: Swift.String?
             /// Creates a new `ItemRef`.
             ///
             /// - Parameters:
-            ///   - epic:
-            ///   - initiative:
-            ///   - project:
-            ///   - task:
+            ///   - id: Its id. It never changes.
+            ///   - name: A project's key (MB), an epic's or task's ref (MB-12), or an initiative's slug (core-model).
             internal init(
-                epic: Components.Schemas.EpicId? = nil,
-                initiative: Components.Schemas.InitiativeId? = nil,
-                project: Components.Schemas.ProjectId? = nil,
-                task: Components.Schemas.TaskId? = nil
+                id: Swift.String? = nil,
+                name: Swift.String? = nil
             ) {
-                self.epic = epic
-                self.initiative = initiative
-                self.project = project
-                self.task = task
+                self.id = id
+                self.name = name
             }
             internal enum CodingKeys: String, CodingKey {
-                case epic
-                case initiative
-                case project
-                case task
+                case id
+                case name
             }
         }
         /// - Remark: Generated from `#/components/schemas/Job`.
@@ -17778,9 +17847,9 @@ extension Components {
             /// The file it published, when it did.
             ///
             /// - Remark: Generated from `#/components/schemas/Job/file`.
-            internal var file: Components.Schemas.FileId?
+            internal var file: Components.Schemas.FileRef?
             /// - Remark: Generated from `#/components/schemas/Job/id`.
-            internal var id: Components.Schemas.JobId?
+            internal var id: Swift.String?
             /// What to do: a built-in kind (render), or an extension's command (rota.status).
             ///
             /// - Remark: Generated from `#/components/schemas/Job/kind`.
@@ -17788,7 +17857,7 @@ extension Components {
             /// The machine it's for; unset: any that can.
             ///
             /// - Remark: Generated from `#/components/schemas/Job/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// What it says now: frames done, time left, the device.
             ///
             /// - Remark: Generated from `#/components/schemas/Job/message`.
@@ -17804,7 +17873,7 @@ extension Components {
             /// Who asked for it.
             ///
             /// - Remark: Generated from `#/components/schemas/Job/requestedBy`.
-            internal var requestedBy: Components.Schemas.MemberId?
+            internal var requestedBy: Components.Schemas.MemberRef?
             /// What it gave back, for a kind that gives something.
             ///
             /// - Remark: Generated from `#/components/schemas/Job/result`.
@@ -17814,7 +17883,7 @@ extension Components {
             /// The node doing it.
             ///
             /// - Remark: Generated from `#/components/schemas/Job/takenBy`.
-            internal var takenBy: Components.Schemas.NodeId?
+            internal var takenBy: Components.Schemas.NodeRef?
             /// - Remark: Generated from `#/components/schemas/Job/updatedAt`.
             internal var updatedAt: Foundation.Date?
             /// Creates a new `Job`.
@@ -17835,17 +17904,17 @@ extension Components {
             ///   - updatedAt:
             internal init(
                 createdAt: Foundation.Date? = nil,
-                file: Components.Schemas.FileId? = nil,
-                id: Components.Schemas.JobId? = nil,
+                file: Components.Schemas.FileRef? = nil,
+                id: Swift.String? = nil,
                 kind: Swift.String? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 message: Swift.String? = nil,
                 params: Components.Schemas.JobParams? = nil,
                 progress: Swift.Double? = nil,
-                requestedBy: Components.Schemas.MemberId? = nil,
+                requestedBy: Components.Schemas.MemberRef? = nil,
                 result: Components.Schemas.JobResult? = nil,
                 state: Components.Schemas.JobState? = nil,
-                takenBy: Components.Schemas.NodeId? = nil,
+                takenBy: Components.Schemas.NodeRef? = nil,
                 updatedAt: Foundation.Date? = nil
             ) {
                 self.createdAt = createdAt
@@ -17876,23 +17945,6 @@ extension Components {
                 case state
                 case takenBy
                 case updatedAt
-            }
-        }
-        /// A job a node runs.
-        ///
-        /// - Remark: Generated from `#/components/schemas/JobId`.
-        internal struct JobId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/JobId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `JobId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
             }
         }
         /// What a job is given, by its kind (TYPES-6): each built-in kind's own message, its name the kind's with dots as underscores (secret.reveal is secret_reveal). Until the switch (TYPES-12) the stream and /v1 carry today's JSON: the same fields under the same names, with ids, times and enums as `v1_form` and its defaults say.
@@ -18174,6 +18226,25 @@ extension Components {
                 case terminalOpen
             }
         }
+        /// A job a node runs.
+        ///
+        /// - Remark: Generated from `#/components/schemas/JobRef`.
+        internal struct JobRef: Codable, Hashable, Sendable {
+            /// Core's id: job_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/JobRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `JobRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Core's id: job_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+            }
+        }
         /// What a job gave back, by its kind, as JobParams: the kinds that give something.
         ///
         /// - Remark: Generated from `#/components/schemas/JobResult`.
@@ -18396,11 +18467,11 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/JobSummary`.
         internal struct JobSummary: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/JobSummary/id`.
-            internal var id: Components.Schemas.JobId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/JobSummary/kind`.
             internal var kind: Swift.String?
             /// - Remark: Generated from `#/components/schemas/JobSummary/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/JobSummary/message`.
             internal var message: Swift.String?
             /// - Remark: Generated from `#/components/schemas/JobSummary/progress`.
@@ -18420,9 +18491,9 @@ extension Components {
             ///   - state:
             ///   - updatedAt:
             internal init(
-                id: Components.Schemas.JobId? = nil,
+                id: Swift.String? = nil,
                 kind: Swift.String? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 message: Swift.String? = nil,
                 progress: Swift.Double? = nil,
                 state: Components.Schemas.JobState? = nil,
@@ -18449,17 +18520,17 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/JoinCallRequest`.
         internal struct JoinCallRequest: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/JoinCallRequest/call`.
-            internal var call: Components.Schemas.CallId
+            internal var call: Components.Schemas.CallRef
             /// - Remark: Generated from `#/components/schemas/JoinCallRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `JoinCallRequest`.
             ///
             /// - Parameters:
             ///   - call:
             ///   - workspace:
             internal init(
-                call: Components.Schemas.CallId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                call: Components.Schemas.CallRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.call = call
                 self.workspace = workspace
@@ -18497,7 +18568,7 @@ extension Components {
             /// The device to let in.
             ///
             /// - Remark: Generated from `#/components/schemas/JoinDeviceRequest/device`.
-            internal var device: Components.Schemas.DeviceId
+            internal var device: Components.Schemas.DeviceRef
             /// `device.join`, with its ws, device (the fingerprint of the one to let in), key and name, and no machine: it holds on every machine.
             ///
             /// - Remark: Generated from `#/components/schemas/JoinDeviceRequest/signed`.
@@ -18508,7 +18579,7 @@ extension Components {
             ///   - device: The device to let in.
             ///   - signed: `device.join`, with its ws, device (the fingerprint of the one to let in), key and name, and no machine: it holds on every machine.
             internal init(
-                device: Components.Schemas.DeviceId,
+                device: Components.Schemas.DeviceRef,
                 signed: Components.Schemas.Signed
             ) {
                 self.device = device
@@ -18561,7 +18632,7 @@ extension Components {
             /// Follow the events from here: it's read before the rest, so nothing that changed while this was built is missed.
             ///
             /// - Remark: Generated from `#/components/schemas/Launch/cursor`.
-            internal var cursor: Components.Schemas.EventId?
+            internal var cursor: Components.Schemas.EventRef?
             /// ListDocs.
             ///
             /// - Remark: Generated from `#/components/schemas/Launch/docs`.
@@ -18650,7 +18721,7 @@ extension Components {
                 channels: Components.Schemas.ListChannelsResponse? = nil,
                 closed: Components.Schemas.ListTasksResponse? = nil,
                 config: Components.Schemas.GetConfigResponse? = nil,
-                cursor: Components.Schemas.EventId? = nil,
+                cursor: Components.Schemas.EventRef? = nil,
                 docs: Components.Schemas.ListDocsResponse? = nil,
                 errors: [Components.Schemas.LaunchFailure]? = nil,
                 extensions: Components.Schemas.ListExtensionsResponse? = nil,
@@ -18851,17 +18922,17 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/LeaveCallRequest`.
         internal struct LeaveCallRequest: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/LeaveCallRequest/call`.
-            internal var call: Components.Schemas.CallId
+            internal var call: Components.Schemas.CallRef
             /// - Remark: Generated from `#/components/schemas/LeaveCallRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `LeaveCallRequest`.
             ///
             /// - Parameters:
             ///   - call:
             ///   - workspace:
             internal init(
-                call: Components.Schemas.CallId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                call: Components.Schemas.CallRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.call = call
                 self.workspace = workspace
@@ -18899,7 +18970,7 @@ extension Components {
             /// The device to take out.
             ///
             /// - Remark: Generated from `#/components/schemas/LeaveDeviceRequest/device`.
-            internal var device: Components.Schemas.DeviceId
+            internal var device: Components.Schemas.DeviceRef
             /// `device.leave`, with its ws and device.
             ///
             /// - Remark: Generated from `#/components/schemas/LeaveDeviceRequest/signed`.
@@ -18910,7 +18981,7 @@ extension Components {
             ///   - device: The device to take out.
             ///   - signed: `device.leave`, with its ws and device.
             internal init(
-                device: Components.Schemas.DeviceId,
+                device: Components.Schemas.DeviceRef,
                 signed: Components.Schemas.Signed
             ) {
                 self.device = device
@@ -19478,7 +19549,7 @@ extension Components {
             /// The cursor to follow on from: pass it back as `after`.
             ///
             /// - Remark: Generated from `#/components/schemas/ListEventsResponse/next`.
-            internal var next: Components.Schemas.EventId?
+            internal var next: Components.Schemas.EventRef?
             /// Creates a new `ListEventsResponse`.
             ///
             /// - Parameters:
@@ -19490,7 +19561,7 @@ extension Components {
                 events: [Components.Schemas.Event]? = nil,
                 gap: Swift.Bool? = nil,
                 linked: Components.Schemas.Linked? = nil,
-                next: Components.Schemas.EventId? = nil
+                next: Components.Schemas.EventRef? = nil
             ) {
                 self.events = events
                 self.gap = gap
@@ -19870,7 +19941,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/ListItem/tone`.
             internal var tone: Components.Schemas.Tone?
             /// - Remark: Generated from `#/components/schemas/ListItem/who`.
-            internal var who: Components.Schemas.MemberId?
+            internal var who: Components.Schemas.MemberRef?
             /// Creates a new `ListItem`.
             ///
             /// - Parameters:
@@ -19900,7 +19971,7 @@ extension Components {
                 swipe: [Components.Schemas.InputActionsButton]? = nil,
                 title: Swift.String? = nil,
                 tone: Components.Schemas.Tone? = nil,
-                who: Components.Schemas.MemberId? = nil
+                who: Components.Schemas.MemberRef? = nil
             ) {
                 self.at = at
                 self.badge = badge
@@ -20321,7 +20392,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/ListPermissionRulesResponse/file`.
             internal var file: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ListPermissionRulesResponse/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// Every rule in the five lists, list by list.
             ///
             /// - Remark: Generated from `#/components/schemas/ListPermissionRulesResponse/permissionRules`.
@@ -20334,7 +20405,7 @@ extension Components {
             ///   - permissionRules: Every rule in the five lists, list by list.
             internal init(
                 file: Swift.String? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 permissionRules: [Components.Schemas.PermissionRule]? = nil
             ) {
                 self.file = file
@@ -20686,7 +20757,7 @@ extension Components {
             /// Who changed them last.
             ///
             /// - Remark: Generated from `#/components/schemas/ListThemesResponse/updatedBy`.
-            internal var updatedBy: Components.Schemas.MemberId?
+            internal var updatedBy: Components.Schemas.MemberRef?
             /// 0: none yet. One version for all of them: send it back with a change.
             ///
             /// - Remark: Generated from `#/components/schemas/ListThemesResponse/version`.
@@ -20705,7 +20776,7 @@ extension Components {
                 page: Components.Schemas.PageInfo? = nil,
                 themes: [Components.Schemas.Theme]? = nil,
                 updatedAt: Foundation.Date? = nil,
-                updatedBy: Components.Schemas.MemberId? = nil,
+                updatedBy: Components.Schemas.MemberRef? = nil,
                 version: Swift.Int32? = nil
             ) {
                 self.linked = linked
@@ -21058,7 +21129,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Machine/approvedAt`.
             internal var approvedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Machine/approvedBy`.
-            internal var approvedBy: Components.Schemas.MemberId?
+            internal var approvedBy: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/Machine/approvedFingerprint`.
             internal var approvedFingerprint: Swift.String?
             /// The devices its node has pinned, its roots, by fingerprint, as it last said.
@@ -21069,12 +21140,18 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Machine/fingerprint`.
             internal var fingerprint: Swift.String?
+            /// Its id (TYPES-19: core's number, no longer its name).
+            ///
+            /// - Remark: Generated from `#/components/schemas/Machine/id`.
+            internal var id: Swift.String?
             /// The approved public key (base64), to seal to; unset until approved.
             ///
             /// - Remark: Generated from `#/components/schemas/Machine/key`.
             internal var key: Swift.String?
+            /// Its hostname, like mac-m4.
+            ///
             /// - Remark: Generated from `#/components/schemas/Machine/name`.
-            internal var name: Components.Schemas.MachineId?
+            internal var name: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Machine/sentAt`.
             internal var sentAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Machine/state`.
@@ -21087,18 +21164,20 @@ extension Components {
             ///   - approvedFingerprint:
             ///   - devices: The devices its node has pinned, its roots, by fingerprint, as it last said.
             ///   - fingerprint: The key it sent: compare it with what the machine shows.
+            ///   - id: Its id (TYPES-19: core's number, no longer its name).
             ///   - key: The approved public key (base64), to seal to; unset until approved.
-            ///   - name:
+            ///   - name: Its hostname, like mac-m4.
             ///   - sentAt:
             ///   - state:
             internal init(
                 approvedAt: Foundation.Date? = nil,
-                approvedBy: Components.Schemas.MemberId? = nil,
+                approvedBy: Components.Schemas.MemberRef? = nil,
                 approvedFingerprint: Swift.String? = nil,
                 devices: [Swift.String]? = nil,
                 fingerprint: Swift.String? = nil,
+                id: Swift.String? = nil,
                 key: Swift.String? = nil,
-                name: Components.Schemas.MachineId? = nil,
+                name: Swift.String? = nil,
                 sentAt: Foundation.Date? = nil,
                 state: Components.Schemas.MachineState? = nil
             ) {
@@ -21107,6 +21186,7 @@ extension Components {
                 self.approvedFingerprint = approvedFingerprint
                 self.devices = devices
                 self.fingerprint = fingerprint
+                self.id = id
                 self.key = key
                 self.name = name
                 self.sentAt = sentAt
@@ -21118,27 +21198,40 @@ extension Components {
                 case approvedFingerprint
                 case devices
                 case fingerprint
+                case id
                 case key
                 case name
                 case sentAt
                 case state
             }
         }
-        /// A machine, by its name (mac-m4, nixos, Studio_2): core keys machines by name, so there's no number and no prefix (typesagents, 5918 [19749]). Any name core has, older ones too; the call that names a new machine checks its form (typespeople, [19754]).
+        /// A machine with a node (TYPES-19: core's number, no longer its name).
         ///
-        /// - Remark: Generated from `#/components/schemas/MachineId`.
-        internal struct MachineId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/MachineId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `MachineId`.
+        /// - Remark: Generated from `#/components/schemas/MachineRef`.
+        internal struct MachineRef: Codable, Hashable, Sendable {
+            /// Core's id: machine_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MachineRef/id`.
+            internal var id: Swift.String?
+            /// Its hostname: mac-m4.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MachineRef/name`.
+            internal var name: Swift.String?
+            /// Creates a new `MachineRef`.
             ///
             /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
+            ///   - id: Core's id: machine_412. It never changes.
+            ///   - name: Its hostname: mac-m4.
+            internal init(
+                id: Swift.String? = nil,
+                name: Swift.String? = nil
+            ) {
+                self.id = id
+                self.name = name
             }
             internal enum CodingKeys: String, CodingKey {
-                case value
+                case id
+                case name
             }
         }
         /// Known values: STATE_UNSPECIFIED, STATE_APPROVED, STATE_PENDING, STATE_CHANGED, STATE_REJECTED
@@ -21149,10 +21242,16 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/MachineSummary`.
         internal struct MachineSummary: Codable, Hashable, Sendable {
+            /// Its id (TYPES-19), as Machine's.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MachineSummary/id`.
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/MachineSummary/lastSeenAt`.
             internal var lastSeenAt: Foundation.Date?
+            /// Its hostname, as Machine's.
+            ///
             /// - Remark: Generated from `#/components/schemas/MachineSummary/name`.
-            internal var name: Components.Schemas.MachineId?
+            internal var name: Swift.String?
             /// - Remark: Generated from `#/components/schemas/MachineSummary/online`.
             internal var online: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/MachineSummary/platform`.
@@ -21162,18 +21261,21 @@ extension Components {
             /// Creates a new `MachineSummary`.
             ///
             /// - Parameters:
+            ///   - id: Its id (TYPES-19), as Machine's.
             ///   - lastSeenAt:
-            ///   - name:
+            ///   - name: Its hostname, as Machine's.
             ///   - online:
             ///   - platform:
             ///   - state:
             internal init(
+                id: Swift.String? = nil,
                 lastSeenAt: Foundation.Date? = nil,
-                name: Components.Schemas.MachineId? = nil,
+                name: Swift.String? = nil,
                 online: Swift.Bool? = nil,
                 platform: Swift.String? = nil,
                 state: Components.Schemas.MachineState? = nil
             ) {
+                self.id = id
                 self.lastSeenAt = lastSeenAt
                 self.name = name
                 self.online = online
@@ -21181,6 +21283,7 @@ extension Components {
                 self.state = state
             }
             internal enum CodingKeys: String, CodingKey {
+                case id
                 case lastSeenAt
                 case name
                 case online
@@ -21193,12 +21296,12 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/McpChangedParams`.
         internal struct McpChangedParams: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/McpChangedParams/agents`.
-            internal var agents: [Swift.String]
+            internal var agents: [Components.Schemas.MemberRef]
             /// Creates a new `McpChangedParams`.
             ///
             /// - Parameters:
             ///   - agents:
-            internal init(agents: [Swift.String]) {
+            internal init(agents: [Components.Schemas.MemberRef]) {
                 self.agents = agents
             }
             internal enum CodingKeys: String, CodingKey {
@@ -21216,7 +21319,7 @@ extension Components {
             /// On the node's GET of its servers: the agents given it.
             ///
             /// - Remark: Generated from `#/components/schemas/McpRecord/agents`.
-            internal var agents: [Swift.String]?
+            internal var agents: [Components.Schemas.MemberRef]?
             /// - Remark: Generated from `#/components/schemas/McpRecord/args`.
             internal var args: [Swift.String]?
             /// - Remark: Generated from `#/components/schemas/McpRecord/auth`.
@@ -21311,7 +21414,7 @@ extension Components {
             ///   - transport:
             ///   - url:
             internal init(
-                agents: [Swift.String]? = nil,
+                agents: [Components.Schemas.MemberRef]? = nil,
                 args: [Swift.String]? = nil,
                 auth: Components.Schemas.McpRecordAuth? = nil,
                 command: Swift.String? = nil,
@@ -21400,23 +21503,23 @@ extension Components {
         internal struct McpRecordSeal: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/McpRecordSeal/sealed`.
             internal var sealed: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/McpRecordSeal/secretId`.
-            internal var secretId: Components.Schemas.SecretId?
+            /// - Remark: Generated from `#/components/schemas/McpRecordSeal/secretVersion`.
+            internal var secretVersion: Components.Schemas.SecretVersionRef?
             /// Creates a new `McpRecordSeal`.
             ///
             /// - Parameters:
             ///   - sealed:
-            ///   - secretId:
+            ///   - secretVersion:
             internal init(
                 sealed: Swift.String? = nil,
-                secretId: Components.Schemas.SecretId? = nil
+                secretVersion: Components.Schemas.SecretVersionRef? = nil
             ) {
                 self.sealed = sealed
-                self.secretId = secretId
+                self.secretVersion = secretVersion
             }
             internal enum CodingKeys: String, CodingKey {
                 case sealed
-                case secretId
+                case secretVersion
             }
         }
         /// - Remark: Generated from `#/components/schemas/McpRecordSecretsEntry`.
@@ -21449,7 +21552,7 @@ extension Components {
             /// The agents given it.
             ///
             /// - Remark: Generated from `#/components/schemas/McpServer/agents`.
-            internal var agents: [Components.Schemas.MemberId]?
+            internal var agents: [Components.Schemas.MemberRef]?
             /// A stdio server's arguments.
             ///
             /// - Remark: Generated from `#/components/schemas/McpServer/args`.
@@ -21509,7 +21612,7 @@ extension Components {
             /// Its name: its id among the workspace's extensions.
             ///
             /// - Remark: Generated from `#/components/schemas/McpServer/name`.
-            internal var name: Components.Schemas.ExtensionId?
+            internal var name: Components.Schemas.ExtensionRef?
             /// Signed in to, each person once: an http server with no headers.
             ///
             /// - Remark: Generated from `#/components/schemas/McpServer/oauth`.
@@ -21521,7 +21624,7 @@ extension Components {
             /// OAuth: the nodes in its scope that hold your tokens.
             ///
             /// - Remark: Generated from `#/components/schemas/McpServer/signedIn`.
-            internal var signedIn: [Components.Schemas.MachineId]?
+            internal var signedIn: [Components.Schemas.MachineRef]?
             /// - Remark: Generated from `#/components/schemas/McpServer/transport`.
             internal var transport: Components.Schemas.McpServerTransport?
             /// An http server's address: https://, or http:// on the node's own machine.
@@ -21543,15 +21646,15 @@ extension Components {
             ///   - transport:
             ///   - url: An http server's address: https://, or http:// on the node's own machine.
             internal init(
-                agents: [Components.Schemas.MemberId]? = nil,
+                agents: [Components.Schemas.MemberRef]? = nil,
                 args: [Swift.String]? = nil,
                 command: Swift.String? = nil,
                 env: Components.Schemas.McpServer.EnvPayload? = nil,
                 headers: Components.Schemas.McpServer.HeadersPayload? = nil,
-                name: Components.Schemas.ExtensionId? = nil,
+                name: Components.Schemas.ExtensionRef? = nil,
                 oauth: Swift.Bool? = nil,
                 scope: Components.Schemas.ExtensionScope? = nil,
-                signedIn: [Components.Schemas.MachineId]? = nil,
+                signedIn: [Components.Schemas.MachineRef]? = nil,
                 transport: Components.Schemas.McpServerTransport? = nil,
                 url: Swift.String? = nil
             ) {
@@ -21652,7 +21755,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Me/handle`.
             internal var handle: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Me/id`.
-            internal var id: Components.Schemas.MemberId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Me/kind`.
             internal var kind: Components.Schemas.MemberKind?
             /// Your display name.
@@ -21677,7 +21780,7 @@ extension Components {
                 avatarUrl: Swift.String? = nil,
                 description: Swift.String? = nil,
                 handle: Swift.String? = nil,
-                id: Components.Schemas.MemberId? = nil,
+                id: Swift.String? = nil,
                 kind: Components.Schemas.MemberKind? = nil,
                 name: Swift.String? = nil,
                 workspaces: [Components.Schemas.Workspace]? = nil
@@ -21719,13 +21822,13 @@ extension Components {
             /// The extension a robot is the own account of (EXT-83): what the extension posts comes from it. Its handle is the extension's id, its name the extension's; it holds no token. Unset for any other member.
             ///
             /// - Remark: Generated from `#/components/schemas/Member/extension`.
-            internal var _extension: Components.Schemas.ExtensionId?
+            internal var _extension: Components.Schemas.ExtensionRef?
             /// Without the @.
             ///
             /// - Remark: Generated from `#/components/schemas/Member/handle`.
             internal var handle: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Member/id`.
-            internal var id: Components.Schemas.MemberId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Member/kind`.
             internal var kind: Components.Schemas.MemberKind?
             /// - Remark: Generated from `#/components/schemas/Member/lastSeenAt`.
@@ -21733,7 +21836,7 @@ extension Components {
             /// An agent's: the machine its node runs it on.
             ///
             /// - Remark: Generated from `#/components/schemas/Member/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/Member/name`.
             internal var name: Swift.String?
             /// A person with an app on the stream now, or anyone who used the board in the last 10 minutes.
@@ -21773,12 +21876,12 @@ extension Components {
                 avatarUrl: Swift.String? = nil,
                 description: Swift.String? = nil,
                 despawnedAt: Foundation.Date? = nil,
-                _extension: Components.Schemas.ExtensionId? = nil,
+                _extension: Components.Schemas.ExtensionRef? = nil,
                 handle: Swift.String? = nil,
-                id: Components.Schemas.MemberId? = nil,
+                id: Swift.String? = nil,
                 kind: Components.Schemas.MemberKind? = nil,
                 lastSeenAt: Foundation.Date? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 name: Swift.String? = nil,
                 online: Swift.Bool? = nil,
                 role: Components.Schemas.MemberRole? = nil,
@@ -21817,48 +21920,37 @@ extension Components {
                 case unlockAll
             }
         }
-        /// - Remark: Generated from `#/components/schemas/MemberId`.
-        internal struct MemberId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/MemberId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `MemberId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
-            }
-        }
         /// Known values: KIND_UNSPECIFIED, KIND_PERSON, KIND_AGENT, KIND_ROBOT
         ///
         /// - Remark: Generated from `#/components/schemas/MemberKind`.
         internal typealias MemberKind = Swift.String
-        /// A member the way people name them: an id, or a handle.
+        /// A member: a person or an agent.
         ///
         /// - Remark: Generated from `#/components/schemas/MemberRef`.
         internal struct MemberRef: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/MemberRef/handle`.
-            internal var handle: Swift.String?
+            /// Core's id: mem_412. It never changes.
+            ///
             /// - Remark: Generated from `#/components/schemas/MemberRef/id`.
-            internal var id: Components.Schemas.MemberId?
+            internal var id: Swift.String?
+            /// Its handle, with no @: scene.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MemberRef/name`.
+            internal var name: Swift.String?
             /// Creates a new `MemberRef`.
             ///
             /// - Parameters:
-            ///   - handle:
-            ///   - id:
+            ///   - id: Core's id: mem_412. It never changes.
+            ///   - name: Its handle, with no @: scene.
             internal init(
-                handle: Swift.String? = nil,
-                id: Components.Schemas.MemberId? = nil
+                id: Swift.String? = nil,
+                name: Swift.String? = nil
             ) {
-                self.handle = handle
                 self.id = id
+                self.name = name
             }
             internal enum CodingKeys: String, CodingKey {
-                case handle
                 case id
+                case name
             }
         }
         /// Known values: ROLE_UNSPECIFIED, ROLE_MEMBER, ROLE_OWNER, ROLE_ADMIN, ROLE_GUEST, ROLE_AGENT
@@ -21876,7 +21968,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/MemberSummary/handle`.
             internal var handle: Swift.String?
             /// - Remark: Generated from `#/components/schemas/MemberSummary/id`.
-            internal var id: Components.Schemas.MemberId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/MemberSummary/kind`.
             internal var kind: Components.Schemas.MemberKind?
             /// - Remark: Generated from `#/components/schemas/MemberSummary/name`.
@@ -21892,7 +21984,7 @@ extension Components {
             internal init(
                 avatarUrl: Swift.String? = nil,
                 handle: Swift.String? = nil,
-                id: Components.Schemas.MemberId? = nil,
+                id: Swift.String? = nil,
                 kind: Components.Schemas.MemberKind? = nil,
                 name: Swift.String? = nil
             ) {
@@ -21917,7 +22009,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Memory/createdAt`.
             internal var createdAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Memory/id`.
-            internal var id: Components.Schemas.MemoryId?
+            internal var id: Swift.String?
             /// What kind of thing it is.
             ///
             /// - Remark: Generated from `#/components/schemas/Memory/kind`.
@@ -21943,7 +22035,7 @@ extension Components {
             ///   - updatedAt:
             internal init(
                 createdAt: Foundation.Date? = nil,
-                id: Components.Schemas.MemoryId? = nil,
+                id: Swift.String? = nil,
                 kind: Components.Schemas.MemoryKind? = nil,
                 sources: [Components.Schemas.MemorySource]? = nil,
                 text: Swift.String? = nil,
@@ -21965,43 +22057,45 @@ extension Components {
                 case updatedAt
             }
         }
-        /// A memory an agent keeps.
-        ///
-        /// - Remark: Generated from `#/components/schemas/MemoryId`.
-        internal struct MemoryId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/MemoryId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `MemoryId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
-            }
-        }
         /// Known values: KIND_UNSPECIFIED, KIND_FACT, KIND_DECISION, KIND_PREFERENCE, KIND_TODO, KIND_NOTE
         ///
         /// - Remark: Generated from `#/components/schemas/MemoryKind`.
         internal typealias MemoryKind = Swift.String
+        /// A memory an agent keeps.
+        ///
+        /// - Remark: Generated from `#/components/schemas/MemoryRef`.
+        internal struct MemoryRef: Codable, Hashable, Sendable {
+            /// Core's id: memo_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MemoryRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `MemoryRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Core's id: memo_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+            }
+        }
         /// A post a memory came from, and the thread it's in.
         ///
         /// - Remark: Generated from `#/components/schemas/MemorySource`.
         internal struct MemorySource: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/MemorySource/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/MemorySource/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `MemorySource`.
             ///
             /// - Parameters:
             ///   - post:
             ///   - thread:
             internal init(
-                post: Components.Schemas.PostId? = nil,
-                thread: Components.Schemas.ThreadId? = nil
+                post: Components.Schemas.PostRef? = nil,
+                thread: Components.Schemas.ThreadRef? = nil
             ) {
                 self.post = post
                 self.thread = thread
@@ -22024,11 +22118,11 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Milestone/deadline`.
             internal var deadline: Components.Schemas.Date?
             /// - Remark: Generated from `#/components/schemas/Milestone/id`.
-            internal var id: Components.Schemas.MilestoneId?
+            internal var id: Swift.String?
             /// set at create
             ///
             /// - Remark: Generated from `#/components/schemas/Milestone/project`.
-            internal var project: Components.Schemas.ProjectId?
+            internal var project: Components.Schemas.ProjectRef?
             /// Its name in its project's file: lowercase letters, digits and dashes (beta).
             ///
             /// - Remark: Generated from `#/components/schemas/Milestone/slug`.
@@ -22059,8 +22153,8 @@ extension Components {
             internal init(
                 body: Swift.String? = nil,
                 deadline: Components.Schemas.Date? = nil,
-                id: Components.Schemas.MilestoneId? = nil,
-                project: Components.Schemas.ProjectId? = nil,
+                id: Swift.String? = nil,
+                project: Components.Schemas.ProjectRef? = nil,
                 slug: Swift.String? = nil,
                 target: Components.Schemas.Date? = nil,
                 title: Swift.String? = nil,
@@ -22086,19 +22180,23 @@ extension Components {
                 case why
             }
         }
-        /// - Remark: Generated from `#/components/schemas/MilestoneId`.
-        internal struct MilestoneId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/MilestoneId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `MilestoneId`.
+        /// A milestone.
+        ///
+        /// - Remark: Generated from `#/components/schemas/MilestoneRef`.
+        internal struct MilestoneRef: Codable, Hashable, Sendable {
+            /// Core's id: ms_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MilestoneRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `MilestoneRef`.
             ///
             /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
+            ///   - id: Core's id: ms_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
             }
             internal enum CodingKeys: String, CodingKey {
-                case value
+                case id
             }
         }
         /// What a milestone's chip draws (MB-659): pointman://project/KEY?milestone=N opens its project's board at it.
@@ -22108,9 +22206,9 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/MilestoneSummary/deadline`.
             internal var deadline: Components.Schemas.Date?
             /// - Remark: Generated from `#/components/schemas/MilestoneSummary/id`.
-            internal var id: Components.Schemas.MilestoneId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/MilestoneSummary/project`.
-            internal var project: Components.Schemas.ProjectId?
+            internal var project: Components.Schemas.ProjectRef?
             /// - Remark: Generated from `#/components/schemas/MilestoneSummary/target`.
             internal var target: Components.Schemas.Date?
             /// - Remark: Generated from `#/components/schemas/MilestoneSummary/title`.
@@ -22125,8 +22223,8 @@ extension Components {
             ///   - title:
             internal init(
                 deadline: Components.Schemas.Date? = nil,
-                id: Components.Schemas.MilestoneId? = nil,
-                project: Components.Schemas.ProjectId? = nil,
+                id: Swift.String? = nil,
+                project: Components.Schemas.ProjectRef? = nil,
                 target: Components.Schemas.Date? = nil,
                 title: Swift.String? = nil
             ) {
@@ -22182,7 +22280,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Move/at`.
             internal var at: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Move/by`.
-            internal var by: Components.Schemas.MemberId?
+            internal var by: Components.Schemas.MemberRef?
             /// What else its event said (a commit's sha, the tool it came from), as its source sent it: free-form.
             ///
             /// - Remark: Generated from `#/components/schemas/Move/detail`.
@@ -22196,11 +22294,11 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Move/evidence`.
             internal var evidence: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Move/fromProject`.
-            internal var fromProject: Components.Schemas.ProjectId?
+            internal var fromProject: Components.Schemas.ProjectRef?
             /// - Remark: Generated from `#/components/schemas/Move/fromState`.
             internal var fromState: Components.Schemas.State?
             /// - Remark: Generated from `#/components/schemas/Move/id`.
-            internal var id: Components.Schemas.MoveId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Move/item`.
             internal var item: Components.Schemas.ItemRef?
             /// - Remark: Generated from `#/components/schemas/Move/oldRef`.
@@ -22208,11 +22306,11 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Move/reason`.
             internal var reason: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Move/toProject`.
-            internal var toProject: Components.Schemas.ProjectId?
+            internal var toProject: Components.Schemas.ProjectRef?
             /// - Remark: Generated from `#/components/schemas/Move/toState`.
             internal var toState: Components.Schemas.State?
             /// - Remark: Generated from `#/components/schemas/Move/undoOf`.
-            internal var undoOf: Components.Schemas.MoveId?
+            internal var undoOf: Components.Schemas.MoveRef?
             /// when it was undone
             ///
             /// - Remark: Generated from `#/components/schemas/Move/undoneAt`.
@@ -22237,19 +22335,19 @@ extension Components {
             ///   - undoneAt: when it was undone
             internal init(
                 at: Foundation.Date? = nil,
-                by: Components.Schemas.MemberId? = nil,
+                by: Components.Schemas.MemberRef? = nil,
                 detail: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
                 event: Swift.String? = nil,
                 evidence: Swift.String? = nil,
-                fromProject: Components.Schemas.ProjectId? = nil,
+                fromProject: Components.Schemas.ProjectRef? = nil,
                 fromState: Components.Schemas.State? = nil,
-                id: Components.Schemas.MoveId? = nil,
+                id: Swift.String? = nil,
                 item: Components.Schemas.ItemRef? = nil,
                 oldRef: Swift.String? = nil,
                 reason: Swift.String? = nil,
-                toProject: Components.Schemas.ProjectId? = nil,
+                toProject: Components.Schemas.ProjectRef? = nil,
                 toState: Components.Schemas.State? = nil,
-                undoOf: Components.Schemas.MoveId? = nil,
+                undoOf: Components.Schemas.MoveRef? = nil,
                 undoneAt: Foundation.Date? = nil
             ) {
                 self.at = at
@@ -22303,7 +22401,7 @@ extension Components {
             /// The machine it runs on; unset: the one core knows for its session.
             ///
             /// - Remark: Generated from `#/components/schemas/MoveAgentRequest/fromMachine`.
-            internal var fromMachine: Components.Schemas.MachineId?
+            internal var fromMachine: Components.Schemas.MachineRef?
             /// A device's signature for the move, passed to the node.
             ///
             /// - Remark: Generated from `#/components/schemas/MoveAgentRequest/signed`.
@@ -22311,9 +22409,9 @@ extension Components {
             /// The machine whose node it moves into; unset: the one it runs on.
             ///
             /// - Remark: Generated from `#/components/schemas/MoveAgentRequest/toMachine`.
-            internal var toMachine: Components.Schemas.MachineId?
+            internal var toMachine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/MoveAgentRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `MoveAgentRequest`.
             ///
             /// - Parameters:
@@ -22328,10 +22426,10 @@ extension Components {
                 agent: Components.Schemas.MemberRef,
                 dryRun: Swift.Bool? = nil,
                 folder: Swift.String? = nil,
-                fromMachine: Components.Schemas.MachineId? = nil,
+                fromMachine: Components.Schemas.MachineRef? = nil,
                 signed: Components.Schemas.Signed? = nil,
-                toMachine: Components.Schemas.MachineId? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                toMachine: Components.Schemas.MachineRef? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.agent = agent
                 self.dryRun = dryRun
@@ -22381,17 +22479,17 @@ extension Components {
             /// unset: first among its siblings
             ///
             /// - Remark: Generated from `#/components/schemas/MoveBlockRequest/after`.
-            internal var after: Components.Schemas.BlockId?
+            internal var after: Components.Schemas.BlockRef?
             /// The block.
             ///
             /// - Remark: Generated from `#/components/schemas/MoveBlockRequest/block`.
-            internal var block: Components.Schemas.BlockId?
+            internal var block: Components.Schemas.BlockRef?
             /// The post.
             ///
             /// - Remark: Generated from `#/components/schemas/MoveBlockRequest/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/MoveBlockRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `MoveBlockRequest`.
             ///
             /// - Parameters:
@@ -22400,10 +22498,10 @@ extension Components {
             ///   - post: The post.
             ///   - workspace:
             internal init(
-                after: Components.Schemas.BlockId? = nil,
-                block: Components.Schemas.BlockId? = nil,
-                post: Components.Schemas.PostId? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                after: Components.Schemas.BlockRef? = nil,
+                block: Components.Schemas.BlockRef? = nil,
+                post: Components.Schemas.PostRef? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.after = after
                 self.block = block
@@ -22457,7 +22555,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/MoveEpicRequest/to`.
             internal var to: Components.Schemas.ProjectRef
             /// - Remark: Generated from `#/components/schemas/MoveEpicRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `MoveEpicRequest`.
             ///
             /// - Parameters:
@@ -22469,7 +22567,7 @@ extension Components {
                 epic: Components.Schemas.EpicRef,
                 revision: Swift.Int32? = nil,
                 to: Components.Schemas.ProjectRef,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.epic = epic
                 self.revision = revision
@@ -22508,19 +22606,23 @@ extension Components {
                 case linked
             }
         }
-        /// - Remark: Generated from `#/components/schemas/MoveId`.
-        internal struct MoveId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/MoveId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `MoveId`.
+        /// A move of an item from one project to another, kept so it can be undone.
+        ///
+        /// - Remark: Generated from `#/components/schemas/MoveRef`.
+        internal struct MoveRef: Codable, Hashable, Sendable {
+            /// Core's id: move_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MoveRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `MoveRef`.
             ///
             /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
+            ///   - id: Core's id: move_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
             }
             internal enum CodingKeys: String, CodingKey {
-                case value
+                case id
             }
         }
         /// - Remark: Generated from `#/components/schemas/MoveTaskRequest`.
@@ -22542,7 +22644,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/MoveTaskRequest/to`.
             internal var to: Components.Schemas.ProjectRef
             /// - Remark: Generated from `#/components/schemas/MoveTaskRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `MoveTaskRequest`.
             ///
             /// - Parameters:
@@ -22556,7 +22658,7 @@ extension Components {
                 revision: Swift.Int32? = nil,
                 task: Components.Schemas.TaskRef,
                 to: Components.Schemas.ProjectRef,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.epic = epic
                 self.revision = revision
@@ -22604,29 +22706,29 @@ extension Components {
             /// The app that added it; unset once that app is signed out.
             ///
             /// - Remark: Generated from `#/components/schemas/MyMachine/app`.
-            internal var app: Components.Schemas.AppId?
+            internal var app: Components.Schemas.AppRef?
             /// - Remark: Generated from `#/components/schemas/MyMachine/createdAt`.
             internal var createdAt: Foundation.Date?
             /// When its node last called core.
             ///
             /// - Remark: Generated from `#/components/schemas/MyMachine/lastSeenAt`.
             internal var lastSeenAt: Foundation.Date?
-            /// Its name, as `--nodes` takes it. Core names machines by name, across workspaces, and never `all`.
+            /// The machine. Its name is what `--nodes` takes, the same across workspaces, and never `all`.
             ///
             /// - Remark: Generated from `#/components/schemas/MyMachine/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// Creates a new `MyMachine`.
             ///
             /// - Parameters:
             ///   - app: The app that added it; unset once that app is signed out.
             ///   - createdAt:
             ///   - lastSeenAt: When its node last called core.
-            ///   - machine: Its name, as `--nodes` takes it. Core names machines by name, across workspaces, and never `all`.
+            ///   - machine: The machine. Its name is what `--nodes` takes, the same across workspaces, and never `all`.
             internal init(
-                app: Components.Schemas.AppId? = nil,
+                app: Components.Schemas.AppRef? = nil,
                 createdAt: Foundation.Date? = nil,
                 lastSeenAt: Foundation.Date? = nil,
-                machine: Components.Schemas.MachineId? = nil
+                machine: Components.Schemas.MachineRef? = nil
             ) {
                 self.app = app
                 self.createdAt = createdAt
@@ -22710,11 +22812,11 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/NearPost`.
         internal struct NearPost: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/NearPost/author`.
-            internal var author: Components.Schemas.MemberId?
+            internal var author: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/NearPost/createdAt`.
             internal var createdAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/NearPost/id`.
-            internal var id: Components.Schemas.PostId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/NearPost/text`.
             internal var text: Swift.String?
             /// Creates a new `NearPost`.
@@ -22725,9 +22827,9 @@ extension Components {
             ///   - id:
             ///   - text:
             internal init(
-                author: Components.Schemas.MemberId? = nil,
+                author: Components.Schemas.MemberRef? = nil,
                 createdAt: Foundation.Date? = nil,
-                id: Components.Schemas.PostId? = nil,
+                id: Swift.String? = nil,
                 text: Swift.String? = nil
             ) {
                 self.author = author
@@ -22753,7 +22855,7 @@ extension Components {
             /// The agent it's about, from its id.
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecord/agent`.
-            internal var agent: Components.Schemas.MemberId?
+            internal var agent: Components.Schemas.MemberRef?
             /// It notifies you (alerts.py): blocked on you or failed, not done.
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecord/alert`.
@@ -22763,7 +22865,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/NeedRecord/app`.
             internal var app: Swift.String?
             /// - Remark: Generated from `#/components/schemas/NeedRecord/id`.
-            internal var id: Components.Schemas.NeedRecordId?
+            internal var id: Swift.String?
             /// A blocked one's: what it's blocked on.
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecord/kind`.
@@ -22775,11 +22877,11 @@ extension Components {
             /// The node it's from: its machine.
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecord/node`.
-            internal var node: Components.Schemas.MachineId?
+            internal var node: Components.Schemas.MachineRef?
             /// The post its button opens.
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecord/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// 0 to 100, when it's known.
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecord/progress`.
@@ -22791,7 +22893,7 @@ extension Components {
             /// The thread its button opens.
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecord/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// One line.
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecord/title`.
@@ -22805,7 +22907,7 @@ extension Components {
             /// The workflow that put it there: a needs_you step's card, a draft waiting, or its failing (MB-657).
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecord/workflow`.
-            internal var workflow: Components.Schemas.WorkflowId?
+            internal var workflow: Components.Schemas.WorkflowRef?
             /// Creates a new `NeedRecord`.
             ///
             /// - Parameters:
@@ -22827,21 +22929,21 @@ extension Components {
             ///   - workflow: The workflow that put it there: a needs_you step's card, a draft waiting, or its failing (MB-657).
             internal init(
                 action: Components.Schemas.NeedRecordAction? = nil,
-                agent: Components.Schemas.MemberId? = nil,
+                agent: Components.Schemas.MemberRef? = nil,
                 alert: Swift.Bool? = nil,
                 app: Swift.String? = nil,
-                id: Components.Schemas.NeedRecordId? = nil,
+                id: Swift.String? = nil,
                 kind: Components.Schemas.NeedRecordKind? = nil,
                 msg: Swift.String? = nil,
-                node: Components.Schemas.MachineId? = nil,
-                post: Components.Schemas.PostId? = nil,
+                node: Components.Schemas.MachineRef? = nil,
+                post: Components.Schemas.PostRef? = nil,
                 progress: Swift.Int32? = nil,
                 state: Components.Schemas.NeedRecordState? = nil,
-                thread: Components.Schemas.ThreadId? = nil,
+                thread: Components.Schemas.ThreadRef? = nil,
                 title: Swift.String? = nil,
                 updatedAt: Foundation.Date? = nil,
                 version: Swift.String? = nil,
-                workflow: Components.Schemas.WorkflowId? = nil
+                workflow: Components.Schemas.WorkflowRef? = nil
             ) {
                 self.action = action
                 self.agent = agent
@@ -22925,7 +23027,7 @@ extension Components {
             /// The machine it runs on.
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecordCommand/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// Its params: the command's own, free-form (at most 4,096 bytes of JSON), so a Struct.
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecordCommand/params`.
@@ -22938,7 +23040,7 @@ extension Components {
             ///   - params: Its params: the command's own, free-form (at most 4,096 bytes of JSON), so a Struct.
             internal init(
                 command: Swift.String? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 params: OpenAPIRuntime.OpenAPIObjectContainer? = nil
             ) {
                 self.command = command
@@ -22951,27 +23053,29 @@ extension Components {
                 case params
             }
         }
-        /// A Needs you record's id: a path its source owns, not core's number (needs.py `valid_id`): `<machine>/…` from a node, `core/…`, `agents/<handle>/…`. Segments of [A-Za-z0-9_.+-], at most 12 of them and 256 characters; core still refuses a `.` or `..` segment, which the pattern can't (typesattn, 5918 [19782]).
-        ///
-        /// - Remark: Generated from `#/components/schemas/NeedRecordId`.
-        internal struct NeedRecordId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/NeedRecordId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `NeedRecordId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
-            }
-        }
         /// Known values: KIND_UNSPECIFIED, KIND_PERMISSION, KIND_QUESTION, KIND_AUTH, KIND_SETUP, KIND_DECISION
         ///
         /// - Remark: Generated from `#/components/schemas/NeedRecordKind`.
         internal typealias NeedRecordKind = Swift.String
+        /// A Needs you record: a path its source owns, not core's number (needs.py `valid_id`): `<machine>/…` from a node, `core/…`, `agents/<handle>/…`. Segments of [A-Za-z0-9_.+-], at most 12 of them and 256 characters; core still refuses a `.` or `..` segment, which the pattern can't.
+        ///
+        /// - Remark: Generated from `#/components/schemas/NeedRecordRef`.
+        internal struct NeedRecordRef: Codable, Hashable, Sendable {
+            /// Its id. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NeedRecordRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `NeedRecordRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Its id. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+            }
+        }
         /// Known values: STATE_UNSPECIFIED, STATE_IDLE, STATE_WORKING, STATE_DONE, STATE_BLOCKED, STATE_ERROR
         ///
         /// - Remark: Generated from `#/components/schemas/NeedRecordState`.
@@ -22985,7 +23089,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/NeedRecordSummary/dismissed`.
             internal var dismissed: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/NeedRecordSummary/id`.
-            internal var id: Components.Schemas.NeedRecordId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/NeedRecordSummary/state`.
             internal var state: Components.Schemas.NeedRecordState?
             /// - Remark: Generated from `#/components/schemas/NeedRecordSummary/title`.
@@ -23001,7 +23105,7 @@ extension Components {
             internal init(
                 app: Swift.String? = nil,
                 dismissed: Swift.Bool? = nil,
-                id: Components.Schemas.NeedRecordId? = nil,
+                id: Swift.String? = nil,
                 state: Components.Schemas.NeedRecordState? = nil,
                 title: Swift.String? = nil
             ) {
@@ -23120,17 +23224,17 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Node/extensions`.
             internal var extensions: [Components.Schemas.NodeExtension]?
             /// - Remark: Generated from `#/components/schemas/Node/id`.
-            internal var id: Components.Schemas.NodeId?
+            internal var id: Swift.String?
             /// The job kinds it has taken over on the stream.
             ///
             /// - Remark: Generated from `#/components/schemas/Node/kinds`.
             internal var kinds: [Swift.String]?
             /// - Remark: Generated from `#/components/schemas/Node/lastSeenAt`.
             internal var lastSeenAt: Foundation.Date?
-            /// The computer it runs on, by name.
+            /// The computer it runs on.
             ///
             /// - Remark: Generated from `#/components/schemas/Node/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// What it goes by: its machine's short name, else its token's.
             ///
             /// - Remark: Generated from `#/components/schemas/Node/name`.
@@ -23169,7 +23273,7 @@ extension Components {
             ///   - id:
             ///   - kinds: The job kinds it has taken over on the stream.
             ///   - lastSeenAt:
-            ///   - machine: The computer it runs on, by name.
+            ///   - machine: The computer it runs on.
             ///   - name: What it goes by: its machine's short name, else its token's.
             ///   - online:
             ///   - opens: The sealed-secret formats it can open.
@@ -23182,10 +23286,10 @@ extension Components {
             internal init(
                 diskFreeGb: Swift.Double? = nil,
                 extensions: [Components.Schemas.NodeExtension]? = nil,
-                id: Components.Schemas.NodeId? = nil,
+                id: Swift.String? = nil,
                 kinds: [Swift.String]? = nil,
                 lastSeenAt: Foundation.Date? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 name: Swift.String? = nil,
                 online: Swift.Bool? = nil,
                 opens: [Swift.String]? = nil,
@@ -23240,16 +23344,16 @@ extension Components {
             internal var help: Swift.String?
             /// - Remark: Generated from `#/components/schemas/NodeCredential/id`.
             internal var id: Swift.String?
-            /// The vault item it stores, like rota.work.
-            ///
-            /// - Remark: Generated from `#/components/schemas/NodeCredential/item`.
-            internal var item: Swift.String?
             /// How many machines need it, and how many have a seal of it.
             ///
             /// - Remark: Generated from `#/components/schemas/NodeCredential/needed`.
             internal var needed: Swift.Int32?
             /// - Remark: Generated from `#/components/schemas/NodeCredential/placeholder`.
             internal var placeholder: Swift.String?
+            /// The vault item it stores, like rota.work.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeCredential/secret`.
+            internal var secret: Components.Schemas.SecretRef?
             /// The extension signs the person in itself: the sheet offers Sign in.
             ///
             /// - Remark: Generated from `#/components/schemas/NodeCredential/signIn`.
@@ -23264,9 +23368,9 @@ extension Components {
             ///   - have:
             ///   - help:
             ///   - id:
-            ///   - item: The vault item it stores, like rota.work.
             ///   - needed: How many machines need it, and how many have a seal of it.
             ///   - placeholder:
+            ///   - secret: The vault item it stores, like rota.work.
             ///   - signIn: The extension signs the person in itself: the sheet offers Sign in.
             ///   - title:
             ///   - value:
@@ -23274,9 +23378,9 @@ extension Components {
                 have: Swift.Int32? = nil,
                 help: Swift.String? = nil,
                 id: Swift.String? = nil,
-                item: Swift.String? = nil,
                 needed: Swift.Int32? = nil,
                 placeholder: Swift.String? = nil,
+                secret: Components.Schemas.SecretRef? = nil,
                 signIn: Swift.Bool? = nil,
                 title: Swift.String? = nil,
                 value: Swift.String? = nil
@@ -23284,9 +23388,9 @@ extension Components {
                 self.have = have
                 self.help = help
                 self.id = id
-                self.item = item
                 self.needed = needed
                 self.placeholder = placeholder
+                self.secret = secret
                 self.signIn = signIn
                 self.title = title
                 self.value = value
@@ -23295,9 +23399,9 @@ extension Components {
                 case have
                 case help
                 case id
-                case item
                 case needed
                 case placeholder
+                case secret
                 case signIn
                 case title
                 case value
@@ -23312,7 +23416,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/NodeExtension/credentials`.
             internal var credentials: [Components.Schemas.NodeCredential]?
             /// - Remark: Generated from `#/components/schemas/NodeExtension/id`.
-            internal var id: Components.Schemas.ExtensionId?
+            internal var id: Swift.String?
             /// As the node says: running, starting, failed, off.
             ///
             /// - Remark: Generated from `#/components/schemas/NodeExtension/state`.
@@ -23328,7 +23432,7 @@ extension Components {
             ///   - version:
             internal init(
                 credentials: [Components.Schemas.NodeCredential]? = nil,
-                id: Components.Schemas.ExtensionId? = nil,
+                id: Swift.String? = nil,
                 state: Swift.String? = nil,
                 version: Swift.String? = nil
             ) {
@@ -23351,11 +23455,11 @@ extension Components {
             /// The calls it hosts now (VOICE-16): core ends its machine's other live calls (END_REASON_SHUTDOWN), the ones a restart lost (cairn, #pm-voice 21420 [21465]).
             ///
             /// - Remark: Generated from `#/components/schemas/NodeHelloFrame/calls`.
-            internal var calls: [Components.Schemas.CallId]?
+            internal var calls: [Components.Schemas.CallRef]?
             /// The computer it runs on: commands meant for a machine go only to a node on it.
             ///
             /// - Remark: Generated from `#/components/schemas/NodeHelloFrame/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// What it goes by, like studio. Core keeps 64 characters.
             ///
             /// - Remark: Generated from `#/components/schemas/NodeHelloFrame/node`.
@@ -23380,8 +23484,8 @@ extension Components {
             ///   - _protocol: The protocol it speaks: 2.
             ///   - version: The node's version. Core keeps 32 characters.
             internal init(
-                calls: [Components.Schemas.CallId]? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                calls: [Components.Schemas.CallRef]? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 node: Swift.String? = nil,
                 offer: Components.Schemas.NodeOffer? = nil,
                 _protocol: Swift.Int64? = nil,
@@ -23401,23 +23505,6 @@ extension Components {
                 case offer
                 case _protocol = "protocol"
                 case version
-            }
-        }
-        /// A machine's node.
-        ///
-        /// - Remark: Generated from `#/components/schemas/NodeId`.
-        internal struct NodeId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/NodeId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `NodeId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
             }
         }
         /// What a node takes: in its hello, and again whenever it changes.
@@ -23495,7 +23582,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/NodeOfferExtension`.
         internal struct NodeOfferExtension: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/NodeOfferExtension/id`.
-            internal var id: Components.Schemas.ExtensionId?
+            internal var id: Swift.String?
             /// running, starting, failed or off: an open list. Core keeps 16 characters.
             ///
             /// - Remark: Generated from `#/components/schemas/NodeOfferExtension/state`.
@@ -23516,7 +23603,7 @@ extension Components {
             ///   - today: Its sections for Today, from its manifest's [[today]] (docs/dev/today.md). Core keeps the first 8 that check.
             ///   - version: Core keeps 32 characters.
             internal init(
-                id: Components.Schemas.ExtensionId? = nil,
+                id: Swift.String? = nil,
                 state: Swift.String? = nil,
                 today: [Components.Schemas.NodeOfferSection]? = nil,
                 version: Swift.String? = nil
@@ -23735,10 +23822,29 @@ extension Components {
                 case path
             }
         }
+        /// A machine's node.
+        ///
+        /// - Remark: Generated from `#/components/schemas/NodeRef`.
+        internal struct NodeRef: Codable, Hashable, Sendable {
+            /// Core's id: node_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `NodeRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Core's id: node_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/NodeResidentSession`.
         internal struct NodeResidentSession: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/NodeResidentSession/agent`.
-            internal var agent: Components.Schemas.MemberId?
+            internal var agent: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/NodeResidentSession/state`.
             internal var state: Components.Schemas.NodeResidentSessionState?
             /// - Remark: Generated from `#/components/schemas/NodeResidentSession/stateSince`.
@@ -23750,7 +23856,7 @@ extension Components {
             ///   - state:
             ///   - stateSince:
             internal init(
-                agent: Components.Schemas.MemberId? = nil,
+                agent: Components.Schemas.MemberRef? = nil,
                 state: Components.Schemas.NodeResidentSessionState? = nil,
                 stateSince: Foundation.Date? = nil
             ) {
@@ -23930,17 +24036,17 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/Note`.
         internal struct Note: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Note/author`.
-            internal var author: Components.Schemas.MemberId?
+            internal var author: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/Note/createdAt`.
             internal var createdAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Note/file`.
-            internal var file: Components.Schemas.FileId?
+            internal var file: Components.Schemas.FileRef?
             /// - Remark: Generated from `#/components/schemas/Note/id`.
-            internal var id: Components.Schemas.NoteId?
+            internal var id: Swift.String?
             /// The post it made, when it mentioned someone.
             ///
             /// - Remark: Generated from `#/components/schemas/Note/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/Note/resolved`.
             internal var resolved: Swift.Bool?
             /// What that machine said of it: free-form on purpose, the extension's own (Resolve's marker).
@@ -23962,7 +24068,7 @@ extension Components {
             /// The version it's about.
             ///
             /// - Remark: Generated from `#/components/schemas/Note/version`.
-            internal var version: Components.Schemas.FileVersionId?
+            internal var version: Components.Schemas.FileVersionRef?
             /// 0 to 1 across.
             ///
             /// - Remark: Generated from `#/components/schemas/Note/x`.
@@ -23989,18 +24095,18 @@ extension Components {
             ///   - x: 0 to 1 across.
             ///   - y: 0 to 1 down.
             internal init(
-                author: Components.Schemas.MemberId? = nil,
+                author: Components.Schemas.MemberRef? = nil,
                 createdAt: Foundation.Date? = nil,
-                file: Components.Schemas.FileId? = nil,
-                id: Components.Schemas.NoteId? = nil,
-                post: Components.Schemas.PostId? = nil,
+                file: Components.Schemas.FileRef? = nil,
+                id: Swift.String? = nil,
+                post: Components.Schemas.PostRef? = nil,
                 resolved: Swift.Bool? = nil,
                 syncInfo: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
                 syncedAt: Foundation.Date? = nil,
                 text: Swift.String? = nil,
                 timecode: Swift.String? = nil,
                 updatedAt: Foundation.Date? = nil,
-                version: Components.Schemas.FileVersionId? = nil,
+                version: Components.Schemas.FileVersionRef? = nil,
                 x: Swift.Double? = nil,
                 y: Swift.Double? = nil
             ) {
@@ -24038,19 +24144,21 @@ extension Components {
         }
         /// A note on a file.
         ///
-        /// - Remark: Generated from `#/components/schemas/NoteId`.
-        internal struct NoteId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/NoteId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `NoteId`.
+        /// - Remark: Generated from `#/components/schemas/NoteRef`.
+        internal struct NoteRef: Codable, Hashable, Sendable {
+            /// Core's id: note_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NoteRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `NoteRef`.
             ///
             /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
+            ///   - id: Core's id: note_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
             }
             internal enum CodingKeys: String, CodingKey {
-                case value
+                case id
             }
         }
         /// oauth_code: the provider sent the person back: the node finishes the sign-in.
@@ -24058,9 +24166,9 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/OauthCodeParams`.
         internal struct OauthCodeParams: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/OauthCodeParams/extension`.
-            internal var _extension: Swift.String?
+            internal var _extension: Components.Schemas.ExtensionRef
             /// - Remark: Generated from `#/components/schemas/OauthCodeParams/person`.
-            internal var person: Swift.String?
+            internal var person: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/OauthCodeParams/state`.
             internal var state: Swift.String?
             /// Creates a new `OauthCodeParams`.
@@ -24070,8 +24178,8 @@ extension Components {
             ///   - person:
             ///   - state:
             internal init(
-                _extension: Swift.String? = nil,
-                person: Swift.String? = nil,
+                _extension: Components.Schemas.ExtensionRef,
+                person: Components.Schemas.MemberRef? = nil,
                 state: Swift.String? = nil
             ) {
                 self._extension = _extension
@@ -24114,23 +24222,23 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/OauthStartParams`.
         internal struct OauthStartParams: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/OauthStartParams/extension`.
-            internal var _extension: Swift.String?
-            /// Whose sign-in, and who started it: handles.
+            internal var _extension: Components.Schemas.ExtensionRef
+            /// Whose sign-in, and who started it.
             ///
             /// - Remark: Generated from `#/components/schemas/OauthStartParams/person`.
-            internal var person: Swift.String?
+            internal var person: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/OauthStartParams/startedBy`.
-            internal var startedBy: Swift.String?
+            internal var startedBy: Components.Schemas.MemberRef?
             /// Creates a new `OauthStartParams`.
             ///
             /// - Parameters:
             ///   - _extension:
-            ///   - person: Whose sign-in, and who started it: handles.
+            ///   - person: Whose sign-in, and who started it.
             ///   - startedBy:
             internal init(
-                _extension: Swift.String? = nil,
-                person: Swift.String? = nil,
-                startedBy: Swift.String? = nil
+                _extension: Components.Schemas.ExtensionRef,
+                person: Components.Schemas.MemberRef? = nil,
+                startedBy: Components.Schemas.MemberRef? = nil
             ) {
                 self._extension = _extension
                 self.person = person
@@ -24167,187 +24275,323 @@ extension Components {
                 case url
             }
         }
-        /// A link to any object: in text, "waiting on", search results. Replaces today's Ref kind and id strings.
+        /// A link to any object: in text, "waiting on", search results. One of the kinds' Refs, or a url.
         ///
-        /// - Remark: Generated from `#/components/schemas/ObjectId`.
-        internal struct ObjectId: Codable, Hashable, Sendable {
-            /// An approval: pointman://approval/apr_N.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ObjectId/approval`.
-            internal var approval: Components.Schemas.ApprovalId?
-            /// A call: pointman://call/call_N.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ObjectId/call`.
-            internal var call: Components.Schemas.CallId?
-            /// - Remark: Generated from `#/components/schemas/ObjectId/channel`.
-            internal var channel: Components.Schemas.ChannelId?
-            /// - Remark: Generated from `#/components/schemas/ObjectId/epic`.
-            internal var epic: Components.Schemas.EpicId?
-            /// An extension, by its bare id (youtube): pointman://extension/ID (MB-659).
-            ///
-            /// - Remark: Generated from `#/components/schemas/ObjectId/extension`.
-            internal var _extension: Components.Schemas.ExtensionId?
-            /// - Remark: Generated from `#/components/schemas/ObjectId/file`.
-            internal var file: Components.Schemas.FileId?
-            /// - Remark: Generated from `#/components/schemas/ObjectId/initiative`.
-            internal var initiative: Components.Schemas.InitiativeId?
-            /// A job: pointman://job/job_N.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ObjectId/job`.
-            internal var job: Components.Schemas.JobId?
-            /// - Remark: Generated from `#/components/schemas/ObjectId/machine`.
-            internal var machine: Components.Schemas.MachineId?
-            /// - Remark: Generated from `#/components/schemas/ObjectId/member`.
-            internal var member: Components.Schemas.MemberId?
-            /// - Remark: Generated from `#/components/schemas/ObjectId/milestone`.
-            internal var milestone: Components.Schemas.MilestoneId?
-            /// A record in Needs you: pointman://needs/PATH.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ObjectId/needRecord`.
-            internal var needRecord: Components.Schemas.NeedRecordId?
-            /// A pane open on a device: pointman://pane/pane_N.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ObjectId/pane`.
-            internal var pane: Components.Schemas.PaneId?
-            /// - Remark: Generated from `#/components/schemas/ObjectId/post`.
-            internal var post: Components.Schemas.PostId?
-            /// - Remark: Generated from `#/components/schemas/ObjectId/project`.
-            internal var project: Components.Schemas.ProjectId?
-            /// - Remark: Generated from `#/components/schemas/ObjectId/run`.
-            internal var run: Components.Schemas.RunId?
-            /// A vault item, by its name: pointman://secret/NAME (never its value).
-            ///
-            /// - Remark: Generated from `#/components/schemas/ObjectId/secret`.
-            internal var secret: Components.Schemas.SecretName?
-            /// - Remark: Generated from `#/components/schemas/ObjectId/sprint`.
-            internal var sprint: Components.Schemas.SprintId?
-            /// - Remark: Generated from `#/components/schemas/ObjectId/task`.
-            internal var task: Components.Schemas.TaskId?
-            /// A terminal: pointman://terminal/term_N.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ObjectId/terminal`.
-            internal var terminal: Components.Schemas.TerminalId?
-            /// - Remark: Generated from `#/components/schemas/ObjectId/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+        /// - Remark: Generated from `#/components/schemas/ObjectRef`.
+        internal struct ObjectRef: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/app`.
+            internal var app: Components.Schemas.AppRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/approval`.
+            internal var approval: Components.Schemas.ApprovalRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/block`.
+            internal var block: Components.Schemas.BlockRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/call`.
+            internal var call: Components.Schemas.CallRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/callShare`.
+            internal var callShare: Components.Schemas.CallShareRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/device`.
+            internal var device: Components.Schemas.DeviceRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/engagement`.
+            internal var engagement: Components.Schemas.EngagementRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/epic`.
+            internal var epic: Components.Schemas.EpicRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/event`.
+            internal var event: Components.Schemas.EventRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/extension`.
+            internal var _extension: Components.Schemas.ExtensionRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/file`.
+            internal var file: Components.Schemas.FileRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/fileVersion`.
+            internal var fileVersion: Components.Schemas.FileVersionRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/githubFollow`.
+            internal var githubFollow: Components.Schemas.GithubFollowRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/githubInstallation`.
+            internal var githubInstallation: Components.Schemas.GithubInstallationRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/githubWatch`.
+            internal var githubWatch: Components.Schemas.GithubWatchRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/initiative`.
+            internal var initiative: Components.Schemas.InitiativeRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/item`.
+            internal var item: Components.Schemas.ItemRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/job`.
+            internal var job: Components.Schemas.JobRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/machine`.
+            internal var machine: Components.Schemas.MachineRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/member`.
+            internal var member: Components.Schemas.MemberRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/memory`.
+            internal var memory: Components.Schemas.MemoryRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/milestone`.
+            internal var milestone: Components.Schemas.MilestoneRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/move`.
+            internal var move: Components.Schemas.MoveRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/needRecord`.
+            internal var needRecord: Components.Schemas.NeedRecordRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/node`.
+            internal var node: Components.Schemas.NodeRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/note`.
+            internal var note: Components.Schemas.NoteRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/pane`.
+            internal var pane: Components.Schemas.PaneRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/permission`.
+            internal var permission: Components.Schemas.PermissionRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/pin`.
+            internal var pin: Components.Schemas.PinRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/post`.
+            internal var post: Components.Schemas.PostRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/project`.
+            internal var project: Components.Schemas.ProjectRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/question`.
+            internal var question: Components.Schemas.QuestionRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/run`.
+            internal var run: Components.Schemas.RunRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/secret`.
+            internal var secret: Components.Schemas.SecretRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/secretVersion`.
+            internal var secretVersion: Components.Schemas.SecretVersionRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/signIn`.
+            internal var signIn: Components.Schemas.SignInRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/sprint`.
+            internal var sprint: Components.Schemas.SprintRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/sync`.
+            internal var sync: Components.Schemas.SyncRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/task`.
+            internal var task: Components.Schemas.TaskRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/terminal`.
+            internal var terminal: Components.Schemas.TerminalRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/theme`.
+            internal var theme: Components.Schemas.ThemeRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/thread`.
+            internal var thread: Components.Schemas.ThreadRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/timing`.
+            internal var timing: Components.Schemas.TimingRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/todo`.
+            internal var todo: Components.Schemas.TodoRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/upload`.
+            internal var upload: Components.Schemas.UploadRef?
             /// a link outside Pointman
             ///
-            /// - Remark: Generated from `#/components/schemas/ObjectId/url`.
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/url`.
             internal var url: Swift.String?
-            /// A workflow: pointman://workflow/flow_N (MB-657).
-            ///
-            /// - Remark: Generated from `#/components/schemas/ObjectId/workflow`.
-            internal var workflow: Components.Schemas.WorkflowId?
-            /// One of a workflow's runs: pointman://workflow/flow_N?run=flowrun_N, which opens its log (MB-657).
-            ///
-            /// - Remark: Generated from `#/components/schemas/ObjectId/workflowRun`.
-            internal var workflowRun: Components.Schemas.WorkflowRunId?
-            /// - Remark: Generated from `#/components/schemas/ObjectId/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
-            /// Creates a new `ObjectId`.
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/workflow`.
+            internal var workflow: Components.Schemas.WorkflowRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/workflowEvent`.
+            internal var workflowEvent: Components.Schemas.WorkflowEventRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/workflowRun`.
+            internal var workflowRun: Components.Schemas.WorkflowRunRef?
+            /// - Remark: Generated from `#/components/schemas/ObjectRef/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `ObjectRef`.
             ///
             /// - Parameters:
-            ///   - approval: An approval: pointman://approval/apr_N.
-            ///   - call: A call: pointman://call/call_N.
+            ///   - app:
+            ///   - approval:
+            ///   - block:
+            ///   - call:
+            ///   - callShare:
             ///   - channel:
+            ///   - device:
+            ///   - engagement:
             ///   - epic:
-            ///   - _extension: An extension, by its bare id (youtube): pointman://extension/ID (MB-659).
+            ///   - event:
+            ///   - _extension:
             ///   - file:
+            ///   - fileVersion:
+            ///   - githubFollow:
+            ///   - githubInstallation:
+            ///   - githubWatch:
             ///   - initiative:
-            ///   - job: A job: pointman://job/job_N.
+            ///   - item:
+            ///   - job:
             ///   - machine:
             ///   - member:
+            ///   - memory:
             ///   - milestone:
-            ///   - needRecord: A record in Needs you: pointman://needs/PATH.
-            ///   - pane: A pane open on a device: pointman://pane/pane_N.
+            ///   - move:
+            ///   - needRecord:
+            ///   - node:
+            ///   - note:
+            ///   - pane:
+            ///   - permission:
+            ///   - pin:
             ///   - post:
             ///   - project:
+            ///   - question:
             ///   - run:
-            ///   - secret: A vault item, by its name: pointman://secret/NAME (never its value).
+            ///   - secret:
+            ///   - secretVersion:
+            ///   - signIn:
             ///   - sprint:
+            ///   - sync:
             ///   - task:
-            ///   - terminal: A terminal: pointman://terminal/term_N.
+            ///   - terminal:
+            ///   - theme:
             ///   - thread:
+            ///   - timing:
+            ///   - todo:
+            ///   - upload:
             ///   - url: a link outside Pointman
-            ///   - workflow: A workflow: pointman://workflow/flow_N (MB-657).
-            ///   - workflowRun: One of a workflow's runs: pointman://workflow/flow_N?run=flowrun_N, which opens its log (MB-657).
+            ///   - workflow:
+            ///   - workflowEvent:
+            ///   - workflowRun:
             ///   - workspace:
             internal init(
-                approval: Components.Schemas.ApprovalId? = nil,
-                call: Components.Schemas.CallId? = nil,
-                channel: Components.Schemas.ChannelId? = nil,
-                epic: Components.Schemas.EpicId? = nil,
-                _extension: Components.Schemas.ExtensionId? = nil,
-                file: Components.Schemas.FileId? = nil,
-                initiative: Components.Schemas.InitiativeId? = nil,
-                job: Components.Schemas.JobId? = nil,
-                machine: Components.Schemas.MachineId? = nil,
-                member: Components.Schemas.MemberId? = nil,
-                milestone: Components.Schemas.MilestoneId? = nil,
-                needRecord: Components.Schemas.NeedRecordId? = nil,
-                pane: Components.Schemas.PaneId? = nil,
-                post: Components.Schemas.PostId? = nil,
-                project: Components.Schemas.ProjectId? = nil,
-                run: Components.Schemas.RunId? = nil,
-                secret: Components.Schemas.SecretName? = nil,
-                sprint: Components.Schemas.SprintId? = nil,
-                task: Components.Schemas.TaskId? = nil,
-                terminal: Components.Schemas.TerminalId? = nil,
-                thread: Components.Schemas.ThreadId? = nil,
+                app: Components.Schemas.AppRef? = nil,
+                approval: Components.Schemas.ApprovalRef? = nil,
+                block: Components.Schemas.BlockRef? = nil,
+                call: Components.Schemas.CallRef? = nil,
+                callShare: Components.Schemas.CallShareRef? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
+                device: Components.Schemas.DeviceRef? = nil,
+                engagement: Components.Schemas.EngagementRef? = nil,
+                epic: Components.Schemas.EpicRef? = nil,
+                event: Components.Schemas.EventRef? = nil,
+                _extension: Components.Schemas.ExtensionRef? = nil,
+                file: Components.Schemas.FileRef? = nil,
+                fileVersion: Components.Schemas.FileVersionRef? = nil,
+                githubFollow: Components.Schemas.GithubFollowRef? = nil,
+                githubInstallation: Components.Schemas.GithubInstallationRef? = nil,
+                githubWatch: Components.Schemas.GithubWatchRef? = nil,
+                initiative: Components.Schemas.InitiativeRef? = nil,
+                item: Components.Schemas.ItemRef? = nil,
+                job: Components.Schemas.JobRef? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
+                member: Components.Schemas.MemberRef? = nil,
+                memory: Components.Schemas.MemoryRef? = nil,
+                milestone: Components.Schemas.MilestoneRef? = nil,
+                move: Components.Schemas.MoveRef? = nil,
+                needRecord: Components.Schemas.NeedRecordRef? = nil,
+                node: Components.Schemas.NodeRef? = nil,
+                note: Components.Schemas.NoteRef? = nil,
+                pane: Components.Schemas.PaneRef? = nil,
+                permission: Components.Schemas.PermissionRef? = nil,
+                pin: Components.Schemas.PinRef? = nil,
+                post: Components.Schemas.PostRef? = nil,
+                project: Components.Schemas.ProjectRef? = nil,
+                question: Components.Schemas.QuestionRef? = nil,
+                run: Components.Schemas.RunRef? = nil,
+                secret: Components.Schemas.SecretRef? = nil,
+                secretVersion: Components.Schemas.SecretVersionRef? = nil,
+                signIn: Components.Schemas.SignInRef? = nil,
+                sprint: Components.Schemas.SprintRef? = nil,
+                sync: Components.Schemas.SyncRef? = nil,
+                task: Components.Schemas.TaskRef? = nil,
+                terminal: Components.Schemas.TerminalRef? = nil,
+                theme: Components.Schemas.ThemeRef? = nil,
+                thread: Components.Schemas.ThreadRef? = nil,
+                timing: Components.Schemas.TimingRef? = nil,
+                todo: Components.Schemas.TodoRef? = nil,
+                upload: Components.Schemas.UploadRef? = nil,
                 url: Swift.String? = nil,
-                workflow: Components.Schemas.WorkflowId? = nil,
-                workflowRun: Components.Schemas.WorkflowRunId? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workflow: Components.Schemas.WorkflowRef? = nil,
+                workflowEvent: Components.Schemas.WorkflowEventRef? = nil,
+                workflowRun: Components.Schemas.WorkflowRunRef? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
+                self.app = app
                 self.approval = approval
+                self.block = block
                 self.call = call
+                self.callShare = callShare
                 self.channel = channel
+                self.device = device
+                self.engagement = engagement
                 self.epic = epic
+                self.event = event
                 self._extension = _extension
                 self.file = file
+                self.fileVersion = fileVersion
+                self.githubFollow = githubFollow
+                self.githubInstallation = githubInstallation
+                self.githubWatch = githubWatch
                 self.initiative = initiative
+                self.item = item
                 self.job = job
                 self.machine = machine
                 self.member = member
+                self.memory = memory
                 self.milestone = milestone
+                self.move = move
                 self.needRecord = needRecord
+                self.node = node
+                self.note = note
                 self.pane = pane
+                self.permission = permission
+                self.pin = pin
                 self.post = post
                 self.project = project
+                self.question = question
                 self.run = run
                 self.secret = secret
+                self.secretVersion = secretVersion
+                self.signIn = signIn
                 self.sprint = sprint
+                self.sync = sync
                 self.task = task
                 self.terminal = terminal
+                self.theme = theme
                 self.thread = thread
+                self.timing = timing
+                self.todo = todo
+                self.upload = upload
                 self.url = url
                 self.workflow = workflow
+                self.workflowEvent = workflowEvent
                 self.workflowRun = workflowRun
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
+                case app
                 case approval
+                case block
                 case call
+                case callShare
                 case channel
+                case device
+                case engagement
                 case epic
+                case event
                 case _extension = "extension"
                 case file
+                case fileVersion
+                case githubFollow
+                case githubInstallation
+                case githubWatch
                 case initiative
+                case item
                 case job
                 case machine
                 case member
+                case memory
                 case milestone
+                case move
                 case needRecord
+                case node
+                case note
                 case pane
+                case permission
+                case pin
                 case post
                 case project
+                case question
                 case run
                 case secret
+                case secretVersion
+                case signIn
                 case sprint
+                case sync
                 case task
                 case terminal
+                case theme
                 case thread
+                case timing
+                case todo
+                case upload
                 case url
                 case workflow
+                case workflowEvent
                 case workflowRun
                 case workspace
             }
@@ -24363,7 +24607,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/OfferGithubAppRequest/org`.
             internal var org: Swift.String?
             /// - Remark: Generated from `#/components/schemas/OfferGithubAppRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `OfferGithubAppRequest`.
             ///
             /// - Parameters:
@@ -24373,7 +24617,7 @@ extension Components {
             internal init(
                 name: Swift.String? = nil,
                 org: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.name = name
                 self.org = org
@@ -24392,11 +24636,11 @@ extension Components {
             /// Who got the one-time link: the board's owner.
             ///
             /// - Remark: Generated from `#/components/schemas/OfferGithubAppResponse/sentTo`.
-            internal var sentTo: Components.Schemas.MemberId?
+            internal var sentTo: Components.Schemas.MemberRef?
             /// The DM thread it's in.
             ///
             /// - Remark: Generated from `#/components/schemas/OfferGithubAppResponse/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `OfferGithubAppResponse`.
             ///
             /// - Parameters:
@@ -24405,8 +24649,8 @@ extension Components {
             ///   - thread: The DM thread it's in.
             internal init(
                 linked: Components.Schemas.Linked? = nil,
-                sentTo: Components.Schemas.MemberId? = nil,
-                thread: Components.Schemas.ThreadId? = nil
+                sentTo: Components.Schemas.MemberRef? = nil,
+                thread: Components.Schemas.ThreadRef? = nil
             ) {
                 self.linked = linked
                 self.sentTo = sentTo
@@ -24482,7 +24726,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/OpenDmRequest/members`.
             internal var members: [Components.Schemas.MemberRef]
             /// - Remark: Generated from `#/components/schemas/OpenDmRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `OpenDmRequest`.
             ///
             /// - Parameters:
@@ -24490,7 +24734,7 @@ extension Components {
             ///   - workspace:
             internal init(
                 members: [Components.Schemas.MemberRef],
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.members = members
                 self.workspace = workspace
@@ -24540,7 +24784,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Package/detect`.
             internal var detect: Components.Schemas.PackageDetect?
             /// - Remark: Generated from `#/components/schemas/Package/id`.
-            internal var id: Components.Schemas.ExtensionId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Package/name`.
             internal var name: Swift.String?
             /// The panes it fills, so the apps know which opens for a link it claims.
@@ -24586,7 +24830,7 @@ extension Components {
             internal init(
                 commands: [Components.Schemas.PackageCommand]? = nil,
                 detect: Components.Schemas.PackageDetect? = nil,
-                id: Components.Schemas.ExtensionId? = nil,
+                id: Swift.String? = nil,
                 name: Swift.String? = nil,
                 panes: [Components.Schemas.PackagePane]? = nil,
                 platforms: [Swift.String]? = nil,
@@ -25017,7 +25261,7 @@ extension Components {
             /// The extension, like linear.
             ///
             /// - Remark: Generated from `#/components/schemas/Pane/extension`.
-            internal var _extension: Swift.String?
+            internal var _extension: Components.Schemas.ExtensionRef?
             /// What it draws, once its node has said (a video or call pane's from its open).
             ///
             /// - Remark: Generated from `#/components/schemas/Pane/format`.
@@ -25027,9 +25271,9 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Pane/group`.
             internal var group: [Components.Schemas.Pane]?
             /// - Remark: Generated from `#/components/schemas/Pane/id`.
-            internal var id: Components.Schemas.PaneId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Pane/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// Which of the extension's panes, like board.
             ///
             /// - Remark: Generated from `#/components/schemas/Pane/open`.
@@ -25039,7 +25283,7 @@ extension Components {
             /// The agent that opened it for you.
             ///
             /// - Remark: Generated from `#/components/schemas/Pane/openedBy`.
-            internal var openedBy: Components.Schemas.MemberId?
+            internal var openedBy: Components.Schemas.MemberRef?
             /// What it last showed you, drawn at once while the node sends the live content.
             ///
             /// - Remark: Generated from `#/components/schemas/Pane/snapshot`.
@@ -25067,14 +25311,14 @@ extension Components {
             internal init(
                 closeReason: Swift.String? = nil,
                 closedAt: Foundation.Date? = nil,
-                _extension: Swift.String? = nil,
+                _extension: Components.Schemas.ExtensionRef? = nil,
                 format: Components.Schemas.PaneFormat? = nil,
                 group: [Components.Schemas.Pane]? = nil,
-                id: Components.Schemas.PaneId? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                id: Swift.String? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 open: Swift.String? = nil,
                 openedAt: Foundation.Date? = nil,
-                openedBy: Components.Schemas.MemberId? = nil,
+                openedBy: Components.Schemas.MemberRef? = nil,
                 snapshot: Components.Schemas.PaneSnapshot? = nil,
                 state: Components.Schemas.PaneState? = nil,
                 title: Swift.String? = nil
@@ -25147,11 +25391,11 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/PaneContext/end`.
             internal var end: Swift.Int32?
             /// - Remark: Generated from `#/components/schemas/PaneContext/file`.
-            internal var file: Components.Schemas.FileId?
+            internal var file: Components.Schemas.FileRef?
             /// A task, epic or project: its ref (MB-321) or id.
             ///
             /// - Remark: Generated from `#/components/schemas/PaneContext/item`.
-            internal var item: Swift.String?
+            internal var item: Components.Schemas.ItemRef?
             /// - Remark: Generated from `#/components/schemas/PaneContext/line`.
             internal var line: Swift.Int32?
             /// A place in a file: its path, and lines from `line` to `end`.
@@ -25159,9 +25403,9 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/PaneContext/path`.
             internal var path: Swift.String?
             /// - Remark: Generated from `#/components/schemas/PaneContext/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/PaneContext/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `PaneContext`.
             ///
             /// - Parameters:
@@ -25176,12 +25420,12 @@ extension Components {
             internal init(
                 agent: Components.Schemas.MemberRef? = nil,
                 end: Swift.Int32? = nil,
-                file: Components.Schemas.FileId? = nil,
-                item: Swift.String? = nil,
+                file: Components.Schemas.FileRef? = nil,
+                item: Components.Schemas.ItemRef? = nil,
                 line: Swift.Int32? = nil,
                 path: Swift.String? = nil,
-                post: Components.Schemas.PostId? = nil,
-                thread: Components.Schemas.ThreadId? = nil
+                post: Components.Schemas.PostRef? = nil,
+                thread: Components.Schemas.ThreadRef? = nil
             ) {
                 self.agent = agent
                 self.end = end
@@ -25221,12 +25465,12 @@ extension Components {
             internal var direct: Components.Schemas.PaneCtlFrameDirect?
             /// - Remark: Generated from `#/components/schemas/PaneCtlFrame/get`.
             internal var get: Components.Schemas.PaneCtlFrameGet?
-            /// Unset only for resume, which names its panes inside.
-            ///
-            /// - Remark: Generated from `#/components/schemas/PaneCtlFrame/id`.
-            internal var id: Components.Schemas.PaneId?
             /// - Remark: Generated from `#/components/schemas/PaneCtlFrame/opened`.
             internal var opened: Components.Schemas.PaneCtlFrameOpened?
+            /// Unset only for resume, which names its panes inside.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrame/pane`.
+            internal var pane: Components.Schemas.PaneRef?
             /// - Remark: Generated from `#/components/schemas/PaneCtlFrame/resend`.
             internal var resend: Components.Schemas.PaneCtlFrameResend?
             /// - Remark: Generated from `#/components/schemas/PaneCtlFrame/resume`.
@@ -25243,8 +25487,8 @@ extension Components {
             ///   - controlled:
             ///   - direct:
             ///   - get:
-            ///   - id: Unset only for resume, which names its panes inside.
             ///   - opened:
+            ///   - pane: Unset only for resume, which names its panes inside.
             ///   - resend:
             ///   - resume:
             ///   - title:
@@ -25256,8 +25500,8 @@ extension Components {
                 controlled: Components.Schemas.PaneCtlFrameControlled? = nil,
                 direct: Components.Schemas.PaneCtlFrameDirect? = nil,
                 get: Components.Schemas.PaneCtlFrameGet? = nil,
-                id: Components.Schemas.PaneId? = nil,
                 opened: Components.Schemas.PaneCtlFrameOpened? = nil,
+                pane: Components.Schemas.PaneRef? = nil,
                 resend: Components.Schemas.PaneCtlFrameResend? = nil,
                 resume: Components.Schemas.PaneCtlFrameResume? = nil,
                 title: Components.Schemas.PaneCtlFrameTitle? = nil
@@ -25269,8 +25513,8 @@ extension Components {
                 self.controlled = controlled
                 self.direct = direct
                 self.get = get
-                self.id = id
                 self.opened = opened
+                self.pane = pane
                 self.resend = resend
                 self.resume = resume
                 self.title = title
@@ -25283,8 +25527,8 @@ extension Components {
                 case controlled
                 case direct
                 case get
-                case id
                 case opened
+                case pane
                 case resend
                 case resume
                 case title
@@ -25411,19 +25655,19 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/PaneCtlFrameControlledController`.
         internal struct PaneCtlFrameControlledController: Codable, Hashable, Sendable {
-            /// The device's name, like James's MacBook Pro.
+            /// The device: macbook-pro.
             ///
             /// - Remark: Generated from `#/components/schemas/PaneCtlFrameControlledController/device`.
-            internal var device: Swift.String?
+            internal var device: Components.Schemas.DeviceRef?
             /// - Remark: Generated from `#/components/schemas/PaneCtlFrameControlledController/person`.
             internal var person: Components.Schemas.MemberRef?
             /// Creates a new `PaneCtlFrameControlledController`.
             ///
             /// - Parameters:
-            ///   - device: The device's name, like James's MacBook Pro.
+            ///   - device: The device: macbook-pro.
             ///   - person:
             internal init(
-                device: Swift.String? = nil,
+                device: Components.Schemas.DeviceRef? = nil,
                 person: Components.Schemas.MemberRef? = nil
             ) {
                 self.device = device
@@ -25668,15 +25912,15 @@ extension Components {
             /// A call's pane (VOICE-16), in place of `extension` and `open`: the node still hosts that call, so core keeps the pane, and the people in it stay in (callnode, #pm-voice 21420 [21532]).
             ///
             /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResumeClaim/call`.
-            internal var call: Components.Schemas.CallId?
+            internal var call: Components.Schemas.CallRef?
             /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResumeClaim/extension`.
-            internal var _extension: Components.Schemas.ExtensionId?
-            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResumeClaim/id`.
-            internal var id: Components.Schemas.PaneId?
+            internal var _extension: Components.Schemas.ExtensionRef?
             /// Which of the extension's panes.
             ///
             /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResumeClaim/open`.
             internal var open: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResumeClaim/pane`.
+            internal var pane: Components.Schemas.PaneRef?
             /// Whose it is.
             ///
             /// - Remark: Generated from `#/components/schemas/PaneCtlFrameResumeClaim/person`.
@@ -25694,24 +25938,24 @@ extension Components {
             /// - Parameters:
             ///   - call: A call's pane (VOICE-16), in place of `extension` and `open`: the node still hosts that call, so core keeps the pane, and the people in it stay in (callnode, #pm-voice 21420 [21532]).
             ///   - _extension:
-            ///   - id:
             ///   - open: Which of the extension's panes.
+            ///   - pane:
             ///   - person: Whose it is.
             ///   - target: What it's opened on: the extension's own, free-form.
             ///   - up: The last input seq it had: core counts on from there.
             internal init(
-                call: Components.Schemas.CallId? = nil,
-                _extension: Components.Schemas.ExtensionId? = nil,
-                id: Components.Schemas.PaneId? = nil,
+                call: Components.Schemas.CallRef? = nil,
+                _extension: Components.Schemas.ExtensionRef? = nil,
                 open: Swift.String? = nil,
+                pane: Components.Schemas.PaneRef? = nil,
                 person: Components.Schemas.MemberRef? = nil,
                 target: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
                 up: Swift.String? = nil
             ) {
                 self.call = call
                 self._extension = _extension
-                self.id = id
                 self.open = open
+                self.pane = pane
                 self.person = person
                 self.target = target
                 self.up = up
@@ -25719,8 +25963,8 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case call
                 case _extension = "extension"
-                case id
                 case open
+                case pane
                 case person
                 case target
                 case up
@@ -25746,7 +25990,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/PaneDevice`.
         internal struct PaneDevice: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/PaneDevice/id`.
-            internal var id: Components.Schemas.DeviceId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/PaneDevice/name`.
             internal var name: Swift.String?
             /// Uses the layout shared by your devices that share; off by default.
@@ -25760,7 +26004,7 @@ extension Components {
             ///   - name:
             ///   - shares: Uses the layout shared by your devices that share; off by default.
             internal init(
-                id: Components.Schemas.DeviceId? = nil,
+                id: Swift.String? = nil,
                 name: Swift.String? = nil,
                 shares: Swift.Bool? = nil
             ) {
@@ -26054,12 +26298,12 @@ extension Components {
             internal var edit: Components.Schemas.PaneFrameEdit?
             /// - Remark: Generated from `#/components/schemas/PaneFrame/file`.
             internal var file: Components.Schemas.PaneFrameFile?
-            /// - Remark: Generated from `#/components/schemas/PaneFrame/id`.
-            internal var id: Components.Schemas.PaneId?
             /// Something done in the pane's content, for its extension.
             ///
             /// - Remark: Generated from `#/components/schemas/PaneFrame/input`.
             internal var input: Components.Schemas.PaneInput?
+            /// - Remark: Generated from `#/components/schemas/PaneFrame/pane`.
+            internal var pane: Components.Schemas.PaneRef?
             /// - Remark: Generated from `#/components/schemas/PaneFrame/refused`.
             internal var refused: Components.Schemas.PaneFrameRefused?
             /// Each side counts its own from 0; core renumbers an app's inputs per pane.
@@ -26075,24 +26319,24 @@ extension Components {
             /// - Parameters:
             ///   - edit: Changes to the content, in order, all or none (panes.proto's PaneEdit; typed/pane_edits.py applies them).
             ///   - file:
-            ///   - id:
             ///   - input: Something done in the pane's content, for its extension.
+            ///   - pane:
             ///   - refused:
             ///   - seq: Each side counts its own from 0; core renumbers an app's inputs per pane.
             ///   - set: The whole content: a blocks pane's blocks, or a board pane's board.
             internal init(
                 edit: Components.Schemas.PaneFrameEdit? = nil,
                 file: Components.Schemas.PaneFrameFile? = nil,
-                id: Components.Schemas.PaneId? = nil,
                 input: Components.Schemas.PaneInput? = nil,
+                pane: Components.Schemas.PaneRef? = nil,
                 refused: Components.Schemas.PaneFrameRefused? = nil,
                 seq: Swift.String? = nil,
                 set: Components.Schemas.PaneContent? = nil
             ) {
                 self.edit = edit
                 self.file = file
-                self.id = id
                 self.input = input
+                self.pane = pane
                 self.refused = refused
                 self.seq = seq
                 self.set = set
@@ -26100,8 +26344,8 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case edit
                 case file
-                case id
                 case input
+                case pane
                 case refused
                 case seq
                 case set
@@ -26212,23 +26456,6 @@ extension Components {
                 case reason
             }
         }
-        /// A panel on a device.
-        ///
-        /// - Remark: Generated from `#/components/schemas/PaneId`.
-        internal struct PaneId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/PaneId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `PaneId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
-            }
-        }
         /// Something done in a pane, for its extension: the stream's pane frame brings it from the apps, and pane.input passes it on (docs/dev/panes.md lists each kind's fields).
         ///
         /// - Remark: Generated from `#/components/schemas/PaneInput`.
@@ -26271,7 +26498,7 @@ extension Components {
             /// Who saved it last: you, or an agent of yours.
             ///
             /// - Remark: Generated from `#/components/schemas/PaneLayout/updatedBy`.
-            internal var updatedBy: Components.Schemas.MemberId?
+            internal var updatedBy: Components.Schemas.MemberRef?
             /// 0: none saved yet. Send it back with a change.
             ///
             /// - Remark: Generated from `#/components/schemas/PaneLayout/version`.
@@ -26289,7 +26516,7 @@ extension Components {
             internal init(
                 device: Components.Schemas.PaneDevice? = nil,
                 updatedAt: Foundation.Date? = nil,
-                updatedBy: Components.Schemas.MemberId? = nil,
+                updatedBy: Components.Schemas.MemberRef? = nil,
                 version: Swift.Int32? = nil,
                 windows: [Components.Schemas.PaneLayoutWindow]? = nil
             ) {
@@ -26422,13 +26649,13 @@ extension Components {
             /// A call's pane (CreatePane with `call`): its signed open names the call too.
             ///
             /// - Remark: Generated from `#/components/schemas/PaneOpenParams/call`.
-            internal var call: Components.Schemas.CallId?
+            internal var call: Components.Schemas.CallRef?
             /// - Remark: Generated from `#/components/schemas/PaneOpenParams/context`.
             internal var context: Components.Schemas.PaneOpenParamsContext?
             /// None for a call's pane.
             ///
             /// - Remark: Generated from `#/components/schemas/PaneOpenParams/extension`.
-            internal var _extension: Components.Schemas.ExtensionId?
+            internal var _extension: Components.Schemas.ExtensionRef?
             /// The manifest's pane. None for a call's pane.
             ///
             /// - Remark: Generated from `#/components/schemas/PaneOpenParams/open`.
@@ -26436,7 +26663,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/PaneOpenParams/openId`.
             internal var openId: Swift.String?
             /// - Remark: Generated from `#/components/schemas/PaneOpenParams/pane`.
-            internal var pane: Components.Schemas.PaneId
+            internal var pane: Components.Schemas.PaneRef
             /// Video and call panes: the app's key sealed for this machine, and its signed open.
             ///
             /// - Remark: Generated from `#/components/schemas/PaneOpenParams/sealedKey`.
@@ -26463,12 +26690,12 @@ extension Components {
             ///   - target: What to open: the extension's own (free-form).
             ///   - viewer:
             internal init(
-                call: Components.Schemas.CallId? = nil,
+                call: Components.Schemas.CallRef? = nil,
                 context: Components.Schemas.PaneOpenParamsContext? = nil,
-                _extension: Components.Schemas.ExtensionId? = nil,
+                _extension: Components.Schemas.ExtensionRef? = nil,
                 open: Swift.String? = nil,
                 openId: Swift.String? = nil,
-                pane: Components.Schemas.PaneId,
+                pane: Components.Schemas.PaneRef,
                 sealedKey: Swift.String? = nil,
                 signed: Components.Schemas.Signed? = nil,
                 target: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
@@ -26503,21 +26730,21 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext`.
         internal struct PaneOpenParamsContext: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext/agent`.
-            internal var agent: Swift.String?
+            internal var agent: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext/end`.
             internal var end: Swift.Int32?
             /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext/file`.
-            internal var file: Swift.String?
+            internal var file: Components.Schemas.FileRef?
             /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext/item`.
-            internal var item: Swift.String?
+            internal var item: Components.Schemas.ItemRef?
             /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext/line`.
             internal var line: Swift.Int32?
             /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext/path`.
             internal var path: Swift.String?
             /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext/post`.
-            internal var post: Swift.String?
+            internal var post: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/PaneOpenParamsContext/thread`.
-            internal var thread: Swift.String?
+            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `PaneOpenParamsContext`.
             ///
             /// - Parameters:
@@ -26530,14 +26757,14 @@ extension Components {
             ///   - post:
             ///   - thread:
             internal init(
-                agent: Swift.String? = nil,
+                agent: Components.Schemas.MemberRef? = nil,
                 end: Swift.Int32? = nil,
-                file: Swift.String? = nil,
-                item: Swift.String? = nil,
+                file: Components.Schemas.FileRef? = nil,
+                item: Components.Schemas.ItemRef? = nil,
                 line: Swift.Int32? = nil,
                 path: Swift.String? = nil,
-                post: Swift.String? = nil,
-                thread: Swift.String? = nil
+                post: Components.Schemas.PostRef? = nil,
+                thread: Components.Schemas.ThreadRef? = nil
             ) {
                 self.agent = agent
                 self.end = end
@@ -26561,20 +26788,22 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/PaneOpenParamsViewer`.
         internal struct PaneOpenParamsViewer: Codable, Hashable, Sendable {
+            /// The device that signed the open: its fingerprint.
+            ///
             /// - Remark: Generated from `#/components/schemas/PaneOpenParamsViewer/device`.
             internal var device: Swift.String?
-            /// A handle.
+            /// The person viewing.
             ///
             /// - Remark: Generated from `#/components/schemas/PaneOpenParamsViewer/person`.
-            internal var person: Swift.String?
+            internal var person: Components.Schemas.MemberRef?
             /// Creates a new `PaneOpenParamsViewer`.
             ///
             /// - Parameters:
-            ///   - device:
-            ///   - person: A handle.
+            ///   - device: The device that signed the open: its fingerprint.
+            ///   - person: The person viewing.
             internal init(
                 device: Swift.String? = nil,
-                person: Swift.String? = nil
+                person: Components.Schemas.MemberRef? = nil
             ) {
                 self.device = device
                 self.person = person
@@ -26637,6 +26866,25 @@ extension Components {
                 case soundDropped
             }
         }
+        /// A panel on a device.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PaneRef`.
+        internal struct PaneRef: Codable, Hashable, Sendable {
+            /// Core's id: pane_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PaneRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `PaneRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Core's id: pane_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+            }
+        }
         /// What a blocks or board pane last showed, kept by core: shown greyed while its node is away.
         ///
         /// - Remark: Generated from `#/components/schemas/PaneSnapshot`.
@@ -26693,11 +26941,11 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/PaneSummary`.
         internal struct PaneSummary: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/PaneSummary/extension`.
-            internal var _extension: Components.Schemas.ExtensionId?
+            internal var _extension: Components.Schemas.ExtensionRef?
             /// - Remark: Generated from `#/components/schemas/PaneSummary/id`.
-            internal var id: Components.Schemas.PaneId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/PaneSummary/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// Which of its panes.
             ///
             /// - Remark: Generated from `#/components/schemas/PaneSummary/open`.
@@ -26716,9 +26964,9 @@ extension Components {
             ///   - state:
             ///   - title:
             internal init(
-                _extension: Components.Schemas.ExtensionId? = nil,
-                id: Components.Schemas.PaneId? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                _extension: Components.Schemas.ExtensionRef? = nil,
+                id: Swift.String? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 open: Swift.String? = nil,
                 state: Components.Schemas.PaneState? = nil,
                 title: Swift.String? = nil
@@ -26775,12 +27023,12 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/PanesHeldFrame`.
         internal struct PanesHeldFrame: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/PanesHeldFrame/ids`.
-            internal var ids: [Components.Schemas.PaneId]?
+            internal var ids: [Components.Schemas.PaneRef]?
             /// Creates a new `PanesHeldFrame`.
             ///
             /// - Parameters:
             ///   - ids:
-            internal init(ids: [Components.Schemas.PaneId]? = nil) {
+            internal init(ids: [Components.Schemas.PaneRef]? = nil) {
                 self.ids = ids
             }
             internal enum CodingKeys: String, CodingKey {
@@ -26792,11 +27040,11 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/Permission`.
         internal struct Permission: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Permission/askedBy`.
-            internal var askedBy: Components.Schemas.MemberId?
+            internal var askedBy: Components.Schemas.MemberRef?
             /// Who approved or declined it.
             ///
             /// - Remark: Generated from `#/components/schemas/Permission/decidedBy`.
-            internal var decidedBy: Components.Schemas.MemberId?
+            internal var decidedBy: Components.Schemas.MemberRef?
             /// The device that signed the approval: its fingerprint.
             ///
             /// - Remark: Generated from `#/components/schemas/Permission/device`.
@@ -26806,13 +27054,13 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Permission/file`.
             internal var file: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Permission/id`.
-            internal var id: Components.Schemas.PermissionId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Permission/list`.
             internal var list: Components.Schemas.PermissionList?
             /// Whose settings file.
             ///
             /// - Remark: Generated from `#/components/schemas/Permission/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// What the node said: added, or why it couldn't.
             ///
             /// - Remark: Generated from `#/components/schemas/Permission/result`.
@@ -26842,13 +27090,13 @@ extension Components {
             ///   - state:
             ///   - why: What it's for, in a line.
             internal init(
-                askedBy: Components.Schemas.MemberId? = nil,
-                decidedBy: Components.Schemas.MemberId? = nil,
+                askedBy: Components.Schemas.MemberRef? = nil,
+                decidedBy: Components.Schemas.MemberRef? = nil,
                 device: Swift.String? = nil,
                 file: Swift.String? = nil,
-                id: Components.Schemas.PermissionId? = nil,
+                id: Swift.String? = nil,
                 list: Components.Schemas.PermissionList? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 result: Swift.String? = nil,
                 rule: Swift.String? = nil,
                 state: Components.Schemas.PermissionState? = nil,
@@ -26884,45 +27132,45 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/PermissionAddParams`.
         internal struct PermissionAddParams: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/PermissionAddParams/file`.
-            internal var file: Swift.String?
             /// Who asked for it.
             ///
-            /// - Remark: Generated from `#/components/schemas/PermissionAddParams/handle`.
-            internal var handle: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PermissionAddParams/askedBy`.
+            internal var askedBy: Components.Schemas.MemberRef?
+            /// - Remark: Generated from `#/components/schemas/PermissionAddParams/file`.
+            internal var file: Swift.String?
             /// permissions.allow, .ask or .deny, autoMode.allow or autoMode.environment.
             ///
             /// - Remark: Generated from `#/components/schemas/PermissionAddParams/list`.
             internal var list: Swift.String?
             /// - Remark: Generated from `#/components/schemas/PermissionAddParams/request`.
-            internal var request: Components.Schemas.PermissionId
+            internal var request: Components.Schemas.PermissionRef
             /// - Remark: Generated from `#/components/schemas/PermissionAddParams/rule`.
             internal var rule: Swift.String?
             /// - Remark: Generated from `#/components/schemas/PermissionAddParams/signed`.
             internal var signed: Components.Schemas.Signed?
             /// - Remark: Generated from `#/components/schemas/PermissionAddParams/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `PermissionAddParams`.
             ///
             /// - Parameters:
+            ///   - askedBy: Who asked for it.
             ///   - file:
-            ///   - handle: Who asked for it.
             ///   - list: permissions.allow, .ask or .deny, autoMode.allow or autoMode.environment.
             ///   - request:
             ///   - rule:
             ///   - signed:
             ///   - thread:
             internal init(
+                askedBy: Components.Schemas.MemberRef? = nil,
                 file: Swift.String? = nil,
-                handle: Swift.String? = nil,
                 list: Swift.String? = nil,
-                request: Components.Schemas.PermissionId,
+                request: Components.Schemas.PermissionRef,
                 rule: Swift.String? = nil,
                 signed: Components.Schemas.Signed? = nil,
-                thread: Components.Schemas.ThreadId? = nil
+                thread: Components.Schemas.ThreadRef? = nil
             ) {
+                self.askedBy = askedBy
                 self.file = file
-                self.handle = handle
                 self.list = list
                 self.request = request
                 self.rule = rule
@@ -26930,8 +27178,8 @@ extension Components {
                 self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
+                case askedBy
                 case file
-                case handle
                 case list
                 case request
                 case rule
@@ -26949,6 +27197,8 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/PermissionAddResult/again`.
             internal var again: Swift.Bool?
+            /// The device that signed the approval: its fingerprint.
+            ///
             /// - Remark: Generated from `#/components/schemas/PermissionAddResult/device`.
             internal var device: Swift.String?
             /// - Remark: Generated from `#/components/schemas/PermissionAddResult/file`.
@@ -26956,7 +27206,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/PermissionAddResult/list`.
             internal var list: Swift.String?
             /// - Remark: Generated from `#/components/schemas/PermissionAddResult/request`.
-            internal var request: Components.Schemas.PermissionId?
+            internal var request: Components.Schemas.PermissionRef?
             /// - Remark: Generated from `#/components/schemas/PermissionAddResult/rule`.
             internal var rule: Swift.String?
             /// Creates a new `PermissionAddResult`.
@@ -26964,7 +27214,7 @@ extension Components {
             /// - Parameters:
             ///   - added: False: it was there already.
             ///   - again: Added before: this job came again.
-            ///   - device:
+            ///   - device: The device that signed the approval: its fingerprint.
             ///   - file:
             ///   - list:
             ///   - request:
@@ -26975,7 +27225,7 @@ extension Components {
                 device: Swift.String? = nil,
                 file: Swift.String? = nil,
                 list: Swift.String? = nil,
-                request: Components.Schemas.PermissionId? = nil,
+                request: Components.Schemas.PermissionRef? = nil,
                 rule: Swift.String? = nil
             ) {
                 self.added = added
@@ -26994,23 +27244,6 @@ extension Components {
                 case list
                 case request
                 case rule
-            }
-        }
-        /// A permission rule.
-        ///
-        /// - Remark: Generated from `#/components/schemas/PermissionId`.
-        internal struct PermissionId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/PermissionId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `PermissionId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
             }
         }
         /// Known values: PERMISSION_LIST_UNSPECIFIED, PERMISSION_LIST_ALLOW, PERMISSION_LIST_ASK, PERMISSION_LIST_DENY, PERMISSION_LIST_AUTO_MODE_ALLOW, PERMISSION_LIST_AUTO_MODE_ENVIRONMENT
@@ -27050,7 +27283,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/PermissionListResult/lists`.
             internal var lists: Components.Schemas.PermissionListResult.ListsPayload?
             /// - Remark: Generated from `#/components/schemas/PermissionListResult/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// Creates a new `PermissionListResult`.
             ///
             /// - Parameters:
@@ -27060,7 +27293,7 @@ extension Components {
             internal init(
                 file: Swift.String? = nil,
                 lists: Components.Schemas.PermissionListResult.ListsPayload? = nil,
-                machine: Components.Schemas.MachineId? = nil
+                machine: Components.Schemas.MachineRef? = nil
             ) {
                 self.file = file
                 self.lists = lists
@@ -27093,6 +27326,25 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case key
                 case value
+            }
+        }
+        /// A permission rule.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PermissionRef`.
+        internal struct PermissionRef: Codable, Hashable, Sendable {
+            /// Core's id: perm_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PermissionRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `PermissionRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Core's id: perm_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
             }
         }
         /// A rule in a machine's settings file now, as its node read it.
@@ -27129,13 +27381,13 @@ extension Components {
             /// The post.
             ///
             /// - Remark: Generated from `#/components/schemas/PinPostRequest/post`.
-            internal var post: Components.Schemas.PostId
+            internal var post: Components.Schemas.PostRef
             /// With its side thread: the pin opens there.
             ///
             /// - Remark: Generated from `#/components/schemas/PinPostRequest/side`.
             internal var side: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/PinPostRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `PinPostRequest`.
             ///
             /// - Parameters:
@@ -27143,9 +27395,9 @@ extension Components {
             ///   - side: With its side thread: the pin opens there.
             ///   - workspace:
             internal init(
-                post: Components.Schemas.PostId,
+                post: Components.Schemas.PostRef,
                 side: Swift.Bool? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.post = post
                 self.side = side
@@ -27180,6 +27432,25 @@ extension Components {
                 case pin
             }
         }
+        /// A pinned post.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PinRef`.
+        internal struct PinRef: Codable, Hashable, Sendable {
+            /// Core's id: pin_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PinRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `PinRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Core's id: pin_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+            }
+        }
         /// Who, where, when, and its blocks (James, 5918 [19342]-[19365]). Its address names its routes (AIP-122): flat, since a post's id is unique (cairn, [19459]).
         ///
         /// - Remark: Generated from `#/components/schemas/Post`.
@@ -27187,23 +27458,23 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Post/alsoInThread`.
             internal var alsoInThread: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/Post/author`.
-            internal var author: Components.Schemas.MemberId?
+            internal var author: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/Post/blocks`.
             internal var blocks: [Components.Schemas.Block]?
             /// The call it's about (VOICE-16): the call's card, or something shown in it (ShowCall).
             ///
             /// - Remark: Generated from `#/components/schemas/Post/call`.
-            internal var call: Components.Schemas.CallId?
+            internal var call: Components.Schemas.CallRef?
             /// - Remark: Generated from `#/components/schemas/Post/createdAt`.
             internal var createdAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Post/editedAt`.
             internal var editedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Post/id`.
-            internal var id: Components.Schemas.PostId?
+            internal var id: Swift.String?
             /// Its own task, epic or project: the one it carries, or whose own thread it's in. A task's in `tasks` too, first.
             ///
             /// - Remark: Generated from `#/components/schemas/Post/item`.
-            internal var item: Components.Schemas.ObjectId?
+            internal var item: Components.Schemas.ObjectRef?
             /// Pages outside Pointman it links (EXT-83): chips under it that open them.
             ///
             /// - Remark: Generated from `#/components/schemas/Post/links`.
@@ -27211,19 +27482,19 @@ extension Components {
             /// the computer an agent posted from
             ///
             /// - Remark: Generated from `#/components/schemas/Post/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/Post/replyTo`.
-            internal var replyTo: Components.Schemas.PostId?
+            internal var replyTo: Components.Schemas.PostRef?
             /// in that post's side thread
             ///
             /// - Remark: Generated from `#/components/schemas/Post/sideOf`.
-            internal var sideOf: Components.Schemas.PostId?
+            internal var sideOf: Components.Schemas.PostRef?
             /// The tasks it's about, once each: those it was given and those its words name (MB-618, EXT-83). Tasks only: an epic or project it names is in its words' references (a TextRef whose object is it), still lists this post among its own, and `item` can be one, so there's no list for them (shipwright, 6914 [21189]).
             ///
             /// - Remark: Generated from `#/components/schemas/Post/tasks`.
-            internal var tasks: [Components.Schemas.TaskId]?
+            internal var tasks: [Components.Schemas.TaskRef]?
             /// - Remark: Generated from `#/components/schemas/Post/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `Post`.
             ///
             /// - Parameters:
@@ -27243,19 +27514,19 @@ extension Components {
             ///   - thread:
             internal init(
                 alsoInThread: Swift.Bool? = nil,
-                author: Components.Schemas.MemberId? = nil,
+                author: Components.Schemas.MemberRef? = nil,
                 blocks: [Components.Schemas.Block]? = nil,
-                call: Components.Schemas.CallId? = nil,
+                call: Components.Schemas.CallRef? = nil,
                 createdAt: Foundation.Date? = nil,
                 editedAt: Foundation.Date? = nil,
-                id: Components.Schemas.PostId? = nil,
-                item: Components.Schemas.ObjectId? = nil,
+                id: Swift.String? = nil,
+                item: Components.Schemas.ObjectRef? = nil,
                 links: [Swift.String]? = nil,
-                machine: Components.Schemas.MachineId? = nil,
-                replyTo: Components.Schemas.PostId? = nil,
-                sideOf: Components.Schemas.PostId? = nil,
-                tasks: [Components.Schemas.TaskId]? = nil,
-                thread: Components.Schemas.ThreadId? = nil
+                machine: Components.Schemas.MachineRef? = nil,
+                replyTo: Components.Schemas.PostRef? = nil,
+                sideOf: Components.Schemas.PostRef? = nil,
+                tasks: [Components.Schemas.TaskRef]? = nil,
+                thread: Components.Schemas.ThreadRef? = nil
             ) {
                 self.alsoInThread = alsoInThread
                 self.author = author
@@ -27296,7 +27567,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/PostActivity/pinned`.
             internal var pinned: Components.Schemas.PostActivityPinned?
             /// - Remark: Generated from `#/components/schemas/PostActivity/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/PostActivity/reactions`.
             internal var reactions: [Components.Schemas.Reaction]?
             /// what its text names, in order; empty for an older post until the backfill reaches it
@@ -27315,7 +27586,7 @@ extension Components {
             ///   - side:
             internal init(
                 pinned: Components.Schemas.PostActivityPinned? = nil,
-                post: Components.Schemas.PostId? = nil,
+                post: Components.Schemas.PostRef? = nil,
                 reactions: [Components.Schemas.Reaction]? = nil,
                 refs: [Components.Schemas.TextRef]? = nil,
                 side: Components.Schemas.SideThread? = nil
@@ -27338,21 +27609,6 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/PostActivityPinned`.
         internal typealias PostActivityPinned = Swift.String
-        /// - Remark: Generated from `#/components/schemas/PostId`.
-        internal struct PostId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/PostId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `PostId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
-            }
-        }
         /// A post you pinned, like a bookmark: yours alone, one per post (docs/dev/pins.md, MB-624).
         ///
         /// - Remark: Generated from `#/components/schemas/PostPin`.
@@ -27360,9 +27616,9 @@ extension Components {
             /// the post's
             ///
             /// - Remark: Generated from `#/components/schemas/PostPin/author`.
-            internal var author: Components.Schemas.MemberId?
+            internal var author: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/PostPin/channel`.
-            internal var channel: Components.Schemas.ChannelId?
+            internal var channel: Components.Schemas.ChannelRef?
             /// its words on one line, at most 200 characters; empty once it's gone
             ///
             /// - Remark: Generated from `#/components/schemas/PostPin/excerpt`.
@@ -27374,13 +27630,13 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/PostPin/pinnedAt`.
             internal var pinnedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/PostPin/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// pinned with its side thread: it opens there
             ///
             /// - Remark: Generated from `#/components/schemas/PostPin/side`.
             internal var side: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/PostPin/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `PostPin`.
             ///
             /// - Parameters:
@@ -27393,14 +27649,14 @@ extension Components {
             ///   - side: pinned with its side thread: it opens there
             ///   - thread:
             internal init(
-                author: Components.Schemas.MemberId? = nil,
-                channel: Components.Schemas.ChannelId? = nil,
+                author: Components.Schemas.MemberRef? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 excerpt: Swift.String? = nil,
                 missing: Swift.Bool? = nil,
                 pinnedAt: Foundation.Date? = nil,
-                post: Components.Schemas.PostId? = nil,
+                post: Components.Schemas.PostRef? = nil,
                 side: Swift.Bool? = nil,
-                thread: Components.Schemas.ThreadId? = nil
+                thread: Components.Schemas.ThreadRef? = nil
             ) {
                 self.author = author
                 self.channel = channel
@@ -27422,20 +27678,39 @@ extension Components {
                 case thread
             }
         }
+        /// A post.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PostRef`.
+        internal struct PostRef: Codable, Hashable, Sendable {
+            /// Core's id: post_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `PostRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Core's id: post_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/PostSummary`.
         internal struct PostSummary: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/PostSummary/author`.
-            internal var author: Components.Schemas.MemberId?
+            internal var author: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/PostSummary/createdAt`.
             internal var createdAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/PostSummary/id`.
-            internal var id: Components.Schemas.PostId?
+            internal var id: Swift.String?
             /// the start of its words
             ///
             /// - Remark: Generated from `#/components/schemas/PostSummary/preview`.
             internal var preview: Swift.String?
             /// - Remark: Generated from `#/components/schemas/PostSummary/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `PostSummary`.
             ///
             /// - Parameters:
@@ -27445,11 +27720,11 @@ extension Components {
             ///   - preview: the start of its words
             ///   - thread:
             internal init(
-                author: Components.Schemas.MemberId? = nil,
+                author: Components.Schemas.MemberRef? = nil,
                 createdAt: Foundation.Date? = nil,
-                id: Components.Schemas.PostId? = nil,
+                id: Swift.String? = nil,
                 preview: Swift.String? = nil,
-                thread: Components.Schemas.ThreadId? = nil
+                thread: Components.Schemas.ThreadRef? = nil
             ) {
                 self.author = author
                 self.createdAt = createdAt
@@ -27472,7 +27747,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Presence/doing`.
             internal var doing: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Presence/member`.
-            internal var member: Components.Schemas.MemberId?
+            internal var member: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/Presence/state`.
             internal var state: Components.Schemas.PresenceState?
             /// when an active face goes, unless something new happens
@@ -27493,7 +27768,7 @@ extension Components {
             ///   - working: a run of theirs is working on this thread
             internal init(
                 doing: Swift.String? = nil,
-                member: Components.Schemas.MemberId? = nil,
+                member: Components.Schemas.MemberRef? = nil,
                 state: Components.Schemas.PresenceState? = nil,
                 until: Foundation.Date? = nil,
                 working: Swift.Bool? = nil
@@ -27529,7 +27804,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Profile/lastPostAt`.
             internal var lastPostAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Profile/member`.
-            internal var member: Components.Schemas.MemberId?
+            internal var member: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/Profile/posts`.
             internal var posts: Swift.Int32?
             /// - Remark: Generated from `#/components/schemas/Profile/threads`.
@@ -27547,7 +27822,7 @@ extension Components {
                 channels: [Components.Schemas.ProfileChannelPosts]? = nil,
                 firstPostAt: Foundation.Date? = nil,
                 lastPostAt: Foundation.Date? = nil,
-                member: Components.Schemas.MemberId? = nil,
+                member: Components.Schemas.MemberRef? = nil,
                 posts: Swift.Int32? = nil,
                 threads: Swift.Int32? = nil
             ) {
@@ -27570,7 +27845,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/ProfileChannelPosts`.
         internal struct ProfileChannelPosts: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ProfileChannelPosts/channel`.
-            internal var channel: Components.Schemas.ChannelId?
+            internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/ProfileChannelPosts/posts`.
             internal var posts: Swift.Int32?
             /// Creates a new `ProfileChannelPosts`.
@@ -27579,7 +27854,7 @@ extension Components {
             ///   - channel:
             ///   - posts:
             internal init(
-                channel: Components.Schemas.ChannelId? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 posts: Swift.Int32? = nil
             ) {
                 self.channel = channel
@@ -27658,17 +27933,17 @@ extension Components {
             /// The channel its items' threads go in (else #projects).
             ///
             /// - Remark: Generated from `#/components/schemas/Project/channel`.
-            internal var channel: Components.Schemas.ChannelId?
+            internal var channel: Components.Schemas.ChannelRef?
             /// What it's for, in a sentence.
             ///
             /// - Remark: Generated from `#/components/schemas/Project/goal`.
             internal var goal: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Project/id`.
-            internal var id: Components.Schemas.ProjectId?
+            internal var id: Swift.String?
             /// The initiative it's under.
             ///
             /// - Remark: Generated from `#/components/schemas/Project/initiative`.
-            internal var initiative: Components.Schemas.InitiativeId?
+            internal var initiative: Components.Schemas.InitiativeRef?
             /// Its key, the start of its items' refs: 2 to 10 capitals and digits (MB).
             ///
             /// - Remark: Generated from `#/components/schemas/Project/key`.
@@ -27676,7 +27951,7 @@ extension Components {
             /// Who leads it.
             ///
             /// - Remark: Generated from `#/components/schemas/Project/lead`.
-            internal var lead: Components.Schemas.MemberId?
+            internal var lead: Components.Schemas.MemberRef?
             /// How urgent it is.
             ///
             /// - Remark: Generated from `#/components/schemas/Project/priority`.
@@ -27717,12 +27992,12 @@ extension Components {
             internal init(
                 archivedAt: Foundation.Date? = nil,
                 auto: Swift.Bool? = nil,
-                channel: Components.Schemas.ChannelId? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 goal: Swift.String? = nil,
-                id: Components.Schemas.ProjectId? = nil,
-                initiative: Components.Schemas.InitiativeId? = nil,
+                id: Swift.String? = nil,
+                initiative: Components.Schemas.InitiativeRef? = nil,
                 key: Swift.String? = nil,
-                lead: Components.Schemas.MemberId? = nil,
+                lead: Components.Schemas.MemberRef? = nil,
                 priority: Components.Schemas.TaskPriority? = nil,
                 progress: Components.Schemas.Progress? = nil,
                 rank: Swift.String? = nil,
@@ -27799,44 +28074,33 @@ extension Components {
                 case text
             }
         }
-        /// - Remark: Generated from `#/components/schemas/ProjectId`.
-        internal struct ProjectId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/ProjectId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `ProjectId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
-            }
-        }
-        /// A project by its id or its key (MB).
+        /// A project.
         ///
         /// - Remark: Generated from `#/components/schemas/ProjectRef`.
         internal struct ProjectRef: Codable, Hashable, Sendable {
+            /// Core's id: project_412. It never changes.
+            ///
             /// - Remark: Generated from `#/components/schemas/ProjectRef/id`.
-            internal var id: Components.Schemas.ProjectId?
-            /// - Remark: Generated from `#/components/schemas/ProjectRef/key`.
-            internal var key: Swift.String?
+            internal var id: Swift.String?
+            /// Its key: MB.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ProjectRef/name`.
+            internal var name: Swift.String?
             /// Creates a new `ProjectRef`.
             ///
             /// - Parameters:
-            ///   - id:
-            ///   - key:
+            ///   - id: Core's id: project_412. It never changes.
+            ///   - name: Its key: MB.
             internal init(
-                id: Components.Schemas.ProjectId? = nil,
-                key: Swift.String? = nil
+                id: Swift.String? = nil,
+                name: Swift.String? = nil
             ) {
                 self.id = id
-                self.key = key
+                self.name = name
             }
             internal enum CodingKeys: String, CodingKey {
                 case id
-                case key
+                case name
             }
         }
         /// A project an extension serves: its items live in that tracker, and the Project pane opens the extension's own pane.
@@ -27846,7 +28110,7 @@ extension Components {
             /// The extension: linear.
             ///
             /// - Remark: Generated from `#/components/schemas/ProjectSource/extension`.
-            internal var _extension: Swift.String?
+            internal var _extension: Components.Schemas.ExtensionRef
             /// Its pane that shows the board: board when not given.
             ///
             /// - Remark: Generated from `#/components/schemas/ProjectSource/open`.
@@ -27862,7 +28126,7 @@ extension Components {
             ///   - open: Its pane that shows the board: board when not given.
             ///   - target: What that pane is opened on ({"team": "ALA"}): the extension's own, so free-form.
             internal init(
-                _extension: Swift.String? = nil,
+                _extension: Components.Schemas.ExtensionRef,
                 open: Swift.String? = nil,
                 target: OpenAPIRuntime.OpenAPIObjectContainer? = nil
             ) {
@@ -27883,7 +28147,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/ProjectSummary/archived`.
             internal var archived: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/ProjectSummary/id`.
-            internal var id: Components.Schemas.ProjectId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ProjectSummary/key`.
             internal var key: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ProjectSummary/title`.
@@ -27897,7 +28161,7 @@ extension Components {
             ///   - title:
             internal init(
                 archived: Swift.Bool? = nil,
-                id: Components.Schemas.ProjectId? = nil,
+                id: Swift.String? = nil,
                 key: Swift.String? = nil,
                 title: Swift.String? = nil
             ) {
@@ -27924,7 +28188,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/ProposeWorkflowRequest/workflow`.
             internal var workflow: Components.Schemas.WorkflowRef
             /// - Remark: Generated from `#/components/schemas/ProposeWorkflowRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `ProposeWorkflowRequest`.
             ///
             /// - Parameters:
@@ -27934,7 +28198,7 @@ extension Components {
             internal init(
                 person: Components.Schemas.MemberRef,
                 workflow: Components.Schemas.WorkflowRef,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.person = person
                 self.workflow = workflow
@@ -27955,11 +28219,11 @@ extension Components {
             /// The person asked.
             ///
             /// - Remark: Generated from `#/components/schemas/ProposeWorkflowResponse/person`.
-            internal var person: Components.Schemas.MemberId?
+            internal var person: Components.Schemas.MemberRef?
             /// The decision card the person was sent.
             ///
             /// - Remark: Generated from `#/components/schemas/ProposeWorkflowResponse/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// Creates a new `ProposeWorkflowResponse`.
             ///
             /// - Parameters:
@@ -27968,8 +28232,8 @@ extension Components {
             ///   - post: The decision card the person was sent.
             internal init(
                 linked: Components.Schemas.Linked? = nil,
-                person: Components.Schemas.MemberId? = nil,
-                post: Components.Schemas.PostId? = nil
+                person: Components.Schemas.MemberRef? = nil,
+                post: Components.Schemas.PostRef? = nil
             ) {
                 self.linked = linked
                 self.person = person
@@ -27984,12 +28248,12 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/PublishDocsRequest`.
         internal struct PublishDocsRequest: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/PublishDocsRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `PublishDocsRequest`.
             ///
             /// - Parameters:
             ///   - workspace:
-            internal init(workspace: Components.Schemas.WorkspaceId? = nil) {
+            internal init(workspace: Components.Schemas.WorkspaceRef? = nil) {
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
@@ -28001,12 +28265,12 @@ extension Components {
             /// the build, queued for a machine
             ///
             /// - Remark: Generated from `#/components/schemas/PublishDocsResponse/job`.
-            internal var job: Components.Schemas.JobId?
+            internal var job: Components.Schemas.JobRef?
             /// Creates a new `PublishDocsResponse`.
             ///
             /// - Parameters:
             ///   - job: the build, queued for a machine
-            internal init(job: Components.Schemas.JobId? = nil) {
+            internal init(job: Components.Schemas.JobRef? = nil) {
                 self.job = job
             }
             internal enum CodingKeys: String, CodingKey {
@@ -28022,11 +28286,13 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/PublishParams/asIs`.
             internal var asIs: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/PublishParams/by`.
-            internal var by: Swift.String?
+            internal var by: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/PublishParams/caption`.
             internal var caption: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/PublishParams/channelId`.
-            internal var channelId: Components.Schemas.ChannelId?
+            /// - Remark: Generated from `#/components/schemas/PublishParams/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
+            /// - Remark: Generated from `#/components/schemas/PublishParams/job`.
+            internal var job: Components.Schemas.JobRef?
             /// What the card's button opens.
             ///
             /// - Remark: Generated from `#/components/schemas/PublishParams/link`.
@@ -28035,12 +28301,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/PublishParams/path`.
             internal var path: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/PublishParams/requestId`.
-            internal var requestId: Components.Schemas.JobId?
             /// - Remark: Generated from `#/components/schemas/PublishParams/text`.
             internal var text: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/PublishParams/threadId`.
-            internal var threadId: Components.Schemas.ThreadId?
+            /// - Remark: Generated from `#/components/schemas/PublishParams/thread`.
+            internal var thread: Components.Schemas.ThreadRef?
             /// A new thread's title.
             ///
             /// - Remark: Generated from `#/components/schemas/PublishParams/title`.
@@ -28051,46 +28315,46 @@ extension Components {
             ///   - asIs: Posted as it is, not converted.
             ///   - by:
             ///   - caption:
-            ///   - channelId:
+            ///   - channel:
+            ///   - job:
             ///   - link: What the card's button opens.
             ///   - path: The file or folder, relative to the watched folder (or absolute).
-            ///   - requestId:
             ///   - text:
-            ///   - threadId:
+            ///   - thread:
             ///   - title: A new thread's title.
             internal init(
                 asIs: Swift.Bool? = nil,
-                by: Swift.String? = nil,
+                by: Components.Schemas.MemberRef? = nil,
                 caption: Swift.String? = nil,
-                channelId: Components.Schemas.ChannelId? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
+                job: Components.Schemas.JobRef? = nil,
                 link: Components.Schemas.PublishParamsLink? = nil,
                 path: Swift.String? = nil,
-                requestId: Components.Schemas.JobId? = nil,
                 text: Swift.String? = nil,
-                threadId: Components.Schemas.ThreadId? = nil,
+                thread: Components.Schemas.ThreadRef? = nil,
                 title: Swift.String? = nil
             ) {
                 self.asIs = asIs
                 self.by = by
                 self.caption = caption
-                self.channelId = channelId
+                self.channel = channel
+                self.job = job
                 self.link = link
                 self.path = path
-                self.requestId = requestId
                 self.text = text
-                self.threadId = threadId
+                self.thread = thread
                 self.title = title
             }
             internal enum CodingKeys: String, CodingKey {
                 case asIs
                 case by
                 case caption
-                case channelId
+                case channel
+                case job
                 case link
                 case path
-                case requestId
                 case text
-                case threadId
+                case thread
                 case title
             }
         }
@@ -28119,51 +28383,51 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/PublishResult`.
         internal struct PublishResult: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/PublishResult/assetId`.
-            internal var assetId: Components.Schemas.FileId?
             /// - Remark: Generated from `#/components/schemas/PublishResult/deduped`.
             internal var deduped: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/PublishResult/file`.
+            internal var file: Components.Schemas.FileRef?
             /// The extension's words: Queued 3 files.
             ///
             /// - Remark: Generated from `#/components/schemas/PublishResult/message`.
             internal var message: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/PublishResult/messageId`.
-            internal var messageId: Components.Schemas.PostId?
             /// - Remark: Generated from `#/components/schemas/PublishResult/number`.
             internal var number: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/PublishResult/versionId`.
-            internal var versionId: Components.Schemas.FileVersionId?
+            /// - Remark: Generated from `#/components/schemas/PublishResult/post`.
+            internal var post: Components.Schemas.PostRef?
+            /// - Remark: Generated from `#/components/schemas/PublishResult/version`.
+            internal var version: Components.Schemas.FileVersionRef?
             /// Creates a new `PublishResult`.
             ///
             /// - Parameters:
-            ///   - assetId:
             ///   - deduped:
+            ///   - file:
             ///   - message: The extension's words: Queued 3 files.
-            ///   - messageId:
             ///   - number:
-            ///   - versionId:
+            ///   - post:
+            ///   - version:
             internal init(
-                assetId: Components.Schemas.FileId? = nil,
                 deduped: Swift.Bool? = nil,
+                file: Components.Schemas.FileRef? = nil,
                 message: Swift.String? = nil,
-                messageId: Components.Schemas.PostId? = nil,
                 number: Swift.String? = nil,
-                versionId: Components.Schemas.FileVersionId? = nil
+                post: Components.Schemas.PostRef? = nil,
+                version: Components.Schemas.FileVersionRef? = nil
             ) {
-                self.assetId = assetId
                 self.deduped = deduped
+                self.file = file
                 self.message = message
-                self.messageId = messageId
                 self.number = number
-                self.versionId = versionId
+                self.post = post
+                self.version = version
             }
             internal enum CodingKeys: String, CodingKey {
-                case assetId
                 case deduped
+                case file
                 case message
-                case messageId
                 case number
-                case versionId
+                case post
+                case version
             }
         }
         /// A phone's APNs token, so core can notify you: mentions, DMs and decisions.
@@ -28226,15 +28490,15 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Question/answeredAt`.
             internal var answeredAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Question/answeredBy`.
-            internal var answeredBy: Components.Schemas.MemberId?
+            internal var answeredBy: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/Question/id`.
-            internal var id: Components.Schemas.QuestionId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Question/kind`.
             internal var kind: Components.Schemas.QuestionKind?
             /// Where the session is: a signed answer names it.
             ///
             /// - Remark: Generated from `#/components/schemas/Question/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/Question/options`.
             internal var options: [Components.Schemas.QuestionOption]?
             /// The session's pane, like w1:p2: a signed answer names it.
@@ -28263,10 +28527,10 @@ extension Components {
             internal init(
                 answer: Swift.String? = nil,
                 answeredAt: Foundation.Date? = nil,
-                answeredBy: Components.Schemas.MemberId? = nil,
-                id: Components.Schemas.QuestionId? = nil,
+                answeredBy: Components.Schemas.MemberRef? = nil,
+                id: Swift.String? = nil,
                 kind: Components.Schemas.QuestionKind? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 options: [Components.Schemas.QuestionOption]? = nil,
                 pane: Swift.String? = nil,
                 state: Components.Schemas.QuestionState? = nil,
@@ -28294,23 +28558,6 @@ extension Components {
                 case pane
                 case state
                 case text
-            }
-        }
-        /// A question asked of a person.
-        ///
-        /// - Remark: Generated from `#/components/schemas/QuestionId`.
-        internal struct QuestionId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/QuestionId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `QuestionId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
             }
         }
         /// Known values: KIND_UNSPECIFIED, KIND_PERMISSION, KIND_QUESTION
@@ -28344,6 +28591,25 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case key
                 case label
+            }
+        }
+        /// A question asked of a person.
+        ///
+        /// - Remark: Generated from `#/components/schemas/QuestionRef`.
+        internal struct QuestionRef: Codable, Hashable, Sendable {
+            /// Core's id: q_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/QuestionRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `QuestionRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Core's id: q_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
             }
         }
         /// Known values: STATE_UNSPECIFIED, STATE_OPEN, STATE_ANSWERED, STATE_GONE
@@ -28385,7 +28651,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/RaiseNeedRecordRequest/title`.
             internal var title: Swift.String?
             /// - Remark: Generated from `#/components/schemas/RaiseNeedRecordRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `RaiseNeedRecordRequest`.
             ///
             /// - Parameters:
@@ -28407,7 +28673,7 @@ extension Components {
                 people: [Components.Schemas.MemberRef]? = nil,
                 state: Components.Schemas.NeedRecordState? = nil,
                 title: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.id = id
                 self.kind = kind
@@ -28442,7 +28708,7 @@ extension Components {
             /// Whose Needs you it's on.
             ///
             /// - Remark: Generated from `#/components/schemas/RaiseNeedRecordResponse/people`.
-            internal var people: [Components.Schemas.MemberId]?
+            internal var people: [Components.Schemas.MemberRef]?
             /// Creates a new `RaiseNeedRecordResponse`.
             ///
             /// - Parameters:
@@ -28452,7 +28718,7 @@ extension Components {
             internal init(
                 linked: Components.Schemas.Linked? = nil,
                 needRecord: Components.Schemas.NeedRecord? = nil,
-                people: [Components.Schemas.MemberId]? = nil
+                people: [Components.Schemas.MemberRef]? = nil
             ) {
                 self.linked = linked
                 self.needRecord = needRecord
@@ -28479,7 +28745,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/RankEpicRequest/epic`.
             internal var epic: Components.Schemas.EpicRef
             /// - Remark: Generated from `#/components/schemas/RankEpicRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `RankEpicRequest`.
             ///
             /// - Parameters:
@@ -28491,7 +28757,7 @@ extension Components {
                 after: Components.Schemas.EpicRef? = nil,
                 before: Components.Schemas.EpicRef? = nil,
                 epic: Components.Schemas.EpicRef,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.after = after
                 self.before = before
@@ -28535,17 +28801,17 @@ extension Components {
             /// Or just after this one.
             ///
             /// - Remark: Generated from `#/components/schemas/RankInitiativeRequest/after`.
-            internal var after: Components.Schemas.InitiativeId?
+            internal var after: Components.Schemas.InitiativeRef?
             /// Put it just before this one.
             ///
             /// - Remark: Generated from `#/components/schemas/RankInitiativeRequest/before`.
-            internal var before: Components.Schemas.InitiativeId?
+            internal var before: Components.Schemas.InitiativeRef?
             /// The initiative: its id.
             ///
             /// - Remark: Generated from `#/components/schemas/RankInitiativeRequest/initiative`.
-            internal var initiative: Components.Schemas.InitiativeId
+            internal var initiative: Components.Schemas.InitiativeRef
             /// - Remark: Generated from `#/components/schemas/RankInitiativeRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `RankInitiativeRequest`.
             ///
             /// - Parameters:
@@ -28554,10 +28820,10 @@ extension Components {
             ///   - initiative: The initiative: its id.
             ///   - workspace:
             internal init(
-                after: Components.Schemas.InitiativeId? = nil,
-                before: Components.Schemas.InitiativeId? = nil,
-                initiative: Components.Schemas.InitiativeId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                after: Components.Schemas.InitiativeRef? = nil,
+                before: Components.Schemas.InitiativeRef? = nil,
+                initiative: Components.Schemas.InitiativeRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.after = after
                 self.before = before
@@ -28611,7 +28877,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/RankProjectRequest/project`.
             internal var project: Components.Schemas.ProjectRef
             /// - Remark: Generated from `#/components/schemas/RankProjectRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `RankProjectRequest`.
             ///
             /// - Parameters:
@@ -28623,7 +28889,7 @@ extension Components {
                 after: Components.Schemas.ProjectRef? = nil,
                 before: Components.Schemas.ProjectRef? = nil,
                 project: Components.Schemas.ProjectRef,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.after = after
                 self.before = before
@@ -28677,7 +28943,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/RankTaskRequest/task`.
             internal var task: Components.Schemas.TaskRef
             /// - Remark: Generated from `#/components/schemas/RankTaskRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `RankTaskRequest`.
             ///
             /// - Parameters:
@@ -28689,7 +28955,7 @@ extension Components {
                 after: Components.Schemas.TaskRef? = nil,
                 before: Components.Schemas.TaskRef? = nil,
                 task: Components.Schemas.TaskRef,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.after = after
                 self.before = before
@@ -28735,7 +29001,7 @@ extension Components {
             /// first first
             ///
             /// - Remark: Generated from `#/components/schemas/Reaction/by`.
-            internal var by: [Components.Schemas.MemberId]?
+            internal var by: [Components.Schemas.MemberRef]?
             /// - Remark: Generated from `#/components/schemas/Reaction/emoji`.
             internal var emoji: Swift.String?
             /// Creates a new `Reaction`.
@@ -28744,7 +29010,7 @@ extension Components {
             ///   - by: first first
             ///   - emoji:
             internal init(
-                by: [Components.Schemas.MemberId]? = nil,
+                by: [Components.Schemas.MemberRef]? = nil,
                 emoji: Swift.String? = nil
             ) {
                 self.by = by
@@ -28852,7 +29118,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/RecallMemoriesRequest/scope`.
             internal var scope: Components.Schemas.RecallScope?
             /// - Remark: Generated from `#/components/schemas/RecallMemoriesRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `RecallMemoriesRequest`.
             ///
             /// - Parameters:
@@ -28864,7 +29130,7 @@ extension Components {
                 limit: Swift.Int32? = nil,
                 query: Swift.String? = nil,
                 scope: Components.Schemas.RecallScope? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.limit = limit
                 self.query = query
@@ -28928,19 +29194,19 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/RecallNote/about`.
             internal var about: Swift.String?
             /// - Remark: Generated from `#/components/schemas/RecallNote/id`.
-            internal var id: Components.Schemas.MemoryId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/RecallNote/kind`.
             internal var kind: Components.Schemas.RecallNoteKind?
             /// The posts it comes from.
             ///
             /// - Remark: Generated from `#/components/schemas/RecallNote/posts`.
-            internal var posts: [Components.Schemas.PostId]?
+            internal var posts: [Components.Schemas.PostRef]?
             /// - Remark: Generated from `#/components/schemas/RecallNote/score`.
             internal var score: Swift.Double?
             /// - Remark: Generated from `#/components/schemas/RecallNote/text`.
             internal var text: Swift.String?
             /// - Remark: Generated from `#/components/schemas/RecallNote/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// - Remark: Generated from `#/components/schemas/RecallNote/updatedAt`.
             internal var updatedAt: Foundation.Date?
             /// Creates a new `RecallNote`.
@@ -28956,12 +29222,12 @@ extension Components {
             ///   - updatedAt:
             internal init(
                 about: Swift.String? = nil,
-                id: Components.Schemas.MemoryId? = nil,
+                id: Swift.String? = nil,
                 kind: Components.Schemas.RecallNoteKind? = nil,
-                posts: [Components.Schemas.PostId]? = nil,
+                posts: [Components.Schemas.PostRef]? = nil,
                 score: Swift.Double? = nil,
                 text: Swift.String? = nil,
-                thread: Components.Schemas.ThreadId? = nil,
+                thread: Components.Schemas.ThreadRef? = nil,
                 updatedAt: Foundation.Date? = nil
             ) {
                 self.about = about
@@ -28995,17 +29261,17 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/RecallPost/after`.
             internal var after: [Components.Schemas.NearPost]?
             /// - Remark: Generated from `#/components/schemas/RecallPost/author`.
-            internal var author: Components.Schemas.MemberId?
+            internal var author: Components.Schemas.MemberRef?
             /// The posts just before and after it in its thread.
             ///
             /// - Remark: Generated from `#/components/schemas/RecallPost/before`.
             internal var before: [Components.Schemas.NearPost]?
             /// - Remark: Generated from `#/components/schemas/RecallPost/channel`.
-            internal var channel: Components.Schemas.ChannelId?
+            internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/RecallPost/createdAt`.
             internal var createdAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/RecallPost/id`.
-            internal var id: Components.Schemas.PostId?
+            internal var id: Swift.String?
             /// Your memories that cite it.
             ///
             /// - Remark: Generated from `#/components/schemas/RecallPost/memories`.
@@ -29015,7 +29281,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/RecallPost/text`.
             internal var text: Swift.String?
             /// - Remark: Generated from `#/components/schemas/RecallPost/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `RecallPost`.
             ///
             /// - Parameters:
@@ -29030,14 +29296,14 @@ extension Components {
             ///   - thread:
             internal init(
                 after: [Components.Schemas.NearPost]? = nil,
-                author: Components.Schemas.MemberId? = nil,
+                author: Components.Schemas.MemberRef? = nil,
                 before: [Components.Schemas.NearPost]? = nil,
-                channel: Components.Schemas.ChannelId? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 createdAt: Foundation.Date? = nil,
-                id: Components.Schemas.PostId? = nil,
+                id: Swift.String? = nil,
                 memories: [Components.Schemas.RecallPostCiting]? = nil,
                 text: Swift.String? = nil,
-                thread: Components.Schemas.ThreadId? = nil
+                thread: Components.Schemas.ThreadRef? = nil
             ) {
                 self.after = after
                 self.author = author
@@ -29066,7 +29332,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/RecallPostCiting`.
         internal struct RecallPostCiting: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/RecallPostCiting/id`.
-            internal var id: Components.Schemas.MemoryId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/RecallPostCiting/kind`.
             internal var kind: Components.Schemas.MemoryKind?
             /// - Remark: Generated from `#/components/schemas/RecallPostCiting/text`.
@@ -29078,7 +29344,7 @@ extension Components {
             ///   - kind:
             ///   - text:
             internal init(
-                id: Components.Schemas.MemoryId? = nil,
+                id: Swift.String? = nil,
                 kind: Components.Schemas.MemoryKind? = nil,
                 text: Swift.String? = nil
             ) {
@@ -29113,7 +29379,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/RecordTimingsRequest/items`.
             internal var items: [Components.Schemas.RecordTimingsRequestItem]?
             /// - Remark: Generated from `#/components/schemas/RecordTimingsRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `RecordTimingsRequest`.
             ///
             /// - Parameters:
@@ -29127,7 +29393,7 @@ extension Components {
                 build: Swift.String? = nil,
                 device: Swift.String? = nil,
                 items: [Components.Schemas.RecordTimingsRequestItem]? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.app = app
                 self.build = build
@@ -29203,7 +29469,7 @@ extension Components {
             /// The machine whose node runs it.
             ///
             /// - Remark: Generated from `#/components/schemas/RegisterAgentRequest/machine`.
-            internal var machine: Components.Schemas.MachineId
+            internal var machine: Components.Schemas.MachineRef
             /// The model it runs on.
             ///
             /// - Remark: Generated from `#/components/schemas/RegisterAgentRequest/model`.
@@ -29217,7 +29483,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/RegisterAgentRequest/sessionId`.
             internal var sessionId: Swift.String?
             /// - Remark: Generated from `#/components/schemas/RegisterAgentRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `RegisterAgentRequest`.
             ///
             /// - Parameters:
@@ -29233,11 +29499,11 @@ extension Components {
                 agent: Components.Schemas.MemberRef,
                 client: Components.Schemas.Client? = nil,
                 folder: Swift.String? = nil,
-                machine: Components.Schemas.MachineId,
+                machine: Components.Schemas.MachineRef,
                 model: Swift.String? = nil,
                 resident: Swift.Bool? = nil,
                 sessionId: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.agent = agent
                 self.client = client
@@ -29289,7 +29555,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/RegisterRelaysRequest/endpointId`.
             internal var endpointId: Swift.String
             /// - Remark: Generated from `#/components/schemas/RegisterRelaysRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `RegisterRelaysRequest`.
             ///
             /// - Parameters:
@@ -29297,7 +29563,7 @@ extension Components {
             ///   - workspace:
             internal init(
                 endpointId: Swift.String,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.endpointId = endpointId
                 self.workspace = workspace
@@ -29327,17 +29593,17 @@ extension Components {
             /// The machine.
             ///
             /// - Remark: Generated from `#/components/schemas/RejectMachineRequest/machine`.
-            internal var machine: Components.Schemas.MachineId
+            internal var machine: Components.Schemas.MachineRef
             /// - Remark: Generated from `#/components/schemas/RejectMachineRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `RejectMachineRequest`.
             ///
             /// - Parameters:
             ///   - machine: The machine.
             ///   - workspace:
             internal init(
-                machine: Components.Schemas.MachineId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                machine: Components.Schemas.MachineRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.machine = machine
                 self.workspace = workspace
@@ -29364,7 +29630,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/RejectWorkflowRequest/workflow`.
             internal var workflow: Components.Schemas.WorkflowRef
             /// - Remark: Generated from `#/components/schemas/RejectWorkflowRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `RejectWorkflowRequest`.
             ///
             /// - Parameters:
@@ -29376,7 +29642,7 @@ extension Components {
                 revision: Swift.Int32? = nil,
                 why: Swift.String? = nil,
                 workflow: Components.Schemas.WorkflowRef,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.revision = revision
                 self.why = why
@@ -29412,7 +29678,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/RekeyWorkflowRequest/workflow`.
             internal var workflow: Components.Schemas.WorkflowRef
             /// - Remark: Generated from `#/components/schemas/RekeyWorkflowRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `RekeyWorkflowRequest`.
             ///
             /// - Parameters:
@@ -29420,7 +29686,7 @@ extension Components {
             ///   - workspace:
             internal init(
                 workflow: Components.Schemas.WorkflowRef,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.workflow = workflow
                 self.workspace = workspace
@@ -29476,25 +29742,25 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/RenameAgentParams`.
         internal struct RenameAgentParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RenameAgentParams/agent`.
+            internal var agent: Components.Schemas.MemberRef
             /// - Remark: Generated from `#/components/schemas/RenameAgentParams/new`.
             internal var new: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/RenameAgentParams/old`.
-            internal var old: Swift.String?
             /// Creates a new `RenameAgentParams`.
             ///
             /// - Parameters:
+            ///   - agent:
             ///   - new:
-            ///   - old:
             internal init(
-                new: Swift.String? = nil,
-                old: Swift.String? = nil
+                agent: Components.Schemas.MemberRef,
+                new: Swift.String? = nil
             ) {
+                self.agent = agent
                 self.new = new
-                self.old = old
             }
             internal enum CodingKeys: String, CodingKey {
+                case agent
                 case new
-                case old
             }
         }
         /// - Remark: Generated from `#/components/schemas/RenameGithubRepoRequest`.
@@ -29508,7 +29774,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/RenameGithubRepoRequest/toRepo`.
             internal var toRepo: Swift.String?
             /// - Remark: Generated from `#/components/schemas/RenameGithubRepoRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `RenameGithubRepoRequest`.
             ///
             /// - Parameters:
@@ -29518,7 +29784,7 @@ extension Components {
             internal init(
                 fromRepo: Swift.String? = nil,
                 toRepo: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.fromRepo = fromRepo
                 self.toRepo = toRepo
@@ -29609,9 +29875,9 @@ extension Components {
             /// The render that was split.
             ///
             /// - Remark: Generated from `#/components/schemas/RenderJoinParams/render`.
-            internal var render: Components.Schemas.JobId
-            /// - Remark: Generated from `#/components/schemas/RenderJoinParams/threadId`.
-            internal var threadId: Components.Schemas.ThreadId?
+            internal var render: Components.Schemas.JobRef
+            /// - Remark: Generated from `#/components/schemas/RenderJoinParams/thread`.
+            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `RenderJoinParams`.
             ///
             /// - Parameters:
@@ -29620,21 +29886,21 @@ extension Components {
             ///   - name:
             ///   - parts:
             ///   - render: The render that was split.
-            ///   - threadId:
+            ///   - thread:
             internal init(
                 file: Swift.String? = nil,
                 kind: Swift.String? = nil,
                 name: Swift.String? = nil,
                 parts: [Components.Schemas.RenderJoinParamsPart],
-                render: Components.Schemas.JobId,
-                threadId: Components.Schemas.ThreadId? = nil
+                render: Components.Schemas.JobRef,
+                thread: Components.Schemas.ThreadRef? = nil
             ) {
                 self.file = file
                 self.kind = kind
                 self.name = name
                 self.parts = parts
                 self.render = render
-                self.threadId = threadId
+                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
                 case file
@@ -29642,7 +29908,7 @@ extension Components {
                 case name
                 case parts
                 case render
-                case threadId
+                case thread
             }
         }
         /// - Remark: Generated from `#/components/schemas/RenderJoinParamsPart`.
@@ -29656,7 +29922,7 @@ extension Components {
             /// The node that rendered it.
             ///
             /// - Remark: Generated from `#/components/schemas/RenderJoinParamsPart/machine`.
-            internal var machine: Swift.String?
+            internal var machine: Components.Schemas.MachineRef?
             /// Where to fetch it: a signed path on core.
             ///
             /// - Remark: Generated from `#/components/schemas/RenderJoinParamsPart/url`.
@@ -29671,7 +29937,7 @@ extension Components {
             internal init(
                 folder: OpenAPIRuntime.OpenAPIValueContainer? = nil,
                 frames: Swift.String? = nil,
-                machine: Swift.String? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 url: Swift.String? = nil
             ) {
                 self.folder = folder
@@ -29688,43 +29954,43 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/RenderJoinResult`.
         internal struct RenderJoinResult: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/RenderJoinResult/assetId`.
-            internal var assetId: Components.Schemas.FileId?
             /// - Remark: Generated from `#/components/schemas/RenderJoinResult/deduped`.
             internal var deduped: Swift.Bool?
-            /// - Remark: Generated from `#/components/schemas/RenderJoinResult/messageId`.
-            internal var messageId: Components.Schemas.PostId?
+            /// - Remark: Generated from `#/components/schemas/RenderJoinResult/file`.
+            internal var file: Components.Schemas.FileRef?
             /// - Remark: Generated from `#/components/schemas/RenderJoinResult/number`.
             internal var number: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/RenderJoinResult/versionId`.
-            internal var versionId: Components.Schemas.FileVersionId?
+            /// - Remark: Generated from `#/components/schemas/RenderJoinResult/post`.
+            internal var post: Components.Schemas.PostRef?
+            /// - Remark: Generated from `#/components/schemas/RenderJoinResult/version`.
+            internal var version: Components.Schemas.FileVersionRef?
             /// Creates a new `RenderJoinResult`.
             ///
             /// - Parameters:
-            ///   - assetId:
             ///   - deduped:
-            ///   - messageId:
+            ///   - file:
             ///   - number:
-            ///   - versionId:
+            ///   - post:
+            ///   - version:
             internal init(
-                assetId: Components.Schemas.FileId? = nil,
                 deduped: Swift.Bool? = nil,
-                messageId: Components.Schemas.PostId? = nil,
+                file: Components.Schemas.FileRef? = nil,
                 number: Swift.String? = nil,
-                versionId: Components.Schemas.FileVersionId? = nil
+                post: Components.Schemas.PostRef? = nil,
+                version: Components.Schemas.FileVersionRef? = nil
             ) {
-                self.assetId = assetId
                 self.deduped = deduped
-                self.messageId = messageId
+                self.file = file
                 self.number = number
-                self.versionId = versionId
+                self.post = post
+                self.version = version
             }
             internal enum CodingKeys: String, CodingKey {
-                case assetId
                 case deduped
-                case messageId
+                case file
                 case number
-                case versionId
+                case post
+                case version
             }
         }
         /// - Remark: Generated from `#/components/schemas/Rendition`.
@@ -29815,7 +30081,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/RenditionHeld`.
         internal struct RenditionHeld: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/RenditionHeld/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/RenditionHeld/path`.
             internal var path: Swift.String?
             /// Creates a new `RenditionHeld`.
@@ -29824,7 +30090,7 @@ extension Components {
             ///   - machine:
             ///   - path:
             internal init(
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 path: Swift.String? = nil
             ) {
                 self.machine = machine
@@ -29871,13 +30137,13 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/ReportCallRequest`.
         internal struct ReportCallRequest: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ReportCallRequest/call`.
-            internal var call: Components.Schemas.CallId
+            internal var call: Components.Schemas.CallRef
             /// Everyone in the call now: core replaces its members with these.
             ///
             /// - Remark: Generated from `#/components/schemas/ReportCallRequest/members`.
             internal var members: [Components.Schemas.CallMember]?
             /// - Remark: Generated from `#/components/schemas/ReportCallRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `ReportCallRequest`.
             ///
             /// - Parameters:
@@ -29885,9 +30151,9 @@ extension Components {
             ///   - members: Everyone in the call now: core replaces its members with these.
             ///   - workspace:
             internal init(
-                call: Components.Schemas.CallId,
+                call: Components.Schemas.CallRef,
                 members: [Components.Schemas.CallMember]? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.call = call
                 self.members = members
@@ -29917,7 +30183,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/ReportCallShareRequest`.
         internal struct ReportCallShareRequest: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ReportCallShareRequest/call`.
-            internal var call: Components.Schemas.CallId
+            internal var call: Components.Schemas.CallRef
             /// The node ended it: no frame within 15 s of call.share, or its device stopped sending.
             ///
             /// - Remark: Generated from `#/components/schemas/ReportCallShareRequest/ended`.
@@ -29927,9 +30193,9 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/ReportCallShareRequest/liveAt`.
             internal var liveAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/ReportCallShareRequest/share`.
-            internal var share: Components.Schemas.CallShareId
+            internal var share: Components.Schemas.CallShareRef
             /// - Remark: Generated from `#/components/schemas/ReportCallShareRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `ReportCallShareRequest`.
             ///
             /// - Parameters:
@@ -29939,11 +30205,11 @@ extension Components {
             ///   - share:
             ///   - workspace:
             internal init(
-                call: Components.Schemas.CallId,
+                call: Components.Schemas.CallRef,
                 ended: Swift.Bool? = nil,
                 liveAt: Foundation.Date? = nil,
-                share: Components.Schemas.CallShareId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                share: Components.Schemas.CallShareRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.call = call
                 self.ended = ended
@@ -29979,24 +30245,24 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/RescanParams`.
         internal struct RescanParams: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/RescanParams/by`.
-            internal var by: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/RescanParams/requestId`.
-            internal var requestId: Components.Schemas.JobId?
+            internal var by: Components.Schemas.MemberRef?
+            /// - Remark: Generated from `#/components/schemas/RescanParams/job`.
+            internal var job: Components.Schemas.JobRef?
             /// Creates a new `RescanParams`.
             ///
             /// - Parameters:
             ///   - by:
-            ///   - requestId:
+            ///   - job:
             internal init(
-                by: Swift.String? = nil,
-                requestId: Components.Schemas.JobId? = nil
+                by: Components.Schemas.MemberRef? = nil,
+                job: Components.Schemas.JobRef? = nil
             ) {
                 self.by = by
-                self.requestId = requestId
+                self.job = job
             }
             internal enum CodingKeys: String, CodingKey {
                 case by
-                case requestId
+                case job
             }
         }
         /// - Remark: Generated from `#/components/schemas/RescanResult`.
@@ -30019,17 +30285,17 @@ extension Components {
             /// The channel.
             ///
             /// - Remark: Generated from `#/components/schemas/RestoreChannelRequest/channel`.
-            internal var channel: Components.Schemas.ChannelId
+            internal var channel: Components.Schemas.ChannelRef
             /// - Remark: Generated from `#/components/schemas/RestoreChannelRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `RestoreChannelRequest`.
             ///
             /// - Parameters:
             ///   - channel: The channel.
             ///   - workspace:
             internal init(
-                channel: Components.Schemas.ChannelId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                channel: Components.Schemas.ChannelRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.channel = channel
                 self.workspace = workspace
@@ -30071,7 +30337,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/RestoreProjectRequest/project`.
             internal var project: Components.Schemas.ProjectRef
             /// - Remark: Generated from `#/components/schemas/RestoreProjectRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `RestoreProjectRequest`.
             ///
             /// - Parameters:
@@ -30079,7 +30345,7 @@ extension Components {
             ///   - workspace:
             internal init(
                 project: Components.Schemas.ProjectRef,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.project = project
                 self.workspace = workspace
@@ -30119,17 +30385,17 @@ extension Components {
             /// The thread.
             ///
             /// - Remark: Generated from `#/components/schemas/RestoreThreadRequest/thread`.
-            internal var thread: Components.Schemas.ThreadId
+            internal var thread: Components.Schemas.ThreadRef
             /// - Remark: Generated from `#/components/schemas/RestoreThreadRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `RestoreThreadRequest`.
             ///
             /// - Parameters:
             ///   - thread: The thread.
             ///   - workspace:
             internal init(
-                thread: Components.Schemas.ThreadId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                thread: Components.Schemas.ThreadRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.thread = thread
                 self.workspace = workspace
@@ -30171,7 +30437,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/RestoreWorkflowRequest/workflow`.
             internal var workflow: Components.Schemas.WorkflowRef
             /// - Remark: Generated from `#/components/schemas/RestoreWorkflowRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `RestoreWorkflowRequest`.
             ///
             /// - Parameters:
@@ -30179,7 +30445,7 @@ extension Components {
             ///   - workspace:
             internal init(
                 workflow: Components.Schemas.WorkflowRef,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.workflow = workflow
                 self.workspace = workspace
@@ -30206,26 +30472,26 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/RevealSecretRequest`.
         internal struct RevealSecretRequest: Codable, Hashable, Sendable {
-            /// The item: its name.
+            /// The item.
             ///
             /// - Remark: Generated from `#/components/schemas/RevealSecretRequest/secret`.
-            internal var secret: Swift.String?
+            internal var secret: Components.Schemas.SecretRef
             /// Signed by one of your devices that's in: op "secret.reveal", with ws, name and to (base64 of the app's 32-byte X25519 key to seal it to).
             ///
             /// - Remark: Generated from `#/components/schemas/RevealSecretRequest/signed`.
             internal var signed: Components.Schemas.Signed
             /// - Remark: Generated from `#/components/schemas/RevealSecretRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `RevealSecretRequest`.
             ///
             /// - Parameters:
-            ///   - secret: The item: its name.
+            ///   - secret: The item.
             ///   - signed: Signed by one of your devices that's in: op "secret.reveal", with ws, name and to (base64 of the app's 32-byte X25519 key to seal it to).
             ///   - workspace:
             internal init(
-                secret: Swift.String? = nil,
+                secret: Components.Schemas.SecretRef,
                 signed: Components.Schemas.Signed,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.secret = secret
                 self.signed = signed
@@ -30242,7 +30508,7 @@ extension Components {
             /// The machine whose node opened it.
             ///
             /// - Remark: Generated from `#/components/schemas/RevealSecretResponse/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// The value sealed to `to` by the node, as it sent it: only the app opens it.
             ///
             /// - Remark: Generated from `#/components/schemas/RevealSecretResponse/sealed`.
@@ -30253,7 +30519,7 @@ extension Components {
             ///   - machine: The machine whose node opened it.
             ///   - sealed: The value sealed to `to` by the node, as it sent it: only the app opens it.
             internal init(
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 sealed: Swift.String? = nil
             ) {
                 self.machine = machine
@@ -30275,7 +30541,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/RevokeAgentExtensionRequest/name`.
             internal var name: Swift.String?
             /// - Remark: Generated from `#/components/schemas/RevokeAgentExtensionRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `RevokeAgentExtensionRequest`.
             ///
             /// - Parameters:
@@ -30285,7 +30551,7 @@ extension Components {
             internal init(
                 agent: Components.Schemas.MemberRef,
                 name: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.agent = agent
                 self.name = name
@@ -30326,22 +30592,22 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/RevokeSecretRequest/member`.
             internal var member: Components.Schemas.MemberRef?
-            /// The item: its name.
+            /// The item.
             ///
             /// - Remark: Generated from `#/components/schemas/RevokeSecretRequest/secret`.
-            internal var secret: Swift.String?
+            internal var secret: Components.Schemas.SecretRef
             /// - Remark: Generated from `#/components/schemas/RevokeSecretRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `RevokeSecretRequest`.
             ///
             /// - Parameters:
             ///   - member: Only this member's access, by id or handle; unset: the whole item.
-            ///   - secret: The item: its name.
+            ///   - secret: The item.
             ///   - workspace:
             internal init(
                 member: Components.Schemas.MemberRef? = nil,
-                secret: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                secret: Components.Schemas.SecretRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.member = member
                 self.secret = secret
@@ -30379,11 +30645,11 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Run/activity`.
             internal var activity: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Run/agent`.
-            internal var agent: Components.Schemas.MemberId?
+            internal var agent: Components.Schemas.MemberRef?
             /// Where it was woken.
             ///
             /// - Remark: Generated from `#/components/schemas/Run/channel`.
-            internal var channel: Components.Schemas.ChannelId?
+            internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/Run/costUsd`.
             internal var costUsd: Swift.Double?
             /// - Remark: Generated from `#/components/schemas/Run/error`.
@@ -30391,7 +30657,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Run/finishedAt`.
             internal var finishedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Run/id`.
-            internal var id: Components.Schemas.RunId?
+            internal var id: Swift.String?
             /// The project item it's working on, when there's one.
             ///
             /// - Remark: Generated from `#/components/schemas/Run/item`.
@@ -30407,11 +30673,11 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Run/summary`.
             internal var summary: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Run/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// The post that woke it.
             ///
             /// - Remark: Generated from `#/components/schemas/Run/trigger`.
-            internal var trigger: Components.Schemas.PostId?
+            internal var trigger: Components.Schemas.PostRef?
             /// Creates a new `Run`.
             ///
             /// - Parameters:
@@ -30431,19 +30697,19 @@ extension Components {
             ///   - trigger: The post that woke it.
             internal init(
                 activity: Swift.String? = nil,
-                agent: Components.Schemas.MemberId? = nil,
-                channel: Components.Schemas.ChannelId? = nil,
+                agent: Components.Schemas.MemberRef? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 costUsd: Swift.Double? = nil,
                 error: Swift.String? = nil,
                 finishedAt: Foundation.Date? = nil,
-                id: Components.Schemas.RunId? = nil,
+                id: Swift.String? = nil,
                 item: Components.Schemas.RunItem? = nil,
                 startedAt: Foundation.Date? = nil,
                 state: Components.Schemas.RunState? = nil,
                 steps: Swift.Int32? = nil,
                 summary: Swift.String? = nil,
-                thread: Components.Schemas.ThreadId? = nil,
-                trigger: Components.Schemas.PostId? = nil
+                thread: Components.Schemas.ThreadRef? = nil,
+                trigger: Components.Schemas.PostRef? = nil
             ) {
                 self.activity = activity
                 self.agent = agent
@@ -30523,9 +30789,9 @@ extension Components {
             /// The thread it's run in: needed by one that acts in a thread.
             ///
             /// - Remark: Generated from `#/components/schemas/RunCommandRequest/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// - Remark: Generated from `#/components/schemas/RunCommandRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `RunCommandRequest`.
             ///
             /// - Parameters:
@@ -30536,8 +30802,8 @@ extension Components {
             internal init(
                 args: Swift.String? = nil,
                 command: Swift.String? = nil,
-                thread: Components.Schemas.ThreadId? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                thread: Components.Schemas.ThreadRef? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.args = args
                 self.command = command
@@ -30556,7 +30822,7 @@ extension Components {
             /// The post it made in the thread, if it did.
             ///
             /// - Remark: Generated from `#/components/schemas/RunCommandResponse/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// For whoever ran it only: it can hold a new token or a pairing link, so show it once.
             ///
             /// - Remark: Generated from `#/components/schemas/RunCommandResponse/reply`.
@@ -30572,7 +30838,7 @@ extension Components {
             ///   - reply: For whoever ran it only: it can hold a new token or a pairing link, so show it once.
             ///   - setup: A /spawn from a profile whose dependencies need setting up: the setup card it waits on, and whose it is.
             internal init(
-                post: Components.Schemas.PostId? = nil,
+                post: Components.Schemas.PostRef? = nil,
                 reply: Swift.String? = nil,
                 setup: Components.Schemas.RunCommandResponseSetup? = nil
             ) {
@@ -30589,17 +30855,17 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/RunCommandResponseSetup`.
         internal struct RunCommandResponseSetup: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/RunCommandResponseSetup/approval`.
-            internal var approval: Components.Schemas.ApprovalId?
+            internal var approval: Components.Schemas.ApprovalRef?
             /// - Remark: Generated from `#/components/schemas/RunCommandResponseSetup/decides`.
-            internal var decides: [Components.Schemas.MemberId]?
+            internal var decides: [Components.Schemas.MemberRef]?
             /// Creates a new `RunCommandResponseSetup`.
             ///
             /// - Parameters:
             ///   - approval:
             ///   - decides:
             internal init(
-                approval: Components.Schemas.ApprovalId? = nil,
-                decides: [Components.Schemas.MemberId]? = nil
+                approval: Components.Schemas.ApprovalRef? = nil,
+                decides: [Components.Schemas.MemberRef]? = nil
             ) {
                 self.approval = approval
                 self.decides = decides
@@ -30646,7 +30912,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/RunEvent/request`.
             internal var request: Swift.String?
             /// - Remark: Generated from `#/components/schemas/RunEvent/run`.
-            internal var run: Components.Schemas.RunId?
+            internal var run: Components.Schemas.RunRef?
             /// Its place in the run, from 0 with no gaps.
             ///
             /// - Remark: Generated from `#/components/schemas/RunEvent/seq`.
@@ -30663,7 +30929,7 @@ extension Components {
             internal var tokensIn: Swift.String?
             /// - Remark: Generated from `#/components/schemas/RunEvent/tokensOut`.
             internal var tokensOut: Swift.String?
-            /// A tool call's and its result's: the tool's name, and the id that pairs them.
+            /// A tool call's and its result's: the tool's name, and the id that pairs them. `call` and `parent_call` are the client's own tool-call ids (toolu_…), not a Pointman call (CallRef).
             ///
             /// - Remark: Generated from `#/components/schemas/RunEvent/tool`.
             internal var tool: Swift.String?
@@ -30690,7 +30956,7 @@ extension Components {
             ///   - tokensCached:
             ///   - tokensIn: Tokens: a turn's end has its totals and cost; text, thinking and a tool call have the usage of the model call they came from (the same on each of that call's events: count it once per `request`). In is new input plus what it wrote to the cache; cached is what it read back from it.
             ///   - tokensOut:
-            ///   - tool: A tool call's and its result's: the tool's name, and the id that pairs them.
+            ///   - tool: A tool call's and its result's: the tool's name, and the id that pairs them. `call` and `parent_call` are the client's own tool-call ids (toolu_…), not a Pointman call (CallRef).
             ///   - withheld: Its words are kept from you: `text` is unset. A run's words (its prompt, text, thinking, tool inputs and results) are for the person whose agent it is and the workspace's owners and admins, since a run in a public thread can read a DM or a private channel. Everyone else who sees its thread gets the rest: kinds, tools, timings, tokens, cost.
             internal init(
                 at: Foundation.Date? = nil,
@@ -30703,7 +30969,7 @@ extension Components {
                 ms: Swift.String? = nil,
                 parentCall: Swift.String? = nil,
                 request: Swift.String? = nil,
-                run: Components.Schemas.RunId? = nil,
+                run: Components.Schemas.RunRef? = nil,
                 seq: Swift.String? = nil,
                 text: Swift.String? = nil,
                 tokensCached: Swift.String? = nil,
@@ -30756,21 +31022,6 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/RunEventKind`.
         internal typealias RunEventKind = Swift.String
-        /// - Remark: Generated from `#/components/schemas/RunId`.
-        internal struct RunId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/RunId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `RunId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
-            }
-        }
         /// The project item a run or session is on, and how core knows (its summary is in the answer's linked).
         ///
         /// - Remark: Generated from `#/components/schemas/RunItem`.
@@ -30811,7 +31062,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/RunLog/bytes`.
             internal var bytes: Swift.String?
             /// - Remark: Generated from `#/components/schemas/RunLog/run`.
-            internal var run: Components.Schemas.RunId?
+            internal var run: Components.Schemas.RunRef?
             /// - Remark: Generated from `#/components/schemas/RunLog/sha256`.
             internal var sha256: Swift.String?
             /// Creates a new `RunLog`.
@@ -30824,7 +31075,7 @@ extension Components {
             internal init(
                 attachedAt: Foundation.Date? = nil,
                 bytes: Swift.String? = nil,
-                run: Components.Schemas.RunId? = nil,
+                run: Components.Schemas.RunRef? = nil,
                 sha256: Swift.String? = nil
             ) {
                 self.attachedAt = attachedAt
@@ -30837,6 +31088,25 @@ extension Components {
                 case bytes
                 case run
                 case sha256
+            }
+        }
+        /// An agent's run (a workflow's is WorkflowRunRef).
+        ///
+        /// - Remark: Generated from `#/components/schemas/RunRef`.
+        internal struct RunRef: Codable, Hashable, Sendable {
+            /// Core's id: run_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `RunRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Core's id: run_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
             }
         }
         /// Known values: STATE_UNSPECIFIED, STATE_RUNNING, STATE_CANCELLING, STATE_DONE, STATE_FAILED, STATE_CANCELLED
@@ -30852,17 +31122,17 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/RunSummary/activity`.
             internal var activity: Swift.String?
             /// - Remark: Generated from `#/components/schemas/RunSummary/agent`.
-            internal var agent: Components.Schemas.MemberId?
+            internal var agent: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/RunSummary/finishedAt`.
             internal var finishedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/RunSummary/id`.
-            internal var id: Components.Schemas.RunId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/RunSummary/startedAt`.
             internal var startedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/RunSummary/state`.
             internal var state: Components.Schemas.RunState?
             /// - Remark: Generated from `#/components/schemas/RunSummary/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `RunSummary`.
             ///
             /// - Parameters:
@@ -30875,12 +31145,12 @@ extension Components {
             ///   - thread:
             internal init(
                 activity: Swift.String? = nil,
-                agent: Components.Schemas.MemberId? = nil,
+                agent: Components.Schemas.MemberRef? = nil,
                 finishedAt: Foundation.Date? = nil,
-                id: Components.Schemas.RunId? = nil,
+                id: Swift.String? = nil,
                 startedAt: Foundation.Date? = nil,
                 state: Components.Schemas.RunState? = nil,
-                thread: Components.Schemas.ThreadId? = nil
+                thread: Components.Schemas.ThreadRef? = nil
             ) {
                 self.activity = activity
                 self.agent = agent
@@ -30923,7 +31193,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/SaveWorkflowRequest/workflow`.
             internal var workflow: Components.Schemas.WorkflowRef
             /// - Remark: Generated from `#/components/schemas/SaveWorkflowRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `SaveWorkflowRequest`.
             ///
             /// - Parameters:
@@ -30939,7 +31209,7 @@ extension Components {
                 steps: Components.Schemas.WorkflowSteps? = nil,
                 text: Swift.String? = nil,
                 workflow: Components.Schemas.WorkflowRef,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.dryRun = dryRun
                 self.revision = revision
@@ -31013,7 +31283,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/Seal`.
         internal struct Seal: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Seal/machine`.
-            internal var machine: Components.Schemas.MachineId
+            internal var machine: Components.Schemas.MachineRef
             /// - Remark: Generated from `#/components/schemas/Seal/sealed`.
             internal var sealed: Swift.String?
             /// Creates a new `Seal`.
@@ -31022,7 +31292,7 @@ extension Components {
             ///   - machine:
             ///   - sealed:
             internal init(
-                machine: Components.Schemas.MachineId,
+                machine: Components.Schemas.MachineRef,
                 sealed: Swift.String? = nil
             ) {
                 self.machine = machine
@@ -31039,28 +31309,28 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SealSecretVersionRequest/seals`.
             internal var seals: [Components.Schemas.Seal]
-            /// The item: its name.
+            /// The item.
             ///
             /// - Remark: Generated from `#/components/schemas/SealSecretVersionRequest/secret`.
-            internal var secret: Swift.String?
+            internal var secret: Components.Schemas.SecretRef
             /// The version: the id CreateSecretVersion gave.
             ///
             /// - Remark: Generated from `#/components/schemas/SealSecretVersionRequest/secretVersion`.
-            internal var secretVersion: Components.Schemas.SecretId
+            internal var secretVersion: Components.Schemas.SecretVersionRef
             /// - Remark: Generated from `#/components/schemas/SealSecretVersionRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `SealSecretVersionRequest`.
             ///
             /// - Parameters:
             ///   - seals: A sealed copy for each machine it was to be sealed to.
-            ///   - secret: The item: its name.
+            ///   - secret: The item.
             ///   - secretVersion: The version: the id CreateSecretVersion gave.
             ///   - workspace:
             internal init(
                 seals: [Components.Schemas.Seal],
-                secret: Swift.String? = nil,
-                secretVersion: Components.Schemas.SecretId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                secret: Components.Schemas.SecretRef,
+                secretVersion: Components.Schemas.SecretVersionRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.seals = seals
                 self.secret = secret
@@ -31106,7 +31376,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/SealTarget/key`.
             internal var key: Swift.String?
             /// - Remark: Generated from `#/components/schemas/SealTarget/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// Creates a new `SealTarget`.
             ///
             /// - Parameters:
@@ -31114,7 +31384,7 @@ extension Components {
             ///   - machine:
             internal init(
                 key: Swift.String? = nil,
-                machine: Components.Schemas.MachineId? = nil
+                machine: Components.Schemas.MachineRef? = nil
             ) {
                 self.key = key
                 self.machine = machine
@@ -31135,7 +31405,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/SearchPostsRequest/query`.
             internal var query: Swift.String?
             /// - Remark: Generated from `#/components/schemas/SearchPostsRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `SearchPostsRequest`.
             ///
             /// - Parameters:
@@ -31145,7 +31415,7 @@ extension Components {
             internal init(
                 limit: Swift.Int32? = nil,
                 query: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.limit = limit
                 self.query = query
@@ -31164,7 +31434,7 @@ extension Components {
             /// files whose name or path has the words (Linked has their summaries)
             ///
             /// - Remark: Generated from `#/components/schemas/SearchPostsResponse/files`.
-            internal var files: [Components.Schemas.FileId]?
+            internal var files: [Components.Schemas.FileRef]?
             /// tasks (and epics) that match by words, at most 5 (Linked has their summaries)
             ///
             /// - Remark: Generated from `#/components/schemas/SearchPostsResponse/items`.
@@ -31190,7 +31460,7 @@ extension Components {
             ///   - threads: the threads they're in, once each
             internal init(
                 activity: [Components.Schemas.PostActivity]? = nil,
-                files: [Components.Schemas.FileId]? = nil,
+                files: [Components.Schemas.FileRef]? = nil,
                 items: [Components.Schemas.ItemRef]? = nil,
                 linked: Components.Schemas.Linked? = nil,
                 posts: [Components.Schemas.Post]? = nil,
@@ -31227,7 +31497,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/SearchThreadsRequest/query`.
             internal var query: Swift.String?
             /// - Remark: Generated from `#/components/schemas/SearchThreadsRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `SearchThreadsRequest`.
             ///
             /// - Parameters:
@@ -31239,7 +31509,7 @@ extension Components {
                 kinds: [Components.Schemas.SearchThreadsRequestKind]? = nil,
                 limit: Swift.Int32? = nil,
                 query: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.kinds = kinds
                 self.limit = limit
@@ -31324,7 +31594,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/SearchTracesRequest/query`.
             internal var query: Swift.String?
             /// - Remark: Generated from `#/components/schemas/SearchTracesRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `SearchTracesRequest`.
             ///
             /// - Parameters:
@@ -31334,7 +31604,7 @@ extension Components {
             internal init(
                 page: Components.Schemas.PageRequest? = nil,
                 query: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.page = page
                 self.query = query
@@ -31374,13 +31644,13 @@ extension Components {
             /// Its run's agent, thread and when.
             ///
             /// - Remark: Generated from `#/components/schemas/SearchTracesResponseHit/agent`.
-            internal var agent: Components.Schemas.MemberId?
+            internal var agent: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/SearchTracesResponseHit/at`.
             internal var at: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/SearchTracesResponseHit/kind`.
             internal var kind: Components.Schemas.RunEventKind?
             /// - Remark: Generated from `#/components/schemas/SearchTracesResponseHit/run`.
-            internal var run: Components.Schemas.RunId?
+            internal var run: Components.Schemas.RunRef?
             /// - Remark: Generated from `#/components/schemas/SearchTracesResponseHit/seq`.
             internal var seq: Swift.String?
             /// The matching words, with a little either side.
@@ -31388,7 +31658,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/SearchTracesResponseHit/snippet`.
             internal var snippet: Swift.String?
             /// - Remark: Generated from `#/components/schemas/SearchTracesResponseHit/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// - Remark: Generated from `#/components/schemas/SearchTracesResponseHit/tool`.
             internal var tool: Swift.String?
             /// Creates a new `SearchTracesResponseHit`.
@@ -31403,13 +31673,13 @@ extension Components {
             ///   - thread:
             ///   - tool:
             internal init(
-                agent: Components.Schemas.MemberId? = nil,
+                agent: Components.Schemas.MemberRef? = nil,
                 at: Foundation.Date? = nil,
                 kind: Components.Schemas.RunEventKind? = nil,
-                run: Components.Schemas.RunId? = nil,
+                run: Components.Schemas.RunRef? = nil,
                 seq: Swift.String? = nil,
                 snippet: Swift.String? = nil,
-                thread: Components.Schemas.ThreadId? = nil,
+                thread: Components.Schemas.ThreadRef? = nil,
                 tool: Swift.String? = nil
             ) {
                 self.agent = agent
@@ -31439,15 +31709,19 @@ extension Components {
             /// Who may use it.
             ///
             /// - Remark: Generated from `#/components/schemas/Secret/access`.
-            internal var access: [Components.Schemas.MemberId]?
+            internal var access: [Components.Schemas.MemberRef]?
             /// - Remark: Generated from `#/components/schemas/Secret/createdAt`.
             internal var createdAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Secret/createdBy`.
-            internal var createdBy: Components.Schemas.MemberId?
+            internal var createdBy: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/Secret/expired`.
             internal var expired: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/Secret/expiresAt`.
             internal var expiresAt: Foundation.Date?
+            /// Its id (TYPES-19: new; the vault keys items by name today).
+            ///
+            /// - Remark: Generated from `#/components/schemas/Secret/id`.
+            internal var id: Swift.String?
             /// An .env's variable names, never their values.
             ///
             /// - Remark: Generated from `#/components/schemas/Secret/keys`.
@@ -31463,7 +31737,7 @@ extension Components {
             /// The machines that can open the current version.
             ///
             /// - Remark: Generated from `#/components/schemas/Secret/machines`.
-            internal var machines: [Components.Schemas.MachineId]?
+            internal var machines: [Components.Schemas.MachineRef]?
             /// Its name, like GRAFANA_API_KEY: how it's named everywhere.
             ///
             /// - Remark: Generated from `#/components/schemas/Secret/name`.
@@ -31488,6 +31762,7 @@ extension Components {
             ///   - createdBy:
             ///   - expired:
             ///   - expiresAt:
+            ///   - id: Its id (TYPES-19: new; the vault keys items by name today).
             ///   - keys: An .env's variable names, never their values.
             ///   - kind: What the current version holds.
             ///   - log: Its uses, the latest first: where and by whom, never what.
@@ -31497,15 +31772,16 @@ extension Components {
             ///   - version: The current version's number.
             ///   - versions: Every version, the newest first.
             internal init(
-                access: [Components.Schemas.MemberId]? = nil,
+                access: [Components.Schemas.MemberRef]? = nil,
                 createdAt: Foundation.Date? = nil,
-                createdBy: Components.Schemas.MemberId? = nil,
+                createdBy: Components.Schemas.MemberRef? = nil,
                 expired: Swift.Bool? = nil,
                 expiresAt: Foundation.Date? = nil,
+                id: Swift.String? = nil,
                 keys: [Swift.String]? = nil,
                 kind: Components.Schemas.SecretKind? = nil,
                 log: [Components.Schemas.SecretUse]? = nil,
-                machines: [Components.Schemas.MachineId]? = nil,
+                machines: [Components.Schemas.MachineRef]? = nil,
                 name: Swift.String? = nil,
                 note: Swift.String? = nil,
                 version: Swift.Int32? = nil,
@@ -31516,6 +31792,7 @@ extension Components {
                 self.createdBy = createdBy
                 self.expired = expired
                 self.expiresAt = expiresAt
+                self.id = id
                 self.keys = keys
                 self.kind = kind
                 self.log = log
@@ -31531,6 +31808,7 @@ extension Components {
                 case createdBy
                 case expired
                 case expiresAt
+                case id
                 case keys
                 case kind
                 case log
@@ -31541,44 +31819,10 @@ extension Components {
                 case versions
             }
         }
-        /// A secret in the vault (never its value).
-        ///
-        /// - Remark: Generated from `#/components/schemas/SecretId`.
-        internal struct SecretId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/SecretId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `SecretId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
-            }
-        }
         /// Known values: KIND_UNSPECIFIED, KIND_VALUE, KIND_ENV, KIND_FILE
         ///
         /// - Remark: Generated from `#/components/schemas/SecretKind`.
         internal typealias SecretKind = Swift.String
-        /// A vault item by its name (GRAFANA_API_KEY), the Secret's identifier, as the vault names it (vault.ITEM_NAME): what a reference to a secret names, since a version's id (SecretId) goes stale at its first rotation (MB-659).
-        ///
-        /// - Remark: Generated from `#/components/schemas/SecretName`.
-        internal struct SecretName: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/SecretName/value`.
-            internal var value: Swift.String?
-            /// Creates a new `SecretName`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
-            }
-        }
         /// secret_read: the machine reads a file (or some of its .env keys) and seals it for the machines that may hold it.
         ///
         /// - Remark: Generated from `#/components/schemas/SecretReadParams`.
@@ -31594,13 +31838,13 @@ extension Components {
             /// Every machine that may hold it, this one too.
             ///
             /// - Remark: Generated from `#/components/schemas/SecretReadParams/machines`.
-            internal var machines: [Components.Schemas.MachineId]?
+            internal var machines: [Components.Schemas.MachineRef]?
             /// The file: absolute, ~, or relative to `cwd`.
             ///
             /// - Remark: Generated from `#/components/schemas/SecretReadParams/path`.
             internal var path: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/SecretReadParams/secretId`.
-            internal var secretId: Components.Schemas.SecretId
+            /// - Remark: Generated from `#/components/schemas/SecretReadParams/secretVersion`.
+            internal var secretVersion: Components.Schemas.SecretVersionRef
             /// Creates a new `SecretReadParams`.
             ///
             /// - Parameters:
@@ -31608,43 +31852,72 @@ extension Components {
             ///   - keys: Only these .env keys; none: the whole file.
             ///   - machines: Every machine that may hold it, this one too.
             ///   - path: The file: absolute, ~, or relative to `cwd`.
-            ///   - secretId:
+            ///   - secretVersion:
             internal init(
                 cwd: Swift.String? = nil,
                 keys: [Swift.String]? = nil,
-                machines: [Components.Schemas.MachineId]? = nil,
+                machines: [Components.Schemas.MachineRef]? = nil,
                 path: Swift.String? = nil,
-                secretId: Components.Schemas.SecretId
+                secretVersion: Components.Schemas.SecretVersionRef
             ) {
                 self.cwd = cwd
                 self.keys = keys
                 self.machines = machines
                 self.path = path
-                self.secretId = secretId
+                self.secretVersion = secretVersion
             }
             internal enum CodingKeys: String, CodingKey {
                 case cwd
                 case keys
                 case machines
                 case path
-                case secretId
+                case secretVersion
             }
         }
         /// - Remark: Generated from `#/components/schemas/SecretReadResult`.
         internal struct SecretReadResult: Codable, Hashable, Sendable {
             /// The post announcing it, when there is one.
             ///
-            /// - Remark: Generated from `#/components/schemas/SecretReadResult/messageId`.
-            internal var messageId: Components.Schemas.PostId?
+            /// - Remark: Generated from `#/components/schemas/SecretReadResult/post`.
+            internal var post: Components.Schemas.PostRef?
             /// Creates a new `SecretReadResult`.
             ///
             /// - Parameters:
-            ///   - messageId: The post announcing it, when there is one.
-            internal init(messageId: Components.Schemas.PostId? = nil) {
-                self.messageId = messageId
+            ///   - post: The post announcing it, when there is one.
+            internal init(post: Components.Schemas.PostRef? = nil) {
+                self.post = post
             }
             internal enum CodingKeys: String, CodingKey {
-                case messageId
+                case post
+            }
+        }
+        /// An item in the vault (never its value). Its id is new with TYPES-19: the vault keys items by name today.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SecretRef`.
+        internal struct SecretRef: Codable, Hashable, Sendable {
+            /// Core's id: secret_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretRef/id`.
+            internal var id: Swift.String?
+            /// Its name: OPENAI_API_KEY.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretRef/name`.
+            internal var name: Swift.String?
+            /// Creates a new `SecretRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Core's id: secret_412. It never changes.
+            ///   - name: Its name: OPENAI_API_KEY.
+            internal init(
+                id: Swift.String? = nil,
+                name: Swift.String? = nil
+            ) {
+                self.id = id
+                self.name = name
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case name
             }
         }
         /// secret_reseal: a machine holding a secret seals it for others now approved.
@@ -31652,24 +31925,24 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/SecretResealParams`.
         internal struct SecretResealParams: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/SecretResealParams/machines`.
-            internal var machines: [Components.Schemas.MachineId]
-            /// - Remark: Generated from `#/components/schemas/SecretResealParams/secretId`.
-            internal var secretId: Components.Schemas.SecretId
+            internal var machines: [Components.Schemas.MachineRef]
+            /// - Remark: Generated from `#/components/schemas/SecretResealParams/secretVersion`.
+            internal var secretVersion: Components.Schemas.SecretVersionRef
             /// Creates a new `SecretResealParams`.
             ///
             /// - Parameters:
             ///   - machines:
-            ///   - secretId:
+            ///   - secretVersion:
             internal init(
-                machines: [Components.Schemas.MachineId],
-                secretId: Components.Schemas.SecretId
+                machines: [Components.Schemas.MachineRef],
+                secretVersion: Components.Schemas.SecretVersionRef
             ) {
                 self.machines = machines
-                self.secretId = secretId
+                self.secretVersion = secretVersion
             }
             internal enum CodingKeys: String, CodingKey {
                 case machines
-                case secretId
+                case secretVersion
             }
         }
         /// An empty object.
@@ -31680,18 +31953,18 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/SecretRevealParams`.
         internal struct SecretRevealParams: Codable, Hashable, Sendable {
-            /// The vault item.
-            ///
-            /// - Remark: Generated from `#/components/schemas/SecretRevealParams/name`.
-            internal var name: Swift.String?
             /// This machine's seal of it (sensitive).
             ///
             /// - Remark: Generated from `#/components/schemas/SecretRevealParams/sealed`.
             internal var sealed: Swift.String?
-            /// Its current version's secret: core sends its number; the node takes its text too.
+            /// The vault item.
             ///
             /// - Remark: Generated from `#/components/schemas/SecretRevealParams/secret`.
-            internal var secret: Components.Schemas.SecretId
+            internal var secret: Components.Schemas.SecretRef
+            /// Its current version's secret: core sends its number; the node takes its text too.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretRevealParams/secretVersion`.
+            internal var secretVersion: Components.Schemas.SecretVersionRef
             /// - Remark: Generated from `#/components/schemas/SecretRevealParams/signed`.
             internal var signed: Components.Schemas.Signed?
             /// - Remark: Generated from `#/components/schemas/SecretRevealParams/version`.
@@ -31699,28 +31972,28 @@ extension Components {
             /// Creates a new `SecretRevealParams`.
             ///
             /// - Parameters:
-            ///   - name: The vault item.
             ///   - sealed: This machine's seal of it (sensitive).
-            ///   - secret: Its current version's secret: core sends its number; the node takes its text too.
+            ///   - secret: The vault item.
+            ///   - secretVersion: Its current version's secret: core sends its number; the node takes its text too.
             ///   - signed:
             ///   - version:
             internal init(
-                name: Swift.String? = nil,
                 sealed: Swift.String? = nil,
-                secret: Components.Schemas.SecretId,
+                secret: Components.Schemas.SecretRef,
+                secretVersion: Components.Schemas.SecretVersionRef,
                 signed: Components.Schemas.Signed? = nil,
                 version: Swift.String? = nil
             ) {
-                self.name = name
                 self.sealed = sealed
                 self.secret = secret
+                self.secretVersion = secretVersion
                 self.signed = signed
                 self.version = version
             }
             internal enum CodingKeys: String, CodingKey {
-                case name
                 case sealed
                 case secret
+                case secretVersion
                 case signed
                 case version
             }
@@ -31764,31 +32037,31 @@ extension Components {
             internal var overwrite: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/SecretSaveParams/path`.
             internal var path: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/SecretSaveParams/secretId`.
-            internal var secretId: Components.Schemas.SecretId
+            /// - Remark: Generated from `#/components/schemas/SecretSaveParams/secretVersion`.
+            internal var secretVersion: Components.Schemas.SecretVersionRef
             /// Creates a new `SecretSaveParams`.
             ///
             /// - Parameters:
             ///   - cwd:
             ///   - overwrite: Replace a file that's there.
             ///   - path:
-            ///   - secretId:
+            ///   - secretVersion:
             internal init(
                 cwd: Swift.String? = nil,
                 overwrite: Swift.Bool? = nil,
                 path: Swift.String? = nil,
-                secretId: Components.Schemas.SecretId
+                secretVersion: Components.Schemas.SecretVersionRef
             ) {
                 self.cwd = cwd
                 self.overwrite = overwrite
                 self.path = path
-                self.secretId = secretId
+                self.secretVersion = secretVersion
             }
             internal enum CodingKeys: String, CodingKey {
                 case cwd
                 case overwrite
                 case path
-                case secretId
+                case secretVersion
             }
         }
         /// - Remark: Generated from `#/components/schemas/SecretSaveResult`.
@@ -31814,8 +32087,14 @@ extension Components {
         internal struct SecretSummary: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/SecretSummary/expired`.
             internal var expired: Swift.Bool?
+            /// Its id (TYPES-19: new), as Secret's.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretSummary/id`.
+            internal var id: Swift.String?
+            /// Its name, like GRAFANA_API_KEY, as Secret's.
+            ///
             /// - Remark: Generated from `#/components/schemas/SecretSummary/name`.
-            internal var name: Components.Schemas.SecretName?
+            internal var name: Swift.String?
             /// Yours, or shared with you.
             ///
             /// - Remark: Generated from `#/components/schemas/SecretSummary/shared`.
@@ -31830,18 +32109,21 @@ extension Components {
             ///
             /// - Parameters:
             ///   - expired:
-            ///   - name:
+            ///   - id: Its id (TYPES-19: new), as Secret's.
+            ///   - name: Its name, like GRAFANA_API_KEY, as Secret's.
             ///   - shared: Yours, or shared with you.
             ///   - status:
             ///   - version: Its current version; unset before one is ready.
             internal init(
                 expired: Swift.Bool? = nil,
-                name: Components.Schemas.SecretName? = nil,
+                id: Swift.String? = nil,
+                name: Swift.String? = nil,
                 shared: Swift.Bool? = nil,
                 status: Components.Schemas.SecretVersionStatus? = nil,
                 version: Swift.Int32? = nil
             ) {
                 self.expired = expired
+                self.id = id
                 self.name = name
                 self.shared = shared
                 self.status = status
@@ -31849,6 +32131,7 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case expired
+                case id
                 case name
                 case shared
                 case status
@@ -31864,7 +32147,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/SecretUse/at`.
             internal var at: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/SecretUse/by`.
-            internal var by: Components.Schemas.MemberId?
+            internal var by: Components.Schemas.MemberRef?
             /// A path, a command, who for: never a value.
             ///
             /// - Remark: Generated from `#/components/schemas/SecretUse/detail`.
@@ -31872,7 +32155,7 @@ extension Components {
             /// Where.
             ///
             /// - Remark: Generated from `#/components/schemas/SecretUse/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/SecretUse/version`.
             internal var version: Swift.Int32?
             /// Creates a new `SecretUse`.
@@ -31887,9 +32170,9 @@ extension Components {
             internal init(
                 action: Components.Schemas.SecretUseAction? = nil,
                 at: Foundation.Date? = nil,
-                by: Components.Schemas.MemberId? = nil,
+                by: Components.Schemas.MemberRef? = nil,
                 detail: Swift.String? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 version: Swift.Int32? = nil
             ) {
                 self.action = action
@@ -31923,19 +32206,19 @@ extension Components {
             /// Its id: each seal is bound to it. Said only when it's made.
             ///
             /// - Remark: Generated from `#/components/schemas/SecretVersion/id`.
-            internal var id: Components.Schemas.SecretId?
+            internal var id: Swift.String?
             /// Where it was stored from.
             ///
             /// - Remark: Generated from `#/components/schemas/SecretVersion/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// Its item's name.
             ///
             /// - Remark: Generated from `#/components/schemas/SecretVersion/secret`.
-            internal var secret: Swift.String?
+            internal var secret: Components.Schemas.SecretRef?
             /// - Remark: Generated from `#/components/schemas/SecretVersion/status`.
             internal var status: Components.Schemas.SecretVersionStatus?
             /// - Remark: Generated from `#/components/schemas/SecretVersion/storedBy`.
-            internal var storedBy: Components.Schemas.MemberId?
+            internal var storedBy: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/SecretVersion/version`.
             internal var version: Swift.Int32?
             /// Creates a new `SecretVersion`.
@@ -31952,11 +32235,11 @@ extension Components {
             internal init(
                 at: Foundation.Date? = nil,
                 expiresAt: Foundation.Date? = nil,
-                id: Components.Schemas.SecretId? = nil,
-                machine: Components.Schemas.MachineId? = nil,
-                secret: Swift.String? = nil,
+                id: Swift.String? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
+                secret: Components.Schemas.SecretRef? = nil,
                 status: Components.Schemas.SecretVersionStatus? = nil,
-                storedBy: Components.Schemas.MemberId? = nil,
+                storedBy: Components.Schemas.MemberRef? = nil,
                 version: Swift.Int32? = nil
             ) {
                 self.at = at
@@ -31979,6 +32262,25 @@ extension Components {
                 case version
             }
         }
+        /// One version of a vault item: seals are bound to it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SecretVersionRef`.
+        internal struct SecretVersionRef: Codable, Hashable, Sendable {
+            /// Core's id: sec_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretVersionRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `SecretVersionRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Core's id: sec_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+            }
+        }
         /// Known values: STATUS_UNSPECIFIED, STATUS_READING, STATUS_READY
         ///
         /// - Remark: Generated from `#/components/schemas/SecretVersionStatus`.
@@ -31987,8 +32289,8 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/SessionAnswerParams`.
         internal struct SessionAnswerParams: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/SessionAnswerParams/handle`.
-            internal var handle: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SessionAnswerParams/agent`.
+            internal var agent: Components.Schemas.MemberRef?
             /// The option's key.
             ///
             /// - Remark: Generated from `#/components/schemas/SessionAnswerParams/key`.
@@ -31998,32 +32300,32 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/SessionAnswerParams/pane`.
             internal var pane: Swift.String?
             /// - Remark: Generated from `#/components/schemas/SessionAnswerParams/question`.
-            internal var question: Components.Schemas.QuestionId
+            internal var question: Components.Schemas.QuestionRef
             /// - Remark: Generated from `#/components/schemas/SessionAnswerParams/signed`.
             internal var signed: Components.Schemas.Signed?
             /// Creates a new `SessionAnswerParams`.
             ///
             /// - Parameters:
-            ///   - handle:
+            ///   - agent:
             ///   - key: The option's key.
             ///   - pane: The tmux pane, when the app names it.
             ///   - question:
             ///   - signed:
             internal init(
-                handle: Swift.String? = nil,
+                agent: Components.Schemas.MemberRef? = nil,
                 key: Swift.String? = nil,
                 pane: Swift.String? = nil,
-                question: Components.Schemas.QuestionId,
+                question: Components.Schemas.QuestionRef,
                 signed: Components.Schemas.Signed? = nil
             ) {
-                self.handle = handle
+                self.agent = agent
                 self.key = key
                 self.pane = pane
                 self.question = question
                 self.signed = signed
             }
             internal enum CodingKeys: String, CodingKey {
-                case handle
+                case agent
                 case key
                 case pane
                 case question
@@ -32037,7 +32339,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/SessionAnswerResult/label`.
             internal var label: Swift.String?
             /// - Remark: Generated from `#/components/schemas/SessionAnswerResult/question`.
-            internal var question: Components.Schemas.QuestionId?
+            internal var question: Components.Schemas.QuestionRef?
             /// Creates a new `SessionAnswerResult`.
             ///
             /// - Parameters:
@@ -32047,7 +32349,7 @@ extension Components {
             internal init(
                 key: Swift.String? = nil,
                 label: Swift.String? = nil,
-                question: Components.Schemas.QuestionId? = nil
+                question: Components.Schemas.QuestionRef? = nil
             ) {
                 self.key = key
                 self.label = label
@@ -32068,13 +32370,13 @@ extension Components {
             /// The decision: the post that asks it.
             ///
             /// - Remark: Generated from `#/components/schemas/SettleDecisionRequest/decision`.
-            internal var decision: Components.Schemas.PostId
+            internal var decision: Components.Schemas.PostRef
             /// Or what was decided, in words.
             ///
             /// - Remark: Generated from `#/components/schemas/SettleDecisionRequest/text`.
             internal var text: Swift.String?
             /// - Remark: Generated from `#/components/schemas/SettleDecisionRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `SettleDecisionRequest`.
             ///
             /// - Parameters:
@@ -32084,9 +32386,9 @@ extension Components {
             ///   - workspace:
             internal init(
                 choice: Swift.Int32? = nil,
-                decision: Components.Schemas.PostId,
+                decision: Components.Schemas.PostRef,
                 text: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.choice = choice
                 self.decision = decision
@@ -32132,13 +32434,13 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/ShowCallRequest/blocks`.
             internal var blocks: [Components.Schemas.Block]
             /// - Remark: Generated from `#/components/schemas/ShowCallRequest/call`.
-            internal var call: Components.Schemas.CallId
+            internal var call: Components.Schemas.CallRef
             /// Its words in the thread; core writes a line naming who showed it when there are none.
             ///
             /// - Remark: Generated from `#/components/schemas/ShowCallRequest/text`.
             internal var text: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ShowCallRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `ShowCallRequest`.
             ///
             /// - Parameters:
@@ -32148,9 +32450,9 @@ extension Components {
             ///   - workspace:
             internal init(
                 blocks: [Components.Schemas.Block],
-                call: Components.Schemas.CallId,
+                call: Components.Schemas.CallRef,
                 text: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.blocks = blocks
                 self.call = call
@@ -32194,13 +32496,13 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/SideThread/count`.
             internal var count: Swift.Int32?
             /// - Remark: Generated from `#/components/schemas/SideThread/last`.
-            internal var last: Components.Schemas.PostId?
+            internal var last: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/SideThread/lastAt`.
             internal var lastAt: Foundation.Date?
             /// who replied there, the latest first, at most 5
             ///
             /// - Remark: Generated from `#/components/schemas/SideThread/people`.
-            internal var people: [Components.Schemas.MemberId]?
+            internal var people: [Components.Schemas.MemberRef]?
             /// replies from others you haven't read
             ///
             /// - Remark: Generated from `#/components/schemas/SideThread/unread`.
@@ -32215,9 +32517,9 @@ extension Components {
             ///   - unread: replies from others you haven't read
             internal init(
                 count: Swift.Int32? = nil,
-                last: Components.Schemas.PostId? = nil,
+                last: Components.Schemas.PostRef? = nil,
                 lastAt: Foundation.Date? = nil,
-                people: [Components.Schemas.MemberId]? = nil,
+                people: [Components.Schemas.MemberRef]? = nil,
                 unread: Swift.Int32? = nil
             ) {
                 self.count = count
@@ -32245,11 +32547,11 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/SignIn/error`.
             internal var error: Swift.String?
             /// - Remark: Generated from `#/components/schemas/SignIn/id`.
-            internal var id: Components.Schemas.SignInId?
+            internal var id: Swift.String?
             /// The node's job that starts it.
             ///
             /// - Remark: Generated from `#/components/schemas/SignIn/job`.
-            internal var job: Components.Schemas.JobId?
+            internal var job: Components.Schemas.JobRef?
             /// What to tell the person about the code.
             ///
             /// - Remark: Generated from `#/components/schemas/SignIn/prompt`.
@@ -32257,7 +32559,7 @@ extension Components {
             /// The vault item it stores, like rota.work.
             ///
             /// - Remark: Generated from `#/components/schemas/SignIn/secret`.
-            internal var secret: Swift.String?
+            internal var secret: Components.Schemas.SecretRef?
             /// - Remark: Generated from `#/components/schemas/SignIn/state`.
             internal var state: Components.Schemas.SignInState?
             /// The sign-in page, once the node has it.
@@ -32288,10 +32590,10 @@ extension Components {
             internal init(
                 code: Swift.String? = nil,
                 error: Swift.String? = nil,
-                id: Components.Schemas.SignInId? = nil,
-                job: Components.Schemas.JobId? = nil,
+                id: Swift.String? = nil,
+                job: Components.Schemas.JobRef? = nil,
                 prompt: Swift.String? = nil,
-                secret: Swift.String? = nil,
+                secret: Components.Schemas.SecretRef? = nil,
                 state: Components.Schemas.SignInState? = nil,
                 url: Swift.String? = nil,
                 version: Swift.Int32? = nil,
@@ -32323,19 +32625,21 @@ extension Components {
         }
         /// A sign-in waiting for its account.
         ///
-        /// - Remark: Generated from `#/components/schemas/SignInId`.
-        internal struct SignInId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/SignInId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `SignInId`.
+        /// - Remark: Generated from `#/components/schemas/SignInRef`.
+        internal struct SignInRef: Codable, Hashable, Sendable {
+            /// Core's id: sgn_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SignInRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `SignInRef`.
             ///
             /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
+            ///   - id: Core's id: sgn_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
             }
             internal enum CodingKeys: String, CodingKey {
-                case value
+                case id
             }
         }
         /// Known values: STATE_UNSPECIFIED, STATE_STARTING, STATE_CODE, STATE_WAITING, STATE_OPEN, STATE_STORING, STATE_DONE, STATE_FAILED
@@ -32380,7 +32684,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/Spawn`.
         internal struct Spawn: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Spawn/agent`.
-            internal var agent: Components.Schemas.MemberId?
+            internal var agent: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/Spawn/client`.
             internal var client: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Spawn/folder`.
@@ -32390,7 +32694,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Spawn/label`.
             internal var label: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Spawn/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/Spawn/note`.
             internal var note: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Spawn/state`.
@@ -32409,11 +32713,11 @@ extension Components {
             ///   - state:
             ///   - task:
             internal init(
-                agent: Components.Schemas.MemberId? = nil,
+                agent: Components.Schemas.MemberRef? = nil,
                 client: Swift.String? = nil,
                 folder: Swift.String? = nil,
                 label: Swift.String? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 note: Swift.String? = nil,
                 state: Components.Schemas.SpawnState? = nil,
                 task: Swift.String? = nil
@@ -32442,24 +32746,24 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/SpawnParams`.
         internal struct SpawnParams: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SpawnParams/agent`.
+            internal var agent: Components.Schemas.MemberRef
             /// The spawn card.
             ///
-            /// - Remark: Generated from `#/components/schemas/SpawnParams/cardId`.
-            internal var cardId: Components.Schemas.PostId?
-            /// - Remark: Generated from `#/components/schemas/SpawnParams/channelId`.
-            internal var channelId: Components.Schemas.ChannelId?
+            /// - Remark: Generated from `#/components/schemas/SpawnParams/card`.
+            internal var card: Components.Schemas.PostRef?
+            /// - Remark: Generated from `#/components/schemas/SpawnParams/channel`.
+            internal var channel: Components.Schemas.ChannelRef?
             /// Its folder: ~ or absolute.
             ///
             /// - Remark: Generated from `#/components/schemas/SpawnParams/dir`.
             internal var dir: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/SpawnParams/handle`.
-            internal var handle: Swift.String?
             /// - Remark: Generated from `#/components/schemas/SpawnParams/model`.
             internal var model: Swift.String?
             /// The agent profile it's made from, and the version core picked.
             ///
             /// - Remark: Generated from `#/components/schemas/SpawnParams/profile`.
-            internal var profile: Swift.String?
+            internal var profile: Components.Schemas.ExtensionRef?
             /// - Remark: Generated from `#/components/schemas/SpawnParams/profileVersion`.
             internal var profileVersion: Swift.String?
             /// - Remark: Generated from `#/components/schemas/SpawnParams/resident`.
@@ -32469,13 +32773,13 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/SpawnParams/setup`.
             internal var setup: Components.Schemas.SpawnParamsSetup?
             /// - Remark: Generated from `#/components/schemas/SpawnParams/spawnedBy`.
-            internal var spawnedBy: Components.Schemas.MemberId?
+            internal var spawnedBy: Components.Schemas.MemberRef?
             /// Its first task: the card's lines after /spawn.
             ///
             /// - Remark: Generated from `#/components/schemas/SpawnParams/task`.
             internal var task: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/SpawnParams/threadId`.
-            internal var threadId: Components.Schemas.ThreadId?
+            /// - Remark: Generated from `#/components/schemas/SpawnParams/thread`.
+            internal var thread: Components.Schemas.ThreadRef?
             /// Its client, as agent.wake's: claude unless it says.
             ///
             /// - Remark: Generated from `#/components/schemas/SpawnParams/type`.
@@ -32483,10 +32787,10 @@ extension Components {
             /// Creates a new `SpawnParams`.
             ///
             /// - Parameters:
-            ///   - cardId: The spawn card.
-            ///   - channelId:
+            ///   - agent:
+            ///   - card: The spawn card.
+            ///   - channel:
             ///   - dir: Its folder: ~ or absolute.
-            ///   - handle:
             ///   - model:
             ///   - profile: The agent profile it's made from, and the version core picked.
             ///   - profileVersion:
@@ -32494,27 +32798,27 @@ extension Components {
             ///   - setup: Approvals it waits on before it's sent.
             ///   - spawnedBy:
             ///   - task: Its first task: the card's lines after /spawn.
-            ///   - threadId:
+            ///   - thread:
             ///   - _type: Its client, as agent.wake's: claude unless it says.
             internal init(
-                cardId: Components.Schemas.PostId? = nil,
-                channelId: Components.Schemas.ChannelId? = nil,
+                agent: Components.Schemas.MemberRef,
+                card: Components.Schemas.PostRef? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 dir: Swift.String? = nil,
-                handle: Swift.String? = nil,
                 model: Swift.String? = nil,
-                profile: Swift.String? = nil,
+                profile: Components.Schemas.ExtensionRef? = nil,
                 profileVersion: Swift.String? = nil,
                 resident: Swift.Bool? = nil,
                 setup: Components.Schemas.SpawnParamsSetup? = nil,
-                spawnedBy: Components.Schemas.MemberId? = nil,
+                spawnedBy: Components.Schemas.MemberRef? = nil,
                 task: Swift.String? = nil,
-                threadId: Components.Schemas.ThreadId? = nil,
+                thread: Components.Schemas.ThreadRef? = nil,
                 _type: Swift.String? = nil
             ) {
-                self.cardId = cardId
-                self.channelId = channelId
+                self.agent = agent
+                self.card = card
+                self.channel = channel
                 self.dir = dir
-                self.handle = handle
                 self.model = model
                 self.profile = profile
                 self.profileVersion = profileVersion
@@ -32522,14 +32826,14 @@ extension Components {
                 self.setup = setup
                 self.spawnedBy = spawnedBy
                 self.task = task
-                self.threadId = threadId
+                self.thread = thread
                 self._type = _type
             }
             internal enum CodingKeys: String, CodingKey {
-                case cardId
-                case channelId
+                case agent
+                case card
+                case channel
                 case dir
-                case handle
                 case model
                 case profile
                 case profileVersion
@@ -32537,14 +32841,14 @@ extension Components {
                 case setup
                 case spawnedBy
                 case task
-                case threadId
+                case thread
                 case _type = "type"
             }
         }
         /// - Remark: Generated from `#/components/schemas/SpawnParamsSetup`.
         internal struct SpawnParamsSetup: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/SpawnParamsSetup/approvals`.
-            internal var approvals: [Components.Schemas.ApprovalId]?
+            internal var approvals: [Components.Schemas.ApprovalRef]?
             /// - Remark: Generated from `#/components/schemas/SpawnParamsSetup/ran`.
             internal var ran: Swift.Bool?
             /// Creates a new `SpawnParamsSetup`.
@@ -32553,7 +32857,7 @@ extension Components {
             ///   - approvals:
             ///   - ran:
             internal init(
-                approvals: [Components.Schemas.ApprovalId]? = nil,
+                approvals: [Components.Schemas.ApprovalRef]? = nil,
                 ran: Swift.Bool? = nil
             ) {
                 self.approvals = approvals
@@ -32568,8 +32872,8 @@ extension Components {
         internal struct SpawnResult: Codable, Hashable, Sendable {
             /// Core's, once the agent is ready: its welcome post.
             ///
-            /// - Remark: Generated from `#/components/schemas/SpawnResult/messageId`.
-            internal var messageId: Components.Schemas.PostId?
+            /// - Remark: Generated from `#/components/schemas/SpawnResult/post`.
+            internal var post: Components.Schemas.PostRef?
             /// The node's, failing: the profile this machine doesn't have.
             ///
             /// - Remark: Generated from `#/components/schemas/SpawnResult/profileMissing`.
@@ -32577,17 +32881,17 @@ extension Components {
             /// Creates a new `SpawnResult`.
             ///
             /// - Parameters:
-            ///   - messageId: Core's, once the agent is ready: its welcome post.
+            ///   - post: Core's, once the agent is ready: its welcome post.
             ///   - profileMissing: The node's, failing: the profile this machine doesn't have.
             internal init(
-                messageId: Components.Schemas.PostId? = nil,
+                post: Components.Schemas.PostRef? = nil,
                 profileMissing: Swift.String? = nil
             ) {
-                self.messageId = messageId
+                self.post = post
                 self.profileMissing = profileMissing
             }
             internal enum CodingKeys: String, CodingKey {
-                case messageId
+                case post
                 case profileMissing
             }
         }
@@ -32604,7 +32908,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Sprint/finish`.
             internal var finish: Components.Schemas.Date?
             /// - Remark: Generated from `#/components/schemas/Sprint/id`.
-            internal var id: Components.Schemas.SprintId?
+            internal var id: Swift.String?
             /// Its name, unique in its team: Sprint 12.
             ///
             /// - Remark: Generated from `#/components/schemas/Sprint/name`.
@@ -32627,7 +32931,7 @@ extension Components {
             ///   - team: The team it's for.
             internal init(
                 finish: Components.Schemas.Date? = nil,
-                id: Components.Schemas.SprintId? = nil,
+                id: Swift.String? = nil,
                 name: Swift.String? = nil,
                 start: Components.Schemas.Date? = nil,
                 team: Swift.String? = nil
@@ -32646,19 +32950,23 @@ extension Components {
                 case team
             }
         }
-        /// - Remark: Generated from `#/components/schemas/SprintId`.
-        internal struct SprintId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/SprintId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `SprintId`.
+        /// A sprint.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SprintRef`.
+        internal struct SprintRef: Codable, Hashable, Sendable {
+            /// Core's id: sprint_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SprintRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `SprintRef`.
             ///
             /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
+            ///   - id: Core's id: sprint_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
             }
             internal enum CodingKeys: String, CodingKey {
-                case value
+                case id
             }
         }
         /// What a sprint's chip draws (MB-659): pointman://project/KEY?sprint=N opens its project's board at it. Planned, active or closed is its dates against today, as the board says it.
@@ -32668,7 +32976,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/SprintSummary/finish`.
             internal var finish: Components.Schemas.Date?
             /// - Remark: Generated from `#/components/schemas/SprintSummary/id`.
-            internal var id: Components.Schemas.SprintId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/SprintSummary/name`.
             internal var name: Swift.String?
             /// - Remark: Generated from `#/components/schemas/SprintSummary/start`.
@@ -32682,7 +32990,7 @@ extension Components {
             ///   - start:
             internal init(
                 finish: Components.Schemas.Date? = nil,
-                id: Components.Schemas.SprintId? = nil,
+                id: Swift.String? = nil,
                 name: Swift.String? = nil,
                 start: Components.Schemas.Date? = nil
             ) {
@@ -32707,13 +33015,13 @@ extension Components {
             /// The machine whose node hosts it, unless core's default.
             ///
             /// - Remark: Generated from `#/components/schemas/StartCallRequest/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// The thread it's in.
             ///
             /// - Remark: Generated from `#/components/schemas/StartCallRequest/thread`.
-            internal var thread: Components.Schemas.ThreadId
+            internal var thread: Components.Schemas.ThreadRef
             /// - Remark: Generated from `#/components/schemas/StartCallRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `StartCallRequest`.
             ///
             /// - Parameters:
@@ -32723,9 +33031,9 @@ extension Components {
             ///   - workspace:
             internal init(
                 agents: [Components.Schemas.MemberRef]? = nil,
-                machine: Components.Schemas.MachineId? = nil,
-                thread: Components.Schemas.ThreadId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                machine: Components.Schemas.MachineRef? = nil,
+                thread: Components.Schemas.ThreadRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.agents = agents
                 self.machine = machine
@@ -32765,19 +33073,19 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/StartCallShareRequest`.
         internal struct StartCallShareRequest: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/StartCallShareRequest/call`.
-            internal var call: Components.Schemas.CallId
+            internal var call: Components.Schemas.CallRef
             /// - Remark: Generated from `#/components/schemas/StartCallShareRequest/kind`.
             internal var kind: Components.Schemas.CallShareKind?
             /// KIND_PANE: the video pane to show, one you opened and still have open. Only with KIND_PANE.
             ///
             /// - Remark: Generated from `#/components/schemas/StartCallShareRequest/pane`.
-            internal var pane: Components.Schemas.PaneId?
+            internal var pane: Components.Schemas.PaneRef?
             /// What it is, as your device names it: "MacBook Pro Camera", "Display 1", "Safari: pointman.ai".
             ///
             /// - Remark: Generated from `#/components/schemas/StartCallShareRequest/title`.
             internal var title: Swift.String?
             /// - Remark: Generated from `#/components/schemas/StartCallShareRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `StartCallShareRequest`.
             ///
             /// - Parameters:
@@ -32787,11 +33095,11 @@ extension Components {
             ///   - title: What it is, as your device names it: "MacBook Pro Camera", "Display 1", "Safari: pointman.ai".
             ///   - workspace:
             internal init(
-                call: Components.Schemas.CallId,
+                call: Components.Schemas.CallRef,
                 kind: Components.Schemas.CallShareKind? = nil,
-                pane: Components.Schemas.PaneId? = nil,
+                pane: Components.Schemas.PaneRef? = nil,
                 title: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.call = call
                 self.kind = kind
@@ -32853,7 +33161,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/StartWorkflowRequest/workflow`.
             internal var workflow: Components.Schemas.WorkflowRef
             /// - Remark: Generated from `#/components/schemas/StartWorkflowRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `StartWorkflowRequest`.
             ///
             /// - Parameters:
@@ -32865,7 +33173,7 @@ extension Components {
                 inputs: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
                 requestId: Swift.String? = nil,
                 workflow: Components.Schemas.WorkflowRef,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.inputs = inputs
                 self.requestId = requestId
@@ -32940,9 +33248,9 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/StatusLine/lastActiveAt`.
             internal var lastActiveAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/StatusLine/member`.
-            internal var member: Components.Schemas.MemberId?
+            internal var member: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/StatusLine/run`.
-            internal var run: Components.Schemas.RunId?
+            internal var run: Components.Schemas.RunRef?
             /// when this state began
             ///
             /// - Remark: Generated from `#/components/schemas/StatusLine/since`.
@@ -32952,9 +33260,9 @@ extension Components {
             /// where it's at work, when that's another thread
             ///
             /// - Remark: Generated from `#/components/schemas/StatusLine/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// - Remark: Generated from `#/components/schemas/StatusLine/waitingOn`.
-            internal var waitingOn: [Components.Schemas.MemberId]?
+            internal var waitingOn: [Components.Schemas.MemberRef]?
             /// Creates a new `StatusLine`.
             ///
             /// - Parameters:
@@ -32971,12 +33279,12 @@ extension Components {
                 doing: Swift.String? = nil,
                 expectBy: Foundation.Date? = nil,
                 lastActiveAt: Foundation.Date? = nil,
-                member: Components.Schemas.MemberId? = nil,
-                run: Components.Schemas.RunId? = nil,
+                member: Components.Schemas.MemberRef? = nil,
+                run: Components.Schemas.RunRef? = nil,
                 since: Foundation.Date? = nil,
                 state: Components.Schemas.StatusLineState? = nil,
-                thread: Components.Schemas.ThreadId? = nil,
-                waitingOn: [Components.Schemas.MemberId]? = nil
+                thread: Components.Schemas.ThreadRef? = nil,
+                waitingOn: [Components.Schemas.MemberRef]? = nil
             ) {
                 self.doing = doing
                 self.expectBy = expectBy
@@ -33007,11 +33315,11 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/StopCallShareRequest`.
         internal struct StopCallShareRequest: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/StopCallShareRequest/call`.
-            internal var call: Components.Schemas.CallId
+            internal var call: Components.Schemas.CallRef
             /// - Remark: Generated from `#/components/schemas/StopCallShareRequest/share`.
-            internal var share: Components.Schemas.CallShareId
+            internal var share: Components.Schemas.CallShareRef
             /// - Remark: Generated from `#/components/schemas/StopCallShareRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `StopCallShareRequest`.
             ///
             /// - Parameters:
@@ -33019,9 +33327,9 @@ extension Components {
             ///   - share:
             ///   - workspace:
             internal init(
-                call: Components.Schemas.CallId,
-                share: Components.Schemas.CallShareId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                call: Components.Schemas.CallRef,
+                share: Components.Schemas.CallShareRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.call = call
                 self.share = share
@@ -33061,17 +33369,17 @@ extension Components {
             /// The run.
             ///
             /// - Remark: Generated from `#/components/schemas/StopRunRequest/run`.
-            internal var run: Components.Schemas.RunId
+            internal var run: Components.Schemas.RunRef
             /// - Remark: Generated from `#/components/schemas/StopRunRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `StopRunRequest`.
             ///
             /// - Parameters:
             ///   - run: The run.
             ///   - workspace:
             internal init(
-                run: Components.Schemas.RunId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                run: Components.Schemas.RunRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.run = run
                 self.workspace = workspace
@@ -33119,7 +33427,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/SwitchWorkflowRequest/workflow`.
             internal var workflow: Components.Schemas.WorkflowRef
             /// - Remark: Generated from `#/components/schemas/SwitchWorkflowRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `SwitchWorkflowRequest`.
             ///
             /// - Parameters:
@@ -33131,7 +33439,7 @@ extension Components {
                 on: Swift.Bool? = nil,
                 revision: Swift.Int32? = nil,
                 workflow: Components.Schemas.WorkflowRef,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.on = on
                 self.revision = revision
@@ -33163,13 +33471,13 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/Sync`.
         internal struct Sync: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Sync/channel`.
-            internal var channel: Components.Schemas.ChannelId?
+            internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/Sync/createdAt`.
             internal var createdAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Sync/createdBy`.
-            internal var createdBy: Components.Schemas.MemberId?
+            internal var createdBy: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/Sync/id`.
-            internal var id: Components.Schemas.SyncId?
+            internal var id: Swift.String?
             /// What was there when it started was published too, not only changes.
             ///
             /// - Remark: Generated from `#/components/schemas/Sync/includeExisting`.
@@ -33185,7 +33493,7 @@ extension Components {
             /// The thread it posts into.
             ///
             /// - Remark: Generated from `#/components/schemas/Sync/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `Sync`.
             ///
             /// - Parameters:
@@ -33199,15 +33507,15 @@ extension Components {
             ///   - paused:
             ///   - thread: The thread it posts into.
             internal init(
-                channel: Components.Schemas.ChannelId? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 createdAt: Foundation.Date? = nil,
-                createdBy: Components.Schemas.MemberId? = nil,
-                id: Components.Schemas.SyncId? = nil,
+                createdBy: Components.Schemas.MemberRef? = nil,
+                id: Swift.String? = nil,
                 includeExisting: Swift.Bool? = nil,
                 lastSyncedAt: Foundation.Date? = nil,
                 path: Swift.String? = nil,
                 paused: Swift.Bool? = nil,
-                thread: Components.Schemas.ThreadId? = nil
+                thread: Components.Schemas.ThreadRef? = nil
             ) {
                 self.channel = channel
                 self.createdAt = createdAt
@@ -33233,19 +33541,21 @@ extension Components {
         }
         /// A folder kept in sync.
         ///
-        /// - Remark: Generated from `#/components/schemas/SyncId`.
-        internal struct SyncId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/SyncId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `SyncId`.
+        /// - Remark: Generated from `#/components/schemas/SyncRef`.
+        internal struct SyncRef: Codable, Hashable, Sendable {
+            /// Core's id: sync_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SyncRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `SyncRef`.
             ///
             /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
+            ///   - id: Core's id: sync_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
             }
             internal enum CodingKeys: String, CodingKey {
-                case value
+                case id
             }
         }
         /// - Remark: Generated from `#/components/schemas/TakeInboxRequest`.
@@ -33259,7 +33569,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/TakeInboxRequest/wait`.
             internal var wait: Swift.String?
             /// - Remark: Generated from `#/components/schemas/TakeInboxRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `TakeInboxRequest`.
             ///
             /// - Parameters:
@@ -33269,7 +33579,7 @@ extension Components {
             internal init(
                 limit: Swift.Int32? = nil,
                 wait: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.limit = limit
                 self.wait = wait
@@ -33325,9 +33635,9 @@ extension Components {
             /// The post: an extension's answer.
             ///
             /// - Remark: Generated from `#/components/schemas/TapActionRequest/post`.
-            internal var post: Components.Schemas.PostId
+            internal var post: Components.Schemas.PostRef
             /// - Remark: Generated from `#/components/schemas/TapActionRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `TapActionRequest`.
             ///
             /// - Parameters:
@@ -33336,8 +33646,8 @@ extension Components {
             ///   - workspace:
             internal init(
                 action: Swift.Int32? = nil,
-                post: Components.Schemas.PostId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                post: Components.Schemas.PostRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.action = action
                 self.post = post
@@ -33377,25 +33687,25 @@ extension Components {
             /// The task it duplicates, when closed as a duplicate.
             ///
             /// - Remark: Generated from `#/components/schemas/Task/duplicateOf`.
-            internal var duplicateOf: Components.Schemas.TaskId?
+            internal var duplicateOf: Components.Schemas.TaskRef?
             /// The epic it sits under.
             ///
             /// - Remark: Generated from `#/components/schemas/Task/epic`.
-            internal var epic: Components.Schemas.EpicId?
+            internal var epic: Components.Schemas.EpicRef?
             /// Its size, in points or hours: 0 to 1,000.
             ///
             /// - Remark: Generated from `#/components/schemas/Task/estimate`.
             internal var estimate: Swift.Double?
             /// - Remark: Generated from `#/components/schemas/Task/id`.
-            internal var id: Components.Schemas.TaskId?
+            internal var id: Swift.String?
             /// The milestone it counts toward.
             ///
             /// - Remark: Generated from `#/components/schemas/Task/milestone`.
-            internal var milestone: Components.Schemas.MilestoneId?
+            internal var milestone: Components.Schemas.MilestoneRef?
             /// The task it's a subtask of.
             ///
             /// - Remark: Generated from `#/components/schemas/Task/parentTask`.
-            internal var parentTask: Components.Schemas.TaskId?
+            internal var parentTask: Components.Schemas.TaskRef?
             /// still resolve to it (MB-625)
             ///
             /// - Remark: Generated from `#/components/schemas/Task/pastRefs`.
@@ -33407,7 +33717,7 @@ extension Components {
             /// set at create, changed by a move
             ///
             /// - Remark: Generated from `#/components/schemas/Task/project`.
-            internal var project: Components.Schemas.ProjectId?
+            internal var project: Components.Schemas.ProjectRef?
             /// its place in the one manual order
             ///
             /// - Remark: Generated from `#/components/schemas/Task/rank`.
@@ -33419,7 +33729,7 @@ extension Components {
             /// The sprint it's planned in.
             ///
             /// - Remark: Generated from `#/components/schemas/Task/sprint`.
-            internal var sprint: Components.Schemas.SprintId?
+            internal var sprint: Components.Schemas.SprintRef?
             /// - Remark: Generated from `#/components/schemas/Task/work`.
             internal var work: Components.Schemas.Work?
             /// Creates a new `Task`.
@@ -33439,18 +33749,18 @@ extension Components {
             ///   - sprint: The sprint it's planned in.
             ///   - work:
             internal init(
-                duplicateOf: Components.Schemas.TaskId? = nil,
-                epic: Components.Schemas.EpicId? = nil,
+                duplicateOf: Components.Schemas.TaskRef? = nil,
+                epic: Components.Schemas.EpicRef? = nil,
                 estimate: Swift.Double? = nil,
-                id: Components.Schemas.TaskId? = nil,
-                milestone: Components.Schemas.MilestoneId? = nil,
-                parentTask: Components.Schemas.TaskId? = nil,
+                id: Swift.String? = nil,
+                milestone: Components.Schemas.MilestoneRef? = nil,
+                parentTask: Components.Schemas.TaskRef? = nil,
                 pastRefs: [Swift.String]? = nil,
                 priority: Components.Schemas.TaskPriority? = nil,
-                project: Components.Schemas.ProjectId? = nil,
+                project: Components.Schemas.ProjectRef? = nil,
                 rank: Swift.String? = nil,
                 ref: Swift.String? = nil,
-                sprint: Components.Schemas.SprintId? = nil,
+                sprint: Components.Schemas.SprintRef? = nil,
                 work: Components.Schemas.Work? = nil
             ) {
                 self.duplicateOf = duplicateOf
@@ -33483,50 +33793,37 @@ extension Components {
                 case work
             }
         }
-        /// - Remark: Generated from `#/components/schemas/TaskId`.
-        internal struct TaskId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/TaskId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `TaskId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
-            }
-        }
         /// Known values: PRIORITY_UNSPECIFIED, PRIORITY_URGENT, PRIORITY_HIGH, PRIORITY_NORMAL, PRIORITY_LOW
         ///
         /// - Remark: Generated from `#/components/schemas/TaskPriority`.
         internal typealias TaskPriority = Swift.String
-        /// A task named the way people name it (cairn, 5918 [19459]): its id, or its ref, current or past (MB-625).
+        /// A task.
         ///
         /// - Remark: Generated from `#/components/schemas/TaskRef`.
         internal struct TaskRef: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/TaskRef/id`.
-            internal var id: Components.Schemas.TaskId?
-            /// MB-12
+            /// Core's id: task_412. It never changes.
             ///
-            /// - Remark: Generated from `#/components/schemas/TaskRef/ref`.
-            internal var ref: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TaskRef/id`.
+            internal var id: Swift.String?
+            /// Its ref: MB-12; a past one (before a move) finds it too.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TaskRef/name`.
+            internal var name: Swift.String?
             /// Creates a new `TaskRef`.
             ///
             /// - Parameters:
-            ///   - id:
-            ///   - ref: MB-12
+            ///   - id: Core's id: task_412. It never changes.
+            ///   - name: Its ref: MB-12; a past one (before a move) finds it too.
             internal init(
-                id: Components.Schemas.TaskId? = nil,
-                ref: Swift.String? = nil
+                id: Swift.String? = nil,
+                name: Swift.String? = nil
             ) {
                 self.id = id
-                self.ref = ref
+                self.name = name
             }
             internal enum CodingKeys: String, CodingKey {
                 case id
-                case ref
+                case name
             }
         }
         /// What a task pill draws (James, 5918 [19400]).
@@ -33534,7 +33831,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/TaskSummary`.
         internal struct TaskSummary: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/TaskSummary/id`.
-            internal var id: Components.Schemas.TaskId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/TaskSummary/ref`.
             internal var ref: Swift.String?
             /// - Remark: Generated from `#/components/schemas/TaskSummary/state`.
@@ -33549,7 +33846,7 @@ extension Components {
             ///   - state:
             ///   - title:
             internal init(
-                id: Components.Schemas.TaskId? = nil,
+                id: Swift.String? = nil,
                 ref: Swift.String? = nil,
                 state: Components.Schemas.State? = nil,
                 title: Swift.String? = nil
@@ -33665,7 +33962,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/TelemetryEvent/how`.
             internal var how: Swift.String?
             /// - Remark: Generated from `#/components/schemas/TelemetryEvent/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// Renamed: its handle before.
             ///
             /// - Remark: Generated from `#/components/schemas/TelemetryEvent/old`.
@@ -33673,7 +33970,7 @@ extension Components {
             /// Where it was spawned.
             ///
             /// - Remark: Generated from `#/components/schemas/TelemetryEvent/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// - Remark: Generated from `#/components/schemas/TelemetryEvent/what`.
             internal var what: Components.Schemas.TelemetryEventWhat?
             /// Creates a new `TelemetryEvent`.
@@ -33694,9 +33991,9 @@ extension Components {
                 by: Swift.String? = nil,
                 folder: Swift.String? = nil,
                 how: Swift.String? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 old: Swift.String? = nil,
-                thread: Components.Schemas.ThreadId? = nil,
+                thread: Components.Schemas.ThreadRef? = nil,
                 what: Components.Schemas.TelemetryEventWhat? = nil
             ) {
                 self.agent = agent
@@ -33793,10 +34090,6 @@ extension Components {
             internal var direct: Components.Schemas.TermCtlFrameDirect?
             /// - Remark: Generated from `#/components/schemas/TermCtlFrame/driver`.
             internal var driver: Components.Schemas.TermCtlFrameDriver?
-            /// Unset only for resume, which names its terminals inside.
-            ///
-            /// - Remark: Generated from `#/components/schemas/TermCtlFrame/id`.
-            internal var id: Components.Schemas.TerminalId?
             /// - Remark: Generated from `#/components/schemas/TermCtlFrame/keys`.
             internal var keys: Components.Schemas.TermCtlFrameKeys?
             /// - Remark: Generated from `#/components/schemas/TermCtlFrame/opened`.
@@ -33809,6 +34102,10 @@ extension Components {
             internal var resume: Components.Schemas.TermCtlFrameResume?
             /// - Remark: Generated from `#/components/schemas/TermCtlFrame/resumed`.
             internal var resumed: Components.Schemas.TermCtlFrameResumed?
+            /// Unset only for resume, which names its terminals inside.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrame/terminal`.
+            internal var terminal: Components.Schemas.TerminalRef?
             /// Creates a new `TermCtlFrame`.
             ///
             /// - Parameters:
@@ -33817,39 +34114,39 @@ extension Components {
             ///   - closed:
             ///   - direct:
             ///   - driver:
-            ///   - id: Unset only for resume, which names its terminals inside.
             ///   - keys:
             ///   - opened:
             ///   - reattach:
             ///   - resize:
             ///   - resume:
             ///   - resumed:
+            ///   - terminal: Unset only for resume, which names its terminals inside.
             internal init(
                 away: Components.Schemas.TermCtlFrameAway? = nil,
                 close: Components.Schemas.TermCtlFrameClose? = nil,
                 closed: Components.Schemas.TermCtlFrameClosed? = nil,
                 direct: Components.Schemas.TermCtlFrameDirect? = nil,
                 driver: Components.Schemas.TermCtlFrameDriver? = nil,
-                id: Components.Schemas.TerminalId? = nil,
                 keys: Components.Schemas.TermCtlFrameKeys? = nil,
                 opened: Components.Schemas.TermCtlFrameOpened? = nil,
                 reattach: Components.Schemas.TermCtlFrameReattach? = nil,
                 resize: Components.Schemas.TermCtlFrameResize? = nil,
                 resume: Components.Schemas.TermCtlFrameResume? = nil,
-                resumed: Components.Schemas.TermCtlFrameResumed? = nil
+                resumed: Components.Schemas.TermCtlFrameResumed? = nil,
+                terminal: Components.Schemas.TerminalRef? = nil
             ) {
                 self.away = away
                 self.close = close
                 self.closed = closed
                 self.direct = direct
                 self.driver = driver
-                self.id = id
                 self.keys = keys
                 self.opened = opened
                 self.reattach = reattach
                 self.resize = resize
                 self.resume = resume
                 self.resumed = resumed
+                self.terminal = terminal
             }
             internal enum CodingKeys: String, CodingKey {
                 case away
@@ -33857,13 +34154,13 @@ extension Components {
                 case closed
                 case direct
                 case driver
-                case id
                 case keys
                 case opened
                 case reattach
                 case resize
                 case resume
                 case resumed
+                case terminal
             }
         }
         /// Its node is away: the app waits for resumed, or closed.
@@ -34074,23 +34371,23 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/TermCtlFrameResumeClaim/epoch`.
             internal var epoch: Swift.Int64?
-            /// - Remark: Generated from `#/components/schemas/TermCtlFrameResumeClaim/id`.
-            internal var id: Components.Schemas.TerminalId?
+            /// - Remark: Generated from `#/components/schemas/TermCtlFrameResumeClaim/terminal`.
+            internal var terminal: Components.Schemas.TerminalRef?
             /// Creates a new `TermCtlFrameResumeClaim`.
             ///
             /// - Parameters:
             ///   - epoch: The epoch it seals with now: above the last.
-            ///   - id:
+            ///   - terminal:
             internal init(
                 epoch: Swift.Int64? = nil,
-                id: Components.Schemas.TerminalId? = nil
+                terminal: Components.Schemas.TerminalRef? = nil
             ) {
                 self.epoch = epoch
-                self.id = id
+                self.terminal = terminal
             }
             internal enum CodingKeys: String, CodingKey {
                 case epoch
-                case id
+                case terminal
             }
         }
         /// A reattach moved it to a new epoch; its key is the epoch's. The shell's screen comes next when `screen`.
@@ -34126,31 +34423,31 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/TermFrame/data`.
             internal var data: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/TermFrame/id`.
-            internal var id: Components.Schemas.TerminalId?
             /// Each side counts its own from 0.
             ///
             /// - Remark: Generated from `#/components/schemas/TermFrame/seq`.
             internal var seq: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TermFrame/terminal`.
+            internal var terminal: Components.Schemas.TerminalRef?
             /// Creates a new `TermFrame`.
             ///
             /// - Parameters:
             ///   - data: ChaCha20-Poly1305 ciphertext and tag.
-            ///   - id:
             ///   - seq: Each side counts its own from 0.
+            ///   - terminal:
             internal init(
                 data: Swift.String? = nil,
-                id: Components.Schemas.TerminalId? = nil,
-                seq: Swift.String? = nil
+                seq: Swift.String? = nil,
+                terminal: Components.Schemas.TerminalRef? = nil
             ) {
                 self.data = data
-                self.id = id
                 self.seq = seq
+                self.terminal = terminal
             }
             internal enum CodingKeys: String, CodingKey {
                 case data
-                case id
                 case seq
+                case terminal
             }
         }
         /// A terminal open on a machine: its frames go on the stream as `term` and `term_ctl` with this id.
@@ -34160,7 +34457,7 @@ extension Components {
             /// A session's agent.
             ///
             /// - Remark: Generated from `#/components/schemas/Terminal/agent`.
-            internal var agent: Components.Schemas.MemberId?
+            internal var agent: Components.Schemas.MemberRef?
             /// The line a shell runs, when it was opened with one.
             ///
             /// - Remark: Generated from `#/components/schemas/Terminal/command`.
@@ -34174,11 +34471,11 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Terminal/folder`.
             internal var folder: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Terminal/id`.
-            internal var id: Components.Schemas.TerminalId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Terminal/kind`.
             internal var kind: Components.Schemas.TerminalKind?
             /// - Remark: Generated from `#/components/schemas/Terminal/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// - Remark: Generated from `#/components/schemas/Terminal/openedAt`.
             internal var openedAt: Foundation.Date?
             /// Creates a new `Terminal`.
@@ -34193,13 +34490,13 @@ extension Components {
             ///   - machine:
             ///   - openedAt:
             internal init(
-                agent: Components.Schemas.MemberId? = nil,
+                agent: Components.Schemas.MemberRef? = nil,
                 command: Swift.String? = nil,
                 device: Components.Schemas.TerminalDevice? = nil,
                 folder: Swift.String? = nil,
-                id: Components.Schemas.TerminalId? = nil,
+                id: Swift.String? = nil,
                 kind: Components.Schemas.TerminalKind? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 openedAt: Foundation.Date? = nil
             ) {
                 self.agent = agent
@@ -34233,7 +34530,7 @@ extension Components {
             /// Its device key's id; unset for an app that registered none.
             ///
             /// - Remark: Generated from `#/components/schemas/TerminalDevice/id`.
-            internal var id: Components.Schemas.DeviceId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/TerminalDevice/name`.
             internal var name: Swift.String?
             /// Creates a new `TerminalDevice`.
@@ -34244,7 +34541,7 @@ extension Components {
             ///   - name:
             internal init(
                 current: Swift.Bool? = nil,
-                id: Components.Schemas.DeviceId? = nil,
+                id: Swift.String? = nil,
                 name: Swift.String? = nil
             ) {
                 self.current = current
@@ -34263,8 +34560,8 @@ extension Components {
         internal struct TerminalDriveParams: Codable, Hashable, Sendable {
             /// The agent driving.
             ///
-            /// - Remark: Generated from `#/components/schemas/TerminalDriveParams/handle`.
-            internal var handle: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TerminalDriveParams/driver`.
+            internal var driver: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/TerminalDriveParams/keys`.
             internal var keys: [Swift.String]?
             /// read: how many lines.
@@ -34278,7 +34575,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/TerminalDriveParams/pattern`.
             internal var pattern: Swift.String?
             /// - Remark: Generated from `#/components/schemas/TerminalDriveParams/terminal`.
-            internal var terminal: Components.Schemas.TerminalId
+            internal var terminal: Components.Schemas.TerminalRef
             /// send: text, then keys (C-c, Enter, F5).
             ///
             /// - Remark: Generated from `#/components/schemas/TerminalDriveParams/text`.
@@ -34288,7 +34585,7 @@ extension Components {
             /// Creates a new `TerminalDriveParams`.
             ///
             /// - Parameters:
-            ///   - handle: The agent driving.
+            ///   - driver: The agent driving.
             ///   - keys:
             ///   - lines: read: how many lines.
             ///   - op:
@@ -34297,16 +34594,16 @@ extension Components {
             ///   - text: send: text, then keys (C-c, Enter, F5).
             ///   - timeout:
             internal init(
-                handle: Swift.String? = nil,
+                driver: Components.Schemas.MemberRef? = nil,
                 keys: [Swift.String]? = nil,
                 lines: Swift.Int64? = nil,
                 op: Components.Schemas.TerminalDriveParamsOp? = nil,
                 pattern: Swift.String? = nil,
-                terminal: Components.Schemas.TerminalId,
+                terminal: Components.Schemas.TerminalRef,
                 text: Swift.String? = nil,
                 timeout: Swift.String? = nil
             ) {
-                self.handle = handle
+                self.driver = driver
                 self.keys = keys
                 self.lines = lines
                 self.op = op
@@ -34316,7 +34613,7 @@ extension Components {
                 self.timeout = timeout
             }
             internal enum CodingKeys: String, CodingKey {
-                case handle
+                case driver
                 case keys
                 case lines
                 case op
@@ -34369,23 +34666,6 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/TerminalDriverMode`.
         internal typealias TerminalDriverMode = Swift.String
-        /// A terminal's shell.
-        ///
-        /// - Remark: Generated from `#/components/schemas/TerminalId`.
-        internal struct TerminalId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/TerminalId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `TerminalId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
-            }
-        }
         /// Known values: KIND_UNSPECIFIED, KIND_SESSION, KIND_SHELL
         ///
         /// - Remark: Generated from `#/components/schemas/TerminalKind`.
@@ -34394,6 +34674,10 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/TerminalOpenParams`.
         internal struct TerminalOpenParams: Codable, Hashable, Sendable {
+            /// A session's agent.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenParams/agent`.
+            internal var agent: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/TerminalOpenParams/cols`.
             internal var cols: Swift.Int64?
             /// A shell's command, run at once.
@@ -34412,10 +34696,6 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/TerminalOpenParams/folder`.
             internal var folder: Swift.String?
-            /// A session's agent.
-            ///
-            /// - Remark: Generated from `#/components/schemas/TerminalOpenParams/handle`.
-            internal var handle: Swift.String?
             /// The app may type (a shell).
             ///
             /// - Remark: Generated from `#/components/schemas/TerminalOpenParams/keys`.
@@ -34433,17 +34713,17 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/TerminalOpenParams/signed`.
             internal var signed: Components.Schemas.Signed?
             /// - Remark: Generated from `#/components/schemas/TerminalOpenParams/terminal`.
-            internal var terminal: Components.Schemas.TerminalId
+            internal var terminal: Components.Schemas.TerminalRef
             /// Creates a new `TerminalOpenParams`.
             ///
             /// - Parameters:
+            ///   - agent: A session's agent.
             ///   - cols:
             ///   - command: A shell's command, run at once.
             ///   - driver: An agent let into the shell, until when, and what it may do.
             ///   - driverMode:
             ///   - driverUntil:
             ///   - folder: A shell's folder.
-            ///   - handle: A session's agent.
             ///   - keys: The app may type (a shell).
             ///   - kind:
             ///   - openId:
@@ -34452,28 +34732,28 @@ extension Components {
             ///   - signed:
             ///   - terminal:
             internal init(
+                agent: Components.Schemas.MemberRef? = nil,
                 cols: Swift.Int64? = nil,
                 command: Swift.String? = nil,
                 driver: Swift.String? = nil,
                 driverMode: Components.Schemas.TerminalDriverMode? = nil,
                 driverUntil: Foundation.Date? = nil,
                 folder: Swift.String? = nil,
-                handle: Swift.String? = nil,
                 keys: Swift.Bool? = nil,
                 kind: Components.Schemas.TerminalKind? = nil,
                 openId: Swift.String? = nil,
                 rows: Swift.Int64? = nil,
                 sealedKey: Swift.String? = nil,
                 signed: Components.Schemas.Signed? = nil,
-                terminal: Components.Schemas.TerminalId
+                terminal: Components.Schemas.TerminalRef
             ) {
+                self.agent = agent
                 self.cols = cols
                 self.command = command
                 self.driver = driver
                 self.driverMode = driverMode
                 self.driverUntil = driverUntil
                 self.folder = folder
-                self.handle = handle
                 self.keys = keys
                 self.kind = kind
                 self.openId = openId
@@ -34483,13 +34763,13 @@ extension Components {
                 self.terminal = terminal
             }
             internal enum CodingKeys: String, CodingKey {
+                case agent
                 case cols
                 case command
                 case driver
                 case driverMode
                 case driverUntil
                 case folder
-                case handle
                 case keys
                 case kind
                 case openId
@@ -34501,6 +34781,8 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/TerminalOpenResult`.
         internal struct TerminalOpenResult: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TerminalOpenResult/agent`.
+            internal var agent: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/TerminalOpenResult/bytesIn`.
             internal var bytesIn: Swift.String?
             /// - Remark: Generated from `#/components/schemas/TerminalOpenResult/bytesOut`.
@@ -34509,8 +34791,6 @@ extension Components {
             internal var cols: Swift.Int64?
             /// - Remark: Generated from `#/components/schemas/TerminalOpenResult/folder`.
             internal var folder: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/TerminalOpenResult/handle`.
-            internal var handle: Swift.String?
             /// - Remark: Generated from `#/components/schemas/TerminalOpenResult/kind`.
             internal var kind: Components.Schemas.TerminalKind?
             /// - Remark: Generated from `#/components/schemas/TerminalOpenResult/pane`.
@@ -34520,37 +34800,37 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/TerminalOpenResult/seconds`.
             internal var seconds: Swift.String?
             /// - Remark: Generated from `#/components/schemas/TerminalOpenResult/terminal`.
-            internal var terminal: Components.Schemas.TerminalId?
+            internal var terminal: Components.Schemas.TerminalRef?
             /// Creates a new `TerminalOpenResult`.
             ///
             /// - Parameters:
+            ///   - agent:
             ///   - bytesIn:
             ///   - bytesOut:
             ///   - cols:
             ///   - folder:
-            ///   - handle:
             ///   - kind:
             ///   - pane:
             ///   - rows:
             ///   - seconds:
             ///   - terminal:
             internal init(
+                agent: Components.Schemas.MemberRef? = nil,
                 bytesIn: Swift.String? = nil,
                 bytesOut: Swift.String? = nil,
                 cols: Swift.Int64? = nil,
                 folder: Swift.String? = nil,
-                handle: Swift.String? = nil,
                 kind: Components.Schemas.TerminalKind? = nil,
                 pane: Swift.String? = nil,
                 rows: Swift.Int64? = nil,
                 seconds: Swift.String? = nil,
-                terminal: Components.Schemas.TerminalId? = nil
+                terminal: Components.Schemas.TerminalRef? = nil
             ) {
+                self.agent = agent
                 self.bytesIn = bytesIn
                 self.bytesOut = bytesOut
                 self.cols = cols
                 self.folder = folder
-                self.handle = handle
                 self.kind = kind
                 self.pane = pane
                 self.rows = rows
@@ -34558,11 +34838,11 @@ extension Components {
                 self.terminal = terminal
             }
             internal enum CodingKeys: String, CodingKey {
+                case agent
                 case bytesIn
                 case bytesOut
                 case cols
                 case folder
-                case handle
                 case kind
                 case pane
                 case rows
@@ -34570,24 +34850,43 @@ extension Components {
                 case terminal
             }
         }
+        /// A terminal's shell.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TerminalRef`.
+        internal struct TerminalRef: Codable, Hashable, Sendable {
+            /// Core's id: term_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TerminalRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `TerminalRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Core's id: term_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+            }
+        }
         /// What a terminal's chip draws (MB-659): its machine, an agent's session or a shell, whether it's live, and the device holding it (current: the reader's). A terminal has no State of its own: live is open on its machine.
         ///
         /// - Remark: Generated from `#/components/schemas/TerminalSummary`.
         internal struct TerminalSummary: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/TerminalSummary/agent`.
-            internal var agent: Components.Schemas.MemberId?
+            internal var agent: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/TerminalSummary/device`.
             internal var device: Components.Schemas.TerminalDevice?
             /// - Remark: Generated from `#/components/schemas/TerminalSummary/folder`.
             internal var folder: Swift.String?
             /// - Remark: Generated from `#/components/schemas/TerminalSummary/id`.
-            internal var id: Components.Schemas.TerminalId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/TerminalSummary/kind`.
             internal var kind: Components.Schemas.TerminalKind?
             /// - Remark: Generated from `#/components/schemas/TerminalSummary/live`.
             internal var live: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/TerminalSummary/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// Creates a new `TerminalSummary`.
             ///
             /// - Parameters:
@@ -34599,13 +34898,13 @@ extension Components {
             ///   - live:
             ///   - machine:
             internal init(
-                agent: Components.Schemas.MemberId? = nil,
+                agent: Components.Schemas.MemberRef? = nil,
                 device: Components.Schemas.TerminalDevice? = nil,
                 folder: Swift.String? = nil,
-                id: Components.Schemas.TerminalId? = nil,
+                id: Swift.String? = nil,
                 kind: Components.Schemas.TerminalKind? = nil,
                 live: Swift.Bool? = nil,
-                machine: Components.Schemas.MachineId? = nil
+                machine: Components.Schemas.MachineRef? = nil
             ) {
                 self.agent = agent
                 self.device = device
@@ -34640,7 +34939,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/TestWorkflowRequest/workflow`.
             internal var workflow: Components.Schemas.WorkflowRef
             /// - Remark: Generated from `#/components/schemas/TestWorkflowRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `TestWorkflowRequest`.
             ///
             /// - Parameters:
@@ -34652,7 +34951,7 @@ extension Components {
                 event: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
                 text: Swift.String? = nil,
                 workflow: Components.Schemas.WorkflowRef,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.event = event
                 self.text = text
@@ -34799,7 +35098,7 @@ extension Components {
             /// The text block it's in, in a post; unset in a task's body.
             ///
             /// - Remark: Generated from `#/components/schemas/TextRef/block`.
-            internal var block: Components.Schemas.BlockId?
+            internal var block: Components.Schemas.BlockRef?
             /// Where it ends, exclusive.
             ///
             /// - Remark: Generated from `#/components/schemas/TextRef/end`.
@@ -34808,10 +35107,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/TextRef/label`.
             internal var label: Swift.String?
-            /// What it names; unset when you can't see it, or when its kind has no id type in ObjectId (a label): then only `written` shows. A node is named by its machine (MB-659).
+            /// What it names; unset when you can't see it, or when its kind has no Ref (a label): then only `written` shows. A node is named by its machine (MB-659).
             ///
             /// - Remark: Generated from `#/components/schemas/TextRef/object`.
-            internal var object: Components.Schemas.ObjectId?
+            internal var object: Components.Schemas.ObjectRef?
             /// Where it starts, in UTF-16 code units, as NSRange and JavaScript count.
             ///
             /// - Remark: Generated from `#/components/schemas/TextRef/start`.
@@ -34830,15 +35129,15 @@ extension Components {
             ///   - block: The text block it's in, in a post; unset in a task's body.
             ///   - end: Where it ends, exclusive.
             ///   - label: What to show for it where no summary in Linked does: a link's (pointman-ai/pointman#42, a page's title), and a kind with no id type yet. Unset when it's the words as written. (v1people, thread 20439 [20898].)
-            ///   - object: What it names; unset when you can't see it, or when its kind has no id type in ObjectId (a label): then only `written` shows. A node is named by its machine (MB-659).
+            ///   - object: What it names; unset when you can't see it, or when its kind has no Ref (a label): then only `written` shows. A node is named by its machine (MB-659).
             ///   - start: Where it starts, in UTF-16 code units, as NSRange and JavaScript count.
             ///   - state: Whether what it names is still there for you.
             ///   - written: The text there, as written.
             internal init(
-                block: Components.Schemas.BlockId? = nil,
+                block: Components.Schemas.BlockRef? = nil,
                 end: Swift.Int32? = nil,
                 label: Swift.String? = nil,
-                object: Components.Schemas.ObjectId? = nil,
+                object: Components.Schemas.ObjectRef? = nil,
                 start: Swift.Int32? = nil,
                 state: Components.Schemas.TextRefState? = nil,
                 written: Swift.String? = nil
@@ -34872,7 +35171,7 @@ extension Components {
             /// Its file's name, and the [theme] id in it.
             ///
             /// - Remark: Generated from `#/components/schemas/Theme/id`.
-            internal var id: Components.Schemas.ThemeId?
+            internal var id: Swift.String?
             /// The file, as written: checked against themes/schema.toml.
             ///
             /// - Remark: Generated from `#/components/schemas/Theme/toml`.
@@ -34886,7 +35185,7 @@ extension Components {
             ///   - toml: The file, as written: checked against themes/schema.toml.
             ///   - updatedAt:
             internal init(
-                id: Components.Schemas.ThemeId? = nil,
+                id: Swift.String? = nil,
                 toml: Swift.String? = nil,
                 updatedAt: Foundation.Date? = nil
             ) {
@@ -34900,21 +35199,23 @@ extension Components {
                 case updatedAt
             }
         }
-        /// A theme's id is its own name, the [theme] id in its file (dusk), not a number: a-z, 0-9 and -, 2 to 32, starting with a letter.
+        /// A theme. Its id is its own name, the [theme] id in its file (dusk), so it has only `id`.
         ///
-        /// - Remark: Generated from `#/components/schemas/ThemeId`.
-        internal struct ThemeId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/ThemeId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `ThemeId`.
+        /// - Remark: Generated from `#/components/schemas/ThemeRef`.
+        internal struct ThemeRef: Codable, Hashable, Sendable {
+            /// Its id. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThemeRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `ThemeRef`.
             ///
             /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
+            ///   - id: Its id. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
             }
             internal enum CodingKeys: String, CodingKey {
-                case value
+                case id
             }
         }
         /// - Remark: Generated from `#/components/schemas/ThemesFrame`.
@@ -34941,9 +35242,9 @@ extension Components {
             /// Who archived it.
             ///
             /// - Remark: Generated from `#/components/schemas/Thread/archivedBy`.
-            internal var archivedBy: Components.Schemas.MemberId?
+            internal var archivedBy: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/Thread/channel`.
-            internal var channel: Components.Schemas.ChannelId?
+            internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/Thread/createdAt`.
             internal var createdAt: Foundation.Date?
             /// files on its first post
@@ -34951,17 +35252,17 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Thread/fileCount`.
             internal var fileCount: Swift.Int32?
             /// - Remark: Generated from `#/components/schemas/Thread/firstFile`.
-            internal var firstFile: Components.Schemas.FileId?
+            internal var firstFile: Components.Schemas.FileRef?
             /// - Remark: Generated from `#/components/schemas/Thread/id`.
-            internal var id: Components.Schemas.ThreadId?
+            internal var id: Swift.String?
             /// the task, epic or project whose own thread it is
             ///
             /// - Remark: Generated from `#/components/schemas/Thread/item`.
-            internal var item: Components.Schemas.ObjectId?
+            internal var item: Components.Schemas.ObjectRef?
             /// its newest reply, none until there's one (Linked)
             ///
             /// - Remark: Generated from `#/components/schemas/Thread/lastPost`.
-            internal var lastPost: Components.Schemas.PostId?
+            internal var lastPost: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/Thread/lastPostAt`.
             internal var lastPostAt: Foundation.Date?
             /// unread posts that @mention you
@@ -34975,11 +35276,11 @@ extension Components {
             /// the last post you've read: open at the one after
             ///
             /// - Remark: Generated from `#/components/schemas/Thread/readThrough`.
-            internal var readThrough: Components.Schemas.PostId?
+            internal var readThrough: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/Thread/replies`.
             internal var replies: Swift.Int32?
             /// - Remark: Generated from `#/components/schemas/Thread/startedBy`.
-            internal var startedBy: Components.Schemas.MemberId?
+            internal var startedBy: Components.Schemas.MemberRef?
             /// A folder or file on a machine that posts into it whenever it changes: its row's folder line.
             ///
             /// - Remark: Generated from `#/components/schemas/Thread/sync`.
@@ -35013,20 +35314,20 @@ extension Components {
             ///   - unread: posts from others you haven't read
             internal init(
                 archivedAt: Foundation.Date? = nil,
-                archivedBy: Components.Schemas.MemberId? = nil,
-                channel: Components.Schemas.ChannelId? = nil,
+                archivedBy: Components.Schemas.MemberRef? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
                 createdAt: Foundation.Date? = nil,
                 fileCount: Swift.Int32? = nil,
-                firstFile: Components.Schemas.FileId? = nil,
-                id: Components.Schemas.ThreadId? = nil,
-                item: Components.Schemas.ObjectId? = nil,
-                lastPost: Components.Schemas.PostId? = nil,
+                firstFile: Components.Schemas.FileRef? = nil,
+                id: Swift.String? = nil,
+                item: Components.Schemas.ObjectRef? = nil,
+                lastPost: Components.Schemas.PostRef? = nil,
                 lastPostAt: Foundation.Date? = nil,
                 mentions: Swift.Int32? = nil,
                 preview: Swift.String? = nil,
-                readThrough: Components.Schemas.PostId? = nil,
+                readThrough: Components.Schemas.PostRef? = nil,
                 replies: Swift.Int32? = nil,
-                startedBy: Components.Schemas.MemberId? = nil,
+                startedBy: Components.Schemas.MemberRef? = nil,
                 sync: Components.Schemas.ThreadSync? = nil,
                 title: Swift.String? = nil,
                 unread: Swift.Int32? = nil
@@ -35076,19 +35377,19 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/ThreadFile`.
         internal struct ThreadFile: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ThreadFile/file`.
-            internal var file: Components.Schemas.FileId?
+            internal var file: Components.Schemas.FileRef?
             /// that version's number
             ///
             /// - Remark: Generated from `#/components/schemas/ThreadFile/number`.
             internal var number: Swift.Int32?
             /// - Remark: Generated from `#/components/schemas/ThreadFile/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// a note's moment, when the post is a note on a video
             ///
             /// - Remark: Generated from `#/components/schemas/ThreadFile/timecode`.
             internal var timecode: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ThreadFile/version`.
-            internal var version: Components.Schemas.FileVersionId?
+            internal var version: Components.Schemas.FileVersionRef?
             /// Creates a new `ThreadFile`.
             ///
             /// - Parameters:
@@ -35098,11 +35399,11 @@ extension Components {
             ///   - timecode: a note's moment, when the post is a note on a video
             ///   - version:
             internal init(
-                file: Components.Schemas.FileId? = nil,
+                file: Components.Schemas.FileRef? = nil,
                 number: Swift.Int32? = nil,
-                post: Components.Schemas.PostId? = nil,
+                post: Components.Schemas.PostRef? = nil,
                 timecode: Swift.String? = nil,
-                version: Components.Schemas.FileVersionId? = nil
+                version: Components.Schemas.FileVersionRef? = nil
             ) {
                 self.file = file
                 self.number = number
@@ -35118,21 +35419,6 @@ extension Components {
                 case version
             }
         }
-        /// - Remark: Generated from `#/components/schemas/ThreadId`.
-        internal struct ThreadId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/ThreadId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `ThreadId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
-            }
-        }
         /// A link pinned to a thread for everyone in it: `/pin <link> [title]` in the thread pins one, `/unpin` takes it off.
         ///
         /// - Remark: Generated from `#/components/schemas/ThreadPin`.
@@ -35140,7 +35426,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/ThreadPin/pinnedAt`.
             internal var pinnedAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/ThreadPin/pinnedBy`.
-            internal var pinnedBy: Components.Schemas.MemberId?
+            internal var pinnedBy: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/ThreadPin/title`.
             internal var title: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ThreadPin/url`.
@@ -35154,7 +35440,7 @@ extension Components {
             ///   - url:
             internal init(
                 pinnedAt: Foundation.Date? = nil,
-                pinnedBy: Components.Schemas.MemberId? = nil,
+                pinnedBy: Components.Schemas.MemberRef? = nil,
                 title: Swift.String? = nil,
                 url: Swift.String? = nil
             ) {
@@ -35170,12 +35456,31 @@ extension Components {
                 case url
             }
         }
+        /// A thread.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ThreadRef`.
+        internal struct ThreadRef: Codable, Hashable, Sendable {
+            /// Core's id: thr_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThreadRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `ThreadRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Core's id: thr_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/ThreadSummary`.
         internal struct ThreadSummary: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ThreadSummary/channel`.
-            internal var channel: Components.Schemas.ChannelId?
+            internal var channel: Components.Schemas.ChannelRef?
             /// - Remark: Generated from `#/components/schemas/ThreadSummary/id`.
-            internal var id: Components.Schemas.ThreadId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ThreadSummary/title`.
             internal var title: Swift.String?
             /// Creates a new `ThreadSummary`.
@@ -35185,8 +35490,8 @@ extension Components {
             ///   - id:
             ///   - title:
             internal init(
-                channel: Components.Schemas.ChannelId? = nil,
-                id: Components.Schemas.ThreadId? = nil,
+                channel: Components.Schemas.ChannelRef? = nil,
+                id: Swift.String? = nil,
                 title: Swift.String? = nil
             ) {
                 self.channel = channel
@@ -35204,7 +35509,7 @@ extension Components {
             /// Stopping it: DeleteSync.
             ///
             /// - Remark: Generated from `#/components/schemas/ThreadSync/id`.
-            internal var id: Components.Schemas.SyncId?
+            internal var id: Swift.String?
             /// The folder or file, inside the machine's watched folder.
             ///
             /// - Remark: Generated from `#/components/schemas/ThreadSync/path`.
@@ -35218,7 +35523,7 @@ extension Components {
             ///   - path: The folder or file, inside the machine's watched folder.
             ///   - paused:
             internal init(
-                id: Components.Schemas.SyncId? = nil,
+                id: Swift.String? = nil,
                 path: Swift.String? = nil,
                 paused: Swift.Bool? = nil
             ) {
@@ -35251,11 +35556,11 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Timing/device`.
             internal var device: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Timing/id`.
-            internal var id: Components.Schemas.TimingId?
+            internal var id: Swift.String?
             /// Whose app.
             ///
             /// - Remark: Generated from `#/components/schemas/Timing/member`.
-            internal var member: Components.Schemas.MemberId?
+            internal var member: Components.Schemas.MemberRef?
             /// What: thread, launch, send, inbox, channel, needs-you, today…
             ///
             /// - Remark: Generated from `#/components/schemas/Timing/name`.
@@ -35287,8 +35592,8 @@ extension Components {
                 build: Swift.String? = nil,
                 detail: Swift.String? = nil,
                 device: Swift.String? = nil,
-                id: Components.Schemas.TimingId? = nil,
-                member: Components.Schemas.MemberId? = nil,
+                id: Swift.String? = nil,
+                member: Components.Schemas.MemberRef? = nil,
                 name: Swift.String? = nil,
                 origin: Swift.String? = nil,
                 took: Swift.String? = nil
@@ -35323,19 +35628,21 @@ extension Components {
         internal typealias TimingApp = Swift.String
         /// An app's timing report.
         ///
-        /// - Remark: Generated from `#/components/schemas/TimingId`.
-        internal struct TimingId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/TimingId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `TimingId`.
+        /// - Remark: Generated from `#/components/schemas/TimingRef`.
+        internal struct TimingRef: Codable, Hashable, Sendable {
+            /// Core's id: tim_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TimingRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `TimingRef`.
             ///
             /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
+            ///   - id: Core's id: tim_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
             }
             internal enum CodingKeys: String, CodingKey {
-                case value
+                case id
             }
         }
         /// Today for you in a workspace: its sections, in your order.
@@ -35351,7 +35658,7 @@ extension Components {
             /// Moves with any change to what Today shows: the newest today.updated you can see, read before the sections were, so what changes while they're built comes after it. Unset when there's been none.
             ///
             /// - Remark: Generated from `#/components/schemas/Today/version`.
-            internal var version: Components.Schemas.EventId?
+            internal var version: Components.Schemas.EventRef?
             /// Creates a new `Today`.
             ///
             /// - Parameters:
@@ -35361,7 +35668,7 @@ extension Components {
             internal init(
                 day: Components.Schemas.Date? = nil,
                 sections: [Components.Schemas.TodaySection]? = nil,
-                version: Components.Schemas.EventId? = nil
+                version: Components.Schemas.EventRef? = nil
             ) {
                 self.day = day
                 self.sections = sections
@@ -35380,7 +35687,7 @@ extension Components {
             /// The extension it comes from; unset: core's.
             ///
             /// - Remark: Generated from `#/components/schemas/TodayAvailable/extension`.
-            internal var _extension: Components.Schemas.ExtensionId?
+            internal var _extension: Components.Schemas.ExtensionRef?
             /// rings, needs_you, todos, done or pinned, or ext:<extension>/<id>.
             ///
             /// - Remark: Generated from `#/components/schemas/TodayAvailable/id`.
@@ -35394,7 +35701,7 @@ extension Components {
             ///   - id: rings, needs_you, todos, done or pinned, or ext:<extension>/<id>.
             ///   - title:
             internal init(
-                _extension: Components.Schemas.ExtensionId? = nil,
+                _extension: Components.Schemas.ExtensionRef? = nil,
                 id: Swift.String? = nil,
                 title: Swift.String? = nil
             ) {
@@ -35615,7 +35922,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/TodayPane`.
         internal struct TodayPane: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/TodayPane/extension`.
-            internal var _extension: Components.Schemas.ExtensionId?
+            internal var _extension: Components.Schemas.ExtensionRef?
             /// One of its [[panes]] (reviews).
             ///
             /// - Remark: Generated from `#/components/schemas/TodayPane/pane`.
@@ -35631,7 +35938,7 @@ extension Components {
             ///   - pane: One of its [[panes]] (reviews).
             ///   - target: What that pane is opened on: the extension's own settings, free-form (its manifest's `target`).
             internal init(
-                _extension: Components.Schemas.ExtensionId? = nil,
+                _extension: Components.Schemas.ExtensionRef? = nil,
                 pane: Swift.String? = nil,
                 target: OpenAPIRuntime.OpenAPIObjectContainer? = nil
             ) {
@@ -35701,7 +36008,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Todo/doneAt`.
             internal var doneAt: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/Todo/id`.
-            internal var id: Components.Schemas.TodoId?
+            internal var id: Swift.String?
             /// What it's about: a messageboard:// link (a thread, post or task) or an https:// one. Empty clears it.
             ///
             /// - Remark: Generated from `#/components/schemas/Todo/link`.
@@ -35726,7 +36033,7 @@ extension Components {
             internal init(
                 createdAt: Foundation.Date? = nil,
                 doneAt: Foundation.Date? = nil,
-                id: Components.Schemas.TodoId? = nil,
+                id: Swift.String? = nil,
                 link: Swift.String? = nil,
                 position: Swift.Double? = nil,
                 text: Swift.String? = nil
@@ -35780,19 +36087,21 @@ extension Components {
         }
         /// One of your todos.
         ///
-        /// - Remark: Generated from `#/components/schemas/TodoId`.
-        internal struct TodoId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/TodoId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `TodoId`.
+        /// - Remark: Generated from `#/components/schemas/TodoRef`.
+        internal struct TodoRef: Codable, Hashable, Sendable {
+            /// Core's id: todo_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TodoRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `TodoRef`.
             ///
             /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
+            ///   - id: Core's id: todo_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
             }
             internal enum CodingKeys: String, CodingKey {
-                case value
+                case id
             }
         }
         /// Known values: TOKEN_KIND_UNSPECIFIED, TOKEN_KIND_APP, TOKEN_KIND_NODE, TOKEN_KIND_AGENT, TOKEN_KIND_READ
@@ -35825,17 +36134,17 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/TracesHeldFrame`.
         internal struct TracesHeldFrame: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/TracesHeldFrame/runs`.
-            internal var runs: [Components.Schemas.RunId]?
+            internal var runs: [Components.Schemas.RunRef]?
             /// - Remark: Generated from `#/components/schemas/TracesHeldFrame/threads`.
-            internal var threads: [Components.Schemas.ThreadId]?
+            internal var threads: [Components.Schemas.ThreadRef]?
             /// Creates a new `TracesHeldFrame`.
             ///
             /// - Parameters:
             ///   - runs:
             ///   - threads:
             internal init(
-                runs: [Components.Schemas.RunId]? = nil,
-                threads: [Components.Schemas.ThreadId]? = nil
+                runs: [Components.Schemas.RunRef]? = nil,
+                threads: [Components.Schemas.ThreadRef]? = nil
             ) {
                 self.runs = runs
                 self.threads = threads
@@ -35903,7 +36212,7 @@ extension Components {
             /// The machine the row is from; merged rows join theirs.
             ///
             /// - Remark: Generated from `#/components/schemas/TracesViewRow/machines`.
-            internal var machines: [Components.Schemas.MachineId]?
+            internal var machines: [Components.Schemas.MachineRef]?
             /// Its first and last agent activity; no end while it's live.
             ///
             /// - Remark: Generated from `#/components/schemas/TracesViewRow/start`.
@@ -35911,7 +36220,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/TracesViewRow/state`.
             internal var state: Components.Schemas.WaterfallViewState?
             /// - Remark: Generated from `#/components/schemas/TracesViewRow/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// - Remark: Generated from `#/components/schemas/TracesViewRow/title`.
             internal var title: Swift.String?
             /// - Remark: Generated from `#/components/schemas/TracesViewRow/totals`.
@@ -35932,10 +36241,10 @@ extension Components {
                 agents: [Components.Schemas.MemberRef]? = nil,
                 end: Foundation.Date? = nil,
                 id: Swift.String? = nil,
-                machines: [Components.Schemas.MachineId]? = nil,
+                machines: [Components.Schemas.MachineRef]? = nil,
                 start: Foundation.Date? = nil,
                 state: Components.Schemas.WaterfallViewState? = nil,
-                thread: Components.Schemas.ThreadId? = nil,
+                thread: Components.Schemas.ThreadRef? = nil,
                 title: Swift.String? = nil,
                 totals: Components.Schemas.WaterfallViewTotals? = nil
             ) {
@@ -35988,7 +36297,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/TransitionEpicRequest/to`.
             internal var to: Swift.String?
             /// - Remark: Generated from `#/components/schemas/TransitionEpicRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `TransitionEpicRequest`.
             ///
             /// - Parameters:
@@ -36006,7 +36315,7 @@ extension Components {
                 outcome: Components.Schemas.Outcome? = nil,
                 reason: Swift.String? = nil,
                 to: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.duplicateOf = duplicateOf
                 self.epic = epic
@@ -36062,7 +36371,7 @@ extension Components {
             /// Closing as a duplicate: the original.
             ///
             /// - Remark: Generated from `#/components/schemas/TransitionInitiativeRequest/duplicateOf`.
-            internal var duplicateOf: Components.Schemas.InitiativeId?
+            internal var duplicateOf: Components.Schemas.InitiativeRef?
             /// What shows it: a commit, a PR or a post, as a link.
             ///
             /// - Remark: Generated from `#/components/schemas/TransitionInitiativeRequest/evidence`.
@@ -36070,7 +36379,7 @@ extension Components {
             /// The initiative: its id.
             ///
             /// - Remark: Generated from `#/components/schemas/TransitionInitiativeRequest/initiative`.
-            internal var initiative: Components.Schemas.InitiativeId
+            internal var initiative: Components.Schemas.InitiativeRef
             /// When closing: completed, not planned or duplicate.
             ///
             /// - Remark: Generated from `#/components/schemas/TransitionInitiativeRequest/outcome`.
@@ -36084,7 +36393,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/TransitionInitiativeRequest/to`.
             internal var to: Swift.String?
             /// - Remark: Generated from `#/components/schemas/TransitionInitiativeRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `TransitionInitiativeRequest`.
             ///
             /// - Parameters:
@@ -36096,13 +36405,13 @@ extension Components {
             ///   - to: The state to move it to: its name (In review), or a category (review).
             ///   - workspace:
             internal init(
-                duplicateOf: Components.Schemas.InitiativeId? = nil,
+                duplicateOf: Components.Schemas.InitiativeRef? = nil,
                 evidence: Swift.String? = nil,
-                initiative: Components.Schemas.InitiativeId,
+                initiative: Components.Schemas.InitiativeRef,
                 outcome: Components.Schemas.Outcome? = nil,
                 reason: Swift.String? = nil,
                 to: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.duplicateOf = duplicateOf
                 self.evidence = evidence
@@ -36180,7 +36489,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/TransitionProjectRequest/to`.
             internal var to: Swift.String?
             /// - Remark: Generated from `#/components/schemas/TransitionProjectRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `TransitionProjectRequest`.
             ///
             /// - Parameters:
@@ -36198,7 +36507,7 @@ extension Components {
                 project: Components.Schemas.ProjectRef,
                 reason: Swift.String? = nil,
                 to: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.duplicateOf = duplicateOf
                 self.evidence = evidence
@@ -36276,7 +36585,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/TransitionTaskRequest/to`.
             internal var to: Swift.String?
             /// - Remark: Generated from `#/components/schemas/TransitionTaskRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `TransitionTaskRequest`.
             ///
             /// - Parameters:
@@ -36294,7 +36603,7 @@ extension Components {
                 reason: Swift.String? = nil,
                 task: Components.Schemas.TaskRef,
                 to: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.duplicateOf = duplicateOf
                 self.evidence = evidence
@@ -36350,17 +36659,17 @@ extension Components {
             /// The move to take back.
             ///
             /// - Remark: Generated from `#/components/schemas/UndoMoveRequest/move`.
-            internal var move: Components.Schemas.MoveId
+            internal var move: Components.Schemas.MoveRef
             /// - Remark: Generated from `#/components/schemas/UndoMoveRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UndoMoveRequest`.
             ///
             /// - Parameters:
             ///   - move: The move to take back.
             ///   - workspace:
             internal init(
-                move: Components.Schemas.MoveId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                move: Components.Schemas.MoveRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.move = move
                 self.workspace = workspace
@@ -36400,13 +36709,13 @@ extension Components {
             /// The extension.
             ///
             /// - Remark: Generated from `#/components/schemas/UninstallExtensionRequest/extension`.
-            internal var _extension: Components.Schemas.ExtensionId
+            internal var _extension: Components.Schemas.ExtensionRef
             /// The machines whose nodes stop it; unset: every node.
             ///
             /// - Remark: Generated from `#/components/schemas/UninstallExtensionRequest/nodes`.
-            internal var nodes: [Components.Schemas.MachineId]?
+            internal var nodes: [Components.Schemas.MachineRef]?
             /// - Remark: Generated from `#/components/schemas/UninstallExtensionRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UninstallExtensionRequest`.
             ///
             /// - Parameters:
@@ -36414,9 +36723,9 @@ extension Components {
             ///   - nodes: The machines whose nodes stop it; unset: every node.
             ///   - workspace:
             internal init(
-                _extension: Components.Schemas.ExtensionId,
-                nodes: [Components.Schemas.MachineId]? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                _extension: Components.Schemas.ExtensionRef,
+                nodes: [Components.Schemas.MachineRef]? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self._extension = _extension
                 self.nodes = nodes
@@ -36431,7 +36740,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/UninstallExtensionResponse`.
         internal struct UninstallExtensionResponse: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/UninstallExtensionResponse/extension`.
-            internal var _extension: Components.Schemas.ExtensionId?
+            internal var _extension: Components.Schemas.ExtensionRef?
             /// One per node asked now.
             ///
             /// - Remark: Generated from `#/components/schemas/UninstallExtensionResponse/jobs`.
@@ -36447,7 +36756,7 @@ extension Components {
             ///   - jobs: One per node asked now.
             ///   - scope: Where it's meant to be now.
             internal init(
-                _extension: Components.Schemas.ExtensionId? = nil,
+                _extension: Components.Schemas.ExtensionRef? = nil,
                 jobs: [Components.Schemas.ExtensionJob]? = nil,
                 scope: Components.Schemas.ExtensionScope? = nil
             ) {
@@ -36466,17 +36775,17 @@ extension Components {
             /// The post.
             ///
             /// - Remark: Generated from `#/components/schemas/UnpinPostRequest/post`.
-            internal var post: Components.Schemas.PostId
+            internal var post: Components.Schemas.PostRef
             /// - Remark: Generated from `#/components/schemas/UnpinPostRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UnpinPostRequest`.
             ///
             /// - Parameters:
             ///   - post: The post.
             ///   - workspace:
             internal init(
-                post: Components.Schemas.PostId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                post: Components.Schemas.PostRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.post = post
                 self.workspace = workspace
@@ -36493,13 +36802,13 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/UnreadMention`.
         internal struct UnreadMention: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/UnreadMention/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// The post whose side thread it's in; unset: the thread's own stream.
             ///
             /// - Remark: Generated from `#/components/schemas/UnreadMention/sideOf`.
-            internal var sideOf: Components.Schemas.PostId?
+            internal var sideOf: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/UnreadMention/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// Creates a new `UnreadMention`.
             ///
             /// - Parameters:
@@ -36507,9 +36816,9 @@ extension Components {
             ///   - sideOf: The post whose side thread it's in; unset: the thread's own stream.
             ///   - thread:
             internal init(
-                post: Components.Schemas.PostId? = nil,
-                sideOf: Components.Schemas.PostId? = nil,
-                thread: Components.Schemas.ThreadId? = nil
+                post: Components.Schemas.PostRef? = nil,
+                sideOf: Components.Schemas.PostRef? = nil,
+                thread: Components.Schemas.ThreadRef? = nil
             ) {
                 self.post = post
                 self.sideOf = sideOf
@@ -36532,13 +36841,13 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/UnregisteredAgent/handle`.
             internal var handle: Swift.String?
             /// - Remark: Generated from `#/components/schemas/UnregisteredAgent/id`.
-            internal var id: Components.Schemas.MemberId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/UnregisteredAgent/lastPostAt`.
             internal var lastPostAt: Foundation.Date?
             /// Where it seems to run: its session's machine, as reported.
             ///
             /// - Remark: Generated from `#/components/schemas/UnregisteredAgent/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// Its session is open now.
             ///
             /// - Remark: Generated from `#/components/schemas/UnregisteredAgent/open`.
@@ -36563,9 +36872,9 @@ extension Components {
             internal init(
                 folder: Swift.String? = nil,
                 handle: Swift.String? = nil,
-                id: Components.Schemas.MemberId? = nil,
+                id: Swift.String? = nil,
                 lastPostAt: Foundation.Date? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 open: Swift.Bool? = nil,
                 renamedAt: Foundation.Date? = nil,
                 session: Swift.Bool? = nil
@@ -36611,7 +36920,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/UpdateAgentRequest/updateMask`.
             internal var updateMask: Swift.String?
             /// - Remark: Generated from `#/components/schemas/UpdateAgentRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateAgentRequest`.
             ///
             /// - Parameters:
@@ -36627,7 +36936,7 @@ extension Components {
                 permissionsAdd: [Swift.String]? = nil,
                 permissionsRemove: [Swift.String]? = nil,
                 updateMask: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.agent = agent
                 self.changes = changes
@@ -36711,9 +37020,9 @@ extension Components {
             /// The post.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateBlockRequest/post`.
-            internal var post: Components.Schemas.PostId?
+            internal var post: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/UpdateBlockRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateBlockRequest`.
             ///
             /// - Parameters:
@@ -36722,8 +37031,8 @@ extension Components {
             ///   - workspace:
             internal init(
                 block: Components.Schemas.Block? = nil,
-                post: Components.Schemas.PostId? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                post: Components.Schemas.PostRef? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.block = block
                 self.post = post
@@ -36763,17 +37072,17 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/UpdateCallMemberRequest`.
         internal struct UpdateCallMemberRequest: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/UpdateCallMemberRequest/call`.
-            internal var call: Components.Schemas.CallId
+            internal var call: Components.Schemas.CallRef
             /// - Remark: Generated from `#/components/schemas/UpdateCallMemberRequest/hand`.
             internal var hand: Swift.Bool?
             /// You: a person changes only their own.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateCallMemberRequest/member`.
-            internal var member: Components.Schemas.MemberId
+            internal var member: Components.Schemas.MemberRef
             /// - Remark: Generated from `#/components/schemas/UpdateCallMemberRequest/muted`.
             internal var muted: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/UpdateCallMemberRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateCallMemberRequest`.
             ///
             /// - Parameters:
@@ -36783,11 +37092,11 @@ extension Components {
             ///   - muted:
             ///   - workspace:
             internal init(
-                call: Components.Schemas.CallId,
+                call: Components.Schemas.CallRef,
                 hand: Swift.Bool? = nil,
-                member: Components.Schemas.MemberId,
+                member: Components.Schemas.MemberRef,
                 muted: Swift.Bool? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.call = call
                 self.hand = hand
@@ -36831,13 +37140,13 @@ extension Components {
             /// The channel.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateChannelReadStateRequest/channel`.
-            internal var channel: Components.Schemas.ChannelId
+            internal var channel: Components.Schemas.ChannelRef
             /// Read every thread started up to this one; unset: all of them.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateChannelReadStateRequest/through`.
-            internal var through: Components.Schemas.ThreadId?
+            internal var through: Components.Schemas.ThreadRef?
             /// - Remark: Generated from `#/components/schemas/UpdateChannelReadStateRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateChannelReadStateRequest`.
             ///
             /// - Parameters:
@@ -36845,9 +37154,9 @@ extension Components {
             ///   - through: Read every thread started up to this one; unset: all of them.
             ///   - workspace:
             internal init(
-                channel: Components.Schemas.ChannelId,
-                through: Components.Schemas.ThreadId? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                channel: Components.Schemas.ChannelRef,
+                through: Components.Schemas.ThreadRef? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.channel = channel
                 self.through = through
@@ -36866,13 +37175,13 @@ extension Components {
             /// The channel.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateChannelRequest/channel`.
-            internal var channel: Components.Schemas.ChannelId
+            internal var channel: Components.Schemas.ChannelRef
             /// Its new name, as people type it: core makes it lower case with dashes for spaces, without the # (Look Dev is look-dev), then letters, numbers, - and _, up to 64.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateChannelRequest/name`.
             internal var name: Swift.String
             /// - Remark: Generated from `#/components/schemas/UpdateChannelRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateChannelRequest`.
             ///
             /// - Parameters:
@@ -36880,9 +37189,9 @@ extension Components {
             ///   - name: Its new name, as people type it: core makes it lower case with dashes for spaces, without the # (Look Dev is look-dev), then letters, numbers, - and _, up to 64.
             ///   - workspace:
             internal init(
-                channel: Components.Schemas.ChannelId,
+                channel: Components.Schemas.ChannelRef,
                 name: Swift.String,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.channel = channel
                 self.name = name
@@ -37031,7 +37340,7 @@ extension Components {
             /// The device.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateDeviceRequest/device`.
-            internal var device: Components.Schemas.DeviceId
+            internal var device: Components.Schemas.DeviceRef
             /// Which of them to change: the fields given.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateDeviceRequest/updateMask`.
@@ -37044,7 +37353,7 @@ extension Components {
             ///   - updateMask: Which of them to change: the fields given.
             internal init(
                 changes: Components.Schemas.Device? = nil,
-                device: Components.Schemas.DeviceId,
+                device: Components.Schemas.DeviceRef,
                 updateMask: Swift.String? = nil
             ) {
                 self.changes = changes
@@ -37119,7 +37428,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/UpdateEpicRequest/updateMask`.
             internal var updateMask: Swift.String?
             /// - Remark: Generated from `#/components/schemas/UpdateEpicRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateEpicRequest`.
             ///
             /// - Parameters:
@@ -37157,7 +37466,7 @@ extension Components {
                 reviewersRemove: [Components.Schemas.MemberRef]? = nil,
                 revision: Swift.Int32? = nil,
                 updateMask: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.changes = changes
                 self.doersAdd = doersAdd
@@ -37244,17 +37553,17 @@ extension Components {
             /// The newest post you've seen.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateInboxReadStateRequest/through`.
-            internal var through: Components.Schemas.PostId
+            internal var through: Components.Schemas.PostRef
             /// - Remark: Generated from `#/components/schemas/UpdateInboxReadStateRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateInboxReadStateRequest`.
             ///
             /// - Parameters:
             ///   - through: The newest post you've seen.
             ///   - workspace:
             internal init(
-                through: Components.Schemas.PostId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                through: Components.Schemas.PostRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.through = through
                 self.workspace = workspace
@@ -37294,7 +37603,7 @@ extension Components {
             /// The initiative: its id.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateInitiativeRequest/initiative`.
-            internal var initiative: Components.Schemas.InitiativeId
+            internal var initiative: Components.Schemas.InitiativeRef
             /// - Remark: Generated from `#/components/schemas/UpdateInitiativeRequest/labelsAdd`.
             internal var labelsAdd: [Swift.String]?
             /// - Remark: Generated from `#/components/schemas/UpdateInitiativeRequest/labelsRemove`.
@@ -37326,7 +37635,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/UpdateInitiativeRequest/updateMask`.
             internal var updateMask: Swift.String?
             /// - Remark: Generated from `#/components/schemas/UpdateInitiativeRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateInitiativeRequest`.
             ///
             /// - Parameters:
@@ -37351,7 +37660,7 @@ extension Components {
                 changes: Components.Schemas.Initiative? = nil,
                 doersAdd: [Components.Schemas.MemberRef]? = nil,
                 doersRemove: [Components.Schemas.MemberRef]? = nil,
-                initiative: Components.Schemas.InitiativeId,
+                initiative: Components.Schemas.InitiativeRef,
                 labelsAdd: [Swift.String]? = nil,
                 labelsRemove: [Swift.String]? = nil,
                 linksAdd: [Swift.String]? = nil,
@@ -37364,7 +37673,7 @@ extension Components {
                 reviewersRemove: [Components.Schemas.MemberRef]? = nil,
                 revision: Swift.Int32? = nil,
                 updateMask: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.changes = changes
                 self.doersAdd = doersAdd
@@ -37440,13 +37749,13 @@ extension Components {
             /// The server.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateMcpServerRequest/mcpServer`.
-            internal var mcpServer: Components.Schemas.ExtensionId
+            internal var mcpServer: Components.Schemas.ExtensionRef
             /// Which of them to change: the fields given.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateMcpServerRequest/updateMask`.
             internal var updateMask: Swift.String?
             /// - Remark: Generated from `#/components/schemas/UpdateMcpServerRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateMcpServerRequest`.
             ///
             /// - Parameters:
@@ -37456,9 +37765,9 @@ extension Components {
             ///   - workspace:
             internal init(
                 changes: Components.Schemas.McpServer? = nil,
-                mcpServer: Components.Schemas.ExtensionId,
+                mcpServer: Components.Schemas.ExtensionRef,
                 updateMask: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.changes = changes
                 self.mcpServer = mcpServer
@@ -37556,7 +37865,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/UpdateMemberRequest/updateMask`.
             internal var updateMask: Swift.String?
             /// - Remark: Generated from `#/components/schemas/UpdateMemberRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateMemberRequest`.
             ///
             /// - Parameters:
@@ -37568,7 +37877,7 @@ extension Components {
                 changes: Components.Schemas.Member? = nil,
                 member: Components.Schemas.MemberRef,
                 updateMask: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.changes = changes
                 self.member = member
@@ -37606,21 +37915,21 @@ extension Components {
             /// The memory.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateMemoryRequest/memory`.
-            internal var memory: Components.Schemas.MemoryId
+            internal var memory: Components.Schemas.MemoryRef
             /// Posts it also comes from: at most 20 in all.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateMemoryRequest/postsAdd`.
-            internal var postsAdd: [Components.Schemas.PostId]?
+            internal var postsAdd: [Components.Schemas.PostRef]?
             /// Posts it no longer comes from.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateMemoryRequest/postsRemove`.
-            internal var postsRemove: [Components.Schemas.PostId]?
+            internal var postsRemove: [Components.Schemas.PostRef]?
             /// Its new words.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateMemoryRequest/text`.
             internal var text: Swift.String?
             /// - Remark: Generated from `#/components/schemas/UpdateMemoryRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateMemoryRequest`.
             ///
             /// - Parameters:
@@ -37632,11 +37941,11 @@ extension Components {
             ///   - workspace:
             internal init(
                 kind: Components.Schemas.MemoryKind? = nil,
-                memory: Components.Schemas.MemoryId,
-                postsAdd: [Components.Schemas.PostId]? = nil,
-                postsRemove: [Components.Schemas.PostId]? = nil,
+                memory: Components.Schemas.MemoryRef,
+                postsAdd: [Components.Schemas.PostRef]? = nil,
+                postsRemove: [Components.Schemas.PostRef]? = nil,
                 text: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.kind = kind
                 self.memory = memory
@@ -37682,7 +37991,7 @@ extension Components {
             /// The note.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateNoteRequest/note`.
-            internal var note: Components.Schemas.NoteId
+            internal var note: Components.Schemas.NoteRef
             /// Resolved, or open again.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateNoteRequest/resolved`.
@@ -37692,7 +38001,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/UpdateNoteRequest/text`.
             internal var text: Swift.String?
             /// - Remark: Generated from `#/components/schemas/UpdateNoteRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateNoteRequest`.
             ///
             /// - Parameters:
@@ -37701,10 +38010,10 @@ extension Components {
             ///   - text: Its new words.
             ///   - workspace:
             internal init(
-                note: Components.Schemas.NoteId,
+                note: Components.Schemas.NoteRef,
                 resolved: Swift.Bool? = nil,
                 text: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.note = note
                 self.resolved = resolved
@@ -37752,7 +38061,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/UpdatePaneLayoutRequest/windows`.
             internal var windows: [Components.Schemas.PaneLayoutWindow]
             /// - Remark: Generated from `#/components/schemas/UpdatePaneLayoutRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdatePaneLayoutRequest`.
             ///
             /// - Parameters:
@@ -37762,7 +38071,7 @@ extension Components {
             internal init(
                 version: Swift.Int32? = nil,
                 windows: [Components.Schemas.PaneLayoutWindow],
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.version = version
                 self.windows = windows
@@ -37806,9 +38115,9 @@ extension Components {
             /// The post.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdatePostRequest/post`.
-            internal var post: Components.Schemas.PostId
+            internal var post: Components.Schemas.PostRef
             /// - Remark: Generated from `#/components/schemas/UpdatePostRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdatePostRequest`.
             ///
             /// - Parameters:
@@ -37817,8 +38126,8 @@ extension Components {
             ///   - workspace:
             internal init(
                 blocks: [Components.Schemas.Block],
-                post: Components.Schemas.PostId,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                post: Components.Schemas.PostRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.blocks = blocks
                 self.post = post
@@ -37874,7 +38183,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/UpdateProjectFileRequest/text`.
             internal var text: Swift.String?
             /// - Remark: Generated from `#/components/schemas/UpdateProjectFileRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateProjectFileRequest`.
             ///
             /// - Parameters:
@@ -37888,7 +38197,7 @@ extension Components {
                 project: Components.Schemas.ProjectRef,
                 revision: Swift.Int32? = nil,
                 text: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.dryRun = dryRun
                 self.project = project
@@ -38041,7 +38350,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/UpdateProjectRequest/updateMask`.
             internal var updateMask: Swift.String?
             /// - Remark: Generated from `#/components/schemas/UpdateProjectRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateProjectRequest`.
             ///
             /// - Parameters:
@@ -38079,7 +38388,7 @@ extension Components {
                 reviewersRemove: [Components.Schemas.MemberRef]? = nil,
                 revision: Swift.Int32? = nil,
                 updateMask: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.changes = changes
                 self.doersAdd = doersAdd
@@ -38154,24 +38463,24 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateSecretRequest/accessRemove`.
             internal var accessRemove: [Components.Schemas.MemberRef]?
-            /// The item: its name.
+            /// The item.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateSecretRequest/secret`.
-            internal var secret: Swift.String?
+            internal var secret: Components.Schemas.SecretRef
             /// - Remark: Generated from `#/components/schemas/UpdateSecretRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateSecretRequest`.
             ///
             /// - Parameters:
             ///   - accessAdd: Who may also use it: ids or handles.
             ///   - accessRemove: Who may use it no more.
-            ///   - secret: The item: its name.
+            ///   - secret: The item.
             ///   - workspace:
             internal init(
                 accessAdd: [Components.Schemas.MemberRef]? = nil,
                 accessRemove: [Components.Schemas.MemberRef]? = nil,
-                secret: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                secret: Components.Schemas.SecretRef,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.accessAdd = accessAdd
                 self.accessRemove = accessRemove
@@ -38255,7 +38564,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/UpdateTaskRequest/updateMask`.
             internal var updateMask: Swift.String?
             /// - Remark: Generated from `#/components/schemas/UpdateTaskRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateTaskRequest`.
             ///
             /// - Parameters:
@@ -38293,7 +38602,7 @@ extension Components {
                 revision: Swift.Int32? = nil,
                 task: Components.Schemas.TaskRef,
                 updateMask: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.changes = changes
                 self.doersAdd = doersAdd
@@ -38365,7 +38674,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/UpdateTelemetryLayoutRequest/panels`.
             internal var panels: [Components.Schemas.PanelPlace]?
             /// - Remark: Generated from `#/components/schemas/UpdateTelemetryLayoutRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateTelemetryLayoutRequest`.
             ///
             /// - Parameters:
@@ -38373,7 +38682,7 @@ extension Components {
             ///   - workspace:
             internal init(
                 panels: [Components.Schemas.PanelPlace]? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.panels = panels
                 self.workspace = workspace
@@ -38403,7 +38712,7 @@ extension Components {
             /// The theme: its id, the [theme] id in its file.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateThemeRequest/theme`.
-            internal var theme: Components.Schemas.ThemeId
+            internal var theme: Components.Schemas.ThemeRef
             /// The whole file, at most 64 KB.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateThemeRequest/toml`.
@@ -38419,7 +38728,7 @@ extension Components {
             ///   - toml: The whole file, at most 64 KB.
             ///   - version: The version you read: 0 for none yet.
             internal init(
-                theme: Components.Schemas.ThemeId,
+                theme: Components.Schemas.ThemeRef,
                 toml: Swift.String? = nil,
                 version: Swift.Int32? = nil
             ) {
@@ -38469,13 +38778,13 @@ extension Components {
             /// The thread.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateThreadReadStateRequest/thread`.
-            internal var thread: Components.Schemas.ThreadId
+            internal var thread: Components.Schemas.ThreadRef
             /// Read up to this post; unset: the whole thread.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateThreadReadStateRequest/through`.
-            internal var through: Components.Schemas.PostId?
+            internal var through: Components.Schemas.PostRef?
             /// - Remark: Generated from `#/components/schemas/UpdateThreadReadStateRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateThreadReadStateRequest`.
             ///
             /// - Parameters:
@@ -38483,9 +38792,9 @@ extension Components {
             ///   - through: Read up to this post; unset: the whole thread.
             ///   - workspace:
             internal init(
-                thread: Components.Schemas.ThreadId,
-                through: Components.Schemas.PostId? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                thread: Components.Schemas.ThreadRef,
+                through: Components.Schemas.PostRef? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.thread = thread
                 self.through = through
@@ -38504,13 +38813,13 @@ extension Components {
             /// The thread.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateThreadRequest/thread`.
-            internal var thread: Components.Schemas.ThreadId
+            internal var thread: Components.Schemas.ThreadRef
             /// Its new title.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateThreadRequest/title`.
             internal var title: Swift.String?
             /// - Remark: Generated from `#/components/schemas/UpdateThreadRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateThreadRequest`.
             ///
             /// - Parameters:
@@ -38518,9 +38827,9 @@ extension Components {
             ///   - title: Its new title.
             ///   - workspace:
             internal init(
-                thread: Components.Schemas.ThreadId,
+                thread: Components.Schemas.ThreadRef,
                 title: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.thread = thread
                 self.title = title
@@ -38564,11 +38873,11 @@ extension Components {
             /// Or just after this one.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateTodoRequest/after`.
-            internal var after: Components.Schemas.TodoId?
+            internal var after: Components.Schemas.TodoRef?
             /// Move it just before this todo of yours.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateTodoRequest/before`.
-            internal var before: Components.Schemas.TodoId?
+            internal var before: Components.Schemas.TodoRef?
             /// Its new text or link.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateTodoRequest/changes`.
@@ -38580,7 +38889,7 @@ extension Components {
             /// The todo.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateTodoRequest/todo`.
-            internal var todo: Components.Schemas.TodoId
+            internal var todo: Components.Schemas.TodoRef
             /// Which of them to change: unset, the fields given. A link named here and not given is cleared.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateTodoRequest/updateMask`.
@@ -38595,11 +38904,11 @@ extension Components {
             ///   - todo: The todo.
             ///   - updateMask: Which of them to change: unset, the fields given. A link named here and not given is cleared.
             internal init(
-                after: Components.Schemas.TodoId? = nil,
-                before: Components.Schemas.TodoId? = nil,
+                after: Components.Schemas.TodoRef? = nil,
+                before: Components.Schemas.TodoRef? = nil,
                 changes: Components.Schemas.Todo? = nil,
                 done: Swift.Bool? = nil,
-                todo: Components.Schemas.TodoId,
+                todo: Components.Schemas.TodoRef,
                 updateMask: Swift.String? = nil
             ) {
                 self.after = after
@@ -38644,7 +38953,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/UpdateWorkflowLayoutRequest/workflow`.
             internal var workflow: Components.Schemas.WorkflowRef
             /// - Remark: Generated from `#/components/schemas/UpdateWorkflowLayoutRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateWorkflowLayoutRequest`.
             ///
             /// - Parameters:
@@ -38654,7 +38963,7 @@ extension Components {
             internal init(
                 layout: Components.Schemas.WorkflowLayout,
                 workflow: Components.Schemas.WorkflowRef,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.layout = layout
                 self.workflow = workflow
@@ -38704,7 +39013,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/UpdateWorkflowSenderKeyRequest/workflow`.
             internal var workflow: Components.Schemas.WorkflowRef
             /// - Remark: Generated from `#/components/schemas/UpdateWorkflowSenderKeyRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateWorkflowSenderKeyRequest`.
             ///
             /// - Parameters:
@@ -38714,7 +39023,7 @@ extension Components {
             internal init(
                 senderKey: Components.Schemas.WorkflowSenderKey? = nil,
                 workflow: Components.Schemas.WorkflowRef,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.senderKey = senderKey
                 self.workflow = workflow
@@ -38756,7 +39065,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/UpdateWorkspaceFileRequest/text`.
             internal var text: Swift.String?
             /// - Remark: Generated from `#/components/schemas/UpdateWorkspaceFileRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateWorkspaceFileRequest`.
             ///
             /// - Parameters:
@@ -38768,7 +39077,7 @@ extension Components {
                 dryRun: Swift.Bool? = nil,
                 revision: Swift.Int32? = nil,
                 text: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.dryRun = dryRun
                 self.revision = revision
@@ -38885,7 +39194,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/UpdateWorkspaceRequest/updateMask`.
             internal var updateMask: Swift.String?
             /// - Remark: Generated from `#/components/schemas/UpdateWorkspaceRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `UpdateWorkspaceRequest`.
             ///
             /// - Parameters:
@@ -38895,7 +39204,7 @@ extension Components {
             internal init(
                 changes: Components.Schemas.Workspace? = nil,
                 updateMask: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.changes = changes
                 self.updateMask = updateMask
@@ -38931,7 +39240,7 @@ extension Components {
             /// Unset when there's nothing to send.
             ///
             /// - Remark: Generated from `#/components/schemas/Upload/id`.
-            internal var id: Components.Schemas.UploadId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Upload/partSize`.
             internal var partSize: Swift.String?
             /// To the bucket: the parts still to send.
@@ -38961,7 +39270,7 @@ extension Components {
             ///   - via:
             internal init(
                 done: Swift.Bool? = nil,
-                id: Components.Schemas.UploadId? = nil,
+                id: Swift.String? = nil,
                 partSize: Swift.String? = nil,
                 parts: [Components.Schemas.UploadPart]? = nil,
                 received: Swift.String? = nil,
@@ -38987,23 +39296,6 @@ extension Components {
                 case sha256
                 case size
                 case via
-            }
-        }
-        /// An upload's id is random, not a number: 32 hex digits.
-        ///
-        /// - Remark: Generated from `#/components/schemas/UploadId`.
-        internal struct UploadId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/UploadId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `UploadId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
             }
         }
         /// - Remark: Generated from `#/components/schemas/UploadPart`.
@@ -39035,6 +39327,25 @@ extension Components {
                 case number
                 case size
                 case url
+            }
+        }
+        /// An upload: random, not a number, 32 hex digits.
+        ///
+        /// - Remark: Generated from `#/components/schemas/UploadRef`.
+        internal struct UploadRef: Codable, Hashable, Sendable {
+            /// Its id. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UploadRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `UploadRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Its id. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
             }
         }
         /// Known values: VIA_UNSPECIFIED, VIA_CORE, VIA_BUCKET
@@ -39399,7 +39710,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/UsageRuns`.
         internal struct UsageRuns: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/UsageRuns/agent`.
-            internal var agent: Components.Schemas.MemberId?
+            internal var agent: Components.Schemas.MemberRef?
             /// - Remark: Generated from `#/components/schemas/UsageRuns/failed`.
             internal var failed: Swift.Int32?
             /// - Remark: Generated from `#/components/schemas/UsageRuns/runs`.
@@ -39414,7 +39725,7 @@ extension Components {
             ///   - runs:
             ///   - time:
             internal init(
-                agent: Components.Schemas.MemberId? = nil,
+                agent: Components.Schemas.MemberRef? = nil,
                 failed: Swift.Int32? = nil,
                 runs: Swift.Int32? = nil,
                 time: Swift.String? = nil
@@ -39572,7 +39883,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/ValidateWorkflowRequest/text`.
             internal var text: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ValidateWorkflowRequest/workspace`.
-            internal var workspace: Components.Schemas.WorkspaceId?
+            internal var workspace: Components.Schemas.WorkspaceRef?
             /// Creates a new `ValidateWorkflowRequest`.
             ///
             /// - Parameters:
@@ -39582,7 +39893,7 @@ extension Components {
             internal init(
                 steps: Components.Schemas.WorkflowSteps? = nil,
                 text: Swift.String? = nil,
-                workspace: Components.Schemas.WorkspaceId? = nil
+                workspace: Components.Schemas.WorkspaceRef? = nil
             ) {
                 self.steps = steps
                 self.text = text
@@ -39673,7 +39984,7 @@ extension Components {
             /// Where its runs were: a pane that opens on every machine sends one from each, and the apps merge them (EXT-65).
             ///
             /// - Remark: Generated from `#/components/schemas/WaterfallView/machine`.
-            internal var machine: Components.Schemas.MachineId?
+            internal var machine: Components.Schemas.MachineRef?
             /// Sorted by start, each after its parent, and only appended to, so a span keeps its place. A pane edit puts one by its id.
             ///
             /// - Remark: Generated from `#/components/schemas/WaterfallView/spans`.
@@ -39687,7 +39998,7 @@ extension Components {
             /// The thread it's the trace of: ↩ on a compact one's header opens its full trace.
             ///
             /// - Remark: Generated from `#/components/schemas/WaterfallView/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// - Remark: Generated from `#/components/schemas/WaterfallView/title`.
             internal var title: Swift.String?
             /// The stat tiles.
@@ -39707,11 +40018,11 @@ extension Components {
             ///   - totals: The stat tiles.
             internal init(
                 compact: Swift.Bool? = nil,
-                machine: Components.Schemas.MachineId? = nil,
+                machine: Components.Schemas.MachineRef? = nil,
                 spans: [Components.Schemas.WaterfallViewSpan]? = nil,
                 started: Foundation.Date? = nil,
                 state: Components.Schemas.WaterfallViewState? = nil,
-                thread: Components.Schemas.ThreadId? = nil,
+                thread: Components.Schemas.ThreadRef? = nil,
                 title: Swift.String? = nil,
                 totals: Components.Schemas.WaterfallViewTotals? = nil
             ) {
@@ -39970,7 +40281,7 @@ extension Components {
             /// Who does the work.
             ///
             /// - Remark: Generated from `#/components/schemas/Work/doers`.
-            internal var doers: [Components.Schemas.MemberId]?
+            internal var doers: [Components.Schemas.MemberRef]?
             /// Evidence that closes it by itself, like pr.merged.
             ///
             /// - Remark: Generated from `#/components/schemas/Work/doneWhen`.
@@ -40006,7 +40317,7 @@ extension Components {
             /// Who owns it.
             ///
             /// - Remark: Generated from `#/components/schemas/Work/owner`.
-            internal var owner: Components.Schemas.MemberId?
+            internal var owner: Components.Schemas.MemberRef?
             /// Posts about it outside its own thread, carrying it or naming it (MB-618).
             ///
             /// - Remark: Generated from `#/components/schemas/Work/postCount`.
@@ -40020,7 +40331,7 @@ extension Components {
             /// Who reviews it before it's done.
             ///
             /// - Remark: Generated from `#/components/schemas/Work/reviewers`.
-            internal var reviewers: [Components.Schemas.MemberId]?
+            internal var reviewers: [Components.Schemas.MemberRef]?
             /// send back as If-Match
             ///
             /// - Remark: Generated from `#/components/schemas/Work/revision`.
@@ -40048,7 +40359,7 @@ extension Components {
             /// its own thread
             ///
             /// - Remark: Generated from `#/components/schemas/Work/thread`.
-            internal var thread: Components.Schemas.ThreadId?
+            internal var thread: Components.Schemas.ThreadRef?
             /// What it is, in a line.
             ///
             /// - Remark: Generated from `#/components/schemas/Work/title`.
@@ -40062,7 +40373,7 @@ extension Components {
             /// Agents at work on it now: a live run in its thread, or one that changed it.
             ///
             /// - Remark: Generated from `#/components/schemas/Work/working`.
-            internal var working: [Components.Schemas.MemberId]?
+            internal var working: [Components.Schemas.MemberRef]?
             /// Other tools' fields that aren't mapped (x.<tool>.*), kept as they came: each tool's own, so free-form.
             ///
             /// - Remark: Generated from `#/components/schemas/Work/x`.
@@ -40111,7 +40422,7 @@ extension Components {
                 closedAt: Foundation.Date? = nil,
                 createdAt: Foundation.Date? = nil,
                 deadline: Components.Schemas.Date? = nil,
-                doers: [Components.Schemas.MemberId]? = nil,
+                doers: [Components.Schemas.MemberRef]? = nil,
                 doneWhen: [Swift.String]? = nil,
                 held: Swift.String? = nil,
                 hill: Components.Schemas.Hill? = nil,
@@ -40120,22 +40431,22 @@ extension Components {
                 links: [Swift.String]? = nil,
                 needs: [Components.Schemas.ItemRef]? = nil,
                 outcome: Components.Schemas.Outcome? = nil,
-                owner: Components.Schemas.MemberId? = nil,
+                owner: Components.Schemas.MemberRef? = nil,
                 postCount: Swift.Int32? = nil,
                 ready: Swift.Bool? = nil,
                 relates: [Components.Schemas.ItemRef]? = nil,
-                reviewers: [Components.Schemas.MemberId]? = nil,
+                reviewers: [Components.Schemas.MemberRef]? = nil,
                 revision: Swift.Int32? = nil,
                 slug: Swift.String? = nil,
                 start: Components.Schemas.Date? = nil,
                 startedAt: Foundation.Date? = nil,
                 state: Components.Schemas.State? = nil,
                 target: Components.Schemas.Date? = nil,
-                thread: Components.Schemas.ThreadId? = nil,
+                thread: Components.Schemas.ThreadRef? = nil,
                 title: Swift.String? = nil,
                 updatedAt: Foundation.Date? = nil,
                 why: Swift.String? = nil,
-                working: [Components.Schemas.MemberId]? = nil,
+                working: [Components.Schemas.MemberRef]? = nil,
                 x: OpenAPIRuntime.OpenAPIObjectContainer? = nil
             ) {
                 self.appetite = appetite
@@ -40221,7 +40532,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/Workflow/hasSecret`.
             internal var hasSecret: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/Workflow/id`.
-            internal var id: Components.Schemas.WorkflowId?
+            internal var id: Swift.String?
             /// Its last run's state; unset before its first.
             ///
             /// - Remark: Generated from `#/components/schemas/Workflow/lastRun`.
@@ -40255,7 +40566,7 @@ extension Components {
             /// Who switched its live revision on (FLOW-28): its runs act as them, an agent's as that agent, never as a person. Unset when it's off.
             ///
             /// - Remark: Generated from `#/components/schemas/Workflow/switchedOnBy`.
-            internal var switchedOnBy: Components.Schemas.MemberId?
+            internal var switchedOnBy: Components.Schemas.MemberRef?
             /// What its file calls it (its `name`).
             ///
             /// - Remark: Generated from `#/components/schemas/Workflow/title`.
@@ -40287,7 +40598,7 @@ extension Components {
             internal init(
                 archivedAt: Foundation.Date? = nil,
                 hasSecret: Swift.Bool? = nil,
-                id: Components.Schemas.WorkflowId? = nil,
+                id: Swift.String? = nil,
                 lastRun: Components.Schemas.WorkflowRunState? = nil,
                 lastRunAt: Foundation.Date? = nil,
                 liveRevision: Swift.Int32? = nil,
@@ -40296,7 +40607,7 @@ extension Components {
                 on: Swift.Bool? = nil,
                 rejectedRevision: Swift.Int32? = nil,
                 revision: Swift.Int32? = nil,
-                switchedOnBy: Components.Schemas.MemberId? = nil,
+                switchedOnBy: Components.Schemas.MemberRef? = nil,
                 title: Swift.String? = nil,
                 trigger: Components.Schemas.WorkflowTriggerKind? = nil,
                 updatedAt: Foundation.Date? = nil
@@ -40403,7 +40714,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/WorkflowEvent/event`.
             internal var event: OpenAPIRuntime.OpenAPIObjectContainer?
             /// - Remark: Generated from `#/components/schemas/WorkflowEvent/id`.
-            internal var id: Components.Schemas.WorkflowEventId?
+            internal var id: Swift.String?
             /// Its trigger's `where` held.
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowEvent/matched`.
@@ -40411,7 +40722,7 @@ extension Components {
             /// The run it started; unset when it was off, didn't match, or was over the limit.
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowEvent/run`.
-            internal var run: Components.Schemas.WorkflowRunId?
+            internal var run: Components.Schemas.WorkflowRunRef?
             /// Creates a new `WorkflowEvent`.
             ///
             /// - Parameters:
@@ -40423,9 +40734,9 @@ extension Components {
             internal init(
                 at: Foundation.Date? = nil,
                 event: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
-                id: Components.Schemas.WorkflowEventId? = nil,
+                id: Swift.String? = nil,
                 matched: Swift.Bool? = nil,
-                run: Components.Schemas.WorkflowRunId? = nil
+                run: Components.Schemas.WorkflowRunRef? = nil
             ) {
                 self.at = at
                 self.event = event
@@ -40443,19 +40754,21 @@ extension Components {
         }
         /// What a workflow's trigger saw; its list pages by it.
         ///
-        /// - Remark: Generated from `#/components/schemas/WorkflowEventId`.
-        internal struct WorkflowEventId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/WorkflowEventId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `WorkflowEventId`.
+        /// - Remark: Generated from `#/components/schemas/WorkflowEventRef`.
+        internal struct WorkflowEventRef: Codable, Hashable, Sendable {
+            /// Core's id: flowevt_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowEventRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `WorkflowEventRef`.
             ///
             /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
+            ///   - id: Core's id: flowevt_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
             }
             internal enum CodingKeys: String, CodingKey {
-                case value
+                case id
             }
         }
         /// A workflow's file at one revision: the TOML it is (docs/dev/workflows.md), kept as written, and who saved it.
@@ -40469,7 +40782,7 @@ extension Components {
             /// Who saved this revision.
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowFile/savedBy`.
-            internal var savedBy: Components.Schemas.MemberId?
+            internal var savedBy: Components.Schemas.MemberRef?
             /// The file, TOML: a graph's [[node]]s and [[edge]]s (docs/dev/workflow-graph.md), checked whole when it's saved.
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowFile/text`.
@@ -40482,7 +40795,7 @@ extension Components {
             ///   - text: The file, TOML: a graph's [[node]]s and [[edge]]s (docs/dev/workflow-graph.md), checked whole when it's saved.
             internal init(
                 revision: Swift.Int32? = nil,
-                savedBy: Components.Schemas.MemberId? = nil,
+                savedBy: Components.Schemas.MemberRef? = nil,
                 text: Swift.String? = nil
             ) {
                 self.revision = revision
@@ -40678,23 +40991,6 @@ extension Components {
                 case wire
             }
         }
-        /// A workflow (workflows.id). A name (canary) still finds one, through WorkflowRef (typesflow, 5918 [19752]).
-        ///
-        /// - Remark: Generated from `#/components/schemas/WorkflowId`.
-        internal struct WorkflowId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/WorkflowId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `WorkflowId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
-            }
-        }
         /// Where a workflow's nodes sit on the canvas (docs/dev/workflow-graph.md, section 8): one record per workflow, kept apart from its file, so moving a node makes no revision and is never part of an agent's draft. The same on every device; a node with no place here is laid out by the apps.
         ///
         /// - Remark: Generated from `#/components/schemas/WorkflowLayout`.
@@ -40728,7 +41024,7 @@ extension Components {
             /// Who moved a node last.
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowLayout/updatedBy`.
-            internal var updatedBy: Components.Schemas.MemberId?
+            internal var updatedBy: Components.Schemas.MemberRef?
             /// Creates a new `WorkflowLayout`.
             ///
             /// - Parameters:
@@ -40738,7 +41034,7 @@ extension Components {
             internal init(
                 nodes: Components.Schemas.WorkflowLayout.NodesPayload? = nil,
                 updatedAt: Foundation.Date? = nil,
-                updatedBy: Components.Schemas.MemberId? = nil
+                updatedBy: Components.Schemas.MemberRef? = nil
             ) {
                 self.nodes = nodes
                 self.updatedAt = updatedAt
@@ -40809,7 +41105,7 @@ extension Components {
             /// Who may start it besides the workspace's owners and admins.
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowManualStart/starters`.
-            internal var starters: [Components.Schemas.MemberId]?
+            internal var starters: [Components.Schemas.MemberRef]?
             /// Creates a new `WorkflowManualStart`.
             ///
             /// - Parameters:
@@ -40819,7 +41115,7 @@ extension Components {
             internal init(
                 canStart: Swift.Bool? = nil,
                 inputs: [Components.Schemas.WorkflowManualStartInput]? = nil,
-                starters: [Components.Schemas.MemberId]? = nil
+                starters: [Components.Schemas.MemberRef]? = nil
             ) {
                 self.canStart = canStart
                 self.inputs = inputs
@@ -40990,23 +41286,25 @@ extension Components {
                 case warning
             }
         }
-        /// A workflow named the way people name it: its id, or its name (canary, ci-failed).
+        /// A workflow.
         ///
         /// - Remark: Generated from `#/components/schemas/WorkflowRef`.
         internal struct WorkflowRef: Codable, Hashable, Sendable {
+            /// Core's id: flow_412. It never changes.
+            ///
             /// - Remark: Generated from `#/components/schemas/WorkflowRef/id`.
-            internal var id: Components.Schemas.WorkflowId?
-            /// Lowercase letters, digits and -, starting with a letter, up to 48 (workflows.NAME).
+            internal var id: Swift.String?
+            /// Its name: canary, ci-failed.
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowRef/name`.
             internal var name: Swift.String?
             /// Creates a new `WorkflowRef`.
             ///
             /// - Parameters:
-            ///   - id:
-            ///   - name: Lowercase letters, digits and -, starting with a letter, up to 48 (workflows.NAME).
+            ///   - id: Core's id: flow_412. It never changes.
+            ///   - name: Its name: canary, ci-failed.
             internal init(
-                id: Components.Schemas.WorkflowId? = nil,
+                id: Swift.String? = nil,
                 name: Swift.String? = nil
             ) {
                 self.id = id
@@ -41024,7 +41322,7 @@ extension Components {
             /// Who it acts as (FLOW-28): whoever had its workflow switched on when it was queued, to its end, so a later switch-on lends a queued run none of its authority.
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowRun/actsAs`.
-            internal var actsAs: Components.Schemas.MemberId?
+            internal var actsAs: Components.Schemas.MemberRef?
             /// Why it failed.
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowRun/error`.
@@ -41034,7 +41332,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/WorkflowRun/event`.
             internal var event: OpenAPIRuntime.OpenAPIObjectContainer?
             /// - Remark: Generated from `#/components/schemas/WorkflowRun/id`.
-            internal var id: Components.Schemas.WorkflowRunId?
+            internal var id: Swift.String?
             /// Each action as it ran, in order: what it did, why it failed, or that it was never reached.
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowRun/log`.
@@ -41087,10 +41385,10 @@ extension Components {
             ///   - waiting: What it waits on, while it's waiting: the soonest of its parked branches.
             ///   - wires: Each value that crossed a wire, in order: a graph's run (FLOW-10).
             internal init(
-                actsAs: Components.Schemas.MemberId? = nil,
+                actsAs: Components.Schemas.MemberRef? = nil,
                 error: Swift.String? = nil,
                 event: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
-                id: Components.Schemas.WorkflowRunId? = nil,
+                id: Swift.String? = nil,
                 log: [Components.Schemas.WorkflowRunRan]? = nil,
                 nodes: [Components.Schemas.WorkflowGraphNodeOutcome]? = nil,
                 revision: Swift.Int32? = nil,
@@ -41132,23 +41430,6 @@ extension Components {
                 case updatedAt
                 case waiting
                 case wires
-            }
-        }
-        /// A workflow's run, not an agent's (RunId).
-        ///
-        /// - Remark: Generated from `#/components/schemas/WorkflowRunId`.
-        internal struct WorkflowRunId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/WorkflowRunId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `WorkflowRunId`.
-            ///
-            /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case value
             }
         }
         /// One step as it ran.
@@ -41200,6 +41481,25 @@ extension Components {
                 case step
             }
         }
+        /// A workflow's run (an agent's is RunRef).
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkflowRunRef`.
+        internal struct WorkflowRunRef: Codable, Hashable, Sendable {
+            /// Core's id: flowrun_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkflowRunRef/id`.
+            internal var id: Swift.String?
+            /// Creates a new `WorkflowRunRef`.
+            ///
+            /// - Parameters:
+            ///   - id: Core's id: flowrun_412. It never changes.
+            internal init(id: Swift.String? = nil) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+            }
+        }
         /// Known values: STATE_UNSPECIFIED, STATE_QUEUED, STATE_RUNNING, STATE_WAITING, STATE_DONE, STATE_FAILED
         ///
         /// - Remark: Generated from `#/components/schemas/WorkflowRunState`.
@@ -41211,7 +41511,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/WorkflowRunSummary/at`.
             internal var at: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/WorkflowRunSummary/id`.
-            internal var id: Components.Schemas.WorkflowRunId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/WorkflowRunSummary/state`.
             internal var state: Components.Schemas.WorkflowRunState?
             /// Its workflow's title.
@@ -41219,7 +41519,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/WorkflowRunSummary/title`.
             internal var title: Swift.String?
             /// - Remark: Generated from `#/components/schemas/WorkflowRunSummary/workflow`.
-            internal var workflow: Components.Schemas.WorkflowId?
+            internal var workflow: Components.Schemas.WorkflowRef?
             /// Creates a new `WorkflowRunSummary`.
             ///
             /// - Parameters:
@@ -41230,10 +41530,10 @@ extension Components {
             ///   - workflow:
             internal init(
                 at: Foundation.Date? = nil,
-                id: Components.Schemas.WorkflowRunId? = nil,
+                id: Swift.String? = nil,
                 state: Components.Schemas.WorkflowRunState? = nil,
                 title: Swift.String? = nil,
-                workflow: Components.Schemas.WorkflowId? = nil
+                workflow: Components.Schemas.WorkflowRef? = nil
             ) {
                 self.at = at
                 self.id = id
@@ -41256,15 +41556,15 @@ extension Components {
             /// The answer to the ask in this post, its decision card.
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowRunWait/ask`.
-            internal var ask: Components.Schemas.PostId?
+            internal var ask: Components.Schemas.PostRef?
             /// A reply from this member only.
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowRunWait/from`.
-            internal var from: Components.Schemas.MemberId?
+            internal var from: Components.Schemas.MemberRef?
             /// A reply to this post.
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowRunWait/reply`.
-            internal var reply: Components.Schemas.PostId?
+            internal var reply: Components.Schemas.PostRef?
             /// The step that waits: its id in the file.
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowRunWait/step`.
@@ -41282,9 +41582,9 @@ extension Components {
             ///   - step: The step that waits: its id in the file.
             ///   - until: A wait for a time: when it goes on. For a reply: when it stops waiting.
             internal init(
-                ask: Components.Schemas.PostId? = nil,
-                from: Components.Schemas.MemberId? = nil,
-                reply: Components.Schemas.PostId? = nil,
+                ask: Components.Schemas.PostRef? = nil,
+                from: Components.Schemas.MemberRef? = nil,
+                reply: Components.Schemas.PostRef? = nil,
                 step: Swift.String? = nil,
                 until: Foundation.Date? = nil
             ) {
@@ -41664,7 +41964,7 @@ extension Components {
             /// - Remark: Generated from `#/components/schemas/WorkflowSummary/draft`.
             internal var draft: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/WorkflowSummary/id`.
-            internal var id: Components.Schemas.WorkflowId?
+            internal var id: Swift.String?
             /// Its last run's state; unset before its first.
             ///
             /// - Remark: Generated from `#/components/schemas/WorkflowSummary/lastRun`.
@@ -41689,7 +41989,7 @@ extension Components {
             ///   - title:
             internal init(
                 draft: Swift.Bool? = nil,
-                id: Components.Schemas.WorkflowId? = nil,
+                id: Swift.String? = nil,
                 lastRun: Components.Schemas.WorkflowRunState? = nil,
                 lastRunAt: Foundation.Date? = nil,
                 name: Swift.String? = nil,
@@ -41723,7 +42023,7 @@ extension Components {
         /// - Remark: Generated from `#/components/schemas/Workspace`.
         internal struct Workspace: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Workspace/id`.
-            internal var id: Components.Schemas.WorkspaceId?
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/Workspace/name`.
             internal var name: Swift.String?
             /// Your role in it.
@@ -41747,7 +42047,7 @@ extension Components {
             ///   - slug: Its name in addresses.
             ///   - traceDays: How many days core keeps its agents' runs' words (MB-669; James, thread 23172 [23403]): their prompts, text, thinking, tool calls and results, and each run's whole log. Their shape stays (kinds, tools, timings, tokens, cost). 0 keeps them for good. A new workspace's is 90. Its owners and admins change it (UpdateWorkspace). Always set in an answer; optional so that 0, for good, is a change UpdateWorkspace can tell from none.
             internal init(
-                id: Components.Schemas.WorkspaceId? = nil,
+                id: Swift.String? = nil,
                 name: Swift.String? = nil,
                 role: Components.Schemas.MemberRole? = nil,
                 slug: Swift.String? = nil,
@@ -41796,19 +42096,33 @@ extension Components {
                 case text
             }
         }
-        /// - Remark: Generated from `#/components/schemas/WorkspaceId`.
-        internal struct WorkspaceId: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/WorkspaceId/value`.
-            internal var value: Swift.String?
-            /// Creates a new `WorkspaceId`.
+        /// A workspace.
+        ///
+        /// - Remark: Generated from `#/components/schemas/WorkspaceRef`.
+        internal struct WorkspaceRef: Codable, Hashable, Sendable {
+            /// Core's id: ws_412. It never changes.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkspaceRef/id`.
+            internal var id: Swift.String?
+            /// Its slug: james.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkspaceRef/name`.
+            internal var name: Swift.String?
+            /// Creates a new `WorkspaceRef`.
             ///
             /// - Parameters:
-            ///   - value:
-            internal init(value: Swift.String? = nil) {
-                self.value = value
+            ///   - id: Core's id: ws_412. It never changes.
+            ///   - name: Its slug: james.
+            internal init(
+                id: Swift.String? = nil,
+                name: Swift.String? = nil
+            ) {
+                self.id = id
+                self.name = name
             }
             internal enum CodingKeys: String, CodingKey {
-                case value
+                case id
+                case name
             }
         }
         /// Core and this workspace: core's version, where it keeps files and its database, and the workspace's counts.

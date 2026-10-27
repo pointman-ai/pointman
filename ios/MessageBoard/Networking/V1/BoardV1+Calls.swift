@@ -6,21 +6,21 @@ import Foundation
 extension CallState {
     /// Core's Call; nil without its id or its thread.
     init?(_ c: Components.Schemas.Call) {
-        guard let id = c.id?.value, let thread = c.thread?.number else { return nil }
+        guard let id = c.id?.id, let thread = c.thread?.number else { return nil }
         let endReason = BoardV1.word(c.endReason, "END_REASON_").flatMap(EndReason.init(rawValue:))
         let state = BoardV1.word(c.state, "STATE_").flatMap(Phase.init(rawValue:))
-        self.init(id: id, thread: thread, machine: c.machine?.value ?? "",
+        self.init(id: id, thread: thread, machine: c.machine?.name ?? "",
                   state: state ?? (endReason != nil || c.endedAt != nil ? .ended : .live),
-                  startedBy: c.startedBy?.value, startedAt: c.startedAt, endedAt: c.endedAt, endReason: endReason,
-                  endedBy: c.endedBy?.value, members: (c.members ?? []).compactMap(Member.init),
-                  joined: (c.joined ?? []).compactMap(\.value), agents: (c.agents ?? []).compactMap(\.value),
+                  startedBy: c.startedBy?.id, startedAt: c.startedAt, endedAt: c.endedAt, endReason: endReason,
+                  endedBy: c.endedBy?.id, members: (c.members ?? []).compactMap(Member.init),
+                  joined: (c.joined ?? []).compactMap(\.id), agents: (c.agents ?? []).compactMap(\.id),
                   post: c.post?.number)
     }
 }
 
 extension CallState.Member {
     init?(_ m: Components.Schemas.CallMember) {
-        guard let member = m.member?.value else { return nil }
+        guard let member = m.member?.id else { return nil }
         self.init(member: member, agent: m.agent ?? false, joinedAt: m.joinedAt, muted: m.muted ?? false, hand: m.hand ?? false)
     }
 }

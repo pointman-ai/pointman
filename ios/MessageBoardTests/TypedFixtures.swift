@@ -6,13 +6,16 @@ import Foundation
 #endif
 
 /// Answers as the typed calls send them (TYPES-11): protobuf's standard JSON, as core's typed /v1 writes it. camelCase
-/// keys, each id its own message (`{"value": "post_901"}`), kinds as prefixed enums, times as RFC 3339, and each
+/// keys, each id its own message (`{"id": "post_901"}`), kinds as prefixed enums, times as RFC 3339, and each
 /// answer its resource with `linked`, the summaries of what it names. Tests build their stand-ins' answers from these,
 /// so every test speaks the same JSON.
 enum Typed {
-    /// `{"value": "post_901"}`
-    static func id(_ prefix: String, _ n: Int) -> [String: Any] { ["value": "\(prefix)_\(n)"] }
-    static func id(_ value: String) -> [String: Any] { ["value": value] }
+    /// `{"id": "post_901"}`
+    /// A reference as core sends it (TYPES-20): its id; a name-shaped one (a machine's, `mac-m4`) as its name.
+    static func id(_ prefix: String, _ n: Int) -> [String: Any] { ["id": "\(prefix)_\(n)"] }
+    static func id(_ value: String) -> [String: Any] {
+        value.range(of: #"^[a-z]+_[0-9]+$"#, options: .regularExpression) != nil ? ["id": value] : ["name": value]
+    }
 
     static let at = "2026-10-18T04:38:00Z"
 

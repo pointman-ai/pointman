@@ -98,7 +98,7 @@ struct PaneOpened: Decodable, Hashable {
                      blocks: s.blocks.map { .array($0.compactMap { TypedBlocks.dict($0, linked: linked) }) },
                      board: s.board.flatMap { BoardV1.plain($0) }, content: .init(blocks: s.blocks, board: s.board))
         }
-        self.init(id: p.id?.value, extension: p._extension ?? "", open: p.open, machine: p.machine?.value, state: BoardV1.word(p.state, "STATE_"),
+        self.init(id: p.id?.id, extension: p._extension ?? "", open: p.open, machine: p.machine?.name, state: BoardV1.word(p.state, "STATE_"),
                   format: format(p.format), title: p.title, openedBy: linked.member(p.openedBy)?.handle, snapshot: snapshot,
                   group: p.group.map { $0.map { PaneOpened($0, linked: linked) } })
     }
@@ -223,8 +223,8 @@ final class PaneSession: Identifiable {
     // MARK: from the node (through core)
 
     func receive(_ frame: Frame) {
-        if let p = frame.pane, p.id?.value == id { pane(p) }
-        if let c = frame.paneCtl, c.id?.value == id { control(c) }
+        if let p = frame.pane, p.id?.id == id { pane(p) }
+        if let c = frame.paneCtl, c.id?.id == id { control(c) }
     }
 
     private func pane(_ frame: Components.Schemas.PaneFrame) {

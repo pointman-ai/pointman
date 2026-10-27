@@ -12,7 +12,7 @@ enum TypedBlocks {
     static func dict(_ b: Block, linked: Linked = .none) -> JSONValue? {
         var out: [String: JSONValue] = [:]
         // its id: the name a Today section or a panel gives it, else core's own (a post's blocks have only that: MB-633)
-        let key = b.name ?? b.id?.value
+        let key = b.name ?? b.id?.id
         func put(_ type: String, _ fields: [String: JSONValue?]) {
             out["type"] = .string(type)
             if let key { out["id"] = .string(key) }
@@ -123,7 +123,7 @@ enum TypedBlocks {
         }
         return ["title": .string(v.title ?? ""), "state": word(v.state, "STATE_"), "totals": totals(v.totals),
                 "started": v.started.map { JSONValue.string(stamp($0)) }, "compact": v.compact == true ? JSONValue.bool(true) : nil,
-                "thread": v.thread?.number.map { JSONValue.number(Double($0)) }, "machine": v.machine?.value.map(JSONValue.string),
+                "thread": v.thread?.number.map { JSONValue.number(Double($0)) }, "machine": v.machine?.name.map(JSONValue.string),
                 "spans": .array(spans)]
     }
 

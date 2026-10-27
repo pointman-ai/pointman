@@ -120,7 +120,7 @@ final class PaneHubTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(50))
         hub.context(PaneContext(thread: "thr_5179"))
         let sent = sockets[0].sent.last { $0.paneCtl?.context != nil }
-        XCTAssertEqual(sent?.paneCtl?.context?.context?.thread?.value, "thr_5179")
+        XCTAssertEqual(sent?.paneCtl?.context?.context?.thread?.id, "thr_5179")
     }
 
     func testAFrameBeforeTheOpensAnswerWaitsForIt() async throws {
@@ -260,8 +260,8 @@ final class PaneHubTests: XCTestCase {
     func testTheContextAsCoreTakesIt() throws {
         let c = PaneContext(thread: "thr_4159", item: "MB-321", agent: "scene", post: "post_7", file: "file_3")
         let json = try JSONSerialization.jsonObject(with: BoardV1.protoEncoder.encode(c.typed)) as? NSDictionary
-        XCTAssertEqual(json, ["thread": ["value": "thr_4159"], "item": "MB-321", "agent": ["handle": "scene"], "post": ["value": "post_7"],
-                              "file": ["value": "file_3"]] as NSDictionary)
+        XCTAssertEqual(json, ["thread": ["id": "thr_4159"], "item": "MB-321", "agent": ["handle": "scene"], "post": ["id": "post_7"],
+                              "file": ["id": "file_3"]] as NSDictionary)
         XCTAssertEqual(try BoardV1.protoEncoder.encode(PaneContext(item: "MB-321").typed), Data(#"{"item":"MB-321"}"#.utf8))
     }
 

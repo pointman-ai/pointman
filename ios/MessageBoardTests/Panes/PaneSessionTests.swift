@@ -42,7 +42,7 @@ final class PaneSessionTests: XCTestCase {
         XCTAssertNil(link.frames[0].pane?.seq, "seq 0 is left out")
         XCTAssertEqual(link.frames[1].pane?.seq, "1")
         XCTAssertEqual(link.frames[1].pane?.input?.kind, "select")
-        XCTAssertEqual(link.frames[1].pane?.id?.value, "pane_12")
+        XCTAssertEqual(link.frames[1].pane?.id?.id, "pane_12")
     }
 
     func testOldSeqAndOtherPanesAreDropped() {
@@ -81,7 +81,7 @@ final class PaneSessionTests: XCTestCase {
     /// CreatePane's answer: states and formats as words, who opened it from `linked`, the snapshot's typed blocks as
     /// today's block dicts.
     func testTheOpensAnswerAsCoreSendsIt() throws {
-        let json = #"{"pane":{"id":{"value":"pane_7"},"extension":"github","open":"view","machine":{"value":"mac-m4"},"state":"STATE_OPEN","format":"PANE_FORMAT_BLOCKS","title":"PR 42","openedBy":{"value":"mem_1"},"openedAt":"2026-10-08T15:40:00.123Z","snapshot":{"format":"PANE_FORMAT_BLOCKS","title":"PR 42","asOf":"2026-10-08T15:39:59.500Z","blocks":[{"name":"t","text":{"markdown":"one"}}]}},"linked":{"members":[{"id":{"value":"mem_1"},"handle":"james"}]}}"#
+        let json = #"{"pane":{"id":{"id": "pane_7"},"extension":"github","open":"view","machine":{"name": "mac-m4"},"state":"STATE_OPEN","format":"PANE_FORMAT_BLOCKS","title":"PR 42","openedBy":{"id": "mem_1"},"openedAt":"2026-10-08T15:40:00.123Z","snapshot":{"format":"PANE_FORMAT_BLOCKS","title":"PR 42","asOf":"2026-10-08T15:39:59.500Z","blocks":[{"name":"t","text":{"markdown":"one"}}]}},"linked":{"members":[{"id":{"id": "mem_1"},"handle":"james"}]}}"#
         let got = try BoardV1.decode(Components.Schemas.CreatePaneResponse.self, from: Data(json.utf8))
         let opened = PaneOpened(try XCTUnwrap(got.pane), linked: Linked(got.linked))
         XCTAssertEqual(opened.openedBy, "james")
@@ -187,10 +187,10 @@ final class PaneSessionTests: XCTestCase {
         pane.receive(PaneFrames.opened("pane_12", "blocks"))
         let before = pane.content
         let huge = "100000000000000000000"
-        pane.receive(PaneFrames.frame(["pane": ["id": ["value": "pane_12"], "seq": huge, "set": ["blocks": [PaneFrames.text("e", "huge")]]]]))
+        pane.receive(PaneFrames.frame(["pane": ["id": ["id": "pane_12"], "seq": huge, "set": ["blocks": [PaneFrames.text("e", "huge")]]]]))
         XCTAssertEqual(pane.content, before, "a seq past UInt64 isn't one")
         pane.receive(PaneFrames.pane("pane_12", seq: 1, "file", ["req": huge, "status": 200]))
-        XCTAssertNil(StreamFrames.frame(Data(#"{"pane": {"id": {"value": "pane_12"}, "seq": "2", "file": {"req": "1", "status": 1e20}}}"#.utf8)))
+        XCTAssertNil(StreamFrames.frame(Data(#"{"pane": {"id": {"id": "pane_12"}, "seq": "2", "file": {"req": "1", "status": 1e20}}}"#.utf8)))
         XCTAssertNil(StreamFrames.number(huge))
         XCTAssertNil(StreamFrames.number("-1"))
         XCTAssertEqual(StreamFrames.number("7"), 7)

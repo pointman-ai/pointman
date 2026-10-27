@@ -18,46 +18,46 @@ import SwiftUI
     // thread 160 as the typed GetThread answers it (TYPES-11): its posts, what's around them (whom their words name) and Linked
     func post(_ id: Int, _ text: String, by: Int, extra: [String: Any] = [:]) -> [String: Any] {
         let at = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: 1_792_500_000 + Double(id % 100) * 60))
-        var p: [String: Any] = ["id": ["value": "post_\(id)"], "thread": ["value": "thr_160"], "author": ["value": "mem_\(by)"],
+        var p: [String: Any] = ["id": ["id": "post_\(id)"], "thread": ["id": "thr_160"], "author": ["id": "mem_\(by)"],
                                 "createdAt": at, "blocks": [["text": ["markdown": text]]]]
         p.merge(extra) { _, new in new }
         return p
     }
     func names(_ id: Int) -> [String: Any] {   // "@james" at the start of its words
-        ["post": ["value": "post_\(id)"], "refs": [["start": 0, "end": 6, "written": "@james", "object": ["member": ["value": "mem_9"]]]]]
+        ["post": ["id": "post_\(id)"], "refs": [["start": 0, "end": 6, "written": "@james", "object": ["member": ["id": "mem_9"]]]]]
     }
     let asked = "@james the relay is up in Singapore: can you look before I switch the board to it?"
     let head: [String: Any] = [
-        "thread": ["id": ["value": "thr_160"], "channel": ["value": "ch_3"], "title": "Relay", "createdAt": "2026-10-23T01:00:00Z", "replies": 5],
+        "thread": ["id": ["id": "thr_160"], "channel": ["id": "ch_3"], "title": "Relay", "createdAt": "2026-10-23T01:00:00Z", "replies": 5],
         "posts": [post(1600, "The relay's plan, for the board's traffic in Asia.", by: 9),
                   post(1601, asked, by: 6),
-                  post(1602, "Looking now.", by: 9, extra: ["replyTo": ["value": "post_1601"]]),
+                  post(1602, "Looking now.", by: 9, extra: ["replyTo": ["id": "post_1601"]]),
                   post(1603, "@james its numbers are in: 38 ms from Singapore, 41 from Tokyo.", by: 6,
-                       extra: ["tasks": [["value": "task_12"], ["value": "task_13"]]]),    // and names PFE-13 (MB-618; `tasks` since EXT-83)
+                       extra: ["tasks": [["id": "task_12"], ["id": "task_13"]]]),    // and names PFE-13 (MB-618; `tasks` since EXT-83)
                   post(1604, "Thanks, switching it over.", by: 9),
                   post(1605, "The canary flow_12 failed again: pointman://workflow/flow_12?run=flowrun_3", by: 6)],   // MB-657
         "activity": [names(1601), names(1603)],
-        "linked": ["members": [["id": ["value": "mem_9"], "handle": "james", "name": "James Briggs", "kind": "KIND_PERSON"],
-                               ["id": ["value": "mem_6"], "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"]],
-                   "threads": [["id": ["value": "thr_160"], "channel": ["value": "ch_3"], "title": "Relay"]],
-                   "posts": [["id": ["value": "post_1601"], "thread": ["value": "thr_160"], "author": ["value": "mem_6"], "preview": asked]],
-                   "tasks": [["id": ["value": "task_12"], "ref": "PFE-12", "title": "Ship the relay",
+        "linked": ["members": [["id": ["id": "mem_9"], "handle": "james", "name": "James Briggs", "kind": "KIND_PERSON"],
+                               ["id": ["id": "mem_6"], "handle": "loupe", "name": "Loupe", "kind": "KIND_AGENT"]],
+                   "threads": [["id": ["id": "thr_160"], "channel": ["id": "ch_3"], "title": "Relay"]],
+                   "posts": [["id": ["id": "post_1601"], "thread": ["id": "thr_160"], "author": ["id": "mem_6"], "preview": asked]],
+                   "tasks": [["id": ["id": "task_12"], "ref": "PFE-12", "title": "Ship the relay",
                               "state": ["name": "In progress", "category": "CATEGORY_ACTIVE"]],
-                             ["id": ["value": "task_13"], "ref": "PFE-13", "title": "Relay numbers",
+                             ["id": ["id": "task_13"], "ref": "PFE-13", "title": "Relay numbers",
                               "state": ["name": "Done", "category": "CATEGORY_DONE"]]],
                    // the workflow 1605 names, as core's MB-657 links it
-                   "workflows": [["id": ["value": "flow_12"], "name": "canary", "title": "Canary", "on": true,
+                   "workflows": [["id": ["id": "flow_12"], "name": "canary", "title": "Canary", "on": true,
                                   "lastRun": "STATE_FAILED", "lastRunAt": "2026-10-26T14:00:00Z"]],
-                   "workflowRuns": [["id": ["value": "flowrun_3"], "workflow": ["value": "flow_12"], "state": "STATE_FAILED",
+                   "workflowRuns": [["id": ["id": "flowrun_3"], "workflow": ["id": "flow_12"], "state": "STATE_FAILED",
                                      "at": "2026-10-26T14:00:00Z"]]]]
     let json = { (o: [String: Any]) in (try? JSONSerialization.data(withJSONObject: o)) ?? Data() }
     BoardV1.answer(api, with: TaskSmokeStub(sent: sent, bodies: bodies) { method, path in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+            return (200, Data(#"{"me": {"id": {"id": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         if method == "GET", path.contains("/channels/ch_3/mentions") {           // core's list of them (MB-611)
-            return (200, json(["unreadMentions": [["post": ["value": "post_1601"], "thread": ["value": "thr_160"]],
-                                                  ["post": ["value": "post_1603"], "thread": ["value": "thr_160"]]]]))
+            return (200, json(["unreadMentions": [["post": ["id": "post_1601"], "thread": ["id": "thr_160"]],
+                                                  ["post": ["id": "post_1603"], "thread": ["id": "thr_160"]]]]))
         }
         if method == "GET", path.contains("/threads/thr_160"), !path.contains("/threads/thr_160/") { return (200, json(head)) }
         if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }

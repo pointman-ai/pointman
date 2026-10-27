@@ -313,7 +313,7 @@ enum PostFixture {
       {"name": "code", "code": {"source": {"text": "let blocks = message.components\\nPostComponentsView(components: blocks)", "language": "swift"}}},
       {"name": "d", "custom": {"type": "diff", "value": {"@type": "type.googleapis.com/google.protobuf.Struct", "value": {"files": [{"deletions": 0.0, "status": "modified", "path": "ios/MessageBoard/Models/Board.swift", "patch": "@@ -391,2 +391,3 @@\\n     var blocks: [PostBlock]? = nil\\n+    var components: PostComponents? = nil\\n     var question: SessionQuestion? = nil", "additions": 1.0}]}}}},
       {"name": "img", "custom": {"type": "image", "value": {"@type": "type.googleapis.com/google.protobuf.Struct", "value": {"alt": "A picture that isn't there", "file": "https://pointman.ai/missing.png"}}}},
-      {"name": "tl", "list": {"style": "STYLE_TIMELINE", "items": [{"id": "e1", "markdown": "Looks good.", "who": {"value": "mem_5"}, "at": "2026-10-21T02:30:00Z", "badge": "comment"}, {"id": "e2", "who": {"value": "mem_2"}, "at": "2026-10-21T02:35:00Z", "badge": "passed"}]}},
+      {"name": "tl", "list": {"style": "STYLE_TIMELINE", "items": [{"id": "e1", "markdown": "Looks good.", "who": {"id": "mem_5"}, "at": "2026-10-21T02:30:00Z", "badge": "comment"}, {"id": "e2", "who": {"id": "mem_2"}, "at": "2026-10-21T02:35:00Z", "badge": "passed"}]}},
       {"name": "e", "empty": {"title": "No reviews yet", "note": "Ask someone to look"}},
       {"name": "future", "custom": {"type": "sparkle", "value": {"@type": "type.googleapis.com/google.protobuf.Struct", "value": {"glitter": 11.0}}}}
     ]
@@ -354,7 +354,7 @@ final class PostComponentsTests: XCTestCase {
 
     func testEveryDisplayBlockFromAStandInCore() async throws {
         let api = API(baseURL: URL(string: "https://components-\(UUID().uuidString).example")!, token: "mb_test")
-        let me = #"{"me": {"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
+        let me = #"{"me": {"id": {"id": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#
         let post = try PostFixture.typedPost(901, by: "blockpost", "Every component, under its summary.", minute: 40,
                                              blocks: PostFixture.typedEvery)
         BoardV1.answer(api, with: StubTransport { method, path, _ in

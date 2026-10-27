@@ -65,7 +65,7 @@ extension BoardV1 {
     }
 
     /// core's number in an id (`post_1803` -> 1803): the typed form of `number(_ id: String?)`.
-    static func number(_ id: (any TypedId)?) -> Int? { id?.number }
+    static func number(_ id: (any TypedRef)?) -> Int? { id?.number }
 
     /// A day (google.type.Date, `{"year", "month", "day"}`) as the apps' models keep it, `2026-10-24`; nil for none, or
     /// an unset one (zeros).
@@ -105,17 +105,17 @@ struct Linked {
         func byId<T>(_ list: [T]?, _ id: (T) -> String?) -> [String: T] {
             Dictionary((list ?? []).compactMap { x in id(x).map { ($0, x) } }, uniquingKeysWith: { first, _ in first })
         }
-        members = byId(l?.members) { $0.id?.value }
-        threads = byId(l?.threads) { $0.id?.value }
-        channels = byId(l?.channels) { $0.id?.value }
-        posts = byId(l?.posts) { $0.id?.value }
-        tasks = byId(l?.tasks) { $0.id?.value }
-        epics = byId(l?.epics) { $0.id?.value }
-        projects = byId(l?.projects) { $0.id?.value }
-        files = byId(l?.files) { $0.id?.value }
-        fileVersions = Dictionary(grouping: (l?.files ?? []).filter { $0.id?.value != nil }) { $0.id?.value ?? "" }
-        workflows = byId(l?.workflows) { $0.id?.value }
-        workflowRuns = byId(l?.workflowRuns) { $0.id?.value }
+        members = byId(l?.members) { $0.id?.id }
+        threads = byId(l?.threads) { $0.id?.id }
+        channels = byId(l?.channels) { $0.id?.id }
+        posts = byId(l?.posts) { $0.id?.id }
+        tasks = byId(l?.tasks) { $0.id?.id }
+        epics = byId(l?.epics) { $0.id?.id }
+        projects = byId(l?.projects) { $0.id?.id }
+        files = byId(l?.files) { $0.id?.id }
+        fileVersions = Dictionary(grouping: (l?.files ?? []).filter { $0.id?.id != nil }) { $0.id?.id ?? "" }
+        workflows = byId(l?.workflows) { $0.id?.id }
+        workflowRuns = byId(l?.workflowRuns) { $0.id?.id }
         refs = l
         WorkflowStates.note(l)
     }
@@ -153,16 +153,16 @@ struct Linked {
             workflowRuns: Array(workflowRuns.values), workflows: Array(workflows.values)))
     }
 
-    func member(_ id: Components.Schemas.MemberId?) -> Components.Schemas.MemberSummary? { id?.value.flatMap { members[$0] } }
-    func thread(_ id: Components.Schemas.ThreadId?) -> Components.Schemas.ThreadSummary? { id?.value.flatMap { threads[$0] } }
-    func channel(_ id: Components.Schemas.ChannelId?) -> Components.Schemas.ChannelSummary? { id?.value.flatMap { channels[$0] } }
-    func post(_ id: Components.Schemas.PostId?) -> Components.Schemas.PostSummary? { id?.value.flatMap { posts[$0] } }
-    func task(_ id: Components.Schemas.TaskId?) -> Components.Schemas.TaskSummary? { id?.value.flatMap { tasks[$0] } }
-    func epic(_ id: Components.Schemas.EpicId?) -> Components.Schemas.EpicSummary? { id?.value.flatMap { epics[$0] } }
-    func project(_ id: Components.Schemas.ProjectId?) -> Components.Schemas.ProjectSummary? { id?.value.flatMap { projects[$0] } }
-    func file(_ id: Components.Schemas.FileId?) -> Components.Schemas.FileSummary? { id?.value.flatMap { files[$0] } }
-    func workflow(_ id: Components.Schemas.WorkflowId?) -> Components.Schemas.WorkflowSummary? { id?.value.flatMap { workflows[$0] } }
-    func summaries(of id: Components.Schemas.FileId?) -> [Components.Schemas.FileSummary] { id?.value.flatMap { fileVersions[$0] } ?? [] }
+    func member(_ id: Components.Schemas.MemberRef?) -> Components.Schemas.MemberSummary? { id?.id.flatMap { members[$0] } }
+    func thread(_ id: Components.Schemas.ThreadRef?) -> Components.Schemas.ThreadSummary? { id?.id.flatMap { threads[$0] } }
+    func channel(_ id: Components.Schemas.ChannelRef?) -> Components.Schemas.ChannelSummary? { id?.id.flatMap { channels[$0] } }
+    func post(_ id: Components.Schemas.PostRef?) -> Components.Schemas.PostSummary? { id?.id.flatMap { posts[$0] } }
+    func task(_ id: Components.Schemas.TaskRef?) -> Components.Schemas.TaskSummary? { id?.id.flatMap { tasks[$0] } }
+    func epic(_ id: Components.Schemas.EpicRef?) -> Components.Schemas.EpicSummary? { id?.id.flatMap { epics[$0] } }
+    func project(_ id: Components.Schemas.ProjectRef?) -> Components.Schemas.ProjectSummary? { id?.id.flatMap { projects[$0] } }
+    func file(_ id: Components.Schemas.FileRef?) -> Components.Schemas.FileSummary? { id?.id.flatMap { files[$0] } }
+    func workflow(_ id: Components.Schemas.WorkflowRef?) -> Components.Schemas.WorkflowSummary? { id?.id.flatMap { workflows[$0] } }
+    func summaries(of id: Components.Schemas.FileRef?) -> [Components.Schemas.FileSummary] { id?.id.flatMap { fileVersions[$0] } ?? [] }
 }
 
 extension BoardV1 {

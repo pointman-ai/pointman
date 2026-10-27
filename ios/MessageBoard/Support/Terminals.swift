@@ -850,10 +850,10 @@ final class TerminalSession: Identifiable {
 
     /// A terminal's frame from core: this one's only.
     private func take(_ frame: Frame, for id: String) {
-        if let term = frame.term, term.id?.value == id {
+        if let term = frame.term, term.id?.id == id {
             guard let seq = StreamFrames.number(term.seq), let data = term.data else { return }
             take(FromNode(seq: seq, data: data))
-        } else if let ctl = frame.termCtl, ctl.id?.value == id {
+        } else if let ctl = frame.termCtl, ctl.id?.id == id {
             take(ctl)
         }
     }
@@ -1257,10 +1257,10 @@ final class TerminalSession: Identifiable {
     /// A frame from attach, for the node through core: this terminal's only, `term` and `termCtl`.
     func fromOutside(_ frame: Frame) {
         guard phase.isOpen, outside != nil, let id = terminalID else { return }
-        if let term = frame.term, term.id?.value == id {
+        if let term = frame.term, term.id?.id == id {
             if let seq = StreamFrames.number(term.seq) { outsideSeq = max(outsideSeq ?? seq, seq) }
             put(frame)
-        } else if let ctl = frame.termCtl, ctl.id?.value == id {
+        } else if let ctl = frame.termCtl, ctl.id?.id == id {
             if ctl.close != nil {
                 if let line = DirectLine.line(frame) { link?.send(line) }
                 socket?.send(frame)                      // core's too, so it records it

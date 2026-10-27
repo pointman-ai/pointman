@@ -20,5 +20,9 @@ for m in re.finditer(r"\nmessage (\w+Ref) \{(.*?)\n\}", source, re.S):
         continue   # not a reference, or one no call uses
     prefix = re.search(r'id_prefix\) = "(\w+)"', body)
     value = f'"{prefix.group(1)}"' if prefix else "nil"
-    lines.append(f"extension Components.Schemas.{name}: TypedRef {{ static let prefix: String? = {value} }}")
+    if re.search(r"^\s*string name = 2\b", body, re.M):
+        lines.append(f"extension Components.Schemas.{name}: TypedRef {{ static let prefix: String? = {value} }}")
+    else:   # an id that's what people write too (an extension's, a theme's): no name of its own
+        lines.append(f"extension Components.Schemas.{name}: TypedRef {{\n    static let prefix: String? = {value}\n"
+                     f"    var name: String? {{ nil }}\n    init(id: String?, name: String?) {{ self.init(id: id ?? name) }}\n}}")
 print("\n".join(lines))

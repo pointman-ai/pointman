@@ -72,9 +72,9 @@ extension V1Models {
     /// A card from the typed calls: every field its hash covers as /v1 served it (times as core's `iso`, kinds and
     /// states as their words), so a device can work the hash out again.
     static func approval(_ a: Components.Schemas.Approval, linked: Linked) -> Approval? {
-        guard let id = a.id?.value, let created = BoardV1.iso(a.createdAt), let expires = BoardV1.iso(a.expiresAt) else { return nil }
+        guard let id = a.id?.id, let created = BoardV1.iso(a.createdAt), let expires = BoardV1.iso(a.expiresAt) else { return nil }
         let setup = a.setup.map { s in
-            Approval.Setup(profile: s.profile ?? "", version: s.version ?? "", agent: s.agent ?? "", machine: s.machine?.value ?? "",
+            Approval.Setup(profile: s.profile ?? "", version: s.version ?? "", agent: s.agent ?? "", machine: s.machine?.name ?? "",
                            needs: (s.needs ?? []).map { n in
                                Approval.Setup.Need(id: n.id ?? "", kind: BoardV1.word(n.kind, "NEED_KIND_") ?? "",
                                                    required: n.required ?? false, state: BoardV1.word(n.state, "NEED_STATE_") ?? "",

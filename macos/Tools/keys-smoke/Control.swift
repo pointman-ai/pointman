@@ -85,7 +85,7 @@ func controlled(holding: Bool, reason: String? = nil) -> Frame {
     defer { (PaneControl.canSign, PaneControl.sign, PaneControl.post) = kept }
     BoardV1.answer(api, with: SideLongStub(delay: .zero, sent: Locked([])) { _, path, _ in
         if path.hasSuffix("/me") {
-            return (200, Data(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+            return (200, Data(#"{"me": {"id": {"id": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
         }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
     })
@@ -238,7 +238,7 @@ func controlled(holding: Bool, reason: String? = nil) -> Frame {
     }
     banner.start(model: { model })
     func event(_ machine: String, until: Double?) -> BoardEvent? {   // pane.controlled, as ListEvents sends it (TYPES-11)
-        var control: [String: Any] = ["machine": ["value": machine], "extension": ["value": "screen"], "pane": ["value": "pane_31"],
+        var control: [String: Any] = ["machine": ["value": machine], "extension": ["id": "screen"], "pane": ["id": "pane_31"],
                                       "by": TypedJSON.id("mem", 9), "device": "James's iPad"]
         if let until { control["until"] = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: until)) }
         return TypedJSON.event("c1", "pane.controlled", control, linked: ["members": [TypedJSON.james]])

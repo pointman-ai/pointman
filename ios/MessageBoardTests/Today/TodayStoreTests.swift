@@ -201,10 +201,10 @@ final class TodayStoreTests: XCTestCase {
     /// The launch's `today` is GetToday's answer, read as GET …/today's is.
     func testTheLaunchsTodayIsThePage() throws {
         let r = try BoardV1.decode(Components.Schemas.GetTodayResponse.self, from: Data(#"""
-        {"today": {"day": {"year": 2026, "month": 10, "day": 12}, "version": {"value": "evt_7"}, "sections": [
-          {"id": "rings", "blocks": [{"id": {"value": "block_1"}, "text": {"markdown": "rings"}}]},
+        {"today": {"day": {"year": 2026, "month": 10, "day": 12}, "version": {"id": "evt_7"}, "sections": [
+          {"id": "rings", "blocks": [{"id": {"id": "block_1"}, "text": {"markdown": "rings"}}]},
           {"id": "ext:rota/accounts", "title": "Claude accounts",
-           "pane": {"extension": {"value": "rota"}, "pane": "accounts", "target": {}}}]}}
+           "pane": {"extension": {"id": "rota"}, "pane": "accounts", "target": {}}}]}}
         """#.utf8))
         let page = TodayPage(r)
         XCTAssertEqual(page.day, "2026-10-12")

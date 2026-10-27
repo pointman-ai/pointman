@@ -161,7 +161,7 @@ extension TodaySection {
 
 extension TodayPane {
     init?(_ p: Components.Schemas.TodayPane) {
-        guard let ext = p._extension?.value, let pane = p.pane else { return nil }
+        guard let ext = p._extension?.id, let pane = p.pane else { return nil }
         self.init(ext: ext, pane: pane, target: p.target.flatMap { V1Models.json($0) })
     }
 }
@@ -169,13 +169,13 @@ extension TodayPane {
 extension TodayOffer {
     init?(_ a: Components.Schemas.TodayAvailable) {
         guard let id = a.id else { return nil }
-        self.init(id: id, title: a.title ?? id, from: a._extension?.value ?? "core")
+        self.init(id: id, title: a.title ?? id, from: a._extension?.id ?? "core")
     }
 }
 
 extension Todo {
     init?(_ t: Components.Schemas.Todo) {
-        guard let id = t.id?.value else { return nil }
+        guard let id = t.id?.id else { return nil }
         self.init(id: id, text: t.text ?? "", link: t.link, position: t.position ?? 0,
                   createdAt: t.createdAt.map(Self.stamp) ?? "", doneAt: t.doneAt.map(Self.stamp))
     }

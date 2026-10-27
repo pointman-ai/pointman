@@ -85,7 +85,7 @@ final class RefPostsTests: XCTestCase {
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             asked.withLock { $0.append("\(method) \(path.split(separator: "?").first ?? "")") }
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+                return (200, Data(#"{"me": {"id": {"id": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.contains("/threads?"), path.contains("channel=ch_4") { return (200, Data("{}".utf8)) }
             if path.contains("/threads?"), path.contains("channel=ch_3") {
@@ -143,7 +143,7 @@ final class RefPostsTests: XCTestCase {
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             asked.withLock { $0.append("\(method) \(path)") }
             if path.hasSuffix("/me") {
-                return (200, Data(#"{"me": {"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
+                return (200, Data(#"{"me": {"id": {"id": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#.utf8))
             }
             if path.contains("/channels/ch_3/mentions") {           // core's list, one thread's with thread= as core does
                 let items: [[String: Any]] = [["post": Typed.id("post", 1601), "thread": Typed.id("thr", 160)],
@@ -229,10 +229,10 @@ final class RefPostsTests: XCTestCase {
                                 linked: Linked(try BoardV1.decode(Components.Schemas.Linked.self,
                                                                   from: Typed.json(Typed.linked(members: [Typed.member(9, "irohnix")])))))
         }
-        let named = try XCTUnwrap(record(#"{"id": {"value": "core/approvals/7"}, "state": "STATE_BLOCKED", "version": "1", "updatedAt": "2026-10-23T03:00:00Z", "node": {"value": "nixos"}, "agent": {"value": "mem_9"}}"#))
+        let named = try XCTUnwrap(record(#"{"id": {"id": "core/approvals/7"}, "state": "STATE_BLOCKED", "version": "1", "updatedAt": "2026-10-23T03:00:00Z", "node": {"name": "nixos"}, "agent": {"id": "mem_9"}}"#))
         XCTAssertEqual(named.machine, "nixos")
         XCTAssertEqual(named.agent, "irohnix")
-        let older = try XCTUnwrap(record(#"{"id": {"value": "mac-m4/sessions/refposts/1"}, "state": "STATE_BLOCKED", "version": "1", "updatedAt": "2026-10-23T03:00:00Z"}"#))
+        let older = try XCTUnwrap(record(#"{"id": {"id": "mac-m4/sessions/refposts/1"}, "state": "STATE_BLOCKED", "version": "1", "updatedAt": "2026-10-23T03:00:00Z"}"#))
         XCTAssertEqual(older.machine, "mac-m4")
         XCTAssertEqual(older.agent, "refposts")
     }

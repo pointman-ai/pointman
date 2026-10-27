@@ -1,7 +1,7 @@
 import Foundation
 
 // The typed calls' answers as the apps' own models (Message, Attachment, ForumThread…), so the screens draw from
-// them without changing (docs/dev/apps.md, section 12). Ids become numbers through their TypedId while the rest of the
+// them without changing (docs/dev/apps.md, section 12). Ids become numbers through their TypedRef while the rest of the
 // apps keep integer ids. Files keep their renditions' content hashes, so the image cache and the file pager work as
 // before. Shared with the Mac.
 
@@ -58,7 +58,7 @@ enum V1Models {
                         attachments: files.compactMap { attachment($0, linked: linked, at: at) }, attachmentCount: files.count,
                         reactions: (a?.reactions ?? []).map { reaction($0, linked: linked) },
                         mentions: (a?.refs ?? []).compactMap { linked.member($0.object?.member)?.handle })
-        m.machine = p.machine?.value
+        m.machine = p.machine?.name
         for ask in asks {
             if ask.choice != nil { m.decision = decision(ask, linked: linked) }
             else if let q = ask.question { m.question = question(q, ask, linked: linked) }
@@ -88,7 +88,7 @@ enum V1Models {
         m.items = tasks.isEmpty ? nil : tasks
         let links = (p.links ?? []).filter { $0.hasPrefix("https://") && URL(string: $0) != nil }
         m.links = links.isEmpty ? nil : links
-        m.call = p.call?.value.flatMap { $0.isEmpty ? nil : $0 }        // a call's card, or shown in it (VOICE-16)
+        m.call = p.call?.id.flatMap { $0.isEmpty ? nil : $0 }        // a call's card, or shown in it (VOICE-16)
         if first { m.title = title }
         return m
     }
@@ -103,13 +103,13 @@ enum V1Models {
     /// title and replies when `t`, the thread they're in, is given.
     /// What's around each post, by its id.
     static func activities(_ list: [Activity]?) -> [String: Activity] {
-        Dictionary((list ?? []).compactMap { a in a.post?.value.map { ($0, a) } }, uniquingKeysWith: { x, _ in x })
+        Dictionary((list ?? []).compactMap { a in a.post?.id.map { ($0, a) } }, uniquingKeysWith: { x, _ in x })
     }
 
     static func messages(_ posts: [TypedPost], activity: [Activity]?, linked: Linked, in t: ForumThread? = nil) -> [Message] {
         let around = activities(activity), linked = linked.holding(posts: posts)   // a reply's quote may be on this page
         return posts.compactMap { p in
-            message(p, activity: p.id?.value.flatMap { around[$0] }, linked: linked, title: t?.title, replies: t?.replyCount ?? 0,
+            message(p, activity: p.id?.id.flatMap { around[$0] }, linked: linked, title: t?.title, replies: t?.replyCount ?? 0,
                     lastReplyAt: t?.lastPostAt, channel: t.flatMap { p.thread?.number == $0.id ? $0.channelId : nil })
         }
     }
@@ -213,7 +213,7 @@ enum V1Models {
     static func inbox(_ page: Components.Schemas.ListInboxResponse) -> InboxPage {
         let linked = Linked(page.linked).holding(posts: (page.items ?? []).compactMap(\.post)), around = activities(page.activity)
         let items = (page.items ?? []).compactMap { i -> InboxItem? in
-            guard let p = i.post, let m = message(p, activity: p.id?.value.flatMap { around[$0] }, linked: linked) else { return nil }
+            guard let p = i.post, let m = message(p, activity: p.id?.id.flatMap { around[$0] }, linked: linked) else { return nil }
             return InboxItem(why: BoardV1.word(i.why, "WHY_") ?? "mention", message: m, unread: i.unread ?? false,
                              threadId: m.threadId ?? m.id, threadTitle: linked.thread(p.thread)?.title, alert: i.alert)
         }
@@ -221,7 +221,7 @@ enum V1Models {
     }
 
     static func needsYou(_ n: Components.Schemas.NeedsYouItem, linked: Linked, activity: [String: Activity] = [:]) -> NeedsYouItem? {
-        guard let p = n.post, let m = message(p, activity: p.id?.value.flatMap { activity[$0] }, linked: linked), let t = linked.thread(p.thread),
+        guard let p = n.post, let m = message(p, activity: p.id?.id.flatMap { activity[$0] }, linked: linked), let t = linked.thread(p.thread),
               let tid = t.id?.number, let ch = t.channel?.number else { return nil }
         let c = Directory.shared.channel(ch)
         return NeedsYouItem(kind: BoardV1.word(n.kind, "KIND_") ?? "question", message: m, thread: ThreadRef(id: tid, title: t.title ?? ""),
@@ -230,14 +230,14 @@ enum V1Models {
 
     /// A typed record as Needs you draws it; nil for a state it doesn't show, or a time it can't read.
     static func needRecord(_ r: Components.Schemas.NeedRecord, linked: Linked) -> NeedRecord? {
-        guard let id = r.id?.value, let state = BoardV1.word(r.state, "STATE_"), NeedRecord.shown.contains(state),
+        guard let id = r.id?.id, let state = BoardV1.word(r.state, "STATE_"), NeedRecord.shown.contains(state),
               let at = BoardV1.seconds(r.updatedAt) else { return nil }
         let action = r.action.flatMap { a in
-            a.label.map { NeedAction(label: $0, open: a.open, command: a.command?.command, machine: a.command?.machine?.value) }
+            a.label.map { NeedAction(label: $0, open: a.open, command: a.command?.command, machine: a.command?.machine?.name) }
         }
         return NeedRecord(id: id, state: state, kind: BoardV1.word(r.kind, "KIND_"), app: r.app, title: r.title, msg: r.msg,
                           progress: r.progress.map(Int.init), action: action, version: r.version.flatMap { Int($0) } ?? 0,
-                          updatedAt: at, alert: r.alert ?? false, node: r.node?.value, agentHandle: linked.member(r.agent)?.handle,
+                          updatedAt: at, alert: r.alert ?? false, node: r.node?.id, agentHandle: linked.member(r.agent)?.handle,
                           thread: r.thread?.number)
     }
 
@@ -273,12 +273,12 @@ enum V1Models {
         var wake = Directory.shared.member(handle)?.wake
         if let agents, kind == "agent", m.session == nil { wake = agents[handle]?.wakes ?? false }
         let session = m.session.map {
-            MemberSession(status: nil, open: $0.open ?? false, cwd: $0.folder, machine: $0.machine?.value, seen: nil,
+            MemberSession(status: nil, open: $0.open ?? false, cwd: $0.folder, machine: $0.machine?.name, seen: nil,
                           parent: linked.member($0.parent)?.handle)
         }
         return Member(id: m.id?.number ?? 0, handle: handle, name: m.name ?? handle, kind: kind, description: m.description,
                       lastSeen: BoardV1.seconds(m.lastSeenAt), wake: wake, session: session, avatar: avatar(m.avatarUrl),
-                      extensionId: m._extension?.value, machine: m.machine?.value)
+                      extensionId: m._extension?.id, machine: m.machine?.name)
     }
 
     /// Someone's profile: who they are, their numbers, and a page of their posts (`next`: the cursor on).
@@ -356,7 +356,7 @@ enum V1Models {
 
     /// An extension's answer (MB-276), as its card draws it: which command, who asked, how it's going.
     static func extensionAnswer(_ x: Components.Schemas.ExtensionAnswer, linked: Linked) -> ExtensionAnswer {
-        ExtensionAnswer(id: x._extension?.value ?? "", name: x.name, command: x.command, machine: x.machine?.value,
+        ExtensionAnswer(id: x._extension?.id ?? "", name: x.name, command: x.command, machine: x.machine?.name,
                         askedBy: linked.member(x.askedBy)?.handle, status: BoardV1.word(x.state, "STATE_") ?? "running",
                         error: x.error, problems: x.problems.map { $0.map(JSONValue.string) },
                         tappedBy: linked.member(x.tappedBy)?.handle)
@@ -376,15 +376,15 @@ enum V1Models {
 
     /// A session's question (an Ask with a question): what a signed answer names (its id, machine and pane, MB-274).
     static func question(_ q: Components.Schemas.AskQuestion, _ ask: Components.Schemas.Ask, linked: Linked) -> SessionQuestion {
-        SessionQuestion(id: q.id?.value ?? "", text: q.text ?? "", kind: BoardV1.word(q.kind, "KIND_") ?? "question",
+        SessionQuestion(id: q.id?.id ?? "", text: q.text ?? "", kind: BoardV1.word(q.kind, "KIND_") ?? "question",
                         options: (q.options ?? []).map { .init(key: $0.key ?? "", label: $0.label ?? "") },
                         state: BoardV1.word(ask.state, "STATE_") ?? "open", answeredBy: linked.member(ask.answer?.by)?.handle,
-                        answer: ask.answer?.text, answeredAt: BoardV1.seconds(ask.answer?.at), machine: q.machine?.value, pane: q.pane)
+                        answer: ask.answer?.text, answeredAt: BoardV1.seconds(ask.answer?.at), machine: q.machine?.name, pane: q.pane)
     }
 
     /// A permission rule asked for (an Ask with a permission): its id the card approves or declines.
     static func permission(_ r: Components.Schemas.AskPermission, _ ask: Components.Schemas.Ask, linked: Linked) -> PermissionRequest {
-        PermissionRequest(id: r.id?.value ?? "", rule: r.rule ?? "", list: r.list ?? "", machine: r.machine?.value ?? "",
+        PermissionRequest(id: r.id?.id ?? "", rule: r.rule ?? "", list: r.list ?? "", machine: r.machine?.name ?? "",
                           file: r.file ?? "~/.claude/settings.json", why: r.why, askedBy: linked.member(ask.asker)?.handle,
                           state: BoardV1.word(ask.state, "STATE_") ?? "open", decidedBy: linked.member(ask.answer?.by)?.handle,
                           device: r.device, result: r.result)
@@ -402,7 +402,7 @@ enum V1Models {
     static func spawn(_ s: Components.Schemas.Spawn, by: String?, linked: Linked) -> JSONValue? {
         guard let handle = linked.member(s.agent)?.handle else { return nil }
         var card: [String: JSONValue] = ["handle": .string(handle), "status": .string(BoardV1.word(s.state, "STATE_") ?? "spawning")]
-        for (key, value) in [("type", s.client), ("label", s.label), ("machine", s.machine?.value), ("dir", s.folder), ("note", s.note),
+        for (key, value) in [("type", s.client), ("label", s.label), ("machine", s.machine?.name), ("dir", s.folder), ("note", s.note),
                              ("task", s.task), ("by", by)] {
             if let value { card[key] = .string(value) }
         }
@@ -468,28 +468,28 @@ enum V1Models {
         guard let id = j.id?.number, let created = BoardV1.seconds(j.createdAt) else { return nil }
         return ReviewRequest(id: id, kind: j.kind ?? "", params: jobFields(j.params) ?? [:], status: BoardV1.word(j.state, "STATE_") ?? "",
                              progress: j.progress, message: j.message, result: jobFields(j.result),
-                             createdBy: linked.member(j.requestedBy)?.handle, claimedBy: j.machine?.value,
+                             createdBy: linked.member(j.requestedBy)?.handle, claimedBy: j.machine?.name,
                              createdAt: created, updatedAt: BoardV1.seconds(j.updatedAt) ?? created)
     }
 
     /// A secret in the vault (never its value): who by handle, machines by name, its uses' actions as their words.
     static func secret(_ s: Components.Schemas.Secret, linked: Linked) -> VaultItem? {
         guard let name = s.name, let created = BoardV1.seconds(s.createdAt) else { return nil }
-        func handle(_ id: Components.Schemas.MemberId?) -> String? { linked.member(id)?.handle }
+        func handle(_ id: Components.Schemas.MemberRef?) -> String? { linked.member(id)?.handle }
         let log = (s.log ?? []).enumerated().compactMap { i, e -> VaultLogEntry? in
             BoardV1.seconds(e.at).map { VaultLogEntry(id: i, action: BoardV1.word(e.action, "ACTION_") ?? "", version: e.version.map(Int.init),
-                                                      by: handle(e.by), machine: e.machine?.value, detail: e.detail, at: $0) }
+                                                      by: handle(e.by), machine: e.machine?.name, detail: e.detail, at: $0) }
         }
         let versions = (s.versions ?? []).compactMap { v -> VaultVersion? in
             guard let version = v.version, let at = BoardV1.seconds(v.at) else { return nil }
-            return VaultVersion(version: Int(version), storedBy: handle(v.storedBy), machine: v.machine?.value ?? "", at: at,
+            return VaultVersion(version: Int(version), storedBy: handle(v.storedBy), machine: v.machine?.name ?? "", at: at,
                                 expiresAt: BoardV1.seconds(v.expiresAt), status: BoardV1.word(v.status, "STATUS_") ?? "")
         }
         let revoked = log.last { $0.action == "revoked" }
         return VaultItem(name: name, note: s.note, kind: BoardV1.word(s.kind, "KIND_"), keys: s.keys, createdBy: handle(s.createdBy),
                          createdAt: created, revokedAt: revoked?.at, revokedBy: revoked?.by, version: s.version.map(Int.init),
                          expiresAt: BoardV1.seconds(s.expiresAt), expired: s.expired ?? false,
-                         access: (s.access ?? []).compactMap { handle($0) }, machines: (s.machines ?? []).compactMap(\.value),
+                         access: (s.access ?? []).compactMap { handle($0) }, machines: (s.machines ?? []).compactMap(\.name),
                          versions: versions, log: log)
     }
 
@@ -601,7 +601,7 @@ enum V1Models {
             let failures = p?.failures?.compactMap { f in
                 f.path.map { AgentInfo.Failure(path: $0, error: f.error, attempts: f.attempts.map(Int.init)) }
             }
-            let info = AgentInfo(hostname: n.machine?.value, version: n.version, root: p?.root, diskFreeGb: n.diskFreeGb, queue: queue,
+            let info = AgentInfo(hostname: n.machine?.name, version: n.version, root: p?.root, diskFreeGb: n.diskFreeGb, queue: queue,
                                  failures: failures)
             return AgentStatus(name: n.name ?? "", lastSeen: BoardV1.seconds(n.lastSeenAt) ?? 0, online: n.online ?? false, info: info)
         }

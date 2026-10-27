@@ -221,7 +221,7 @@ final class PaneControlTests: XCTestCase {
         XCTAssertEqual(link.events, [#"{"chars":"a","code":0,"kind":"key","mods":["shift"],"phase":"down"}"#, #"{"kind":"text","text":"hi"}"#])
         let inputs = link.frames.compactMap(\.pane).filter { $0.input != nil }
         XCTAssertEqual(inputs.count, 2, "pane inputs, through core")
-        XCTAssertEqual(inputs.map(\.id?.value), ["pane_31", "pane_31"])
+        XCTAssertEqual(inputs.map(\.id?.id), ["pane_31", "pane_31"])
         XCTAssertEqual(inputs.map { StreamFrames.number($0.seq) }, [0, 1], "this side's seq")
 
         // the extension says no: off, and why

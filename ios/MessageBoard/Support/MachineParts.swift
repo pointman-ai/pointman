@@ -90,7 +90,7 @@ extension BoardV1 {
 extension BoardV1.NodeHealth {
     /// core's Health; nil without its machine.
     init?(_ h: Components.Schemas.Health, linked: Linked) {
-        guard let machine = h.machine?.value else { return nil }
+        guard let machine = h.machine?.name else { return nil }
         self.init(machine: machine, parts: (h.parts ?? []).compactMap { BoardV1.Part($0, linked: linked) }, reportedAt: h.reportedAt,
                   stale: h.stale ?? false, summary: h.summary ?? "")
     }
@@ -109,7 +109,7 @@ extension BoardV1.Part {
 extension BoardV1.HealthJob {
     /// core's HealthJob; nil without its job or machine.
     init?(_ j: Components.Schemas.HealthJob) {
-        guard let job = j.job?.value, let machine = j.machine?.value else { return nil }
+        guard let job = j.job?.id, let machine = j.machine?.name else { return nil }
         self.init(action: BoardV1.word(j.action, "ACTION_") ?? "", job: job, machine: machine, part: j.part)
     }
 }

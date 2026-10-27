@@ -7,14 +7,14 @@ import XCTest
 final class CoreLinkedTests: XCTestCase {
     /// GetThread as core answers it: the thread whole, its channel and author in Linked, not the thread's summary.
     static let thread = #"""
-    {"thread": {"id": {"value": "thr_2"}, "channel": {"value": "ch_1"}, "title": "Code", "startedBy": {"value": "mem_1"},
+    {"thread": {"id": {"id": "thr_2"}, "channel": {"id": "ch_1"}, "title": "Code", "startedBy": {"id": "mem_1"},
                 "createdAt": "2026-10-24T11:47:23.756Z", "lastPostAt": "2026-10-24T11:48:00Z", "replies": 1},
-     "posts": [{"id": {"value": "post_2"}, "thread": {"value": "thr_2"}, "author": {"value": "mem_1"}, "createdAt": "2026-10-24T11:47:23.756Z",
+     "posts": [{"id": {"id": "post_2"}, "thread": {"id": "thr_2"}, "author": {"id": "mem_1"}, "createdAt": "2026-10-24T11:47:23.756Z",
                 "blocks": [{"text": {"markdown": "Three kinds:\n```python\nprint(1)\n```"}}]},
-               {"id": {"value": "post_3"}, "thread": {"value": "thr_2"}, "author": {"value": "mem_1"}, "createdAt": "2026-10-24T11:48:00Z",
-                "replyTo": {"value": "post_2"}, "blocks": [{"text": {"markdown": "And a fourth"}}]}],
-     "linked": {"members": [{"id": {"value": "mem_1"}, "kind": "KIND_PERSON", "handle": "james", "name": "James Briggs"}],
-                "channels": [{"id": {"value": "ch_1"}, "kind": "KIND_CHANNEL", "name": "general"}]}}
+               {"id": {"id": "post_3"}, "thread": {"id": "thr_2"}, "author": {"id": "mem_1"}, "createdAt": "2026-10-24T11:48:00Z",
+                "replyTo": {"id": "post_2"}, "blocks": [{"text": {"markdown": "And a fourth"}}]}],
+     "linked": {"members": [{"id": {"id": "mem_1"}, "kind": "KIND_PERSON", "handle": "james", "name": "James Briggs"}],
+                "channels": [{"id": {"id": "ch_1"}, "kind": "KIND_CHANNEL", "name": "general"}]}}
     """#
 
     func testAThreadsPostsReadWithoutItsSummary() throws {
@@ -30,10 +30,10 @@ final class CoreLinkedTests: XCTestCase {
     /// Search as core answers it: its threads whole, so its posts take their channel from them.
     func testSearchsPostsTakeTheirThreadsChannel() throws {
         let got = try BoardV1.decode(Components.Schemas.SearchPostsResponse.self, from: Data(#"""
-        {"posts": [{"id": {"value": "post_2"}, "thread": {"value": "thr_2"}, "author": {"value": "mem_1"},
+        {"posts": [{"id": {"id": "post_2"}, "thread": {"id": "thr_2"}, "author": {"id": "mem_1"},
                     "createdAt": "2026-10-24T11:47:23.756Z", "blocks": [{"text": {"markdown": "the relay"}}]}],
-         "threads": [{"id": {"value": "thr_2"}, "channel": {"value": "ch_1"}, "title": "Code", "createdAt": "2026-10-24T11:47:23.756Z"}],
-         "linked": {"members": [{"id": {"value": "mem_1"}, "kind": "KIND_PERSON", "handle": "james", "name": "James Briggs"}]}}
+         "threads": [{"id": {"id": "thr_2"}, "channel": {"id": "ch_1"}, "title": "Code", "createdAt": "2026-10-24T11:47:23.756Z"}],
+         "linked": {"members": [{"id": {"id": "mem_1"}, "kind": "KIND_PERSON", "handle": "james", "name": "James Briggs"}]}}
         """#.utf8))
         let found = V1Models.search(got)
         XCTAssertEqual(found.messages.map(\.id), [2])
@@ -45,15 +45,15 @@ final class CoreLinkedTests: XCTestCase {
     /// 1018 [21141], on patchbay's 6914 [21134]).
     func testAPostsBlocksAllDrawWithCoresIds() throws {
         let got = try BoardV1.decode(Components.Schemas.GetThreadResponse.self, from: Data(#"""
-        {"thread": {"id": {"value": "thr_2"}, "channel": {"value": "ch_1"}, "title": "Code", "startedBy": {"value": "mem_1"},
+        {"thread": {"id": {"id": "thr_2"}, "channel": {"id": "ch_1"}, "title": "Code", "startedBy": {"id": "mem_1"},
                     "createdAt": "2026-10-25T06:23:11Z", "lastPostAt": "2026-10-25T06:23:11Z"},
-         "posts": [{"id": {"value": "post_2"}, "thread": {"value": "thr_2"}, "author": {"value": "mem_1"}, "createdAt": "2026-10-25T06:23:11Z",
-                    "blocks": [{"id": {"value": "block_1"}, "text": {"markdown": "Yes, both are possible."}},
-                               {"id": {"value": "block_2"}, "chart": {"type": "TYPE_TABLE", "title": "The plan",
+         "posts": [{"id": {"id": "post_2"}, "thread": {"id": "thr_2"}, "author": {"id": "mem_1"}, "createdAt": "2026-10-25T06:23:11Z",
+                    "blocks": [{"id": {"id": "block_1"}, "text": {"markdown": "Yes, both are possible."}},
+                               {"id": {"id": "block_2"}, "chart": {"type": "TYPE_TABLE", "title": "The plan",
                                  "data": {"columns": ["Part", "What changes"], "rows": [["Core", "extension members"]], "rowIds": ["core"]}}},
-                               {"id": {"value": "block_3"}, "text": {"markdown": "One question before I start."}}]}],
-         "linked": {"members": [{"id": {"value": "mem_1"}, "kind": "KIND_AGENT", "handle": "patchbay", "name": "Patchbay"}],
-                    "channels": [{"id": {"value": "ch_1"}, "kind": "KIND_CHANNEL", "name": "extensions"}]}}
+                               {"id": {"id": "block_3"}, "text": {"markdown": "One question before I start."}}]}],
+         "linked": {"members": [{"id": {"id": "mem_1"}, "kind": "KIND_AGENT", "handle": "patchbay", "name": "Patchbay"}],
+                    "channels": [{"id": {"id": "ch_1"}, "kind": "KIND_CHANNEL", "name": "extensions"}]}}
         """#.utf8))
         let post = try XCTUnwrap(V1Models.detail(got)?.posts.first)
         XCTAssertEqual(post.body, "Yes, both are possible.")

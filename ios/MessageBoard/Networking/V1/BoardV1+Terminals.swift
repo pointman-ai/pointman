@@ -27,7 +27,7 @@ extension BoardV1 {
     /// terminals; 400: that agent isn't on that machine.
     func openTerminal(_ r: TerminalRequest, in ws: String) async throws -> String {
         switch try await client.createTerminal(path: .init(workspace: ws), body: .json(Self.newTerminal(r))) {
-        case .created(let made): return try (try made.body.json.terminal?.id?.value).orThrow()
+        case .created(let made): return try (try made.body.json.terminal?.id?.id).orThrow()
         case .undocumented(let status, let payload):
             let failure = await Failure(status, payload)
             if status == 404 || status == 405 { throw TerminalProblem("This board can't open terminals yet.") }
@@ -66,10 +66,10 @@ extension BoardV1 {
 extension V1Models {
     /// A session's question from the typed calls: who answered it by handle, kinds and states as their words.
     static func question(_ q: Components.Schemas.Question, linked: Linked) -> SessionQuestion? {
-        guard let id = q.id?.value else { return nil }
+        guard let id = q.id?.id else { return nil }
         return SessionQuestion(id: id, text: q.text ?? "", kind: BoardV1.word(q.kind, "KIND_") ?? "",
                                options: (q.options ?? []).compactMap { o in o.key.map { .init(key: $0, label: o.label ?? $0) } },
                                state: BoardV1.word(q.state, "STATE_") ?? "", answeredBy: linked.member(q.answeredBy)?.handle,
-                               answer: q.answer, answeredAt: BoardV1.seconds(q.answeredAt), machine: q.machine?.value, pane: q.pane)
+                               answer: q.answer, answeredAt: BoardV1.seconds(q.answeredAt), machine: q.machine?.name, pane: q.pane)
     }
 }

@@ -144,7 +144,7 @@ final class WorkflowsRenderTests: XCTestCase {
     /// GetWorkflow's answer: the workflow, its file, and who saved it (`linked`).
     nonisolated private static func file(_ name: String, _ text: String, revision: Int, on: Bool = true, live: Int?, by: String = "james") -> String {
         let liveRevision = live.map { #", "liveRevision": \#($0)"# } ?? ""
-        return #"{"workflow": {"name": "\#(name)", "on": \#(on), "revision": \#(revision)\#(liveRevision), "hasSecret": true}, "file": {"revision": \#(revision), "text": \#(json(text)), "savedBy": {"value": "mem_\#(by.count)"}}, "linked": {"members": [{"id": {"value": "mem_\#(by.count)"}, "handle": "\#(by)"}]}}"#
+        return #"{"workflow": {"name": "\#(name)", "on": \#(on), "revision": \#(revision)\#(liveRevision), "hasSecret": true}, "file": {"revision": \#(revision), "text": \#(json(text)), "savedBy": {"id": "mem_\#(by.count)"}}, "linked": {"members": [{"id": {"id": "mem_\#(by.count)"}, "handle": "\#(by)"}]}}"#
     }
 
     nonisolated private static func answer(_ method: String, _ path: String, schema: String) -> (Int, Data) {
@@ -152,7 +152,7 @@ final class WorkflowsRenderTests: XCTestCase {
         // the graph's workflows (FLOW-12): FLOW-8's fixtures, as a core with FLOW-9 answers them
         if !path.hasSuffix("/workflowSchema"), let a = WorkflowGraphStandIn.answer(method, path) { return a }
         if path.hasSuffix("/me") {
-            return ok(#"{"me": {"id": {"value": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"value": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
+            return ok(#"{"me": {"id": {"id": "mem_9"}, "handle": "james", "name": "James", "kind": "KIND_PERSON", "workspaces": [{"id": {"id": "ws_1"}, "slug": "aurelio", "name": "Aurelio", "role": "ROLE_OWNER"}]}}"#)
         }
         if path.hasSuffix("/workflows") {
             return ok(#"{"workflows": ["# + [row("canary", "Canary token used", "canary", ago: 6 * 3600),
@@ -167,17 +167,17 @@ final class WorkflowsRenderTests: XCTestCase {
         if path.contains("/secrets") { return ok(#"{"secrets": []}"#) }
         if path.contains("/workflows/pr-review/events") {
             let closed = pr.replacingOccurrences(of: #""opened""#, with: #""closed""#)
-            return ok(#"{"events": [{"id": {"value": "flowevt_2"}, "at": "\#(iso(14 * 60))", "matched": true, "run": {"value": "flowrun_12"}, "event": \#(pr)}, {"id": {"value": "flowevt_1"}, "at": "\#(iso(40 * 60))", "event": \#(closed)}]}"#)
+            return ok(#"{"events": [{"id": {"id": "flowevt_2"}, "at": "\#(iso(14 * 60))", "matched": true, "run": {"id": "flowrun_12"}, "event": \#(pr)}, {"id": {"id": "flowevt_1"}, "at": "\#(iso(40 * 60))", "event": \#(closed)}]}"#)
         }
         if path.contains("/workflows/task-review/events") {
-            return ok(#"{"events": [{"id": {"value": "flowevt_3"}, "at": "\#(iso(86_400))", "matched": true, "run": {"value": "flowrun_4"}, "event": {"ref": "MB-596", "to": "Review", "from": "In progress", "estimate": 5}}]}"#)
+            return ok(#"{"events": [{"id": {"id": "flowevt_3"}, "at": "\#(iso(86_400))", "matched": true, "run": {"id": "flowrun_4"}, "event": {"ref": "MB-596", "to": "Review", "from": "In progress", "estimate": 5}}]}"#)
         }
         if path.contains("/workflows/pr-review/runs") {
             let now = Date().timeIntervalSince1970
             func at(_ t: TimeInterval) -> String { BoardV1.fractional.string(from: Date(timeIntervalSince1970: t)) }
             func run(_ id: Int, _ state: String, ago: TimeInterval, _ log: String, error: String? = nil) -> String {
                 let e = error.map { #", "error": \#(json($0))"# } ?? ""
-                return #"{"id": {"value": "flowrun_\#(id)"}, "state": "STATE_\#(state.uppercased())", "step": 2, "revision": 4, "startedAt": "\#(iso(ago))", "updatedAt": "\#(iso(ago - 30))", "log": [\#(log)], "event": \#(pr)\#(e)}"#
+                return #"{"id": {"id": "flowrun_\#(id)"}, "state": "STATE_\#(state.uppercased())", "step": 2, "revision": 4, "startedAt": "\#(iso(ago))", "updatedAt": "\#(iso(ago - 30))", "log": [\#(log)], "event": \#(pr)\#(e)}"#
             }
             // each run's steps at its own times: the post as it started, the wake a moment later (or three tries later)
             func said(_ ago: TimeInterval) -> String {

@@ -24,7 +24,7 @@ extension BoardV1 {
             body.task = .init(ref: subject)
         }
         switch try await client.createEngagement(path: .init(workspace: ws), body: .json(body)) {
-        case .created(let made): return try (try made.body.json.engagement?.id?.value).orThrow()
+        case .created(let made): return try (try made.body.json.engagement?.id?.id).orThrow()
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }

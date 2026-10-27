@@ -61,9 +61,9 @@ struct MyDevice: Identifiable, Equatable {
 
     /// core's Device: kinds and states as their words
     init(_ d: Components.Schemas.Device) {
-        self.init(id: d.id?.value ?? "", name: d.name ?? "", key: d.key ?? "", fingerprint: d.fingerprint ?? "", current: d.current ?? false,
+        self.init(id: d.id?.id ?? "", name: d.name ?? "", key: d.key ?? "", fingerprint: d.fingerprint ?? "", current: d.current ?? false,
                   state: BoardV1.word(d.state, "STATE_").flatMap(State.init(rawValue:)), approvedBy: d.approvedBy,
-                  kind: BoardV1.word(d.kind, "KIND_"), app: d.app?.value)
+                  kind: BoardV1.word(d.kind, "KIND_"), app: d.app?.id)
     }
 }
 

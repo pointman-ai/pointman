@@ -165,8 +165,8 @@ final class AppSettingsTests: XCTestCase {
         {"config": {"version": 7, "device": "iphone", "values": {"app.panes.bar": "hidden", "app.vignette": 0.4},
                     "sources": {"app.panes.bar": "app.mobile.toml", "app.vignette": "app.toml"},
                     "groups": [{"name": "work", "devices": ["macbook-pro-3", "nixos"]}, {"name": "studio", "devices": ["iphone"]}],
-                    "updatedBy": {"value": "mem_1"}},
-         "linked": {"members": [{"id": {"value": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}
+                    "updatedBy": {"id": "mem_1"}},
+         "linked": {"members": [{"id": {"id": "mem_1"}, "handle": "james", "name": "James", "kind": "KIND_PERSON"}]}}
         """#.utf8))
         XCTAssertEqual(AppConfig(try XCTUnwrap(typed.config), linked: Linked(typed.linked)), c, "GetConfig and config.updated keep them")
 

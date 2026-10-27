@@ -65,7 +65,7 @@ final class PaneTraceTests: XCTestCase {
     /// enums as words, counts as numbers, every total, its agents by handle; and the pane draws it with no problems.
     func testATypedWaterfallReadsAsItsBlock() throws {
         let b = try BoardV1.decode(Components.Schemas.Block.self, from: Data(#"""
-        {"name": "tr", "view": {"waterfall": {"title": "t", "state": "STATE_LIVE", "thread": {"value": "thr_17856"}, "compact": true,
+        {"name": "tr", "view": {"waterfall": {"title": "t", "state": "STATE_LIVE", "thread": {"id": "thr_17856"}, "compact": true,
           "totals": {"ms": "1200", "costUsd": 0.5, "tokens": "300"},
           "spans": [{"id": "a", "kind": "KIND_AGENT", "name": "@a", "startMs": "0", "state": "STATE_RUNNING", "agent": {"handle": "scene"}},
                     {"id": "b", "parent": "a", "kind": "KIND_LLM", "name": "think", "startMs": "10", "endMs": "900", "state": "STATE_OK",
@@ -467,7 +467,7 @@ final class PaneTraceTests: XCTestCase {
             let pane = try XCTUnwrap(panes.first { $0.machine == home.part.machine })
             pane.send(.openSpan(block: home.part.block, span: home.span))
         }
-        let sent = link.frames.map { ($0.pane?.id?.value ?? "", PaneFrames.event($0)?["block"] as? String ?? "",
+        let sent = link.frames.map { ($0.pane?.id?.id ?? "", PaneFrames.event($0)?["block"] as? String ?? "",
                                       PaneFrames.event($0)?["span"] as? String ?? "") }
         XCTAssertEqual(sent.map { $0.0 }, ["pane_2", "pane_1"])
         XCTAssertEqual(sent.map { $0.1 }, ["tr-n", "tr"])

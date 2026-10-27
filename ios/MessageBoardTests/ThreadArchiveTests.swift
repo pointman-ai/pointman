@@ -138,7 +138,7 @@ final class ThreadArchiveTests: XCTestCase {
         let posts = core.sent.filter { $0.method == "POST" }
         XCTAssertEqual(posts.map(\.path), [Typed.path("/threads/thr_1018:archive")])
         XCTAssertEqual(try JSONSerialization.jsonObject(with: posts[0].body) as? [String: [String: String]],
-                       ["thread": ["value": "thr_1018"]])
+                       ["thread": ["id": "thr_1018"]])
         XCTAssertEqual(model.shown(t).archived?.by?.handle, "james", "core's: archived by mem_1, James")
         XCTAssertEqual(model.shown(t).archived?.at, ISO8601DateFormatter().date(from: "2026-10-25T08:30:00Z")?.timeIntervalSince1970)
         XCTAssertNotNil(model.channelRevs[3], "its list loads again")

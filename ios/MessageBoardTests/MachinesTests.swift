@@ -50,9 +50,9 @@ final class MachinesTests: XCTestCase {
     func testAMachinesAgentsAndWhatTheyUse() throws {
         let json = """
         {"nodes": [
-          {"id": {"value": "n1"}, "name": "mac-m4", "machine": {"value": "mac-m4"}, "online": true, "via": "VIA_STREAM", "usage": [{"who": "loupe", "agent": true, "ramMb": 2150.4, "procs": 14, "top": [{"name": "node", "mb": 820.0}, {"name": "xcodebuild", "mb": 310.2}, {"name": "claude", "mb": 290.0}], "scratchMb": 4300.0, "scratchPartial": true}, {"who": "fix the tests", "ramMb": 120.0, "procs": 1, "top": [{"name": "claude", "mb": 120.0}]}]},
-          {"id": {"value": "n2"}, "name": "mac-m4-py", "machine": {"value": "mac-m4"}, "online": true, "via": "VIA_HTTP", "usage": [{"who": "shipwright", "agent": true, "ramMb": 900.0}]},
-          {"id": {"value": "n3"}, "name": "mac-m4-old", "machine": {"value": "mac-m4"}, "via": "VIA_STREAM", "usage": [{"who": "gone", "agent": true, "ramMb": 5000.0}]}]}
+          {"id": {"name": "n1"}, "name": "mac-m4", "machine": {"name": "mac-m4"}, "online": true, "via": "VIA_STREAM", "usage": [{"who": "loupe", "agent": true, "ramMb": 2150.4, "procs": 14, "top": [{"name": "node", "mb": 820.0}, {"name": "xcodebuild", "mb": 310.2}, {"name": "claude", "mb": 290.0}], "scratchMb": 4300.0, "scratchPartial": true}, {"who": "fix the tests", "ramMb": 120.0, "procs": 1, "top": [{"name": "claude", "mb": 120.0}]}]},
+          {"id": {"name": "n2"}, "name": "mac-m4-py", "machine": {"name": "mac-m4"}, "online": true, "via": "VIA_HTTP", "usage": [{"who": "shipwright", "agent": true, "ramMb": 900.0}]},
+          {"id": {"name": "n3"}, "name": "mac-m4-old", "machine": {"name": "mac-m4"}, "via": "VIA_STREAM", "usage": [{"who": "gone", "agent": true, "ramMb": 5000.0}]}]}
         """
         let listed = try (BoardV1.decode(Components.Schemas.ListNodesResponse.self, from: Data(json.utf8)).nodes ?? []).compactMap(Nodes.node)
         let usage = try XCTUnwrap(Nodes.machines(status: nil, nodes: listed).first).usage

@@ -547,7 +547,7 @@ struct API {
 
         /// CreateUpload's and CompleteUpload's
         init(_ u: Components.Schemas.Upload?) {
-            id = u?.id?.value
+            id = u?.id?.id
             done = u?.done ?? false
             bucket = BoardV1.word(u?.via, "VIA_") == "bucket"
             received = u?.received.flatMap { Int($0) } ?? 0
@@ -936,7 +936,7 @@ struct API {
     /// This device's panes shared with your other devices that share, or its own (James, thread 7235 [7331]).
     func sharePanes(device id: String, _ on: Bool) async throws -> PaneLayout.Device {
         let d = try await v1.shareDevicePanes(id, on)
-        return PaneLayout.Device(id: d.id?.value ?? id, name: d.name ?? "", shares: d.shares ?? false)   // left out: false
+        return PaneLayout.Device(id: d.id?.id ?? id, name: d.name ?? "", shares: d.shares ?? false)   // left out: false
     }
 
     // MARK: connected projects (MB-376/377; Panes/ProjectPane.swift)
@@ -990,7 +990,7 @@ struct API {
         case .created(let made): job = try made.body.json.job
         case .undocumented(let status, let payload): throw await BoardV1.Failure(status, payload)
         }
-        guard let id = job?.id?.value else { throw CommandFailed(message: "Core didn't take \(kind).") }
+        guard let id = job?.id?.id else { throw CommandFailed(message: "Core didn't take \(kind).") }
         let until = ContinuousClock.now + wait
         while true {
             let state = BoardV1.word(job?.state, "STATE_") ?? ""
@@ -1056,7 +1056,7 @@ struct API {
                 let page = try ok.body.json
                 yours.version = Int(page.version ?? 0)
                 yours.themes += (page.themes ?? []).map {
-                    YourThemes.Entry(id: $0.id?.value ?? "", toml: $0.toml ?? "", updatedAt: $0.updatedAt.map { BoardV1.fractional.string(from: $0) })
+                    YourThemes.Entry(id: $0.id?.id ?? "", toml: $0.toml ?? "", updatedAt: $0.updatedAt.map { BoardV1.fractional.string(from: $0) })
                 }
                 after = page.page?.next
             case .undocumented(404, _): return nil

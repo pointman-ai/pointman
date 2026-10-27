@@ -16,7 +16,7 @@ final class MoveTaskTests: XCTestCase {
     func testMoveSendsTheProjectAndEpicWithItsRevision() async throws {
         let (model, core) = try await board("epic")
         await model.moveTask("item_1", to: "VOICE", under: "VOICE-3")
-        XCTAssertEqual(core.moves(), [#"POST \#(Typed.path("/tasks/task_1:move")) {"epic":{"ref":"VOICE-3"},"revision":3,"task":{"id":{"value":"task_1"}},"to":{"key":"VOICE"}}"#])
+        XCTAssertEqual(core.moves(), [#"POST \#(Typed.path("/tasks/task_1:move")) {"epic":{"ref":"VOICE-3"},"revision":3,"task":{"id":{"id": "task_1"}},"to":{"key":"VOICE"}}"#])
         let projects = model.projects
         let it = try XCTUnwrap(projects.items["item_1"])
         XCTAssertEqual(it.ref, "VOICE-7")
@@ -39,7 +39,7 @@ final class MoveTaskTests: XCTestCase {
     func testNoneSendsOnlyTheProject() async throws {
         let (model, core) = try await board("none")
         await model.moveTask("item_2", to: "VOICE", under: nil)
-        XCTAssertEqual(core.moves(), [#"POST \#(Typed.path("/tasks/task_2:move")) {"revision":1,"task":{"id":{"value":"task_2"}},"to":{"key":"VOICE"}}"#])
+        XCTAssertEqual(core.moves(), [#"POST \#(Typed.path("/tasks/task_2:move")) {"revision":1,"task":{"id":{"id": "task_2"}},"to":{"key":"VOICE"}}"#])
         XCTAssertEqual(model.projects.items["item_2"]?.ref, "VOICE-7")
         XCTAssertEqual(model.notice, "MB-2 is now VOICE-7")
     }
@@ -55,8 +55,8 @@ final class MoveTaskTests: XCTestCase {
         XCTAssertEqual(model.projects.items["item_1"]?.revision, 4)
         XCTAssertTrue(model.projects.boards["MB"]?.contains("item_1") ?? false)
         await model.moveTask("item_1", to: "VOICE", under: nil)
-        XCTAssertEqual(core.moves(), [#"POST \#(Typed.path("/tasks/task_1:move")) {"revision":3,"task":{"id":{"value":"task_1"}},"to":{"key":"VOICE"}}"#,
-                                      #"POST \#(Typed.path("/tasks/task_1:move")) {"revision":4,"task":{"id":{"value":"task_1"}},"to":{"key":"VOICE"}}"#])
+        XCTAssertEqual(core.moves(), [#"POST \#(Typed.path("/tasks/task_1:move")) {"revision":3,"task":{"id":{"id": "task_1"}},"to":{"key":"VOICE"}}"#,
+                                      #"POST \#(Typed.path("/tasks/task_1:move")) {"revision":4,"task":{"id":{"id": "task_1"}},"to":{"key":"VOICE"}}"#])
         XCTAssertEqual(model.projects.items["item_1"]?.ref, "VOICE-7")
         XCTAssertEqual(model.notice, "MB-1 is now VOICE-7")
     }

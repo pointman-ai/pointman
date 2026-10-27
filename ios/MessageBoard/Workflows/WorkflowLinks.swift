@@ -68,7 +68,7 @@ struct WorkflowLook: Equatable, Sendable {
 extension WorkflowLook {
     /// A Linked's summary (core's MB-657): its title, else its name (loupe, 22629 [22747]).
     init?(_ s: Components.Schemas.WorkflowSummary) {
-        guard let id = s.id?.value else { return nil }
+        guard let id = s.id?.id else { return nil }
         self.init(id: id, name: s.name, title: Self.shown(s.title, s.name, id), on: s.on ?? false, draft: s.draft ?? false,
                   lastRun: BoardV1.word(s.lastRun, "STATE_"), lastRunAt: BoardV1.seconds(s.lastRunAt))
     }
@@ -258,7 +258,7 @@ final class WorkflowStates {
 
     func learn(runs new: [Components.Schemas.WorkflowRunSummary]) {
         for r in new {
-            guard let n = r.id?.number, let workflow = r.workflow?.value else { continue }
+            guard let n = r.id?.number, let workflow = r.workflow?.id else { continue }
             runs[n] = r
             Self.runWorkflows[n] = workflow
         }

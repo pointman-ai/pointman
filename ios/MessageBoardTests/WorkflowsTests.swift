@@ -72,11 +72,11 @@ final class WorkflowsTests: XCTestCase {
     func testListRowsDecodeAndSayWhenADraftWaits() throws {
         let rows = try decode(Components.Schemas.ListWorkflowsResponse.self, """
         {"workflows": [
-          {"id": {"value": "flow_1"}, "name": "canary", "title": "Canary fired", "on": true, "trigger": "WORKFLOW_TRIGGER_KIND_CANARY",
+          {"id": {"id": "flow_1"}, "name": "canary", "title": "Canary fired", "on": true, "trigger": "WORKFLOW_TRIGGER_KIND_CANARY",
            "revision": 3, "liveRevision": 2, "updatedAt": "2026-10-22T13:00:00Z", "lastRun": "STATE_DONE", "lastRunAt": "2026-10-22T12:58:00.500Z"},
-          {"id": {"value": "flow_2"}, "name": "ci", "title": "CI failed", "on": true, "trigger": "WORKFLOW_TRIGGER_KIND_WEBHOOK", "revision": 4,
+          {"id": {"id": "flow_2"}, "name": "ci", "title": "CI failed", "on": true, "trigger": "WORKFLOW_TRIGGER_KIND_WEBHOOK", "revision": 4,
            "liveRevision": 4, "updatedAt": "2026-10-22T13:00:00Z", "hasSecret": true},
-          {"id": {"value": "flow_3"}, "name": "nightly", "title": "Nightly", "trigger": "WORKFLOW_TRIGGER_KIND_SCHEDULE", "revision": 2,
+          {"id": {"id": "flow_3"}, "name": "nightly", "title": "Nightly", "trigger": "WORKFLOW_TRIGGER_KIND_SCHEDULE", "revision": 2,
            "updatedAt": "2026-10-22T13:00:00Z"}]}
         """).workflows?.map(BoardV1.WorkflowListed.init) ?? []
         XCTAssertEqual(rows.map(WorkflowList.draftWaiting), [true, false, false])
@@ -94,10 +94,10 @@ final class WorkflowsTests: XCTestCase {
     /// e97210a7, 1358da42).
     func testFileDecodesWithWhoSavedItAndItsSecret() throws {
         let got = try decode(Components.Schemas.GetWorkflowResponse.self, """
-        {"workflow": {"id": {"value": "flow_1"}, "name": "canary", "title": "x", "on": true, "trigger": "WORKFLOW_TRIGGER_KIND_CANARY",
+        {"workflow": {"id": {"id": "flow_1"}, "name": "canary", "title": "x", "on": true, "trigger": "WORKFLOW_TRIGGER_KIND_CANARY",
                       "revision": 3, "liveRevision": 2, "hasSecret": true},
-         "file": {"revision": 3, "text": "name = \\"x\\"", "savedBy": {"value": "mem_12"}},
-         "linked": {"members": [{"id": {"value": "mem_12"}, "handle": "pm-cli", "name": "PM CLI", "kind": "KIND_AGENT"}]}}
+         "file": {"revision": 3, "text": "name = \\"x\\"", "savedBy": {"id": "mem_12"}},
+         "linked": {"members": [{"id": {"id": "mem_12"}, "handle": "pm-cli", "name": "PM CLI", "kind": "KIND_AGENT"}]}}
         """)
         let w = try XCTUnwrap(got.workflow), file = try XCTUnwrap(got.file)
         let f = BoardV1.WorkflowFileOut(hasSecret: w.hasSecret, liveRevision: w.liveRevision.map(Int.init), name: w.name ?? "", on: w.on ?? false,
@@ -114,8 +114,8 @@ final class WorkflowsTests: XCTestCase {
     /// A run's log decodes step by step, each step's time a Timestamp and its kind a word, and a wait in words.
     func testRunsDecodeWithTheirLog() throws {
         let runs = try decode(Components.Schemas.ListWorkflowRunsResponse.self, """
-        {"runs": [{"id": {"value": "flowrun_7"}, "state": "STATE_WAITING", "step": 2, "revision": 3, "startedAt": "2026-10-22T10:58:00Z",
-                   "updatedAt": "2026-10-22T10:58:05Z", "skipped": 2, "waiting": {"ask": {"value": "post_901"}, "step": "ask"},
+        {"runs": [{"id": {"id": "flowrun_7"}, "state": "STATE_WAITING", "step": 2, "revision": 3, "startedAt": "2026-10-22T10:58:00Z",
+                   "updatedAt": "2026-10-22T10:58:05Z", "skipped": 2, "waiting": {"ask": {"id": "post_901"}, "step": "ask"},
                    "log": [{"step": "say", "kind": "WORKFLOW_STEP_KIND_POST", "at": "2026-10-22T10:58:00.500Z", "did": "posted post 900"},
                            {"step": "check", "kind": "WORKFLOW_STEP_KIND_WAKE", "at": "2026-10-22T10:58:01Z", "error": "@shipwright is busy"}],
                    "event": {"memo": "aws keys", "src_ip": "203.0.113.7"}}]}
@@ -136,8 +136,8 @@ final class WorkflowsTests: XCTestCase {
     /// A trigger's events, matched or not, and a dry run's steps.
     func testEventsAndADryRunDecode() throws {
         let events = try decode(Components.Schemas.ListWorkflowEventsResponse.self, """
-        {"events": [{"id": {"value": "flowevt_9"}, "at": "2026-10-22T10:58:00Z", "event": {"action": "closed"}},
-                    {"id": {"value": "flowevt_8"}, "at": "2026-10-22T10:50:00Z", "matched": true, "run": {"value": "flowrun_6"},
+        {"events": [{"id": {"id": "flowevt_9"}, "at": "2026-10-22T10:58:00Z", "event": {"action": "closed"}},
+                    {"id": {"id": "flowevt_8"}, "at": "2026-10-22T10:50:00Z", "matched": true, "run": {"id": "flowrun_6"},
                      "event": {"action": "opened", "number": 42}}]}
         """).events?.map(WorkflowEvent.init) ?? []
         XCTAssertEqual(events.map(\.matched), [false, true])
