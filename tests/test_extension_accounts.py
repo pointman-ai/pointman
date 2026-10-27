@@ -46,7 +46,7 @@ def test_an_extensions_post_comes_from_its_robot_with_its_tasks_and_links(env): 
             "asExtension": {"id": "spacesheep"}, "tasks": [{"ref": task["ref"]}], "links": [page]}
     post = ok(c.post(f"{NEXT}/posts", headers=mac, json=body), 201)["post"]
     assert post["links"] == [page] and post["tasks"] == [task["id"]]
-    robot = ok(c.get(f"{NEXT}/members/{post['author']['value']}", headers=james))["member"]
+    robot = ok(c.get(f"{NEXT}/members/{post['author']['id']}", headers=james))["member"]
     assert robot["handle"] == "spacesheep"
     # the same robot each time, and the task lists the post among its own
     again = ok(c.post(f"{NEXT}/posts", headers=mac, json={**body, "links": []}), 201)["post"]
@@ -93,7 +93,7 @@ def test_a_posts_links_are_rows_that_go_with_it(env):  # noqa: F811
         assert "links" not in meta
     finally:
         conn.close()
-    assert c.delete(f"{NEXT}/posts/{post['id']['value']}", headers=james).status_code in (200, 204)
+    assert c.delete(f"{NEXT}/posts/{post['id']['id']}", headers=james).status_code in (200, 204)
     conn = db.connect(env["data"] / "board.db")
     try:
         assert not conn.execute("SELECT 1 FROM post_links WHERE post_id = ?", (pid,)).fetchone()

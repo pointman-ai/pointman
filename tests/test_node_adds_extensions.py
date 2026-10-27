@@ -177,7 +177,7 @@ def test_a_node_asks_another_for_a_fresh_report(gh):  # noqa: F811
     assert r.status_code == 200, r.text
     [job] = r.json()["jobs"]
     assert (job["machine"], job["action"]) == (MACHINES["studio"], "ACTION_CHECK")
-    got = c.get(f"{W}/jobs/{job['job']['value']}", headers=loft).json()["job"]
+    got = c.get(f"{W}/jobs/{job['job']['id']}", headers=loft).json()["job"]
     assert (got["kind"], got["machine"]) == ("health.check", MACHINES["studio"])
     assert audited(data, "health.check") == []      # a check changes nothing, so nothing to audit
     # another workspace's node asks nothing here
