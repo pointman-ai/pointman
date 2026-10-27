@@ -638,7 +638,10 @@ SELECT mb_to_members('questions', 'handle', 'member_id');
 SELECT mb_to_members('terminals', 'handle', 'agent_id');
 SELECT mb_to_members('terminals', 'driver', 'driver_id');
 SELECT mb_to_members('notes', 'author', 'author_id');
-SELECT mb_to_members('file_index', 'agent', 'member_id');
+-- (file_index.agent was the uploading token's name: its token's member, as uploads keep it now, else a handle's)
+SELECT mb_to_numbers('file_index', 'agent', 'member_id', 'members',
+    'SELECT id FROM (SELECT member_id AS id, 0 AS k, id AS t FROM tokens WHERE name = $name AND member_id IS NOT NULL '
+    'UNION ALL SELECT id, 1, 0 FROM members WHERE handle = $name) x ORDER BY k, t DESC LIMIT 1', 'handle');
 
 -- vault items' names as their numbers (TYPES-19): each item has its own (secret_N on the wire; its versions keep
 -- theirs, sec_N, which seals are bound to), its name an attribute that stays unique
