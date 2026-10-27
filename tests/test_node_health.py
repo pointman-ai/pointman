@@ -4,8 +4,7 @@ needs doing, and a fix is a job for the node."""
 
 from messageboard.server import db
 from tests.test_board import env  # noqa: F401  (env is a fixture)
-from tests.test_typed_jobs import machine
-from tests.test_v1 import app_token
+from tests.test_v1 import app_token, machine
 
 WS = "/v1/workspaces/ws_1"
 PARTS = [

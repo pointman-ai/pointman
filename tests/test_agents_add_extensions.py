@@ -9,8 +9,8 @@ from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_extension_releases import catalogue, gh, other_workspace  # noqa: F401  (gh is a fixture)
 from tests.test_node_adds_extensions import audited, node_token, stream_on  # noqa: F401
 from tests.test_server import make_token
-from tests.test_typed_jobs import machine
 from tests.test_typed_mcp import line
+from tests.test_v1 import machine
 
 WS = "/v1/workspaces/ws_1"
 

@@ -16,7 +16,7 @@ from messageboard.typed import calls
 from tests.fake_waker import general, on_node, post, world  # noqa: F401  (world is a fixture)
 from tests.test_calls import WS, core, jobs, member, ok, report, sql, start, thread  # noqa: F401  (core is a fixture)
 from tests.test_terminals import eventually, next_of, stream
-from tests.test_typed_jobs import machine
+from tests.test_v1 import machine
 
 HOST = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
         "kinds": ["pane.open", "call.start", "call.relay"]}

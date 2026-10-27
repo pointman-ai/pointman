@@ -8,7 +8,7 @@ from tests.fake_waker import on_node
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 from tests.test_sign_ins import start
-from tests.test_v1 import app_token, ok
+from tests.test_v1 import app_token, machine, ok
 
 WS = "/v1/workspaces/ws_1"
 
@@ -132,6 +132,7 @@ def test_an_extension_without_a_sign_in_of_its_own(env, monkeypatch):  # noqa: F
     monkeypatch.setattr(routes, "SIGN_IN_WAIT", 0.1)
     c = env["client"]
     with_sheep(env)
+    machine(env, "studio")                    # as core has heard of it (TYPES-19), so a sign-in can name it
     james = app_token(env["data"], "james", "iPhone")
     for ext in ("blender", "spacesheep"):     # Spacesheep's CLI signs in on the machine itself
         r = start(c, james, ext, ["studio"])
