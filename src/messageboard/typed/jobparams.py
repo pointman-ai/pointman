@@ -5,10 +5,11 @@ A kind's message is JobParams' (or JobResult's) member named for it, dots as und
 secret_reveal); any other kind is an extension's command, kept whole in `extension`. Today's JSON has the same fields
 under the same names, or the name a field's `v1_key` gives (an agent's `handle`). Where they differ, the type says how,
 or the field's `v1_form` does: a reference (TYPES-20) is one word, its id's text (term_5) or core's number (12,
-V1_FORM_NUMBER), or a named kind's name (a stored handle, scene: `{"name": "scene"}`), a Timestamp RFC 3339 or unix
-seconds, a Duration seconds or milliseconds, an enum its word in lower case (KIND_SHELL is shell). A null, an empty list and an empty map are the same as leaving the
-field out, as every reader takes them. node/src/jobparams.rs is the node's twin; proto/fixtures/jobs/ holds one job of
-each kind both ways, and both sides' tests read it.
+V1_FORM_NUMBER), or a named kind's name (a stored handle, scene or @scene: `{"name": "scene"}`), a Timestamp RFC
+3339 or unix seconds, a Duration seconds or milliseconds, an enum its word in lower case (KIND_SHELL is shell). A null,
+an empty list and an empty map are the same as leaving the field out, as every reader takes them.
+node/src/jobparams.rs is the node's twin; proto/fixtures/jobs/ holds one job of each kind both ways, and both sides'
+tests read it.
 
 Core builds each kind's params through `params(kind, today)`: they go into the kind's message and are checked by its
 rules (an unknown field, a wrong type or a bad id doesn't fit), and what comes back out must be what went in, so
