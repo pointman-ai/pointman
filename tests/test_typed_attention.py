@@ -134,6 +134,7 @@ def test_needs_you_and_clearing_it(env):  # noqa: F811
 
 
 def test_needs_you_records_are_a_persons(env):  # noqa: F811
+    machine(env)   # core has heard of it (TYPES-19)
     c, james = env["client"], env["james"]
     bind(env)
     assert report(env, BUILD).status_code == 200
@@ -168,6 +169,7 @@ def test_needs_you_records_are_a_persons(env):  # noqa: F811
 
 def test_a_records_button_agent_and_thread(env):  # noqa: F811
     """A command button, and the agent and thread a record is about: the agent by id, its pill beside it."""
+    machine(env)   # core has heard of it (TYPES-19)
     c, james = env["client"], env["james"]
     bind(env)
     thr, first = thread(c, james, "Builds")

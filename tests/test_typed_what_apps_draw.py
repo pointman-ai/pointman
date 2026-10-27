@@ -62,6 +62,7 @@ def test_a_files_summary_has_what_its_inline_view_loads(env):  # noqa: F811
 
 
 def test_an_extensions_answer_is_a_block(tally):  # noqa: F811
+    machine(tally)   # core has heard of it (TYPES-19)
     c, james = tally["client"], tally["iphone"]
     installed(tally)
     tid = thread(c, tally["james"], "Counts")
@@ -74,7 +75,7 @@ def test_an_extensions_answer_is_a_block(tally):  # noqa: F811
         return block["extensionAnswer"]
     running = answer()
     assert (running["extension"], running["command"], running["machine"], running["state"]) == (
-        {"id": "tally"}, "tally.bump", machine(env), "STATE_RUNNING")
+        {"id": "tally"}, "tally.bump", machine(tally), "STATE_RUNNING")
     assert running["askedBy"] == {"id": james_id, "name": "james"} and running["job"]["id"].startswith("job_")
     claim_and_finish(tally, "tally.bump", status="done", result={"text": "Counted 3."})
     assert answer()["state"] == "STATE_DONE"
@@ -134,6 +135,7 @@ def test_inbox_and_needs_you_rows_carry_their_activity(env):  # noqa: F811
 
 
 def test_the_members_list_links_a_sessions_parent(env):  # noqa: F811
+    machine(env)   # core has heard of it (TYPES-19)
     c, james = env["client"], env["james"]
     conn = db.connect(env["data"] / "board.db")
     try:

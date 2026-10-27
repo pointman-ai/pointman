@@ -230,6 +230,7 @@ def test_threads_archived_and_restored(env):  # noqa: F811
 def test_calls_started_updated_and_ended(env):  # noqa: F811
     """VOICE-16: call.started, call.updated and call.ended, each with the call as it is now, in its thread's channel, so
     only those who can see the thread get them (cairn [21502])."""
+    machine(env)   # core has heard of it (TYPES-19)
     c, james, scene, editor, mac = env["client"], env["james"], env["scene"], env["editor"], env["mac"]
     sql(env, "INSERT INTO node_machines (token_id, machine, bound_at) SELECT id, 'studio', 0 FROM tokens WHERE name = 'mac'")
     dm = ok(c.post(f"{NEXT}/dms:open", headers=james, json={"members": [{"name": "scene"}]}))["channel"]["id"]

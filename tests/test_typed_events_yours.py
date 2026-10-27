@@ -133,6 +133,7 @@ def test_projects_made_archived_restored_and_gone(env):  # noqa: F811
 
 
 def test_what_needs_you_is_yours_alone(env):  # noqa: F811
+    machine(env)   # core has heard of it (TYPES-19)
     c, james, scene = env["client"], env["james"], env["scene"]
     olive = make_token(env["data"], "olive", "member", "human")
     start, theirs = cursor(c, james), cursor(c, olive)

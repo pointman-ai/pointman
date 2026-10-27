@@ -30,10 +30,11 @@ def ok(r, status=200) -> dict:
 
 
 def machine(env, name: str = "studio") -> dict:
-    """A machine as an answer names it: its id and its name."""
+    """A machine as an answer names it, its id and its name: made first if core hasn't heard of it yet, as a node's
+    report makes it (TYPES-19), so a test naming one calls this before it does."""
     conn = db.connect(env["data"] / "board.db")
     try:
-        return {"id": f"machine_{names.machine_number(conn, name, make=False)}", "name": name}
+        return {"id": f"machine_{names.machine_number(conn, name)}", "name": name}
     finally:
         conn.close()
 
@@ -136,6 +137,7 @@ def test_apps_signed_in_as_you_and_signing_one_out(env):
 
 
 def test_nodes(env):
+    machine(env)   # core has heard of it (TYPES-19)
     c, james, mac = env["client"], env["james"], env["mac"]
     c.post("/api/agent/heartbeat", json={"info": {"hostname": "studio", "platform": "macOS-26", "version": "0.1.0",
                                                   "disk_free_gb": 412.5}}, headers=mac)
@@ -390,6 +392,7 @@ def test_a_node_on_the_stream_says_so(env):
 
 def test_a_python_node_lists_the_integrations_it_runs(env):
     """`mb nodes` and the Machines page: the Python node's extensions come from its heartbeat."""
+    machine(env)   # core has heard of it (TYPES-19)
     c, james, mac = env["client"], env["james"], env["mac"]
     nodes = "/v1/workspaces/ws_1/nodes"
     info = {"hostname": "studio", "version": "0.1.0", "extensions": [
@@ -430,6 +433,7 @@ def test_a_python_node_lists_the_integrations_it_runs(env):
 
 
 def test_extensions_catalogue_workspace_view_and_request_kinds(env):
+    machine(env)   # core has heard of it (TYPES-19)
     c, james, mac = env["client"], env["james"], env["mac"]
     cat = {e["id"]: e for e in ok(c.get("/v1/packages", headers=james))["packages"]}
     assert {"resolve", "blender"} <= set(cat)
@@ -1032,6 +1036,7 @@ def test_what_the_apps_draw(env):
 
 
 def test_the_agent_registry(env):
+    machine(env)   # core has heard of it (TYPES-19)
     c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
     start = ok(c.get("/v1/workspaces/ws_1/events", headers=james))["next"]["id"]
     url = "/v1/workspaces/ws_1/agents/scene"
@@ -1219,6 +1224,7 @@ def test_a_node_opens_an_extensions_own_vault_items(env):
     """MB-106 (patchbay and shipwright, thread 2255 [2689]): rota's accounts as vault items named rota.<label>.
     A node gets its own machine's seal of one, only for an extension it reports installed; never other
     items, other machines' seals, or any of it as anyone but a node. Each open is logged."""
+    machine(env)   # core has heard of it (TYPES-19)
     from messageboard.server import vault
 
     c, james, mac = env["client"], env["james"], env["mac"]
@@ -1470,6 +1476,7 @@ def test_machines_approved_by_their_fingerprint(env):
 
 
 def test_jobs_for_machines(env):
+    machine(env)   # core has heard of it (TYPES-19)
     c, james, scene, mac, editor = env["client"], env["james"], env["scene"], env["mac"], env["editor"]
     jobs = "/v1/workspaces/ws_1/jobs"
     start = ok(c.get("/v1/workspaces/ws_1/events", headers=james))["next"]["id"]
@@ -1694,6 +1701,7 @@ def test_my_progress_for_unlocking_looks(env):
 
 
 def test_the_last_fields_the_apps_show(env):
+    machine(env)   # core has heard of it (TYPES-19)
     c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
     # a version's timeline, meta and source, and a file's path (published by the Mac)
     import hashlib
@@ -1740,6 +1748,7 @@ def test_the_last_fields_the_apps_show(env):
 
 
 def test_signing_in_to_an_integration_on_v1(env, monkeypatch):
+    machine(env)   # core has heard of it (TYPES-19)
     from messageboard.server.v1 import extensions as routes
 
     monkeypatch.setattr(routes, "SIGN_IN_WAIT", 0)          # (no node makes the link here)
@@ -1938,6 +1947,7 @@ def test_projects_planned_and_actual_dates(env):
 def test_mb_talks_to_v1(env):
     """`pointman` with an admin token (members, tokens, machines, nodes) and with a node's token (post,
     sync): the calls the Rust `pointman` makes (node/src/cli/)."""
+    machine(env)   # core has heard of it (TYPES-19)
     from fastapi.testclient import TestClient
 
     c, mac, data = env["client"], env["mac"], env["data"]
@@ -2249,6 +2259,8 @@ def test_a_person_stores_a_secret_from_an_app_sealed_on_the_device(env):
     """MB-62 (loupe, thread 2333): core makes the version and names the machines to seal it to; the app
     seals it and sends the sealed copies; the version goes live. Core never has the value, and only a
     person in an app does this."""
+    machine(env, "nixos")   # core has heard of it (TYPES-19)
+    machine(env)   # core has heard of it (TYPES-19)
     c, james, scene = env["client"], env["james"], env["scene"]
     app = app_token(env["data"], "james", "iphone")
     conn = db.connect(env["data"] / "board.db")
@@ -2282,6 +2294,7 @@ def test_a_person_stores_a_secret_from_an_app_sealed_on_the_device(env):
 def test_a_secret_added_in_a_thread_says_so_there(env):
     """James, thread 649 [2978]: `/secrets add` in a thread leaves a post there once it's sealed (its name,
     version and who may use it, never the value), from the person and no machine; without a thread, none."""
+    machine(env)   # core has heard of it (TYPES-19)
     c, james = env["client"], env["james"]
     app = app_token(env["data"], "james", "iphone")
     conn = db.connect(env["data"] / "board.db")
@@ -2313,6 +2326,7 @@ def test_a_secret_added_in_a_thread_says_so_there(env):
 def test_an_agent_asks_for_a_secret_and_a_person_adds_it(env):
     """MB-67 (James [2332], loupe [2333]): ask_secret posts a request card, in the owner's Needs you;
     storing it from the app with `request` gives the agent access, marks the card stored and @mentions it."""
+    machine(env)   # core has heard of it (TYPES-19)
     from tests.test_board import call
 
     c, james, scene = env["client"], env["james"], env["scene"]
@@ -2356,6 +2370,7 @@ def test_an_agent_asks_to_use_a_secret_stored_already(env):
     """James stored GRAFANA_API_KEY from the app for shipwright, but only he could use it (thread 2318
     [2980]): ask_secret for a stored item is a decision for whoever stored it, and allowing it puts
     the agent on the item's access list (audited), with an answer that @mentions it."""
+    machine(env)   # core has heard of it (TYPES-19)
     from tests.test_board import call
 
     c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
@@ -2405,6 +2420,7 @@ def test_asks_to_use_two_secrets_both_stay_open(env):
     """2318 [3175], [3176]: shipwright asked to use OTEL_EXPORTER_OTLP_ENDPOINT, then the token, and the
     second settled the first ("Asked again below"), so James couldn't allow the endpoint. An ask to use
     one secret is replaced only by asking for that secret again."""
+    machine(env)   # core has heard of it (TYPES-19)
     from tests.test_board import call
 
     c, james, scene = env["client"], env["james"], env["scene"]
@@ -2465,6 +2481,7 @@ def test_a_shared_identity_is_never_given_a_secret(env):
     """[2998]: a request sent with the board's fallback @claude token, which every unnamed session uses,
     nearly gave them all GRAFANA_API_KEY. A member other sessions post through can't ask for a secret,
     and one asked before it was shared isn't given it."""
+    machine(env)   # core has heard of it (TYPES-19)
     from tests.test_board import call
 
     c, james, scene = env["client"], env["james"], env["scene"]

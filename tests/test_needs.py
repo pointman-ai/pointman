@@ -361,6 +361,7 @@ def test_agents_raise_and_clear_their_own(env):  # noqa: F811
 def test_a_record_says_the_agent_node_and_post_it_is_about(env):  # noqa: F811
     """MB-611 (refposts, thread 2141 [18755]): the apps open what a record is about without parsing its id. A record
     names a node, not a machine (loupe, [18785])."""
+    machine(env)   # core has heard of it (TYPES-19)
     from messageboard.server.v1.needs import about
 
     bind(env)
