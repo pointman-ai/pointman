@@ -53,11 +53,11 @@ class Vault:
         self.saves = 0
 
     def load(self, p):            # an OauthLoadRequest; this machine refreshes them, as the only one
-        return {"data": self.items.get(p.person.handle), "refresh": True}
+        return {"data": self.items.get(p.person.name), "refresh": True}
 
     def save(self, p):
         self.saves += 1
-        self.items[p.person.handle] = as_json(p.data)
+        self.items[p.person.name] = as_json(p.data)
         return {}
 
 
@@ -80,10 +80,10 @@ def ext(tmp_path, upstream):
 
 
 def call(ext, method: str, timeout: float = 30, **params) -> dict:
-    """One of the protocol's requests, its person by handle; its answer as a dict by the .proto's names, every
-    field there."""
+    """One of the protocol's requests, its person by name (a MemberRef: TYPES-20); its answer as a dict by the
+    .proto's names, every field there."""
     if "person" in params:
-        params["person"] = {"handle": params["person"]}
+        params["person"] = {"name": params["person"]}
     got = ext.call(method, params, timeout=timeout)
     return json_format.MessageToDict(got, preserving_proto_field_name=True, always_print_fields_with_no_presence=True)
 
@@ -103,7 +103,7 @@ def sign_in(ext, person="james"):
 def test_sign_in_then_call(ext, upstream):
     assert call(ext, "mcp.list_tools", person="james") == {"signed_in": False, "tools": []}
     done = sign_in(ext)
-    assert done == {"signed_in": True, "person": {"handle": "james"}, "tools": 1}
+    assert done == {"signed_in": True, "person": {"id": "", "name": "james"}, "tools": 1}
     kept = ext.vault.items["james"]
     assert kept["tokens"]["access_token"] in upstream.access and kept["client_info"]["client_id"] in upstream.clients
     assert kept["client_info"]["redirect_uris"] == [CALLBACK]
@@ -179,11 +179,11 @@ class Core:
     def methods(self, machine: str) -> dict:
         def load(p):                    # each gets its request message: an OauthLoadRequest, …
             self.loads.append(machine)
-            data = self.items.get(p.person.handle)
-            return {"data": copy.deepcopy(data), "refresh": self.refresher.get(p.person.handle) == machine}
+            data = self.items.get(p.person.name)
+            return {"data": copy.deepcopy(data), "refresh": self.refresher.get(p.person.name) == machine}
 
         def save(p):
-            person, state = p.person.handle, p.state if p.HasField("state") else None
+            person, state = p.person.name, p.state if p.HasField("state") else None
             if not state and self.move_on_save:
                 self.refresher[person], self.move_on_save = self.move_on_save, None
             if not state and self.refresher.get(person, machine) != machine:
@@ -195,7 +195,7 @@ class Core:
             return {}
 
         def people(p):
-            return {"people": [{"handle": x} for x in sorted(x for x, m in self.refresher.items()
+            return {"people": [{"name": x} for x in sorted(x for x, m in self.refresher.items()
                                                              if m == machine and self.looking)]}
 
         return {"oauth.load": load, "oauth.save": save, "oauth.people": people}

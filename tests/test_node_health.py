@@ -4,6 +4,7 @@ needs doing, and a fix is a job for the node."""
 
 from messageboard.server import db
 from tests.test_board import env  # noqa: F401  (env is a fixture)
+from tests.test_typed_jobs import machine
 from tests.test_v1 import app_token
 
 WS = "/v1/workspaces/ws_1"
@@ -22,6 +23,7 @@ PARTS = [
 
 def test_nodes_report_and_core_says_what_needs_doing(env):  # noqa: F811
     c, james, mac = env["client"], env["james"], env["mac"]
+    studio = machine(env, "studio")
     r = c.post("/v1/node/health", json={"machine": "studio", "parts": PARTS}, headers=mac)
     assert r.status_code == 200, r.text
     # only a node reports, and only what makes sense
@@ -32,13 +34,13 @@ def test_nodes_report_and_core_says_what_needs_doing(env):  # noqa: F811
 
     got = c.get(f"{WS}/health", headers=james).json()
     nodes = got["health"]
-    assert [n["machine"] for n in nodes] == [{"value": "studio"}] and not nodes[0].get("stale")
+    assert [n["machine"] for n in nodes] == [studio] and not nodes[0].get("stale")
     parts = {p["id"]: p for p in nodes[0]["parts"]}
     # only what needs something (or is failing); core adds blender's latest from its catalogue
     assert set(parts) == {"client/claude", "extension/blender", "mcp/linear", "extension/swap/work"}
     assert parts["extension/blender"]["latest"] == "0.1.1" and parts["extension/blender"]["needs"] == ["ACTION_UPDATE"]
-    handles = {m["id"]["value"]: m["handle"] for m in got["linked"]["members"]}
-    assert handles[parts["mcp/linear"]["person"]["id"]["value"]] == "scene"
+    handles = {m["id"]: m["handle"] for m in got["linked"]["members"]}
+    assert handles[parts["mcp/linear"]["person"]["id"]] == "scene" and parts["mcp/linear"]["person"]["name"] == "scene"
     assert parts["extension/swap/work"]["parent"] == "extension/swap"
     assert nodes[0]["summary"] == ("studio: outdated: claude 2.1.2 → 2.1.4, extension/blender 0.0.9 → 0.1.1 · "
                                    "needs sign-in: linear (@scene), extension/swap/work (@james)")
@@ -66,9 +68,10 @@ def test_a_later_nodes_report_keeps_what_core_knows(env):  # noqa: F811
 
 def test_fixes_are_jobs_for_who_may_make_them(env):  # noqa: F811
     c, james, mac, scene = env["client"], env["james"], env["mac"], env["scene"]
+    studio, _ = machine(env, "studio"), machine(env, "laptop")
     c.post("/v1/node/health", json={"machine": "studio", "parts": PARTS}, headers=mac)
     fix = lambda h, *items: c.post(f"{WS}/health:fix", headers=h, json={"fixes": [  # noqa: E731
-        {"machine": {"value": m}, "part": part, "action": f"ACTION_{action.upper()}"} for m, part, action in items]})
+        {"machine": {"name": m}, "part": part, "action": f"ACTION_{action.upper()}"} for m, part, action in items]})
     # owners update; a sign-in is its person's; all or nothing
     r = fix(james, ("studio", "client/claude", "update"), ("studio", "extension/swap/work", "auth"))
     assert r.status_code == 200, r.text
@@ -92,7 +95,7 @@ def test_fixes_are_jobs_for_who_may_make_them(env):  # noqa: F811
     assert params[1]["person"] == "james" and params[2]["person"] == "scene" and params[0]["force"] is False
     # check now: a health.check job per node
     r = c.post(f"{WS}/health:check", json={}, headers=james)
-    assert r.status_code == 200 and [j["machine"] for j in r.json()["jobs"]] == [{"value": "studio"}], r.text
+    assert r.status_code == 200 and [j["machine"] for j in r.json()["jobs"]] == [studio], r.text
     # guests read, don't fix
     guest = app_token(env["data"], "scene", "x")
     conn = db.connect(env["data"] / "board.db")

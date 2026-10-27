@@ -36,9 +36,9 @@ def linear(c, james, **more):
 def linear_agents(c, james) -> list[str]:
     """The handles of linear's agents (ListExtensions, each by its id in Linked)."""
     got = c.get(f"{WS}/extensions", headers=james).json()
-    handles = {m["id"]["value"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
-    server = next(e for e in got["extensions"] if e["id"]["value"] == "linear")["mcpServer"]
-    return [handles[a["value"]] for a in server.get("agents", [])]
+    handles = {m["id"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
+    server = next(e for e in got["extensions"] if e["id"] == "linear")["mcpServer"]
+    return [handles[a["id"]] for a in server.get("agents", [])]
 
 
 def answer(c, james, post: int, choice: int) -> dict:
@@ -78,12 +78,12 @@ def test_an_agent_asks_a_person_allows_and_its_next_run_has_it(world):
     # its node is told to restart it with the server, and the answer's wake carries it
     assert conn.execute("SELECT params FROM requests WHERE kind = 'mcp.changed' AND machine = 'studio'").fetchone()
     wake = world["node"].take("agent.wake")["params"]
-    assert f"[{reply['id']['value'].replace('post_', '')}]" in wake["prompt"]
+    assert f"[{reply['id'].replace('post_', '')}]" in wake["prompt"]
     assert [s["name"] for s in wake["mcp_records"]] == ["linear"] and wake.get("mcp_servers", []) == []
     text, err = call(c, scene, "ask_mcp_server", server="linear", why="again", thread=root)
     assert err and "you have linear already" in text
     # its, but not on its machine: it has it, and is told why it can't use it
-    r = c.patch(f"{WS}/mcp-servers/linear", json={"changes": {"scope": {"machines": [{"value": "laptop"}]}}}, headers=james)
+    r = c.patch(f"{WS}/mcp-servers/linear", json={"changes": {"scope": {"machines": [{"name": "laptop"}]}}}, headers=james)
     assert r.status_code == 200, r.text
     text, err = call(c, scene, "ask_mcp_server", server="linear", why="again", thread=root)
     assert err and "isn't on studio" in text

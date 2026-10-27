@@ -29,18 +29,18 @@ def a_file(c, who) -> str:
     up = upload(c, who, png())
     f = ok(c.post(f"{WS}/files", json={"name": "shot.png", "renditions": [{"sha256": up["sha256"], "name": "shot.png"}]},
                   headers=who), 201)["file"]
-    new_thread(c, who, "Shot", blocks=[{"files": {"files": [{"file": {"value": f["id"]["value"]}}]}}])
-    return f["id"]["value"]
+    new_thread(c, who, "Shot", blocks=[{"files": {"files": [{"file": {"id": f["id"]}}]}}])
+    return f["id"]
 
 
 def a_note(c, who, fid, text) -> str:
-    return ok(c.post(f"{WS}/notes", json={"file": {"value": fid}, "text": text}, headers=who), 201)["note"]["id"]["value"]
+    return ok(c.post(f"{WS}/notes", json={"file": {"id": fid}, "text": text}, headers=who), 201)["note"]["id"]
 
 
 def test_forgetting_a_memory_leaves_none_of_its_words(env):
     c, scene = env["client"], env["scene"]
     mid = ok(c.post(f"{WS}/memories", json={"text": "the zorblax budget is 40k", "kind": "KIND_FACT"}, headers=scene),
-             201)["memory"]["id"]["value"]
+             201)["memory"]["id"]
     kept = ok(c.post(f"{WS}/memories", json={"text": "the quixotl plan stays"}, headers=scene), 201)["memory"]
     conn = connect(env)
     try:
@@ -142,7 +142,7 @@ def test_the_start_clears_the_words_of_memories_and_notes_deleted_before(env):
                         VALUES (?, ?, 'fact', 'the drazzle fact', '[]', 1, 2, 1, 'the klaxit store', NULL, 1)""",
                      (ws, ids["james"]))
         archived = a_note(c, scene, fid, "@james the blerp frame")         # posted in the file's first thread
-        new_thread(c, james, "Shot, again", blocks=[{"files": {"files": [{"file": {"value": fid}}]}}])
+        new_thread(c, james, "Shot, again", blocks=[{"files": {"files": [{"file": {"id": fid}}]}}])
         note = a_note(c, scene, fid, "@james the gromble frame")            # and this one in the second
         kept = a_note(c, scene, fid, "the yuzzle frame")
         posts = {w: conn.execute("SELECT message_id FROM notes WHERE body LIKE ?", (f"%{w}%",)).fetchone()[0]

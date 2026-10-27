@@ -438,7 +438,7 @@ def tick(c, off_since, ctx=None) -> int:
                 if c.execute("UPDATE calls SET starter_waits = false WHERE id = ? AND starter_waits RETURNING id",
                              (row["id"],)).fetchone() is not None:
                     queue(c, row, "call.invite", jobs_pb2.CallInviteParams(
-                        call=refs_pb2.CallRef(id=call_id(row["id"])), agents=[handle_of(c, row["started_by"])]),
+                        call=refs_pb2.CallRef(id=call_id(row["id"])), agents=[who(handle_of(c, row["started_by"]))]),
                         row["started_by"], handle_of(c, row["started_by"]))
         if row["state"] == "live":
             for w in c.execute("SELECT member_id FROM call_waits WHERE call_id = ? ORDER BY since",
@@ -450,7 +450,7 @@ def tick(c, off_since, ctx=None) -> int:
                                  (row["id"], w["member_id"])).fetchone() is not None:
                         touch(c, row["id"])     # no longer waiting: the apps' Call.waiting says so at once
                         queue(c, row, "call.invite", jobs_pb2.CallInviteParams(
-                            call=refs_pb2.CallRef(id=call_id(row["id"])), agents=[handle_of(c, w["member_id"])]),
+                            call=refs_pb2.CallRef(id=call_id(row["id"])), agents=[who(handle_of(c, w["member_id"]))]),
                             row["started_by"], handle_of(c, row["started_by"]))
         reason = detail = None
         if row["state"] == "starting" and row["job_status"] in ("queued", None) and now - row["started_at"] >= START_WAIT:
@@ -547,7 +547,7 @@ def StartCall(req: cs.StartCallRequest, x: Call) -> cs.StartCallResponse:
         joining = [a["handle"] for a in agents if not (waits and a["id"] == x.p.member_id)]
         job = queue(c, row, "call.start", jobs_pb2.CallStartParams(
             call=refs_pb2.CallRef(id=call_id(cid)), workspace=refs_pb2.WorkspaceRef(id=encode("workspace", x.w.id)),
-            thread=refs_pb2.ThreadRef(id=encode("thread", root["id"])), agents=joining, started_by=x.p.handle,
+            thread=refs_pb2.ThreadRef(id=encode("thread", root["id"])), agents=[who(h) for h in joining], started_by=who(x.p.handle),
             wait_for_people=duration_pb2.Duration(seconds=AGENT_WAIT if by_agent else PERSON_WAIT)),
             x.p.member_id, x.p.handle)
         c.execute("UPDATE calls SET post_id = ?, start_job = ? WHERE id = ?", (mid, job, cid))
@@ -592,6 +592,11 @@ def running(c, member_id: int) -> bool:
 
 def handle_of(c, member_id: int) -> str:
     return c.execute("SELECT handle FROM members WHERE id = ?", (member_id,)).fetchone()[0]
+
+
+def who(handle: str) -> refs_pb2.MemberRef:
+    """A member in a job's params by their handle, as today's JSON keeps them (core fills the id as it sends it)."""
+    return refs_pb2.MemberRef(name=handle)
 
 
 def record_id(call: int) -> str:
@@ -653,7 +658,7 @@ def LeaveCall(req: cs.LeaveCallRequest, x: Call) -> cs.LeaveCallResponse:
             x.c.execute("DELETE FROM call_joins WHERE call_id = ? AND member_id = ?", (row["id"], x.p.member_id))
             end_shares(x.c, row, "left", member=x.p.member_id)
             queue(x.c, row, "call.member", jobs_pb2.CallMemberParams(
-                call=refs_pb2.CallRef(id=call_id(row["id"])), member=x.p.handle, left=True),
+                call=refs_pb2.CallRef(id=call_id(row["id"])), member=who(x.p.handle), left=True),
                 x.p.member_id, x.p.handle)
     return answer(x, cs.LeaveCallResponse, row)
 
@@ -674,7 +679,7 @@ def UpdateCallMember(req: cs.UpdateCallMemberRequest, x: Call) -> cs.UpdateCallM
                         (*sets.values(), row["id"], x.p.member_id))
             touch(x.c, row["id"])
             queue(x.c, row, "call.member", jobs_pb2.CallMemberParams(
-                call=refs_pb2.CallRef(id=call_id(row["id"])), member=x.p.handle, **sets),
+                call=refs_pb2.CallRef(id=call_id(row["id"])), member=who(x.p.handle), **sets),
                 x.p.member_id, x.p.handle)
     return answer(x, cs.UpdateCallMemberResponse, row)
 
@@ -697,7 +702,7 @@ def InviteCall(req: cs.InviteCallRequest, x: Call) -> cs.InviteCallResponse:
             x.c.execute("UPDATE calls SET agents = ?, updated_at = ? WHERE id = ?",
                         (json.dumps([*had, *(a["id"] for a in new)]), core_db.now(), row["id"]))
             queue(x.c, row, "call.invite", jobs_pb2.CallInviteParams(
-                call=refs_pb2.CallRef(id=call_id(row["id"])), agents=[a["handle"] for a in new]),
+                call=refs_pb2.CallRef(id=call_id(row["id"])), agents=[who(a["handle"]) for a in new]),
                 x.p.member_id, x.p.handle)
     return answer(x, cs.InviteCallResponse, row)
 
@@ -753,7 +758,7 @@ def ShowCall(req: cs.ShowCallRequest, x: Call) -> cs.ShowCallResponse:
         post = made.post
         queue(x.c, row, "call.show", jobs_pb2.CallShowParams(
             call=refs_pb2.CallRef(id=call_id(row["id"])), post=refs_pb2.PostRef(id=post.id),
-            blocks=list(post.blocks)[1:], by=x.p.handle), x.p.member_id, x.p.handle)
+            blocks=list(post.blocks)[1:], by=who(x.p.handle)), x.p.member_id, x.p.handle)
     from ..server.v1 import conversations as v1_conv
 
     q = v1_conv.get_post(post.id, w=x.w, p=x.p, c=x.c, x=x.ctx).post
@@ -784,7 +789,7 @@ def EndCall(req: cs.EndCallRequest, x: Call) -> cs.EndCallResponse:
             raise ApiError(403, "forbidden", "only someone in the call, or whoever started it, ends it")
         end(x.c, row, "ended", by=x.p.member_id, ctx=x.ctx)
         queue(x.c, row, "call.end", jobs_pb2.CallEndParams(call=refs_pb2.CallRef(id=call_id(row["id"])),
-                                                           by=x.p.handle), x.p.member_id, x.p.handle)
+                                                           by=who(x.p.handle)), x.p.member_id, x.p.handle)
     return answer(x, cs.EndCallResponse, row)
 
 
@@ -952,7 +957,7 @@ def StartCallShare(req: cs.StartCallShareRequest, x: Call) -> cs.StartCallShareR
                         (row["id"], no, x.p.member_id, kind, title, pane_id, core_db.now())).fetchone()[0]
         queue(c, row, "call.share", jobs_pb2.CallShareParams(
             call=refs_pb2.CallRef(id=call_id(row["id"])), share=refs_pb2.CallShareRef(id=share_id(sid)), no=no,
-            member=x.p.handle, kind=req.kind, title=title), x.p.member_id, x.p.handle)
+            member=who(x.p.handle), kind=req.kind, title=title), x.p.member_id, x.p.handle)
         touch(c, row["id"])
         audit.by(c, x.p, "call.share", share_id(sid), {"call": call_id(row["id"]), "kind": kind}
                  | ({"pane": encode("pane", pane_id)} if pane_id is not None else {}), x.w.id)
@@ -1011,7 +1016,7 @@ def open_pane(req, x: Call):
     from .panes import context_dict
 
     c, p = x.c, x.p
-    if req.extension or req.open:
+    if req.HasField("extension") or req.open:
         raise ApiError(422, "invalid_request", "a call's pane has no extension or open: `call` names it")
     row = seen(x, req.call.id)
     if row["state"] != "live":

@@ -12,7 +12,7 @@ E = "/v1/workspaces/ws_1/events"
 
 
 def cursor(env, who="james") -> str:
-    return env["client"].get(E, headers=env[who]).json()["next"]["value"]
+    return env["client"].get(E, headers=env[who]).json()["next"]["id"]
 
 
 def since(env, after: str, who="james", kinds=None) -> list[dict]:
@@ -34,14 +34,14 @@ def test_a_channel_made_renamed_given_a_topic_or_archived_is_an_event(env):  # n
     start = cursor(env)
     made = c.post("/v1/workspaces/ws_1/channels", json={"name": "loft", "topic": "Lighting"}, headers=james)
     assert made.status_code == 201, made.text
-    cid = made.json()["channel"]["id"]["value"]
+    cid = made.json()["channel"]["id"]
     [e] = since(env, start, kinds={"channelUpdated"})
     info = e["channelUpdated"]["channel"]
-    assert e["channel"] == {"value": cid} and info["name"] == "loft" and info["topic"] == "Lighting"
+    assert e["channel"] == {"id": cid} and info["name"] == "loft" and info["topic"] == "Lighting"
     # a post in it moves its newest post, which isn't a channel.updated (thread.created says so)
     after = cursor(env)
     c.post("/v1/workspaces/ws_1/threads", headers=james, json={
-        "channel": {"value": cid}, "title": "Warm", "blocks": [{"text": {"markdown": "warmer"}}]})
+        "channel": {"id": cid}, "title": "Warm", "blocks": [{"text": {"markdown": "warmer"}}]})
     assert since(env, after, kinds={"channelUpdated"}) == []
     sql(env, "UPDATE channels SET topic = ? WHERE id = ?", ("Lighting, warmer", int(cid[3:])))
     sql(env, "UPDATE channels SET topic = ? WHERE id = ?", ("Lighting, warmer", int(cid[3:])))   # the same: nothing
@@ -51,7 +51,7 @@ def test_a_channel_made_renamed_given_a_topic_or_archived_is_an_event(env):  # n
     after = cursor(env)
     sql(env, "UPDATE channels SET archived = 1 WHERE id = ?", (int(cid[3:]),))
     [e] = since(env, after, kinds={"channelUpdated"})
-    assert e["channel"] == {"value": cid} and "channel" not in e["channelUpdated"]     # gone from the list
+    assert e["channel"] == {"id": cid} and "channel" not in e["channelUpdated"]     # gone from the list
     # a DM's reach only its members
     after = cursor(env, "editor")
     c.post("/api/dms", json={"handle": "scene"}, headers=james)
@@ -64,12 +64,12 @@ def test_a_member_joining_or_changing_is_an_event_and_being_seen_isnt(env):  # n
     start = cursor(env)
     make_token(env["data"], "olive", "member", "human")
     [e] = since(env, start, kinds={"memberCreated", "memberUpdated"})
-    member = e["memberCreated"]["member"]
+    member = e["memberCreated"]["now"]
     assert member["handle"] == "olive" and member["kind"] == "KIND_PERSON"
     after = cursor(env)
     assert c.patch("/v1/me", json={"changes": {"name": "James B", "description": "Makes things"}},
                    headers=james).status_code == 200
-    seen = [e["memberUpdated"]["member"] for e in since(env, after, "editor", kinds={"memberUpdated"})]
+    seen = [e["memberUpdated"]["now"] for e in since(env, after, "editor", kinds={"memberUpdated"})]
     assert seen and {m["handle"] for m in seen} == {"james"}           # (a rename, then the description)
     assert seen[-1]["name"] == "James B" and seen[-1]["description"] == "Makes things"
     after = cursor(env)
@@ -77,12 +77,12 @@ def test_a_member_joining_or_changing_is_an_event_and_being_seen_isnt(env):  # n
     sql(env, "UPDATE workspace_members SET role = 'admin' WHERE member_id = "
              "(SELECT id FROM members WHERE handle = 'olive')")
     [e] = since(env, after, kinds={"memberCreated", "memberUpdated"})
-    assert e["memberUpdated"]["member"]["handle"] == "olive" and e["memberUpdated"]["member"]["role"] == "ROLE_ADMIN"
+    assert e["memberUpdated"]["now"]["handle"] == "olive" and e["memberUpdated"]["now"]["role"] == "ROLE_ADMIN"
     # an agent taken away: still an event, with no member (the list leaves it out)
     after = cursor(env)
     sql(env, "UPDATE members SET despawned_at = ? WHERE handle = 'scene'", (time.time(),))
     [e] = since(env, after, kinds={"memberUpdated"})
-    assert "member" not in e["memberUpdated"] and "thread" not in e
+    assert "now" not in e["memberUpdated"] and "thread" not in e
 
 
 def test_a_node_coming_going_or_changing_what_it_runs_is_an_event(tmp_path, monkeypatch):
@@ -100,7 +100,7 @@ def test_a_node_coming_going_or_changing_what_it_runs_is_an_event(tmp_path, monk
         start = cursor(env)
 
         def nodes(after):
-            return [e["nodeUpdated"]["node"] for e in since(env, after, kinds={"nodeUpdated"})]
+            return [e["nodeUpdated"]["now"] for e in since(env, after, kinds={"nodeUpdated"})]
 
         hello = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "version": "0.9.0",
                  "kinds": ["pane.open"], "extensions": [{"id": "github", "version": "0.1.0", "state": "running"}]}
@@ -109,7 +109,7 @@ def test_a_node_coming_going_or_changing_what_it_runs_is_an_event(tmp_path, monk
             assert ws.receive_json()["t"] == "welcome"
             eventually(lambda: nodes(start) and nodes(start)[-1].get("online")
                        and nodes(start)[-1]["via"] == "VIA_STREAM")
-            assert nodes(start)[-1]["extensions"] == [{"id": {"value": "github"}, "version": "0.1.0",
+            assert nodes(start)[-1]["extensions"] == [{"id": "github", "version": "0.1.0",
                                                        "state": "running"}]
             after = cursor(env)
             ws.send_json({"t": "update", "extensions": [{"id": "github", "version": "0.1.0", "state": "failed"}]})
@@ -120,8 +120,8 @@ def test_a_node_coming_going_or_changing_what_it_runs_is_an_event(tmp_path, monk
             ws.send_json({"t": "update", "extensions": [{"id": "github", "version": "0.2.0", "state": "running"},
                                                          {"id": "rota", "version": "0.13.1", "state": "running"}]})
             eventually(lambda: [e["extensionUpdated"] for e in since(env, after, kinds={"extensionUpdated"})] ==
-                       [{"extension": {"value": "github"}, "change": "CHANGE_CHANGED"},
-                        {"extension": {"value": "rota"}, "change": "CHANGE_CHANGED"}])
+                       [{"extension": {"id": "github"}, "change": "CHANGE_CHANGED"},
+                        {"extension": {"id": "rota"}, "change": "CHANGE_CHANGED"}])
             after = cursor(env)
         eventually(lambda: nodes(after) and not nodes(after)[-1].get("online"))          # it left
         # a heartbeat that says something new is one; the same again isn't
@@ -144,17 +144,17 @@ def test_what_needs_you_comes_as_an_event_and_in_the_counts(env):  # noqa: F811
                    json={"body": "@james which grade do you want, warm or cool?"}).json()
 
     def lists(after):
-        return [[i["post"]["id"]["value"] for i in e["needsYouChanged"].get("items", [])]
+        return [[i["post"]["id"] for i in e["needsYouChanged"].get("items", [])]
                 for e in since(env, after, kinds={"needsYouChanged"})]
 
     eventually(lambda: lists(start) and lists(start)[-1] == [f"post_{asked['id']}"])
     created = [e["threadCreated"] for e in since(env, start, kinds={"threadCreated"})
-               if e["threadCreated"]["post"]["id"]["value"] == f"post_{asked['id']}"]
+               if e["threadCreated"]["post"]["id"] == f"post_{asked['id']}"]
     assert created[0]["counts"]["needsYou"] == 1
     assert since(env, start, "editor", kinds={"needsYouChanged"}) == []          # James's alone
     # done on one of his apps: the others hear at once
     after = cursor(env)
-    assert c.post("/v1/workspaces/ws_1/needsYou:clear", json={"post": {"value": f"post_{asked['id']}"}},
+    assert c.post("/v1/workspaces/ws_1/needsYou:clear", json={"post": {"id": f"post_{asked['id']}"}},
                   headers=james).status_code == 200
     assert lists(after) == [[]]
     # nothing new: no more events
