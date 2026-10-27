@@ -245,6 +245,8 @@ def _hello(d: dict) -> Frame:
         h.machine.value = _str(d["machine"], "machine")
     for call in d.get("calls") or []:   # the calls it hosts now (VOICE-16)
         h.calls.add(value=_str(call, "calls"))
+    for job in d.get("run_steps") or []:    # the run steps it holds now (FLOW-37)
+        h.run_steps.add(value=_str(job, "run_steps"))
     return Frame(node_hello=h)
 
 
@@ -639,6 +641,8 @@ def _node_hello(h: S.NodeHelloFrame) -> dict:
         out["machine"] = h.machine.value
     if h.calls:
         out["calls"] = [c.value for c in h.calls]
+    if h.run_steps:
+        out["run_steps"] = [j.value for j in h.run_steps]
     return {**out, "version": h.version, **_offer_out(h.offer)}
 
 

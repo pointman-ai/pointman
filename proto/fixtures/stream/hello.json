@@ -104,6 +104,49 @@
    }
   },
   {
+   "name": "node holding run steps",
+   "from": "node",
+   "today": {
+    "t": "hello",
+    "protocol": 2,
+    "node": "studio",
+    "machine": "studio",
+    "run_steps": [
+     "job_812",
+     "job_815"
+    ],
+    "version": "0.1.0",
+    "kinds": [
+     "workflow.run"
+    ],
+    "extensions": [],
+    "clients": []
+   },
+   "typed": {
+    "nodeHello": {
+     "protocol": 2,
+     "node": "studio",
+     "machine": {
+      "value": "studio"
+     },
+     "version": "0.1.0",
+     "offer": {
+      "kinds": [
+       "workflow.run"
+      ]
+     },
+     "runSteps": [
+      {
+       "value": "job_812"
+      },
+      {
+       "value": "job_815"
+      }
+     ]
+    }
+   }
+  },
+  {
    "name": "app",
    "from": "app",
    "today": {

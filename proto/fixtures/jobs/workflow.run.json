@@ -1,0 +1,61 @@
+{
+  "kind": "workflow.run",
+  "params": {
+    "workflow": "flow_5",
+    "run": "flowrun_812",
+    "node": "refresh",
+    "shell": "bash",
+    "script": "set -eu\ncurl -fsS -u \"$MIXPANEL_SA_USER:$MIXPANEL_SA_SECRET\" \"https://mixpanel.com/api/2.0/engage\" >/dev/null\necho '{\"status\": \"ok\", \"days\": 30}'\n",
+    "secrets": [
+      "MIXPANEL_SA_USER",
+      "MIXPANEL_SA_SECRET"
+    ],
+    "input": {
+      "force": true,
+      "days": 30
+    },
+    "timeout_minutes": 10,
+    "revision": 7
+  },
+  "typed": {
+    "workflowRun": {
+      "workflow": {
+        "value": "flow_5"
+      },
+      "run": {
+        "value": "flowrun_812"
+      },
+      "node": "refresh",
+      "shell": "SHELL_BASH",
+      "script": "set -eu\ncurl -fsS -u \"$MIXPANEL_SA_USER:$MIXPANEL_SA_SECRET\" \"https://mixpanel.com/api/2.0/engage\" >/dev/null\necho '{\"status\": \"ok\", \"days\": 30}'\n",
+      "secrets": [
+        "MIXPANEL_SA_USER",
+        "MIXPANEL_SA_SECRET"
+      ],
+      "input": {
+        "force": true,
+        "days": 30.0
+      },
+      "timeoutMinutes": 10,
+      "revision": 7
+    }
+  },
+  "result": {
+    "code": 0,
+    "answer": {
+      "status": "ok",
+      "days": 30
+    },
+    "stderr": "fetched 30 days\n"
+  },
+  "typedResult": {
+    "workflowRun": {
+      "code": 0,
+      "answer": {
+        "status": "ok",
+        "days": 30.0
+      },
+      "stderr": "fetched 30 days\n"
+    }
+  }
+}

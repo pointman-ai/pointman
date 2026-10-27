@@ -3,6 +3,7 @@
 //   ListMembers   GET   /v1/workspaces/{workspace}/members
 //   GetMember     GET   /v1/workspaces/{workspace}/members/{member}
 //   UpdateMember  PATCH /v1/workspaces/{workspace}/members/{member}
+//   CreateMember  POST  /v1/workspaces/{workspace}/members
 //   GetProfile    GET   /v1/workspaces/{workspace}/members/{member}/profile
 syntax = "proto3";
 
@@ -34,6 +35,13 @@ service MemberService {
   // Change a member: open everything the apps unlock for them, for testing. A workspace's owners and admins,
   // through an app; audited.
   rpc UpdateMember(UpdateMemberRequest) returns (UpdateMemberResponse) {
+    option (pointman.v1.callers) = CALLER_PERSON;
+  }
+  // Make a robot of the workspace's own, that no extension owns (FLOW-37): a member of kind robot that holds no token,
+  // can't sign in and is never woken, for a workflow to run as (`run_as`) and to be granted vault items, as any
+  // member is. A robot is the only kind made here: people join by invitation, and agents are spawned. The
+  // workspace's owners only; audited.
+  rpc CreateMember(CreateMemberRequest) returns (CreateMemberResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
 }
@@ -84,6 +92,20 @@ message UpdateMemberRequest {
 }
 
 message UpdateMemberResponse {
+  Member member = 1;
+}
+
+message CreateMemberRequest {
+  WorkspaceId workspace = 1;
+  // Its handle: lowercase letters, digits, - and _ (gtm-refresh). No member may have it already.
+  string handle = 2 [(buf.validate.field).string.pattern = "^[a-z0-9][a-z0-9_-]{1,31}$"];
+  // Its name, as it shows (GTM refresh).
+  string name = 3 [(buf.validate.field).string = {min_len: 1, max_len: 80}];
+  // KIND_ROBOT: the only kind made here.
+  Member.Kind kind = 4 [(buf.validate.field).enum = {in: [3]}];
+}
+
+message CreateMemberResponse {
   Member member = 1;
 }
 
