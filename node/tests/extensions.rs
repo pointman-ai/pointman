@@ -474,7 +474,7 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
         post(thr(5), "  "),
         json!(["board.post", {"thread": thr(5), "text": "Nightly: all green", "blocks": stats}]),
         json!(["board.post", {"thread": thr(5), "text": "Nightly", "blocks": {"name": "stat"}}]),
-        json!(["board.post", {"thread": thr(5), "text": "A comment on your page", "tasks": [{"ref": "EXT-83"}],
+        json!(["board.post", {"thread": thr(5), "text": "A comment on your page", "tasks": [{"name": "EXT-83"}],
                               "links": ["https://spacesheep.dev/space/971ae1ce?comment=49a23c7f"]}]),
         json!(["board.post", {"thread": thr(5), "text": "x", "links": ["http://example.com"]}]),
     ]);
@@ -509,7 +509,7 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     let mut with_stats = words("Nightly: all green");
     with_stats.as_array_mut().unwrap().extend(stats.as_array().unwrap().iter().cloned());
     assert_eq!(posted[2]["body"]["blocks"], with_stats);
-    assert_eq!(posted[3]["body"]["tasks"], json!([{"ref": "EXT-83"}]));
+    assert_eq!(posted[3]["body"]["tasks"], json!([{"name": "EXT-83"}]));
     assert_eq!(posted[3]["body"]["links"], json!(["https://spacesheep.dev/space/971ae1ce?comment=49a23c7f"]));
     // kept as its own post, which it reads back
     assert_eq!(std::fs::read_to_string(dir.path("state/extension-posts/demo.json")).unwrap(), "[4401]");

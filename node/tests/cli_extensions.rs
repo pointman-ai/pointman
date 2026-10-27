@@ -794,7 +794,7 @@ fn add_goes_where_the_extension_runs() {
     );
     assert_eq!(fix.auth, format!("Bearer {TOKEN}"), "the node's own token: no card for it");
     let check = core.last("POST /v1/workspaces/ws_1/health:check");
-    assert_eq!((check.body, check.auth), (json!({"workspace": ws(), "machine": machine("mac")}), format!("Bearer {TOKEN}")));
+    assert_eq!((check.body, check.auth), (json!({"workspace": ws(), "machine": {"name": "mac"}}), format!("Bearer {TOKEN}")));
     let calls = core.calls();
     let at = |c: &str| calls.iter().position(|x| x == c).unwrap_or_else(|| panic!("{c} in {calls:?}"));
     assert!(at("GET /v1/workspaces/ws_1/jobs/job_11") < at("GET /v1/workspaces/ws_1/health?machine=mac"), "{calls:?}");
