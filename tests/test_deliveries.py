@@ -4,6 +4,7 @@ an asset version, held on the machines when it came directly, and a post naming 
 faked by PATCHing their jobs, as a node's token does."""
 
 import hashlib
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -165,8 +166,10 @@ def test_a_direct_delivery_lands_held_on_both_machines_and_posts_naming_the_agen
     assert r.status_code == 200, r.text
     assert int(r.json()["workspaceStatus"]["counts"].get("bytesStored", 0)) == 0       # (proto3 leaves a 0 out)
     text, err = call(c, core["scene"], "get_file", file=landed["asset_id"])
-    assert not err and ("      held_on:\n        - machine: mac-m4\n          path: " + LANDED + "\n"
-                        "        - machine: studio\n          path: " + SENT + "\n") in text, text
+    # held on both machines, each a reference by its name and id (TYPES-20)
+    assert not err and re.search(r"      held_on:\n        - machine: mac-m4 \(machine_\d+\)\n          path: "
+                                 + re.escape(LANDED) + r"\n        - machine: studio \(machine_\d+\)\n          path: "
+                                 + re.escape(SENT) + r"\n", text), text
 
 
 def test_the_offers_key_is_only_for_its_jobs_own_node(core):
