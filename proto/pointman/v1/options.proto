@@ -49,7 +49,7 @@ extend google.protobuf.FieldOptions {
   repeated Caller set_by = 51007;
   // Its key in today's JSON, where that isn't its name (TYPES-20: `thread` is stored as `thread_id`). Unlike
   // json_name, the typed wire keeps the field's own name.
-  string v1_key = 51008;
+  string v1_key = 51013;
   // A `bytes` field that's a picture, by its media type (image/jpeg): an MCP tool's answer sends it as an image, after
   // the words of the message that holds it (TYPES-14: the node's `look`).
   string media = 51009;
