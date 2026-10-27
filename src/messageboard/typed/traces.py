@@ -476,7 +476,7 @@ def ListTraces(req: ts.ListTracesRequest, x: Call) -> ts.ListTracesResponse:
             if h in ids:
                 item.agents.add().id = encode("member", ids[h])
             else:
-                item.agents.add().handle = h
+                item.agents.add().name = h
         item.machines.extend(refs_pb2.MachineRef(name=m) for m in r["machines"])
         for k, n in r["totals"].items():
             setattr(item.totals, k, n)

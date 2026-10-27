@@ -18,18 +18,18 @@ def ok(r, status=200) -> dict:
 def setup(env):  # noqa: F811
     c, james = env["client"], env["james"]
     ok(c.post(f"{BASE}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}}, headers=james), 201)
-    epic = ok(c.post(f"{BASE}/epics", json={"project": {"key": "MB"}, "epic": {"work": {"title": "Presence"}}},
+    epic = ok(c.post(f"{BASE}/epics", json={"project": {"name": "MB"}, "epic": {"work": {"title": "Presence"}}},
                      headers=james), 201)["epic"]                                                          # MB-1
-    ok(c.post(f"{BASE}/tasks", json={"project": {"key": "MB"}, "task": {"epic": epic["id"], "work": {"title": "At work"}}},
+    ok(c.post(f"{BASE}/tasks", json={"project": {"name": "MB"}, "task": {"epic": {"id": epic["id"]}, "work": {"title": "At work"}}},
               headers=james), 201)                                                                         # MB-2
     general = channel_id(c, james, "general")
     return general, thread_in(c, james, f"ch_{general}", "Work", "@scene MB-2 please")
 
 
 def thread_in(c, james, channel, title, text) -> int:
-    r = c.post(f"{BASE}/threads", json={"channel": {"value": channel}, "title": title,
+    r = c.post(f"{BASE}/threads", json={"channel": {"id": channel}, "title": title,
                                         "blocks": [{"text": {"markdown": text}}]}, headers=james)
-    return int(ok(r, 201)["thread"]["id"]["value"][4:])
+    return int(ok(r, 201)["thread"]["id"][4:])
 
 
 def at_work(c, who) -> list[dict]:
@@ -39,21 +39,21 @@ def at_work(c, who) -> list[dict]:
 
 def named(got: dict, key: str):
     linked = got.get("linked", {})
-    handles = {m["id"]["value"]: m["handle"] for m in linked.get("members", [])}
-    titles = {t["id"]["value"]: t["title"] for t in linked.get("threads", [])}
-    refs = {t["id"]["value"]: t["ref"] for t in linked.get("tasks", [])}
+    handles = {m["id"]: m["handle"] for m in linked.get("members", [])}
+    titles = {t["id"]: t["title"] for t in linked.get("threads", [])}
+    refs = {t["id"]: t["ref"] for t in linked.get("tasks", [])}
 
     def one(row):
-        out = {**row, "handle": handles[row["agent"]["value"]], "title": titles.get(row.get("thread", {}).get("value"))}
+        out = {**row, "handle": handles[row["agent"]["id"]], "title": titles.get(row.get("thread", {}).get("id"))}
         if "item" in row:
-            out["ref"] = refs[row["item"]["item"]["task"]["value"]]
+            out["ref"] = refs[row["item"]["item"]["id"]]
         return out
     rows = got.get(key, [])
     return [one(r) for r in rows] if isinstance(rows, list) else one(rows)
 
 
 def cursor_of(c, james) -> str:
-    return ok(c.get(f"{BASE}/events", headers=james))["next"]["value"]
+    return ok(c.get(f"{BASE}/events", headers=james))["next"]["id"]
 
 
 def events_after(c, james, cursor):
@@ -79,8 +79,8 @@ def test_runs_and_open_sessions_are_at_work_busiest_first(env):  # noqa: F811
                           activity) VALUES (?, ?, ?, ?, 'running', ?, 'Reading the thread') RETURNING id""",
                        (scene, general, thread, thread, time.time())).fetchone()[0]
     (row,) = at_work(c, james)
-    assert (row["handle"], row["how"], row["state"], row["run"]) == ("scene", "HOW_RUN", "STATE_WORKING", {"value": f"run_{run}"})
-    assert (row["thread"], row["title"], row["activity"]) == ({"value": f"thr_{thread}"}, "Work", "Reading the thread")
+    assert (row["handle"], row["how"], row["state"], row["run"]) == ("scene", "HOW_RUN", "STATE_WORKING", {"id": f"run_{run}"})
+    assert (row["thread"], row["title"], row["activity"]) == ({"id": f"thr_{thread}"}, "Work", "Reading the thread")
     assert (row["ref"], row["item"]["how"]) == ("MB-2", "HOW_MENTIONED")
     (said,) = events_after(c, james, cursor)
     assert said["work"] == [bare(row)] and said["agent"] == row["agent"]
@@ -102,20 +102,20 @@ def test_runs_and_open_sessions_are_at_work_busiest_first(env):  # noqa: F811
     rows = at_work(c, james)
     (t,) = [r for r in rows if r["how"] == "HOW_SESSION"]
     assert (t["state"], t["machine"], t["thread"], t["activity"]) == (
-        "STATE_WORKING", {"value": "studio"}, {"value": f"thr_{thread}"}, "Editing agents.py")
+        "STATE_WORKING", {"name": "studio"}, {"id": f"thr_{thread}"}, "Editing agents.py")
     assert t["since"].startswith("2023-11-14") and "item" not in t                # its thread has no item
     assert any(e.get("work") and e["work"][0]["how"] == "HOW_SESSION" for e in events_after(c, james, cursor))
     # it moves an item: that's its item now
     ok(c.post(f"{BASE}/tasks/MB-2:transition", json={"to": "active"}, headers=env["scene"]))
     conn.execute("UPDATE item_moves SET by_id = ? WHERE id = (SELECT MAX(id) FROM item_moves)", (term,))
-    got = ok(c.get(f"{BASE}/at-work/{t['agent']['value']}", headers=james))["atWork"]
+    got = ok(c.get(f"{BASE}/at-work/{t['agent']['id']}", headers=james))["atWork"]
     assert got["item"]["how"] == "HOW_CHANGED"
 
     # a resident pane blocked on a question: waiting, after anyone working
     waking.report(conn, "studio", [{"handle": "scene", "state": "blocked", "session_id": "pane-1"}])
     rows = at_work(c, james)
     assert [(r["handle"], r["state"]) for r in rows] == [(t["handle"], "STATE_WORKING"), ("scene", "STATE_WAITING")]
-    assert rows[1]["thread"] == {"value": f"thr_{thread}"}           # its one session is in no thread: its latest run's
+    assert rows[1]["thread"] == {"id": f"thr_{thread}"}           # its one session is in no thread: its latest run's
     # the session goes idle, then closes
     sessions.report(conn, "studio", [{"session_id": "sess-term", "status": "idle"}])
     assert [r["state"] for r in at_work(c, james)] == ["STATE_WAITING", "STATE_IDLE"]
@@ -136,9 +136,9 @@ def test_where_the_viewer_cant_see_only_who_is_shown(env):  # noqa: F811
     setup(env)
     conn = db.connect(env["data"] / "board.db")
     scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()["id"]
-    c.post("/api/dms", json={"handle": "scene"}, headers=james)
+    c.post("/api/dms", json={"name": "scene"}, headers=james)
     dm = next(ch for ch in ok(c.get(f"{BASE}/channels", headers=james))["channels"] if ch["kind"] == "KIND_DM")
-    private = int(dm["id"]["value"][3:])
+    private = int(dm["id"][3:])
     root = thread_in(c, james, f"ch_{private}", "Secret", "@scene shh")
     conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, status, started_at, activity)
                     VALUES (?, ?, ?, 'running', ?, 'Something private')""",
@@ -178,7 +178,7 @@ def test_each_row_says_what_it_did_just_before(env):  # noqa: F811
                     VALUES (?, ?, ?, 'done', ?, ?)""", (scene, general, thread, time.time() - 7200, time.time() - 5400))
     hour_ago = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3600))
     got = ok(c.get(f"{BASE}/runs", params={"since": hour_ago}, headers=james))["runs"]
-    assert [r["id"] for r in got] == [{"value": f"run_{run}"}]
+    assert [r["id"] for r in got] == [f"run_{run}"]
     assert len(ok(c.get(f"{BASE}/runs", headers=james))["runs"]) == 2
     assert c.get(f"{BASE}/runs", params={"since": "yesterday"}, headers=james).status_code == 400
     conn.close()

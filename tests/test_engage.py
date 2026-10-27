@@ -40,7 +40,7 @@ def nav(env, key=""):
 def start(env, subject, source, query=None, who="james"):
     """CreateEngagement: a thread by its id, a task by its ref; the source as its enum."""
     c, h = env["client"], env[who] if isinstance(who, str) else who
-    on = {"thread": {"value": subject}} if subject.startswith("thr_") else {"task": {"ref": subject}}
+    on = {"thread": {"id": subject}} if subject.startswith("thr_") else {"task": {"name": subject}}
     body = on | {"source": f"SOURCE_{source.upper()}"} | ({"query": query} if query else {})
     return c.post(f"{V1}/engagements", json=body, headers=h)
 
@@ -52,13 +52,13 @@ def close(env, eid, dwell, read_to_end=False, who="james"):
 
 def done(env, t, who="james"):
     """Swiped Done in Needs you (ClearNeedsYou) on the thread's first post."""
-    return env["client"].post(f"{V1}/needsYou:clear", json={"post": {"value": f"post_{t}"}}, headers=env[who])
+    return env["client"].post(f"{V1}/needsYou:clear", json={"post": {"id": f"post_{t}"}}, headers=env[who])
 
 
 def visit(env, clock, subject, dwell, source="list", query=None, read_to_end=False, post=None, who="james"):
     r = start(env, subject, source, query, who)
     assert r.status_code == 201, r.text
-    eid = r.json()["engagement"]["id"]["value"]
+    eid = r.json()["engagement"]["id"]
     assert eid.startswith("eng_")
     if post:
         post()
@@ -148,7 +148,7 @@ def test_counts_decay_with_the_nav_half_life(env, clock):
 
 def test_closing_twice_counts_once_and_dwell_is_capped_at_the_time_open(env, clock):
     t = thread(env)["id"]
-    eid = start(env, f"thr_{t}", "push").json()["engagement"]["id"]["value"]
+    eid = start(env, f"thr_{t}", "push").json()["engagement"]["id"]
     clock["now"] += 3
     for _ in range(2):
         assert close(env, eid, 600).status_code == 200
@@ -172,7 +172,7 @@ def test_agents_arent_logged(env, clock):
 def test_a_task_and_the_api_routes(env, clock):
     c, james = env["client"], env["james"]
     c.post(f"{V1}/projects", json={"project": {"key": "EN", "work": {"title": "Engage"}}}, headers=james)
-    task = c.post(f"{V1}/tasks", json={"project": {"key": "EN"}, "task": {"work": {"title": "Log it"}}},
+    task = c.post(f"{V1}/tasks", json={"project": {"name": "EN"}, "task": {"work": {"title": "Log it"}}},
                   headers=james).json()["task"]
     visit(env, clock, task["ref"], 40)
     item_id = rows(env, "engagement")[0]["subject_id"]

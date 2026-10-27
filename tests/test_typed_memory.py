@@ -19,14 +19,14 @@ def test_memories_through_the_typed_routes(env):  # noqa: F811
     c, scene, editor = env["client"], env["scene"], env["editor"]
     post, thread = a_post(c, scene)
     r = c.post(f"{NEXT}/memories", headers=scene, json={"text": "Qdrant stays on core", "kind": "KIND_DECISION",
-                                                        "posts": [{"value": post}]})
+                                                        "posts": [{"id": post}]})
     assert r.status_code == 201, r.text
     m = r.json()["memory"]
-    assert m["id"]["value"].startswith("memo_") and m["kind"] == "KIND_DECISION" and m["text"] == "Qdrant stays on core"
-    assert m["sources"] == [{"post": {"value": post}, "thread": {"value": thread}}]
+    assert m["id"].startswith("memo_") and m["kind"] == "KIND_DECISION" and m["text"] == "Qdrant stays on core"
+    assert m["sources"] == [{"post": {"id": post}, "thread": {"id": thread}}]
     assert m["createdAt"].endswith("Z") and m["updatedAt"].endswith("Z")
-    assert [(t["id"]["value"], t["title"]) for t in r.json()["linked"]["threads"]] == [(thread, "Memory")]
-    assert [p_["id"]["value"] for p_ in r.json()["linked"]["posts"]] == [post]          # what it links, summarized
+    assert [(t["id"], t["title"]) for t in r.json()["linked"]["threads"]] == [(thread, "Memory")]
+    assert [p_["id"] for p_ in r.json()["linked"]["posts"]] == [post]          # what it links, summarized
 
     second = c.post(f"{NEXT}/memories", headers=scene, json={"text": "the bench sets the weights"}).json()["memory"]
     assert second["kind"] == "KIND_NOTE"   # a note unless you say
@@ -34,20 +34,20 @@ def test_memories_through_the_typed_routes(env):  # noqa: F811
     first = c.get(f"{NEXT}/memories", headers=scene, params={"limit": 1})
     assert first.status_code == 200, first.text
     assert [x["id"] for x in first.json()["memories"]] == [second["id"]]
-    assert first.json()["page"]["next"] == second["id"]["value"]
+    assert first.json()["page"]["next"] == second["id"]
     rest = c.get(f"{NEXT}/memories", headers=scene, params={"after": first.json()["page"]["next"]}).json()
     assert [x["id"] for x in rest["memories"]] == [m["id"]] and "next" not in rest.get("page", {})
     only = c.get(f"{NEXT}/memories", headers=scene, params={"kind": "KIND_DECISION"}).json()
     assert [x["id"] for x in only["memories"]] == [m["id"]]
 
     # changes: words and kind; posts by adding and taking away
-    r = c.patch(f"{NEXT}/memories/{m['id']['value']}", headers=scene,
-                json={"text": "Qdrant stays on core, for now", "postsRemove": [{"value": post}]})
+    r = c.patch(f"{NEXT}/memories/{m['id']}", headers=scene,
+                json={"text": "Qdrant stays on core, for now", "postsRemove": [{"id": post}]})
     assert r.status_code == 200, r.text
     changed = r.json()["memory"]
     assert changed["text"] == "Qdrant stays on core, for now" and changed["kind"] == "KIND_DECISION"
     assert "sources" not in changed
-    r = c.patch(f"{NEXT}/memories/{m['id']['value']}", headers=scene, json={"postsAdd": [{"value": post}]})
+    r = c.patch(f"{NEXT}/memories/{m['id']}", headers=scene, json={"postsAdd": [{"id": post}]})
     assert r.json()["memory"]["sources"] == m["sources"]
 
     # recall: the memory cites the post, so the post comes back, lifted by it, with its author as a member
@@ -56,7 +56,7 @@ def test_memories_through_the_typed_routes(env):  # noqa: F811
     hits = r.json()["hits"]
     assert [list(h)[:2] for h in hits] == [["score", "lanes"]] and "post" in hits[0]
     found = hits[0]["post"]
-    assert found["id"] == {"value": post} and found["thread"] == {"value": thread}
+    assert found["id"] == {"id": post} and found["thread"] == {"id": thread}
     assert found["memories"] == [{"id": m["id"], "kind": "KIND_DECISION", "text": "Qdrant stays on core, for now"}]
     assert hits[0]["lanes"]["memory_words"] == 0
     linked = r.json()["linked"]
@@ -66,9 +66,9 @@ def test_memories_through_the_typed_routes(env):  # noqa: F811
 
     # yours alone
     assert c.get(f"{NEXT}/memories", headers=editor).json().get("memories", []) == []
-    assert c.patch(f"{NEXT}/memories/{m['id']['value']}", headers=editor, json={"kind": "KIND_FACT"}).status_code == 404
-    assert c.delete(f"{NEXT}/memories/{m['id']['value']}", headers=editor).status_code == 404
-    r = c.delete(f"{NEXT}/memories/{m['id']['value']}", headers=scene)
+    assert c.patch(f"{NEXT}/memories/{m['id']}", headers=editor, json={"kind": "KIND_FACT"}).status_code == 404
+    assert c.delete(f"{NEXT}/memories/{m['id']}", headers=editor).status_code == 404
+    r = c.delete(f"{NEXT}/memories/{m['id']}", headers=scene)
     assert r.status_code == 200 and r.json() == {}
     r = c.post(f"{NEXT}/memories:recall", headers=scene, json={"query": "qdrant", "scope": "RECALL_SCOPE_MINE"})
     assert r.json().get("hits", []) == []
@@ -78,8 +78,8 @@ def test_what_the_typed_memory_routes_refuse(env):  # noqa: F811
     c, scene = env["client"], env["scene"]
     for body, field in (({"text": ""}, "text"), ({"text": "x" * 4001}, "text"),
                         ({"text": "x", "kind": "KIND_UNSPECIFIED"}, "kind"),
-                        ({"text": "x", "posts": [{"value": "thr_1"}]}, "posts"),
-                        ({"text": "x", "posts": [{"value": f"post_{n}"} for n in range(1, 22)]}, "posts")):
+                        ({"text": "x", "posts": [{"id": "thr_1"}]}, "posts"),
+                        ({"text": "x", "posts": [{"id": f"post_{n}"} for n in range(1, 22)]}, "posts")):
         r = c.post(f"{NEXT}/memories", headers=scene, json=body)
         assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"].startswith(field), (body, r.text)
     r = c.post(f"{NEXT}/memories", headers=scene, json={"text": "x", "kind": "rumour"})   # not a kind there is

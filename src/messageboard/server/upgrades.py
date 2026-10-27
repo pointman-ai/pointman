@@ -160,7 +160,7 @@ def plan(conn, workspace_id: int, ext: str, version: str, new, deps: list[str], 
                                                                                                     "upgrade")]
         if on:
             installs.append({"method": "POST", "path": f"{base}/{dep}:install",
-                             "body": {"nodes": [{"value": m} for m in on]}})
+                             "body": {"nodes": [{"name": m} for m in on]}})
     return [*adds, *installs, {"method": "POST", "path": f"{base}/{ext}:approve", "body": {"version": version}}]
 
 

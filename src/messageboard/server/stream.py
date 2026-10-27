@@ -247,7 +247,7 @@ def held_traces(f) -> tuple[list[int], list[int]]:
     """A traces_held frame's runs and threads, as core's numbers: at most TRACES_HELD of each, ids that aren't
     passed over."""
     def numbers(ids, prefix: str) -> list[int]:
-        got = [int(n) for i in ids if (n := i.value.removeprefix(prefix + "_")) != i.value and n.isdigit()]
+        got = [int(n) for i in ids if (n := i.id.removeprefix(prefix + "_")) != i.id and n.isdigit()]
         return got[:TRACES_HELD]
 
     return numbers(f.runs, "run"), numbers(f.threads, "thr")
@@ -283,11 +283,14 @@ def _claim_sql(kinds: list[str], machine: str | None, workspace_id: int | None =
     return where, args
 
 
-def _command(row) -> dict:
-    return {"t": "command", "id": row["id"], "kind": row["kind"], "params": board.for_nodes(db.loads(row["params"]) or {}),
-            "machine": row["machine"], "created_at": row["created_at"],
-            # who asked: a node posts what an agent's share_file publishes as that agent
-            "created_by": row["created_by"]}
+def _command(conn, row) -> tuple[dict, wire.Frame]:
+    """A job as today's command (what core's relays read), and as the Frame its node gets: its params' references with
+    both halves (TYPES-20), as the node reads a member's handle and a machine's name."""
+    cmd = {"t": "command", "id": row["id"], "kind": row["kind"], "params": board.for_nodes(db.loads(row["params"]) or {}),
+           "machine": row["machine"], "created_at": row["created_at"],
+           # who asked: a node posts what an agent's share_file publishes as that agent
+           "created_by": row["created_by"]}
+    return cmd, wire.command_frame(conn, row["workspace_id"], cmd)
 
 
 def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, Streams]:
@@ -572,7 +575,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             takes again), then each new one as it's queued, claimed for it exactly as
             /api/requests/claim does; and a cancel for any of its jobs someone cancels."""
 
-            def mine() -> list[dict]:
+            def mine() -> list[tuple[dict, wire.Frame]]:
                 if not node.kinds:
                     return []
                 conn = db.connect(db_path)
@@ -582,12 +585,12 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                                         [p.name, *node.kinds]).fetchall()
                     # a terminal is never opened again on a reconnect: the node closed it when its stream
                     # dropped, and core did too (terminals.py)
-                    return [_command(r) for r in rows if r["id"] not in sent
+                    return [_command(conn, r) for r in rows if r["id"] not in sent
                             and r["kind"] not in (terminals.OPEN_KIND, panes.OPEN_KIND)]
                 finally:
                     conn.close()
 
-            def claim() -> dict | None:
+            def claim() -> tuple[dict, wire.Frame] | None:
                 # a terminal's jobs only for a node whose token is bound to its machine (B4)
                 kinds = [k for k in node.kinds if node.bound or not k.startswith(terminals.CORE_KINDS)]
                 if not kinds:
@@ -601,7 +604,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                             return None
                         conn.execute("UPDATE requests SET status = 'running', claimed_by = ?, updated_at = ? "
                                      "WHERE id = ?", (p.name, db.now(), row["id"]))
-                    return _command(conn.execute("SELECT * FROM requests WHERE id = ?", (row["id"],)).fetchone())
+                    return _command(conn, conn.execute("SELECT * FROM requests WHERE id = ?", (row["id"],)).fetchone())
                 finally:
                     conn.close()
 
@@ -618,23 +621,24 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             while True:
                 seen = jobs.version
                 if replay:
-                    for cmd in await asyncio.to_thread(mine):
+                    for cmd, frame in await asyncio.to_thread(mine):
                         sent.add(cmd["id"])
-                        await send(cmd)
+                        await send(frame)
                     replay = False
                 if sent:
                     for rid, status in await asyncio.to_thread(settled, sorted(sent)):
                         sent.discard(rid)
                         if status == "cancelled":
                             await send({"t": "cancel", "id": rid})
-                cmd = await asyncio.to_thread(claim)
-                if cmd:
+                claimed = await asyncio.to_thread(claim)
+                if claimed:
+                    cmd, frame = claimed
                     sent.add(cmd["id"])
                     if cmd["kind"] == terminals.OPEN_KIND:
                         streams.terminals.took(cmd["params"], conn_id)     # this node holds it now
                     elif cmd["kind"] == panes.OPEN_KIND:
                         streams.panes.took(cmd["params"], conn_id)
-                    await send(cmd)
+                    await send(frame)
                     continue
                 if changes.closing:
                     return

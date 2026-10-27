@@ -15,7 +15,7 @@ ring is a stat drawn as a ring, a meter a stat with a max, a table a table. A li
 without a palette is a chart block in the categorical one.
 
 A block's `id` (its name in the post or pane) is the Block's `name`; core's own BlockId comes with TYPES-13. A list
-item's avatar and a timeline event's `who` are handles in /v1 and MemberIds here: `who` maps one to the other, and
+item's avatar and a timeline event's `who` are handles in /v1 and MemberRefs here: `who` maps one to the other, and
 `handles()` says which to look up."""
 
 from __future__ import annotations
@@ -456,7 +456,7 @@ def block_dict(b: blocks_pb2.Block, handles: dict[str, str] | None = None) -> di
     elif family == "list" and b.list.style == B.List.STYLE_TIMELINE:
         put("timeline", events=[{k: v for k, v in {
             "id": i.id, "at": i.at.ToJsonString() if i.HasField("at") else None,
-            "who": handles[i.who.id] if i.HasField("who") else None,
+            "who": handle(i.who, handles) if i.HasField("who") else None,
             "kind": i.badge if i.HasField("badge") else None,
             "markdown": i.markdown if i.HasField("markdown") else None}.items() if v is not None}
             for i in b.list.items])
@@ -542,6 +542,12 @@ def traces_dict(v: traces_pb2.TracesView) -> dict:
     return {"days": v.days, "more": v.more, "loading": v.loading, "items": items}
 
 
+def handle(who: refs_pb2.MemberRef, handles: dict) -> str:
+    """A MemberRef as today's blocks name a member: its handle, its name (a request's and an answer's have it) or its
+    id's in `handles`."""
+    return who.name or handles[who.id]
+
+
 def item_dict(i: blocks_pb2.List.Item, handles: dict) -> dict:
     out = {"id": i.id, "title": i.title}
     for k in ("subtitle", "link", "badge", "icon", "context", "note"):
@@ -552,7 +558,7 @@ def item_dict(i: blocks_pb2.List.Item, handles: dict) -> dict:
     if i.HasField("at"):
         out["at"] = i.at.ToJsonString()
     if i.HasField("who"):
-        out["avatar"] = handles[i.who.id]
+        out["avatar"] = handle(i.who, handles)
     if i.swipe:
         out["swipe"] = [button_dict(s) for s in i.swipe]
     return out

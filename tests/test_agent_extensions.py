@@ -29,7 +29,7 @@ def catalogue(env):  # noqa: F811
 def settings(c, who, handle):
     """An agent's behaviours and MCP servers (GetAgent)."""
     a = ok(c.get(f"{WS}/agents/{handle}", headers=who))["agent"]
-    return [b["value"] for b in a.get("behaviors", [])], a.get("mcpServers", [])
+    return [b["id"] for b in a.get("behaviors", [])], a.get("mcpServers", [])
 
 
 def agents_of(c, who, ext: str) -> list[str]:
@@ -42,10 +42,10 @@ def commands(c, who) -> dict:
 
 def test_in_a_thread(catalogue):
     c, james = catalogue["client"], app_token(catalogue["data"], "james", "iPhone")
-    thr = new_thread(c, james, "Scene", "hi")["id"]["value"]
+    thr = new_thread(c, james, "Scene", "hi")["id"]
 
     def post(text, who=james):
-        return c.post(f"{WS}/posts", json={"thread": {"value": thr}, "blocks": [{"text": {"markdown": text}}]},
+        return c.post(f"{WS}/posts", json={"thread": {"id": thr}, "blocks": [{"text": {"markdown": text}}]},
                       headers=who)
 
     def said(text) -> str:
@@ -99,7 +99,7 @@ def test_grants_by_route(catalogue):
     assert (entry["kind"], entry["agents"]) == ("KIND_BEHAVIOUR", [])
     kinds = {e: x["kind"] for e, x in listed(c, james).items()}
     assert kinds["sheep"] == kinds["blender"] == kinds["github"] == "KIND_EXTENSION"
-    after = ok(c.get(f"{WS}/events", headers=james))["next"]["value"]
+    after = ok(c.get(f"{WS}/events", headers=james))["next"]["id"]
     r = c.post(f"{WS}/agents/scene/extensions:grant", json={"name": "terse"}, headers=james)
     assert r.status_code == 200 and r.json()["extension"] == {"name": "terse", "kind": "KIND_BEHAVIOUR"}, r.text
     assert agents_of(c, james, "terse") == ["scene"] and settings(c, james, "scene") == (["terse"], [])
@@ -108,8 +108,8 @@ def test_grants_by_route(catalogue):
     assert agents_of(c, james, "terse") == [] and settings(c, james, "scene") == ([], [])
     got = [e["extensionUpdated"] for e in ok(c.get(f"{WS}/events", params={"after": after}, headers=james)).get(
         "events", []) if "extensionUpdated" in e]
-    assert got == [{"extension": {"value": "terse"}, "change": "CHANGE_GRANTED"},
-                   {"extension": {"value": "terse"}, "change": "CHANGE_REVOKED"}]
+    assert got == [{"extension": {"id": "terse"}, "change": "CHANGE_GRANTED"},
+                   {"extension": {"id": "terse"}, "change": "CHANGE_REVOKED"}]
     # an `[mcp]` extension serves every agent on its node; an agent can't grant itself anything
     r = c.post(f"{WS}/agents/scene/extensions:grant", json={"name": "sheep"}, headers=james)
     assert r.status_code == 400 and "pm add sheep" in r.text

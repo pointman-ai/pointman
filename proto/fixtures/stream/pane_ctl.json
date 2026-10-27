@@ -191,7 +191,7 @@
     "context": {
      "thread": "thr_4159",
      "item": "MB-321",
-     "agent": "@scene",
+     "agent": "scene",
      "path": "src/a.py",
      "line": 10,
      "end": 12
@@ -354,7 +354,7 @@
     "until": 1791043600,
     "by": {
      "person": "james",
-     "device": "James's MacBook Pro"
+     "device": "macbook-pro"
     }
    },
    "typed": {
