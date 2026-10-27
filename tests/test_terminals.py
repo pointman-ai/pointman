@@ -191,17 +191,18 @@ def test_a_blocked_pane_becomes_a_card_an_owner_answers(core):
         made = r.json()
         assert made["id"].startswith("q_") and made["post"].startswith("post_") and made["state"] == "open"
         created = event(app, "post.created")             # the stream's EventFrame, as /v1 has it
-        card, handles = created["event"]["postCreated"]["post"], {m["id"]["value"]: m["handle"]
+        card, handles = created["event"]["postCreated"]["post"], {m["id"]: m["handle"]
                                                                    for m in created["linked"]["members"]}
-        assert card["id"] == {"value": made["post"]} and handles[card["author"]["value"]] == "scene"
+        assert card["id"] == made["post"] and handles[card["author"]["id"]] == "scene"
         [ask_block] = [b["ask"] for b in card["blocks"]]
-        assert ask_block["state"] == "STATE_OPEN" and ask_block["question"] == {
-            "id": {"value": made["id"]}, "text": "Bash command\n  rm -rf build\nDo you want to proceed? (cc @editor)",
-            "kind": "KIND_PERMISSION", "options": OPTIONS, "machine": {"value": "studio"}, "pane": "w1:p2"}
+        asked = ask_block["question"]
+        assert ask_block["state"] == "STATE_OPEN" and asked.pop("machine")["name"] == "studio" and asked == {
+            "id": made["id"], "text": "Bash command\n  rm -rf build\nDo you want to proceed? (cc @editor)",
+            "kind": "KIND_PERMISSION", "options": OPTIONS, "pane": "w1:p2"}
         assert "mentions" not in card                      # the pane's words mention no one
         assert ask(core).json()["id"] == made["id"]        # the same again (a reconnect): the same card
         posts = c.get(f"{W}/posts", params={"thread": core["thread"]}, headers=james).json()["posts"]
-        assert [b["ask"]["question"]["id"]["value"] for p in posts for b in p.get("blocks", [])
+        assert [b["ask"]["question"]["id"] for p in posts for b in p.get("blocks", [])
                 if "question" in b.get("ask", {})] == [made["id"]]
         assert question(core, made["id"])["state"] == "STATE_OPEN"
 
@@ -219,8 +220,8 @@ def test_a_blocked_pane_becomes_a_card_an_owner_answers(core):
         assert cmd["params"] == {"question": made["id"], "handle": "scene", "key": "1"}     # no signed: unset
         e = event(app, "question.updated")["event"]
         updated = e["questionUpdated"]
-        assert updated["question"]["state"] == "STATE_ANSWERED" and updated["post"]["id"] == {"value": made["post"]}
-        assert e["thread"] == {"value": core["thread"]} and updated["question"]["answer"] == "1"
+        assert updated["question"]["state"] == "STATE_ANSWERED" and updated["post"]["id"] == made["post"]
+        assert e["thread"]["id"] == core["thread"] and updated["question"]["answer"] == "1"
         assert c.post(url, headers=james, json={"key": "1"}).status_code == 409       # once
         # the pane moves on once the key's typed: it stays answered
         r = c.patch(f"/v1/node/questions/{made['id']}", headers=core["mac"], json={"state": "gone"})
@@ -252,7 +253,7 @@ def test_a_failed_answer_reopens_the_card_and_a_moved_on_pane_ends_it(core):
         r = c.patch(f"/v1/node/questions/{other}", headers=core["mac"], json={"state": "gone"})
         assert r.json()["state"] == "gone"
         # each change is an event, with the question as it is when the app reads it
-        while (e := event(app, "question.updated")["event"]["questionUpdated"]["question"])["id"] != {"value": other}:
+        while (e := event(app, "question.updated")["event"]["questionUpdated"]["question"])["id"] != other:
             pass
         assert e["state"] == "STATE_GONE"
         assert c.post(answer_url(other), headers=james, json={"key": "a"}).status_code == 409
@@ -351,7 +352,7 @@ def frames_relayed(core, caplog):
                       json={**body, "sealedKey": base64.b64encode(b"x" * 91).decode()}).status_code == 400
         term = terminal(c.post(TERMS, headers=james, json=body))
         tid = term["id"]
-        assert tid.startswith("term_") and term["machine"] == {"value": "studio"} and term["kind"] == "KIND_SHELL"
+        assert tid.startswith("term_") and term["machine"]["name"] == "studio" and term["kind"] == "KIND_SHELL"
         assert term["folder"] == "~/Documents" and "agent" not in term and term["openedAt"]
         cmd = next_of(node, "command")
         assert cmd["kind"] == "terminal.open" and cmd["machine"] == "studio"
@@ -401,10 +402,10 @@ def test_a_session_opens_read_only_until_the_keys_are_taken(core):
     c, james = core["c"], core["james"]
     key, _ = sealed_key()
     with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
-        r = c.post(TERMS, headers=james, json=session(key, "@scene", cols=60, rows=20))
+        r = c.post(TERMS, headers=james, json=session(key, "scene", cols=60, rows=20))     # (the wire has no @)
         term = terminal(r)
         (scene,) = r.json()["linked"]["members"]
-        assert scene["handle"] == "scene" and term["agent"] == scene["id"]
+        assert scene["handle"] == "scene" and term["agent"] == {"id": scene["id"], "name": "scene"}
         assert "thread" not in term and "folder" not in term                                     # its one session
         cmd = next_of(node, "command")
         assert cmd["params"]["keys"] is False and cmd["params"]["handle"] == "scene"
@@ -711,10 +712,11 @@ def test_machines_belong_to_their_nodes_workspace(core):
     cx.close()
     device(core["data"], "acme")
     listed = c.get(f"{W}/machines", headers=core["james"]).json()["machines"]
-    assert [m["name"] for m in listed] == [{"value": "studio"}]
+    assert [m["name"] for m in listed] == ["studio"]
     assert c.get("/v1/workspaces/ws_2/machines", headers=acme).json().get("machines", []) == []
-    fp = listed[0]["fingerprint"]
-    assert c.post("/v1/workspaces/ws_2/machines/studio:approve", headers=acme, json={"fingerprint": fp}).status_code == 404
+    fp, studio = listed[0]["fingerprint"], listed[0]["id"]
+    assert c.post(f"/v1/workspaces/ws_2/machines/{studio}:approve", headers=acme,
+                  json={"fingerprint": fp}).status_code == 404
     key, _ = sealed_key()
     with stream(c, core["mac"], NODE):
         r = c.post("/v1/workspaces/ws_2/terminals", headers=acme, json=shell(key))
@@ -843,7 +845,7 @@ def sign(k, fingerprint, **fields):
 
 def add_device(c, headers, name, key, kind="KIND_MOBILE"):
     """CreateDevice: an app registers its device's key."""
-    return c.post("/v1/me/devices", headers=headers, json={"device": {"name": name, "key": key, "kind": kind}})
+    return c.post("/v1/me/devices", headers=headers, json={"device": {"label": name, "key": key, "kind": kind}})
 
 
 def device_fingerprint(c, headers, name, key, kind="KIND_MOBILE") -> str:
@@ -857,18 +859,18 @@ def test_a_device_registers_its_key_and_nodes_list_them(core):
     k, public = device_key()
     r = add_device(c, james, "James's iPhone", public)
     assert r.status_code == 201, r.text
-    d = {**r.json()["device"], "id": r.json()["device"]["id"]["value"]}
+    d = r.json()["device"]
     raw = base64.b64decode(public)
     fp = __import__("hashlib").sha256(raw).hexdigest()[:16].upper()
     assert d["fingerprint"] == "-".join(fp[i:i + 4] for i in range(0, 16, 4)) and d["key"] == public
     assert d["id"].startswith("dev_") and d["current"]
     again = add_device(c, james, "again", public)
-    assert again.json()["existed"] is True and again.json()["device"]["id"]["value"] == d["id"]
+    assert again.json()["existed"] is True and again.json()["device"]["id"] == d["id"]
     assert add_device(c, james, "x", base64.b64encode(b"\x04" + b"1" * 64).decode(), "KIND_DESKTOP"
                       ).status_code == 400                       # not a point on P-256
     admin = make_token(core["data"], "cli", "admin", "human")    # a person's token, not a device's
     assert add_device(c, admin, "x", device_key()[1], "KIND_DESKTOP").status_code == 403
-    assert [x["id"]["value"] for x in c.get("/v1/me/devices", headers=james).json()["devices"]] == [d["id"]]
+    assert [x["id"] for x in c.get("/v1/me/devices", headers=james).json()["devices"]] == [d["id"]]
     listed = c.get("/v1/node/devices", headers=core["mac"]).json()
     assert listed == {"ws": "ws_1", "devices": [{"id": d["id"], "fingerprint": d["fingerprint"], "key": public,
                                                   "name": "James's iPhone", "handle": "james", "kind": "mobile",
@@ -964,7 +966,7 @@ def test_a_signed_answer_is_checked_and_passed_through(core):
     with stream(c, core["mac"], NODE) as node:
         qid = ask(core).json()["id"]
         q = question(core, qid)
-        assert q["machine"] == {"value": "studio"} and q["pane"] == "w1:p2"
+        assert q["machine"]["name"] == "studio" and q["pane"] == "w1:p2"
         asked = {"op": "session.answer", "ws": "ws_1", "machine": "studio", "question": qid, "pane": "w1:p2", "key": "1"}
         url = answer_url(qid)
         r = c.post(url, headers=james, json={"key": "3", "signed": sign(k, fp, **asked)})
@@ -1126,11 +1128,11 @@ def test_your_open_terminals_are_listed_and_close_from_any_device(core):
         eventually(lambda: rows(core, "SELECT closed_at FROM terminals WHERE id = ?", (int(done[5:]),))[0]["closed_at"])
         listed = c.get(TERMS, headers=james)
         assert listed.status_code == 200, listed.text
-        assert [(t["id"]["value"], t["kind"], t["device"]) for t in listed.json()["terminals"]] == [
+        assert [(t["id"], t["kind"], t["device"]) for t in listed.json()["terminals"]] == [
             (a["id"], "KIND_SHELL", {"id": dev["id"], "name": "James's iPhone", "current": True}),
             (b["id"], "KIND_SESSION", {"name": "Mac app"})]
         first = listed.json()["terminals"][0]
-        assert first["machine"] == {"value": "studio"} and first["folder"] == "~/Documents"
+        assert first["machine"]["name"] == "studio" and first["folder"] == "~/Documents"
         assert first["openedAt"] == a["openedAt"]
         assert [t["device"].get("current", False) for t in c.get(TERMS, headers=mac_app).json()["terminals"]] \
             == [False, True]
@@ -1144,7 +1146,7 @@ def test_your_open_terminals_are_listed_and_close_from_any_device(core):
         assert next_of(mac, "term_ctl") == {"t": "term_ctl", "op": "closed", **why}
         for gone in (b["id"], done, "term_999"):
             assert c.delete(f"{TERMS}/{gone}", headers=james).status_code == 404
-        assert [t["id"]["value"] for t in c.get(TERMS, headers=james).json()["terminals"]] == [a["id"]]
+        assert [t["id"] for t in c.get(TERMS, headers=james).json()["terminals"]] == [a["id"]]
     assert rows(core, "SELECT close_reason FROM terminals WHERE id = ?", (int(b["id"][5:]),)) == [
         {"close_reason": "closed from another device"}]
     assert "/v1/workspaces/{workspace}/terminals/{terminal}" in c.get("/v1/openapi.json").json()["paths"]
@@ -1177,7 +1179,7 @@ def test_signing_out_an_app_closes_its_terminals(core):
     with stream(c, core["mac"], NODE) as node:
         tid = terminal(c.post(TERMS, headers=mac_app, json={**SHELL, "sealedKey": key}))["id"]
         next_of(node, "command")
-        app = next(a["id"]["value"] for a in c.get("/v1/me/apps", headers=james).json()["apps"] if a["name"] == "Mac app")
+        app = next(a["id"] for a in c.get("/v1/me/apps", headers=james).json()["apps"] if a["name"] == "Mac app")
         assert c.delete(f"/v1/me/apps/{app}", headers=james).status_code == 200
         assert next_of(node, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "close", "reason": "app signed out"}
     assert rows(core, "SELECT close_reason FROM terminals") == [{"close_reason": "app signed out"}]
