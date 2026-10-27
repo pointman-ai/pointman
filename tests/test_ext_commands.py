@@ -206,7 +206,7 @@ def test_the_menu_lists_it_where_its_installed(tally):
     assert entry() is None                       # on no machine yet
     installed(tally)
     e = entry()
-    assert e["extension"] == "tally" and e["summary"] == "Tally: Counts things."
+    assert e["extension"] == {"id": "tally"} and e["summary"] == "Tally: Counts things."
     assert e["verbs"] == [{"name": "usage", "summary": "How much each counter has used"},
                           {"name": "bump", "summary": "Bump"}]
     assert [a["name"] for a in e["args"]] == ["verb", "by"]          # one machine: no machine argument
