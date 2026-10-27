@@ -334,7 +334,8 @@ pub fn agent_of(row: &Value, catalogue: &[Value]) -> Agent {
     let handle = row["handle"].as_str().unwrap_or_default().to_string();
     let servers = catalogue
         .iter()
-        .filter(|e| e["kind"] == "KIND_MCP" && e["agents"].as_array().is_some_and(|a| a.contains(&row["id"])))
+        // (the agent's own id is a string; a server's agents, references by it)
+        .filter(|e| e["kind"] == "KIND_MCP" && e["agents"].as_array().is_some_and(|a| a.iter().any(|m| m["id"] == row["id"])))
         .filter_map(|e| e["id"].as_str().map(str::to_string))
         .collect();
     let s = |k: &str| row[k].as_str().filter(|v| !v.is_empty()).map(str::to_string);

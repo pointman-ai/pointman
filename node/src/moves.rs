@@ -365,7 +365,7 @@ impl Move {
     fn view(&self, handle: &str) -> SocketAgentMoveStatusAnswer {
         SocketAgentMoveStatusAnswer {
             ok: true,
-            agent: crate::types::pointman::v1::MemberRef { name: handle.into(), ..Default::default() }.into(),
+            agent: crate::members::agent(handle).into(),
             state: self.state.into(),
             new_pane: self.new_pane.clone(),
             why: self.error.clone(),
@@ -498,12 +498,12 @@ impl Moves {
             Some(m) => m.view(handle),
             None => SocketAgentMoveStatusAnswer {
                 ok: true,
-                agent: crate::types::pointman::v1::MemberRef { name: handle.into(), ..Default::default() }.into(),
+                agent: crate::members::agent(handle).into(),
                 state: "none".into(),
                 ..Default::default()
             },
         };
-        v.machine = crate::types::pointman::v1::MachineRef { name: self.machine.clone(), ..Default::default() }.into();
+        v.machine = crate::members::machine().into();
         v
     }
 
@@ -592,7 +592,7 @@ impl Moves {
         if let Some(pane) = self.in_node(&ask.handle).await {
             return Ok(Checked::InNode(SocketAgentMoveInNodeAnswer {
                 ok: true,
-                machine: crate::types::pointman::v1::MachineRef { name: self.machine.clone(), ..Default::default() }.into(),
+                machine: crate::members::machine().into(),
                 state: "in_node".into(),
                 pane,
                 ..Default::default()
@@ -607,7 +607,7 @@ impl Moves {
         };
         Ok(Checked::Plan(SocketAgentMoveCheckAnswer {
             ok: true,
-            machine: crate::types::pointman::v1::MachineRef { name: self.machine.clone(), ..Default::default() }.into(),
+            machine: crate::members::machine().into(),
             session_id: found.session_id,
             folder: plan.folder.to_string_lossy().into_owned(),
             state: state.into(),
@@ -1479,7 +1479,7 @@ mod tests {
             Ask::from_socket(socketwire::read::<SocketAgentMoveRequest>(line).unwrap())
         };
         let a = read(
-            r#"{"op":"agent.move","handle":"spark-triage","session_id":"d8a4de48-cc41-44ab-850e-08769572238c",
+            r#"{"op":"agent.move","agent":{"name":"spark-triage"},"session_id":"d8a4de48-cc41-44ab-850e-08769572238c",
                 "mcp":"board","mcp_servers":["linear"],"model":null}"#,
         );
         assert_eq!(
@@ -1492,12 +1492,12 @@ mod tests {
         );
         // an agent that isn't registered has no settings: nulls are none, as left-out ones are (1018 [9775])
         let a = read(
-            r#"{"op":"agent.move","handle":"boardsmith","session_id":"d8a4de48-cc41-44ab-850e-08769572238c",
+            r#"{"op":"agent.move","agent":{"name":"boardsmith"},"session_id":"d8a4de48-cc41-44ab-850e-08769572238c",
                 "model":null,"mcp":null,"mcp_servers":null,"permissions":null,"mcp_records":null}"#,
         );
         assert!(a.mcp.is_none() && a.mcp_servers.is_empty() && a.permissions.is_empty() && a.mcp_records.is_none());
         // the registry's records pass as core gave them
-        let a = read(r#"{"op":"agent.move","handle":"a","mcp_records":[{"name":"linear","n":5}]}"#);
+        let a = read(r#"{"op":"agent.move","agent":{"name":"a"},"mcp_records":[{"name":"linear","n":5}]}"#);
         assert_eq!(a.mcp_records, Some(json!([{"name": "linear", "n": 5}])));
     }
 }

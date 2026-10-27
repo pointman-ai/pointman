@@ -493,7 +493,14 @@ mod tests {
             };
             match line["op"].as_str().unwrap() {
                 "agent.restart" => {
-                    let named: Vec<String> = serde_json::from_value(line["handles"].clone()).unwrap_or_default();
+                    // the agents asked for by handle (TYPES-20: MemberRefs by name); answered with both halves
+                    let named: Vec<String> = line["agents"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|a| a["name"].as_str().map(str::to_string))
+                        .collect();
+                    let agent = |h: &str| json!({"id": format!("mem_{}", h.len()), "name": h});
                     let mut out: Vec<Value> = self
                         .sessions
                         .iter()
@@ -505,19 +512,19 @@ mod tests {
                                 None => "put away",
                                 _ => "restart",
                             };
-                            json!({"handle": h, "pane": "w1:p1", "state": state, "will": will,
+                            json!({"agent": agent(h), "pane": "w1:p1", "state": state, "will": will,
                                    "current": current == &Some(true)})
                         })
                         .collect();
                     for h in named.iter().filter(|h| !self.sessions.iter().any(|(s, ..)| s == h)) {
-                        out.push(json!({"handle": h, "state": "missing", "will": "none", "why": "no session in this node"}));
+                        out.push(json!({"agent": agent(h), "state": "missing", "will": "none", "why": "no session in this node"}));
                     }
                     Ok(json!({"ok": true, "build": build, "sessions": out}))
                 }
                 "agent.restart.status" => Ok(json!({"ok": true, "build": build, "restarts": [
-                    {"handle": "loupe", "state": "restarted", "pane": "w1H:p1", "at": 1.0},
-                    {"handle": "shipwright", "state": "waiting", "waiting_on": "working"},
-                    {"handle": "scout", "state": "failed", "at": 1.0, "why": "it was ended, and didn't start again (x)"},
+                    {"agent": {"id": "mem_7", "name": "loupe"}, "state": "restarted", "pane": "w1H:p1", "at": 1.0},
+                    {"agent": {"id": "mem_8", "name": "shipwright"}, "state": "waiting", "waiting_on": "working"},
+                    {"agent": {"id": "mem_9", "name": "scout"}, "state": "failed", "at": 1.0, "why": "it was ended, and didn't start again (x)"},
                 ]})),
                 "agent.restart.cancel" => Ok(json!({"ok": true, "cancelled": ["shipwright"]})),
                 other => bail!("no op {other}"),
@@ -550,7 +557,7 @@ mod tests {
              @shipwright    working\n  @scout         idle: put away once it's idle (the node didn't start it), then core \
              starts it at its next post\nDry run: nothing changed.\n"
         );
-        assert_eq!(n.asked.borrow()[0], json!({"op": "agent.restart", "handles": [], "dry_run": true, "outdated": false}));
+        assert_eq!(n.asked.borrow()[0], json!({"op": "agent.restart", "agents": [], "dry_run": true, "outdated": false}));
         let (r, said) = run_restart(&restarting(&[]), &n);
         assert!(r.is_ok());
         assert!(said.starts_with("Restarting 3 sessions when each is next idle: its conversation resumed in its pane"), "{said}");
@@ -573,7 +580,7 @@ mod tests {
         let names = ["@Loupe".to_string(), "ghost".to_string()];
         let (r, said) = run_restart(&restarting(&names), &n);
         assert!(r.is_ok(), "{said}");
-        assert_eq!(n.asked.borrow()[0]["handles"], json!(["loupe", "ghost"]));
+        assert_eq!(n.asked.borrow()[0]["agents"], json!([{"name": "loupe"}, {"name": "ghost"}]));
         assert!(said.starts_with("@ghost has no session in this node.\nRestarting 1 session when"), "{said}");
         assert!(said.contains("  @loupe         idle: now\n") && !said.contains("shipwright"), "{said}");
         // nothing to restart among those named: the command fails

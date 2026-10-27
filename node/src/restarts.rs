@@ -50,7 +50,7 @@ struct Restart {
 impl Restart {
     fn view(&self, handle: &str) -> SocketRestartState {
         SocketRestartState {
-            agent: crate::types::pointman::v1::MemberRef { name: handle.into(), ..Default::default() }.into(),
+            agent: crate::members::agent(handle).into(),
             state: self.state.into(),
             waiting_on: self.waiting_on.clone(),
             pane: self.pane.clone(),
@@ -182,7 +182,7 @@ impl Restarts {
                 ("restart", None)
             };
             out.push(SocketRestartPlan {
-                agent: crate::types::pointman::v1::MemberRef { name: v.handle.clone(), ..Default::default() }.into(),
+                agent: crate::members::agent(&v.handle).into(),
                 pane: Some(v.pane.clone()),
                 state: v.state.as_str().into(),
                 will: will.into(),
@@ -196,7 +196,7 @@ impl Restarts {
         }
         for h in handles.iter().filter(|h| !views.iter().any(|v| &v.handle == *h)) {
             out.push(SocketRestartPlan {
-                agent: crate::types::pointman::v1::MemberRef { name: h.clone(), ..Default::default() }.into(),
+                agent: crate::members::agent(h).into(),
                 state: "missing".into(),
                 will: "none".into(),
                 why: Some("no session in this node".into()),

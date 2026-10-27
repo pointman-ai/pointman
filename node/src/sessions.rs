@@ -642,7 +642,8 @@ impl Sessions {
             .await?
             .into_iter()
             .map(|v| SocketSessionSummary {
-                agent: crate::types::pointman::v1::MemberRef { name: v.handle, ..Default::default() }.into(),
+                // (unset for a session no registered agent has: never a reference with half of it)
+                agent: crate::members::agent(&v.handle).into(),
                 pane: v.pane,
                 state: v.state.as_str().into(),
                 since: v.since,

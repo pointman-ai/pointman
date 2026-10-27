@@ -310,7 +310,7 @@ mod tests {
         };
         assert_eq!(jobparams::value(&r), job["result"]);
         // params of the wrong type fail the job, saying which
-        let bad = Command { params: json!({"name": 7}), ..cmd };
+        let bad = Command { params: json!({"secret": 7}), ..cmd };
         let out = f.reveals.perform(&bad).await;
         assert_eq!(out.status, "failed");
         assert!(out.message.starts_with("SecretRevealParams: "), "{}", out.message);

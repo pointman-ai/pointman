@@ -160,11 +160,15 @@ fn add(a: &AskArgs, wait: Duration) -> Result<()> {
     }
 }
 
-/// Who decided a request (GetPermission's answer), by handle from its `linked` members.
+/// Who decided a request (GetPermission's answer), by handle: its reference's name (TYPES-20), else its `linked`
+/// member's.
 fn decided_by(got: &Value) -> Option<&str> {
-    let id = &got["permission"]["decidedBy"];
+    let by = &got["permission"]["decidedBy"];
+    if let Some(name) = by["name"].as_str().filter(|n| !n.is_empty()) {
+        return Some(name);
+    }
     let members = got["linked"]["members"].as_array()?;
-    members.iter().find(|m| !id.is_null() && m["id"] == *id)?["handle"].as_str()
+    members.iter().find(|m| by["id"].is_string() && m["id"] == by["id"])?["handle"].as_str()
 }
 
 fn remove(rule: &str, list: &str, thread: Option<&str>) -> Result<()> {

@@ -1402,7 +1402,7 @@ impl Waker {
                 let session_id = known.get(handle)?;
                 let last = latest.get(handle);
                 Some(AgentSessionOnMachine {
-                    agent: wire::member(handle).into(),
+                    agent: crate::members::agent(handle).into(),
                     client: last.map(|l| l.client.clone()),
                     session_id: session_id.clone(),
                     thread: last.map(|l| l.thread).filter(|t| *t != 0).map(|t| wire::thread_id(t as i64)).into(),
@@ -3588,7 +3588,7 @@ mod tests {
         }
         let out = waker.perform(&Command { machine: Some("laptop".into()), ..cmd("agent.stop") }).await;
         assert_eq!(out.message, "this command is for machine laptop; this node is on studio");
-        let out = waker.perform(&Command { params: json!({"handle": 7}), ..cmd("agent.stop") }).await;
+        let out = waker.perform(&Command { params: json!({"agent": 7}), ..cmd("agent.stop") }).await;
         assert_eq!(out.status, "failed");
         assert!(out.message.starts_with("agent.stop's params: AgentStopParams: "), "{}", out.message);
         let mut bad = crate::jobs::fixture_params("agent.wake");

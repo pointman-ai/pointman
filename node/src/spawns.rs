@@ -427,7 +427,7 @@ mod tests {
         let out = s.perform(&job("rename_agent")).await;
         assert_eq!((out.status, out.message.as_str()), ("done", "no @typesjob on this node"));
         // a handle that isn't text isn't the kind's
-        let bad = Command { params: serde_json::json!({"handle": 7}), ..job("despawn") };
+        let bad = Command { params: serde_json::json!({"agent": 7}), ..job("despawn") };
         let message = s.perform(&bad).await.message;
         assert!(message.starts_with("despawn's params: DespawnParams: "), "{message}");
         std::fs::remove_dir_all(&d).ok();

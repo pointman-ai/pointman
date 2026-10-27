@@ -2834,7 +2834,7 @@ for line in sys.stdin:
         // Removing the override later must not relabel an already-created development host.
         std::fs::remove_file(dev.join("extension.toml")).unwrap();
         assert_eq!(x.root_for("demo").unwrap(), released);
-        let call = wire::call("secret.get", json!({"name": "MIXPANEL_SA_SECRET"})).unwrap().unwrap();
+        let call = wire::call("secret.get", json!({"secret": {"name": "MIXPANEL_SA_SECRET"}})).unwrap().unwrap();
         let error = x.answer(&host.manifest, call).await.err().expect("development read refused before core");
         assert!(error.contains("development copy") && error.contains("install a released version"), "{error}");
         assert!(x.make("demo", &released).unwrap().manifest.installed_release);

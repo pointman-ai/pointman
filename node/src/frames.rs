@@ -1776,7 +1776,7 @@ mod tests {
         later["command"]["priority"] = json!("PRIORITY_HIGH");
         assert_eq!(frame_of(&later), frame_of(&c["typed"]));
         // an enum value too, with the rest of the frame kept (TYPES-22)
-        let f = read(r#"{"paneCtl":{"id":{"value":"pane_12"},"opened":{"format":"PANE_FORMAT_HOLOGRAM","title":"T","glow":1}}}"#)
+        let f = read(r#"{"paneCtl":{"pane":{"id":"pane_12"},"opened":{"format":"PANE_FORMAT_HOLOGRAM","title":"T","glow":1}}}"#)
             .expect("it reads");
         let Some(frame::Kind::PaneCtl(p)) = f.kind else { panic!("a pane_ctl: {f:?}") };
         let Some(pane_ctl_frame::Op::Opened(o)) = p.op.as_ref() else { panic!("opened: {p:?}") };

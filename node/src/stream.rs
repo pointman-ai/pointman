@@ -591,6 +591,7 @@ impl Stream {
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
         self.attach(tx, said);
         *welcomed = true;
+        crate::members::welcomed(None);
         info!(
             "connected to core {} as {} (machine {}, core {}, protocol {}, ping {:?}) in {:.0} ms",
             link.url,
@@ -719,6 +720,7 @@ impl Stream {
             }
             K::Command(c) => match frames::command_of(c) {
                 Some(cmd) => {
+                    crate::members::learn(&cmd.params);
                     let _ = orders.send(Order::Run(cmd));
                 }
                 None => warn!("a command whose id ({}) isn't a job's", c.id),
@@ -1064,7 +1066,7 @@ mod tests {
         let (ctx, mut crx) = mpsc::unbounded_channel();
         s.on_frame(
             r#"{"command": {"id": "job_412", "kind": "node_ping", "params": {"nodePing": {"delayMs": "1.500s"}},
-                "machine": {"name": "studio"}, "createdAt": "2026-10-24T05:02:00.250Z", "createdBy": {"handle": "scene"}}}"#,
+                "machine": {"name": "studio"}, "createdAt": "2026-10-24T05:02:00.250Z", "createdBy": {"id": "mem_3", "name": "scene"}}}"#,
             &ctx,
         );
         let Ok(Order::Run(c)) = crx.try_recv() else { panic!("a command") };
@@ -1116,7 +1118,7 @@ mod tests {
     fn terminal_frames_go_to_the_terminals_as_todays_and_out_as_frames() {
         let s = Stream::with_wait(Duration::from_secs(1), Offer::default());
         let (ctx, mut crx) = mpsc::unbounded_channel();
-        let term = r#"{"term": {"id": "term_1", "seq": "3", "data": "AA=="}}"#;
+        let term = r#"{"term": {"terminal": {"id": "term_1"}, "seq": "3", "data": "AA=="}}"#;
         // nobody takes them yet: dropped, never read as a command
         s.on_frame(term, &ctx);
         let (ttx, mut trx) = mpsc::unbounded_channel();
@@ -1136,7 +1138,7 @@ mod tests {
         s.attach(tx, 0);
         assert!(s.send_frame(today.into()));
         let sent = rx.try_recv().unwrap();
-        assert_eq!(sent, r#"{"term":{"id":{"value":"term_1"},"seq":"3","data":"AA=="}}"#);
+        assert_eq!(sent, r#"{"term":{"terminal":{"id":"term_1"},"seq":"3","data":"AA=="}}"#);
         assert_eq!(s.backlog(), sent.len());
         // one that isn't a frame (no data), or is too big, isn't sent
         assert!(!s.send_frame(r#"{"t":"term","id":"term_1","seq":4}"#.into()));

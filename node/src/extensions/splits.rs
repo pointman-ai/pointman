@@ -373,7 +373,7 @@ mod tests {
         let frames: Vec<i64> =
             p.parts.iter().flat_map(|x| frames_of(x.frames.as_deref().unwrap_or_default())).collect();
         assert_eq!(frames.len(), 40);
-        let on = |x: &crate::types::pointman::v1::render_join_params::Part| json!({"machine": x.machine, "frames": x.frames, "folder": x.folder.as_option()});
+        let on = |x: &crate::types::pointman::v1::render_join_params::Part| json!({"machine": x.machine.name, "frames": x.frames, "folder": x.folder.as_option()});
         assert_eq!(on(&p.parts[0]), json!({"machine": "studio", "frames": "1-20", "folder": "/tmp/render-1"}));
         assert_eq!(on(&p.parts[1]), json!({"machine": "nixos", "frames": "21-40", "folder": null}));
         assert!(p.parts.iter().all(|x| x.url.as_deref().is_some_and(|u| u.starts_with("/media/"))));

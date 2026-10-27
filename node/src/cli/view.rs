@@ -143,7 +143,9 @@ impl Machine {
     /// One of ListNodes' nodes, its sessions' agents by handle from the answer's `linked` members.
     pub fn from(n: &Value, linked: &Value) -> Machine {
         let stream = n["via"] == "VIA_STREAM";
-        let handle = |agent: &Value| match list(&linked["members"]).iter().find(|m| m["id"] == *agent) {
+        // a session's agent: its reference's name (TYPES-20), else its linked member's handle, else its id
+        let handle = |agent: &Value| match list(&linked["members"]).iter().find(|m| m["id"] == agent["id"]) {
+            _ if agent["name"].as_str().is_some_and(|n| !n.is_empty()) => text(&agent["name"]),
             Some(m) => text(&m["handle"]),
             None => text(&agent["id"]),
         };

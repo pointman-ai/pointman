@@ -1441,7 +1441,7 @@ mod tests {
         assert_eq!(out.status, "done", "{}", out.message);
         assert_eq!(
             r.engine.asked.lock().unwrap().last().unwrap(),
-            &("engine.invite".to_string(), json!({"call": "call_7", "agents": [{"name": "design"}]}))
+            &("engine.invite".to_string(), json!({"call": "call_7", "agents": ["design"]}))
         );
 
         // call.show: every device shows it under whoever showed it

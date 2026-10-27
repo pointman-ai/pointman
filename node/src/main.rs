@@ -47,6 +47,7 @@ mod logs;
 mod lookups;
 mod mcp_bridge;
 mod mcp_records;
+mod members; // TYPES-20: agents' member ids and this machine's, for answers that give both halves
 mod media;
 mod moveoffer;
 mod moves;
@@ -1156,6 +1157,7 @@ async fn run(a: RunArgs) -> Result<()> {
     sessions.adopt().await;
 
     let stream = stream::Stream::new(offer);
+    members::serve(std::sync::Arc::new(calls::StreamCore(stream.clone())));
     if matches!(iroh_mode, irohpaths::Mode::Relays(_)) {
         // its endpoint registered with core for this machine, so our relays let it through, now and every 6 h
         match irohpaths::key(&irohpaths::key_file()) {

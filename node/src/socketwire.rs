@@ -494,14 +494,26 @@ mod tests {
     // ------------------------------------------------------------------------------------------------------------
     // The 21 ops and 2 lines as today's socket sends them, byte for byte (what the `json!` they replaced wrote).
 
-    /// An agent by handle, as the socket names one (TYPES-20).
-    fn agent(handle: &str) -> buffa::MessageField<crate::types::pointman::v1::MemberRef, buffa::Inline<crate::types::pointman::v1::MemberRef>> {
+    type Field<T> = buffa::MessageField<T, buffa::Inline<T>>;
+
+    /// An agent as an answer names it: both halves (TYPES-20; ids as core gives them).
+    fn agent(handle: &str) -> Field<crate::types::pointman::v1::MemberRef> {
+        let id = match handle {
+            "scene" => "mem_3",
+            "loupe" => "mem_7",
+            _ => "mem_9",
+        };
+        crate::types::pointman::v1::MemberRef { id: id.into(), name: handle.into(), ..Default::default() }.into()
+    }
+
+    /// An agent as the CLI asks for one: by its handle.
+    fn by_name(handle: &str) -> Field<crate::types::pointman::v1::MemberRef> {
         crate::types::pointman::v1::MemberRef { name: handle.into(), ..Default::default() }.into()
     }
 
-    /// A machine by name.
-    fn machine(name: &str) -> buffa::MessageField<crate::types::pointman::v1::MachineRef, buffa::Inline<crate::types::pointman::v1::MachineRef>> {
-        crate::types::pointman::v1::MachineRef { name: name.into(), ..Default::default() }.into()
+    /// A machine as an answer names it: both halves.
+    fn machine(name: &str) -> Field<crate::types::pointman::v1::MachineRef> {
+        crate::types::pointman::v1::MachineRef { id: "machine_2".into(), name: name.into(), ..Default::default() }.into()
     }
 
     fn s(v: &str) -> String {
@@ -653,7 +665,7 @@ mod tests {
         };
         assert_eq!(
             text(answer(&a, &[])),
-            r#"{"ok":true,"sessions":[{"handle":"scene","pane":"p1","state":"idle","since":1761000000.5}]}"#
+            r#"{"ok":true,"sessions":[{"agent":{"id":"mem_3","name":"scene"},"pane":"p1","state":"idle","since":1761000000.5}]}"#
         );
         let a = SocketSessionListAnswer { ok: true, ..Default::default() };
         assert_eq!(text(answer(&a, &[])), r#"{"ok":true,"sessions":[]}"#);
@@ -704,7 +716,7 @@ mod tests {
             pane: s("p1"),
             ..Default::default()
         };
-        assert_eq!(text(answer(&a, &[])), r#"{"ok":true,"machine":"studio","state":"in_node","pane":"p1"}"#);
+        assert_eq!(text(answer(&a, &[])), r#"{"ok":true,"machine":{"id":"machine_2","name":"studio"},"state":"in_node","pane":"p1"}"#);
         let a = SocketAgentMoveCheckAnswer {
             ok: true,
             machine: machine("studio"),
@@ -718,7 +730,7 @@ mod tests {
         };
         assert_eq!(
             text(answer(&a, &["pid"])),
-            r#"{"ok":true,"machine":"studio","session_id":"d8a4de48-cc41-44ab-850e-08769572238c","folder":"/Users/x/scene","state":"suspended","pid":4242,"servers":["pointman"],"left_out":[]}"#
+            r#"{"ok":true,"machine":{"id":"machine_2","name":"studio"},"session_id":"d8a4de48-cc41-44ab-850e-08769572238c","folder":"/Users/x/scene","state":"suspended","pid":4242,"servers":["pointman"],"left_out":[]}"#
         );
         let a = SocketAgentMoveCheckAnswer { state: s("closed"), ..a };
         assert!(text(answer(&SocketAgentMoveCheckAnswer { pid: None, ..a }, &["pid"])).contains(r#""pid":null"#));
@@ -733,7 +745,7 @@ mod tests {
         };
         assert_eq!(
             text(answer(&a, &["new_pane", "why"])),
-            r#"{"ok":true,"handle":"scene","state":"moving","new_pane":null,"why":null,"steps":[{"at":1761000000.25,"text":"found it"}],"machine":"studio"}"#
+            r#"{"ok":true,"agent":{"id":"mem_3","name":"scene"},"state":"moving","new_pane":null,"why":null,"steps":[{"at":1761000000.25,"text":"found it"}],"machine":{"id":"machine_2","name":"studio"}}"#
         );
         let none = SocketAgentMoveStatusAnswer {
             ok: true,
@@ -744,7 +756,7 @@ mod tests {
         };
         assert_eq!(
             text(answer(&none, &[])),
-            r#"{"ok":true,"handle":"scene","state":"none","steps":[],"machine":"studio"}"#
+            r#"{"ok":true,"agent":{"id":"mem_3","name":"scene"},"state":"none","steps":[],"machine":{"id":"machine_2","name":"studio"}}"#
         );
         let a = SocketAgentMoveCancelAnswer { ok: true, cancelled: true, state: s("waiting"), ..Default::default() };
         assert_eq!(text(answer(&a, &[])), r#"{"ok":true,"cancelled":true,"state":"waiting"}"#);
@@ -777,7 +789,7 @@ mod tests {
         };
         assert_eq!(
             text(answer(&a, &["pane", "why"])),
-            r#"{"ok":true,"build":"abc","dry_run":true,"sessions":[{"handle":"loupe","pane":"p1","state":"idle","will":"restart","why":null,"current":false},{"handle":"gone","pane":null,"state":"missing","will":"none","why":"no session in this node","current":false}]}"#
+            r#"{"ok":true,"build":"abc","dry_run":true,"sessions":[{"agent":{"id":"mem_7","name":"loupe"},"pane":"p1","state":"idle","will":"restart","why":null,"current":false},{"agent":{"id":"mem_9","name":"gone"},"pane":null,"state":"missing","will":"none","why":"no session in this node","current":false}]}"#
         );
         let a = SocketAgentRestartStatusAnswer {
             ok: true,
@@ -793,7 +805,7 @@ mod tests {
         };
         assert_eq!(
             text(answer(&a, &["waiting_on", "pane", "why", "at"])),
-            r#"{"ok":true,"build":"abc","restarts":[{"handle":"loupe","state":"waiting","waiting_on":"working","pane":null,"why":null,"asked":1761000000.5,"at":null}]}"#
+            r#"{"ok":true,"build":"abc","restarts":[{"agent":{"id":"mem_7","name":"loupe"},"state":"waiting","waiting_on":"working","pane":null,"why":null,"asked":1761000000.5,"at":null}]}"#
         );
         let a = SocketAgentRestartCancelAnswer { ok: true, cancelled: vec![s("loupe")], ..Default::default() };
         assert_eq!(text(answer(&a, &[])), r#"{"ok":true,"cancelled":["loupe"]}"#);
@@ -844,7 +856,7 @@ mod tests {
         };
         let _ = sent;
         let move_ask = SocketAgentMoveRequest {
-            agent: agent("scene"),
+            agent: by_name("scene"),
             session_id: Some(s("d8a4de48-cc41-44ab-850e-08769572238c")),
             mcp_servers: vec![s("linear")],
             fresh: Some(true),
@@ -853,12 +865,12 @@ mod tests {
         };
         assert_eq!(
             text(request(Some("agent.move"), None, &move_ask)),
-            r#"{"op":"agent.move","handle":"scene","session_id":"d8a4de48-cc41-44ab-850e-08769572238c","mcp_servers":["linear"],"fresh":true,"folder":"/w"}"#
+            r#"{"op":"agent.move","agent":{"name":"scene"},"session_id":"d8a4de48-cc41-44ab-850e-08769572238c","mcp_servers":["linear"],"fresh":true,"folder":"/w"}"#
         );
-        let named = SocketHandleRequest { agent: agent("scene"), ..Default::default() };
+        let named = SocketHandleRequest { agent: by_name("scene"), ..Default::default() };
         assert_eq!(
             text(request(Some("agent.move.status"), None, &named)),
-            r#"{"op":"agent.move.status","handle":"scene"}"#
+            r#"{"op":"agent.move.status","agent":{"name":"scene"}}"#
         );
         let r = SocketAgentRestartRequest {
             agents: vec![crate::types::pointman::v1::MemberRef { name: "a".into(), ..Default::default() }],
@@ -868,12 +880,12 @@ mod tests {
         };
         assert_eq!(
             text(request(Some("agent.restart"), None, &r)),
-            r#"{"op":"agent.restart","handles":["a"],"dry_run":false,"outdated":true}"#
+            r#"{"op":"agent.restart","agents":[{"name":"a"}],"dry_run":false,"outdated":true}"#
         );
         let r = SocketAgentRestartCancelRequest { agents: vec![crate::types::pointman::v1::MemberRef { name: "a".into(), ..Default::default() }], ..Default::default() };
         assert_eq!(
             text(request(Some("agent.restart.cancel"), None, &r)),
-            r#"{"op":"agent.restart.cancel","handles":["a"]}"#
+            r#"{"op":"agent.restart.cancel","agents":[{"name":"a"}]}"#
         );
         assert_eq!(
             text(request(Some("agent.restart.status"), None, &SocketEmptyRequest::default())),

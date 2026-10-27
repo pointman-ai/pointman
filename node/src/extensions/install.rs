@@ -225,7 +225,7 @@ mod tests {
         // no want: the range it kept to before
         let rota = crate::jobs::wire("extension.install", &json!({"id": "rota", "want": null}));
         assert_eq!(manage_params("extension.install", &rota).unwrap().1, None);
-        let e = manage_params("extension.install", &json!({"id": ["rota"]})).unwrap_err();
+        let e = manage_params("extension.install", &json!({"extension": ["rota"]})).unwrap_err();
         assert!(e.starts_with("ExtensionInstallParams: "), "{e}");
     }
 }
