@@ -27,7 +27,7 @@ from google.protobuf import json_format, message
 from jsonschema import Draft202012Validator
 
 from pointman.extension.v1 import protocol_pb2 as pb
-from pointman.v1 import ids_pb2
+from pointman.v1 import refs_pb2
 
 from ..typed.jsonout import as_json
 from .manifest import Manifest, load
@@ -194,7 +194,7 @@ class ExtensionHost:
         self._proc = proc
         self._reader = threading.Thread(target=self._read, args=(proc,), name=f"ext-{self.id}-read", daemon=True)
         self._reader.start()
-        req = pb.InitializeRequest(protocol=PROTOCOL, node=self.node, machine=ids_pb2.MachineId(value=self.machine),
+        req = pb.InitializeRequest(protocol=PROTOCOL, node=self.node, machine=refs_pb2.MachineRef(name=self.machine),
                                    work_dir=str(self.work_dir), state_dir=str(self.state_dir), roots=self.roots)
         req.settings.update(self.settings)
         info = self._request(req, timeout=20)

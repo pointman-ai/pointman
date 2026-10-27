@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from starlette.routing import Mount
 
-from pointman.v1 import approvals_pb2, approvals_service_pb2 as svc, ids_pb2
+from pointman.v1 import approvals_pb2, approvals_service_pb2 as svc, refs_pb2
 
 from ..server.v1 import approvals as v1_approvals
 from ..server.v1.common import encode
@@ -35,8 +35,8 @@ def need_pb(n: dict) -> A.Need:
 
 def approval_pb(a, x: Call) -> approvals_pb2.Approval:
     """Today's ApprovalOut as an Approval. Its person is the caller: core shows a card to its person only."""
-    out = A(id=ids_pb2.ApprovalId(value=a.id), kind=enum(A.Kind, a.kind),
-            person=ids_pb2.MemberId(value=encode("member", x.p.member_id)), machine=a.machine, asked_by=a.asked_by,
+    out = A(id=a.id, kind=enum(A.Kind, a.kind),
+            person=refs_pb2.MemberRef(id=encode("member", x.p.member_id)), machine=a.machine, asked_by=a.asked_by,
             command=a.command, summary=a.summary, routes=[A.Route(method=r.method, path=r.path) for r in a.routes],
             limit=a.limit, request_sha256=a.request_sha256, state=enum(A.State, a.state),
             created_at=stamp(a.created_at), expires_at=stamp(a.expires_at))
@@ -58,7 +58,7 @@ def approval_pb(a, x: Call) -> approvals_pb2.Approval:
         out.setup.CopyFrom(A.Setup(profile=s["profile"], version=s["version"], agent=s["agent"],
                                    needs=[need_pb(n) for n in s.get("needs") or []], rules=s.get("rules") or [],
                                    capabilities=s.get("capabilities") or []))
-        out.setup.machine.value = s["machine"]
+        out.setup.machine.name = s["machine"]
     if a.upgrade is not None:
         u, added = a.upgrade, a.upgrade.get("added") or {}
         out.upgrade.CopyFrom(A.Upgrade(profile=u["profile"], from_version=u["from"], to_version=u["to"],
@@ -88,19 +88,19 @@ def ListApprovals(req: svc.ListApprovalsRequest, x: Call) -> svc.ListApprovalsRe
 
 
 def GetApproval(req: svc.GetApprovalRequest, x: Call) -> svc.GetApprovalResponse:
-    a = v1_approvals.get_approval(req.approval.value, w=x.w, p=x.p, c=x.c)
+    a = v1_approvals.get_approval(req.approval.id, w=x.w, p=x.p, c=x.c)
     return with_linked(x, svc.GetApprovalResponse(approval=approval_pb(a, x)))
 
 
 async def ApproveApproval(req: svc.ApproveApprovalRequest, x: Call) -> svc.ApproveApprovalResponse:
     body = ApprovalSigned(signed=Signed(device=req.signed.device, payload=req.signed.payload,
                                         signature=req.signed.signature))
-    a = await v1_approvals.approve(req.approval.value, body, v1_request(x), w=x.w, p=x.p)
+    a = await v1_approvals.approve(req.approval.id, body, v1_request(x), w=x.w, p=x.p)
     return with_linked(x, svc.ApproveApprovalResponse(approval=approval_pb(a, x)))
 
 
 def DenyApproval(req: svc.DenyApprovalRequest, x: Call) -> svc.DenyApprovalResponse:
-    a = v1_approvals.deny(req.approval.value, w=x.w, p=x.p, c=x.c)
+    a = v1_approvals.deny(req.approval.id, w=x.w, p=x.p, c=x.c)
     return with_linked(x, svc.DenyApprovalResponse(approval=approval_pb(a, x)))
 
 

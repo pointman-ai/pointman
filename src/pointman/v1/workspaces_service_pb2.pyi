@@ -2,8 +2,8 @@ from buf.validate import validate_pb2 as _validate_pb2
 from google.protobuf import field_mask_pb2 as _field_mask_pb2
 from pointman.v1 import common_pb2 as _common_pb2
 from pointman.v1 import conversations_pb2 as _conversations_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from pointman.v1 import workspaces_pb2 as _workspaces_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
@@ -30,8 +30,8 @@ class ListWorkspacesResponse(_message.Message):
 class GetWorkspaceRequest(_message.Message):
     __slots__ = ("workspace",)
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ...) -> None: ...
 
 class GetWorkspaceResponse(_message.Message):
     __slots__ = ("workspace",)
@@ -44,10 +44,10 @@ class UpdateWorkspaceRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     CHANGES_FIELD_NUMBER: _ClassVar[int]
     UPDATE_MASK_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     changes: _conversations_pb2.Workspace
     update_mask: _field_mask_pb2.FieldMask
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., changes: _Optional[_Union[_conversations_pb2.Workspace, _Mapping]] = ..., update_mask: _Optional[_Union[_field_mask_pb2.FieldMask, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., changes: _Optional[_Union[_conversations_pb2.Workspace, _Mapping]] = ..., update_mask: _Optional[_Union[_field_mask_pb2.FieldMask, _Mapping]] = ...) -> None: ...
 
 class UpdateWorkspaceResponse(_message.Message):
     __slots__ = ("workspace",)
@@ -58,8 +58,8 @@ class UpdateWorkspaceResponse(_message.Message):
 class GetWorkspaceStatusRequest(_message.Message):
     __slots__ = ("workspace",)
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ...) -> None: ...
 
 class GetWorkspaceStatusResponse(_message.Message):
     __slots__ = ("workspace_status",)
@@ -72,10 +72,10 @@ class ListApiCallsRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     DAYS_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     days: int
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., days: _Optional[int] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., days: _Optional[int] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListApiCallsResponse(_message.Message):
     __slots__ = ("api_calls", "page")
@@ -89,9 +89,9 @@ class ListAuditEventsRequest(_message.Message):
     __slots__ = ("workspace", "page")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListAuditEventsResponse(_message.Message):
     __slots__ = ("audit_events", "linked", "page")

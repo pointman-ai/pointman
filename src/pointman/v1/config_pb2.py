@@ -26,10 +26,10 @@ from google.api import field_behavior_pb2 as google_dot_api_dot_field__behavior_
 from google.api import resource_pb2 as google_dot_api_dot_resource__pb2
 from google.protobuf import struct_pb2 as google_dot_protobuf_dot_struct__pb2
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x18pointman/v1/config.proto\x12\x0bpointman.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15pointman/v1/ids.proto\"\xb5\x07\n\x06\x43onfig\x12\x15\n\x07version\x18\x01 \x01(\x05\x42\x04\xe2\x41\x01\x03\x12\x19\n\x06\x64\x65vice\x18\x02 \x01(\tB\x04\xe2\x41\x01\x03H\x00\x88\x01\x01\x12/\n\x06values\x18\x03 \x03(\x0b\x32\x1f.pointman.v1.Config.ValuesEntry\x12\x37\n\x07sources\x18\x04 \x03(\x0b\x32 .pointman.v1.Config.SourcesEntryB\x04\xe2\x41\x01\x03\x12)\n\x06groups\x18\x05 \x03(\x0b\x32\x19.pointman.v1.Config.Group\x12\x34\n\nupdated_at\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03\x12\x34\n\nupdated_by\x18\x07 \x01(\x0b\x32\x15.pointman.v1.MemberIdB\x04\xe2\x41\x01\x03H\x01\x88\x01\x01\x12/\n\x06layers\x18\x08 \x03(\x0b\x32\x19.pointman.v1.Config.LayerB\x04\xe2\x41\x01\x03\x12\x31\n\x07\x64\x65vices\x18\t \x03(\x0b\x32\x1a.pointman.v1.Config.DeviceB\x04\xe2\x41\x01\x03\x1a\x45\n\x0bValuesEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12%\n\x05value\x18\x02 \x01(\x0b\x32\x16.google.protobuf.Value:\x02\x38\x01\x1a.\n\x0cSourcesEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\x1a&\n\x05Group\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\x0f\n\x07\x64\x65vices\x18\x02 \x03(\t\x1a\x9d\x01\n\x05Layer\x12\x0f\n\x02on\x18\x01 \x01(\tH\x00\x88\x01\x01\x12\x35\n\x06values\x18\x02 \x03(\x0b\x32%.pointman.v1.Config.Layer.ValuesEntry\x1a\x45\n\x0bValuesEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12%\n\x05value\x18\x02 \x01(\x0b\x32\x16.google.protobuf.Value:\x02\x38\x01\x42\x05\n\x03_on\x1a\x86\x01\n\x06\x44\x65vice\x12\x0c\n\x04name\x18\x01 \x01(\t\x12-\n\x04kind\x18\x02 \x01(\x0e\x32\x1f.pointman.v1.Config.Device.Kind\"?\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\x0f\n\x0bKIND_MOBILE\x10\x01\x12\x10\n\x0cKIND_DESKTOP\x10\x02:2\xea\x41/\n\x12pointman.ai/Config\x12\tme/config*\x06\x63onfig2\x06\x63onfigB\t\n\x07_deviceB\r\n\x0b_updated_byb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x18pointman/v1/config.proto\x12\x0bpointman.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x19google/api/resource.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x16pointman/v1/refs.proto\"\xe6\x07\n\x06\x43onfig\x12\x15\n\x07version\x18\x01 \x01(\x05\x42\x04\xe2\x41\x01\x03\x12\x31\n\x06\x64\x65vice\x18\x02 \x01(\x0b\x32\x16.pointman.v1.DeviceRefB\x04\xe2\x41\x01\x03H\x00\x88\x01\x01\x12/\n\x06values\x18\x03 \x03(\x0b\x32\x1f.pointman.v1.Config.ValuesEntry\x12\x37\n\x07sources\x18\x04 \x03(\x0b\x32 .pointman.v1.Config.SourcesEntryB\x04\xe2\x41\x01\x03\x12)\n\x06groups\x18\x05 \x03(\x0b\x32\x19.pointman.v1.Config.Group\x12\x34\n\nupdated_at\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampB\x04\xe2\x41\x01\x03\x12\x35\n\nupdated_by\x18\x07 \x01(\x0b\x32\x16.pointman.v1.MemberRefB\x04\xe2\x41\x01\x03H\x01\x88\x01\x01\x12/\n\x06layers\x18\x08 \x03(\x0b\x32\x19.pointman.v1.Config.LayerB\x04\xe2\x41\x01\x03\x12\x31\n\x07\x64\x65vices\x18\t \x03(\x0b\x32\x1a.pointman.v1.Config.DeviceB\x04\xe2\x41\x01\x03\x1a\x45\n\x0bValuesEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12%\n\x05value\x18\x02 \x01(\x0b\x32\x16.google.protobuf.Value:\x02\x38\x01\x1a.\n\x0cSourcesEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\x1a>\n\x05Group\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\'\n\x07\x64\x65vices\x18\x02 \x03(\x0b\x32\x16.pointman.v1.DeviceRef\x1a\x9d\x01\n\x05Layer\x12\x0f\n\x02on\x18\x01 \x01(\tH\x00\x88\x01\x01\x12\x35\n\x06values\x18\x02 \x03(\x0b\x32%.pointman.v1.Config.Layer.ValuesEntry\x1a\x45\n\x0bValuesEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12%\n\x05value\x18\x02 \x01(\x0b\x32\x16.google.protobuf.Value:\x02\x38\x01\x42\x05\n\x03_on\x1a\x86\x01\n\x06\x44\x65vice\x12\x0c\n\x04name\x18\x01 \x01(\t\x12-\n\x04kind\x18\x02 \x01(\x0e\x32\x1f.pointman.v1.Config.Device.Kind\"?\n\x04Kind\x12\x14\n\x10KIND_UNSPECIFIED\x10\x00\x12\x0f\n\x0bKIND_MOBILE\x10\x01\x12\x10\n\x0cKIND_DESKTOP\x10\x02:2\xea\x41/\n\x12pointman.ai/Config\x12\tme/config*\x06\x63onfig2\x06\x63onfigB\t\n\x07_deviceB\r\n\x0b_updated_byb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -58,20 +58,20 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_CONFIG'].fields_by_name['devices']._serialized_options = b'\342A\001\003'
   _globals['_CONFIG']._loaded_options = None
   _globals['_CONFIG']._serialized_options = b'\352A/\n\022pointman.ai/Config\022\tme/config*\006config2\006config'
-  _globals['_CONFIG']._serialized_start=188
-  _globals['_CONFIG']._serialized_end=1137
-  _globals['_CONFIG_VALUESENTRY']._serialized_start=605
-  _globals['_CONFIG_VALUESENTRY']._serialized_end=674
-  _globals['_CONFIG_SOURCESENTRY']._serialized_start=676
-  _globals['_CONFIG_SOURCESENTRY']._serialized_end=722
-  _globals['_CONFIG_GROUP']._serialized_start=724
-  _globals['_CONFIG_GROUP']._serialized_end=762
-  _globals['_CONFIG_LAYER']._serialized_start=765
-  _globals['_CONFIG_LAYER']._serialized_end=922
-  _globals['_CONFIG_LAYER_VALUESENTRY']._serialized_start=605
-  _globals['_CONFIG_LAYER_VALUESENTRY']._serialized_end=674
-  _globals['_CONFIG_DEVICE']._serialized_start=925
-  _globals['_CONFIG_DEVICE']._serialized_end=1059
-  _globals['_CONFIG_DEVICE_KIND']._serialized_start=996
-  _globals['_CONFIG_DEVICE_KIND']._serialized_end=1059
+  _globals['_CONFIG']._serialized_start=189
+  _globals['_CONFIG']._serialized_end=1187
+  _globals['_CONFIG_VALUESENTRY']._serialized_start=631
+  _globals['_CONFIG_VALUESENTRY']._serialized_end=700
+  _globals['_CONFIG_SOURCESENTRY']._serialized_start=702
+  _globals['_CONFIG_SOURCESENTRY']._serialized_end=748
+  _globals['_CONFIG_GROUP']._serialized_start=750
+  _globals['_CONFIG_GROUP']._serialized_end=812
+  _globals['_CONFIG_LAYER']._serialized_start=815
+  _globals['_CONFIG_LAYER']._serialized_end=972
+  _globals['_CONFIG_LAYER_VALUESENTRY']._serialized_start=631
+  _globals['_CONFIG_LAYER_VALUESENTRY']._serialized_end=700
+  _globals['_CONFIG_DEVICE']._serialized_start=975
+  _globals['_CONFIG_DEVICE']._serialized_end=1109
+  _globals['_CONFIG_DEVICE_KIND']._serialized_start=1046
+  _globals['_CONFIG_DEVICE_KIND']._serialized_end=1109
 # @@protoc_insertion_point(module_scope)

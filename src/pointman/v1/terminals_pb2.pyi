@@ -1,9 +1,10 @@
 import datetime
 
+from buf.validate import validate_pb2 as _validate_pb2
 from google.api import field_behavior_pb2 as _field_behavior_pb2
 from google.api import resource_pb2 as _resource_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
@@ -50,17 +51,17 @@ class Question(_message.Message):
     ANSWERED_AT_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     PANE_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.QuestionId
+    id: str
     text: str
     kind: Question.Kind
     options: _containers.RepeatedCompositeFieldContainer[Question.Option]
     state: Question.State
-    answered_by: _ids_pb2.MemberId
+    answered_by: _refs_pb2.MemberRef
     answer: str
     answered_at: _timestamp_pb2.Timestamp
-    machine: _ids_pb2.MachineId
+    machine: _refs_pb2.MachineRef
     pane: str
-    def __init__(self, id: _Optional[_Union[_ids_pb2.QuestionId, _Mapping]] = ..., text: _Optional[str] = ..., kind: _Optional[_Union[Question.Kind, str]] = ..., options: _Optional[_Iterable[_Union[Question.Option, _Mapping]]] = ..., state: _Optional[_Union[Question.State, str]] = ..., answered_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., answer: _Optional[str] = ..., answered_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., pane: _Optional[str] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., text: _Optional[str] = ..., kind: _Optional[_Union[Question.Kind, str]] = ..., options: _Optional[_Iterable[_Union[Question.Option, _Mapping]]] = ..., state: _Optional[_Union[Question.State, str]] = ..., answered_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., answer: _Optional[str] = ..., answered_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., pane: _Optional[str] = ...) -> None: ...
 
 class Terminal(_message.Message):
     __slots__ = ("id", "machine", "kind", "agent", "folder", "command", "opened_at", "device")
@@ -85,10 +86,10 @@ class Terminal(_message.Message):
         ID_FIELD_NUMBER: _ClassVar[int]
         NAME_FIELD_NUMBER: _ClassVar[int]
         CURRENT_FIELD_NUMBER: _ClassVar[int]
-        id: _ids_pb2.DeviceId
+        id: str
         name: str
         current: bool
-        def __init__(self, id: _Optional[_Union[_ids_pb2.DeviceId, _Mapping]] = ..., name: _Optional[str] = ..., current: _Optional[bool] = ...) -> None: ...
+        def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., current: _Optional[bool] = ...) -> None: ...
     ID_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
@@ -97,15 +98,15 @@ class Terminal(_message.Message):
     COMMAND_FIELD_NUMBER: _ClassVar[int]
     OPENED_AT_FIELD_NUMBER: _ClassVar[int]
     DEVICE_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.TerminalId
-    machine: _ids_pb2.MachineId
+    id: str
+    machine: _refs_pb2.MachineRef
     kind: Terminal.Kind
-    agent: _ids_pb2.MemberId
+    agent: _refs_pb2.MemberRef
     folder: str
     command: str
     opened_at: _timestamp_pb2.Timestamp
     device: Terminal.Device
-    def __init__(self, id: _Optional[_Union[_ids_pb2.TerminalId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., kind: _Optional[_Union[Terminal.Kind, str]] = ..., agent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., folder: _Optional[str] = ..., command: _Optional[str] = ..., opened_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., device: _Optional[_Union[Terminal.Device, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., kind: _Optional[_Union[Terminal.Kind, str]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., folder: _Optional[str] = ..., command: _Optional[str] = ..., opened_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., device: _Optional[_Union[Terminal.Device, _Mapping]] = ...) -> None: ...
 
 class TerminalSummary(_message.Message):
     __slots__ = ("id", "machine", "kind", "agent", "folder", "live", "device")
@@ -116,11 +117,11 @@ class TerminalSummary(_message.Message):
     FOLDER_FIELD_NUMBER: _ClassVar[int]
     LIVE_FIELD_NUMBER: _ClassVar[int]
     DEVICE_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.TerminalId
-    machine: _ids_pb2.MachineId
+    id: str
+    machine: _refs_pb2.MachineRef
     kind: Terminal.Kind
-    agent: _ids_pb2.MemberId
+    agent: _refs_pb2.MemberRef
     folder: str
     live: bool
     device: Terminal.Device
-    def __init__(self, id: _Optional[_Union[_ids_pb2.TerminalId, _Mapping]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., kind: _Optional[_Union[Terminal.Kind, str]] = ..., agent: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., folder: _Optional[str] = ..., live: _Optional[bool] = ..., device: _Optional[_Union[Terminal.Device, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., kind: _Optional[_Union[Terminal.Kind, str]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., folder: _Optional[str] = ..., live: _Optional[bool] = ..., device: _Optional[_Union[Terminal.Device, _Mapping]] = ...) -> None: ...

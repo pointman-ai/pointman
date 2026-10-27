@@ -4,8 +4,7 @@ from buf.validate import validate_pb2 as _validate_pb2
 from google.api import field_behavior_pb2 as _field_behavior_pb2
 from google.api import resource_pb2 as _resource_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
-from pointman.v1 import people_pb2 as _people_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from pointman.v1 import waterfall_pb2 as _waterfall_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
@@ -54,7 +53,7 @@ class RunEvent(_message.Message):
     MS_FIELD_NUMBER: _ClassVar[int]
     REQUEST_FIELD_NUMBER: _ClassVar[int]
     WITHHELD_FIELD_NUMBER: _ClassVar[int]
-    run: _ids_pb2.RunId
+    run: _refs_pb2.RunRef
     seq: int
     at: _timestamp_pb2.Timestamp
     kind: RunEvent.Kind
@@ -72,7 +71,7 @@ class RunEvent(_message.Message):
     ms: int
     request: str
     withheld: bool
-    def __init__(self, run: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., seq: _Optional[int] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., kind: _Optional[_Union[RunEvent.Kind, str]] = ..., model: _Optional[str] = ..., tool: _Optional[str] = ..., call: _Optional[str] = ..., parent_call: _Optional[str] = ..., text: _Optional[str] = ..., cut: _Optional[bool] = ..., error: _Optional[bool] = ..., tokens_in: _Optional[int] = ..., tokens_out: _Optional[int] = ..., tokens_cached: _Optional[int] = ..., cost_usd: _Optional[float] = ..., ms: _Optional[int] = ..., request: _Optional[str] = ..., withheld: _Optional[bool] = ...) -> None: ...
+    def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., seq: _Optional[int] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., kind: _Optional[_Union[RunEvent.Kind, str]] = ..., model: _Optional[str] = ..., tool: _Optional[str] = ..., call: _Optional[str] = ..., parent_call: _Optional[str] = ..., text: _Optional[str] = ..., cut: _Optional[bool] = ..., error: _Optional[bool] = ..., tokens_in: _Optional[int] = ..., tokens_out: _Optional[int] = ..., tokens_cached: _Optional[int] = ..., cost_usd: _Optional[float] = ..., ms: _Optional[int] = ..., request: _Optional[str] = ..., withheld: _Optional[bool] = ...) -> None: ...
 
 class Trace(_message.Message):
     __slots__ = ("view",)
@@ -86,11 +85,11 @@ class RunLog(_message.Message):
     SHA256_FIELD_NUMBER: _ClassVar[int]
     BYTES_FIELD_NUMBER: _ClassVar[int]
     ATTACHED_AT_FIELD_NUMBER: _ClassVar[int]
-    run: _ids_pb2.RunId
+    run: _refs_pb2.RunRef
     sha256: str
     bytes: int
     attached_at: _timestamp_pb2.Timestamp
-    def __init__(self, run: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., sha256: _Optional[str] = ..., bytes: _Optional[int] = ..., attached_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    def __init__(self, run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., sha256: _Optional[str] = ..., bytes: _Optional[int] = ..., attached_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class TracesView(_message.Message):
     __slots__ = ("days", "more", "loading", "items")
@@ -106,15 +105,15 @@ class TracesView(_message.Message):
         MACHINES_FIELD_NUMBER: _ClassVar[int]
         TOTALS_FIELD_NUMBER: _ClassVar[int]
         id: str
-        thread: _ids_pb2.ThreadId
+        thread: _refs_pb2.ThreadRef
         title: str
         state: _waterfall_pb2.WaterfallView.State
         start: _timestamp_pb2.Timestamp
         end: _timestamp_pb2.Timestamp
-        agents: _containers.RepeatedCompositeFieldContainer[_people_pb2.MemberRef]
-        machines: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MachineId]
+        agents: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
+        machines: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MachineRef]
         totals: _waterfall_pb2.WaterfallView.Totals
-        def __init__(self, id: _Optional[str] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., title: _Optional[str] = ..., state: _Optional[_Union[_waterfall_pb2.WaterfallView.State, str]] = ..., start: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., end: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., agents: _Optional[_Iterable[_Union[_people_pb2.MemberRef, _Mapping]]] = ..., machines: _Optional[_Iterable[_Union[_ids_pb2.MachineId, _Mapping]]] = ..., totals: _Optional[_Union[_waterfall_pb2.WaterfallView.Totals, _Mapping]] = ...) -> None: ...
+        def __init__(self, id: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., title: _Optional[str] = ..., state: _Optional[_Union[_waterfall_pb2.WaterfallView.State, str]] = ..., start: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., end: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., agents: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., machines: _Optional[_Iterable[_Union[_refs_pb2.MachineRef, _Mapping]]] = ..., totals: _Optional[_Union[_waterfall_pb2.WaterfallView.Totals, _Mapping]] = ...) -> None: ...
     DAYS_FIELD_NUMBER: _ClassVar[int]
     MORE_FIELD_NUMBER: _ClassVar[int]
     LOADING_FIELD_NUMBER: _ClassVar[int]

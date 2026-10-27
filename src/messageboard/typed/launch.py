@@ -15,7 +15,7 @@ from google.protobuf.message import Message
 
 from pointman.v1 import agents_service_pb2 as agents
 from pointman.v1 import attention_service_pb2 as attention
-from pointman.v1 import common_pb2, ids_pb2, launch_pb2, projects_pb2
+from pointman.v1 import common_pb2, refs_pb2, launch_pb2, projects_pb2
 from pointman.v1 import config_service_pb2 as config
 from pointman.v1 import conversations_service_pb2 as conversations
 from pointman.v1 import docs_service_pb2 as docs
@@ -83,7 +83,7 @@ def calls(req: svc.GetLaunchRequest) -> dict[int, tuple[str, Message | None]]:
 
 
 async def GetLaunch(req: svc.GetLaunchRequest, x: Call) -> svc.GetLaunchResponse:
-    out = Launch(cursor=ids_pb2.EventId(value=encode("event", events.newest(x.c))))
+    out = Launch(cursor=refs_pb2.EventRef(id=encode("event", events.newest(x.c))))
     impls, todo = all_impls(), calls(req)
     for part in dict.fromkeys(req.only or [p for p in Launch.Part.values() if p]):
         name, sub = todo[part]

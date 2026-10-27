@@ -24,13 +24,13 @@ _sym_db = _symbol_database.Default()
 
 from buf.validate import validate_pb2 as buf_dot_validate_dot_validate__pb2
 from pointman.v1 import common_pb2 as pointman_dot_v1_dot_common__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
 from pointman.v1 import options_pb2 as pointman_dot_v1_dot_options__pb2
 from pointman.v1 import permissions_pb2 as pointman_dot_v1_dot_permissions__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 from pointman.v1 import signed_pb2 as pointman_dot_v1_dot_signed__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n%pointman/v1/permissions_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x18pointman/v1/common.proto\x1a\x15pointman/v1/ids.proto\x1a\x19pointman/v1/options.proto\x1a\x1dpointman/v1/permissions.proto\x1a\x18pointman/v1/signed.proto\"\xa7\x02\n\x17\x43reatePermissionRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x18\n\x04rule\x18\x02 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xe8\x07\x12:\n\x04list\x18\x03 \x01(\x0e\x32\x1b.pointman.v1.PermissionListB\n\xbaH\x07\x82\x01\x04\x10\x01 \x00H\x00\x88\x01\x01\x12\x17\n\x03why\x18\x04 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xd0\x0f\x12-\n\x06thread\x18\x05 \x01(\x0b\x32\x15.pointman.v1.ThreadIdB\x06\xbaH\x03\xc8\x01\x01\x12,\n\x07machine\x18\x06 \x01(\x0b\x32\x16.pointman.v1.MachineIdH\x01\x88\x01\x01\x42\x07\n\x05_listB\n\n\x08_machine\"\x8f\x01\n\x18\x43reatePermissionResponse\x12+\n\npermission\x18\x01 \x01(\x0b\x32\x17.pointman.v1.Permission\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12!\n\x04post\x18\x03 \x01(\x0b\x32\x13.pointman.v1.PostId\"z\n\x14GetPermissionRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x35\n\npermission\x18\x02 \x01(\x0b\x32\x19.pointman.v1.PermissionIdB\x06\xbaH\x03\xc8\x01\x01\"i\n\x15GetPermissionResponse\x12+\n\npermission\x18\x01 \x01(\x0b\x32\x17.pointman.v1.Permission\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xab\x01\n\x18\x41pprovePermissionRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x35\n\npermission\x18\x02 \x01(\x0b\x32\x19.pointman.v1.PermissionIdB\x06\xbaH\x03\xc8\x01\x01\x12+\n\x06signed\x18\x03 \x01(\x0b\x32\x13.pointman.v1.SignedB\x06\xbaH\x03\xc8\x01\x01\"m\n\x19\x41pprovePermissionResponse\x12+\n\npermission\x18\x01 \x01(\x0b\x32\x17.pointman.v1.Permission\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"~\n\x18\x44\x65\x63linePermissionRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12\x35\n\npermission\x18\x02 \x01(\x0b\x32\x19.pointman.v1.PermissionIdB\x06\xbaH\x03\xc8\x01\x01\"m\n\x19\x44\x65\x63linePermissionResponse\x12+\n\npermission\x18\x01 \x01(\x0b\x32\x17.pointman.v1.Permission\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"z\n\x1aListPermissionRulesRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12/\n\x07machine\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MachineIdB\x06\xbaH\x03\xc8\x01\x01\"\x8b\x01\n\x1bListPermissionRulesResponse\x12\x35\n\x10permission_rules\x18\x01 \x03(\x0b\x32\x1b.pointman.v1.PermissionRule\x12\'\n\x07machine\x18\x02 \x01(\x0b\x32\x16.pointman.v1.MachineId\x12\x0c\n\x04\x66ile\x18\x03 \x01(\t2\x8c\x04\n\x11PermissionService\x12_\n\x10\x43reatePermission\x12$.pointman.v1.CreatePermissionRequest\x1a%.pointman.v1.CreatePermissionResponse\x12V\n\rGetPermission\x12!.pointman.v1.GetPermissionRequest\x1a\".pointman.v1.GetPermissionResponse\x12i\n\x11\x41pprovePermission\x12%.pointman.v1.ApprovePermissionRequest\x1a&.pointman.v1.ApprovePermissionResponse\"\x05\x92\xf4\x18\x01\x01\x12i\n\x11\x44\x65\x63linePermission\x12%.pointman.v1.DeclinePermissionRequest\x1a&.pointman.v1.DeclinePermissionResponse\"\x05\x92\xf4\x18\x01\x01\x12h\n\x13ListPermissionRules\x12\'.pointman.v1.ListPermissionRulesRequest\x1a(.pointman.v1.ListPermissionRulesResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n%pointman/v1/permissions_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x18pointman/v1/common.proto\x1a\x19pointman/v1/options.proto\x1a\x1dpointman/v1/permissions.proto\x1a\x16pointman/v1/refs.proto\x1a\x18pointman/v1/signed.proto\"\xaa\x02\n\x17\x43reatePermissionRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x18\n\x04rule\x18\x02 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xe8\x07\x12:\n\x04list\x18\x03 \x01(\x0e\x32\x1b.pointman.v1.PermissionListB\n\xbaH\x07\x82\x01\x04\x10\x01 \x00H\x00\x88\x01\x01\x12\x17\n\x03why\x18\x04 \x01(\tB\n\xbaH\x07r\x05\x10\x01\x18\xd0\x0f\x12.\n\x06thread\x18\x05 \x01(\x0b\x32\x16.pointman.v1.ThreadRefB\x06\xbaH\x03\xc8\x01\x01\x12-\n\x07machine\x18\x06 \x01(\x0b\x32\x17.pointman.v1.MachineRefH\x01\x88\x01\x01\x42\x07\n\x05_listB\n\n\x08_machine\"\x90\x01\n\x18\x43reatePermissionResponse\x12+\n\npermission\x18\x01 \x01(\x0b\x32\x17.pointman.v1.Permission\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12\"\n\x04post\x18\x03 \x01(\x0b\x32\x14.pointman.v1.PostRef\"|\n\x14GetPermissionRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x36\n\npermission\x18\x02 \x01(\x0b\x32\x1a.pointman.v1.PermissionRefB\x06\xbaH\x03\xc8\x01\x01\"i\n\x15GetPermissionResponse\x12+\n\npermission\x18\x01 \x01(\x0b\x32\x17.pointman.v1.Permission\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xad\x01\n\x18\x41pprovePermissionRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x36\n\npermission\x18\x02 \x01(\x0b\x32\x1a.pointman.v1.PermissionRefB\x06\xbaH\x03\xc8\x01\x01\x12+\n\x06signed\x18\x03 \x01(\x0b\x32\x13.pointman.v1.SignedB\x06\xbaH\x03\xc8\x01\x01\"m\n\x19\x41pprovePermissionResponse\x12+\n\npermission\x18\x01 \x01(\x0b\x32\x17.pointman.v1.Permission\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\x80\x01\n\x18\x44\x65\x63linePermissionRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x36\n\npermission\x18\x02 \x01(\x0b\x32\x1a.pointman.v1.PermissionRefB\x06\xbaH\x03\xc8\x01\x01\"m\n\x19\x44\x65\x63linePermissionResponse\x12+\n\npermission\x18\x01 \x01(\x0b\x32\x17.pointman.v1.Permission\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"|\n\x1aListPermissionRulesRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12\x30\n\x07machine\x18\x02 \x01(\x0b\x32\x17.pointman.v1.MachineRefB\x06\xbaH\x03\xc8\x01\x01\"\x8c\x01\n\x1bListPermissionRulesResponse\x12\x35\n\x10permission_rules\x18\x01 \x03(\x0b\x32\x1b.pointman.v1.PermissionRule\x12(\n\x07machine\x18\x02 \x01(\x0b\x32\x17.pointman.v1.MachineRef\x12\x0c\n\x04\x66ile\x18\x03 \x01(\t2\x8c\x04\n\x11PermissionService\x12_\n\x10\x43reatePermission\x12$.pointman.v1.CreatePermissionRequest\x1a%.pointman.v1.CreatePermissionResponse\x12V\n\rGetPermission\x12!.pointman.v1.GetPermissionRequest\x1a\".pointman.v1.GetPermissionResponse\x12i\n\x11\x41pprovePermission\x12%.pointman.v1.ApprovePermissionRequest\x1a&.pointman.v1.ApprovePermissionResponse\"\x05\x92\xf4\x18\x01\x01\x12i\n\x11\x44\x65\x63linePermission\x12%.pointman.v1.DeclinePermissionRequest\x1a&.pointman.v1.DeclinePermissionResponse\"\x05\x92\xf4\x18\x01\x01\x12h\n\x13ListPermissionRules\x12\'.pointman.v1.ListPermissionRulesRequest\x1a(.pointman.v1.ListPermissionRulesResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -59,26 +59,26 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_PERMISSIONSERVICE'].methods_by_name['ApprovePermission']._serialized_options = b'\222\364\030\001\001'
   _globals['_PERMISSIONSERVICE'].methods_by_name['DeclinePermission']._loaded_options = None
   _globals['_PERMISSIONSERVICE'].methods_by_name['DeclinePermission']._serialized_options = b'\222\364\030\001\001'
-  _globals['_CREATEPERMISSIONREQUEST']._serialized_start=217
-  _globals['_CREATEPERMISSIONREQUEST']._serialized_end=512
-  _globals['_CREATEPERMISSIONRESPONSE']._serialized_start=515
-  _globals['_CREATEPERMISSIONRESPONSE']._serialized_end=658
-  _globals['_GETPERMISSIONREQUEST']._serialized_start=660
-  _globals['_GETPERMISSIONREQUEST']._serialized_end=782
-  _globals['_GETPERMISSIONRESPONSE']._serialized_start=784
-  _globals['_GETPERMISSIONRESPONSE']._serialized_end=889
-  _globals['_APPROVEPERMISSIONREQUEST']._serialized_start=892
-  _globals['_APPROVEPERMISSIONREQUEST']._serialized_end=1063
-  _globals['_APPROVEPERMISSIONRESPONSE']._serialized_start=1065
-  _globals['_APPROVEPERMISSIONRESPONSE']._serialized_end=1174
-  _globals['_DECLINEPERMISSIONREQUEST']._serialized_start=1176
-  _globals['_DECLINEPERMISSIONREQUEST']._serialized_end=1302
-  _globals['_DECLINEPERMISSIONRESPONSE']._serialized_start=1304
-  _globals['_DECLINEPERMISSIONRESPONSE']._serialized_end=1413
-  _globals['_LISTPERMISSIONRULESREQUEST']._serialized_start=1415
-  _globals['_LISTPERMISSIONRULESREQUEST']._serialized_end=1537
-  _globals['_LISTPERMISSIONRULESRESPONSE']._serialized_start=1540
-  _globals['_LISTPERMISSIONRULESRESPONSE']._serialized_end=1679
-  _globals['_PERMISSIONSERVICE']._serialized_start=1682
-  _globals['_PERMISSIONSERVICE']._serialized_end=2206
+  _globals['_CREATEPERMISSIONREQUEST']._serialized_start=218
+  _globals['_CREATEPERMISSIONREQUEST']._serialized_end=516
+  _globals['_CREATEPERMISSIONRESPONSE']._serialized_start=519
+  _globals['_CREATEPERMISSIONRESPONSE']._serialized_end=663
+  _globals['_GETPERMISSIONREQUEST']._serialized_start=665
+  _globals['_GETPERMISSIONREQUEST']._serialized_end=789
+  _globals['_GETPERMISSIONRESPONSE']._serialized_start=791
+  _globals['_GETPERMISSIONRESPONSE']._serialized_end=896
+  _globals['_APPROVEPERMISSIONREQUEST']._serialized_start=899
+  _globals['_APPROVEPERMISSIONREQUEST']._serialized_end=1072
+  _globals['_APPROVEPERMISSIONRESPONSE']._serialized_start=1074
+  _globals['_APPROVEPERMISSIONRESPONSE']._serialized_end=1183
+  _globals['_DECLINEPERMISSIONREQUEST']._serialized_start=1186
+  _globals['_DECLINEPERMISSIONREQUEST']._serialized_end=1314
+  _globals['_DECLINEPERMISSIONRESPONSE']._serialized_start=1316
+  _globals['_DECLINEPERMISSIONRESPONSE']._serialized_end=1425
+  _globals['_LISTPERMISSIONRULESREQUEST']._serialized_start=1427
+  _globals['_LISTPERMISSIONRULESREQUEST']._serialized_end=1551
+  _globals['_LISTPERMISSIONRULESRESPONSE']._serialized_start=1554
+  _globals['_LISTPERMISSIONRULESRESPONSE']._serialized_end=1694
+  _globals['_PERMISSIONSERVICE']._serialized_start=1697
+  _globals['_PERMISSIONSERVICE']._serialized_end=2221
 # @@protoc_insertion_point(module_scope)

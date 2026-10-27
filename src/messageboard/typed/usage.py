@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from google.protobuf import timestamp_pb2
 
-from pointman.v1 import common_pb2, ids_pb2, usage_pb2, usage_service_pb2
+from pointman.v1 import common_pb2, refs_pb2, usage_pb2, usage_service_pb2
 
 from ..server.v1 import usage as v1_usage
 from .blocks import chart_pb
@@ -110,9 +110,9 @@ def ListTelemetryEvents(req: usage_service_pb2.ListTelemetryEventsRequest, x: Ca
             if getattr(e, name) is not None:
                 setattr(ev, name, getattr(e, name))
         if e.machine:
-            ev.machine.value = e.machine
+            ev.machine.name = e.machine
         if e.thread:
-            ev.thread.value = e.thread
+            ev.thread.id = e.thread
     return out
 
 
@@ -138,7 +138,7 @@ def ListTimings(req: usage_service_pb2.ListTimingsRequest, x: Call) -> usage_ser
     ids, summaries = members(x.c, [t.member for t in got.items])
     out = usage_service_pb2.ListTimingsResponse(linked=common_pb2.Linked(members=summaries))
     for t in got.items:
-        timing = out.timings.add(id=ids_pb2.TimingId(value=t.id), name=t.name, took=duration(t.ms / 1000),
+        timing = out.timings.add(id=t.id, name=t.name, took=duration(t.ms / 1000),
                                  detail=t.detail or "", at=stamp(t.at), device=t.device, build=t.build,
                                  app=value(usage_pb2.TimingApp, t.app, "TIMING_APP_"))
         if t.from_ is not None:

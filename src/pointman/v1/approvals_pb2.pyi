@@ -1,11 +1,12 @@
 import datetime
 
+from buf.validate import validate_pb2 as _validate_pb2
 from google.api import field_behavior_pb2 as _field_behavior_pb2
 from google.api import resource_pb2 as _resource_pb2
 from google.protobuf import duration_pb2 as _duration_pb2
 from google.protobuf import struct_pb2 as _struct_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
@@ -133,14 +134,14 @@ class Approval(_message.Message):
         NEEDS_FIELD_NUMBER: _ClassVar[int]
         RULES_FIELD_NUMBER: _ClassVar[int]
         CAPABILITIES_FIELD_NUMBER: _ClassVar[int]
-        profile: str
+        profile: _refs_pb2.ExtensionRef
         version: str
-        agent: str
-        machine: _ids_pb2.MachineId
+        agent: _refs_pb2.MemberRef
+        machine: _refs_pb2.MachineRef
         needs: _containers.RepeatedCompositeFieldContainer[Approval.Need]
         rules: _containers.RepeatedScalarFieldContainer[str]
         capabilities: _containers.RepeatedScalarFieldContainer[str]
-        def __init__(self, profile: _Optional[str] = ..., version: _Optional[str] = ..., agent: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., needs: _Optional[_Iterable[_Union[Approval.Need, _Mapping]]] = ..., rules: _Optional[_Iterable[str]] = ..., capabilities: _Optional[_Iterable[str]] = ...) -> None: ...
+        def __init__(self, profile: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., version: _Optional[str] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., needs: _Optional[_Iterable[_Union[Approval.Need, _Mapping]]] = ..., rules: _Optional[_Iterable[str]] = ..., capabilities: _Optional[_Iterable[str]] = ...) -> None: ...
     class Need(_message.Message):
         __slots__ = ("id", "kind", "required", "state", "why", "version", "tier", "action", "name", "repo")
         ID_FIELD_NUMBER: _ClassVar[int]
@@ -171,12 +172,12 @@ class Approval(_message.Message):
         TO_VERSION_FIELD_NUMBER: _ClassVar[int]
         ADDED_FIELD_NUMBER: _ClassVar[int]
         PERSONA_DIFF_FIELD_NUMBER: _ClassVar[int]
-        profile: str
+        profile: _refs_pb2.ExtensionRef
         from_version: str
         to_version: str
         added: Approval.Added
         persona_diff: str
-        def __init__(self, profile: _Optional[str] = ..., from_version: _Optional[str] = ..., to_version: _Optional[str] = ..., added: _Optional[_Union[Approval.Added, _Mapping]] = ..., persona_diff: _Optional[str] = ...) -> None: ...
+        def __init__(self, profile: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., from_version: _Optional[str] = ..., to_version: _Optional[str] = ..., added: _Optional[_Union[Approval.Added, _Mapping]] = ..., persona_diff: _Optional[str] = ...) -> None: ...
     class Added(_message.Message):
         __slots__ = ("dependencies", "rules", "capabilities")
         DEPENDENCIES_FIELD_NUMBER: _ClassVar[int]
@@ -217,9 +218,9 @@ class Approval(_message.Message):
     SETUP_FIELD_NUMBER: _ClassVar[int]
     UPGRADE_FIELD_NUMBER: _ClassVar[int]
     PLAN_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.ApprovalId
+    id: str
     kind: Approval.Kind
-    person: _ids_pb2.MemberId
+    person: _refs_pb2.MemberRef
     machine: str
     asked_by: str
     command: str
@@ -239,7 +240,7 @@ class Approval(_message.Message):
     setup: Approval.Setup
     upgrade: Approval.Upgrade
     plan: _containers.RepeatedCompositeFieldContainer[Approval.PlannedCall]
-    def __init__(self, id: _Optional[_Union[_ids_pb2.ApprovalId, _Mapping]] = ..., kind: _Optional[_Union[Approval.Kind, str]] = ..., person: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., machine: _Optional[str] = ..., asked_by: _Optional[str] = ..., command: _Optional[str] = ..., summary: _Optional[str] = ..., routes: _Optional[_Iterable[_Union[Approval.Route, _Mapping]]] = ..., limit: _Optional[int] = ..., request_sha256: _Optional[str] = ..., state: _Optional[_Union[Approval.State, str]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., approved_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., ends_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., decided_by_device: _Optional[str] = ..., calls: _Optional[_Iterable[_Union[Approval.Call, _Mapping]]] = ..., lasts: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., asker: _Optional[_Union[Approval.Asker, _Mapping]] = ..., setup: _Optional[_Union[Approval.Setup, _Mapping]] = ..., upgrade: _Optional[_Union[Approval.Upgrade, _Mapping]] = ..., plan: _Optional[_Iterable[_Union[Approval.PlannedCall, _Mapping]]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., kind: _Optional[_Union[Approval.Kind, str]] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., machine: _Optional[str] = ..., asked_by: _Optional[str] = ..., command: _Optional[str] = ..., summary: _Optional[str] = ..., routes: _Optional[_Iterable[_Union[Approval.Route, _Mapping]]] = ..., limit: _Optional[int] = ..., request_sha256: _Optional[str] = ..., state: _Optional[_Union[Approval.State, str]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., approved_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., ends_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., decided_by_device: _Optional[str] = ..., calls: _Optional[_Iterable[_Union[Approval.Call, _Mapping]]] = ..., lasts: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., asker: _Optional[_Union[Approval.Asker, _Mapping]] = ..., setup: _Optional[_Union[Approval.Setup, _Mapping]] = ..., upgrade: _Optional[_Union[Approval.Upgrade, _Mapping]] = ..., plan: _Optional[_Iterable[_Union[Approval.PlannedCall, _Mapping]]] = ...) -> None: ...
 
 class ApprovalSummary(_message.Message):
     __slots__ = ("id", "kind", "state", "summary", "person", "expires_at")
@@ -249,10 +250,10 @@ class ApprovalSummary(_message.Message):
     SUMMARY_FIELD_NUMBER: _ClassVar[int]
     PERSON_FIELD_NUMBER: _ClassVar[int]
     EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.ApprovalId
+    id: str
     kind: Approval.Kind
     state: Approval.State
     summary: str
-    person: _ids_pb2.MemberId
+    person: _refs_pb2.MemberRef
     expires_at: _timestamp_pb2.Timestamp
-    def __init__(self, id: _Optional[_Union[_ids_pb2.ApprovalId, _Mapping]] = ..., kind: _Optional[_Union[Approval.Kind, str]] = ..., state: _Optional[_Union[Approval.State, str]] = ..., summary: _Optional[str] = ..., person: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., kind: _Optional[_Union[Approval.Kind, str]] = ..., state: _Optional[_Union[Approval.State, str]] = ..., summary: _Optional[str] = ..., person: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...

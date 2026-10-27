@@ -8,7 +8,7 @@ from google.protobuf import duration_pb2 as _duration_pb2
 from google.protobuf import struct_pb2 as _struct_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import conversations_pb2 as _conversations_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
@@ -105,7 +105,7 @@ class File(_message.Message):
     CUSTOM_FIELD_NUMBER: _ClassVar[int]
     OTHER_FIELD_NUMBER: _ClassVar[int]
     VERSIONS_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.FileId
+    id: str
     name: str
     path: str
     created_at: _timestamp_pb2.Timestamp
@@ -124,7 +124,7 @@ class File(_message.Message):
     custom: File.Custom
     other: File.Other
     versions: _containers.RepeatedCompositeFieldContainer[FileVersion]
-    def __init__(self, id: _Optional[_Union[_ids_pb2.FileId, _Mapping]] = ..., name: _Optional[str] = ..., path: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., latest: _Optional[_Union[FileVersion, _Mapping]] = ..., version_count: _Optional[int] = ..., project: _Optional[str] = ..., open_notes: _Optional[int] = ..., image: _Optional[_Union[File.Image, _Mapping]] = ..., video: _Optional[_Union[File.Video, _Mapping]] = ..., audio: _Optional[_Union[File.Audio, _Mapping]] = ..., page: _Optional[_Union[File.Page, _Mapping]] = ..., model: _Optional[_Union[File.Model, _Mapping]] = ..., document: _Optional[_Union[File.Document, _Mapping]] = ..., timeline: _Optional[_Union[File.Timeline, _Mapping]] = ..., custom: _Optional[_Union[File.Custom, _Mapping]] = ..., other: _Optional[_Union[File.Other, _Mapping]] = ..., versions: _Optional[_Iterable[_Union[FileVersion, _Mapping]]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., path: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., latest: _Optional[_Union[FileVersion, _Mapping]] = ..., version_count: _Optional[int] = ..., project: _Optional[str] = ..., open_notes: _Optional[int] = ..., image: _Optional[_Union[File.Image, _Mapping]] = ..., video: _Optional[_Union[File.Video, _Mapping]] = ..., audio: _Optional[_Union[File.Audio, _Mapping]] = ..., page: _Optional[_Union[File.Page, _Mapping]] = ..., model: _Optional[_Union[File.Model, _Mapping]] = ..., document: _Optional[_Union[File.Document, _Mapping]] = ..., timeline: _Optional[_Union[File.Timeline, _Mapping]] = ..., custom: _Optional[_Union[File.Custom, _Mapping]] = ..., other: _Optional[_Union[File.Other, _Mapping]] = ..., versions: _Optional[_Iterable[_Union[FileVersion, _Mapping]]] = ...) -> None: ...
 
 class FileVersion(_message.Message):
     __slots__ = ("id", "number", "by", "at", "renditions", "caption", "notes", "page_url", "link", "timeline", "meta", "source")
@@ -147,9 +147,9 @@ class FileVersion(_message.Message):
     TIMELINE_FIELD_NUMBER: _ClassVar[int]
     META_FIELD_NUMBER: _ClassVar[int]
     SOURCE_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.FileVersionId
+    id: str
     number: int
-    by: _ids_pb2.MemberId
+    by: _refs_pb2.MemberRef
     at: _timestamp_pb2.Timestamp
     renditions: _containers.RepeatedCompositeFieldContainer[Rendition]
     caption: str
@@ -159,7 +159,7 @@ class FileVersion(_message.Message):
     timeline: _struct_pb2.Value
     meta: _struct_pb2.Struct
     source: _struct_pb2.Struct
-    def __init__(self, id: _Optional[_Union[_ids_pb2.FileVersionId, _Mapping]] = ..., number: _Optional[int] = ..., by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., renditions: _Optional[_Iterable[_Union[Rendition, _Mapping]]] = ..., caption: _Optional[str] = ..., notes: _Optional[int] = ..., page_url: _Optional[str] = ..., link: _Optional[_Union[FileVersion.Link, _Mapping]] = ..., timeline: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ..., meta: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., source: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., number: _Optional[int] = ..., by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., renditions: _Optional[_Iterable[_Union[Rendition, _Mapping]]] = ..., caption: _Optional[str] = ..., notes: _Optional[int] = ..., page_url: _Optional[str] = ..., link: _Optional[_Union[FileVersion.Link, _Mapping]] = ..., timeline: _Optional[_Union[_struct_pb2.Value, _Mapping]] = ..., meta: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., source: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
 
 class Rendition(_message.Message):
     __slots__ = ("role", "mime", "size", "sha256", "url", "width", "height", "name", "duration", "stream_url", "held_on")
@@ -167,9 +167,9 @@ class Rendition(_message.Message):
         __slots__ = ("machine", "path")
         MACHINE_FIELD_NUMBER: _ClassVar[int]
         PATH_FIELD_NUMBER: _ClassVar[int]
-        machine: _ids_pb2.MachineId
+        machine: _refs_pb2.MachineRef
         path: str
-        def __init__(self, machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., path: _Optional[str] = ...) -> None: ...
+        def __init__(self, machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., path: _Optional[str] = ...) -> None: ...
     ROLE_FIELD_NUMBER: _ClassVar[int]
     MIME_FIELD_NUMBER: _ClassVar[int]
     SIZE_FIELD_NUMBER: _ClassVar[int]
@@ -205,16 +205,16 @@ class FileSummary(_message.Message):
     MAIN_FIELD_NUMBER: _ClassVar[int]
     RENDITIONS_FIELD_NUMBER: _ClassVar[int]
     PAGE_URL_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.FileId
+    id: str
     name: str
     kind: str
     thumb_url: str
-    version: _ids_pb2.FileVersionId
+    version: _refs_pb2.FileVersionRef
     number: int
     main: Rendition
     renditions: _containers.RepeatedCompositeFieldContainer[Rendition]
     page_url: str
-    def __init__(self, id: _Optional[_Union[_ids_pb2.FileId, _Mapping]] = ..., name: _Optional[str] = ..., kind: _Optional[str] = ..., thumb_url: _Optional[str] = ..., version: _Optional[_Union[_ids_pb2.FileVersionId, _Mapping]] = ..., number: _Optional[int] = ..., main: _Optional[_Union[Rendition, _Mapping]] = ..., renditions: _Optional[_Iterable[_Union[Rendition, _Mapping]]] = ..., page_url: _Optional[str] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., kind: _Optional[str] = ..., thumb_url: _Optional[str] = ..., version: _Optional[_Union[_refs_pb2.FileVersionRef, _Mapping]] = ..., number: _Optional[int] = ..., main: _Optional[_Union[Rendition, _Mapping]] = ..., renditions: _Optional[_Iterable[_Union[Rendition, _Mapping]]] = ..., page_url: _Optional[str] = ...) -> None: ...
 
 class NewRendition(_message.Message):
     __slots__ = ("sha256", "name", "role", "mime", "width", "height", "duration")
@@ -261,7 +261,7 @@ class Upload(_message.Message):
     VIA_FIELD_NUMBER: _ClassVar[int]
     PART_SIZE_FIELD_NUMBER: _ClassVar[int]
     PARTS_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.UploadId
+    id: str
     sha256: str
     size: int
     done: bool
@@ -269,7 +269,7 @@ class Upload(_message.Message):
     via: Upload.Via
     part_size: int
     parts: _containers.RepeatedCompositeFieldContainer[Upload.Part]
-    def __init__(self, id: _Optional[_Union[_ids_pb2.UploadId, _Mapping]] = ..., sha256: _Optional[str] = ..., size: _Optional[int] = ..., done: _Optional[bool] = ..., received: _Optional[int] = ..., via: _Optional[_Union[Upload.Via, str]] = ..., part_size: _Optional[int] = ..., parts: _Optional[_Iterable[_Union[Upload.Part, _Mapping]]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., sha256: _Optional[str] = ..., size: _Optional[int] = ..., done: _Optional[bool] = ..., received: _Optional[int] = ..., via: _Optional[_Union[Upload.Via, str]] = ..., part_size: _Optional[int] = ..., parts: _Optional[_Iterable[_Union[Upload.Part, _Mapping]]] = ...) -> None: ...
 
 class Note(_message.Message):
     __slots__ = ("id", "file", "version", "text", "timecode", "x", "y", "author", "resolved", "created_at", "updated_at", "post", "synced_at", "sync_info")
@@ -287,21 +287,21 @@ class Note(_message.Message):
     POST_FIELD_NUMBER: _ClassVar[int]
     SYNCED_AT_FIELD_NUMBER: _ClassVar[int]
     SYNC_INFO_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.NoteId
-    file: _ids_pb2.FileId
-    version: _ids_pb2.FileVersionId
+    id: str
+    file: _refs_pb2.FileRef
+    version: _refs_pb2.FileVersionRef
     text: str
     timecode: _duration_pb2.Duration
     x: float
     y: float
-    author: _ids_pb2.MemberId
+    author: _refs_pb2.MemberRef
     resolved: bool
     created_at: _timestamp_pb2.Timestamp
     updated_at: _timestamp_pb2.Timestamp
-    post: _ids_pb2.PostId
+    post: _refs_pb2.PostRef
     synced_at: _timestamp_pb2.Timestamp
     sync_info: _struct_pb2.Struct
-    def __init__(self, id: _Optional[_Union[_ids_pb2.NoteId, _Mapping]] = ..., file: _Optional[_Union[_ids_pb2.FileId, _Mapping]] = ..., version: _Optional[_Union[_ids_pb2.FileVersionId, _Mapping]] = ..., text: _Optional[str] = ..., timecode: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., x: _Optional[float] = ..., y: _Optional[float] = ..., author: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., resolved: _Optional[bool] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., synced_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., sync_info: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., file: _Optional[_Union[_refs_pb2.FileRef, _Mapping]] = ..., version: _Optional[_Union[_refs_pb2.FileVersionRef, _Mapping]] = ..., text: _Optional[str] = ..., timecode: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., x: _Optional[float] = ..., y: _Optional[float] = ..., author: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., resolved: _Optional[bool] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., synced_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., sync_info: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
 
 class FilePost(_message.Message):
     __slots__ = ("post", "thread")

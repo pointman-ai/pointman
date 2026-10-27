@@ -4,7 +4,7 @@ params and result are its kind's messages (TYPES-6), from and to today's JSON th
 from __future__ import annotations
 
 from jsonschema import Draft202012Validator
-from pointman.v1 import ids_pb2, jobs_pb2, jobs_service_pb2 as svc
+from pointman.v1 import refs_pb2, jobs_pb2, jobs_service_pb2 as svc
 
 from ..server import ext_commands, splits
 from ..server.v1 import jobs as v1_jobs
@@ -17,26 +17,26 @@ from .convert import linked, stamp
 from .routes import Call
 
 
-def node_id(c, name: str | None) -> ids_pb2.NodeId | None:
+def node_id(c, name: str | None) -> refs_pb2.NodeRef | None:
     """The node that took a job, by its token's name (requests.claimed_by), as its id: node_<token>."""
     if not name:
         return None
     row = c.execute("SELECT id FROM tokens WHERE name = ? ORDER BY id DESC LIMIT 1", (name,)).fetchone()
-    return ids_pb2.NodeId(value=f"node_{row['id']}") if row else None
+    return refs_pb2.NodeRef(id=f"node_{row['id']}") if row else None
 
 
 def job_pb(c, j) -> jobs_pb2.Job:
     """Today's JobOut (or its dict) as a Job."""
     j = JobOut.model_validate(j) if isinstance(j, dict) else j
-    out = jobs_pb2.Job(id=ids_pb2.JobId(value=j.id), kind=j.kind, state=enum(jobs_pb2.Job.State, j.status),
+    out = jobs_pb2.Job(id=j.id, kind=j.kind, state=enum(jobs_pb2.Job.State, j.status),
                        params=jobparams.params_pb(j.kind, j.params), result=jobparams.result_pb(j.kind, j.result),
                        created_at=stamp(j.created_at), updated_at=stamp(j.updated_at))
     put(out, "progress", j.progress)
     put(out, "message", j.message)
     if j.file:
-        out.file.value = j.file
+        out.file.id = j.file
     if j.machine:
-        out.machine.value = j.machine
+        out.machine.name = j.machine
     put(out, "requested_by", member_id(c, j.requested_by))
     put(out, "taken_by", node_id(c, j.taken_by))
     return out
@@ -53,7 +53,7 @@ def ListJobs(req: svc.ListJobsRequest, x: Call) -> svc.ListJobsResponse:
 
 
 def GetJob(req: svc.GetJobRequest, x: Call) -> svc.GetJobResponse:
-    j = job_pb(x.c, v1_jobs.get_job(req.job.value, w=x.w, p=x.p, c=x.c))
+    j = job_pb(x.c, v1_jobs.get_job(req.job.id, w=x.w, p=x.p, c=x.c))
     return svc.GetJobResponse(job=j, linked=linked(x, j))
 
 
@@ -67,14 +67,14 @@ def CreateJob(req: svc.CreateJobRequest, x: Call) -> svc.CreateJobResponse:
         # where an extension's command posts its result: a thread the caller sees, as /v1's thread_id
         if jobparams.built_in(req.job.kind):
             raise ApiError(422, "invalid_request", f"thread: {req.job.kind}'s own params say where it posts")
-        params["thread_id"] = thread_row(x.c, x.w, x.p, req.thread.value)["id"]
+        params["thread_id"] = thread_row(x.c, x.w, x.p, req.thread.id)["id"]
     if not jobparams.built_in(req.job.kind):
         checked(req, params, x)
     if req.split:
         j = job_pb(x.c, split(req, params, x))
         return svc.CreateJobResponse(job=j, linked=linked(x, j))
     b = body(NewJob, kind=req.job.kind, params=params,
-             machine=req.job.machine.value if req.job.HasField("machine") else None)
+             machine=req.job.machine.name if req.job.HasField("machine") else None)
     j = job_pb(x.c, v1_jobs.new_job(b, x.request, idempotency_key=req.request_id if req.HasField("request_id") else None,
                                     w=x.w, p=x.p, c=x.c))
     return svc.CreateJobResponse(job=j, linked=linked(x, j))
@@ -94,8 +94,8 @@ def checked(req: svc.CreateJobRequest, params: dict, x: Call) -> None:
     if problem is not None:
         raise ApiError(422, "invalid_request", f"job.params: {req.job.kind}: {problem.message}")
     where = ext_commands.machines_running(x.c, m.extension.id)
-    if req.job.HasField("machine") and req.job.machine.value not in where:
-        raise ApiError(422, "invalid_request", f"job.machine: {req.job.machine.value} isn't running "
+    if req.job.HasField("machine") and req.job.machine.name not in where:
+        raise ApiError(422, "invalid_request", f"job.machine: {req.job.machine.name} isn't running "
                                                f"{m.extension.name} right now. Machines that are: "
                                                f"{', '.join(where) or 'none'}")
 
@@ -128,7 +128,7 @@ def split(req: svc.CreateJobRequest, params: dict, x: Call) -> dict:
 
 
 def CancelJob(req: svc.CancelJobRequest, x: Call) -> svc.CancelJobResponse:
-    j = job_pb(x.c, v1_jobs.cancel_job(req.job.value, x.request, w=x.w, p=x.p, c=x.c))
+    j = job_pb(x.c, v1_jobs.cancel_job(req.job.id, x.request, w=x.w, p=x.p, c=x.c))
     return svc.CancelJobResponse(job=j, linked=linked(x, j))
 
 

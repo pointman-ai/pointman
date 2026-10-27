@@ -28,12 +28,11 @@ from pointman.v1 import blocks_pb2 as pointman_dot_v1_dot_blocks__pb2
 from pointman.v1 import calls_pb2 as pointman_dot_v1_dot_calls__pb2
 from pointman.v1 import common_pb2 as pointman_dot_v1_dot_common__pb2
 from pointman.v1 import conversations_pb2 as pointman_dot_v1_dot_conversations__pb2
-from pointman.v1 import ids_pb2 as pointman_dot_v1_dot_ids__pb2
 from pointman.v1 import options_pb2 as pointman_dot_v1_dot_options__pb2
-from pointman.v1 import people_pb2 as pointman_dot_v1_dot_people__pb2
+from pointman.v1 import refs_pb2 as pointman_dot_v1_dot_refs__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1fpointman/v1/calls_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18pointman/v1/blocks.proto\x1a\x17pointman/v1/calls.proto\x1a\x18pointman/v1/common.proto\x1a\x1fpointman/v1/conversations.proto\x1a\x15pointman/v1/ids.proto\x1a\x19pointman/v1/options.proto\x1a\x18pointman/v1/people.proto\"\xda\x01\n\x10StartCallRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12-\n\x06thread\x18\x02 \x01(\x0b\x32\x15.pointman.v1.ThreadIdB\x06\xbaH\x03\xc8\x01\x01\x12\x30\n\x06\x61gents\x18\x03 \x03(\x0b\x32\x16.pointman.v1.MemberRefB\x08\xbaH\x05\x92\x01\x02\x10\x08\x12,\n\x07machine\x18\x04 \x01(\x0b\x32\x16.pointman.v1.MachineIdH\x00\x88\x01\x01\x42\n\n\x08_machine\"Y\n\x11StartCallResponse\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"i\n\x0fJoinCallRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x13.pointman.v1.CallIdB\x06\xbaH\x03\xc8\x01\x01\"X\n\x10JoinCallResponse\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"j\n\x10LeaveCallRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x13.pointman.v1.CallIdB\x06\xbaH\x03\xc8\x01\x01\"Y\n\x11LeaveCallResponse\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xda\x01\n\x17UpdateCallMemberRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x13.pointman.v1.CallIdB\x06\xbaH\x03\xc8\x01\x01\x12-\n\x06member\x18\x05 \x01(\x0b\x32\x15.pointman.v1.MemberIdB\x06\xbaH\x03\xc8\x01\x01\x12\x12\n\x05muted\x18\x03 \x01(\x08H\x00\x88\x01\x01\x12\x11\n\x04hand\x18\x04 \x01(\x08H\x01\x88\x01\x01\x42\x08\n\x06_mutedB\x07\n\x05_hand\"`\n\x18UpdateCallMemberResponse\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xae\x01\n\x11InviteCallRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x13.pointman.v1.CallIdB\x06\xbaH\x03\xc8\x01\x01\x12\x32\n\x06\x61gents\x18\x03 \x03(\x0b\x32\x16.pointman.v1.MemberRefB\n\xbaH\x07\x92\x01\x04\x08\x01\x10\x08\x12\r\n\x05\x66orce\x18\x04 \x01(\x08\"Z\n\x12InviteCallResponse\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xc3\x01\n\x0fShowCallRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x13.pointman.v1.CallIdB\x06\xbaH\x03\xc8\x01\x01\x12.\n\x06\x62locks\x18\x03 \x03(\x0b\x32\x12.pointman.v1.BlockB\n\xbaH\x07\x92\x01\x04\x08\x01\x10\x08\x12\x1f\n\x04text\x18\x04 \x01(\tB\x0c\xbaH\x05r\x03\x18\xa0\x1f\xd0\xf3\x18\x01H\x00\x88\x01\x01\x42\x07\n\x05_text\"X\n\x10ShowCallResponse\x12\x1f\n\x04post\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Post\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"h\n\x0e\x45ndCallRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x13.pointman.v1.CallIdB\x06\xbaH\x03\xc8\x01\x01\"W\n\x0f\x45ndCallResponse\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xf5\x01\n\x15StartCallShareRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x13.pointman.v1.CallIdB\x06\xbaH\x03\xc8\x01\x01\x12\x35\n\x04kind\x18\x03 \x01(\x0e\x32\x1b.pointman.v1.CallShare.KindB\n\xbaH\x07\x82\x01\x04\x10\x01 \x00\x12\x1c\n\x05title\x18\x04 \x01(\tB\r\xbaH\x06r\x04\x10\x01\x18P\xd0\xf3\x18\x02\x12&\n\x04pane\x18\x05 \x01(\x0b\x32\x13.pointman.v1.PaneIdH\x00\x88\x01\x01\x42\x07\n\x05_pane\"\x85\x01\n\x16StartCallShareResponse\x12%\n\x05share\x18\x01 \x01(\x0b\x32\x16.pointman.v1.CallShare\x12\x1f\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x11.pointman.v1.Call\x12#\n\x06linked\x18\x03 \x01(\x0b\x32\x13.pointman.v1.Linked\"\x9f\x01\n\x14StopCallShareRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x13.pointman.v1.CallIdB\x06\xbaH\x03\xc8\x01\x01\x12/\n\x05share\x18\x03 \x01(\x0b\x32\x18.pointman.v1.CallShareIdB\x06\xbaH\x03\xc8\x01\x01\"]\n\x15StopCallShareResponse\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"h\n\x0eGetCallRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x13.pointman.v1.CallIdB\x06\xbaH\x03\xc8\x01\x01\"W\n\x0fGetCallResponse\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xba\x01\n\x10ListCallsRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12*\n\x06thread\x18\x02 \x01(\x0b\x32\x15.pointman.v1.ThreadIdH\x00\x88\x01\x01\x12\x11\n\x04live\x18\x03 \x01(\x08H\x01\x88\x01\x01\x12&\n\x04page\x18\x04 \x01(\x0b\x32\x18.pointman.v1.PageRequestB\t\n\x07_threadB\x07\n\x05_live\"\x7f\n\x11ListCallsResponse\x12 \n\x05\x63\x61lls\x18\x01 \x03(\x0b\x32\x11.pointman.v1.Call\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\x9f\x01\n\x11ReportCallRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x13.pointman.v1.CallIdB\x06\xbaH\x03\xc8\x01\x01\x12\x32\n\x07members\x18\x03 \x03(\x0b\x32\x17.pointman.v1.CallMemberB\x08\xbaH\x05\x92\x01\x02\x10@\"5\n\x12ReportCallResponse\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\"\xee\x01\n\x16ReportCallShareRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x13.pointman.v1.CallIdB\x06\xbaH\x03\xc8\x01\x01\x12/\n\x05share\x18\x03 \x01(\x0b\x32\x18.pointman.v1.CallShareIdB\x06\xbaH\x03\xc8\x01\x01\x12\x30\n\x07live_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x00\x88\x01\x01\x12\r\n\x05\x65nded\x18\x05 \x01(\x08\x42\n\n\x08_live_at\":\n\x17ReportCallShareResponse\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\"\xa1\x01\n\x12\x43\x61ptionCallRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x13.pointman.v1.CallIdB\x06\xbaH\x03\xc8\x01\x01\x12\x33\n\x08\x63\x61ptions\x18\x03 \x03(\x0b\x32\x14.pointman.v1.CaptionB\x0b\xbaH\x08\x92\x01\x05\x08\x01\x10\xc8\x01\"\x15\n\x13\x43\x61ptionCallResponse\"\xd1\x01\n\x10\x43loseCallRequest\x12+\n\tworkspace\x18\x01 \x01(\x0b\x32\x18.pointman.v1.WorkspaceId\x12)\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x13.pointman.v1.CallIdB\x06\xbaH\x03\xc8\x01\x01\x12;\n\x06reason\x18\x03 \x01(\x0e\x32\x1b.pointman.v1.Call.EndReasonB\x0e\xbaH\x0b\x82\x01\x08\x10\x01\x18\x02\x18\x03\x18\x04\x12\x1d\n\x06\x64\x65tail\x18\x04 \x01(\tB\x08\xbaH\x05r\x03\x18\xac\x02H\x00\x88\x01\x01\x42\t\n\x07_detail\"4\n\x11\x43loseCallResponse\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call2\xad\n\n\x0b\x43\x61llService\x12R\n\tStartCall\x12\x1d.pointman.v1.StartCallRequest\x1a\x1e.pointman.v1.StartCallResponse\"\x06\x92\xf4\x18\x02\x01\x02\x12N\n\x08JoinCall\x12\x1c.pointman.v1.JoinCallRequest\x1a\x1d.pointman.v1.JoinCallResponse\"\x05\x92\xf4\x18\x01\x01\x12Q\n\tLeaveCall\x12\x1d.pointman.v1.LeaveCallRequest\x1a\x1e.pointman.v1.LeaveCallResponse\"\x05\x92\xf4\x18\x01\x01\x12\x66\n\x10UpdateCallMember\x12$.pointman.v1.UpdateCallMemberRequest\x1a%.pointman.v1.UpdateCallMemberResponse\"\x05\x92\xf4\x18\x01\x01\x12T\n\nInviteCall\x12\x1e.pointman.v1.InviteCallRequest\x1a\x1f.pointman.v1.InviteCallResponse\"\x05\x92\xf4\x18\x01\x01\x12O\n\x08ShowCall\x12\x1c.pointman.v1.ShowCallRequest\x1a\x1d.pointman.v1.ShowCallResponse\"\x06\x92\xf4\x18\x02\x01\x02\x12L\n\x07\x45ndCall\x12\x1b.pointman.v1.EndCallRequest\x1a\x1c.pointman.v1.EndCallResponse\"\x06\x92\xf4\x18\x02\x01\x02\x12`\n\x0eStartCallShare\x12\".pointman.v1.StartCallShareRequest\x1a#.pointman.v1.StartCallShareResponse\"\x05\x92\xf4\x18\x01\x01\x12]\n\rStopCallShare\x12!.pointman.v1.StopCallShareRequest\x1a\".pointman.v1.StopCallShareResponse\"\x05\x92\xf4\x18\x01\x01\x12M\n\x07GetCall\x12\x1b.pointman.v1.GetCallRequest\x1a\x1c.pointman.v1.GetCallResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12S\n\tListCalls\x12\x1d.pointman.v1.ListCallsRequest\x1a\x1e.pointman.v1.ListCallsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12T\n\nReportCall\x12\x1e.pointman.v1.ReportCallRequest\x1a\x1f.pointman.v1.ReportCallResponse\"\x05\x92\xf4\x18\x01\x03\x12\x63\n\x0fReportCallShare\x12#.pointman.v1.ReportCallShareRequest\x1a$.pointman.v1.ReportCallShareResponse\"\x05\x92\xf4\x18\x01\x03\x12W\n\x0b\x43\x61ptionCall\x12\x1f.pointman.v1.CaptionCallRequest\x1a .pointman.v1.CaptionCallResponse\"\x05\x92\xf4\x18\x01\x03\x12Q\n\tCloseCall\x12\x1d.pointman.v1.CloseCallRequest\x1a\x1e.pointman.v1.CloseCallResponse\"\x05\x92\xf4\x18\x01\x03\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1fpointman/v1/calls_service.proto\x12\x0bpointman.v1\x1a\x1b\x62uf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18pointman/v1/blocks.proto\x1a\x17pointman/v1/calls.proto\x1a\x18pointman/v1/common.proto\x1a\x1fpointman/v1/conversations.proto\x1a\x19pointman/v1/options.proto\x1a\x16pointman/v1/refs.proto\"\xdd\x01\n\x10StartCallRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12.\n\x06thread\x18\x02 \x01(\x0b\x32\x16.pointman.v1.ThreadRefB\x06\xbaH\x03\xc8\x01\x01\x12\x30\n\x06\x61gents\x18\x03 \x03(\x0b\x32\x16.pointman.v1.MemberRefB\x08\xbaH\x05\x92\x01\x02\x10\x08\x12-\n\x07machine\x18\x04 \x01(\x0b\x32\x17.pointman.v1.MachineRefH\x00\x88\x01\x01\x42\n\n\x08_machine\"Y\n\x11StartCallResponse\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"k\n\x0fJoinCallRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x14.pointman.v1.CallRefB\x06\xbaH\x03\xc8\x01\x01\"X\n\x10JoinCallResponse\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"l\n\x10LeaveCallRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x14.pointman.v1.CallRefB\x06\xbaH\x03\xc8\x01\x01\"Y\n\x11LeaveCallResponse\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xdd\x01\n\x17UpdateCallMemberRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x14.pointman.v1.CallRefB\x06\xbaH\x03\xc8\x01\x01\x12.\n\x06member\x18\x05 \x01(\x0b\x32\x16.pointman.v1.MemberRefB\x06\xbaH\x03\xc8\x01\x01\x12\x12\n\x05muted\x18\x03 \x01(\x08H\x00\x88\x01\x01\x12\x11\n\x04hand\x18\x04 \x01(\x08H\x01\x88\x01\x01\x42\x08\n\x06_mutedB\x07\n\x05_hand\"`\n\x18UpdateCallMemberResponse\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xb0\x01\n\x11InviteCallRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x14.pointman.v1.CallRefB\x06\xbaH\x03\xc8\x01\x01\x12\x32\n\x06\x61gents\x18\x03 \x03(\x0b\x32\x16.pointman.v1.MemberRefB\n\xbaH\x07\x92\x01\x04\x08\x01\x10\x08\x12\r\n\x05\x66orce\x18\x04 \x01(\x08\"Z\n\x12InviteCallResponse\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xc5\x01\n\x0fShowCallRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x14.pointman.v1.CallRefB\x06\xbaH\x03\xc8\x01\x01\x12.\n\x06\x62locks\x18\x03 \x03(\x0b\x32\x12.pointman.v1.BlockB\n\xbaH\x07\x92\x01\x04\x08\x01\x10\x08\x12\x1f\n\x04text\x18\x04 \x01(\tB\x0c\xbaH\x05r\x03\x18\xa0\x1f\xd0\xf3\x18\x01H\x00\x88\x01\x01\x42\x07\n\x05_text\"X\n\x10ShowCallResponse\x12\x1f\n\x04post\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Post\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"j\n\x0e\x45ndCallRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x14.pointman.v1.CallRefB\x06\xbaH\x03\xc8\x01\x01\"W\n\x0f\x45ndCallResponse\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xf8\x01\n\x15StartCallShareRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x14.pointman.v1.CallRefB\x06\xbaH\x03\xc8\x01\x01\x12\x35\n\x04kind\x18\x03 \x01(\x0e\x32\x1b.pointman.v1.CallShare.KindB\n\xbaH\x07\x82\x01\x04\x10\x01 \x00\x12\x1c\n\x05title\x18\x04 \x01(\tB\r\xbaH\x06r\x04\x10\x01\x18P\xd0\xf3\x18\x02\x12\'\n\x04pane\x18\x05 \x01(\x0b\x32\x14.pointman.v1.PaneRefH\x00\x88\x01\x01\x42\x07\n\x05_pane\"\x85\x01\n\x16StartCallShareResponse\x12%\n\x05share\x18\x01 \x01(\x0b\x32\x16.pointman.v1.CallShare\x12\x1f\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x11.pointman.v1.Call\x12#\n\x06linked\x18\x03 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xa2\x01\n\x14StopCallShareRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x14.pointman.v1.CallRefB\x06\xbaH\x03\xc8\x01\x01\x12\x30\n\x05share\x18\x03 \x01(\x0b\x32\x19.pointman.v1.CallShareRefB\x06\xbaH\x03\xc8\x01\x01\"]\n\x15StopCallShareResponse\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"j\n\x0eGetCallRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x14.pointman.v1.CallRefB\x06\xbaH\x03\xc8\x01\x01\"W\n\x0fGetCallResponse\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\"\xbc\x01\n\x10ListCallsRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12+\n\x06thread\x18\x02 \x01(\x0b\x32\x16.pointman.v1.ThreadRefH\x00\x88\x01\x01\x12\x11\n\x04live\x18\x03 \x01(\x08H\x01\x88\x01\x01\x12&\n\x04page\x18\x04 \x01(\x0b\x32\x18.pointman.v1.PageRequestB\t\n\x07_threadB\x07\n\x05_live\"\x7f\n\x11ListCallsResponse\x12 \n\x05\x63\x61lls\x18\x01 \x03(\x0b\x32\x11.pointman.v1.Call\x12#\n\x06linked\x18\x02 \x01(\x0b\x32\x13.pointman.v1.Linked\x12#\n\x04page\x18\x03 \x01(\x0b\x32\x15.pointman.v1.PageInfo\"\xa1\x01\n\x11ReportCallRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x14.pointman.v1.CallRefB\x06\xbaH\x03\xc8\x01\x01\x12\x32\n\x07members\x18\x03 \x03(\x0b\x32\x17.pointman.v1.CallMemberB\x08\xbaH\x05\x92\x01\x02\x10@\"5\n\x12ReportCallResponse\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\"\xf1\x01\n\x16ReportCallShareRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x14.pointman.v1.CallRefB\x06\xbaH\x03\xc8\x01\x01\x12\x30\n\x05share\x18\x03 \x01(\x0b\x32\x19.pointman.v1.CallShareRefB\x06\xbaH\x03\xc8\x01\x01\x12\x30\n\x07live_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x00\x88\x01\x01\x12\r\n\x05\x65nded\x18\x05 \x01(\x08\x42\n\n\x08_live_at\":\n\x17ReportCallShareResponse\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call\"\xa3\x01\n\x12\x43\x61ptionCallRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x14.pointman.v1.CallRefB\x06\xbaH\x03\xc8\x01\x01\x12\x33\n\x08\x63\x61ptions\x18\x03 \x03(\x0b\x32\x14.pointman.v1.CaptionB\x0b\xbaH\x08\x92\x01\x05\x08\x01\x10\xc8\x01\"\x15\n\x13\x43\x61ptionCallResponse\"\xd3\x01\n\x10\x43loseCallRequest\x12,\n\tworkspace\x18\x01 \x01(\x0b\x32\x19.pointman.v1.WorkspaceRef\x12*\n\x04\x63\x61ll\x18\x02 \x01(\x0b\x32\x14.pointman.v1.CallRefB\x06\xbaH\x03\xc8\x01\x01\x12;\n\x06reason\x18\x03 \x01(\x0e\x32\x1b.pointman.v1.Call.EndReasonB\x0e\xbaH\x0b\x82\x01\x08\x10\x01\x18\x02\x18\x03\x18\x04\x12\x1d\n\x06\x64\x65tail\x18\x04 \x01(\tB\x08\xbaH\x05r\x03\x18\xac\x02H\x00\x88\x01\x01\x42\t\n\x07_detail\"4\n\x11\x43loseCallResponse\x12\x1f\n\x04\x63\x61ll\x18\x01 \x01(\x0b\x32\x11.pointman.v1.Call2\xad\n\n\x0b\x43\x61llService\x12R\n\tStartCall\x12\x1d.pointman.v1.StartCallRequest\x1a\x1e.pointman.v1.StartCallResponse\"\x06\x92\xf4\x18\x02\x01\x02\x12N\n\x08JoinCall\x12\x1c.pointman.v1.JoinCallRequest\x1a\x1d.pointman.v1.JoinCallResponse\"\x05\x92\xf4\x18\x01\x01\x12Q\n\tLeaveCall\x12\x1d.pointman.v1.LeaveCallRequest\x1a\x1e.pointman.v1.LeaveCallResponse\"\x05\x92\xf4\x18\x01\x01\x12\x66\n\x10UpdateCallMember\x12$.pointman.v1.UpdateCallMemberRequest\x1a%.pointman.v1.UpdateCallMemberResponse\"\x05\x92\xf4\x18\x01\x01\x12T\n\nInviteCall\x12\x1e.pointman.v1.InviteCallRequest\x1a\x1f.pointman.v1.InviteCallResponse\"\x05\x92\xf4\x18\x01\x01\x12O\n\x08ShowCall\x12\x1c.pointman.v1.ShowCallRequest\x1a\x1d.pointman.v1.ShowCallResponse\"\x06\x92\xf4\x18\x02\x01\x02\x12L\n\x07\x45ndCall\x12\x1b.pointman.v1.EndCallRequest\x1a\x1c.pointman.v1.EndCallResponse\"\x06\x92\xf4\x18\x02\x01\x02\x12`\n\x0eStartCallShare\x12\".pointman.v1.StartCallShareRequest\x1a#.pointman.v1.StartCallShareResponse\"\x05\x92\xf4\x18\x01\x01\x12]\n\rStopCallShare\x12!.pointman.v1.StopCallShareRequest\x1a\".pointman.v1.StopCallShareResponse\"\x05\x92\xf4\x18\x01\x01\x12M\n\x07GetCall\x12\x1b.pointman.v1.GetCallRequest\x1a\x1c.pointman.v1.GetCallResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12S\n\tListCalls\x12\x1d.pointman.v1.ListCallsRequest\x1a\x1e.pointman.v1.ListCallsResponse\"\x07\x92\xf4\x18\x03\x01\x02\x03\x12T\n\nReportCall\x12\x1e.pointman.v1.ReportCallRequest\x1a\x1f.pointman.v1.ReportCallResponse\"\x05\x92\xf4\x18\x01\x03\x12\x63\n\x0fReportCallShare\x12#.pointman.v1.ReportCallShareRequest\x1a$.pointman.v1.ReportCallShareResponse\"\x05\x92\xf4\x18\x01\x03\x12W\n\x0b\x43\x61ptionCall\x12\x1f.pointman.v1.CaptionCallRequest\x1a .pointman.v1.CaptionCallResponse\"\x05\x92\xf4\x18\x01\x03\x12Q\n\tCloseCall\x12\x1d.pointman.v1.CloseCallRequest\x1a\x1e.pointman.v1.CloseCallResponse\"\x05\x92\xf4\x18\x01\x03\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -124,66 +123,66 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_CALLSERVICE'].methods_by_name['CaptionCall']._serialized_options = b'\222\364\030\001\003'
   _globals['_CALLSERVICE'].methods_by_name['CloseCall']._loaded_options = None
   _globals['_CALLSERVICE'].methods_by_name['CloseCall']._serialized_options = b'\222\364\030\001\003'
-  _globals['_STARTCALLREQUEST']._serialized_start=297
-  _globals['_STARTCALLREQUEST']._serialized_end=515
-  _globals['_STARTCALLRESPONSE']._serialized_start=517
-  _globals['_STARTCALLRESPONSE']._serialized_end=606
-  _globals['_JOINCALLREQUEST']._serialized_start=608
-  _globals['_JOINCALLREQUEST']._serialized_end=713
-  _globals['_JOINCALLRESPONSE']._serialized_start=715
-  _globals['_JOINCALLRESPONSE']._serialized_end=803
-  _globals['_LEAVECALLREQUEST']._serialized_start=805
-  _globals['_LEAVECALLREQUEST']._serialized_end=911
-  _globals['_LEAVECALLRESPONSE']._serialized_start=913
-  _globals['_LEAVECALLRESPONSE']._serialized_end=1002
-  _globals['_UPDATECALLMEMBERREQUEST']._serialized_start=1005
-  _globals['_UPDATECALLMEMBERREQUEST']._serialized_end=1223
-  _globals['_UPDATECALLMEMBERRESPONSE']._serialized_start=1225
-  _globals['_UPDATECALLMEMBERRESPONSE']._serialized_end=1321
-  _globals['_INVITECALLREQUEST']._serialized_start=1324
-  _globals['_INVITECALLREQUEST']._serialized_end=1498
-  _globals['_INVITECALLRESPONSE']._serialized_start=1500
-  _globals['_INVITECALLRESPONSE']._serialized_end=1590
-  _globals['_SHOWCALLREQUEST']._serialized_start=1593
-  _globals['_SHOWCALLREQUEST']._serialized_end=1788
-  _globals['_SHOWCALLRESPONSE']._serialized_start=1790
-  _globals['_SHOWCALLRESPONSE']._serialized_end=1878
-  _globals['_ENDCALLREQUEST']._serialized_start=1880
-  _globals['_ENDCALLREQUEST']._serialized_end=1984
-  _globals['_ENDCALLRESPONSE']._serialized_start=1986
-  _globals['_ENDCALLRESPONSE']._serialized_end=2073
-  _globals['_STARTCALLSHAREREQUEST']._serialized_start=2076
-  _globals['_STARTCALLSHAREREQUEST']._serialized_end=2321
-  _globals['_STARTCALLSHARERESPONSE']._serialized_start=2324
-  _globals['_STARTCALLSHARERESPONSE']._serialized_end=2457
-  _globals['_STOPCALLSHAREREQUEST']._serialized_start=2460
-  _globals['_STOPCALLSHAREREQUEST']._serialized_end=2619
-  _globals['_STOPCALLSHARERESPONSE']._serialized_start=2621
-  _globals['_STOPCALLSHARERESPONSE']._serialized_end=2714
-  _globals['_GETCALLREQUEST']._serialized_start=2716
-  _globals['_GETCALLREQUEST']._serialized_end=2820
-  _globals['_GETCALLRESPONSE']._serialized_start=2822
-  _globals['_GETCALLRESPONSE']._serialized_end=2909
-  _globals['_LISTCALLSREQUEST']._serialized_start=2912
-  _globals['_LISTCALLSREQUEST']._serialized_end=3098
-  _globals['_LISTCALLSRESPONSE']._serialized_start=3100
-  _globals['_LISTCALLSRESPONSE']._serialized_end=3227
-  _globals['_REPORTCALLREQUEST']._serialized_start=3230
-  _globals['_REPORTCALLREQUEST']._serialized_end=3389
-  _globals['_REPORTCALLRESPONSE']._serialized_start=3391
-  _globals['_REPORTCALLRESPONSE']._serialized_end=3444
-  _globals['_REPORTCALLSHAREREQUEST']._serialized_start=3447
-  _globals['_REPORTCALLSHAREREQUEST']._serialized_end=3685
-  _globals['_REPORTCALLSHARERESPONSE']._serialized_start=3687
-  _globals['_REPORTCALLSHARERESPONSE']._serialized_end=3745
-  _globals['_CAPTIONCALLREQUEST']._serialized_start=3748
-  _globals['_CAPTIONCALLREQUEST']._serialized_end=3909
-  _globals['_CAPTIONCALLRESPONSE']._serialized_start=3911
-  _globals['_CAPTIONCALLRESPONSE']._serialized_end=3932
-  _globals['_CLOSECALLREQUEST']._serialized_start=3935
-  _globals['_CLOSECALLREQUEST']._serialized_end=4144
-  _globals['_CLOSECALLRESPONSE']._serialized_start=4146
-  _globals['_CLOSECALLRESPONSE']._serialized_end=4198
-  _globals['_CALLSERVICE']._serialized_start=4201
-  _globals['_CALLSERVICE']._serialized_end=5526
+  _globals['_STARTCALLREQUEST']._serialized_start=272
+  _globals['_STARTCALLREQUEST']._serialized_end=493
+  _globals['_STARTCALLRESPONSE']._serialized_start=495
+  _globals['_STARTCALLRESPONSE']._serialized_end=584
+  _globals['_JOINCALLREQUEST']._serialized_start=586
+  _globals['_JOINCALLREQUEST']._serialized_end=693
+  _globals['_JOINCALLRESPONSE']._serialized_start=695
+  _globals['_JOINCALLRESPONSE']._serialized_end=783
+  _globals['_LEAVECALLREQUEST']._serialized_start=785
+  _globals['_LEAVECALLREQUEST']._serialized_end=893
+  _globals['_LEAVECALLRESPONSE']._serialized_start=895
+  _globals['_LEAVECALLRESPONSE']._serialized_end=984
+  _globals['_UPDATECALLMEMBERREQUEST']._serialized_start=987
+  _globals['_UPDATECALLMEMBERREQUEST']._serialized_end=1208
+  _globals['_UPDATECALLMEMBERRESPONSE']._serialized_start=1210
+  _globals['_UPDATECALLMEMBERRESPONSE']._serialized_end=1306
+  _globals['_INVITECALLREQUEST']._serialized_start=1309
+  _globals['_INVITECALLREQUEST']._serialized_end=1485
+  _globals['_INVITECALLRESPONSE']._serialized_start=1487
+  _globals['_INVITECALLRESPONSE']._serialized_end=1577
+  _globals['_SHOWCALLREQUEST']._serialized_start=1580
+  _globals['_SHOWCALLREQUEST']._serialized_end=1777
+  _globals['_SHOWCALLRESPONSE']._serialized_start=1779
+  _globals['_SHOWCALLRESPONSE']._serialized_end=1867
+  _globals['_ENDCALLREQUEST']._serialized_start=1869
+  _globals['_ENDCALLREQUEST']._serialized_end=1975
+  _globals['_ENDCALLRESPONSE']._serialized_start=1977
+  _globals['_ENDCALLRESPONSE']._serialized_end=2064
+  _globals['_STARTCALLSHAREREQUEST']._serialized_start=2067
+  _globals['_STARTCALLSHAREREQUEST']._serialized_end=2315
+  _globals['_STARTCALLSHARERESPONSE']._serialized_start=2318
+  _globals['_STARTCALLSHARERESPONSE']._serialized_end=2451
+  _globals['_STOPCALLSHAREREQUEST']._serialized_start=2454
+  _globals['_STOPCALLSHAREREQUEST']._serialized_end=2616
+  _globals['_STOPCALLSHARERESPONSE']._serialized_start=2618
+  _globals['_STOPCALLSHARERESPONSE']._serialized_end=2711
+  _globals['_GETCALLREQUEST']._serialized_start=2713
+  _globals['_GETCALLREQUEST']._serialized_end=2819
+  _globals['_GETCALLRESPONSE']._serialized_start=2821
+  _globals['_GETCALLRESPONSE']._serialized_end=2908
+  _globals['_LISTCALLSREQUEST']._serialized_start=2911
+  _globals['_LISTCALLSREQUEST']._serialized_end=3099
+  _globals['_LISTCALLSRESPONSE']._serialized_start=3101
+  _globals['_LISTCALLSRESPONSE']._serialized_end=3228
+  _globals['_REPORTCALLREQUEST']._serialized_start=3231
+  _globals['_REPORTCALLREQUEST']._serialized_end=3392
+  _globals['_REPORTCALLRESPONSE']._serialized_start=3394
+  _globals['_REPORTCALLRESPONSE']._serialized_end=3447
+  _globals['_REPORTCALLSHAREREQUEST']._serialized_start=3450
+  _globals['_REPORTCALLSHAREREQUEST']._serialized_end=3691
+  _globals['_REPORTCALLSHARERESPONSE']._serialized_start=3693
+  _globals['_REPORTCALLSHARERESPONSE']._serialized_end=3751
+  _globals['_CAPTIONCALLREQUEST']._serialized_start=3754
+  _globals['_CAPTIONCALLREQUEST']._serialized_end=3917
+  _globals['_CAPTIONCALLRESPONSE']._serialized_start=3919
+  _globals['_CAPTIONCALLRESPONSE']._serialized_end=3940
+  _globals['_CLOSECALLREQUEST']._serialized_start=3943
+  _globals['_CLOSECALLREQUEST']._serialized_end=4154
+  _globals['_CLOSECALLRESPONSE']._serialized_start=4156
+  _globals['_CLOSECALLRESPONSE']._serialized_end=4208
+  _globals['_CALLSERVICE']._serialized_start=4211
+  _globals['_CALLSERVICE']._serialized_end=5536
 # @@protoc_insertion_point(module_scope)

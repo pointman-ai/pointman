@@ -6,9 +6,9 @@ from google.api import resource_pb2 as _resource_pb2
 from google.protobuf import duration_pb2 as _duration_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import blocks_pb2 as _blocks_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
 from pointman.v1 import people_pb2 as _people_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from pointman.v1 import text_pb2 as _text_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
@@ -26,12 +26,12 @@ class Workspace(_message.Message):
     NAME_FIELD_NUMBER: _ClassVar[int]
     ROLE_FIELD_NUMBER: _ClassVar[int]
     TRACE_DAYS_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.WorkspaceId
+    id: str
     slug: str
     name: str
     role: _people_pb2.Member.Role
     trace_days: int
-    def __init__(self, id: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., slug: _Optional[str] = ..., name: _Optional[str] = ..., role: _Optional[_Union[_people_pb2.Member.Role, str]] = ..., trace_days: _Optional[int] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., slug: _Optional[str] = ..., name: _Optional[str] = ..., role: _Optional[_Union[_people_pb2.Member.Role, str]] = ..., trace_days: _Optional[int] = ...) -> None: ...
 
 class Channel(_message.Message):
     __slots__ = ("id", "workspace", "kind", "name", "topic", "members", "last_post_at", "archived_at", "unread", "mentions", "thread_count", "latest_thread", "last_post")
@@ -56,38 +56,38 @@ class Channel(_message.Message):
     THREAD_COUNT_FIELD_NUMBER: _ClassVar[int]
     LATEST_THREAD_FIELD_NUMBER: _ClassVar[int]
     LAST_POST_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.ChannelId
-    workspace: _ids_pb2.WorkspaceId
+    id: str
+    workspace: _refs_pb2.WorkspaceRef
     kind: Channel.Kind
     name: str
     topic: str
-    members: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MemberId]
+    members: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
     last_post_at: _timestamp_pb2.Timestamp
     archived_at: _timestamp_pb2.Timestamp
     unread: int
     mentions: int
     thread_count: int
-    latest_thread: _ids_pb2.ThreadId
-    last_post: _ids_pb2.PostId
-    def __init__(self, id: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., kind: _Optional[_Union[Channel.Kind, str]] = ..., name: _Optional[str] = ..., topic: _Optional[str] = ..., members: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ..., last_post_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., archived_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., unread: _Optional[int] = ..., mentions: _Optional[int] = ..., thread_count: _Optional[int] = ..., latest_thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., last_post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ...) -> None: ...
+    latest_thread: _refs_pb2.ThreadRef
+    last_post: _refs_pb2.PostRef
+    def __init__(self, id: _Optional[str] = ..., workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., kind: _Optional[_Union[Channel.Kind, str]] = ..., name: _Optional[str] = ..., topic: _Optional[str] = ..., members: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., last_post_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., archived_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., unread: _Optional[int] = ..., mentions: _Optional[int] = ..., thread_count: _Optional[int] = ..., latest_thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., last_post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ...) -> None: ...
 
 class Dm(_message.Message):
     __slots__ = ("id", "members")
     ID_FIELD_NUMBER: _ClassVar[int]
     MEMBERS_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.ChannelId
-    members: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MemberId]
-    def __init__(self, id: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., members: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ...) -> None: ...
+    id: str
+    members: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
+    def __init__(self, id: _Optional[str] = ..., members: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ...) -> None: ...
 
 class ChannelSummary(_message.Message):
     __slots__ = ("id", "kind", "name")
     ID_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.ChannelId
+    id: str
     kind: Channel.Kind
     name: str
-    def __init__(self, id: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., kind: _Optional[_Union[Channel.Kind, str]] = ..., name: _Optional[str] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., kind: _Optional[_Union[Channel.Kind, str]] = ..., name: _Optional[str] = ...) -> None: ...
 
 class Thread(_message.Message):
     __slots__ = ("id", "channel", "title", "started_by", "created_at", "last_post_at", "replies", "item", "preview", "last_post", "file_count", "first_file", "unread", "mentions", "read_through", "sync", "archived_at", "archived_by")
@@ -96,10 +96,10 @@ class Thread(_message.Message):
         ID_FIELD_NUMBER: _ClassVar[int]
         PATH_FIELD_NUMBER: _ClassVar[int]
         PAUSED_FIELD_NUMBER: _ClassVar[int]
-        id: _ids_pb2.SyncId
+        id: str
         path: str
         paused: bool
-        def __init__(self, id: _Optional[_Union[_ids_pb2.SyncId, _Mapping]] = ..., path: _Optional[str] = ..., paused: _Optional[bool] = ...) -> None: ...
+        def __init__(self, id: _Optional[str] = ..., path: _Optional[str] = ..., paused: _Optional[bool] = ...) -> None: ...
     ID_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
@@ -118,35 +118,35 @@ class Thread(_message.Message):
     SYNC_FIELD_NUMBER: _ClassVar[int]
     ARCHIVED_AT_FIELD_NUMBER: _ClassVar[int]
     ARCHIVED_BY_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.ThreadId
-    channel: _ids_pb2.ChannelId
+    id: str
+    channel: _refs_pb2.ChannelRef
     title: str
-    started_by: _ids_pb2.MemberId
+    started_by: _refs_pb2.MemberRef
     created_at: _timestamp_pb2.Timestamp
     last_post_at: _timestamp_pb2.Timestamp
     replies: int
-    item: _ids_pb2.ObjectId
+    item: _refs_pb2.ObjectRef
     preview: str
-    last_post: _ids_pb2.PostId
+    last_post: _refs_pb2.PostRef
     file_count: int
-    first_file: _ids_pb2.FileId
+    first_file: _refs_pb2.FileRef
     unread: int
     mentions: int
-    read_through: _ids_pb2.PostId
+    read_through: _refs_pb2.PostRef
     sync: Thread.Sync
     archived_at: _timestamp_pb2.Timestamp
-    archived_by: _ids_pb2.MemberId
-    def __init__(self, id: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., channel: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., title: _Optional[str] = ..., started_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_post_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., replies: _Optional[int] = ..., item: _Optional[_Union[_ids_pb2.ObjectId, _Mapping]] = ..., preview: _Optional[str] = ..., last_post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., file_count: _Optional[int] = ..., first_file: _Optional[_Union[_ids_pb2.FileId, _Mapping]] = ..., unread: _Optional[int] = ..., mentions: _Optional[int] = ..., read_through: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., sync: _Optional[_Union[Thread.Sync, _Mapping]] = ..., archived_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., archived_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ...) -> None: ...
+    archived_by: _refs_pb2.MemberRef
+    def __init__(self, id: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., title: _Optional[str] = ..., started_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_post_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., replies: _Optional[int] = ..., item: _Optional[_Union[_refs_pb2.ObjectRef, _Mapping]] = ..., preview: _Optional[str] = ..., last_post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., file_count: _Optional[int] = ..., first_file: _Optional[_Union[_refs_pb2.FileRef, _Mapping]] = ..., unread: _Optional[int] = ..., mentions: _Optional[int] = ..., read_through: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., sync: _Optional[_Union[Thread.Sync, _Mapping]] = ..., archived_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., archived_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ...) -> None: ...
 
 class ThreadSummary(_message.Message):
     __slots__ = ("id", "title", "channel")
     ID_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.ThreadId
+    id: str
     title: str
-    channel: _ids_pb2.ChannelId
-    def __init__(self, id: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., title: _Optional[str] = ..., channel: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ...) -> None: ...
+    channel: _refs_pb2.ChannelRef
+    def __init__(self, id: _Optional[str] = ..., title: _Optional[str] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ...) -> None: ...
 
 class Post(_message.Message):
     __slots__ = ("id", "thread", "author", "created_at", "edited_at", "reply_to", "side_of", "also_in_thread", "blocks", "machine", "item", "tasks", "links", "call")
@@ -164,21 +164,21 @@ class Post(_message.Message):
     TASKS_FIELD_NUMBER: _ClassVar[int]
     LINKS_FIELD_NUMBER: _ClassVar[int]
     CALL_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.PostId
-    thread: _ids_pb2.ThreadId
-    author: _ids_pb2.MemberId
+    id: str
+    thread: _refs_pb2.ThreadRef
+    author: _refs_pb2.MemberRef
     created_at: _timestamp_pb2.Timestamp
     edited_at: _timestamp_pb2.Timestamp
-    reply_to: _ids_pb2.PostId
-    side_of: _ids_pb2.PostId
+    reply_to: _refs_pb2.PostRef
+    side_of: _refs_pb2.PostRef
     also_in_thread: bool
     blocks: _containers.RepeatedCompositeFieldContainer[_blocks_pb2.Block]
-    machine: _ids_pb2.MachineId
-    item: _ids_pb2.ObjectId
-    tasks: _containers.RepeatedCompositeFieldContainer[_ids_pb2.TaskId]
+    machine: _refs_pb2.MachineRef
+    item: _refs_pb2.ObjectRef
+    tasks: _containers.RepeatedCompositeFieldContainer[_refs_pb2.TaskRef]
     links: _containers.RepeatedScalarFieldContainer[str]
-    call: _ids_pb2.CallId
-    def __init__(self, id: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., author: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., edited_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., reply_to: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., side_of: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., also_in_thread: _Optional[bool] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., item: _Optional[_Union[_ids_pb2.ObjectId, _Mapping]] = ..., tasks: _Optional[_Iterable[_Union[_ids_pb2.TaskId, _Mapping]]] = ..., links: _Optional[_Iterable[str]] = ..., call: _Optional[_Union[_ids_pb2.CallId, _Mapping]] = ...) -> None: ...
+    call: _refs_pb2.CallRef
+    def __init__(self, id: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., author: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., edited_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., reply_to: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., side_of: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., also_in_thread: _Optional[bool] = ..., blocks: _Optional[_Iterable[_Union[_blocks_pb2.Block, _Mapping]]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., item: _Optional[_Union[_refs_pb2.ObjectRef, _Mapping]] = ..., tasks: _Optional[_Iterable[_Union[_refs_pb2.TaskRef, _Mapping]]] = ..., links: _Optional[_Iterable[str]] = ..., call: _Optional[_Union[_refs_pb2.CallRef, _Mapping]] = ...) -> None: ...
 
 class PostSummary(_message.Message):
     __slots__ = ("id", "thread", "author", "preview", "created_at")
@@ -187,12 +187,12 @@ class PostSummary(_message.Message):
     AUTHOR_FIELD_NUMBER: _ClassVar[int]
     PREVIEW_FIELD_NUMBER: _ClassVar[int]
     CREATED_AT_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.PostId
-    thread: _ids_pb2.ThreadId
-    author: _ids_pb2.MemberId
+    id: str
+    thread: _refs_pb2.ThreadRef
+    author: _refs_pb2.MemberRef
     preview: str
     created_at: _timestamp_pb2.Timestamp
-    def __init__(self, id: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., author: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., preview: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., author: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., preview: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class PostActivity(_message.Message):
     __slots__ = ("post", "reactions", "side", "pinned", "refs")
@@ -209,20 +209,20 @@ class PostActivity(_message.Message):
     SIDE_FIELD_NUMBER: _ClassVar[int]
     PINNED_FIELD_NUMBER: _ClassVar[int]
     REFS_FIELD_NUMBER: _ClassVar[int]
-    post: _ids_pb2.PostId
+    post: _refs_pb2.PostRef
     reactions: _containers.RepeatedCompositeFieldContainer[Reaction]
     side: SideThread
     pinned: PostActivity.Pinned
     refs: _containers.RepeatedCompositeFieldContainer[_text_pb2.TextRef]
-    def __init__(self, post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., reactions: _Optional[_Iterable[_Union[Reaction, _Mapping]]] = ..., side: _Optional[_Union[SideThread, _Mapping]] = ..., pinned: _Optional[_Union[PostActivity.Pinned, str]] = ..., refs: _Optional[_Iterable[_Union[_text_pb2.TextRef, _Mapping]]] = ...) -> None: ...
+    def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., reactions: _Optional[_Iterable[_Union[Reaction, _Mapping]]] = ..., side: _Optional[_Union[SideThread, _Mapping]] = ..., pinned: _Optional[_Union[PostActivity.Pinned, str]] = ..., refs: _Optional[_Iterable[_Union[_text_pb2.TextRef, _Mapping]]] = ...) -> None: ...
 
 class Reaction(_message.Message):
     __slots__ = ("emoji", "by")
     EMOJI_FIELD_NUMBER: _ClassVar[int]
     BY_FIELD_NUMBER: _ClassVar[int]
     emoji: str
-    by: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MemberId]
-    def __init__(self, emoji: _Optional[str] = ..., by: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ...) -> None: ...
+    by: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
+    def __init__(self, emoji: _Optional[str] = ..., by: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ...) -> None: ...
 
 class SideThread(_message.Message):
     __slots__ = ("count", "last", "last_at", "people", "unread")
@@ -232,11 +232,11 @@ class SideThread(_message.Message):
     PEOPLE_FIELD_NUMBER: _ClassVar[int]
     UNREAD_FIELD_NUMBER: _ClassVar[int]
     count: int
-    last: _ids_pb2.PostId
+    last: _refs_pb2.PostRef
     last_at: _timestamp_pb2.Timestamp
-    people: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MemberId]
+    people: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
     unread: int
-    def __init__(self, count: _Optional[int] = ..., last: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., last_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., people: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ..., unread: _Optional[int] = ...) -> None: ...
+    def __init__(self, count: _Optional[int] = ..., last: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., last_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., people: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., unread: _Optional[int] = ...) -> None: ...
 
 class Presence(_message.Message):
     __slots__ = ("member", "state", "doing", "working", "until")
@@ -253,12 +253,12 @@ class Presence(_message.Message):
     DOING_FIELD_NUMBER: _ClassVar[int]
     WORKING_FIELD_NUMBER: _ClassVar[int]
     UNTIL_FIELD_NUMBER: _ClassVar[int]
-    member: _ids_pb2.MemberId
+    member: _refs_pb2.MemberRef
     state: Presence.State
     doing: str
     working: bool
     until: _timestamp_pb2.Timestamp
-    def __init__(self, member: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., state: _Optional[_Union[Presence.State, str]] = ..., doing: _Optional[str] = ..., working: _Optional[bool] = ..., until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    def __init__(self, member: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., state: _Optional[_Union[Presence.State, str]] = ..., doing: _Optional[str] = ..., working: _Optional[bool] = ..., until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class StatusLine(_message.Message):
     __slots__ = ("member", "state", "doing", "since", "last_active_at", "waiting_on", "expect_by", "run", "thread")
@@ -285,16 +285,16 @@ class StatusLine(_message.Message):
     EXPECT_BY_FIELD_NUMBER: _ClassVar[int]
     RUN_FIELD_NUMBER: _ClassVar[int]
     THREAD_FIELD_NUMBER: _ClassVar[int]
-    member: _ids_pb2.MemberId
+    member: _refs_pb2.MemberRef
     state: StatusLine.State
     doing: str
     since: _timestamp_pb2.Timestamp
     last_active_at: _timestamp_pb2.Timestamp
-    waiting_on: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MemberId]
+    waiting_on: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MemberRef]
     expect_by: _timestamp_pb2.Timestamp
-    run: _ids_pb2.RunId
-    thread: _ids_pb2.ThreadId
-    def __init__(self, member: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., state: _Optional[_Union[StatusLine.State, str]] = ..., doing: _Optional[str] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_active_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., waiting_on: _Optional[_Iterable[_Union[_ids_pb2.MemberId, _Mapping]]] = ..., expect_by: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., run: _Optional[_Union[_ids_pb2.RunId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ...) -> None: ...
+    run: _refs_pb2.RunRef
+    thread: _refs_pb2.ThreadRef
+    def __init__(self, member: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., state: _Optional[_Union[StatusLine.State, str]] = ..., doing: _Optional[str] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_active_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., waiting_on: _Optional[_Iterable[_Union[_refs_pb2.MemberRef, _Mapping]]] = ..., expect_by: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., run: _Optional[_Union[_refs_pb2.RunRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ...) -> None: ...
 
 class ThreadPin(_message.Message):
     __slots__ = ("url", "title", "pinned_by", "pinned_at")
@@ -304,9 +304,9 @@ class ThreadPin(_message.Message):
     PINNED_AT_FIELD_NUMBER: _ClassVar[int]
     url: str
     title: str
-    pinned_by: _ids_pb2.MemberId
+    pinned_by: _refs_pb2.MemberRef
     pinned_at: _timestamp_pb2.Timestamp
-    def __init__(self, url: _Optional[str] = ..., title: _Optional[str] = ..., pinned_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., pinned_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    def __init__(self, url: _Optional[str] = ..., title: _Optional[str] = ..., pinned_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., pinned_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class ThreadFile(_message.Message):
     __slots__ = ("post", "file", "version", "number", "timecode")
@@ -315,12 +315,12 @@ class ThreadFile(_message.Message):
     VERSION_FIELD_NUMBER: _ClassVar[int]
     NUMBER_FIELD_NUMBER: _ClassVar[int]
     TIMECODE_FIELD_NUMBER: _ClassVar[int]
-    post: _ids_pb2.PostId
-    file: _ids_pb2.FileId
-    version: _ids_pb2.FileVersionId
+    post: _refs_pb2.PostRef
+    file: _refs_pb2.FileRef
+    version: _refs_pb2.FileVersionRef
     number: int
     timecode: _duration_pb2.Duration
-    def __init__(self, post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., file: _Optional[_Union[_ids_pb2.FileId, _Mapping]] = ..., version: _Optional[_Union[_ids_pb2.FileVersionId, _Mapping]] = ..., number: _Optional[int] = ..., timecode: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
+    def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., file: _Optional[_Union[_refs_pb2.FileRef, _Mapping]] = ..., version: _Optional[_Union[_refs_pb2.FileVersionRef, _Mapping]] = ..., number: _Optional[int] = ..., timecode: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
 
 class GithubWatch(_message.Message):
     __slots__ = ("id", "thread", "repo", "number", "sha", "asked_by", "created_at", "checked_at")
@@ -332,15 +332,15 @@ class GithubWatch(_message.Message):
     ASKED_BY_FIELD_NUMBER: _ClassVar[int]
     CREATED_AT_FIELD_NUMBER: _ClassVar[int]
     CHECKED_AT_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.GithubWatchId
-    thread: _ids_pb2.ThreadId
+    id: str
+    thread: _refs_pb2.ThreadRef
     repo: str
     number: int
     sha: str
-    asked_by: _ids_pb2.MemberId
+    asked_by: _refs_pb2.MemberRef
     created_at: _timestamp_pb2.Timestamp
     checked_at: _timestamp_pb2.Timestamp
-    def __init__(self, id: _Optional[_Union[_ids_pb2.GithubWatchId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., repo: _Optional[str] = ..., number: _Optional[int] = ..., sha: _Optional[str] = ..., asked_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., checked_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., repo: _Optional[str] = ..., number: _Optional[int] = ..., sha: _Optional[str] = ..., asked_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., checked_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class PostPin(_message.Message):
     __slots__ = ("post", "thread", "channel", "side", "pinned_at", "author", "excerpt", "missing")
@@ -352,31 +352,31 @@ class PostPin(_message.Message):
     AUTHOR_FIELD_NUMBER: _ClassVar[int]
     EXCERPT_FIELD_NUMBER: _ClassVar[int]
     MISSING_FIELD_NUMBER: _ClassVar[int]
-    post: _ids_pb2.PostId
-    thread: _ids_pb2.ThreadId
-    channel: _ids_pb2.ChannelId
+    post: _refs_pb2.PostRef
+    thread: _refs_pb2.ThreadRef
+    channel: _refs_pb2.ChannelRef
     side: bool
     pinned_at: _timestamp_pb2.Timestamp
-    author: _ids_pb2.MemberId
+    author: _refs_pb2.MemberRef
     excerpt: str
     missing: bool
-    def __init__(self, post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., channel: _Optional[_Union[_ids_pb2.ChannelId, _Mapping]] = ..., side: _Optional[bool] = ..., pinned_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., author: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., excerpt: _Optional[str] = ..., missing: _Optional[bool] = ...) -> None: ...
+    def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., side: _Optional[bool] = ..., pinned_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., author: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., excerpt: _Optional[str] = ..., missing: _Optional[bool] = ...) -> None: ...
 
 class Decision(_message.Message):
     __slots__ = ("post", "ask")
     POST_FIELD_NUMBER: _ClassVar[int]
     ASK_FIELD_NUMBER: _ClassVar[int]
-    post: _ids_pb2.PostId
+    post: _refs_pb2.PostRef
     ask: _blocks_pb2.Ask
-    def __init__(self, post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., ask: _Optional[_Union[_blocks_pb2.Ask, _Mapping]] = ...) -> None: ...
+    def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., ask: _Optional[_Union[_blocks_pb2.Ask, _Mapping]] = ...) -> None: ...
 
 class Action(_message.Message):
     __slots__ = ("post", "action")
     POST_FIELD_NUMBER: _ClassVar[int]
     ACTION_FIELD_NUMBER: _ClassVar[int]
-    post: _ids_pb2.PostId
+    post: _refs_pb2.PostRef
     action: int
-    def __init__(self, post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., action: _Optional[int] = ...) -> None: ...
+    def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., action: _Optional[int] = ...) -> None: ...
 
 class Command(_message.Message):
     __slots__ = ("name", "usage", "summary", "args", "private", "extension", "verbs")
@@ -441,9 +441,9 @@ class Command(_message.Message):
     summary: str
     args: _containers.RepeatedCompositeFieldContainer[Command.Arg]
     private: bool
-    extension: str
+    extension: _refs_pb2.ExtensionRef
     verbs: _containers.RepeatedCompositeFieldContainer[Command.Verb]
-    def __init__(self, name: _Optional[str] = ..., usage: _Optional[str] = ..., summary: _Optional[str] = ..., args: _Optional[_Iterable[_Union[Command.Arg, _Mapping]]] = ..., private: _Optional[bool] = ..., extension: _Optional[str] = ..., verbs: _Optional[_Iterable[_Union[Command.Verb, _Mapping]]] = ...) -> None: ...
+    def __init__(self, name: _Optional[str] = ..., usage: _Optional[str] = ..., summary: _Optional[str] = ..., args: _Optional[_Iterable[_Union[Command.Arg, _Mapping]]] = ..., private: _Optional[bool] = ..., extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., verbs: _Optional[_Iterable[_Union[Command.Verb, _Mapping]]] = ...) -> None: ...
 
 class Doc(_message.Message):
     __slots__ = ("name", "title", "source", "github_url", "page_url", "commit", "published_at")

@@ -6,8 +6,7 @@ from google.api import resource_pb2 as _resource_pb2
 from google.protobuf import struct_pb2 as _struct_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from pointman.v1 import blocks_pb2 as _blocks_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
-from pointman.v1 import people_pb2 as _people_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from pointman.v1 import traces_pb2 as _traces_pb2
 from pointman.v1 import waterfall_pb2 as _waterfall_pb2
 from google.protobuf.internal import containers as _containers
@@ -74,20 +73,20 @@ class Pane(_message.Message):
     CLOSE_REASON_FIELD_NUMBER: _ClassVar[int]
     SNAPSHOT_FIELD_NUMBER: _ClassVar[int]
     GROUP_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.PaneId
-    extension: str
+    id: str
+    extension: _refs_pb2.ExtensionRef
     open: str
-    machine: _ids_pb2.MachineId
+    machine: _refs_pb2.MachineRef
     state: Pane.State
     format: PaneFormat
     title: str
-    opened_by: _ids_pb2.MemberId
+    opened_by: _refs_pb2.MemberRef
     opened_at: _timestamp_pb2.Timestamp
     closed_at: _timestamp_pb2.Timestamp
     close_reason: str
     snapshot: Pane.Snapshot
     group: _containers.RepeatedCompositeFieldContainer[Pane]
-    def __init__(self, id: _Optional[_Union[_ids_pb2.PaneId, _Mapping]] = ..., extension: _Optional[str] = ..., open: _Optional[str] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ..., state: _Optional[_Union[Pane.State, str]] = ..., format: _Optional[_Union[PaneFormat, str]] = ..., title: _Optional[str] = ..., opened_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., opened_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., closed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., close_reason: _Optional[str] = ..., snapshot: _Optional[_Union[Pane.Snapshot, _Mapping]] = ..., group: _Optional[_Iterable[_Union[Pane, _Mapping]]] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., open: _Optional[str] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., state: _Optional[_Union[Pane.State, str]] = ..., format: _Optional[_Union[PaneFormat, str]] = ..., title: _Optional[str] = ..., opened_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., opened_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., closed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., close_reason: _Optional[str] = ..., snapshot: _Optional[_Union[Pane.Snapshot, _Mapping]] = ..., group: _Optional[_Iterable[_Union[Pane, _Mapping]]] = ...) -> None: ...
 
 class PaneSummary(_message.Message):
     __slots__ = ("id", "extension", "open", "title", "state", "machine")
@@ -97,13 +96,13 @@ class PaneSummary(_message.Message):
     TITLE_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     MACHINE_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.PaneId
-    extension: _ids_pb2.ExtensionId
+    id: str
+    extension: _refs_pb2.ExtensionRef
     open: str
     title: str
     state: Pane.State
-    machine: _ids_pb2.MachineId
-    def __init__(self, id: _Optional[_Union[_ids_pb2.PaneId, _Mapping]] = ..., extension: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., open: _Optional[str] = ..., title: _Optional[str] = ..., state: _Optional[_Union[Pane.State, str]] = ..., machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ...) -> None: ...
+    machine: _refs_pb2.MachineRef
+    def __init__(self, id: _Optional[str] = ..., extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., open: _Optional[str] = ..., title: _Optional[str] = ..., state: _Optional[_Union[Pane.State, str]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ...) -> None: ...
 
 class PaneContext(_message.Message):
     __slots__ = ("thread", "item", "agent", "post", "file", "path", "line", "end")
@@ -115,25 +114,25 @@ class PaneContext(_message.Message):
     PATH_FIELD_NUMBER: _ClassVar[int]
     LINE_FIELD_NUMBER: _ClassVar[int]
     END_FIELD_NUMBER: _ClassVar[int]
-    thread: _ids_pb2.ThreadId
-    item: str
-    agent: _people_pb2.MemberRef
-    post: _ids_pb2.PostId
-    file: _ids_pb2.FileId
+    thread: _refs_pb2.ThreadRef
+    item: _refs_pb2.ItemRef
+    agent: _refs_pb2.MemberRef
+    post: _refs_pb2.PostRef
+    file: _refs_pb2.FileRef
     path: str
     line: int
     end: int
-    def __init__(self, thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ..., item: _Optional[str] = ..., agent: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., file: _Optional[_Union[_ids_pb2.FileId, _Mapping]] = ..., path: _Optional[str] = ..., line: _Optional[int] = ..., end: _Optional[int] = ...) -> None: ...
+    def __init__(self, thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., item: _Optional[_Union[_refs_pb2.ItemRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., file: _Optional[_Union[_refs_pb2.FileRef, _Mapping]] = ..., path: _Optional[str] = ..., line: _Optional[int] = ..., end: _Optional[int] = ...) -> None: ...
 
 class PaneDevice(_message.Message):
     __slots__ = ("id", "name", "shares")
     ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     SHARES_FIELD_NUMBER: _ClassVar[int]
-    id: _ids_pb2.DeviceId
+    id: str
     name: str
     shares: bool
-    def __init__(self, id: _Optional[_Union[_ids_pb2.DeviceId, _Mapping]] = ..., name: _Optional[str] = ..., shares: _Optional[bool] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., shares: _Optional[bool] = ...) -> None: ...
 
 class PaneLayout(_message.Message):
     __slots__ = ("version", "windows", "updated_at", "updated_by", "device")
@@ -183,9 +182,9 @@ class PaneLayout(_message.Message):
     version: int
     windows: _containers.RepeatedCompositeFieldContainer[PaneLayout.Window]
     updated_at: _timestamp_pb2.Timestamp
-    updated_by: _ids_pb2.MemberId
+    updated_by: _refs_pb2.MemberRef
     device: PaneDevice
-    def __init__(self, version: _Optional[int] = ..., windows: _Optional[_Iterable[_Union[PaneLayout.Window, _Mapping]]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_by: _Optional[_Union[_ids_pb2.MemberId, _Mapping]] = ..., device: _Optional[_Union[PaneDevice, _Mapping]] = ...) -> None: ...
+    def __init__(self, version: _Optional[int] = ..., windows: _Optional[_Iterable[_Union[PaneLayout.Window, _Mapping]]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., device: _Optional[_Union[PaneDevice, _Mapping]] = ...) -> None: ...
 
 class PaneContent(_message.Message):
     __slots__ = ("blocks", "board")

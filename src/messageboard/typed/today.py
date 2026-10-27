@@ -10,7 +10,7 @@ from __future__ import annotations
 from google.protobuf import struct_pb2
 from google.type import date_pb2
 
-from pointman.v1 import blocks_pb2, ids_pb2, today_pb2, today_service_pb2
+from pointman.v1 import blocks_pb2, refs_pb2, today_pb2, today_service_pb2
 
 from ..server.v1 import today as v1_today
 from ..server.v1.common import ApiError, encode
@@ -36,7 +36,7 @@ def day_text(d: date_pb2.Date) -> str:
 
 
 def todo_pb(t) -> today_pb2.Todo:
-    out = today_pb2.Todo(id=ids_pb2.TodoId(value=t.id), text=t.text, position=t.position,
+    out = today_pb2.Todo(id=t.id, text=t.text, position=t.position,
                          created_at=stamp(t.created_at))
     if t.link is not None:
         out.link = t.link
@@ -130,7 +130,7 @@ def section_pb(s, who: dict[str, int]) -> today_pb2.TodaySection:
     if s.title is not None:
         out.title = s.title
     if s.pane is not None:
-        out.pane.extension.value, out.pane.pane = s.pane.extension, s.pane.pane
+        out.pane.extension.id, out.pane.pane = s.pane.extension, s.pane.pane
         out.pane.target.CopyFrom(struct_pb2.Struct())
         out.pane.target.update(s.pane.target or {})
     return out
@@ -148,7 +148,7 @@ def ListTodos(req: today_service_pb2.ListTodosRequest, x: Call) -> today_service
 def CreateTodo(req: today_service_pb2.CreateTodoRequest, x: Call) -> today_service_pb2.CreateTodoResponse:
     # (unchecked: todos.add says what's wrong with the text or link in its own words, as /v1 does)
     body = NewTodo.model_construct(text=req.todo.text, link=req.todo.link if req.todo.HasField("link") else None,
-                                   after=req.after.value if req.HasField("after") else None)
+                                   after=req.after.id if req.HasField("after") else None)
     return today_service_pb2.CreateTodoResponse(todo=todo_pb(v1_today.new_todo(body, p=x.p, c=x.c)))
 
 
@@ -158,18 +158,18 @@ def UpdateTodo(req: today_service_pb2.UpdateTodoRequest, x: Call) -> today_servi
         raise ApiError(422, "invalid_request", f"update_mask: a todo's text and link change here, not "
                                                f"{', '.join(sorted(paths - CHANGES))}")
     changes = {"done": req.done if req.HasField("done") else None,
-               "before": req.before.value if req.HasField("before") else None,
-               "after": req.after.value if req.HasField("after") else None}
+               "before": req.before.id if req.HasField("before") else None,
+               "after": req.after.id if req.HasField("after") else None}
     if "text" in paths:
         changes["text"] = req.changes.text
     if "link" in paths:   # named and not given, or given empty: cleared
         changes["link"] = req.changes.link or None
     body = TodoChanges.model_construct(**changes)
-    return today_service_pb2.UpdateTodoResponse(todo=todo_pb(v1_today.edit_todo(req.todo.value, body, p=x.p, c=x.c)))
+    return today_service_pb2.UpdateTodoResponse(todo=todo_pb(v1_today.edit_todo(req.todo.id, body, p=x.p, c=x.c)))
 
 
 def DeleteTodo(req: today_service_pb2.DeleteTodoRequest, x: Call) -> today_service_pb2.DeleteTodoResponse:
-    v1_today.delete_todo(req.todo.value, p=x.p, c=x.c)
+    v1_today.delete_todo(req.todo.id, p=x.p, c=x.c)
     return today_service_pb2.DeleteTodoResponse()
 
 
@@ -195,12 +195,12 @@ def GetToday(req: today_service_pb2.GetTodayRequest, x: Call) -> today_service_p
     who = members_by_handle(x.c, handles([b for s in got.sections for b in s.blocks or []]))
     today = today_pb2.Today(day=day_pb(got.day), sections=[section_pb(s, who) for s in got.sections])
     if got.version:
-        today.version.value = encode("event", got.version)
+        today.version.id = encode("event", got.version)
     out = today_service_pb2.GetTodayResponse(today=today, linked=linked(x, today))
     for a in got.available or []:
         avail = out.available.add(id=a.id, title=a.title or "")
         if a.from_ != "core":
-            avail.extension.value = a.from_
+            avail.extension.id = a.from_
     return out
 
 

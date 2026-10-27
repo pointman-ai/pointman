@@ -1,9 +1,9 @@
 from buf.validate import validate_pb2 as _validate_pb2
 from google.protobuf import field_mask_pb2 as _field_mask_pb2
 from pointman.v1 import common_pb2 as _common_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
 from pointman.v1 import people_pb2 as _people_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from pointman.v1 import signed_pb2 as _signed_pb2
 from pointman.v1 import you_pb2 as _you_pb2
 from google.protobuf.internal import containers as _containers
@@ -129,8 +129,8 @@ class CreateAppResponse(_message.Message):
     app: _you_pb2.App
     token: str
     member: _people_pb2.MemberSummary
-    workspace: _ids_pb2.WorkspaceId
-    def __init__(self, app: _Optional[_Union[_you_pb2.App, _Mapping]] = ..., token: _Optional[str] = ..., member: _Optional[_Union[_people_pb2.MemberSummary, _Mapping]] = ..., workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    def __init__(self, app: _Optional[_Union[_you_pb2.App, _Mapping]] = ..., token: _Optional[str] = ..., member: _Optional[_Union[_people_pb2.MemberSummary, _Mapping]] = ..., workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ...) -> None: ...
 
 class ListAppsRequest(_message.Message):
     __slots__ = ("page",)
@@ -149,8 +149,8 @@ class ListAppsResponse(_message.Message):
 class DeleteAppRequest(_message.Message):
     __slots__ = ("app",)
     APP_FIELD_NUMBER: _ClassVar[int]
-    app: _ids_pb2.AppId
-    def __init__(self, app: _Optional[_Union[_ids_pb2.AppId, _Mapping]] = ...) -> None: ...
+    app: _refs_pb2.AppRef
+    def __init__(self, app: _Optional[_Union[_refs_pb2.AppRef, _Mapping]] = ...) -> None: ...
 
 class DeleteAppResponse(_message.Message):
     __slots__ = ()
@@ -189,10 +189,10 @@ class UpdateDeviceRequest(_message.Message):
     DEVICE_FIELD_NUMBER: _ClassVar[int]
     CHANGES_FIELD_NUMBER: _ClassVar[int]
     UPDATE_MASK_FIELD_NUMBER: _ClassVar[int]
-    device: _ids_pb2.DeviceId
+    device: _refs_pb2.DeviceRef
     changes: _people_pb2.Device
     update_mask: _field_mask_pb2.FieldMask
-    def __init__(self, device: _Optional[_Union[_ids_pb2.DeviceId, _Mapping]] = ..., changes: _Optional[_Union[_people_pb2.Device, _Mapping]] = ..., update_mask: _Optional[_Union[_field_mask_pb2.FieldMask, _Mapping]] = ...) -> None: ...
+    def __init__(self, device: _Optional[_Union[_refs_pb2.DeviceRef, _Mapping]] = ..., changes: _Optional[_Union[_people_pb2.Device, _Mapping]] = ..., update_mask: _Optional[_Union[_field_mask_pb2.FieldMask, _Mapping]] = ...) -> None: ...
 
 class UpdateDeviceResponse(_message.Message):
     __slots__ = ("device",)
@@ -203,8 +203,8 @@ class UpdateDeviceResponse(_message.Message):
 class DeleteDeviceRequest(_message.Message):
     __slots__ = ("device",)
     DEVICE_FIELD_NUMBER: _ClassVar[int]
-    device: _ids_pb2.DeviceId
-    def __init__(self, device: _Optional[_Union[_ids_pb2.DeviceId, _Mapping]] = ...) -> None: ...
+    device: _refs_pb2.DeviceRef
+    def __init__(self, device: _Optional[_Union[_refs_pb2.DeviceRef, _Mapping]] = ...) -> None: ...
 
 class DeleteDeviceResponse(_message.Message):
     __slots__ = ()
@@ -214,9 +214,9 @@ class JoinDeviceRequest(_message.Message):
     __slots__ = ("device", "signed")
     DEVICE_FIELD_NUMBER: _ClassVar[int]
     SIGNED_FIELD_NUMBER: _ClassVar[int]
-    device: _ids_pb2.DeviceId
+    device: _refs_pb2.DeviceRef
     signed: _signed_pb2.Signed
-    def __init__(self, device: _Optional[_Union[_ids_pb2.DeviceId, _Mapping]] = ..., signed: _Optional[_Union[_signed_pb2.Signed, _Mapping]] = ...) -> None: ...
+    def __init__(self, device: _Optional[_Union[_refs_pb2.DeviceRef, _Mapping]] = ..., signed: _Optional[_Union[_signed_pb2.Signed, _Mapping]] = ...) -> None: ...
 
 class JoinDeviceResponse(_message.Message):
     __slots__ = ("device",)
@@ -228,9 +228,9 @@ class LeaveDeviceRequest(_message.Message):
     __slots__ = ("device", "signed")
     DEVICE_FIELD_NUMBER: _ClassVar[int]
     SIGNED_FIELD_NUMBER: _ClassVar[int]
-    device: _ids_pb2.DeviceId
+    device: _refs_pb2.DeviceRef
     signed: _signed_pb2.Signed
-    def __init__(self, device: _Optional[_Union[_ids_pb2.DeviceId, _Mapping]] = ..., signed: _Optional[_Union[_signed_pb2.Signed, _Mapping]] = ...) -> None: ...
+    def __init__(self, device: _Optional[_Union[_refs_pb2.DeviceRef, _Mapping]] = ..., signed: _Optional[_Union[_signed_pb2.Signed, _Mapping]] = ...) -> None: ...
 
 class LeaveDeviceResponse(_message.Message):
     __slots__ = ("device",)
@@ -269,8 +269,8 @@ class CreateMyMachineResponse(_message.Message):
 class DeleteMyMachineRequest(_message.Message):
     __slots__ = ("machine",)
     MACHINE_FIELD_NUMBER: _ClassVar[int]
-    machine: _ids_pb2.MachineId
-    def __init__(self, machine: _Optional[_Union[_ids_pb2.MachineId, _Mapping]] = ...) -> None: ...
+    machine: _refs_pb2.MachineRef
+    def __init__(self, machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ...) -> None: ...
 
 class DeleteMyMachineResponse(_message.Message):
     __slots__ = ()

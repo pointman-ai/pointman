@@ -2,9 +2,8 @@ from buf.validate import validate_pb2 as _validate_pb2
 from google.protobuf import field_mask_pb2 as _field_mask_pb2
 from pointman.v1 import common_pb2 as _common_pb2
 from pointman.v1 import extensions_pb2 as _extensions_pb2
-from pointman.v1 import ids_pb2 as _ids_pb2
 from pointman.v1 import options_pb2 as _options_pb2
-from pointman.v1 import people_pb2 as _people_pb2
+from pointman.v1 import refs_pb2 as _refs_pb2
 from pointman.v1 import secrets_pb2 as _secrets_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
@@ -32,9 +31,9 @@ class ListPackageVersionsRequest(_message.Message):
     __slots__ = ("package", "page")
     PACKAGE_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    package: _ids_pb2.ExtensionId
+    package: _refs_pb2.ExtensionRef
     page: _common_pb2.PageRequest
-    def __init__(self, package: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, package: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListPackageVersionsResponse(_message.Message):
     __slots__ = ("versions", "page")
@@ -48,9 +47,9 @@ class ListExtensionsRequest(_message.Message):
     __slots__ = ("workspace", "page")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     PAGE_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     page: _common_pb2.PageRequest
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
 
 class ListExtensionsResponse(_message.Message):
     __slots__ = ("extensions", "linked", "page")
@@ -68,11 +67,11 @@ class CreateExtensionRequest(_message.Message):
     REPO_FIELD_NUMBER: _ClassVar[int]
     TAG_FIELD_NUMBER: _ClassVar[int]
     ALLOW_UNVERIFIED_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     repo: str
     tag: str
     allow_unverified: bool
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., repo: _Optional[str] = ..., tag: _Optional[str] = ..., allow_unverified: _Optional[bool] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., repo: _Optional[str] = ..., tag: _Optional[str] = ..., allow_unverified: _Optional[bool] = ...) -> None: ...
 
 class CreateExtensionResponse(_message.Message):
     __slots__ = ("extension", "linked")
@@ -86,9 +85,9 @@ class DeleteExtensionRequest(_message.Message):
     __slots__ = ("workspace", "extension")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     EXTENSION_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    extension: _ids_pb2.ExtensionId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., extension: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    extension: _refs_pb2.ExtensionRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ...) -> None: ...
 
 class DeleteExtensionResponse(_message.Message):
     __slots__ = ("versions",)
@@ -103,12 +102,12 @@ class InstallExtensionRequest(_message.Message):
     NODES_FIELD_NUMBER: _ClassVar[int]
     WANT_FIELD_NUMBER: _ClassVar[int]
     ALLOW_UNVERIFIED_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    extension: _ids_pb2.ExtensionId
-    nodes: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MachineId]
+    workspace: _refs_pb2.WorkspaceRef
+    extension: _refs_pb2.ExtensionRef
+    nodes: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MachineRef]
     want: str
     allow_unverified: bool
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., extension: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., nodes: _Optional[_Iterable[_Union[_ids_pb2.MachineId, _Mapping]]] = ..., want: _Optional[str] = ..., allow_unverified: _Optional[bool] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., nodes: _Optional[_Iterable[_Union[_refs_pb2.MachineRef, _Mapping]]] = ..., want: _Optional[str] = ..., allow_unverified: _Optional[bool] = ...) -> None: ...
 
 class InstallExtensionResponse(_message.Message):
     __slots__ = ("extension", "scope", "jobs", "needs")
@@ -116,61 +115,61 @@ class InstallExtensionResponse(_message.Message):
     SCOPE_FIELD_NUMBER: _ClassVar[int]
     JOBS_FIELD_NUMBER: _ClassVar[int]
     NEEDS_FIELD_NUMBER: _ClassVar[int]
-    extension: _ids_pb2.ExtensionId
+    extension: _refs_pb2.ExtensionRef
     scope: _extensions_pb2.Extension.Scope
     jobs: _containers.RepeatedCompositeFieldContainer[_extensions_pb2.ExtensionJob]
     needs: _containers.RepeatedCompositeFieldContainer[_extensions_pb2.Dependency]
-    def __init__(self, extension: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., scope: _Optional[_Union[_extensions_pb2.Extension.Scope, _Mapping]] = ..., jobs: _Optional[_Iterable[_Union[_extensions_pb2.ExtensionJob, _Mapping]]] = ..., needs: _Optional[_Iterable[_Union[_extensions_pb2.Dependency, _Mapping]]] = ...) -> None: ...
+    def __init__(self, extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., scope: _Optional[_Union[_extensions_pb2.Extension.Scope, _Mapping]] = ..., jobs: _Optional[_Iterable[_Union[_extensions_pb2.ExtensionJob, _Mapping]]] = ..., needs: _Optional[_Iterable[_Union[_extensions_pb2.Dependency, _Mapping]]] = ...) -> None: ...
 
 class UninstallExtensionRequest(_message.Message):
     __slots__ = ("workspace", "extension", "nodes")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     EXTENSION_FIELD_NUMBER: _ClassVar[int]
     NODES_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    extension: _ids_pb2.ExtensionId
-    nodes: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MachineId]
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., extension: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., nodes: _Optional[_Iterable[_Union[_ids_pb2.MachineId, _Mapping]]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    extension: _refs_pb2.ExtensionRef
+    nodes: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MachineRef]
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., nodes: _Optional[_Iterable[_Union[_refs_pb2.MachineRef, _Mapping]]] = ...) -> None: ...
 
 class UninstallExtensionResponse(_message.Message):
     __slots__ = ("extension", "scope", "jobs")
     EXTENSION_FIELD_NUMBER: _ClassVar[int]
     SCOPE_FIELD_NUMBER: _ClassVar[int]
     JOBS_FIELD_NUMBER: _ClassVar[int]
-    extension: _ids_pb2.ExtensionId
+    extension: _refs_pb2.ExtensionRef
     scope: _extensions_pb2.Extension.Scope
     jobs: _containers.RepeatedCompositeFieldContainer[_extensions_pb2.ExtensionJob]
-    def __init__(self, extension: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., scope: _Optional[_Union[_extensions_pb2.Extension.Scope, _Mapping]] = ..., jobs: _Optional[_Iterable[_Union[_extensions_pb2.ExtensionJob, _Mapping]]] = ...) -> None: ...
+    def __init__(self, extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., scope: _Optional[_Union[_extensions_pb2.Extension.Scope, _Mapping]] = ..., jobs: _Optional[_Iterable[_Union[_extensions_pb2.ExtensionJob, _Mapping]]] = ...) -> None: ...
 
 class ApproveExtensionRequest(_message.Message):
     __slots__ = ("workspace", "extension", "version")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     EXTENSION_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    extension: _ids_pb2.ExtensionId
+    workspace: _refs_pb2.WorkspaceRef
+    extension: _refs_pb2.ExtensionRef
     version: str
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., extension: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., version: _Optional[str] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., version: _Optional[str] = ...) -> None: ...
 
 class ApproveExtensionResponse(_message.Message):
     __slots__ = ("extension", "version", "was")
     EXTENSION_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
     WAS_FIELD_NUMBER: _ClassVar[int]
-    extension: _ids_pb2.ExtensionId
+    extension: _refs_pb2.ExtensionRef
     version: str
     was: str
-    def __init__(self, extension: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., version: _Optional[str] = ..., was: _Optional[str] = ...) -> None: ...
+    def __init__(self, extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., version: _Optional[str] = ..., was: _Optional[str] = ...) -> None: ...
 
 class CreateMcpServerRequest(_message.Message):
     __slots__ = ("workspace", "name", "mcp_server")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     MCP_SERVER_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     name: str
     mcp_server: _extensions_pb2.McpServer
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., name: _Optional[str] = ..., mcp_server: _Optional[_Union[_extensions_pb2.McpServer, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., name: _Optional[str] = ..., mcp_server: _Optional[_Union[_extensions_pb2.McpServer, _Mapping]] = ...) -> None: ...
 
 class CreateMcpServerResponse(_message.Message):
     __slots__ = ("mcp_server", "linked")
@@ -186,11 +185,11 @@ class UpdateMcpServerRequest(_message.Message):
     MCP_SERVER_FIELD_NUMBER: _ClassVar[int]
     CHANGES_FIELD_NUMBER: _ClassVar[int]
     UPDATE_MASK_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    mcp_server: _ids_pb2.ExtensionId
+    workspace: _refs_pb2.WorkspaceRef
+    mcp_server: _refs_pb2.ExtensionRef
     changes: _extensions_pb2.McpServer
     update_mask: _field_mask_pb2.FieldMask
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., mcp_server: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., changes: _Optional[_Union[_extensions_pb2.McpServer, _Mapping]] = ..., update_mask: _Optional[_Union[_field_mask_pb2.FieldMask, _Mapping]] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., mcp_server: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., changes: _Optional[_Union[_extensions_pb2.McpServer, _Mapping]] = ..., update_mask: _Optional[_Union[_field_mask_pb2.FieldMask, _Mapping]] = ...) -> None: ...
 
 class UpdateMcpServerResponse(_message.Message):
     __slots__ = ("mcp_server", "linked")
@@ -204,9 +203,9 @@ class DeleteMcpServerRequest(_message.Message):
     __slots__ = ("workspace", "mcp_server")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     MCP_SERVER_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    mcp_server: _ids_pb2.ExtensionId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., mcp_server: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ...) -> None: ...
+    workspace: _refs_pb2.WorkspaceRef
+    mcp_server: _refs_pb2.ExtensionRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., mcp_server: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ...) -> None: ...
 
 class DeleteMcpServerResponse(_message.Message):
     __slots__ = ()
@@ -218,19 +217,19 @@ class AskMcpServerRequest(_message.Message):
     SERVER_FIELD_NUMBER: _ClassVar[int]
     WHY_FIELD_NUMBER: _ClassVar[int]
     THREAD_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
+    workspace: _refs_pb2.WorkspaceRef
     server: str
     why: str
-    thread: _ids_pb2.ThreadId
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., server: _Optional[str] = ..., why: _Optional[str] = ..., thread: _Optional[_Union[_ids_pb2.ThreadId, _Mapping]] = ...) -> None: ...
+    thread: _refs_pb2.ThreadRef
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., server: _Optional[str] = ..., why: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ...) -> None: ...
 
 class AskMcpServerResponse(_message.Message):
     __slots__ = ("post", "server")
     POST_FIELD_NUMBER: _ClassVar[int]
     SERVER_FIELD_NUMBER: _ClassVar[int]
-    post: _ids_pb2.PostId
+    post: _refs_pb2.PostRef
     server: str
-    def __init__(self, post: _Optional[_Union[_ids_pb2.PostId, _Mapping]] = ..., server: _Optional[str] = ...) -> None: ...
+    def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., server: _Optional[str] = ...) -> None: ...
 
 class CreateSignInRequest(_message.Message):
     __slots__ = ("workspace", "extension", "nodes", "form", "label")
@@ -239,12 +238,12 @@ class CreateSignInRequest(_message.Message):
     NODES_FIELD_NUMBER: _ClassVar[int]
     FORM_FIELD_NUMBER: _ClassVar[int]
     LABEL_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    extension: _ids_pb2.ExtensionId
-    nodes: _containers.RepeatedCompositeFieldContainer[_ids_pb2.MachineId]
+    workspace: _refs_pb2.WorkspaceRef
+    extension: _refs_pb2.ExtensionRef
+    nodes: _containers.RepeatedCompositeFieldContainer[_refs_pb2.MachineRef]
     form: str
     label: str
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., extension: _Optional[_Union[_ids_pb2.ExtensionId, _Mapping]] = ..., nodes: _Optional[_Iterable[_Union[_ids_pb2.MachineId, _Mapping]]] = ..., form: _Optional[str] = ..., label: _Optional[str] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., nodes: _Optional[_Iterable[_Union[_refs_pb2.MachineRef, _Mapping]]] = ..., form: _Optional[str] = ..., label: _Optional[str] = ...) -> None: ...
 
 class CreateSignInResponse(_message.Message):
     __slots__ = ("sign_in", "linked")
@@ -259,10 +258,10 @@ class GrantAgentExtensionRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     AGENT_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    agent: _people_pb2.MemberRef
+    workspace: _refs_pb2.WorkspaceRef
+    agent: _refs_pb2.MemberRef
     name: str
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., agent: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., name: _Optional[str] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., name: _Optional[str] = ...) -> None: ...
 
 class GrantAgentExtensionResponse(_message.Message):
     __slots__ = ("extension", "linked")
@@ -277,10 +276,10 @@ class RevokeAgentExtensionRequest(_message.Message):
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]
     AGENT_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
-    workspace: _ids_pb2.WorkspaceId
-    agent: _people_pb2.MemberRef
+    workspace: _refs_pb2.WorkspaceRef
+    agent: _refs_pb2.MemberRef
     name: str
-    def __init__(self, workspace: _Optional[_Union[_ids_pb2.WorkspaceId, _Mapping]] = ..., agent: _Optional[_Union[_people_pb2.MemberRef, _Mapping]] = ..., name: _Optional[str] = ...) -> None: ...
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., agent: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., name: _Optional[str] = ...) -> None: ...
 
 class RevokeAgentExtensionResponse(_message.Message):
     __slots__ = ("extension", "linked")
