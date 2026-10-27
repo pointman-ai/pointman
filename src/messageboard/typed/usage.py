@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from google.protobuf import timestamp_pb2
 
-from pointman.v1 import common_pb2, refs_pb2, usage_pb2, usage_service_pb2
+from pointman.v1 import common_pb2, usage_pb2, usage_service_pb2
 
 from ..server.v1 import usage as v1_usage
 from .blocks import chart_pb

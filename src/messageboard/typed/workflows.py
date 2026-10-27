@@ -72,8 +72,9 @@ def plain(value):
 
 
 def name_of(x: Call, ref) -> str:
-    """A WorkflowRef as /v1's routes take it: its name, an id looked up in the caller's workspace."""
-    if ref.name:
+    """A WorkflowRef as /v1's routes take it: its id looked up in the caller's workspace (refs.fill names a flow id from
+    any workspace, so its name alone could find this one's namesake); a name with no id is a new one's."""
+    if not ref.id:
         return ref.name
     row = x.c.execute("SELECT name FROM workflows WHERE id = ? AND workspace_id = ?",
                       (number(ref.id, "workflow"), x.w.id)).fetchone()
@@ -178,7 +179,7 @@ def run_pb(r, c=None) -> workflows_pb2.WorkflowRun:
         elif q.waiting.get("reply") is not None:
             wait.reply.id = encode("post", q.waiting["reply"])
         if q.waiting.get("from") is not None:
-            getattr(wait, "from").value = encode("member", q.waiting["from"])
+            getattr(wait, "from").id = encode("member", q.waiting["from"])
         if q.waiting.get("until") is not None:
             wait.until.CopyFrom(at(q.waiting["until"]))
     for e in q.log:

@@ -57,8 +57,9 @@ def test_a_device_adds_a_machine_bound_to_its_node_token(core):
     assert set(out) == {"token", "myMachine"}
     node = {"Authorization": f"Bearer {out['token']}"}
     # a node's token (role daemon, kind node) of the machine's own member, a robot (EXT-83), bound to it from the start
-    t = rows(core, """SELECT t.id, t.role, t.kind, t.name, m.handle, m.kind AS member_kind, n.machine
+    t = rows(core, """SELECT t.id, t.role, t.kind, t.name, m.handle, m.kind AS member_kind, mc.name AS machine
                       FROM tokens t JOIN members m ON m.id = t.member_id JOIN node_machines n ON n.token_id = t.id
+                      JOIN machines mc ON mc.id = n.machine_id
                       WHERE t.name = 'james-mbp'""")
     assert [(x["role"], x["kind"], x["handle"], x["member_kind"], x["machine"]) for x in t] == \
         [("daemon", "node", "james-mbp", "robot", "james-mbp")]
@@ -112,7 +113,7 @@ def test_only_a_members_device_adds_one(core):
     # and a node token can't make another
     node = made(c, core["james"], "james-mbp")
     assert code(add(c, node, "james-mbp-2")) == (403, "forbidden")
-    assert not rows(core, "SELECT 1 FROM owned_machines WHERE machine <> 'james-mbp'")
+    assert not rows(core, "SELECT 1 FROM owned_machines o JOIN machines mc ON mc.id = o.machine_id WHERE mc.name <> 'james-mbp'")
     # a device of a member who isn't an owner may
     device(core["data"], "editor")
     assert add(c, core["editor"], "editor-pc").status_code == 201
@@ -124,8 +125,9 @@ def test_a_name_any_machine_has_is_refused(core):
     made(c, core["editor"], "editor-pc")
     # another person's machine (any case); studio, where the fixture's node runs scene; a member's handle; a
     # token's name; a machine whose node pinned devices, or that agents ran on
-    write(core, "INSERT INTO machine_devices (machine, devices, updated_at) VALUES ('render-1', '[]', 0)")
-    write(core, "UPDATE members SET spawned_machine = 'old-mini' WHERE handle = 'scene'")
+    write(core, """WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('render-1', 0) RETURNING id)
+                   INSERT INTO machine_devices (machine_id, devices, updated_at) SELECT id, '[]', 0 FROM mc""")
+    write(core, "WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('old-mini', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) UPDATE members SET spawned_machine_id = (SELECT id FROM mc) WHERE handle = 'scene'")
     for name in ("editor-pc", "EDITOR-PC", "studio", "scene", "mac", "render-1", "old-mini"):
         r = add(c, james, name)
         assert code(r) == (409, "machine_exists"), (name, r.text)
@@ -133,7 +135,8 @@ def test_a_name_any_machine_has_is_refused(core):
     for name in ("all", "ALL", "has space", "x" * 33, "", "café", "a/b"):
         assert code(add(c, james, name)) == (422, "invalid_request"), name
     assert mine(c, james) == []
-    assert rows(core, "SELECT machine FROM owned_machines") == [{"machine": "editor-pc"}]
+    assert rows(core, "SELECT mc.name AS machine FROM owned_machines o JOIN machines mc ON mc.id = o.machine_id") == [
+        {"machine": "editor-pc"}]
 
 
 def test_the_token_never_reads_or_posts_as_its_person(core):
@@ -157,7 +160,7 @@ def test_the_token_never_reads_or_posts_as_its_person(core):
     assert c.get(f"{WS}/posts", headers=node, params={"thread": secret_id}).status_code == 404
     words = [{"text": {"markdown": "as James?"}}]
     for method, path, body in (("POST", f"{WS}/posts", {"thread": {"id": thread}, "blocks": words}),
-                               ("POST", f"{WS}/threads", {"channel": general, "title": "x", "blocks": words}),
+                               ("POST", f"{WS}/threads", {"channel": {"id": general}, "title": "x", "blocks": words}),
                                ("POST", f"{ME}/pairings", {"pairing": {"name": "a phone"}}),
                                ("POST", f"{ME}/devices", {"device": {"name": "x", "key": device_key()[1],
                                                                      "kind": "KIND_DESKTOP"}}),
@@ -166,7 +169,7 @@ def test_the_token_never_reads_or_posts_as_its_person(core):
         assert r.status_code == 403, (method, path, r.text)
     # a node's own routes answer only as its machine: James's DM isn't there, and what it posts is the machine's
     assert c.get(f"/v1/node/messages/{secret_n}", headers=node).status_code == 404
-    posted = c.post(f"/v1/node/channels/{int(general['value'].split('_')[1])}/messages", headers=node,
+    posted = c.post(f"/v1/node/channels/{int(general.split('_')[1])}/messages", headers=node,
                     json={"body": "rendered"})
     assert posted.status_code == 200 and posted.json()["author"]["handle"] == "james-mbp"
     assert not rows(core, """SELECT 1 FROM messages m JOIN members a ON a.id = m.author_id
@@ -184,9 +187,10 @@ def test_removing_a_machine_revokes_its_token_and_what_it_made(core):
     assert r.status_code == 201, r.text
     assert c.post("/v1/node/agent/heartbeat", headers=node, json={"info": {"devices": ["1A2B-3C4D-5E6F-7A8B"]}}
                   ).status_code == 200
-    token_id = rows(core, "SELECT token_id FROM owned_machines WHERE machine = 'james-mbp'")[0]["token_id"]
+    token_id = rows(core, """SELECT token_id FROM owned_machines
+                             WHERE machine_id = (SELECT id FROM machines WHERE name = 'james-mbp')""")[0]["token_id"]
     for table in ("machine_keys", "machine_devices"):
-        assert rows(core, f"SELECT 1 FROM {table} WHERE machine = 'james-mbp'"), table
+        assert rows(core, f"SELECT 1 FROM {table} WHERE machine_id = (SELECT id FROM machines WHERE name = 'james-mbp')"), table
     assert rows(core, "SELECT 1 FROM devices WHERE token_id = ? AND kind = 'machine'", (token_id,))
 
     # only from a device's app, and only your own
@@ -206,7 +210,7 @@ def test_removing_a_machine_revokes_its_token_and_what_it_made(core):
     assert not rows(core, "SELECT 1 FROM node_machines WHERE token_id = ?", (token_id,))
     assert not rows(core, "SELECT 1 FROM devices WHERE kind = 'machine' AND name = 'james-mbp'")
     for table in ("machine_keys", "machine_devices"):
-        assert not rows(core, f"SELECT 1 FROM {table} WHERE machine = 'james-mbp'"), table
+        assert not rows(core, f"SELECT 1 FROM {table} WHERE machine_id = (SELECT id FROM machines WHERE name = 'james-mbp')"), table
     assert mine(c, james) == []
     assert c.delete(f"{ME}/machines/james-mbp", headers=james).status_code == 404
     audit = audited(c, james, "node.token.revoke")

@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from messageboard.extensions.manifest import ManifestError, parse
-from messageboard.server import db, panes
+from messageboard.server import db, names, panes
 from messageboard.server.app import create_app
 from tests.conftest import put_in_catalogue
 from tests.test_extensions import MINIMAL
@@ -66,8 +66,13 @@ def core(tmp_path, monkeypatch):
     monkeypatch.setenv("MB_STREAM", "1")
     with TestClient(create_app(tmp_path)) as c:
         put_in_catalogue(tmp_path / "board.db", {"extension.toml": TRACE})
+        conn = db.connect(tmp_path / "board.db")
+        try:      # the machines core knows (a request names one it knows; an answer gives both halves)
+            machines = {m: {"id": f"machine_{names.machine_number(conn, m)}", "name": m} for m in ("studio", "air", "nixos")}
+        finally:
+            conn.close()
         yield {"c": c, "studio": make_token(tmp_path, "mac", "agent"), "air": make_token(tmp_path, "air", "agent"),
-               "james": make_token(tmp_path, "james", "admin"), "data": tmp_path}
+               "james": make_token(tmp_path, "james", "admin"), "data": tmp_path, "machines": machines}
 
 
 @contextmanager
@@ -144,7 +149,7 @@ def test_a_group_opens_on_every_node_that_runs_it(core):
             node.send_json({"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": blocks(machine)})
             assert next_of(app, "pane") == {"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": blocks(machine)}
         kept(core, "air", "studio")                                       # never over each other
-        assert [(r["machine"], r["key"]) for r in rows(core, "SELECT machine, key FROM panes ORDER BY id")] == \
+        assert [(r["machine"], r["key"]) for r in rows(core, "SELECT (SELECT name FROM machines WHERE id = panes.machine_id) AS machine, key FROM panes ORDER BY id")] == \
             [(m, panes.key_of("trace", "live", {}, m)) for m in ("air", "studio")]   # as a restart restores them
 
         # each is an ordinary pane: an input goes to its own node, and closing a member leaves the first
@@ -174,12 +179,12 @@ def test_a_named_machine_opens_just_that_one(core):
         r = c.post(URL, headers=james, json={**LIVE, "machine": {"name": "studio"}})
         assert r.status_code == 201, r.text
         out = r.json()["pane"]
-        assert out["machine"] == {"name": "studio"} and out["state"] == "STATE_OPENING" and "group" not in out
+        assert out["machine"] == core["machines"]["studio"] and out["state"] == "STATE_OPENING" and "group" not in out
         assert out["snapshot"]["blocks"] == blocks("studio")              # that machine's own, drawn at once
         assert next_of(studio, "command")["params"]["pane"] == out["id"]
         # a pane that isn't declared all opens on one machine, as ever
         one = c.post(URL, headers=james, json={**LIVE, "open": "runs"}).json()["pane"]
-        assert one["machine"] == {"id": "air"} and "group" not in one
+        assert one["machine"] == core["machines"]["air"] and "group" not in one
         assert next_of(air, "command")["params"]["pane"] == one["id"]
         # a machine that doesn't run it: 409, as for any pane
         assert c.post(URL, headers=james, json={**LIVE, "machine": {"name": "nixos"}}).status_code == 409
@@ -211,7 +216,7 @@ def test_an_away_node_with_a_snapshot_joins_as_away(soon, core):
             out = r.json()["pane"]
             assert [(g["machine"]["name"], g["state"], "id" in g) for g in out["group"]] == \
                 [("studio", "STATE_OPENING", True), ("air", "STATE_AWAY", False)]
-            assert out["id"] == out["group"][0]["id"] and out["machine"] == {"name": "studio"}
+            assert out["id"] == out["group"][0]["id"] and out["machine"] == core["machines"]["studio"]
             assert out["group"][0]["snapshot"]["blocks"] == blocks("studio")
             away = out["group"][1]
             assert away["snapshot"]["blocks"] == blocks("air") and away["snapshot"]["asOf"].endswith("Z")
@@ -222,7 +227,7 @@ def test_an_away_node_with_a_snapshot_joins_as_away(soon, core):
             assert one["state"] == "STATE_AWAY" and one["snapshot"]["blocks"] == blocks("air") and "group" not in one
         # every node away: the first away one answers, and the group is what each last showed
         out = c.post(URL, headers=james, json=LIVE).json()["pane"]
-        assert out["state"] == "STATE_AWAY" and "id" not in out and out["machine"] == {"id": "air"}
+        assert out["state"] == "STATE_AWAY" and "id" not in out and out["machine"] == core["machines"]["air"]
         assert [(g["machine"]["name"], g["state"]) for g in out["group"]] == [("air", "STATE_AWAY"),
                                                                               ("studio", "STATE_AWAY")]
 

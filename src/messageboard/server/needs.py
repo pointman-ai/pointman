@@ -152,7 +152,8 @@ def terminal_people(conn, workspace_id: int, machine: str) -> dict[str, str]:
     """The terminals open on this machine, each with the handle of the person who opened it."""
     return {f"term_{r['id']}": r["handle"] for r in conn.execute(
         """SELECT t.id, m.handle FROM terminals t JOIN members m ON m.id = t.member_id
-           WHERE t.workspace_id = ? AND t.machine = ? AND t.closed_at IS NULL""", (workspace_id, machine))}
+           WHERE t.workspace_id = ? AND t.machine_id = (SELECT id FROM machines WHERE name = ?)
+           AND t.closed_at IS NULL""", (workspace_id, machine))}
 
 
 def agent_people(conn, workspace_id: int, handle: str) -> list[str]:
@@ -314,8 +315,9 @@ def online_machines(conn) -> set[str]:
     own name; a machine with none of these isn't online."""
     since = db.now() - OFFLINE
     out = set(streaming())
-    out.update(r[0] for r in conn.execute("""SELECT n.machine FROM node_machines n JOIN tokens t ON t.id = n.token_id
-                                            JOIN agents a ON a.name = t.name WHERE a.last_seen > ?""", (since,)))
+    out.update(r[0] for r in conn.execute("""SELECT mc.name FROM node_machines n JOIN machines mc ON mc.id = n.machine_id
+                                            JOIN tokens t ON t.id = n.token_id JOIN agents a ON a.name = t.name
+                                            WHERE a.last_seen > ?""", (since,)))
     out.update(r[0] for r in conn.execute("SELECT prefix FROM needs_sources WHERE updated_at > ?", (since,)))
     return out
 
@@ -349,7 +351,8 @@ def for_member(conn, member_id: int, workspace_id: int) -> list[dict]:
             if m:
                 if open_terminals is None:
                     open_terminals = {(t["machine"], t["id"]) for t in conn.execute(
-                        "SELECT machine, id FROM terminals WHERE workspace_id = ? AND closed_at IS NULL", (workspace_id,))}
+                        """SELECT mc.name AS machine, t.id FROM terminals t JOIN machines mc ON mc.id = t.machine_id
+                           WHERE t.workspace_id = ? AND t.closed_at IS NULL""", (workspace_id,))}
                 if (m.group(1), int(m.group(2))) not in open_terminals:
                     continue
         out.append(dict(r))

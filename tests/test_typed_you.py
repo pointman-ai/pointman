@@ -76,7 +76,7 @@ def test_who_you_are_and_changing_it(core):  # noqa: F811
 def test_an_agent_names_and_describes_itself(core):  # noqa: F811
     # update_me: board.rename (unique, once a day) and board.set_description
     c, scene, james = core["c"], core["scene"], core["james"]
-    sql(core, "UPDATE members SET wake_machine = 'studio', name = 'scene' WHERE handle = 'scene'")   # an automatic name
+    sql(core, "WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('studio', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) UPDATE members SET wake_machine_id = (SELECT id FROM mc), name = 'scene' WHERE handle = 'scene'")   # an automatic name
     r = c.patch(ME, headers=scene, json={"changes": {"handle": "loft-lighting",
                                                      "description": "Lights the loft in Blender, on studio's GPU"}})
     assert r.status_code == 200, r.text

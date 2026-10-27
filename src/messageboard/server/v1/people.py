@@ -10,8 +10,8 @@ import time
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from .. import (audit, avatars, board, db as core_db, devices, ext_scope, grants, machines, node_binding, pairing,
-                sessions, vault)
+from .. import (audit, avatars, board, db as core_db, devices, ext_scope, grants, machines, names, node_binding,
+                pairing, sessions, vault)
 from .common import FAILED_AUTH, ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, person, workspace
 from .models import (ApiCallOut, AppOut, AuditOut, Grant, Granted, GrantedMember, MachineDecision, MachineKeyOut, MeChanges,
                      MeOut, MemberOut, MyNodeOut, NodeOut, MemberChanges, NewNode, NewPairing, NodeMade, NodePublishingOut, Page, ResidentSessionOut, SessionUsageOut, Pair, Paired, PairingOut, ProgressOut, SessionOut, StatusCountsOut, StatusOut, PublishingFailureOut, PublishingJobOut,
@@ -348,8 +348,9 @@ def get_workspace(w: Workspace = Depends(workspace)):
     return WorkspaceOut(id=encode("workspace", w.id), slug=w.slug, name=w.name, role=w.role)
 
 
-MEMBER_SELECT = """SELECT m.id, m.handle, m.name, m.kind, m.last_seen, m.description, m.avatar_sha, w.role,
-                          m.session_id, m.session_status, m.cwd, m.machine, pm.handle AS parent_handle
+MEMBER_SELECT = f"""SELECT m.id, m.handle, m.name, m.kind, m.last_seen, m.description, m.avatar_sha, w.role,
+                          m.session_id, m.session_status, m.cwd, {names.machine_named('m.machine_id')},
+                          pm.handle AS parent_handle
                    FROM members m JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ?
                    LEFT JOIN members pm ON pm.id = m.parent_id
                    WHERE m.despawned_at IS NULL"""
@@ -456,22 +457,26 @@ def nodes_out(c: sqlite3.Connection, x, workspace_id: int) -> list[NodeOut]:
     # by the token it connected with (stream.Node.token_name), which is the node's row here
     on_stream = {n.token_name: n.out() for n in streams.nodes.values()} if streams is not None else {}
     resident: dict[str, list[ResidentSessionOut]] = {}
-    for r in c.execute("SELECT machine, handle, state, state_since FROM resident_sessions ORDER BY handle"):
+    for r in c.execute("""SELECT mc.name AS machine, m.handle, r.state, r.state_since FROM resident_sessions r
+                          JOIN machines mc ON mc.id = r.machine_id JOIN members m ON m.id = r.member_id
+                          ORDER BY m.handle"""):
         resident.setdefault(r["machine"], []).append(ResidentSessionOut(
             handle=r["handle"], state=r["state"], state_since=iso(r["state_since"])))
     usage: dict[str, list[SessionUsageOut]] = {}
-    for r in c.execute("""SELECT machine, handle, name, session_id, ram_mb, procs, top, scratch_mb, scratch_partial,
-                                 seen_at FROM machine_sessions WHERE seen_at > ? AND ram_mb IS NOT NULL
-                          ORDER BY ram_mb DESC""", (now - USAGE_SEEN,)):
+    for r in c.execute("""SELECT mc.name AS machine, m.handle, s.name, s.session_id, s.ram_mb, s.procs, s.top,
+                                 s.scratch_mb, s.scratch_partial, s.seen_at FROM machine_sessions s
+                          JOIN machines mc ON mc.id = s.machine_id LEFT JOIN members m ON m.id = s.member_id
+                          WHERE s.seen_at > ? AND s.ram_mb IS NOT NULL
+                          ORDER BY s.ram_mb DESC""", (now - USAGE_SEEN,)):
         usage.setdefault(r["machine"], []).append(SessionUsageOut(
             who=r["handle"] or r["name"] or r["session_id"][:8], agent=bool(r["handle"]), ram_mb=r["ram_mb"],
             procs=r["procs"], top=[tuple(t) for t in json.loads(r["top"] or "[]")], scratch_mb=r["scratch_mb"],
             scratch_partial=bool(r["scratch_partial"]), seen_at=iso(r["seen_at"])))
     out = []
-    for r in c.execute("""SELECT t.id, t.name, a.last_seen, a.info, k.machine, k.opens
+    for r in c.execute("""SELECT t.id, t.name, a.last_seen, a.info, mc.name AS machine, k.opens
                           FROM tokens t JOIN workspace_members m ON m.member_id = t.member_id AND m.workspace_id = ?
                           LEFT JOIN agents a ON a.name = t.name
-                          LEFT JOIN machine_keys k ON k.token_name = t.name
+                          LEFT JOIN machine_keys k ON k.token_name = t.name LEFT JOIN machines mc ON mc.id = k.machine_id
                           WHERE t.kind = 'node'""", (workspace_id,)):
         info = json.loads(r["info"] or "{}")
         s = on_stream.get(r["name"])

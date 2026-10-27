@@ -30,7 +30,7 @@ def test_a_pane_opened_shown_and_closed_through_the_typed_routes(core):  # noqa:
         assert pid.startswith("pane_") and pane["state"] == "STATE_OPENING" and pane["machine"] == studio
         cmd = next_of(node, "command")
         assert cmd["params"]["pane"] == pid and cmd["params"]["target"] == PR
-        assert cmd["params"]["context"] == {"thread": "thr_4815", "item": "MB-1", "agent": "@scene"}
+        assert cmd["params"]["context"] == {"thread": "thr_4815", "item": "MB-1", "agent": "scene"}
         node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "blocks", "title": "PR 42"})
         assert next_of(app, "pane_ctl")["op"] == "opened"
         node.send_json({"t": "pane", "id": pid, "seq": 0, "op": "set", "blocks": BLOCKS})

@@ -250,7 +250,7 @@ def test_v1_recall_leads_with_notes(env):
     titles = {t["id"]: t["title"] for t in got["linked"]["threads"]}
     assert [(n["id"], n["kind"], n["about"], titles[n["thread"]["id"]], n["posts"]) for n in got["notes"]] \
         == [(f"memo_{note}", "KIND_DECISION", "vector store", "Hosting", [{"id": f"post_{root}"}])]
-    assert got["hits"][0]["post"]["id"] == {"id": f"post_{root}"} and "note_words" in got["hits"][0]["lanes"]
+    assert got["hits"][0]["post"]["id"] == f"post_{root}" and "note_words" in got["hits"][0]["lanes"]
 
 
 # ---------------------------------------------------------------- the writer, with a fake Anthropic

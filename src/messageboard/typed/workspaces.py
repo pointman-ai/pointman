@@ -4,12 +4,16 @@ still calls /api, the audit, members and their profiles. Each call is today's /v
 
 from __future__ import annotations
 
+import re
+from functools import cache
+
 from google.protobuf import json_format
 from google.type import date_pb2
 
 from pointman.v1 import (
     common_pb2,
     conversations_pb2,
+    options_pb2,
     people_pb2,
     people_service_pb2,
     refs_pb2,
@@ -210,6 +214,36 @@ def ListApiCalls(req: workspaces_service_pb2.ListApiCallsRequest, x: Call) -> wo
     return workspaces_service_pb2.ListApiCallsResponse(api_calls=out, page=page)
 
 
+# an action whose target the audit keeps by name: the kind it names (machine.approve's mac-m4, extension.install's rota)
+TARGET_NAMED = {"machine": "machine", "node": "machine", "extension": "extension", "secret": "secret",
+                "project": "project"}
+
+
+@cache
+def target_fields() -> dict[str, str]:
+    """ObjectRef's field for each kind's id prefix: post for post_12, device for dev_3, workflow for flow_5."""
+    return {p: f.name for f in refs_pb2.ObjectRef.DESCRIPTOR.fields if f.message_type is not None
+            and (p := f.message_type.GetOptions().Extensions[options_pb2.id_prefix])}
+
+
+def target_pb(action: str, target: str) -> refs_pb2.ObjectRef | None:
+    """An audit row's target, which the audit keeps as text (an id, @handle, member:N, or a name its action's kind
+    says), as an ObjectRef; None for text no Ref names (a token's name, an extension's file)."""
+    def ref(field: str, **half) -> refs_pb2.ObjectRef:
+        cls = getattr(refs_pb2, refs_pb2.ObjectRef.DESCRIPTOR.fields_by_name[field].message_type.name)
+        return refs_pb2.ObjectRef(**{field: cls(**half)})
+    if target.startswith("@"):
+        return ref("member", name=target[1:])
+    if target.startswith("member:") and target[7:].isdigit():
+        return ref("member", id=f"mem_{target[7:]}")
+    if (m := re.fullmatch(r"([a-z]+)_[1-9][0-9]*", target)) and (field := target_fields().get(m.group(1))):
+        return ref(field, id=target)
+    if (field := TARGET_NAMED.get(action.split(".", 1)[0])) is not None:
+        named = "name" in refs_pb2.ObjectRef.DESCRIPTOR.fields_by_name[field].message_type.fields_by_name
+        return ref(field, **({"name": target} if named else {"id": target}))   # (an extension's id is its name)
+    return None
+
+
 def ListAuditEvents(req: workspaces_service_pb2.ListAuditEventsRequest,
                     x: Call) -> workspaces_service_pb2.ListAuditEventsResponse:
     """The audit, newest first: `after` is the `next` of the page before (an audit row's cursor), as /v1 pages it."""
@@ -220,7 +254,9 @@ def ListAuditEvents(req: workspaces_service_pb2.ListAuditEventsRequest,
     ids = handle_ids(x.c, sorted({a.by for a in got.items if a.by}))
     out = workspaces_service_pb2.ListAuditEventsResponse()
     for a in got.items:
-        e = out.audit_events.add(at=stamp(a.at), by_kind=TOKENS.get(a.by_kind, 0), action=a.action, target=a.target)
+        e = out.audit_events.add(at=stamp(a.at), by_kind=TOKENS.get(a.by_kind, 0), action=a.action)
+        if a.target and (target := target_pb(a.action, a.target)) is not None:
+            e.target.CopyFrom(target)
         if a.by and a.by in ids:
             e.by.id = ids[a.by]
         if a.app:

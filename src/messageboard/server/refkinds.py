@@ -18,6 +18,8 @@ import time
 from functools import lru_cache
 from urllib.parse import quote
 
+from . import names
+
 # a bare id's prefix: its kind as stored (node_N, a node's token, names its machine)
 PREFIXED = {"call": "call", "run": "run", "job": "job", "pane": "pane", "apr": "approval", "term": "terminal",
             "node": "machine", "ms": "milestone", "sprint": "sprint"}
@@ -50,8 +52,9 @@ def services() -> frozenset[str]:
 
 def machine_here(conn, ws: int, name: str) -> bool:
     from .node_binding import workspace_of_machine
-    known = conn.execute("""SELECT 1 FROM node_machines WHERE machine = ?
-                            UNION ALL SELECT 1 FROM machine_keys WHERE machine = ? LIMIT 1""", (name, name)).fetchone()
+    known = conn.execute("""SELECT 1 FROM node_machines n JOIN machines mc ON mc.id = n.machine_id WHERE mc.name = ?
+                            UNION ALL SELECT 1 FROM machine_keys k JOIN machines mc ON mc.id = k.machine_id
+                            WHERE mc.name = ? LIMIT 1""", (name, name)).fetchone()
     return known is not None and workspace_of_machine(conn, name) == ws
 
 
@@ -98,15 +101,16 @@ LOAD = {
                       WHERE cm.channel_id = ch.id AND cm.member_id = ?))) AS readable
               FROM agent_runs r JOIN channels ch ON ch.id = r.channel_id
               JOIN members m ON m.id = r.member_id WHERE r.id IN ({})""",
-    "job": """SELECT id, workspace_id, kind, status, progress, message, machine, updated_at FROM requests
-              WHERE id IN ({})""",
+    "job": f"""SELECT id, workspace_id, kind, status, progress, message, {names.machine_named('machine_id')}, updated_at
+               FROM requests WHERE id IN ({{}})""",
     "approval": """SELECT id, workspace_id, person_id, kind, summary, state, expires_at, ends_at FROM approvals
                    WHERE id IN ({})""",
-    "pane": """SELECT id, workspace_id, member_id, machine, extension, pane, title, closed_at FROM panes
-               WHERE id IN ({})""",
-    "terminal": """SELECT t.id, t.workspace_id, t.member_id, t.token_id, t.machine, t.kind, t.handle, t.folder,
-                          t.closed_at, a.id AS agent FROM terminals t
-                   LEFT JOIN members a ON a.handle = t.handle WHERE t.id IN ({})""",
+    "pane": f"""SELECT id, workspace_id, member_id, {names.machine_named('machine_id')}, extension, pane, title,
+                closed_at FROM panes WHERE id IN ({{}})""",
+    "terminal": """SELECT t.id, t.workspace_id, t.member_id, t.token_id, mc.name AS machine, t.kind, a.handle,
+                          t.folder, t.closed_at, t.agent_id AS agent FROM terminals t
+                   JOIN machines mc ON mc.id = t.machine_id LEFT JOIN members a ON a.id = t.agent_id
+                   WHERE t.id IN ({})""",
     "milestone": """SELECT m.id, m.workspace_id, m.project_id, m.title, m.target, m.deadline, i.ref AS key
                     FROM milestones m LEFT JOIN items i ON i.id = m.project_id WHERE m.id IN ({})""",
     "sprint": "SELECT id, workspace_id, name, start, finish FROM sprints WHERE id IN ({})",
@@ -131,8 +135,9 @@ def load(conn, ws: int, kind: str, keys, reader: int | None = None) -> dict[str,
         out = {r["name"]: dict(r) for r in conn.execute(
             f"""SELECT name, workspace_id, created_by, revoked_at FROM vault_items WHERE name IN ({marks(keys)})""",
             keys)}
-        for r in conn.execute(f"""SELECT DISTINCT ON (item) item, version, status, expires_at FROM secrets
-                                  WHERE item IN ({marks(keys)}) ORDER BY item, (status = 'ready') DESC, version DESC""",
+        for r in conn.execute(f"""SELECT DISTINCT ON (i.name) i.name AS item, s.version, s.status, s.expires_at
+                                  FROM secrets s JOIN vault_items i ON i.id = s.item_id WHERE i.name IN ({marks(keys)})
+                                  ORDER BY i.name, (s.status = 'ready') DESC, s.version DESC""",
                               keys) if out else []:
             out[r["item"]]["current"] = dict(r)
         return out
@@ -141,18 +146,19 @@ def load(conn, ws: int, kind: str, keys, reader: int | None = None) -> dict[str,
         return {r["name"]: dict(r) for r in conn.execute(f"""
             SELECT m.name, COALESCE(
                 (SELECT w.workspace_id FROM node_machines n JOIN tokens t ON t.id = n.token_id
-                 JOIN workspace_members w ON w.member_id = t.member_id WHERE n.machine = m.name
+                 JOIN workspace_members w ON w.member_id = t.member_id WHERE n.machine_id = m.id
                  ORDER BY n.bound_at, w.workspace_id LIMIT 1),
                 (SELECT w.workspace_id FROM machine_keys k2 JOIN tokens t ON t.name = k2.token_name
-                 JOIN workspace_members w ON w.member_id = t.member_id WHERE k2.machine = m.name
+                 JOIN workspace_members w ON w.member_id = t.member_id WHERE k2.machine_id = m.id
                  ORDER BY w.workspace_id LIMIT 1), 1) AS workspace_id,
                 k.public_key, k.approved_key, k.token_name, k.approved_token_name,
                 (SELECT MAX(a.last_seen) FROM node_machines n JOIN tokens t ON t.id = n.token_id
-                 JOIN agents a ON a.name = t.name WHERE n.machine = m.name) AS last_seen,
+                 JOIN agents a ON a.name = t.name WHERE n.machine_id = m.id) AS last_seen,
                 (SELECT MAX(s.updated_at) FROM needs_sources s WHERE s.prefix = m.name) AS reported_at
-            FROM (SELECT machine AS name FROM node_machines WHERE machine IN ({marks(keys)})
-                  UNION SELECT machine FROM machine_keys WHERE machine IN ({marks(keys)})) m
-            LEFT JOIN machine_keys k ON k.machine = m.name""", (*keys, *keys))}
+            FROM machines m LEFT JOIN machine_keys k ON k.machine_id = m.id
+            WHERE m.name IN ({marks(keys)})
+                AND (k.machine_id IS NOT NULL OR EXISTS (SELECT 1 FROM node_machines n WHERE n.machine_id = m.id))
+            """, keys)}
     if kind == "extension":
         from .extension_releases import catalogue
         found = catalogue(conn, workspace_id=ws)

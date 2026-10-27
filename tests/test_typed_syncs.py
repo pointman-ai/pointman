@@ -20,8 +20,8 @@ def test_a_sync_through_the_typed_routes(env):  # noqa: F811
     assert sync["id"].startswith("sync_") and sync["path"] == "renders/loft" and sync["includeExisting"]
     assert sync["channel"] == {"id": f"ch_{general}", "name": "general"} and sync["thread"]["id"].startswith("thr_")
     assert sync["createdBy"]["id"].startswith("mem_") and sync["createdAt"].endswith("Z")
-    assert r.json()["linked"]["threads"] == [{"id": sync["thread"], "title": "Loft renders",
-                                              "channel": {"id": f"ch_{general}"}}]
+    assert r.json()["linked"]["threads"] == [{"id": sync["thread"]["id"], "title": "Loft renders",
+                                              "channel": {"id": f"ch_{general}", "name": "general"}}]
     # into a thread there is already
     again = c.post(f"{NEXT}/syncs", headers=scene, json={"path": "renders/b.mov", "thread": sync["thread"]})
     assert again.status_code == 201 and again.json()["sync"]["thread"] == sync["thread"], again.text
@@ -57,7 +57,8 @@ def test_a_machines_folder(env):  # noqa: F811
              {"path": "renders/b.mov", "size": 20, "mtime": 9, "kind": "video"},
              {"path": "notes.txt", "size": 3, "mtime": 2, "kind": "other"}]
     conn = db.connect(env["data"] / "board.db")
-    conn.execute("INSERT INTO file_index (agent, updated_at, root, data) VALUES ('mac', ?, '~/Documents/youtube', ?)",
+    conn.execute("INSERT INTO file_index (member_id, updated_at, root, data) "
+                 "VALUES ((SELECT id FROM members WHERE handle = 'mac'), ?, '~/Documents/youtube', ?)",
                  (db.now(), gzip.compress(json.dumps({"files": files}).encode())))
     top = c.get(f"{NEXT}/folder", headers=james)
     assert top.status_code == 200, top.text

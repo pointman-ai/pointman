@@ -16,8 +16,8 @@ def make(c, james, level, key="MB", epic=None, **work):
     if level == "project":
         body = {"project": {"key": key, "work": work}}
     else:
-        under = {"epic": ok(c.get(f"{BASE}/epics/{epic}", headers=james))["epic"]["id"]} if epic else {}
-        body = {"project": {"key": key}, level: {"work": work, **under}}
+        under = {"epic": {"id": ok(c.get(f"{BASE}/epics/{epic}", headers=james))["epic"]["id"]}} if epic else {}
+        body = {"project": {"name": key}, level: {"work": work, **under}}
     return ok(c.post(f"{BASE}/{PLURAL[level]}", json=body, headers=james), 201)[level]
 
 

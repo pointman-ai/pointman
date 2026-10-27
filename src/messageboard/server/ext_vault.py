@@ -47,7 +47,8 @@ def machines_for_item(conn, name: str) -> set[str]:
         return set()
     part = f"extension/{m.group(1)}"
     out = set()
-    for r in conn.execute("SELECT machine, parts FROM node_health WHERE workspace_id = ?", (it["workspace_id"],)):
+    for r in conn.execute("""SELECT mc.name AS machine, h.parts FROM node_health h JOIN machines mc ON mc.id = h.machine_id
+                             WHERE h.workspace_id = ?""", (it["workspace_id"],)):
         if part in r["parts"] and any(isinstance(p, dict) and p.get("id") == part for p in json.loads(r["parts"])):
             out.add(r["machine"])
     return out

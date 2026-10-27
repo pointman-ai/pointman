@@ -430,6 +430,10 @@ def complete_upload(upl: str, request: Request, w: Workspace = Depends(workspace
 # ---------------------------------------------------------------- notes (review comments on a file)
 
 
+# a note with its author's handle (the row keeps their number: TYPES-19)
+NOTES = "SELECT n.*, au.handle AS author FROM notes n LEFT JOIN members au ON au.id = n.author_id"
+
+
 def note_out(n: sqlite3.Row) -> NoteOut:
     return NoteOut(id=encode("note", n["id"]), file=encode("file", n["asset_id"]), version=encode("version", n["version_id"]),
                    text=n["body"], timecode=n["timecode"], x=n["x"], y=n["y"], author=n["author"],
@@ -439,7 +443,7 @@ def note_out(n: sqlite3.Row) -> NoteOut:
 
 
 def note_row(c: sqlite3.Connection, ctx, w: Workspace, p, note: str) -> sqlite3.Row:
-    n = c.execute("SELECT * FROM notes WHERE id = ? AND deleted = 0", (decode("note", note),)).fetchone()
+    n = c.execute(NOTES + " WHERE n.id = ? AND n.deleted = 0", (decode("note", note),)).fetchone()
     if n is None:
         raise not_found("note")
     file_row(c, ctx, w, p, encode("file", n["asset_id"]))      # a note is seen where its file is
@@ -451,8 +455,8 @@ def list_notes(file: str, request: Request, w: Workspace = Depends(workspace), p
                c: sqlite3.Connection = Depends(conn)):
     """A file's notes, in time order (those without a timecode last)."""
     a = file_row(c, request.app.state.ctx, w, p, file)
-    return [note_out(n) for n in c.execute("""SELECT * FROM notes WHERE asset_id = ? AND deleted = 0
-                                              ORDER BY timecode IS NULL, timecode, created_at""", (a["id"],))]
+    return [note_out(n) for n in c.execute(NOTES + """ WHERE n.asset_id = ? AND n.deleted = 0
+                                              ORDER BY n.timecode IS NULL, n.timecode, n.created_at""", (a["id"],))]
 
 
 @router.post("/workspaces/{ws}/files/{file}/notes", response_model=NoteOut, status_code=201, tags=["files"])
@@ -469,7 +473,7 @@ def new_note(file: str, body: NewNote, request: Request, w: Workspace = Depends(
     with core_db.transaction(c):
         nid = board.add_note(c, a["id"], p.member_id, p.handle, body.text, version_id=version, timecode=body.timecode,
                              x=body.x, y=body.y)
-    return note_out(c.execute("SELECT * FROM notes WHERE id = ?", (nid,)).fetchone())
+    return note_out(c.execute(NOTES + " WHERE n.id = ?", (nid,)).fetchone())
 
 
 @router.patch("/workspaces/{ws}/notes/{note}", response_model=NoteOut, tags=["files"])
@@ -479,12 +483,12 @@ def edit_note(note: str, body: NoteChanges, request: Request, w: Workspace = Dep
     n = note_row(c, request.app.state.ctx, w, p, note)
     if w.role == "guest":
         raise ApiError(403, "forbidden", "guests can't change notes")
-    if body.text is not None and n["author"] != p.handle:
+    if body.text is not None and n["author_id"] != p.member_id:
         raise ApiError(403, "forbidden", "only whoever wrote a note changes its words")
     c.execute("UPDATE notes SET body = ?, resolved = ?, updated_at = ? WHERE id = ?",
               (body.text.strip() if body.text is not None else n["body"],
                int(body.resolved) if body.resolved is not None else n["resolved"], core_db.now(), n["id"]))
-    return note_out(c.execute("SELECT * FROM notes WHERE id = ?", (n["id"],)).fetchone())
+    return note_out(c.execute(NOTES + " WHERE n.id = ?", (n["id"],)).fetchone())
 
 
 @router.delete("/workspaces/{ws}/notes/{note}", status_code=204, tags=["files"])
@@ -492,7 +496,7 @@ def delete_note(note: str, request: Request, w: Workspace = Depends(workspace), 
                 c: sqlite3.Connection = Depends(conn)):
     """Delete a note: whoever wrote it, or the workspace's owners and admins."""
     n = note_row(c, request.app.state.ctx, w, p, note)
-    if n["author"] != p.handle and w.role not in ("owner", "admin"):
+    if n["author_id"] != p.member_id and w.role not in ("owner", "admin"):
         raise ApiError(403, "forbidden", "only whoever wrote a note (or an owner or admin) deletes it")
     with core_db.transaction(c):
         board.delete_note(c, n["id"], p.member_id)

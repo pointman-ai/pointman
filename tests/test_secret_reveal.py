@@ -219,7 +219,7 @@ def test_a_node_that_fails_is_502_and_one_that_doesnt_answer_504(vault, monkeypa
 
 def test_an_expired_version_isnt_revealed(vault):
     v = vault
-    sql(v, "UPDATE secrets SET expires_at = 1 WHERE item = ?", (NAME,))
+    sql(v, "UPDATE secrets SET expires_at = 1 WHERE item_id = (SELECT id FROM vault_items WHERE name = ?)", (NAME,))
     with stream(v["c"], v["tokens"]["laptop"], hello("laptop")):
         r = reveal(v, signed(v))
     assert r.status_code == 409 and "no version to reveal" in r.json()["error"]["message"]
@@ -233,8 +233,8 @@ def test_a_reveal_is_cores_own_job(vault):
     assert c.post("/v1/workspaces/ws_1/jobs", headers=james, json={"job": {"kind": "secret.reveal"}}
                   ).status_code == 400
     assert c.post("/api/requests", headers=james, json={"kind": "secret.reveal", "params": {}}).status_code == 400
-    sql(v, """INSERT INTO requests (kind, params, created_by, machine, workspace_id, created_at, updated_at)
-              VALUES ('secret.reveal', '{}', 'james', 'laptop', 1, 0, 0)""")
+    sql(v, """WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('laptop', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) INSERT INTO requests (kind, params, created_by, machine_id, workspace_id, created_at, updated_at)
+              VALUES ('secret.reveal', '{}', 'james', (SELECT id FROM mc), 1, 0, 0)""")
     assert c.post("/api/requests/claim", headers=v["tokens"]["laptop"],
                   json={"machine": "laptop", "kinds": ["secret.reveal"]}).json() is None
     sql(v, "DELETE FROM requests WHERE kind = 'secret.reveal'")

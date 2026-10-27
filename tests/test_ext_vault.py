@@ -3,7 +3,7 @@ rota's accounts are sealed for a machine as rota is installed there, before its 
 
 import json
 
-from messageboard.server import db, ext_scope, ext_vault, vault
+from messageboard.server import db, ext_scope, ext_vault, names, vault
 from tests.fake_waker import world  # noqa: F401  (world is a fixture)
 from tests.test_mcp_servers import approve, connect, jobs, store
 from tests.test_server import make_token
@@ -21,9 +21,9 @@ def reports(conn, machine: str, *extensions: str) -> None:
     """`machine`'s node last reported these extensions installed (node health)."""
     parts = json.dumps([{"id": "node", "kind": "node"}, *({"id": f"extension/{e}", "kind": "extension"}
                                                           for e in extensions)])
-    conn.execute("""INSERT INTO node_health (workspace_id, machine, parts, reported_at) VALUES (1, ?, ?, ?)
-                    ON CONFLICT (workspace_id, machine) DO UPDATE SET parts = excluded.parts""",
-                 (machine, parts, db.now()))
+    conn.execute("""INSERT INTO node_health (workspace_id, machine_id, parts, reported_at) VALUES (1, ?, ?, ?)
+                    ON CONFLICT (workspace_id, machine_id) DO UPDATE SET parts = excluded.parts""",
+                 (names.machine_number(conn, machine), parts, db.now()))
 
 
 def test_an_install_seals_the_extensions_items_for_its_machine_first(world):
@@ -68,7 +68,8 @@ def test_the_node_listing_its_items_gets_the_ones_it_lacks_sealed(world):
     assert jobs(conn, "secret_reseal") == [("laptop", {"secret_id": work, "machines": ["studio"]})]
     assert ask().json() == [] and len(jobs(conn, "secret_reseal")) == 1      # asked once
     # once it's sealed for studio, studio's rota lists it
-    conn.execute("INSERT INTO secret_seals (secret_id, machine, sealed) VALUES (?, 'studio', 'w-studio')", (work,))
+    conn.execute("INSERT INTO secret_seals (secret_id, machine_id, sealed) VALUES (?, ?, 'w-studio')",
+                 (work, names.machine_number(conn, "studio")))
     assert ask().json() == [{"name": "rota.work", "version": 1}]
 
 

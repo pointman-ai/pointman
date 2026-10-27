@@ -6,7 +6,7 @@ stored it, or an owner or admin, can; a posted `/secrets add` is refused so a va
 
 import json
 
-from messageboard.server import db
+from messageboard.server import db, names
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 from tests.test_typed_mcp import line
@@ -19,9 +19,9 @@ def stored(env, name="DEER_API_KEY"):
     """James stores `name` from the app, for himself only, sealed to studio."""
     c, app = env["client"], app_token(env["data"], "james", "iphone")
     conn = db.connect(env["data"] / "board.db")
-    if not conn.execute("SELECT 1 FROM machine_keys WHERE machine = 'studio'").fetchone():
-        conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                     "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
+    if not conn.execute("SELECT 1 FROM machine_keys WHERE machine_id = ?", (names.machine_number(conn, "studio"),)).fetchone():
+        conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                     "VALUES (?, 'age1studio', 'mac', 0, 'age1studio')", (names.machine_number(conn, "studio"),))
     made = c.post(f"{W}/secrets/{name}/versions", json={}, headers=app).json()["secretVersion"]
     c.post(f"{W}/secrets/{name}/versions/{made['id']['value']}:seal",
            json={"seals": [{"machine": {"name": "studio"}, "sealed": "SEALED"}]}, headers=app)

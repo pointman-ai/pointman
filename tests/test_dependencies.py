@@ -436,7 +436,7 @@ def test_a_missing_required_dependency_gives_a_setup_card_and_allow_installs_it(
     got = r.json()["approval"]
     assert got["state"] == "STATE_DONE" and [(x["method"], x["path"], x["status"]) for x in got["calls"]] == [
         ("POST", install["path"], 200)]
-    job = json.loads(kept(w.data, "SELECT params FROM requests WHERE kind = 'extension.install' AND machine = 'studio'"))
+    job = json.loads(kept(w.data, "SELECT params FROM requests WHERE kind = 'extension.install' AND machine_id = (SELECT id FROM machines WHERE name = 'studio')"))
     assert job["id"] == "opendesign"
     assert next(x for x in audit(w.c, w.james) if x["action"] == "extension.install")["by"] == "james"
     spawn = spawn_card(w, post["id"])["meta"]["spawn"]

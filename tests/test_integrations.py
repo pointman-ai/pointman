@@ -8,7 +8,7 @@ from tests.fake_waker import on_node
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 from tests.test_sign_ins import start
-from tests.test_v1 import app_token, ok
+from tests.test_v1 import app_token, machine_ref as machine, ok
 
 WS = "/v1/workspaces/ws_1"
 
@@ -33,7 +33,6 @@ url = "https://mcp.example/mcp"
 
 def with_sheep(env):  # noqa: F811
     put_in_catalogue(env["data"] / "board.db", {"extension.toml": SHEEP})
-    names.machine_number(db.connect(env["data"] / "board.db"), "studio")   # (a node's report makes it, TYPES-19)
 
 
 def listed(c, who) -> dict:
@@ -81,15 +80,16 @@ def test_the_list(env, monkeypatch):  # noqa: F811
     c.post("/api/agent/heartbeat", json={"info": info}, headers=mac)
     now = listed(c, james)
     node = now["blender"]["nodes"][0]["node"]["id"]
-    studio = now["blender"]["nodes"][0]["machine"]
-    assert node.startswith("node_") and studio["name"] == "studio" and studio["id"].startswith("machine_")
+    assert node.startswith("node_")
     assert now["blender"]["state"] == "STATE_READY"
     status = {"installed": True, "gpu_users": [{"name": "DaVinci Resolve"}]}
-    assert now["blender"]["nodes"] == [{"node": {"id": node}, "machine": studio, "via": "VIA_HEARTBEAT",
-                                        "version": "0.1.0", "state": "running", "status": status,
-                                        "events": {"blender.status": status}}]
+    [on] = now["blender"]["nodes"]
+    assert on["machine"]["name"] == "studio"                # its id too once core has heard of it (TYPES-19)
+    assert {k: v for k, v in on.items() if k != "machine"} == {"node": {"id": node}, "via": "VIA_HEARTBEAT",
+                                                                "version": "0.1.0", "state": "running",
+                                                                "status": status, "events": {"blender.status": status}}
     assert now["resolve"]["state"] == "STATE_READY" and now["resolve"]["nodes"][0]["status"]["project"] == "Loft Video"
-    assert now["sheep"]["state"] == "STATE_NEEDS_SIGN_IN" and now["sheep"]["nodes"][0]["machine"] == studio
+    assert now["sheep"]["state"] == "STATE_NEEDS_SIGN_IN" and now["sheep"]["nodes"][0]["machine"]["name"] == "studio"
 
     monkeypatch.setenv("MB_GITHUB_WEBHOOK_SECRET", "s")
     assert listed(c, james)["github"]["github"]["connected"]
@@ -132,6 +132,7 @@ def test_an_extension_without_a_sign_in_of_its_own(env, monkeypatch):  # noqa: F
     monkeypatch.setattr(routes, "SIGN_IN_WAIT", 0.1)
     c = env["client"]
     with_sheep(env)
+    machine(env, "studio")                    # as core has heard of it (TYPES-19), so a sign-in can name it
     james = app_token(env["data"], "james", "iPhone")
     for ext in ("blender", "spacesheep"):     # Spacesheep's CLI signs in on the machine itself
         r = start(c, james, ext, ["studio"])
@@ -145,7 +146,7 @@ def test_an_extension_without_a_sign_in_of_its_own(env, monkeypatch):  # noqa: F
     r = start(c, james, "sheep")
     assert r.status_code == 201 and r.json()["signIn"]["state"] == "STATE_STARTING", r.text
     conn = db.connect(env["data"] / "board.db")
-    assert [r[0] for r in conn.execute("SELECT machine FROM requests WHERE kind = 'oauth_start'")] == ["laptop"]
+    assert [r[0] for r in conn.execute(f"SELECT {names.machine_named('machine_id')} FROM requests WHERE kind = 'oauth_start'")] == ["laptop"]
     conn.close()
     # agents don't sign in for a person
     assert start(c, env["scene"], "sheep", ["studio"]).status_code == 403

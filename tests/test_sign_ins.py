@@ -12,9 +12,8 @@ BASE = "/v1/workspaces/ws_1"
 
 def setup(env):
     conn = db.connect(env["data"] / "board.db")
-    names.machine_number(conn, "studio")   # (a node's report makes it, TYPES-19)
-    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                 "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
+    conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                 "VALUES (?, 'age1studio', 'mac', 0, 'age1studio')", (names.machine_number(conn, "studio"),))
     return conn, app_token(env["data"], "james", "iphone")
 
 
@@ -61,7 +60,8 @@ def test_signed_in_from_the_app_stored_by_the_node(env):  # noqa: F811
     assert s["job"] == {"id": f"job_{job['id']}"}
     finish(c, mac, job, {"url": "https://claude.ai/oauth?x=1", "prompt": "Paste the code", "item": "rota.work"})
     got = sign_in(c, app, sid)
-    assert (got["state"], got["url"], got["secret"]) == ("STATE_CODE", "https://claude.ai/oauth?x=1", "rota.work")
+    assert (got["state"], got["url"], got["secret"]) == ("STATE_CODE", "https://claude.ai/oauth?x=1",
+                                                         {"name": "rota.work"})              # not in the vault yet
     # the code: kept in memory, a job for the node, which takes it once
     assert c.get(f"/v1/node/sign-ins/{sid}/code", params={"machine": "studio"}, headers=mac).status_code == 404
     r = answer(c, app, sid, "abc-123")
@@ -89,7 +89,8 @@ def test_signed_in_from_the_app_stored_by_the_node(env):  # noqa: F811
                  headers=mac).status_code == 409
     finish(c, mac, code, {"item": "rota.work", "version": 1})
     got = sign_in(c, app, sid)
-    assert (got["state"], got["secret"], got["version"]) == ("STATE_DONE", "rota.work", 1)
+    assert (got["state"], got["secret"]["name"], got["version"]) == ("STATE_DONE", "rota.work", 1)
+    assert got["secret"]["id"].startswith("secret_")                                # in the vault now: both halves
     # it's James's: on his access list, stored as him, and the audit says it came through the node
     item = c.get(f"{BASE}/secrets/rota.work", headers=james).json()            # GetSecret
     handles = {m["id"]: m["handle"] for m in item["linked"]["members"]}
@@ -116,6 +117,7 @@ def test_a_failed_start_or_a_stranger_gets_nothing(env):  # noqa: F811
     s2 = start(c, app, "rota", ["studio"], form="claude", label="y").json()["signIn"]["id"]
     conn.execute("UPDATE sign_ins SET created_at = created_at - 700 WHERE id = ?", (int(s2[4:]),))
     assert sign_in(c, app, s2)["state"] == "STATE_FAILED"
+    names.machine_number(conn, "laptop")         # known, so it's the one-machine rule that refuses two
     for nodes, more in ((["studio"], {"form": "Claude!"}), (["studio"], {"form": "claude", "label": "a b"}),
                         ((), {"form": "claude"}), (["studio", "laptop"], {"form": "claude"})):   # one machine
         r = start(c, app, "rota", nodes, **more)
