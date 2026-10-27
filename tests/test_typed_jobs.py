@@ -1,27 +1,40 @@
 """Jobs' calls from jobs_service.proto (TYPES-5), under /next until the switch, over today's /v1 routes: asked for
 by people and agents, cancelled by whoever asked or a person, read by a node only when it asked."""
 
+from messageboard.server import db, names
 from tests.test_board import env  # noqa: F401  (a fixture)
 
 NEXT = "/v1/workspaces/ws_1"
 
 
+def machine(env, name: str) -> dict:
+    """A machine core has heard of (TYPES-19's machines table), as an answer names it: {id, name}."""
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        with db.transaction(conn):
+            return {"id": f"machine_{names.machine_number(conn, name)}", "name": name}
+    finally:
+        conn.close()
+
+
 def ask(c, who, **more):
     return c.post(f"{NEXT}/jobs", headers=who, json={"job": {"kind": "node_ping",
                                                              "params": {"nodePing": {"delayMs": "1.500s"}},
-                                                             "machine": {"value": "studio"}}, **more})
+                                                             "machine": {"name": "studio"}}, **more})
 
 
 def test_a_job_through_the_typed_routes(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
+    studio = machine(env, "studio")
     r = ask(c, scene)
     assert r.status_code == 201, r.text
     job = r.json()["job"]
-    assert job["id"]["value"].startswith("job_") and job["kind"] == "node_ping" and job["state"] == "STATE_QUEUED"
-    assert job["params"] == {"nodePing": {"delayMs": "1.500s"}} and job["machine"] == {"value": "studio"}
-    assert job["requestedBy"]["value"].startswith("mem_") and job["createdAt"].endswith("Z")
-    assert [(m["id"], m["handle"]) for m in r.json()["linked"]["members"]] == [(job["requestedBy"], "scene")]
-    assert c.get(f"{NEXT}/jobs/{job['id']['value']}", headers=james).json()["job"] == job
+    assert job["id"].startswith("job_") and job["kind"] == "node_ping" and job["state"] == "STATE_QUEUED"
+    assert job["params"] == {"nodePing": {"delayMs": "1.500s"}} and job["machine"] == studio
+    assert job["requestedBy"]["id"].startswith("mem_") and job["requestedBy"]["name"] == "scene"
+    assert job["createdAt"].endswith("Z")
+    assert [(m["id"], m["handle"]) for m in r.json()["linked"]["members"]] == [(job["requestedBy"]["id"], "scene")]
+    assert c.get(f"{NEXT}/jobs/{job['id']}", headers=james).json()["job"] == job
     # the same request_id makes the job once
     once = ask(c, james, requestId="retry-1").json()["job"]
     assert ask(c, james, requestId="retry-1").json()["job"]["id"] == once["id"]
@@ -37,15 +50,15 @@ def test_a_job_through_the_typed_routes(env):  # noqa: F811
 
     # a node sees only what it asked for, and asks for nothing here
     assert c.get(f"{NEXT}/jobs", headers=env["mac"]).json() == {"linked": {}}
-    assert c.get(f"{NEXT}/jobs/{job['id']['value']}", headers=env["mac"]).status_code == 404
+    assert c.get(f"{NEXT}/jobs/{job['id']}", headers=env["mac"]).status_code == 404
     assert ask(c, env["mac"]).status_code == 403
 
     # whoever asked, or a person, cancels
-    r = c.post(f"{NEXT}/jobs/{once['id']['value']}:cancel", headers=scene)
+    r = c.post(f"{NEXT}/jobs/{once['id']}:cancel", headers=scene)
     assert r.status_code == 403 and "whoever asked" in r.text
-    r = c.post(f"{NEXT}/jobs/{job['id']['value']}:cancel", headers=scene)
+    r = c.post(f"{NEXT}/jobs/{job['id']}:cancel", headers=scene)
     assert r.status_code == 200 and r.json()["job"]["state"] == "STATE_CANCELLED", r.text
-    assert c.post(f"{NEXT}/jobs/{once['id']['value']}:cancel", headers=james).json()["job"]["state"] == "STATE_CANCELLED"
+    assert c.post(f"{NEXT}/jobs/{once['id']}:cancel", headers=james).json()["job"]["state"] == "STATE_CANCELLED"
 
 
 def test_what_the_job_routes_refuse(env):  # noqa: F811
@@ -74,7 +87,7 @@ def test_an_extension_command_posts_its_result_in_a_thread(env):  # noqa: F811
     assert r.status_code == 201, r.text
     assert r.json()["job"]["params"] == {"extension": {"timeline": "Cut 2", "thread_id": root["id"]}}
     taken = c.post("/v1/node/requests/claim", json={"kinds": ["resolve_render"]}, headers=env["mac"]).json()
-    assert taken["id"] == int(r.json()["job"]["id"]["value"].removeprefix("job_"))
+    assert taken["id"] == int(r.json()["job"]["id"].removeprefix("job_"))
     assert taken["params"] == {"timeline": "Cut 2", "thread_id": root["id"]}         # as its node takes it
     r = c.post(f"{NEXT}/jobs", headers=james, json={"job": job, "thread": {"id": "thr_999999"}})
     assert r.status_code == 404
@@ -105,13 +118,14 @@ def test_a_render_split_across_machines(env):  # noqa: F811
     render = r.json()["job"]
     assert render["state"] == "STATE_RUNNING" and render["message"] == "split into 10 parts for nixos, studio"
     assert render["params"]["extension"]["split"] == {"parts": 10, "frames": 50}
-    rid = int(render["id"]["value"].removeprefix("job_"))
+    rid = int(render["id"].removeprefix("job_"))
     first = c.post("/api/requests/claim", json={"kinds": ["blender.render"], "machine": "nixos"}, headers=nixos).json()
     assert first["params"] == {"file": "messageboard://asset/5", "frames": "1-5",       # a part, as a node claims it
                                "part": {"of": rid, "index": 1, "count": 10}}
     assert split(requestId="loft-1").json()["job"]["id"] == render["id"]           # a retry makes it once
 
-    for more, status, why in (({"job": {"machine": {"value": "nixos"}}}, 422, "leave out job.machine"),
+    machine(env, "nixos")
+    for more, status, why in (({"job": {"machine": {"name": "nixos"}}}, 422, "leave out job.machine"),
                               ({"job": {"params": {"extension": {"file": "/loft.blend", "frames": "1-5"}}}}, 422,
                                "share_file(as_is=True)"),
                               ({"job": {"kind": "resolve_render"}}, 422, "can be split")):
@@ -126,12 +140,13 @@ def test_an_extension_command_is_checked_before_it_queues(env):  # noqa: F811
     def ask(**more):
         return c.post(f"{NEXT}/jobs", headers=james, json={"job": {**job, **more}})
     assert ask().status_code == 201                         # for no machine in particular: it waits for one
-    r = ask(machine={"value": "nixos"})
+    machine(env, "nixos"), machine(env, "studio")
+    r = ask(machine={"name": "nixos"})
     assert r.status_code == 422 and "nixos isn't running Blender right now. Machines that are: none" in r.text
     hb = {"hostname": "nixos", "extensions": [{"id": "blender", "version": "0.1.0", "state": "running"}]}
     assert c.post("/api/agent/heartbeat", json={"info": hb}, headers=mac).status_code == 200
-    assert ask(machine={"value": "nixos"}).status_code == 201
-    r = ask(machine={"value": "studio"})
+    assert ask(machine={"name": "nixos"}).status_code == 201
+    r = ask(machine={"name": "studio"})
     assert r.status_code == 422 and "Machines that are: nixos" in r.text
     r = ask(params={"extension": {"frames": "1-5"}})
     assert r.status_code == 422 and "blender.render: 'file' is a required property" in r.text
