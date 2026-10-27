@@ -620,7 +620,8 @@ def test_a_move_from_another_machine_is_a_job_for_its_node(core):
         job = r.json()["job"]
         assert (job["kind"], job["machine"], requester(r.json())) == ("agents.move", STUDIO_M, "james")
         # core's session and folder for it, and the defaults for the settings of one that isn't registered
-        assert job["params"] == {"agentsMove": {"handle": "spark-triage", "sessionId": "S-spark",
+        spark = {"id": f"mem_{member_id(conn, 'spark-triage')}", "name": "spark-triage"}     # both halves
+        assert job["params"] == {"agentsMove": {"agent": spark, "sessionId": "S-spark",
                                                 "folder": "/Users/j/spark", "dryRun": False, "mcp": "TOOLS_BOARD"}}
         jid = int(job["id"].split("_")[1])
         cmd = command(ws)
@@ -628,7 +629,7 @@ def test_a_move_from_another_machine_is_a_job_for_its_node(core):
         # the CLI follows it: the node on the stream took it
         got = c.get(f"{W}/jobs/{job['id']}", headers=james).json()["job"]
         assert (got["kind"], got["state"]) == ("agents.move", "STATE_RUNNING")
-        taker = next(n for n in c.get(f"{W}/nodes", headers=james).json()["nodes"] if n["id"] == got["takenBy"])
+        taker = next(n for n in c.get(f"{W}/nodes", headers=james).json()["nodes"] if n["id"] == got["takenBy"]["id"])
         assert taker["machine"] == STUDIO_M and taker["via"] == "VIA_STREAM"
         # the node moved it in (in the folder it found) and registers it with the job, as james
         r = c.put("/v1/node/agents/spark-triage/registration", headers=mac,
@@ -657,7 +658,7 @@ def test_a_move_from_another_machine_is_a_job_for_its_node(core):
         ("~/scene", "opus", "TOOLS_BOARD", ["claude.ai Linear"], ["Bash(ls:*)"])
     # only this route makes one: not a member's job
     r = c.post(f"{W}/jobs", headers=james, json={"job": {"kind": "agents.move", "machine": STUDIO_M,
-                                                        "params": {"agentsMove": {"handle": "scene"}}}})
+                                                        "params": {"agentsMove": {"agent": {"name": "scene"}}}}})
     assert r.status_code == 400
 
 
@@ -750,8 +751,9 @@ def test_a_move_to_another_machine_is_two_jobs_one_after_the_other(core):
             one = r.json()["job"]
             j1 = int(one["id"].split("_")[1])
             assert (one["machine"], requester(r.json())) == (STUDIO_M, "james")
+            spark = {"id": f"mem_{member_id(conn, 'spark-triage')}", "name": "spark-triage"}
             assert one["params"] == {"agentsMove": {
-                "handle": "spark-triage", "sessionId": "S-spark", "folder": "/Users/j/spark", "dryRun": False,
+                "agent": spark, "sessionId": "S-spark", "folder": "/Users/j/spark", "dryRun": False,
                 "mcp": "TOOLS_BOARD", "to": NIXOS_M, "toKey": NIXOS_KEY, "toFolder": "~/spark"}}
             assert command(studio)["id"] == j1
             assert agent_moves.moving(conn) == {"spark-triage"}         # no wakes from here on
