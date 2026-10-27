@@ -1459,7 +1459,7 @@ def test_machines_approved_by_their_fingerprint(env):
     public = sealing.public_key(sealing.new_key())
     c.put("/api/agent/machine-key", headers=mac, json={"machine": "studio", "public_key": public})
     m = next(k for k in ok(c.get("/v1/workspaces/ws_1/machines", headers=james))["machines"]
-             if k["name"]["name"] == "studio")
+             if k["name"] == "studio")
     assert m["state"] != "STATE_APPROVED" and m["fingerprint"]
     # only the key whose fingerprint the person compared
     approve = "/v1/workspaces/ws_1/machines/studio:approve"
@@ -1770,7 +1770,7 @@ def test_signing_in_to_an_integration_on_v1(env, monkeypatch):
     assert c.post("/v1/workspaces/ws_1/signIns", json={**start, "extension": {"id": "Not-An-Id"}},
                   headers=james).status_code == 422
     sheep = next(e for e in ok(c.get("/v1/workspaces/ws_1/extensions", headers=james))["extensions"]
-                 if e["id"] == {"id": "sheep"})
+                 if e["id"] == "sheep")
     assert sheep["signIn"] == {"per": "PER_PERSON"} and sheep["state"] == "STATE_NEEDS_SIGN_IN"
 
 
@@ -1964,7 +1964,7 @@ def test_mb_talks_to_v1(env):
     public = sealing.public_key(sealing.new_key())
     c.put("/api/agent/machine-key", json={"machine": "studio", "public_key": public}, headers=mac)
     fp = next(k for k in ok(adm.get("/v1/workspaces/ws_1/machines"))["machines"]
-              if k["name"]["name"] == "studio")["fingerprint"]
+              if k["name"] == "studio")["fingerprint"]
     r = adm.post("/v1/workspaces/ws_1/machines/studio:approve", json={"fingerprint": fp})
     assert ok(r)["machine"]["state"] == "STATE_APPROVED"
     # the node's token, as mb post and mb sync use it, through /v1/node

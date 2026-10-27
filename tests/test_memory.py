@@ -368,7 +368,7 @@ def test_v1_routes(env):
     hits = got["hits"]
     assert [[k for k in ("post", "memory") if k in h] for h in hits] == [["post"]]
     p = hits[0]["post"]
-    assert p["id"] == {"id": post}
+    assert p["id"] == post
     assert [t["title"] for t in got["linked"]["threads"] if t["id"] == p["thread"]] == ["Memory"]
     assert [a["handle"] for a in got["linked"]["members"] if a["id"] == p["author"]["id"]] == ["scene"]
     assert p["memories"] == [{"id": m["id"], "kind": "KIND_DECISION", "text": "Qdrant stays on core, for now"}]

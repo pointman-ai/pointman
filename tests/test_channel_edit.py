@@ -256,5 +256,5 @@ def test_the_spec_has_the_routes(env):
     assert one["patch"]["operationId"] == "updateChannel" and one["delete"]["operationId"] == "deleteChannel"
     assert one["patch"]["requestBody"]["content"]["application/json"]["schema"]["$ref"].endswith(
         "/UpdateChannelRequest")
-    assert spec["paths"]["/v1/workspaces/{workspace}/channels/{channel}:restore"]["post"]["operationId"] == \
+    assert spec["paths"]["/v1/workspaces/{workspace.id}/channels/{channel.id}:restore"]["post"]["operationId"] == \
         "restoreChannel"
