@@ -21,11 +21,11 @@ def task(c, who, title, **work) -> dict:
 
 def read(c, who, post) -> dict:
     """GetPost: the post, what's around it (its refs) and Linked."""
-    return ok(c.get(f"{W}/posts/{post['id']['value']}", headers=who))
+    return ok(c.get(f"{W}/posts/{post['id']}", headers=who))
 
 
 def edit(c, who, post, words) -> dict:
-    return ok(c.patch(f"{W}/posts/{post['id']['value']}", json={"blocks": [{"text": {"markdown": words}}]},
+    return ok(c.patch(f"{W}/posts/{post['id']}", json={"blocks": [{"text": {"markdown": words}}]},
                       headers=who))["post"]
 
 

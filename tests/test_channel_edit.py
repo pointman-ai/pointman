@@ -238,11 +238,11 @@ def test_what_cant_be_deleted(env):
     def channel_of(changes) -> dict:
         return ok(c.patch(f"{BASE}/projects/MB", json=changes, headers=james))["project"].get("channel")
 
-    assert channel_of({"changes": {"channel": {"id": ch}}}) == {"id": ch}
+    assert channel_of({"changes": {"channel": {"id": ch}}}) == {"id": ch, "name": "board-eng"}
     r = c.delete(f"{BASE}/channels/{ch}", headers=james)
     assert r.status_code == 409 and "MB" in r.json()["error"]["message"]
     assert ok(c.patch(f"{BASE}/channels/{ch}", json={"name": "mb-eng"}, headers=james))["channel"]["name"] == "mb-eng"
-    assert ok(c.get(f"{BASE}/projects/MB", headers=james))["project"]["channel"] == {"id": ch}
+    assert ok(c.get(f"{BASE}/projects/MB", headers=james))["project"]["channel"] == {"id": ch, "name": "mb-eng"}
     # once it names another, it can go; and a deleted channel can't be a project's
     assert channel_of({"updateMask": "channel"}) is None
     assert ok(c.delete(f"{BASE}/channels/{ch}", headers=james)) == {}

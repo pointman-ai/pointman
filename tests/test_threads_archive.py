@@ -34,7 +34,7 @@ def test_an_archived_thread_reads_but_takes_no_changes(env):  # noqa: F811
     after = cursor(c, james)
 
     archived = ok(c.post(f"{NEXT}/threads/{thr}:archive", headers=james))["thread"]
-    assert archived["archivedAt"].endswith("Z") and archived["archivedBy"] == {"id": member(env, "james")}
+    assert archived["archivedAt"].endswith("Z") and archived["archivedBy"] == {"id": member(env, "james"), "name": "james"}
     # read as before
     got = ok(c.get(f"{NEXT}/threads/{thr}", headers=scene, params={"include_posts": True}))
     assert got["thread"]["archivedAt"] == archived["archivedAt"]

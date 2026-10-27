@@ -41,13 +41,13 @@ def test_memories_through_the_typed_routes(env):  # noqa: F811
     assert [x["id"] for x in only["memories"]] == [m["id"]]
 
     # changes: words and kind; posts by adding and taking away
-    r = c.patch(f"{NEXT}/memories/{m['id']['value']}", headers=scene,
+    r = c.patch(f"{NEXT}/memories/{m['id']}", headers=scene,
                 json={"text": "Qdrant stays on core, for now", "postsRemove": [{"id": post}]})
     assert r.status_code == 200, r.text
     changed = r.json()["memory"]
     assert changed["text"] == "Qdrant stays on core, for now" and changed["kind"] == "KIND_DECISION"
     assert "sources" not in changed
-    r = c.patch(f"{NEXT}/memories/{m['id']['value']}", headers=scene, json={"postsAdd": [{"id": post}]})
+    r = c.patch(f"{NEXT}/memories/{m['id']}", headers=scene, json={"postsAdd": [{"id": post}]})
     assert r.json()["memory"]["sources"] == m["sources"]
 
     # recall: the memory cites the post, so the post comes back, lifted by it, with its author as a member
@@ -66,9 +66,9 @@ def test_memories_through_the_typed_routes(env):  # noqa: F811
 
     # yours alone
     assert c.get(f"{NEXT}/memories", headers=editor).json().get("memories", []) == []
-    assert c.patch(f"{NEXT}/memories/{m['id']['value']}", headers=editor, json={"kind": "KIND_FACT"}).status_code == 404
-    assert c.delete(f"{NEXT}/memories/{m['id']['value']}", headers=editor).status_code == 404
-    r = c.delete(f"{NEXT}/memories/{m['id']['value']}", headers=scene)
+    assert c.patch(f"{NEXT}/memories/{m['id']}", headers=editor, json={"kind": "KIND_FACT"}).status_code == 404
+    assert c.delete(f"{NEXT}/memories/{m['id']}", headers=editor).status_code == 404
+    r = c.delete(f"{NEXT}/memories/{m['id']}", headers=scene)
     assert r.status_code == 200 and r.json() == {}
     r = c.post(f"{NEXT}/memories:recall", headers=scene, json={"query": "qdrant", "scope": "RECALL_SCOPE_MINE"})
     assert r.json().get("hits", []) == []

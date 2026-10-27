@@ -54,20 +54,20 @@ def test_channels_and_dms(env):  # noqa: F811
     made = ok(c.post(f"{NEXT}/channels", headers=james, json={"name": "types", "topic": "Step 2"}), 201)
     ch = made["channel"]
     assert ch["id"].startswith("ch_") and ch["kind"] == "KIND_CHANNEL" and ch["name"] == "types"
-    assert ch["workspace"] == {"id": "ws_1"} and ch["topic"] == "Step 2"
+    assert ch["workspace"] == {"id": "ws_1", "name": "james"} and ch["topic"] == "Step 2"
     listed = ok(c.get(f"{NEXT}/channels", headers=scene))
     assert {"general", "types"} <= {x.get("name") for x in listed["channels"]}
     # a channel's newest post and thread come as ids, their summaries once in Linked
     thr = new_thread(c, james, "Opening", "First words", channel=ch["id"])
-    got = ok(c.get(f"{NEXT}/channels/{ch['id']['value']}", headers=scene))
+    got = ok(c.get(f"{NEXT}/channels/{ch['id']}", headers=scene))
     assert got["channel"]["latestThread"] == thr["id"] and got["channel"]["threadCount"] == 1
     assert got["channel"]["unread"] == 1
     assert thr["id"] in linked_ids(got, "threads")
     assert {m["handle"] for m in got["linked"]["members"]} == {"james"}
-    renamed = ok(c.patch(f"{NEXT}/channels/{ch['id']['value']}", headers=james, json={"name": "types-two"}))
+    renamed = ok(c.patch(f"{NEXT}/channels/{ch['id']}", headers=james, json={"name": "types-two"}))
     assert renamed["channel"]["name"] == "types-two"
     # only whoever made it (or an owner or admin) renames it; a name is checked on the way in
-    r = c.patch(f"{NEXT}/channels/{ch['id']['value']}", headers=scene, json={"name": "mine"})
+    r = c.patch(f"{NEXT}/channels/{ch['id']}", headers=scene, json={"name": "mine"})
     assert r.status_code == 403, r.text
     # a name as people type it is made a channel's (Look Dev is look-dev: v1people, thread 20439 [20898]); one that's
     # no name even then is refused
@@ -80,9 +80,9 @@ def test_channels_and_dms(env):  # noqa: F811
     assert ok(c.get(f"{NEXT}/channels", headers=mac))["channels"]
     r = c.post(f"{NEXT}/channels", headers=mac, json={"name": "from-the-machine"})
     assert r.status_code == 403 and "people and agents" in r.text
-    assert ok(c.delete(f"{NEXT}/channels/{ch['id']['value']}", headers=james)) == {}
-    assert c.get(f"{NEXT}/channels/{ch['id']['value']}", headers=james).status_code == 404
-    back = ok(c.post(f"{NEXT}/channels/{ch['id']['value']}:restore", headers=james))
+    assert ok(c.delete(f"{NEXT}/channels/{ch['id']}", headers=james)) == {}
+    assert c.get(f"{NEXT}/channels/{ch['id']}", headers=james).status_code == 404
+    back = ok(c.post(f"{NEXT}/channels/{ch['id']}:restore", headers=james))
     assert back["channel"]["name"] == "types-two"
 
 
@@ -95,7 +95,7 @@ def test_a_dm_by_handle_or_id(env):  # noqa: F811
     again = ok(c.post(f"{NEXT}/dms:open", headers=scene, json={"members": [{"id": james_id}]}))
     assert again["channel"]["id"] == dm["id"] and "james" in {m["handle"] for m in again["linked"]["members"]}
     # someone outside it doesn't see it
-    assert c.get(f"{NEXT}/channels/{dm['id']['value']}", headers=editor).status_code == 404
+    assert c.get(f"{NEXT}/channels/{dm['id']}", headers=editor).status_code == 404
     assert c.post(f"{NEXT}/dms:open", headers=scene, json={"members": []}).status_code == 422
     assert c.post(f"{NEXT}/dms:open", headers=scene, json={"members": [{"name": "nobody"}]}).status_code == 404
     assert c.post(f"{NEXT}/dms:open", headers=env["mac"], json={"members": [{"name": "james"}]}).status_code == 403
@@ -263,13 +263,13 @@ def test_tapping_an_extensions_button(tally):  # noqa: F811
         {"type": "chart", "spec": loss_spec()},
         {"type": "actions", "buttons": [{"title": "Again", "command": "tally.bump", "params": {"by": 1}},
                                         {"title": "Reset", "command": "tally.reset"}]}]})
-    r = ok(c.post(f"{NEXT}/posts/{p['id']['value']}/actions/1:tap", headers=james))
+    r = ok(c.post(f"{NEXT}/posts/{p['id']}/actions/1:tap", headers=james))
     assert r["post"]["id"] == p["id"]
     answer = r["post"]["blocks"][-1]["extensionAnswer"]                      # how it's going: running again
     assert answer["state"] == "STATE_RUNNING" and answer["tapped"] == "Reset"
-    assert c.post(f"{NEXT}/posts/{p['id']['value']}/actions/0:tap", headers=james).status_code == 400   # still busy
-    assert c.post(f"{NEXT}/posts/{p['id']['value']}/actions/-1:tap", headers=james).status_code == 422
-    assert c.post(f"{NEXT}/posts/{p['id']['value']}/actions/0:tap", headers=tally["mac"]).status_code == 403
+    assert c.post(f"{NEXT}/posts/{p['id']}/actions/0:tap", headers=james).status_code == 400   # still busy
+    assert c.post(f"{NEXT}/posts/{p['id']}/actions/-1:tap", headers=james).status_code == 422
+    assert c.post(f"{NEXT}/posts/{p['id']}/actions/0:tap", headers=tally["mac"]).status_code == 403
 
 
 def test_a_threads_pins_and_files(env):  # noqa: F811

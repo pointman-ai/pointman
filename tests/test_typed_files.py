@@ -30,7 +30,7 @@ def test_a_file_made_versioned_posted_and_deleted_through_the_typed_routes(env):
     assert r.status_code == 201, r.text
     up = r.json()["upload"]
     assert up["via"] == "VIA_CORE" and up["id"].startswith("upl_") and not up.get("done")
-    assert c.post(f"{NEXT}/uploads/{up['id']['value']}:complete", headers=james).status_code == 409   # bytes first
+    assert c.post(f"{NEXT}/uploads/{up['id']}:complete", headers=james).status_code == 409   # bytes first
     upload(c, james, data)                                  # the bytes, through /v1's own byte path
     again = c.post(f"{NEXT}/uploads", headers=james, json={"sha256": sha, "size": str(len(data))}).json()["upload"]
     assert again["done"] and "id" not in again              # nothing to send
@@ -52,14 +52,14 @@ def test_a_file_made_versioned_posted_and_deleted_through_the_typed_routes(env):
     assert c.post(f"{NEXT}/files", headers=james, json=body).json()["file"]["id"] == f["id"]   # the same request again
 
     # not posted yet: only its uploader sees it
-    assert c.get(f"{NEXT}/files/{f['id']['value']}", headers=scene).status_code == 404
+    assert c.get(f"{NEXT}/files/{f['id']}", headers=scene).status_code == 404
     thread_with(c, james, "Loft", f["id"], "v1")
-    got = c.get(f"{NEXT}/files/{f['id']['value']}", headers=editor)
+    got = c.get(f"{NEXT}/files/{f['id']}", headers=editor)
     assert got.status_code == 200, got.text
     [read] = got.json()["file"]["versions"]   # (an image's size is measured after it's made, so it's here now)
     assert read["id"] == latest["id"] and read["renditions"][0]["sha256"] == sha
     assert got.json()["file"]["image"] == {"width": 64, "height": 48}
-    on = c.get(f"{NEXT}/files/{f['id']['value']}/posts", headers=editor)
+    on = c.get(f"{NEXT}/files/{f['id']}/posts", headers=editor)
     assert on.status_code == 200, on.text
     [where] = on.json()["filePosts"]
     assert where["thread"]["title"] == "Loft" and where["post"]["thread"] == where["thread"]["id"]
@@ -67,7 +67,7 @@ def test_a_file_made_versioned_posted_and_deleted_through_the_typed_routes(env):
     # a new version, newest first; listed by kind and by words
     data2 = png((40, 40, 200))
     upload(c, james, data2)
-    r = c.post(f"{NEXT}/files/{f['id']['value']}/versions", headers=scene, json={
+    r = c.post(f"{NEXT}/files/{f['id']}/versions", headers=scene, json={
         "renditions": [{"sha256": hashlib.sha256(data2).hexdigest(), "name": "loft.png"}], "caption": "bluer"})
     assert r.status_code == 201, r.text
     v2 = r.json()["file"]
@@ -78,11 +78,11 @@ def test_a_file_made_versioned_posted_and_deleted_through_the_typed_routes(env):
     assert c.get(f"{NEXT}/files", headers=editor, params={"kind": "FILE_KIND_VIDEO"}).json().get("files", []) == []
 
     # deleting: a person's, its uploader's or an owner's
-    assert c.delete(f"{NEXT}/files/{f['id']['value']}", headers=scene).status_code == 403
-    assert c.delete(f"{NEXT}/files/{f['id']['value']}", headers=editor).status_code == 403
-    r = c.delete(f"{NEXT}/files/{f['id']['value']}", headers=james)
+    assert c.delete(f"{NEXT}/files/{f['id']}", headers=scene).status_code == 403
+    assert c.delete(f"{NEXT}/files/{f['id']}", headers=editor).status_code == 403
+    r = c.delete(f"{NEXT}/files/{f['id']}", headers=james)
     assert r.status_code == 200 and r.json() == {}, r.text
-    assert c.get(f"{NEXT}/files/{f['id']['value']}", headers=james).status_code == 404
+    assert c.get(f"{NEXT}/files/{f['id']}", headers=james).status_code == 404
 
 
 def test_notes_on_a_file_through_the_typed_routes(env):  # noqa: F811
@@ -107,11 +107,11 @@ def test_notes_on_a_file_through_the_typed_routes(env):  # noqa: F811
     rest = c.get(f"{NEXT}/notes", headers=editor, params={"file": f["id"], "after": first["page"]["next"]}).json()
     assert [x["id"] for x in rest["notes"]] == [n["id"]]
     # anyone resolves; only the writer changes the words; the writer or an owner deletes
-    r = c.patch(f"{NEXT}/notes/{n['id']['value']}", headers=james, json={"resolved": True})
+    r = c.patch(f"{NEXT}/notes/{n['id']}", headers=james, json={"resolved": True})
     assert r.status_code == 200 and r.json()["note"]["resolved"], r.text
-    assert c.patch(f"{NEXT}/notes/{n['id']['value']}", headers=james, json={"text": "fine"}).status_code == 403
-    assert c.delete(f"{NEXT}/notes/{later['id']['value']}", headers=scene).status_code == 403
-    r = c.delete(f"{NEXT}/notes/{n['id']['value']}", headers=james)
+    assert c.patch(f"{NEXT}/notes/{n['id']}", headers=james, json={"text": "fine"}).status_code == 403
+    assert c.delete(f"{NEXT}/notes/{later['id']}", headers=scene).status_code == 403
+    r = c.delete(f"{NEXT}/notes/{n['id']}", headers=james)
     assert r.status_code == 200 and r.json() == {}
     assert [x["text"] for x in c.get(f"{NEXT}/notes", headers=editor, params={"file": f["id"]}).json()["notes"]] \
         == ["at 2s"]

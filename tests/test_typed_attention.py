@@ -44,7 +44,7 @@ def test_the_inbox_and_its_read_state(env):  # noqa: F811
     assert item["post"]["blocks"][0]["text"]["markdown"] == "Release 50 is live @scene"
     assert got["unread"] == 2
     # the thread's title and the pills of the author and whom the posts @mention come once each, beside the posts
-    assert got["linked"]["threads"] == [{"id": thr, "title": "Types", "channel": {"id": general(c, james)}}]
+    assert got["linked"]["threads"] == [{"id": thr, "title": "Types", "channel": {"id": general(c, james), "name": "general"}}]
     author, mentioned = got["linked"]["members"]
     assert (author["handle"], author["kind"], mentioned["handle"]) == ("james", "KIND_PERSON", "scene")
     # paged as /v1 pages it, and only what's arrived since a time

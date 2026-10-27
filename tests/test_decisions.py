@@ -65,7 +65,7 @@ def test_ask_answer_and_only_the_asker_wakes(env):
     c, conn = env["c"], env["conn"]
     say(env, "editor", "Cut is ready.")   # another agent in the thread
     mid, said = ask(env)
-    assert asked(said)["decides"] == [{"id": member(env, "james")}]   # for whom it @mentions
+    assert asked(said)["decides"] == [{"id": member(env, "james"), "name": "james"}]   # for whom it @mentions
     m = c.get(f"/api/messages/{mid}", headers=env["james"]).json()
     assert m["decision"]["options"] == ["SDXL on nixos", "FLUX on this Mac"] and m["decision"]["pick"] == 2
     assert m["decision"]["status"] == "open" and m["decision"]["asker"] == "scene"
@@ -183,7 +183,7 @@ def test_a_decision_settled_in_the_conversation_fills_itself_in(env):
     text, _ = call(c, env["scene"], "get_thread", thread=env["tid"], include_posts=True)
     card = asked(text)
     assert card["state"] == "STATE_SETTLED" and card["answer"]["text"] == "FLUX on this Mac"
-    assert card["answer"]["by"] == {"id": member(env, "scene")}
+    assert card["answer"]["by"] == {"id": member(env, "scene"), "name": "scene"}
 
     # a person it's for replies naming an option: that settles it; other words leave it open
     mid2, _ = ask(env)

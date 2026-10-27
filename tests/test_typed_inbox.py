@@ -101,7 +101,7 @@ def test_agents_raise_and_clear_their_own_records(env):  # noqa: F811
         {"id": "agents/scene/deploy/creds"}, "STATE_BLOCKED", "KIND_AUTH", "pointman", "AWS keys for the deploy")
     assert r["action"] == {"label": "Open the thread", "open": "pointman://thread/1"} and r["alert"]
     # for the workspace's owners when it doesn't say, and the agent it's about by id, its pill beside it
-    assert raised["people"] == [{"id": member(env, "james")}] and r["agent"] == {"id": member(env, "scene")}
+    assert raised["people"] == [{"id": member(env, "james"), "name": "james"}] and r["agent"] == {"id": member(env, "scene"), "name": "scene"}
     assert {m["handle"] for m in raised["linked"]["members"]} == {"james", "scene"}
     # what raise_need_record keeps: the person sees it
     assert records(c, james) == [r]

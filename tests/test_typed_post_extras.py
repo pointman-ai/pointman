@@ -49,7 +49,7 @@ def test_a_decision_is_an_ask_block_with_a_choice(env):  # noqa: F811
     pid = post["id"]
     said, ask = post["blocks"]
     assert ask["id"].startswith("block_") and ask["id"] != said["id"]
-    assert ask["ask"] == {"state": "STATE_OPEN", "asker": {"id": member(env, "scene")},
+    assert ask["ask"] == {"state": "STATE_OPEN", "asker": {"id": member(env, "scene"), "name": "scene"},
                           "decides": [{"id": member(env, "james")}], "choice": {"options": ["SDXL", "FLUX"], "pick": 2}}
     # the decision as core keeps it, for whom the post @mentions, in Needs you
     assert meta(env, pid)[0]["decision"] == {"options": ["SDXL", "FLUX"], "pick": 2, "for": [number(member(env, "james"))],
@@ -69,13 +69,13 @@ def test_a_decision_is_an_ask_block_with_a_choice(env):  # noqa: F811
         assert r.status_code == 422 and "DecisionService" in r.text, r.text
     r = c.post(f"{NEXT}/posts/{pid}/blocks", headers=scene, json={"block": choice("A", "B")})
     assert r.status_code == 422 and "decision is asked when it's posted" in r.text, r.text
-    moved = ok(c.post(f"{NEXT}/posts/{pid}/blocks/{ask['id']['value']}:move", headers=scene, json={}))["post"]
+    moved = ok(c.post(f"{NEXT}/posts/{pid}/blocks/{ask['id']}:move", headers=scene, json={}))["post"]
     assert [b["id"] for b in moved["blocks"]] == [ask["id"], said["id"]]
     # answered, the block says so: it's the decision as it is now
     ok(c.post(f"{NEXT}/decisions/{pid}:answer", headers=james, json={"choice": 2}))
     answered = ok(c.get(f"{NEXT}/posts/{pid}", headers=james))["post"]["blocks"][0]["ask"]
     assert answered["state"] == "STATE_ANSWERED" and answered["answer"]["choice"] == 2
-    assert answered["answer"]["by"] == {"id": member(env, "james")}
+    assert answered["answer"]["by"] == {"id": member(env, "james"), "name": "james"}
 
     # a thread's first post asks one too
     made = ok(c.post(f"{NEXT}/threads", headers=scene, json={

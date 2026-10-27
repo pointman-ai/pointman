@@ -67,17 +67,17 @@ def test_items_made_changed_and_moved(env):  # noqa: F811
     assert t["ref"] == "MB-2" and t["project"] == mb["id"] and t["epic"] == epic["id"]
     assert t["priority"] == "PRIORITY_HIGH" and t["work"]["state"]["category"] == "CATEGORY_ACTIVE"  # (as it is now)
     assert t["work"]["title"] == "Type every event"
-    assert t["work"]["owner"] == {"id": james_id} and t["work"]["doers"] == [{"id": scene_id}]
+    assert t["work"]["owner"] == {"id": james_id, "name": "james"} and t["work"]["doers"] == [{"id": scene_id, "name": "scene"}]
     assert t["work"]["labels"] == ["types"] and t["work"]["createdAt"].endswith("Z")
     event = next(e for e in of(page, "itemCreated") if "task" in e["itemCreated"])
-    assert event["workspace"] == {"id": "ws_1"} and "channel" not in event and "thread" not in event
+    assert event["workspace"] == {"id": "ws_1", "name": "james"} and "channel" not in event and "thread" not in event
     # changed: as it is now, once (the move is its own event, not an itemUpdated as well)
     [changed] = about(of(page, "itemUpdated"), "itemUpdated", "task", tid)
     assert changed["task"]["work"]["title"] == "Type every event"
     # moved: the move, and the task as it is now (as the item's own state, it's In progress)
     [moved] = of(page, "itemMoved")
     move, now = moved["itemMoved"]["move"], moved["itemMoved"]["task"]
-    assert move["id"] == tr["move"]["id"] and move["item"] == {"task": task["id"]} and move["by"] == {"id": scene_id}
+    assert move["id"] == tr["move"]["id"] and move["item"] == {"task": task["id"]} and move["by"] == {"id": scene_id, "name": "scene"}
     assert move["fromState"] == {"kind": "task", "name": "Backlog", "category": "CATEGORY_BACKLOG"}
     assert move["toState"]["category"] == "CATEGORY_ACTIVE" and move["reason"] == "starting"
     assert now["id"] == task["id"] and now["work"]["state"]["category"] == "CATEGORY_ACTIVE"
@@ -110,7 +110,7 @@ def test_projects_made_archived_restored_and_gone(env):  # noqa: F811
     assert [p["key"] for p in archived["projectArchived"]["projects"]] == ["PFE"]       # the live ones
     assert not of(gone, "projectUpdated")
 
-    ok(c.post(f"{NEXT}/projects/{mb['id']['value']}:restore", headers=james))
+    ok(c.post(f"{NEXT}/projects/{mb['id']}:restore", headers=james))
     back = since(c, james, gone["next"])
     [restored] = of(back, "projectRestored")
     assert restored["projectRestored"]["project"]["key"] == "MB"
@@ -200,7 +200,7 @@ def test_settings_changed_are_yours_alone(env):  # noqa: F811
     config = e["configUpdated"]["config"]
     assert config["version"] == 1 and config["values"] == {ON_EXIT: "retry"}
     assert config["sources"] == {ON_EXIT: "app.toml"}
-    assert config["updatedBy"] == {"id": member(env, "james")} and config["updatedAt"].endswith("Z")
+    assert config["updatedBy"] == {"id": member(env, "james"), "name": "james"} and config["updatedAt"].endswith("Z")
     assert "channel" not in e and "james" in {m["handle"] for m in page["linked"]["members"]}
     # back to its default: the values without it
     ok(c.patch("/v1/me/config", headers=james, json={"version": 1, "values": {ON_EXIT: None}}))
@@ -217,7 +217,7 @@ def test_themes_changed_are_yours_alone(env, builtins):  # noqa: F811
     assert c.delete("/v1/me/themes/mine", headers=james, params={"version": 1}).status_code == 200
     got = of(since(c, james, start), "themesUpdated")
     assert [e["themesUpdated"] for e in got] == [{"version": 1}, {"version": 2}]
-    assert all("channel" not in e and e["workspace"] == {"id": "ws_1"} for e in got)
+    assert all("channel" not in e and e["workspace"] == {"id": "ws_1", "name": "james"} for e in got)
     assert not of(since(c, olive, theirs), "themesUpdated")
 
 

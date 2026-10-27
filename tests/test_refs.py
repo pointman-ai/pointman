@@ -24,7 +24,7 @@ def test_each_named_object_is_one_ref_with_its_state(env):  # noqa: F811
     done = task(c, james, "The v1 plan")
     ok(c.post(f"{W}/tasks/{done['ref']}:transition", json={"to": "done", "outcome": "OUTCOME_COMPLETED"},
               headers=james))
-    open_["id"], done["id"] = (f"item_{x['id']['value'][5:]}" for x in (open_, done))   # core's item ids
+    open_["id"], done["id"] = (f"item_{x['id'][5:]}" for x in (open_, done))   # core's item ids
     [(scene, )] = sql(env, "SELECT id FROM members WHERE handle = 'scene'")
     [(me, )] = sql(env, "SELECT id FROM members WHERE handle = 'james'")
     [(project, )] = sql(env, "SELECT id FROM items WHERE ref = 'MB'")

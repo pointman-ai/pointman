@@ -32,21 +32,21 @@ def test_a_post_through_the_typed_routes(env):  # noqa: F811
     assert [b["text"] for b in post["blocks"]] == [{"markdown": "Release 50 is live."}, {"markdown": "Both nodes too."}]
     assert len({b["id"] for b in post["blocks"]}) == 2
     # the same post through /api: one post, the blocks' words as its text
-    assert c.get(f"/api/messages/{post['id']['value'].split('_')[1]}", headers=james).json()["body"] == \
+    assert c.get(f"/api/messages/{post['id'].split('_')[1]}", headers=james).json()["body"] == \
         "Release 50 is live.\n\nBoth nodes too."
-    got = c.get(f"{NEXT}/posts/{post['id']['value']}", headers=james)
+    got = c.get(f"{NEXT}/posts/{post['id']}", headers=james)
     assert got.status_code == 200 and got.json()["post"] == post
     listed = c.get(f"{NEXT}/posts", headers=james, params={"thread": thr, "limit": 50})
     assert listed.status_code == 200, listed.text
     assert post in listed.json()["posts"]
     # deleting is a person's: an agent doesn't get it, the person does
-    r = c.delete(f"{NEXT}/posts/{post['id']['value']}", headers=scene)
+    r = c.delete(f"{NEXT}/posts/{post['id']}", headers=scene)
     assert r.status_code == 403 and "people" in r.text
     # a node posts only for an extension it runs (EXT-83; node_binding.is_node: a daemon's token too)
     r = create(c, env["mac"], thr, "From the machine")
     assert r.status_code == 403 and "a node posts only for an extension it runs" in r.text, r.text
-    assert c.delete(f"{NEXT}/posts/{post['id']['value']}", headers=james).status_code == 200
-    assert c.get(f"{NEXT}/posts/{post['id']['value']}", headers=james).status_code == 404
+    assert c.delete(f"{NEXT}/posts/{post['id']}", headers=james).status_code == 200
+    assert c.get(f"{NEXT}/posts/{post['id']}", headers=james).status_code == 404
 
 
 def test_what_the_typed_routes_refuse(env):  # noqa: F811

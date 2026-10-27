@@ -62,7 +62,7 @@ def test_posts_and_threads(env):  # noqa: F811
     page = since(c, james, start)
     made = of(page, "threadCreated")[0]
     assert made["threadCreated"]["post"]["id"] == root and made["thread"] == thr["id"]
-    assert made["channel"]["id"] == general(c, james) and made["workspace"] == {"id": "ws_1"}
+    assert made["channel"]["id"] == general(c, james) and made["workspace"] == {"id": "ws_1", "name": "james"}
     assert made["id"].startswith("evt_") and made["time"].endswith("Z")
     assert made["threadCreated"]["post"]["blocks"][0]["text"]["markdown"] == "@james too blue?"
     # your badges after it: scene asked james, so it's in his inbox and waits on him
@@ -82,9 +82,9 @@ def test_posts_and_threads(env):  # noqa: F811
     gone = of(later, "postDeleted")[0]
     assert gone["postDeleted"]["post"]["id"] == rid and gone["thread"] == thr["id"] and "counts" in gone["postDeleted"]
     # read in another app: the reader's own, with what they've read up to
-    ok(c.patch(f"{NEXT}/threads/{thr['id']['value']}/readState", headers=editor, json={}))
+    ok(c.patch(f"{NEXT}/threads/{thr['id']}/readState", headers=editor, json={}))
     read = of(since(c, editor, later["next"]), "threadRead")
-    theirs = ok(c.get(f"{NEXT}/threads/{thr['id']['value']}", headers=editor))["thread"]
+    theirs = ok(c.get(f"{NEXT}/threads/{thr['id']}", headers=editor))["thread"]
     assert read and read[-1]["thread"] == thr["id"] and read[-1]["threadRead"]["readThrough"] == theirs["readThrough"]
     assert "counts" in read[-1]["threadRead"] and read[-1]["threadRead"]["counts"].get("unread", 0) == 0   # (0s left out)
     assert not of(since(c, james, later["next"]), "threadRead")
@@ -103,7 +103,7 @@ def test_side_threads_follows_and_pins(env):  # noqa: F811
     side = of(mine, "sideUpdated")[0]
     assert side["thread"]["id"] == thr and side["sideUpdated"]["root"]["id"] == q
     assert side["sideUpdated"]["side"]["count"] == 1 and "unread" not in side["sideUpdated"]["side"]   # (his own)
-    assert {"id": f"mem_{member_id(env, 'james')}"} in side["sideUpdated"]["side"]["people"]
+    assert {"id": f"mem_{member_id(env, 'james')}", "name": "james"} in side["sideUpdated"]["side"]["people"]
     followed = of(mine, "followUpdated")[0]["followUpdated"]
     assert followed["root"]["id"] == q and followed["follow"]["reason"] == "REASON_REPLIED"
     assert followed["follow"]["post"]["id"] == q and q in linked_ids(mine, "posts")
@@ -171,12 +171,12 @@ def test_who_is_in_a_thread_and_what_is_going_on(env):  # noqa: F811
     assert here["thread"]["id"] == thr
     [who] = here["threadPresent"]["present"]
     # who's there as it is when read: scene's run is working on it now
-    assert who["member"] == {"id": f"mem_{scene}"} and who["doing"] == "running UI tests" and who["working"] is True
+    assert who["member"] == {"id": f"mem_{scene}", "name": "scene"} and who["doing"] == "running UI tests" and who["working"] is True
     assert who["state"] in ("STATE_ACTIVE", "STATE_WATCHING")
     status = of(page, "threadStatus")[-1]
     assert status["thread"]["id"] == thr
     [line] = status["threadStatus"]["status"]
-    assert line["member"] == {"id": f"mem_{scene}"} and line["state"] == "STATE_WORKING"
+    assert line["member"] == {"id": f"mem_{scene}", "name": "scene"} and line["state"] == "STATE_WORKING"
     assert line["doing"] == "running UI tests" and line["run"] == {"id": f"run_{run}"}
     assert "scene" in {m["handle"] for m in page["linked"]["members"]}
 
@@ -272,7 +272,7 @@ def test_members_joining_and_changing(env):  # noqa: F811
     after = since(c, editor, page["next"])["next"]
     sql(env, "UPDATE members SET despawned_at = ? WHERE handle = 'scene'", (time.time(),))
     [away] = of(since(c, editor, after), "memberUpdated")
-    assert away["memberUpdated"] == {"id": f"mem_{member_id(env, 'scene')}"}
+    assert away["memberUpdated"] == {"id": f"mem_{member_id(env, 'scene')}", "name": "scene"}
 
 
 def test_question_and_permission_cards(core):  # noqa: F811
@@ -290,7 +290,7 @@ def test_question_and_permission_cards(core):  # noqa: F811
     assert q["questionUpdated"]["question"]["kind"] == "KIND_PERMISSION"
     # a permission card declined: its post, and the request as it is now
     perm = ok(ask_permission(core), 201)["permission"]
-    ok(c.post(f"{NEXT}/permissions/{perm['id']['value']}:decline", headers=james, json={}))
+    ok(c.post(f"{NEXT}/permissions/{perm['id']}:decline", headers=james, json={}))
     later = since(c, james, page["next"])
     [p] = of(later, "permissionUpdated")
     assert p["thread"]["id"] == core["thread"] and p["permissionUpdated"]["post"]["author"]["id"].startswith("mem_")

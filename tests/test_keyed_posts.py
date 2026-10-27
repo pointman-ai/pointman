@@ -28,7 +28,7 @@ def test_a_retry_gets_the_same_answer_and_a_deleted_post_takes_its_answer_with_i
         assert conn.execute("SELECT COUNT(*) FROM messages WHERE body LIKE '%jabberwonk%'").fetchone()[0] == 1
         assert answers(conn) == [("k-reply", pid), ("k-thread", root)]
         assert "idempotency.response" in anywhere(conn, "jabberwonk")
-        ok(c.delete(f"{WS}/posts/{first['id']['value']}", headers=james))
+        ok(c.delete(f"{WS}/posts/{first['id']}", headers=james))
         ok(c.delete(f"{WS}/posts/post_{root}", headers=james))           # a thread's first post
         assert answers(conn) == []
         assert anywhere(conn, "jabberwonk") == [] and anywhere(conn, "snickerblat") == []

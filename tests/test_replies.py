@@ -168,7 +168,7 @@ def test_main_stream_side_threads_and_counts(env):
     assert sides(posts(c, james, tid))[qid].get("unread", 0) == 0
 
     # a reply deleted: the root's line counts what's left (DeletePost is a person's: james, an owner, deletes it)
-    assert ok(c.delete(f"{W}/posts/{also['id']['value']}", headers=james)) == {}
+    assert ok(c.delete(f"{W}/posts/{also['id']}", headers=james)) == {}
     side = sides(posts(c, james, tid))[qid]
     assert side["count"] == 2 and side["last"] == b["id"]
 
@@ -208,11 +208,11 @@ def test_following_side_threads(env):
     assert again["reason"] == "REASON_MANUAL"                                                     # twice: once
     assert [f["post"] for f in follows(james)] == [q["id"], q2["id"]]                             # newest reply first
     assert c.post(f"{W}/follows", json={"post": a["id"]}, headers=james).status_code == 422
-    assert ok(c.delete(f"{W}/follows/{q2['id']['value']}", headers=james)) == {}
+    assert ok(c.delete(f"{W}/follows/{q2['id']}", headers=james)) == {}
     assert [f["post"] for f in follows(james)] == [q["id"]]
     assert c.post(f"{W}/follows:complete", json={"post": q2["id"]}, headers=james).status_code == 404   # not followed
     # unfollowed, a reply there follows it again; a started follow keeps its reason when its author replies
-    ok(c.delete(f"{W}/follows/{q['id']['value']}", headers=editor))
+    ok(c.delete(f"{W}/follows/{q['id']}", headers=editor))
     say(c, editor, t["id"], "on it", side_of=plain(q["id"]))
     assert [f["reason"] for f in follows(editor)] == ["REASON_REPLIED"]
     say(c, scene, t["id"], "thanks", side_of=plain(q["id"]))
@@ -392,7 +392,7 @@ def test_events_for_replies(env):
     theirs = events(editor, "editor")
     assert next(e["sideUpdated"] for e in theirs if "sideUpdated" in e)["side"]["unread"] == 1
     assert not [e for e in theirs if "followUpdated" in e]            # james's and scene's follows
-    ok(c.delete(f"{W}/follows/{q['id']['value']}", headers=james))
+    ok(c.delete(f"{W}/follows/{q['id']}", headers=james))
     gone = [e["followUpdated"] for e in events(james, "james") if "followUpdated" in e][-1]
     assert gone["root"] == q["id"] and "follow" not in gone
 

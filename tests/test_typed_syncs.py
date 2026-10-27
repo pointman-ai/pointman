@@ -18,7 +18,7 @@ def test_a_sync_through_the_typed_routes(env):  # noqa: F811
     assert r.status_code == 201, r.text
     sync = r.json()["sync"]
     assert sync["id"].startswith("sync_") and sync["path"] == "renders/loft" and sync["includeExisting"]
-    assert sync["channel"] == {"id": f"ch_{general}"} and sync["thread"]["id"].startswith("thr_")
+    assert sync["channel"] == {"id": f"ch_{general}", "name": "general"} and sync["thread"]["id"].startswith("thr_")
     assert sync["createdBy"]["id"].startswith("mem_") and sync["createdAt"].endswith("Z")
     assert r.json()["linked"]["threads"] == [{"id": sync["thread"], "title": "Loft renders",
                                               "channel": {"id": f"ch_{general}"}}]
@@ -33,9 +33,9 @@ def test_a_sync_through_the_typed_routes(env):  # noqa: F811
     rest = c.get(f"{NEXT}/syncs", headers=james, params={"after": first["page"]["next"]}).json()
     assert rest["syncs"] == [sync] and "page" not in rest
 
-    assert c.delete(f"{NEXT}/syncs/{sync['id']['value']}", headers=james).status_code == 200
+    assert c.delete(f"{NEXT}/syncs/{sync['id']}", headers=james).status_code == 200
     assert [s["id"] for s in c.get(f"{NEXT}/syncs", headers=james).json()["syncs"]] == [again.json()["sync"]["id"]]
-    assert c.delete(f"{NEXT}/syncs/{sync['id']['value']}", headers=james).status_code == 404
+    assert c.delete(f"{NEXT}/syncs/{sync['id']}", headers=james).status_code == 404
 
 
 def test_what_the_sync_routes_refuse(env):  # noqa: F811
