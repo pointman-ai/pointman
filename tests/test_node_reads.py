@@ -81,17 +81,17 @@ def board(env) -> dict:
     """A thread that mentions scene, a decision for James in it, a run going on, a task, a DM of James's with scene
     and a file."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    general = next(ch["id"]["value"] for ch in ok(c.get(f"{W}/channels", headers=james))["channels"]
+    general = next(ch["id"] for ch in ok(c.get(f"{W}/channels", headers=james))["channels"]
                    if ch.get("name") == "general")
     words = lambda text: [{"text": {"markdown": text}}]  # noqa: E731
-    thread = ok(c.post(f"{W}/threads", headers=james, json={"channel": {"value": general}, "title": "Relight",
+    thread = ok(c.post(f"{W}/threads", headers=james, json={"channel": {"id": general}, "title": "Relight",
                                                             "blocks": words("go @scene")}), 201)["thread"]
-    thr = thread["id"]["value"]
-    asked = ok(c.post(f"{W}/posts", headers=scene, json={"thread": {"value": thr},
+    thr = thread["id"]
+    asked = ok(c.post(f"{W}/posts", headers=scene, json={"thread": {"id": thr},
                                                           "blocks": words("@james which model?")}), 201)["post"]
     conn = db.connect(env["data"] / "board.db")
     try:
-        decisions.attach(conn, int(asked["id"]["value"][5:]), ["SDXL", "FLUX"], 2)
+        decisions.attach(conn, int(asked["id"][5:]), ["SDXL", "FLUX"], 2)
     finally:
         conn.close()
     run = open_run(env["data"], "scene", int(thr[4:]), "s1")
@@ -105,11 +105,11 @@ def board(env) -> dict:
     sha = hashlib.sha256(data).hexdigest()
     up = ok(c.post(f"{W}/uploads", headers=james, json={"sha256": sha, "size": str(len(data)), "mime": "image/png"}),
             201)["upload"]
-    assert ok(c.put(f"{W}/uploads/{up['id']['value']}", params={"offset": 0}, content=data, headers=james))["done"]
+    assert ok(c.put(f"{W}/uploads/{up['id']}", params={"offset": 0}, content=data, headers=james))["done"]
     file = ok(c.post(f"{W}/files", headers=james, json={"name": "loft.png", "renditions": [
         {"sha256": sha, "name": "loft.png"}]}), 201)["file"]
-    return {"general": general, "thread": thr, "asked": asked["id"]["value"], "run": run, "task": task["ref"],
-            "dm": dm["id"]["value"], "private": private["id"]["value"], "file": file["id"]["value"]}
+    return {"general": general, "thread": thr, "asked": asked["id"], "run": run, "task": task["ref"],
+            "dm": dm["id"], "private": private["id"], "file": file["id"]}
 
 
 def steady(answer) -> str:
@@ -124,7 +124,7 @@ def test_a_node_reads_what_an_agent_reads(env):
     assert READS <= set(known), READS - set(known)
     assert sorted(m for m in READS if "agents" in known[m]["callers"] and "nodes" not in known[m]["callers"]) == []
     agent = make_token(env["data"], "bystander", "member", "agent")      # in no DM, mentioned nowhere
-    start = ok(c.get(f"{W}/events", headers=james))["next"]["value"]
+    start = ok(c.get(f"{W}/events", headers=james))["next"]["id"]
     s = board(env)
     thread, run = s["thread"], f"run_{s['run']}"
     for route, params in (("channels", {}), ("threads", {"channel": s["general"]}), (f"threads/{thread}", {}),
@@ -138,11 +138,11 @@ def test_a_node_reads_what_an_agent_reads(env):
             (route, mine.text)
         assert steady(mine.json()) == steady(theirs.json()), route
     events = ok(c.get(f"{W}/events", params={"after": start}, headers=mac))["events"]
-    assert any(e.get("postCreated", {}).get("post", {}).get("id") == {"value": s["asked"]} for e in events)
+    assert any(e.get("postCreated", {}).get("post", {}).get("id") == s["asked"] for e in events)
     # James's Needs you and DMs aren't the node's: its own Needs you is empty, and his DM no such thing to it
-    assert [x["post"]["id"]["value"] for x in ok(c.get(f"{W}/needsYou", headers=james))["items"]] == [s["asked"]]
+    assert [x["post"]["id"] for x in ok(c.get(f"{W}/needsYou", headers=james))["items"]] == [s["asked"]]
     assert ok(c.get(f"{W}/needsYou", headers=mac)).get("items", []) == []
-    assert {"value": s["dm"]} not in [ch["id"] for ch in ok(c.get(f"{W}/channels", headers=mac))["channels"]]
+    assert s["dm"] not in [ch["id"] for ch in ok(c.get(f"{W}/channels", headers=mac))["channels"]]
     private_post = f"post_{s['private'].split('_')[1]}"                  # its first post: the thread's own id
     for route, params in (("threads", {"channel": s["dm"]}), (f"threads/{s['private']}", {}),
                           ("posts", {"thread": s["private"]}), (f"posts/{private_post}", {})):

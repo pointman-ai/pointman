@@ -344,6 +344,15 @@ def seen(w, me: int) -> tuple[str, tuple]:
             (w.id, me))
 
 
+def member_seen(x) -> tuple[str, tuple]:
+    """SQL on `members m` for those `x`'s reader may see named: a member of the workspace, or one who wrote something
+    here the reader can see (Linked's summaries, and refs.fill's names, TYPES-20)."""
+    where, args = seen(x.w, x.p.member_id)
+    return (f"""(m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)
+                 OR EXISTS (SELECT 1 FROM messages wrote JOIN channels ch ON ch.id = wrote.channel_id
+                            WHERE wrote.author_id = m.id AND wrote.deleted = 0 AND {where}))""", (x.w.id, *args))
+
+
 def linked(x, *messages) -> common_pb2.Linked:
     """The summaries of everything `messages` link, once each, as `x` (a typed Call) may see them."""
     from ..server.v1.conversations import attached_file, preview
@@ -385,12 +394,10 @@ def linked(x, *messages) -> common_pb2.Linked:
     # their old posts still say who wrote them), never anyone else a stray id names
     people = sorted({number(m) for m in found["member"] - present["member"]} - {None})
     sign = getattr(getattr(x, "ctx", None), "media_url", None)     # core's signer, for their pictures
+    may, may_args = member_seen(x)
     for r in c.execute(f"""SELECT m.id, m.kind, m.handle, m.name, m.avatar_sha FROM members m
-                           WHERE m.id IN ({marks(people)})
-                           AND (m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)
-                                OR EXISTS (SELECT 1 FROM messages wrote JOIN channels ch ON ch.id = wrote.channel_id
-                                           WHERE wrote.author_id = m.id AND wrote.deleted = 0 AND {where}))
-                           ORDER BY m.id""", (*people, w.id, *args)) if people else []:
+                           WHERE m.id IN ({marks(people)}) AND {may}
+                           ORDER BY m.id""", (*people, *may_args)) if people else []:
         s = out.members.add(id=encode("member", r["id"]), handle=r["handle"], name=r["name"], kind=member_kind(r["kind"]))
         if sign is not None and r["avatar_sha"]:      # their picture, as /v1's author_out signs it; unset: initials
             s.avatar_url = sign(r["avatar_sha"], "avatar.webp")

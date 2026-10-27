@@ -22,7 +22,7 @@ def grant(core, pid: str, **over) -> dict:
 
 
 def cursor(c, headers) -> str:
-    return c.get("/v1/workspaces/ws_1/events", headers=headers).json()["next"]["value"]
+    return c.get("/v1/workspaces/ws_1/events", headers=headers).json()["next"]["id"]
 
 
 def controls(c, headers, after: str) -> list[dict]:
@@ -32,7 +32,7 @@ def controls(c, headers, after: str) -> list[dict]:
 
 
 def member(core, handle: str) -> dict:
-    return {"value": f"mem_{rows(core, 'SELECT id FROM members WHERE handle = ?', (handle,))[0]['id']}"}
+    return {"id": f"mem_{rows(core, 'SELECT id FROM members WHERE handle = ?', (handle,))[0]['id']}", "name": handle}
 
 
 def test_a_signed_grant_goes_to_the_node_and_its_word_lets_control_through(core):
@@ -56,8 +56,8 @@ def test_a_signed_grant_goes_to_the_node_and_its_word_lets_control_through(core)
         # a video pane's frames still go direct, but for control's input, which comes this way
         assert next_of(node, "pane") == {"t": "pane", "id": pid, "seq": 0, "op": "input", "event": pointer}
         eventually(lambda: controls(c, james, since)[-1:] == [
-            {"pane": {"value": pid}, "machine": {"value": "studio"}, "extension": {"value": "cam"},
-             "by": member(core, "james"), "device": "iPhone",
+            {"pane": {"id": pid}, "machine": core["studio"], "extension": {"id": "cam"},
+             "by": member(core, "james"), "device": core["iphone"],         # the node's word: its label
              "until": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(until))}])
 
         # stopped, from any of their apps: the node hears it, and says nobody controls it now

@@ -7,7 +7,7 @@ run as its /next route runs it. A secret's value is never taken: only its sealed
 import json
 from pathlib import Path
 
-from messageboard.server import commands, db, ext_commands, secret_access
+from messageboard.server import commands, db, ext_commands, names, secret_access
 from tests.test_approvals import call, james_device, signed
 from tests.test_permissions import NODE, in_background
 from tests.test_terminals import core, next_of, rows, stream  # noqa: F401  (core: a fixture)
@@ -21,12 +21,12 @@ def run(core, text, who="james", thread=None):  # noqa: F811
     """RunCommand: `/name args…` as `who`, in `thread` (its id, or its number) when given."""
     name, _, args = text.removeprefix("/").partition(" ")
     return core["c"].post(f"{NEXT}/commands/{name}:run", headers=core[who], json={
-        "args": args, **({"thread": {"value": str(thread)}} if thread is not None else {})})
+        "args": args, **({"thread": {"id": str(thread)}} if thread is not None else {})})
 
 
 def post_n(r) -> int:
     """The number of the post a typed answer names (its `post`)."""
-    return int(r.json()["post"]["value"][5:])
+    return int(r.json()["post"]["id"][5:])
 
 
 def said(r) -> str:
@@ -49,15 +49,15 @@ def typed(r) -> dict:
 def reply(core, text, who="james"):  # noqa: F811
     """Posted in the fixture's thread, as the apps post (CreatePost, its words a text block)."""
     return core["c"].post(f"{NEXT}/posts", headers=core[who], json={
-        "thread": {"value": core["thread"]}, "blocks": [{"text": {"markdown": text}}]})
+        "thread": {"id": core["thread"]}, "blocks": [{"text": {"markdown": text}}]})
 
 
 def posted(r) -> tuple[str, str]:
     """CreatePost's post as the checks read it: (its words, its author's handle)."""
     assert r.status_code == 201, r.text
     post = r.json()["post"]
-    handles = {m["id"]["value"]: m["handle"] for m in r.json()["linked"]["members"]}
-    return "\n\n".join(b["text"]["markdown"] for b in post["blocks"] if "text" in b), handles[post["author"]["value"]]
+    handles = {m["id"]: m["handle"] for m in r.json()["linked"]["members"]}
+    return "\n\n".join(b["text"]["markdown"] for b in post["blocks"] if "text" in b), handles[post["author"]["id"]]
 
 
 # ---------------------------------------------------------------- the table
@@ -161,7 +161,7 @@ def test_the_menu_has_every_command_as_the_table_says(core):  # noqa: F811
 def test_thread_bound_ones_run_in_the_thread_named(core):  # noqa: F811
     assert "acts in a thread" in refused(run(core, "/pin https://example.com/spec Spec"))
     r = run(core, "/pin https://example.com/spec Spec", thread=core["thread"])
-    assert said(r).startswith("📌 Pinned") and r.json()["post"]["value"].startswith("post_")
+    assert said(r).startswith("📌 Pinned") and r.json()["post"]["id"].startswith("post_")
     pins = core["c"].get(f"{NEXT}/threads/{core['thread']}/pins", headers=core["james"]).json()["threadPins"]
     assert [(p["url"], p["title"]) for p in pins] == [("https://example.com/spec", "Spec")]
     # an agent, as its own posted /unpin would (a thread is its id now: thr_12, never its bare number)
@@ -205,12 +205,13 @@ def stored(core, name="DEER_API_KEY"):  # noqa: F811
     if not cx.execute("SELECT 1 FROM machine_keys WHERE machine = 'studio'").fetchone():
         cx.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
                    "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
+    names.machine_number(cx, "studio")        # (a machine core knows, as its node's report makes it: TYPES-19)
     cx.close()
     made = c.post(f"{NEXT}/secrets/{name}/versions", headers=james, json={})
     assert made.status_code == 201, made.text
-    version = made.json()["secretVersion"]["id"]["value"]
+    version = made.json()["secretVersion"]["id"]
     assert c.post(f"{NEXT}/secrets/{name}/versions/{version}:seal", headers=james,
-                  json={"seals": [{"machine": {"value": "studio"}, "sealed": "SEALED"}]}).status_code == 200
+                  json={"seals": [{"machine": {"name": "studio"}, "sealed": "SEALED"}]}).status_code == 200
 
 
 def test_a_value_is_refused_and_never_repeated(core):  # noqa: F811
@@ -230,7 +231,7 @@ def test_a_sealed_secrets_pointer_is_kept_as_the_post(core):  # noqa: F811
     assert "DEER_API_KEY** v1 is in the vault" in said(run(core, text))           # no thread: nothing posted
     r = reply(core, text)                                                          # posted, as the apps do
     assert posted(r) == (text, "james")
-    meta = rows(core, "SELECT meta FROM messages WHERE id = ?", (int(r.json()["post"]["id"]["value"][5:]),))[0]["meta"]
+    meta = rows(core, "SELECT meta FROM messages WHERE id = ?", (int(r.json()["post"]["id"][5:]),))[0]["meta"]
     assert json.loads(meta)["secret_pointer"] == {"name": "DEER_API_KEY", "version": 1}
     r = run(core, text, thread=core["thread"])                                     # the CLI's, in a thread
     assert said(r) == text and r.json()["post"]
@@ -279,12 +280,12 @@ def test_secrets_list_update_and_revoke_are_the_typed_calls(core):  # noqa: F811
     names = [s["name"] for s in typed(run(core, "/secrets list"))["secrets"]]
     assert names == ["DEER_API_KEY"]
     out = typed(run(core, "/secrets update DEER_API_KEY --access-add @scene"))
-    assert [a["value"] for a in out["secret"]["access"]] == [f"mem_{member['james']}", f"mem_{member['scene']}"]
+    assert [a["id"] for a in out["secret"]["access"]] == [f"mem_{member['james']}", f"mem_{member['scene']}"]
     assert [s["name"] for s in typed(run(core, "/secrets list", who="scene"))["secrets"]] == ["DEER_API_KEY"]
     assert refused(run(core, "/secrets update DEER_API_KEY --access-add @editor", who="scene"), 403) == \
         "/secrets update is for people"
     out = typed(run(core, "/secrets update DEER_API_KEY --access-remove @scene"))
-    assert [a["value"] for a in out["secret"]["access"]] == [f"mem_{member['james']}"]
+    assert [a["id"] for a in out["secret"]["access"]] == [f"mem_{member['james']}"]
     typed(run(core, "/secrets revoke DEER_API_KEY"))
     assert typed(run(core, "/secrets list")).get("secrets", []) == []
 
@@ -351,16 +352,18 @@ def test_words_become_the_request_at_each_fields_place():
 
     assert request("posts", "create", "Relit", "take two", "--reply-to", "post_7", "--side") == {
         "blocks": [{"text": {"markdown": "Relit"}}, {"text": {"markdown": "take two"}}],
-        "reply_to": {"value": "post_7"}, "side": True}
+        "reply_to": {"id": "post_7"}, "side": True}
     assert request("posts", "list", "--thread=thr_3", "--limit", "5", "--order", "newest", "--elsewhere", "false") == {
-        "thread": {"value": "thr_3"}, "page": {"limit": 5}, "order": "ORDER_NEWEST", "elsewhere": False}
+        "thread": {"id": "thr_3"}, "page": {"limit": 5}, "order": "ORDER_NEWEST", "elsewhere": False}
     assert request("config", "update", "--values", "app.panes.opacity=0.8", "--values", "app.theme=dusk",
                    "--values", "app.links.open_in_app=true", "--version", "3") == {
         "values": {"app.panes.opacity": 0.8, "app.theme": "dusk", "app.links.open_in_app": True}, "version": 3}
-    assert request("tasks", "update", "MB-12", "--title", "Mirror it", "--doers-add", "@scene", "--doers-add",
+    # a reference by its name (a leading @ off) or, with `-id`, its id; each of a list's one of the list (TYPES-20)
+    assert request("tasks", "update", "MB-12", "--title", "Mirror it", "--doers-add", "@scene", "--doers-add-ids",
                    "mem_4", "--priority", "high") == {
-        "task": {"ref": "MB-12"}, "changes": {"work": {"title": "Mirror it"}, "priority": "PRIORITY_HIGH"},
-        "doers_add": [{"handle": "@scene"}, {"id": {"value": "mem_4"}}]}
+        "task": {"name": "MB-12"}, "changes": {"work": {"title": "Mirror it"}, "priority": "PRIORITY_HIGH"},
+        "doers_add": [{"name": "scene"}, {"id": "mem_4"}]}
+    assert request("tasks", "get", "--task-id", "task_412") == {"task": {"id": "task_412"}}
 
 
 def test_posts_create_list_and_get(core):  # noqa: F811
@@ -368,16 +371,16 @@ def test_posts_create_list_and_get(core):  # noqa: F811
     --thread's), each word a text block; list a thread's; get one."""
     made = typed(run(core, "/posts create 'Relit, take two' --reply-to post_1", who="scene", thread=core["thread"]))
     post = made["post"]
-    assert post["thread"]["value"] == core["thread"] and [b["text"]["markdown"] for b in post["blocks"]] == \
+    assert post["thread"]["id"] == core["thread"] and [b["text"]["markdown"] for b in post["blocks"]] == \
         ["Relit, take two"]
-    assert {m["id"]["value"]: m["handle"] for m in made["linked"]["members"]}[post["author"]["value"]] == "scene"
-    assert rows(core, "SELECT body FROM messages WHERE id = ?", (int(post["id"]["value"][5:]),))[0]["body"] == \
+    assert {m["id"]: m["handle"] for m in made["linked"]["members"]}[post["author"]["id"]] == "scene"
+    assert rows(core, "SELECT body FROM messages WHERE id = ?", (int(post["id"][5:]),))[0]["body"] == \
         "Relit, take two"
     listed = typed(run(core, f"/posts list --thread {core['thread']}"))["posts"]
-    assert [q["id"]["value"] for q in listed][-1] == post["id"]["value"]
-    got = typed(run(core, f"/posts get {post['id']['value']}"))["post"]
+    assert [q["id"] for q in listed][-1] == post["id"]
+    got = typed(run(core, f"/posts get {post['id']}"))["post"]
     assert got["id"] == post["id"] and got["blocks"][0]["text"]["markdown"] == "Relit, take two"
-    assert typed(run(core, "/posts create elsewhere", thread=core["thread"]))["post"]["thread"]["value"] == \
+    assert typed(run(core, "/posts create elsewhere", thread=core["thread"]))["post"]["thread"]["id"] == \
         core["thread"]
     # what the door takes, else its usage (400); what the .proto's rules refuse, their words (422)
     assert refused(run(core, "/posts create hello")) == \
@@ -398,7 +401,7 @@ def test_tasks_and_projects(core):  # noqa: F811
     assert c.post(f"{NEXT}/projects", headers=james,
                   json={"project": {"key": "MB", "work": {"title": "Message Board"}}}).status_code == 201
     assert c.post(f"{NEXT}/tasks", headers=james,
-                  json={"project": {"key": "MB"}, "task": {"work": {"title": "Mirror the CLI"}}}).status_code == 201
+                  json={"project": {"name": "MB"}, "task": {"work": {"title": "Mirror the CLI"}}}).status_code == 201
     assert [p["key"] for p in typed(run(core, "/projects list"))["projects"]] == ["MB"]
     found = typed(run(core, "/tasks list --query mirror", who="scene"))["tasks"]
     assert [(t["ref"], t["work"]["title"]) for t in found] == [("MB-1", "Mirror the CLI")]
@@ -423,9 +426,8 @@ def test_themes_list_and_new(core):  # noqa: F811
     first = sorted(core_themes.builtin_ids())[0]
     assert said(run(core, f"/themes new my-dusk --from {first}")).startswith(f"Made **my-dusk** from {first}")
     mine = core["c"].get("/v1/me/themes", headers=core["james"]).json()["themes"]
-    assert [t["id"]["value"] for t in mine] == ["my-dusk"] and 'id = "my-dusk"' in mine[0]["toml"]
-    assert [t["id"]["value"] if isinstance(t["id"], dict) else t["id"]
-            for t in typed(run(core, "/themes list"))["themes"]] == ["my-dusk"]
+    assert [t["id"] for t in mine] == ["my-dusk"] and 'id = "my-dusk"' in mine[0]["toml"]
+    assert [t["id"] for t in typed(run(core, "/themes list"))["themes"]] == ["my-dusk"]
     assert "already" in refused(run(core, "/themes new my-dusk"))
     assert said(run(core, "/themes new my-dusk --force")).startswith("Made **my-dusk**")
     assert "built-in theme's id" in refused(run(core, f"/themes new {first}"))
@@ -434,8 +436,12 @@ def test_themes_list_and_new(core):  # noqa: F811
 
 def test_permission_rules_through_its_node_and_a_request_as_a_card(core):  # noqa: F811
     c = core["c"]
-    assert refused(run(core, "/permission-rules list")) == \
-        "--machine is missing: usage: /permission-rules list --machine <machine id>"
+    cx = db.connect(core["data"] / "board.db")
+    names.machine_number(cx, "studio")        # (a machine core knows, as its node's report makes it: TYPES-19)
+    cx.close()
+    assert refused(run(core, "/permission-rules list")) == ("--machine or --machine-id is missing: usage: "
+                                                            "/permission-rules list (--machine <machine name> | "
+                                                            "--machine-id <machine id>)")
     with stream(c, core["mac"], NODE) as node:
         t, out = in_background(lambda: run(core, "/permission-rules list --machine studio"))
         t.join(1)                                         # an answer before the node is asked is a refusal: say it
@@ -509,10 +515,11 @@ def test_a_card_runs_only_the_command_it_names(core):  # noqa: F811
         r = call(c, mac, a, "POST", f"{NEXT}/commands/{name}:run", {"args": args})
         assert r.json()["status"] == 403, (text, r.text)
     r = call(c, mac, a, "POST", f"{NEXT}/commands/pin:run",
-             {"args": "https://example.com/spec Spec", "thread": {"value": core["thread"]}})
+             {"args": "https://example.com/spec Spec", "thread": {"id": core["thread"]}})
     assert r.json()["status"] == 200 and r.json()["body"]["reply"].startswith("📌 Pinned"), r.text
     james_id = f"mem_{rows(core, 'SELECT id FROM members WHERE handle = ?', ('james',))[0]['id']}"
-    assert c.get(f"{NEXT}/secrets/DEER_API_KEY", headers=james).json()["secret"]["access"] == [{"value": james_id}]
+    assert c.get(f"{NEXT}/secrets/DEER_API_KEY", headers=james).json()["secret"]["access"] == [
+        {"id": james_id, "name": "james"}]
 
 
 def test_a_card_never_runs_a_typed_verb_whose_route_it_couldnt_carry(core, monkeypatch):  # noqa: F811

@@ -23,7 +23,7 @@ def read(text: str) -> dict:
     if f.WhichOneof("kind") == "event":
         payload = f.event.event.WhichOneof("payload")
         raw = json.loads(text)["event"]                    # as core wrote it
-        return {"t": "event", "cursor": f.event.event.id.value, "type": typed_events.KINDS.get(payload, payload),
+        return {"t": "event", "cursor": f.event.event.id, "type": typed_events.KINDS.get(payload, payload),
                 "event": raw.get("event", {}), "linked": raw.get("linked", {})}
     out = wire.frame_dict(f)
     assert out is not None, text[:300]

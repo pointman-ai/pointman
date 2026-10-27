@@ -35,11 +35,11 @@ def boards(c, who, env) -> dict:  # noqa: F811
     needs it; VOICE with an epic of its own."""
     new(c, who, "project", "MB", title="Message Board")
     new(c, who, "project", "VOICE", title="Voice")
-    beta = ok(c.post(f"{BASE}/milestones", headers=who, json={"project": {"key": "MB"},
+    beta = ok(c.post(f"{BASE}/milestones", headers=who, json={"project": {"name": "MB"},
                                                               "milestone": {"slug": "beta", "title": "Beta"}}), 201)
     epic = new(c, who, "epic", "MB", title="Calls")
-    task = new(c, who, "task", "MB", epic=epic["id"], title="Ring the agent", owner={"value": member(env, "james")},
-               doers=[{"value": member(env, "scene")}], reviewers=[{"value": member(env, "editor")}], labels=["voice"],
+    task = new(c, who, "task", "MB", epic=epic["id"], title="Ring the agent", owner={"id": member(env, "james")},
+               doers=[{"id": member(env, "scene")}], reviewers=[{"id": member(env, "editor")}], labels=["voice"],
                links=["https://example.com/ring"], milestone=beta["milestone"]["id"], priority="PRIORITY_HIGH")
     other = new(c, who, "task", "MB", title="Dial out", needs=[{"task": task["id"]}])
     ok(c.post(f"{BASE}/tasks/{task['ref']}:discuss", headers=who))
@@ -105,9 +105,9 @@ def test_a_task_moves_and_keeps_itself(env):  # noqa: F811
     voice = get(c, james, "VOICE", level="project")["id"]
     assert (m.get("oldRef"), m.get("fromProject"), m.get("toProject")) == ("MB-2", before["project"], voice), m
     assert (m["fromState"], m["toState"], m["by"]) == (before["work"]["state"], before["work"]["state"],
-                                                       {"value": member(env, "james")})
+                                                       {"id": member(env, "james")})
     assert "Moved from MB to VOICE" in m["reason"]
-    r = c.post(f"{BASE}/moves/{m['id']['value']}:undo", headers=james)
+    r = c.post(f"{BASE}/moves/{m['id']}:undo", headers=james)
     assert r.status_code == 400 and "moving it back" in r.text
     # task search finds it by the old ref too
     found = ok(c.get(f"{BASE}/tasks", headers=james, params={"query": "MB-2"}))["tasks"]
@@ -123,9 +123,9 @@ def test_an_epic_moves_with_everything_under_it(env):  # noqa: F811
     slug taken there gets -2; with no epic named, it goes under the project."""
     c, james = env["client"], env["james"]
     b = boards(c, james, env)
-    sub = ok(c.post(f"{BASE}/tasks", headers=james, json={"project": {"key": "MB"}, "task": {
+    sub = ok(c.post(f"{BASE}/tasks", headers=james, json={"project": {"name": "MB"}, "task": {
         "work": {"title": "Ring tone"}, "parentTask": b["task"]["id"]}}), 201)["task"]
-    r = c.post(f"{BASE}/epics/{b['epic']['ref']}:move", headers=james, json={"to": {"key": "VOICE"}})
+    r = c.post(f"{BASE}/epics/{b['epic']['ref']}:move", headers=james, json={"to": {"name": "VOICE"}})
     assert r.status_code == 200, r.text
     epic = r.json()["epic"]
     assert epic == get(c, james, b["epic"]["ref"], level="epic")
@@ -145,7 +145,7 @@ def test_what_a_move_refuses(env):  # noqa: F811
     b = boards(c, james, env)
     r = move(c, james, "MB", "VOICE")
     assert r.status_code == 422 and "task.ref" in r.text                  # (a project isn't a task)
-    r = move(c, james, "MB-2", {"id": {"value": f"project_{number(b['epic']['id'])}"}})   # (an epic's number)
+    r = move(c, james, "MB-2", {"id": f"project_{number(b['epic']['id'])}"})   # (an epic's number)
     assert r.status_code == 404 and "no such project" in r.text
     r = move(c, james, "MB-2", "VOICE", epic="MB-1")
     assert r.status_code == 400 and "isn't in VOICE" in r.text
