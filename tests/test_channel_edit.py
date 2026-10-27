@@ -45,7 +45,7 @@ def new_thread(c, who, ch, title, text) -> str:
 
 
 def dm_with(c, who, handle) -> str:
-    return ok(c.post(f"{BASE}/dms:open", json={"members": [{"name": handle}]}, headers=who))["channel"]["id"]
+    return ok(c.post(f"{BASE}/dms:open", json={"members": [{"name": handle.lstrip("@")}]}, headers=who))["channel"]["id"]
 
 
 def search(c, who, query) -> dict:
@@ -252,7 +252,7 @@ def test_what_cant_be_deleted(env):
 
 def test_the_spec_has_the_routes(env):
     spec = env["client"].get("/v1/openapi.json").json()
-    one = spec["paths"]["/v1/workspaces/{workspace}/channels/{channel}"]
+    one = spec["paths"]["/v1/workspaces/{workspace.id}/channels/{channel.id}"]
     assert one["patch"]["operationId"] == "updateChannel" and one["delete"]["operationId"] == "deleteChannel"
     assert one["patch"]["requestBody"]["content"]["application/json"]["schema"]["$ref"].endswith(
         "/UpdateChannelRequest")

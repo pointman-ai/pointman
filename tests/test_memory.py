@@ -345,7 +345,7 @@ def test_v1_routes(env):
     m = r.json()["memory"]
     mid = m["id"]
     assert mid.startswith("memo_") and m["kind"] == "KIND_DECISION" and m["sources"][0]["post"] == {"id": post}
-    assert [t["title"] for t in r.json()["linked"]["threads"] if t["id"] == m["sources"][0]["thread"]] == ["Memory"]
+    assert [t["title"] for t in r.json()["linked"]["threads"] if t["id"] == m["sources"][0]["thread"]["id"]] == ["Memory"]
     assert c.post(f"{ws}/memories", headers=scene, json={"text": "x", "kind": "rumour"}).status_code == 400
     # yours alone
     none = c.get(f"{ws}/memories", headers=editor).json()
