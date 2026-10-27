@@ -474,17 +474,18 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
         post(thr(5), "  "),
         json!(["board.post", {"thread": thr(5), "text": "Nightly: all green", "blocks": stats}]),
         json!(["board.post", {"thread": thr(5), "text": "Nightly", "blocks": {"name": "stat"}}]),
-        json!(["board.post", {"thread": thr(5), "text": "A comment on your page", "tasks": [{"ref": "EXT-83"}],
+        json!(["board.post", {"thread": thr(5), "text": "A comment on your page", "tasks": [{"name": "EXT-83"}],
                               "links": ["https://spacesheep.dev/space/971ae1ce?comment=49a23c7f"]}]),
         json!(["board.post", {"thread": thr(5), "text": "x", "links": ["http://example.com"]}]),
     ]);
     let calls = json!([["GET", "/v1/node/messages/4401"]]);
     let answers = posts_job(&mut core, &ctl, &node, 531, json!({"post": false, "asks": asks, "calls": calls})).await;
     let agents = json!({"agents": [
-        {"handle": {"handle": "editor"}, "client": "codex", "sessionId": editor},
-        {"handle": {"handle": "foreman"}, "client": "claude", "sessionId": foreman, "thread": {"id": "thr_2141"}, "folder": "/tmp/foreman"},
-        {"handle": {"handle": "scene"}, "client": "claude", "sessionId": scene, "thread": {"id": "thr_1229"}, "folder": "/tmp/scene"},
-        {"handle": {"handle": "scout"}, "sessionId": scout},
+        // each agent with both halves, its id from core's agent list (TYPES-20; the stand-in's AGENTS)
+        {"agent": {"id": "mem_108", "name": "editor"}, "client": "codex", "sessionId": editor},
+        {"agent": {"id": "mem_110", "name": "foreman"}, "client": "claude", "sessionId": foreman, "thread": {"id": "thr_2141"}, "folder": "/tmp/foreman"},
+        {"agent": {"id": "mem_100", "name": "scene"}, "client": "claude", "sessionId": scene, "thread": {"id": "thr_1229"}, "folder": "/tmp/scene"},
+        {"agent": {"id": "mem_101", "name": "scout"}, "sessionId": scout},
     ]});
     assert_eq!(answers[0]["result"], agents, "{answers}");
     assert_eq!(answers[1]["result"], json!({"post": {"id": "post_4401"}}), "{answers}");
@@ -508,7 +509,7 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     let mut with_stats = words("Nightly: all green");
     with_stats.as_array_mut().unwrap().extend(stats.as_array().unwrap().iter().cloned());
     assert_eq!(posted[2]["body"]["blocks"], with_stats);
-    assert_eq!(posted[3]["body"]["tasks"], json!([{"ref": "EXT-83"}]));
+    assert_eq!(posted[3]["body"]["tasks"], json!([{"name": "EXT-83"}]));
     assert_eq!(posted[3]["body"]["links"], json!(["https://spacesheep.dev/space/971ae1ce?comment=49a23c7f"]));
     // kept as its own post, which it reads back
     assert_eq!(std::fs::read_to_string(dir.path("state/extension-posts/demo.json")).unwrap(), "[4401]");
@@ -559,14 +560,14 @@ async fn an_extension_keeps_its_own_files_and_reads_them_back() {
     assert_eq!(answers[0]["result"], json!({"path": "impacts/mb-607.json", "version": 1}), "{answers}");
     assert_eq!(answers[1]["result"], json!({"path": "impacts/mb-607.json", "version": 2}), "{answers}");
     assert_eq!(answers[2]["result"], json!({"path": "recent.md", "version": 1}), "{answers}");
-    let impacts = json!({"files": [{"path": "impacts/mb-607.json", "version": 2, "by": {"id": machine},
+    let impacts = json!({"files": [{"path": "impacts/mb-607.json", "version": 2, "by": {"id": "machine_1", "name": machine},
                                     "updatedAt": "2026-10-22T08:00:01Z"}]});
     assert_eq!(answers[3]["result"], impacts, "{answers}");
     let every: Vec<&str> =
         answers[4]["result"]["files"].as_array().unwrap().iter().filter_map(|f| f["path"].as_str()).collect();
     assert_eq!(every, ["impacts/mb-607.json", "recent.md"]);
     let newest = json!({"file": {"path": "impacts/mb-607.json", "version": 2, "text": "{\"status\": \"fixed\"}",
-                                 "by": {"id": machine}, "updatedAt": "2026-10-22T08:00:01Z"}});
+                                 "by": {"id": "machine_1", "name": machine}, "updatedAt": "2026-10-22T08:00:01Z"}});
     assert_eq!(answers[5]["result"], newest, "{answers}");
     assert_eq!(answers[6]["result"]["file"]["text"], "{\"status\": \"open\"}", "{answers}");
     let refused = |n: usize| answers[n]["error"]["message"].as_str().unwrap_or("").to_string();

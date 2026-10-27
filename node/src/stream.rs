@@ -1024,10 +1024,10 @@ mod tests {
         let steps = |s: &Stream| -> Value { serde_json::from_str::<Value>(&s.hello("studio", "studio").0).unwrap() };
         assert!(steps(&s)["nodeHello"].get("runSteps").is_none());
         let (a, b) = (s.hold_run_step(812), s.hold_run_step(815));
-        assert_eq!(steps(&s)["nodeHello"]["runSteps"], json!([{"value": "job_812"}, {"value": "job_815"}]));
+        assert_eq!(steps(&s)["nodeHello"]["runSteps"], json!([{"id": "job_812"}, {"id": "job_815"}]));
         // reported: not held
         drop(a);
-        assert_eq!(steps(&s)["nodeHello"]["runSteps"], json!([{"value": "job_815"}]));
+        assert_eq!(steps(&s)["nodeHello"]["runSteps"], json!([{"id": "job_815"}]));
         drop(b);
         assert!(steps(&s)["nodeHello"].get("runSteps").is_none());
     }

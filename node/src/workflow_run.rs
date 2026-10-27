@@ -1078,9 +1078,9 @@ print(json.dumps(v), file=sys.stderr)
     async fn refused_before_anything() {
         let f = fixture("refusals", None);
         let mut bad = bash("touch \"$HOME/started\"");
-        bad.params["workflow"] = json!({"value": "flow_../x"});
+        bad.params["workflow"] = json!({"id": "flow_../x"});
         assert_eq!(f.steps.perform(&bad).await.message, "\"flow_../x\" isn't a workflow's id");
-        bad.params["workflow"] = json!({"value": "flow_05"});
+        bad.params["workflow"] = json!({"id": "flow_05"});
         assert_eq!(f.steps.perform(&bad).await.status, "failed");
         let elsewhere = Command { machine: Some("nixos".into()), ..bash("true") };
         assert_eq!(f.steps.perform(&elsewhere).await.message, "this is for machine nixos; this node is on studio");

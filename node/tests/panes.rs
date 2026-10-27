@@ -78,7 +78,7 @@ for line in sys.stdin:
                 err("no such counter")
                 continue
             counts[pid] = 0
-            thread = ((p.get("context") or {}).get("thread") or {}).get("value")
+            thread = ((p.get("context") or {}).get("thread") or {}).get("id")
             blocks = [stat(0), text("seen", "Looking at " + str(thread)),
                       {"name": "plus", "input": {"actions": {"buttons": [{"id": "plus", "title": "+"}]}}}]
             if t.get("bad"):
@@ -149,7 +149,7 @@ for line in sys.stdin:
         else:
             err("only + works here")
     elif meth == "pane.context":
-        thread = (p["context"].get("thread") or {}).get("value")
+        thread = (p["context"].get("thread") or {}).get("id")
         note("pane.edit", pane=p["pane"], edits=[{"replace": {"block": text("seen", "Looking at " + str(thread))}}])
     elif meth == "pane.close":
         with open(os.path.join(state_dir, "closes.txt"), "a") as f:

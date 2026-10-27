@@ -514,7 +514,7 @@ mod tests {
         let (running, seen) = (Running::default(), Arc::new(Mutex::new(Seen::new(10))));
         start(&ctx, &running, &seen, step);
         tokio::time::sleep(Duration::from_millis(200)).await;
-        assert_eq!(held(&ctx.stream), json!([{"value": "job_812"}]), "ended, its report not in yet");
+        assert_eq!(held(&ctx.stream), json!([{"id": "job_812"}]), "ended, its report not in yet");
         // core takes its report: no longer held
         let mut frames = ctx.stream.connect_for_test();
         let s = ctx.stream.clone();

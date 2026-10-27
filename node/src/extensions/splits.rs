@@ -269,7 +269,8 @@ where
     let machines: Map<String, Value> = on.iter().map(|(m, n)| (m.clone(), json!(n))).collect();
     let frames_on: Vec<Value> = parts
         .iter()
-        .map(|x| json!({"machine": x.machine, "frames": x.frames, "folder": x.folder.as_option()}))
+        // (a file's own words: each machine by its name, as before)
+        .map(|x| json!({"machine": x.machine.name, "frames": x.frames, "folder": x.folder.as_option()}))
         .collect();
     let said = json!({
         "sequence": true, "frames": frames.len(), "first_frame": first, "last_frame": last,

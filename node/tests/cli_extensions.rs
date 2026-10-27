@@ -703,7 +703,7 @@ fn add_goes_where_the_extension_runs() {
     assert_eq!(m.ok(&["add", "rota==0.6.0", "--nodes", "mac"]), "Rota 0.6.0 added on mac\n");
     assert_eq!(
         core.last("POST /v1/workspaces/ws_1/extensions/rota:install").body,
-        json!({"workspace": ws(), "extension": id("rota"), "nodes": [id("mac")], "want": "==0.6.0"})
+        json!({"workspace": ws(), "extension": id("rota"), "nodes": [{"name": "mac"}], "want": "==0.6.0"})
     );
     // --unverified goes with an install too, so its community dependencies are added with it (EXT-88)
     m.ok(&["add", "rota==0.6.0", "--nodes", "mac", "--unverified"]);
@@ -784,17 +784,17 @@ fn add_goes_where_the_extension_runs() {
     );
     assert_eq!(
         core.last("POST /v1/workspaces/ws_1/extensions/rota:install").body,
-        json!({"workspace": ws(), "extension": id("rota"), "nodes": [id("mac")]})
+        json!({"workspace": ws(), "extension": id("rota"), "nodes": [{"name": "mac"}]})
     );
     let fix = core.last("POST /v1/workspaces/ws_1/health:fix");
     assert_eq!(
         fix.body,
         json!({"workspace": ws(),
-               "fixes": [{"machine": machine("mac"), "part": "node", "action": "ACTION_UPDATE", "force": false}]})
+               "fixes": [{"machine": {"name": "mac"}, "part": "node", "action": "ACTION_UPDATE", "force": false}]})
     );
     assert_eq!(fix.auth, format!("Bearer {TOKEN}"), "the node's own token: no card for it");
     let check = core.last("POST /v1/workspaces/ws_1/health:check");
-    assert_eq!((check.body, check.auth), (json!({"workspace": ws(), "machine": machine("mac")}), format!("Bearer {TOKEN}")));
+    assert_eq!((check.body, check.auth), (json!({"workspace": ws(), "machine": {"name": "mac"}}), format!("Bearer {TOKEN}")));
     let calls = core.calls();
     let at = |c: &str| calls.iter().position(|x| x == c).unwrap_or_else(|| panic!("{c} in {calls:?}"));
     assert!(at("GET /v1/workspaces/ws_1/jobs/job_11") < at("GET /v1/workspaces/ws_1/health?machine=mac"), "{calls:?}");
@@ -927,7 +927,7 @@ fn add_says_what_its_dependencies_need() {
     );
     assert_eq!(
         core.last("POST /v1/workspaces/ws_1/extensions/rota:install").body,
-        json!({"workspace": ws(), "extension": id("rota"), "nodes": [id("studio")]})
+        json!({"workspace": ws(), "extension": id("rota"), "nodes": [{"name": "studio"}]})
     );
     let calls = core.calls();
     assert!(!calls.iter().any(|c| c.ends_with("/jobs/job_8")), "{calls:?}");
@@ -967,7 +967,7 @@ fn add_brings_a_client_into_the_catalogue_first() {
     assert_eq!((added.body, added.auth), (json!({"workspace": ws(), "repo": "codex"}), format!("Bearer {TOKEN}")));
     assert_eq!(
         core.last("POST /v1/workspaces/ws_1/extensions/codex:install").body,
-        json!({"workspace": ws(), "extension": id("codex"), "nodes": [id("mac")]})
+        json!({"workspace": ws(), "extension": id("codex"), "nodes": [{"name": "mac"}]})
     );
     let calls = core.calls();
     let at = |c: &str| calls.iter().position(|x| x == c).unwrap_or_else(|| panic!("no {c}: {calls:?}"));

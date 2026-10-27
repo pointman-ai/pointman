@@ -140,7 +140,7 @@ for line in sys.stdin:
         import calendar
         u = p.get("until")
         u = calendar.timegm(time.strptime(u, "%Y-%m-%dT%H:%M:%SZ")) if u else None
-        log("control %s %s %s %s" % (p["pane"]["id"], u, (p.get("by") or {}).get("handle"), p.get("device")))
+        log("control %s %s %s %s" % (p["pane"]["id"], u, (p.get("by") or {}).get("name"), (p.get("device") or {}).get("name")))
         ok({})
     elif meth == "pane.input":
         ev = flat(p["event"])
