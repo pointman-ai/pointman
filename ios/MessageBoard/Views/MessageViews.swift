@@ -45,6 +45,8 @@ struct Avatar: View {
 struct MessageText: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(AppModel.self) private var model: AppModel?
+    /// the post's time: its UTC times are drawn in yours (LocalTimes, MB-690)
+    @Environment(\.postedAt) private var postedAt
     let text: String
     var attachments: [Attachment] = []
     /// the channel of the post it's in: links to threads elsewhere name their channel (BoardLinks)
@@ -63,7 +65,8 @@ struct MessageText: View {
         let made = TextMemo.attributed(text, .init(titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
                                                                       uniquingKeysWith: { a, _ in a }),
                                                    me: model?.me?.handle, here: channel,
-                                                   links: model?.linkRules ?? ExtensionLinks.rules, tasks: taskKeys),
+                                                   links: model?.linkRules ?? ExtensionLinks.rules, tasks: taskKeys,
+                                                   posted: postedAt, zone: TimeZone.current.identifier),
                                        thread: { model?.knownThread($0) })
         let attributed = made.text
         Group {
@@ -87,7 +90,7 @@ struct MessageText: View {
                            links: [ExtensionLinks.Rule] = ExtensionLinks.rules,
                            tasks: Set<String> = TaskRefs.keys,
                            channel: (Int) -> String? = BoardLinks.channelName,
-                           person: (String) -> Bool = MentionLinks.known) -> AttributedString {
+                           person: (String) -> Bool = MentionLinks.known, posted: Date? = nil) -> AttributedString {
         // core's references first (MB-660): the apps' own passes link what core didn't mark
         let core = PostRefs.linkify(text, PostRefs.refs(for: text))
         let board = WorkflowRefs.linkify(BoardLinks.linkify(linkify(core, titles: titles), thread: thread, here: here, channel: channel),
@@ -95,8 +98,9 @@ struct MessageText: View {
         let linked = TaskRefs.linkify(ThreadRefs.linkify(GitHubLinks.linkify(ExtensionLinks.linkify(BareLinks.linkify(board), rules: links))),
                                       keys: tasks)
         let bolded = MentionLinks.linkify(linked, known: person)     // @names bold, opening their profiles (MB-610)
+        let timed = LocalTimes.linkify(bolded, posted: posted)       // its UTC times in yours, last: a link of its own (MB-690)
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        var out = (try? AttributedString(markdown: bolded, options: opts)) ?? AttributedString(text)
+        var out = (try? AttributedString(markdown: timed, options: opts)) ?? AttributedString(text)
         InlineCode.mark(&out)
         if let me { MentionsOfYou.highlight(&out, me: me) }
         return out
@@ -134,6 +138,9 @@ enum TextMemo {
         let here: Int?
         let links: [ExtensionLinks.Rule]
         let tasks: Set<String>
+        /// the post's time and the reader's zone, for its UTC times (MB-690)
+        var posted: Date? = nil
+        var zone: String = TimeZone.current.identifier
     }
 
     private struct Made {
@@ -168,7 +175,8 @@ enum TextMemo {
                                          thread: { id in let place = thread(id); threads.updateValue(place, forKey: id); return place },
                                          here: context.here, links: context.links, tasks: context.tasks,
                                          channel: { id in let name = BoardLinks.channelName(id); channels.updateValue(name, forKey: id); return name },
-                                         person: { h in let known = MentionLinks.known(h); people[h] = known; return known })
+                                         person: { h in let known = MentionLinks.known(h); people[h] = known; return known },
+                                         posted: context.posted)
         let pills = PillText.has(out, links: context.links)
         if made.count >= limit { made.removeAll(keepingCapacity: true) }
         made[text] = Made(context: context, threads: threads, channels: channels, people: people, text: out, pills: pills, refs: refs)
@@ -313,6 +321,7 @@ struct MessageRow: View {
                 }
                 if let components = message.components, !message.deleted {   // stats, tables, charts… under its text
                     PostComponentsView(components: components)
+                        .environment(\.postedAt, message.date)   // its tables' UTC times in yours (MB-690)
                 }
                 if let decision = message.decision, decision.options.count >= 2, !message.deleted {
                     DecisionCard(message: message, decision: decision)
