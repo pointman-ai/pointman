@@ -31,8 +31,10 @@ def node_pb(c, n) -> nodes_pb2.Node:
         for f in e.get("credentials") or []:
             cred = ext.credentials.add(id=f["id"], needed=f.get("needed", 0), have=f.get("have", 0),
                                        sign_in=bool(f.get("sign_in")))
-            for k in ("title", "help", "item", "value", "placeholder"):
+            for k in ("title", "help", "value", "placeholder"):
                 put(cred, k, f.get(k))
+            if f.get("item"):          # the vault item it stores, by its name (refs.fill adds its id)
+                cred.secret.name = f["item"]
     if n.publishing is not None:
         q = n.publishing
         pub = out.publishing

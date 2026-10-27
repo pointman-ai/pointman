@@ -1505,6 +1505,7 @@
     "projects export",
     "projects apply",
     "projects check",
-    "workflows edit"
+    "workflows edit",
+    "traces backfill"
   ]
 }

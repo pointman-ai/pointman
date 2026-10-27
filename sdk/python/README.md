@@ -17,6 +17,7 @@ or reads protocol messages itself moves like this:
 
 | Where | Before | 0.5.0 |
 |---|---|---|
+| extension.toml's `node` | `node = ">=0.2.0"`, or any range that takes a node before 0.4.0 | `node = ">=0.4.0"`. Without it, an older node still installs the extension, and it fails at its first command |
 | Any id | `types.PaneId(value=x)`, `req.pane.value` | `types.PaneRef(id=x)`, `req.pane.id` |
 | A command's messages (command.start, command.cancel, progress, output, done, failed, checkpoint) | `id=types.CommandId(value=c)`, `req.id.value`; JSON `"id": {"value": "req-412"}` | `command=types.CommandRef(id=c)`, `req.command.id`; JSON `"command": {"id": "req-412"}` |
 | initialize's `machine` | `req.machine.value` (`"mac-m4"`) | `req.machine.name` (`"mac-m4"`); `req.machine.id` is core's (`machine_7`) |
@@ -34,9 +35,9 @@ or reads protocol messages itself moves like this:
 | A block's `id` | `types.BlockId(value=b)` | a string |
 | Inside blocks (asks, list items, spawn cards, extension answers, waterfall and traces views) | `MemberId`, `MachineId`, `PostId`, `ThreadId`, `JobId`, `DeviceId`, `ExtensionId`; an ask's question and permission `id` a `QuestionId` / `PermissionId` | `MemberRef`, `MachineRef`, `PostRef`, `ThreadRef`, `JobRef`, `DeviceRef`, `ExtensionRef`; those two `id`s strings |
 
-In short: `.value` becomes `.id`, except a machine's, which becomes `.name`; a `MemberRef`'s `handle` becomes
-`name`, and the `handle` field of session.prepare, session.ended and agents.sessions becomes `agent`. This finds what's
-left:
+In short: raise `node` in extension.toml to `">=0.4.0"`; `.value` becomes `.id`, except a machine's, which becomes
+`.name`; a `MemberRef`'s `handle` becomes `name`, and the `handle` field of session.prepare, session.ended and
+agents.sessions becomes `agent`. This finds what's left:
 
 ```sh
 grep -rnE '\.value\b|handle|Id\(value=' .
