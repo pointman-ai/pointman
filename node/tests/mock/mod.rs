@@ -27,7 +27,8 @@ use tokio_tungstenite::tungstenite::Message;
 
 pub const TOKEN: &str = "node-test-token-0123456789";
 /// The agents the stand-in core lists (ListAgents), mem_100 on, in this order.
-pub const AGENTS: [&str; 10] = ["scene", "scout", "mbtest", "ranger", "panels", "loupe", "asker", "cairn", "editor", "design"];
+pub const AGENTS: [&str; 11] =
+    ["scene", "scout", "mbtest", "ranger", "panels", "loupe", "asker", "cairn", "editor", "design", "foreman"];
 
 #[derive(Debug)]
 pub enum Event {
@@ -495,7 +496,9 @@ async fn connection(
         let _ = ws.send(Message::Close(Some(CloseFrame { code: CloseCode::from(4400), reason: "".into() }))).await;
         return;
     }
-    let mut welcome = json!({"t": "welcome", "protocol": 2, "core": "mock", "node": hello["node"], "ping": opts.ping});
+    // the node's machine with both halves, as core's welcome names it (TYPES-20)
+    let mut welcome = json!({"t": "welcome", "protocol": 2, "core": "mock", "node": hello["node"], "ping": opts.ping,
+                             "machine": {"id": "machine_1", "name": hello["machine"]}});
     if let Some(s) = opts.term_resume {
         welcome["term_resume"] = json!(s);
     }

@@ -329,7 +329,7 @@ fn as_you(board: &Board, card: Card, what: &str) -> Result<(Core, String)> {
 fn on_nodes(ext: &str, nodes: &[String]) -> Value {
     let mut req = json!({"extension": {"id": ext}});
     if !nodes.is_empty() {
-        req["nodes"] = nodes.iter().map(|n| json!({"id": n})).collect();
+        req["nodes"] = nodes.iter().map(|n| json!({"name": n})).collect();
     }
     req
 }

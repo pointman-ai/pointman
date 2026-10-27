@@ -2601,8 +2601,11 @@ fn own_file(f: &Value, path: Option<&str>) -> Option<OwnFile> {
     if let Some(at) = f.get("updated_at").filter(|v| v.is_string()) {
         o.insert("updatedAt".into(), at.clone());
     }
+    // the machine that wrote it, by its name as core's file list has it; with its id too when it's this one (core's
+    // welcome named it: TYPES-20)
     if let Some(by) = f.get("by").and_then(Value::as_str) {
-        o.insert("by".into(), json!({"name": by}));
+        let here = crate::members::machine().filter(|m| m.name == by);
+        o.insert("by".into(), here.map_or_else(|| json!({"name": by}), |m| json!({"id": m.id, "name": m.name})));
     }
     if let Some(text) = f.get("text").filter(|v| v.is_string()) {
         o.insert("text".into(), text.clone());

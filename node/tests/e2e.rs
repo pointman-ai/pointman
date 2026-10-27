@@ -100,7 +100,8 @@ async fn the_nodes_wire_is_frames() {
     let hello = &wire[0]["nodeHello"];
     assert_eq!((hello["protocol"].clone(), hello["node"].clone()), (json!(2), json!("testnode")));
     assert_eq!(hello["offer"]["kinds"], json!(["node_ping"]));
-    assert!(hello["machine"]["id"].as_str().is_some_and(|m| !m.is_empty()), "{hello}");
+    // its machine by name, as a node names itself (TYPES-20: core's welcome gives it back with its id)
+    assert!(hello["machine"]["name"].as_str().is_some_and(|m| !m.is_empty()), "{hello}");
     let report = wire.iter().map(|f| &f["call"]).find(|c| c["path"] == "/v1/node/requests/412").expect("its report");
     assert_eq!(report["method"], "PATCH");
     assert!(report["id"].as_str().is_some_and(|id| id.parse::<u64>().is_ok()), "a uint64 is a string: {report}");
