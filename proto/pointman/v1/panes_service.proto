@@ -202,6 +202,11 @@ message UpdatePaneLayoutResponse {
 // `t2:p3` is in the front window, `p3` in the front tab; the device can be left out when they have one.
 
 message OpenPaneRequest {
+  option (buf.validate.message).cel = {
+    id: "open_pane.shell_machine"
+    message: "a shell needs its machine"
+    expression: "!has(this.shell) || has(this.machine)"
+  };
   option (buf.validate.message).oneof = {
     fields: ["extension", "thread", "terminal_of", "project", "list", "page", "shell"]
     required: true
@@ -214,7 +219,8 @@ message OpenPaneRequest {
   // What the extension's pane shows, as it takes it, like {"project": "ALA"} for linear's board. Free-form on purpose:
   // the extension's own.
   google.protobuf.Struct target = 4;
-  // Which machine's node opens the extension's pane, when more than one runs it.
+  // Which machine: a shell's (required with one), or the node that opens an extension's pane when more than one runs
+  // it.
   optional MachineRef machine = 5;
   // A thread.
   ThreadRef thread = 6;
@@ -226,7 +232,7 @@ message OpenPaneRequest {
   PaneList list = 9;
   // A web page, by its https:// link.
   string page = 10 [(buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE, (buf.validate.field).string.uri = true];
-  // A shell you type in, on one of their machines.
+  // A shell you type in, on `machine` ({} for a prompt in ~).
   ShellPane shell = 11;
   // Which of their devices, when they have more than one (read_pane_layout lists them).
   optional DeviceRef device = 12;
@@ -249,14 +255,12 @@ enum PaneList {
   PANE_LIST_WORKFLOWS = 6;
 }
 
-// A shell to open on their screen: their app starts it, and you may type in it.
+// A shell to open on their screen, on OpenPaneRequest's machine: their app starts it, and you may type in it.
 message ShellPane {
-  // The machine it runs on.
-  MachineRef machine = 1 [(buf.validate.field).required = true];
   // The folder it starts in: ~ unless you say.
-  optional string folder = 2 [(buf.validate.field).string.max_len = 1024];
+  optional string folder = 1 [(buf.validate.field).string.max_len = 1024];
   // A program to start there instead of a prompt, one line: nvim .
-  optional string command = 3 [(buf.validate.field).string.max_len = 1000];
+  optional string command = 2 [(buf.validate.field).string.max_len = 1000];
 }
 
 message OpenPaneResponse {

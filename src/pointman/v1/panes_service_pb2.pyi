@@ -190,14 +190,12 @@ class OpenPaneRequest(_message.Message):
     def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., extension: _Optional[_Union[_refs_pb2.ExtensionRef, _Mapping]] = ..., open: _Optional[str] = ..., target: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., terminal_of: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., project: _Optional[_Union[_refs_pb2.ProjectRef, _Mapping]] = ..., list: _Optional[_Union[PaneList, str]] = ..., page: _Optional[str] = ..., shell: _Optional[_Union[ShellPane, _Mapping]] = ..., device: _Optional[_Union[_refs_pb2.DeviceRef, _Mapping]] = ..., at: _Optional[str] = ..., split: _Optional[_Union[_panes_pb2.PaneLayout.Split.Axis, str]] = ..., new_tab: _Optional[str] = ...) -> None: ...
 
 class ShellPane(_message.Message):
-    __slots__ = ("machine", "folder", "command")
-    MACHINE_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("folder", "command")
     FOLDER_FIELD_NUMBER: _ClassVar[int]
     COMMAND_FIELD_NUMBER: _ClassVar[int]
-    machine: _refs_pb2.MachineRef
     folder: str
     command: str
-    def __init__(self, machine: _Optional[_Union[_refs_pb2.MachineRef, _Mapping]] = ..., folder: _Optional[str] = ..., command: _Optional[str] = ...) -> None: ...
+    def __init__(self, folder: _Optional[str] = ..., command: _Optional[str] = ...) -> None: ...
 
 class OpenPaneResponse(_message.Message):
     __slots__ = ("address", "version", "person", "device", "open_now", "linked")

@@ -243,9 +243,9 @@ def seen(x: Call, person: int, device: dict | None) -> bool:
 def spec_of(x: Call, person: int, handle: str, working: str | None, *, extension=None, pane="view", target=None,
             thread_id=None, terminal_of=None, project=None, list_=None, page=None, shell=None, machine=None) -> dict:
     """How to open what the agent asks for, as a layout keeps it."""
-    if machine and not extension:
-        raise ApiError(422, "invalid_request", "machine names which node opens an extension's pane: give extension too "
-                                               "(a shell names its machine in shell)")
+    if machine and not extension and shell is None:
+        raise ApiError(422, "invalid_request", "machine names a shell's machine, or which node opens an extension's "
+                                               "pane: give shell or extension too")
     if extension:
         spec = {"extension": extension.strip().lower(), "open": (pane or "view").strip().lower(), "target": target or {}}
         if machine:
@@ -407,8 +407,8 @@ def person_ref(person: int) -> refs_pb2.MemberRef:
 def OpenPane(req: panes_service_pb2.OpenPaneRequest, x: Call):
     refs.fill(req, x)
     shell = None
-    if req.HasField("shell"):
-        shell = {"machine": req.shell.machine.name, "folder": req.shell.folder if req.shell.HasField("folder") else None}
+    if req.HasField("shell"):   # (on the request's machine, which its rule wants with a shell)
+        shell = {"machine": req.machine.name, "folder": req.shell.folder if req.shell.HasField("folder") else None}
         if req.shell.HasField("command"):
             shell["command"] = req.shell.command
     got = open_pane(
@@ -420,7 +420,8 @@ def OpenPane(req: panes_service_pb2.OpenPaneRequest, x: Call):
         terminal_of=req.terminal_of.name if req.HasField("terminal_of") else None,
         project=req.project.name if req.HasField("project") else None,
         list_=panes_service_pb2.PaneList.Name(req.list).removeprefix("PANE_LIST_").lower() if req.list else None,
-        page=req.page or None, shell=shell, machine=req.machine.name if req.HasField("machine") else None)
+        page=req.page or None, shell=shell,
+        machine=req.machine.name if req.HasField("machine") and shell is None else None)
     out = panes_service_pb2.OpenPaneResponse(address=got["address"], version=got["version"],
                                              person=person_ref(got["person"]), open_now=got["open_now"])
     if got["device"]:
