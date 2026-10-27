@@ -640,11 +640,12 @@ _IN = {
 def event_frame(x, out) -> Frame | None:
     """An event for an app, from its EventOut (typed/events.py: `x` has the connection, the reader and ctx), with
     the summaries of what it names; None for a kind the .proto has no payload for."""
-    from . import convert, events
+    from . import convert, events, refs
 
     event = events.event_pb(x, out)
     if event is None:
         return None
+    refs.fill(event, x)   # both halves of what it names, as ListEvents answers them (its reader's, member_seen)
     return Frame(event=S.EventFrame(event=event, linked=convert.linked(x, event)))
 
 

@@ -289,7 +289,7 @@ def test_question_and_permission_cards(core):  # noqa: F811
     [q] = of(page, "questionUpdated")
     assert q["thread"]["id"] == core["thread"]
     assert q["questionUpdated"]["post"]["id"] == made["post"]
-    assert q["questionUpdated"]["question"]["id"] == {"id": made["id"]}
+    assert q["questionUpdated"]["question"]["id"] == made["id"]
     assert q["questionUpdated"]["question"]["state"] == "STATE_GONE"
     assert q["questionUpdated"]["question"]["kind"] == "KIND_PERMISSION"
     # a permission card declined: its post, and the request as it is now
