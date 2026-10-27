@@ -21,9 +21,9 @@ def reports(conn, machine: str, *extensions: str) -> None:
     """`machine`'s node last reported these extensions installed (node health)."""
     parts = json.dumps([{"id": "node", "kind": "node"}, *({"id": f"extension/{e}", "kind": "extension"}
                                                           for e in extensions)])
-    conn.execute("""INSERT INTO node_health (workspace_id, machine, parts, reported_at) VALUES (1, ?, ?, ?)
-                    ON CONFLICT (workspace_id, machine) DO UPDATE SET parts = excluded.parts""",
-                 (machine, parts, db.now()))
+    conn.execute("""INSERT INTO node_health (workspace_id, machine_id, parts, reported_at) VALUES (1, ?, ?, ?)
+                    ON CONFLICT (workspace_id, machine_id) DO UPDATE SET parts = excluded.parts""",
+                 (names.machine_number(conn, machine), parts, db.now()))
 
 
 def test_an_install_seals_the_extensions_items_for_its_machine_first(world):

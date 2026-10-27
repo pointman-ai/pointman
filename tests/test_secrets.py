@@ -376,7 +376,7 @@ def test_a_one_off_share_reaches_a_machine_approved_later(two_machines):
     c, s, studio, laptop = b["c"], b["s"], b["studio"], b["laptop"]
     studio.files["~/a/.env"] = ENV
     conn = db.connect(b["data"] / "board.db")
-    conn.execute("UPDATE machine_keys SET approved_key = NULL WHERE machine = 'laptop'")
+    conn.execute("UPDATE machine_keys SET approved_key = NULL WHERE machine_id = (SELECT id FROM machines WHERE name = 'laptop')")
     conn.commit()
     with Pump(studio, laptop):
         call(c, s["scene"], "share_secret", path="~/a/.env", to=["@editor"], thread_id=b["tid"], wait_seconds=15)

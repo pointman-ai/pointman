@@ -4,7 +4,7 @@ approved (~/.config/pointman/app.toml)."""
 
 import time
 
-from messageboard.server import db
+from messageboard.server import db, names
 
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
@@ -144,16 +144,17 @@ def test_a_node_keeps_the_settings_of_who_approved_its_machine(env):  # noqa: F8
     assert c.get("/v1/node/config", headers=james).status_code == 403     # a person's token isn't a node's
     conn = db.connect(env["data"] / "board.db")
     token_id = conn.execute("SELECT id FROM tokens WHERE name = 'mac'").fetchone()[0]
-    conn.execute("INSERT INTO node_machines (token_id, machine, bound_at) VALUES (?, 'studio', ?)",
-                 (token_id, time.time()))
-    conn.execute("""INSERT INTO machine_keys (machine, public_key, token_name, updated_at)
-                    VALUES ('studio', 'k', 'mac', ?)""", (time.time(),))
+    studio = names.machine_number(conn, "studio")
+    conn.execute("INSERT INTO node_machines (token_id, machine_id, bound_at) VALUES (?, ?, ?)",
+                 (token_id, studio, time.time()))
+    conn.execute("""INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at)
+                    VALUES (?, 'k', 'mac', ?)""", (studio, time.time()))
     owner = conn.execute("""SELECT m.handle FROM workspace_members w JOIN members m ON m.id = w.member_id
                             WHERE w.role = 'owner' AND m.kind = 'human' ORDER BY w.joined_at""").fetchone()
-    conn.execute("UPDATE machine_keys SET approved_key = public_key, approved_token_name = token_name, approved_by = 'mac' WHERE machine = 'studio'")
+    conn.execute("UPDATE machine_keys SET approved_key = public_key, approved_token_name = token_name, approved_by = 'mac' WHERE machine_id = ?", (studio,))
     got = c.get("/v1/node/config", headers=mac)                       # an agent approved it: the workspace's owner's
     assert got.status_code == 200 and (owner is None or got.json()["version"] == 0), got.text
-    conn.execute("UPDATE machine_keys SET approved_key = public_key, approved_token_name = token_name, approved_by = 'james' WHERE machine = 'studio'")
+    conn.execute("UPDATE machine_keys SET approved_key = public_key, approved_token_name = token_name, approved_by = 'james' WHERE machine_id = ?", (studio,))
     assert ON_EXIT not in c.get("/v1/node/config", headers=mac).json()["values"]     # at its default
     r = c.put("/v1/node/config", headers=mac, json={"version": 0, "values": {ON_EXIT: "retry"}})   # app.toml edited
     assert r.status_code == 200 and r.json()["updated_by"] == "james"

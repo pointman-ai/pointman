@@ -395,14 +395,15 @@ def test_a_wake_refused_while_its_folder_didnt_answer_wakes_the_agent_once_it_do
     to click) refuses the wake in 3 s and says so in Needs you, `<machine>/health/folders`. The wake's posts came
     back to the agent's inbox, but nothing woke it for them until its next new post. Once the folder answers, the
     node's next set leaves the record out, and that wakes the agent with them, once."""
-    from messageboard.server import db
+    from messageboard.server import db, names
 
     c, mac, james = core["c"], core["mac"], core["james"]
     ch = general(c, james)
     conn = db.connect(core["data"] / "board.db")
     try:
-        conn.execute("""INSERT INTO node_machines (token_id, machine, bound_at)
-                        SELECT id, 'studio', 0 FROM tokens WHERE name = 'mac' ON CONFLICT DO NOTHING""")
+        conn.execute("""INSERT INTO node_machines (token_id, machine_id, bound_at)
+                        SELECT id, ?, 0 FROM tokens WHERE name = 'mac' ON CONFLICT DO NOTHING""",
+                     (names.machine_number(conn, "studio"),))
     finally:
         conn.close()
     out = {"id": "studio/health/folders", "state": "blocked", "kind": "permission", "app": "pointman",

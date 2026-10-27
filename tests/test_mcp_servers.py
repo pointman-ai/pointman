@@ -24,9 +24,9 @@ def connect(world):
 
 
 def approve(conn, machine: str, token: str = "mac") -> None:
-    conn.execute("""INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key)
-                    VALUES (?, ?, ?, ?, ?) ON CONFLICT (machine) DO UPDATE SET approved_key = excluded.approved_key""",
-                 (machine, f"key-{machine}", token, db.now(), f"key-{machine}"))
+    conn.execute("""INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key)
+                    VALUES (?, ?, ?, ?, ?) ON CONFLICT (machine_id) DO UPDATE SET approved_key = excluded.approved_key""",
+                 (names.machine_number(conn, machine), f"key-{machine}", token, db.now(), f"key-{machine}"))
 
 
 def store(conn, name: str, seals: dict[str, str], owner: str = "james") -> int:

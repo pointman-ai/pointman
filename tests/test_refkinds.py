@@ -4,7 +4,7 @@ with its own state, and resolved for the reader: no_access for what isn't theirs
 
 import time
 
-from messageboard.server import db, needs
+from messageboard.server import db, names, needs
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_replies import ok, say, start
 from tests.test_text_refs import kind, project, read
@@ -33,10 +33,10 @@ def plant(env) -> dict:
                               VALUES (?, ?, ?, 'running', ?, 'reading')""", (scene, general, thread, now)),
                 "job": one("""WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('mac-m4', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) INSERT INTO requests (kind, status, progress, machine_id, created_at, updated_at, workspace_id)
                               VALUES ('blender.render', 'running', 0.5, (SELECT id FROM mc), ?, ?, 1)""", (now, now)),
-                "approval": one("""INSERT INTO approvals (workspace_id, person_id, machine, asked_by, command, summary,
+                "approval": one("""INSERT INTO approvals (workspace_id, person_id, machine_id, asked_by, command, summary,
                                                           routes, lim, state, created_at, expires_at)
-                                   VALUES (1, ?, 'mac-m4', 'scene', 'pm', 'read your inbox', '[]', 1, 'pending', ?, ?)""",
-                                (james, now, now + 600)),
+                                   VALUES (1, ?, ?, 'scene', 'pm', 'read your inbox', '[]', 1, 'pending', ?, ?)""",
+                                (james, names.machine_number(conn, "mac-m4"), now, now + 600)),
                 "pane": one("""WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('mac-m4', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) INSERT INTO panes (workspace_id, member_id, machine_id, extension, pane, target, key, title,
                                                   opened_at) VALUES (1, ?, (SELECT id FROM mc), 'youtube', 'view', '{}', 'k', 'Uploads', ?)""",
                             (james, now)),
@@ -47,8 +47,8 @@ def plant(env) -> dict:
                 "sprint": one("""INSERT INTO sprints (workspace_id, team, name, start, finish, created_at)
                                  VALUES (1, 'core', 'Week 44', '2026-10-26', '2026-11-01', ?)""", (now, )),
             }
-            conn.execute("""INSERT INTO machine_keys (machine, public_key, token_name, updated_at)
-                            VALUES ('mac-m4', 'pk', 'nobody', ?)""", (now, ))
+            conn.execute("""INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at)
+                            VALUES (?, 'pk', 'nobody', ?)""", (names.machine_number(conn, "mac-m4"), now))
             conn.execute("""INSERT INTO vault_items (name, created_by, created_at, workspace_id)
                             VALUES ('GRAFANA_KEY', ?, ?, 1)""", (james, now))
             needs.put_one(conn, 1, "agents/scene", {"id": "agents/scene/look", "state": "blocked", "title": "Look",

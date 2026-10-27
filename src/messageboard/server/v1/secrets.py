@@ -24,8 +24,8 @@ import time
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import (audit, board, devices, ext_vault, node_binding, secret_access, secret_requests, sessions, sign_ins,
-                terminals, vault)
+from .. import (audit, board, devices, ext_vault, names, node_binding, secret_access, secret_requests, sessions,
+                sign_ins, terminals, vault)
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, thread_row
@@ -319,7 +319,8 @@ def _for_extension(c: sqlite3.Connection, p, machine: str, ext: str) -> tuple[st
     except node_binding.Mismatch as e:
         raise ApiError(403, "forbidden", str(e)) from None
     ws = audit.workspace_of(c, p.member_id)
-    row = c.execute("SELECT parts FROM node_health WHERE workspace_id = ? AND machine = ?", (ws, machine)).fetchone()
+    row = c.execute("SELECT parts FROM node_health WHERE workspace_id = ? AND machine_id = ?",
+                    (ws, names.machine_number(c, machine, make=False))).fetchone()
     parts = {x.get("id") for x in json.loads(row["parts"])} if row else set()
     if f"extension/{ext}" not in parts:
         raise ApiError(403, "forbidden", f"{ext} isn't installed on {machine} (as its node last reported)")

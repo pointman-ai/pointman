@@ -87,7 +87,8 @@ def rename_machine(conn, old: str, new: str) -> int:
         raise ValueError("a machine's name is letters, digits, - and _ (up to 32), like mac-m4")
     if names.id_shaped(new):
         raise ValueError(f"a machine's name can't look like an id ({new}): call it something like mac-m4")
-    taken = conn.execute("SELECT approved_key FROM machine_keys WHERE machine = ?", (new,)).fetchone()
+    taken = conn.execute("SELECT approved_key FROM machine_keys WHERE machine_id = ?",
+                         (names.machine_number(conn, new, make=False),)).fetchone()
     if taken is not None and taken["approved_key"]:
         raise ValueError(f"there's already a machine called {new}, with a key for secrets")
     with db.transaction(conn):
@@ -98,7 +99,7 @@ def rename_machine(conn, old: str, new: str) -> int:
                          (f" on {old}", f" on {new}", number)).rowcount
         conn.execute("DELETE FROM machine_sessions WHERE machine = ?", (old,))   # its agent reports them again
         # what its node reports, it reports again under the new name
-        conn.execute("DELETE FROM node_health WHERE machine = ?", (old,))
+        conn.execute("DELETE FROM node_health WHERE machine_id = ?", (number,))
         conn.execute("DELETE FROM resident_sessions WHERE machine = ?", (old,))
         there = names.machine_number(conn, new, make=False)
         if there is not None and there != number:
@@ -138,8 +139,6 @@ def _merge_machine(conn, into: int, gone: int) -> None:
 def handle_for(conn, name: str, session_id: str) -> str:
     """A free handle from the session's own name."""
     base = HANDLE_CHARS.sub("-", (name or "").lower()).strip("-")[:40] or f"session-{session_id[:6]}"
-    if names.id_shaped(base):       # a session called mem_5 is @mem-5: no handle reads as an id (TYPES-19)
-        base = base.replace("_", "-")
     handle, n = base, 2
     while (row := conn.execute("SELECT session_id FROM members WHERE handle = ?", (handle,)).fetchone()) \
             and row["session_id"] != session_id:

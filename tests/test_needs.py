@@ -23,8 +23,10 @@ def sql(env, statement: str, args=()) -> None:
 
 def bind(env, machine="studio"):
     """The Mac's node token speaks for `machine`, as its first report would make it."""
-    sql(env, """INSERT INTO node_machines (token_id, machine, bound_at)
-                SELECT id, ?, 0 FROM tokens WHERE name = 'mac' ON CONFLICT DO NOTHING""", (machine,))
+    sql(env, """WITH mc AS (INSERT INTO machines (name, created_at) VALUES (?, 0)
+                            ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id)
+                INSERT INTO node_machines (token_id, machine_id, bound_at)
+                SELECT t.id, mc.id, 0 FROM tokens t, mc WHERE t.name = 'mac' ON CONFLICT DO NOTHING""", (machine,))
 
 
 REVS = itertools.count(1)
@@ -162,8 +164,8 @@ def test_a_nodes_own_checks_are_for_the_machines_person(env):  # noqa: F811
     assert ids(env) == [check["id"]]
     assert mine({**env, "ana": ana}, "ana") == []
     # Ana approved it: hers
-    sql(env, """INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key, approved_by)
-                VALUES ('studio', 'k', 'mac', 0, 'k', 'ana')""")
+    sql(env, """INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key, approved_by)
+                VALUES ((SELECT id FROM machines WHERE name = 'studio'), 'k', 'mac', 0, 'k', 'ana')""")
     assert report(env, check).json()["refused"] == []
     assert ids({**env, "ana": ana}, "ana") == [check["id"]]
     assert mine(env) == []

@@ -57,8 +57,8 @@ def specs(registry, conn, workspace_id: int, wanted: list[str]) -> dict[str, dic
         p = there.get(pid)
         if p is None:
             continue
-        key = (workspace_id, p["machine"], p["ext"], p["id"])
-        row = conn.execute("""SELECT * FROM extension_panels WHERE workspace_id = ? AND machine = ? AND ext = ?
+        key = (workspace_id, names.machine_number(conn, p["machine"], make=False), p["ext"], p["id"])
+        row = conn.execute("""SELECT * FROM extension_panels WHERE workspace_id = ? AND machine_id = ? AND ext = ?
                               AND panel = ?""", key).fetchone()
         seen = _events(conn, p["machine"], p["ext"], p["refresh"])
         if row is not None and row["spec"]:
@@ -72,10 +72,11 @@ def specs(registry, conn, workspace_id: int, wanted: list[str]) -> dict[str, dic
                                       VALUES (?, '{}', 'telemetry', ?, ?, ?, ?) RETURNING id""",
                                    (p["command"], names.machine_number(conn, p["machine"]), workspace_id, now,
                                     now)).fetchone()[0]
-                conn.execute("""INSERT INTO extension_panels (workspace_id, machine, ext, panel, job, asked_at, seen)
+                conn.execute("""INSERT INTO extension_panels (workspace_id, machine_id, ext, panel, job, asked_at, seen)
                                 VALUES (?, ?, ?, ?, ?, ?, ?)
-                                ON CONFLICT (workspace_id, machine, ext, panel) DO UPDATE SET job = excluded.job,
-                                    asked_at = excluded.asked_at, seen = excluded.seen""", (*key, rid, now, seen))
+                                ON CONFLICT (workspace_id, machine_id, ext, panel) DO UPDATE SET job = excluded.job,
+                                    asked_at = excluded.asked_at, seen = excluded.seen""",
+                             (workspace_id, names.machine_number(conn, p["machine"]), p["ext"], p["id"], rid, now, seen))
     return out
 
 

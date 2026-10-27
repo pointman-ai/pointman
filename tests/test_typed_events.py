@@ -230,7 +230,9 @@ def test_calls_started_updated_and_ended(env):  # noqa: F811
     """VOICE-16: call.started, call.updated and call.ended, each with the call as it is now, in its thread's channel, so
     only those who can see the thread get them (cairn [21502])."""
     c, james, scene, editor, mac = env["client"], env["james"], env["scene"], env["editor"], env["mac"]
-    sql(env, "INSERT INTO node_machines (token_id, machine, bound_at) SELECT id, 'studio', 0 FROM tokens WHERE name = 'mac'")
+    sql(env, "WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('studio', 0) ON CONFLICT (name) DO UPDATE SET "
+             "name = excluded.name RETURNING id) INSERT INTO node_machines (token_id, machine_id, bound_at) "
+             "SELECT t.id, mc.id, 0 FROM tokens t, mc WHERE t.name = 'mac'")
     dm = ok(c.post(f"{NEXT}/dms:open", headers=james, json={"members": [{"handle": "@scene"}]}))["channel"]["id"]["value"]
     thr = new_thread(c, james, "Standup", "Calling now", channel=dm)["id"]["value"]
     start, theirs = cursor(c, scene), cursor(c, editor)

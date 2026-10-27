@@ -203,9 +203,11 @@ def agents_of(conn, workspace_id: int) -> dict[str, str | None]:
 def machines_of(conn, workspace_id: int) -> list[str]:
     """The machines with a node in the workspace: those its node tokens speak for, or sent keys from."""
     return sorted({r[0] for r in conn.execute(
-        """SELECT n.machine FROM node_machines n JOIN tokens t ON t.id = n.token_id
+        """SELECT mc.name FROM node_machines n JOIN machines mc ON mc.id = n.machine_id
+           JOIN tokens t ON t.id = n.token_id
            JOIN workspace_members w ON w.member_id = t.member_id WHERE w.workspace_id = ?
-           UNION SELECT k.machine FROM machine_keys k JOIN tokens t ON t.name = k.token_name
+           UNION SELECT mc.name FROM machine_keys k JOIN machines mc ON mc.id = k.machine_id
+           JOIN tokens t ON t.name = k.token_name
            JOIN workspace_members w ON w.member_id = t.member_id WHERE w.workspace_id = ?""",
         (workspace_id, workspace_id)) if r[0]})
 

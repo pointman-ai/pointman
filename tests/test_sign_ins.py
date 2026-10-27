@@ -3,7 +3,7 @@ starts it, the machine's node gives the link, the person pastes the code, which 
 once, and the node stores exactly the item its start named, as the person, sealed. Nobody else can
 read the sign-in, take the code or store through it."""
 
-from messageboard.server import db
+from messageboard.server import db, names
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_v1 import app_token
 
@@ -12,8 +12,8 @@ BASE = "/v1/workspaces/ws_1"
 
 def setup(env):
     conn = db.connect(env["data"] / "board.db")
-    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                 "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
+    conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                 "VALUES (?, 'age1studio', 'mac', 0, 'age1studio')", (names.machine_number(conn, "studio"),))
     return conn, app_token(env["data"], "james", "iphone")
 
 

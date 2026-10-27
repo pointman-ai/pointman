@@ -19,8 +19,8 @@ NEXT = "/v1/workspaces/ws_1"
 def machines(env):
     conn = db.connect(env["data"] / "board.db")
     for machine in ("studio", "nixos"):
-        conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                     "VALUES (?, ?, 'mac', 0, ?)", (machine, f"age1{machine}", f"age1{machine}"))
+        conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                     "VALUES (?, ?, 'mac', 0, ?)", (names.machine_number(conn, machine), f"age1{machine}", f"age1{machine}"))
     return conn
 
 

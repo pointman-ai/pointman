@@ -91,7 +91,9 @@ def machines(conn, secret) -> list[str]:
     (for a vault item, everyone on its access list now). One an app sealed on the device goes to every
     approved machine, since a person has no machine of their own; its list still says who may use it."""
     if secret["machine"] == APP:
-        return sorted(r[0] for r in conn.execute("SELECT machine FROM machine_keys WHERE approved_key IS NOT NULL"))
+        return sorted(r[0] for r in conn.execute("""SELECT mc.name FROM machine_keys k
+                                                    JOIN machines mc ON mc.id = k.machine_id
+                                                    WHERE k.approved_key IS NOT NULL"""))
     ids = access(conn, secret["item"]) if secret["item"] else recipients(secret)
     rows = conn.execute(f"SELECT {names.machine_named('machine_id')} FROM members WHERE id IN ({','.join('?' * len(ids))})",
                         ids) if ids else []
@@ -123,6 +125,7 @@ def key_out(row) -> dict:
 
 
 FORMATS = ("v1", "age")
+KEY = "SELECT k.*, mc.name AS machine FROM machine_keys k JOIN machines mc ON mc.id = k.machine_id"
 
 
 def set_machine_key(conn, machine: str, public_key: str, token_name: str,
@@ -131,48 +134,51 @@ def set_machine_key(conn, machine: str, public_key: str, token_name: str,
     that doesn't say opens only v1). Returns its state, and whether it's newly waiting for a
     person's approval (a new machine, or a new key for one)."""
     fingerprint(public_key)                          # a real key, or this raises
-    row = conn.execute("SELECT * FROM machine_keys WHERE machine = ?", (machine,)).fetchone()
+    n = names.machine_number(conn, machine)
+    row = conn.execute("SELECT * FROM machine_keys WHERE machine_id = ?", (n,)).fetchone()
     newly = row is None or row["public_key"] != public_key or row["token_name"] != token_name
     formats = ",".join(f for f in FORMATS if f in (opens or []))
-    conn.execute("""INSERT INTO machine_keys (machine, public_key, token_name, updated_at, opens) VALUES (?, ?, ?, ?, ?)
-                    ON CONFLICT (machine) DO UPDATE SET public_key = excluded.public_key,
+    conn.execute("""INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, opens) VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT (machine_id) DO UPDATE SET public_key = excluded.public_key,
                     token_name = excluded.token_name, opens = excluded.opens, updated_at = CASE WHEN
                     machine_keys.public_key = excluded.public_key THEN machine_keys.updated_at
                     ELSE excluded.updated_at END""",
-                 (machine, public_key, token_name, db.now(), formats))
-    out = key_out(conn.execute("SELECT * FROM machine_keys WHERE machine = ?", (machine,)).fetchone())
+                 (n, public_key, token_name, db.now(), formats))
+    out = key_out(conn.execute(f"{KEY} WHERE k.machine_id = ?", (n,)).fetchone())
     return out, newly and out["status"] != "approved"
 
 
 def all_machine_keys(conn) -> list[dict]:
-    return [key_out(r) for r in conn.execute("SELECT * FROM machine_keys ORDER BY machine")]
+    return [key_out(r) for r in conn.execute(f"{KEY} ORDER BY mc.name")]
 
 
 def approve(conn, machine: str, by: str, fingerprint_seen: str | None = None) -> dict:
     """A person approves the key a machine sent, so secrets can be sealed to it. With
     fingerprint_seen, only if it's that key (what the person compared)."""
-    row = conn.execute("SELECT * FROM machine_keys WHERE machine = ?", (machine,)).fetchone()
+    n = names.machine_number(conn, machine, make=False)
+    row = conn.execute(f"{KEY} WHERE k.machine_id = ?", (n,)).fetchone()
     if row is None:
         raise board.BoardError(f"no machine called {machine!r} has sent a key (is its agent running?)")
     if fingerprint_seen and _plain(fingerprint_seen) != _plain(fingerprint(row["public_key"])):
         raise board.BoardError(f"{machine}'s key is {fingerprint(row['public_key'])}, not {fingerprint_seen}: "
                                "don't approve it")
     conn.execute("UPDATE machine_keys SET approved_key = public_key, approved_token_name = token_name, "
-                 "approved_at = ?, approved_by = ? WHERE machine = ?", (db.now(), by, machine))
-    return key_out(conn.execute("SELECT * FROM machine_keys WHERE machine = ?", (machine,)).fetchone())
+                 "approved_at = ?, approved_by = ? WHERE machine_id = ?", (db.now(), by, n))
+    return key_out(conn.execute(f"{KEY} WHERE k.machine_id = ?", (n,)).fetchone())
 
 
 def reject(conn, machine: str) -> None:
     """Turn down the key a machine sent: a machine never approved is forgotten (its agent sends
     its key again when it restarts); one that was keeps its approved key."""
-    row = conn.execute("SELECT * FROM machine_keys WHERE machine = ?", (machine,)).fetchone()
+    n = names.machine_number(conn, machine, make=False)
+    row = conn.execute("SELECT * FROM machine_keys WHERE machine_id = ?", (n,)).fetchone()
     if row is None:
         raise board.BoardError(f"no machine called {machine!r} has sent a key")
     if row["approved_key"] is None:
-        conn.execute("DELETE FROM machine_keys WHERE machine = ?", (machine,))
+        conn.execute("DELETE FROM machine_keys WHERE machine_id = ?", (n,))
     else:
         conn.execute("""UPDATE machine_keys SET public_key = approved_key,
-                        token_name = COALESCE(approved_token_name, token_name) WHERE machine = ?""", (machine,))
+                        token_name = COALESCE(approved_token_name, token_name) WHERE machine_id = ?""", (n,))
 
 
 def _plain(fp: str) -> str:
@@ -182,8 +188,9 @@ def _plain(fp: str) -> str:
 def machine_keys(conn, machines: list[str], *, formats: bool = False) -> dict:
     """The approved keys of these machines: the only ones anything is sealed to. With formats, each
     with the sealed formats it opens: {machine: {"key": …, "opens": ["v1", "age"]}}."""
-    rows = conn.execute(f"SELECT machine, approved_key, opens FROM machine_keys WHERE approved_key IS NOT NULL "
-                        f"AND machine IN ({','.join('?' * len(machines))})", machines) if machines else []
+    rows = conn.execute(f"SELECT mc.name AS machine, k.approved_key, k.opens FROM machine_keys k "
+                        f"JOIN machines mc ON mc.id = k.machine_id WHERE k.approved_key IS NOT NULL "
+                        f"AND mc.name IN ({','.join('?' * len(machines))})", machines) if machines else []
     if formats:
         return {r["machine"]: {"key": r["approved_key"], "opens": (r["opens"] or "v1").split(",")} for r in rows}
     return {r["machine"]: r["approved_key"] for r in rows}

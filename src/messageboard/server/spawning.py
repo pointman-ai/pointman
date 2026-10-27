@@ -121,9 +121,10 @@ def machines(conn) -> list[str]:
     online = needs.online_machines(conn)
     heard: dict[str, float] = {}
     for m, t in [*conn.execute("SELECT machine, MAX(seen_at) FROM machine_sessions GROUP BY machine"),
-                 *conn.execute("""SELECT n.machine, MAX(a.last_seen) FROM node_machines n
+                 *conn.execute("""SELECT mc.name, MAX(a.last_seen) FROM node_machines n
+                                  JOIN machines mc ON mc.id = n.machine_id
                                   JOIN tokens t ON t.id = n.token_id JOIN agents a ON a.name = t.name
-                                  GROUP BY n.machine""")]:
+                                  GROUP BY mc.name""")]:
         heard[m] = max(heard.get(m, 0.0), t or 0.0)
     since = db.now() - STALE_DAYS * 86400
     ordered = sorted(online, key=lambda m: -heard.get(m, db.now())) + sorted(

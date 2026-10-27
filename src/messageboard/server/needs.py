@@ -314,8 +314,9 @@ def online_machines(conn) -> set[str]:
     own name; a machine with none of these isn't online."""
     since = db.now() - OFFLINE
     out = set(streaming())
-    out.update(r[0] for r in conn.execute("""SELECT n.machine FROM node_machines n JOIN tokens t ON t.id = n.token_id
-                                            JOIN agents a ON a.name = t.name WHERE a.last_seen > ?""", (since,)))
+    out.update(r[0] for r in conn.execute("""SELECT mc.name FROM node_machines n JOIN machines mc ON mc.id = n.machine_id
+                                            JOIN tokens t ON t.id = n.token_id JOIN agents a ON a.name = t.name
+                                            WHERE a.last_seen > ?""", (since,)))
     out.update(r[0] for r in conn.execute("SELECT prefix FROM needs_sources WHERE updated_at > ?", (since,)))
     return out
 

@@ -5,7 +5,7 @@ made, and opens to the same value; neither it nor the code is in any job."""
 
 import json
 
-from messageboard.server import db
+from messageboard.server import db, names
 from tests import sealing
 from tests.fake_vault_node import Node
 from tests.test_board import env  # noqa: F401  (env is a fixture)
@@ -20,8 +20,8 @@ def test_the_node_and_core_sign_an_account_in_together(env):  # noqa: F811
     c = env["client"]
     conn = db.connect(env["data"] / "board.db")
     node = Node(env["app"], env["mac"])
-    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                 "VALUES ('studio', ?, 'mac', 0, ?)", (node.public, node.public))
+    conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                 "VALUES (?, ?, 'mac', 0, ?)", (names.machine_number(conn, "studio"), node.public, node.public))
     conn.commit()
     app = app_token(env["data"], "james", "iphone")
 
@@ -77,8 +77,8 @@ def test_a_sign_in_that_waits_finishes_once_the_page_says_yes(env):  # noqa: F81
     c = env["client"]
     conn = db.connect(env["data"] / "board.db")
     node = Node(env["app"], env["mac"])
-    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
-                 "VALUES ('studio', ?, 'mac', 0, ?)", (node.public, node.public))
+    conn.execute("INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key) "
+                 "VALUES (?, ?, 'mac', 0, ?)", (names.machine_number(conn, "studio"), node.public, node.public))
     conn.commit()
     app = app_token(env["data"], "james", "iphone")
     gh = json.dumps({"kind": "env", "vars": {"GH_TOKEN": "gho_" + "g" * 36}})

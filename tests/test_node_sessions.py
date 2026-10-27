@@ -683,8 +683,8 @@ NIXOS_KEY = "bml4b3Mtc2VhbGluZy1rZXktMzItYnl0ZXMtbG9uZyE="    # 32 bytes, base64
 
 
 def approved_key(conn, machine="nixos", key=NIXOS_KEY):
-    conn.execute("""INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key)
-                    VALUES (?, ?, ?, 0, ?)""", (machine, key, machine, key))
+    conn.execute("""INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key)
+                    VALUES (?, ?, ?, 0, ?)""", (names.machine_number(conn, machine), key, machine, key))
 
 
 def jobs(conn) -> list[dict]:

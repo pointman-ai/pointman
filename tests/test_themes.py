@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from messageboard.server import db, stream, themes
+from messageboard.server import db, names, stream, themes
 
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
@@ -152,11 +152,12 @@ def test_a_file_that_isnt_a_theme_is_a_400_naming_the_problem(env, builtins):  #
 
 def bind(conn, token_name: str, machine: str, approved_by: str | None):
     token_id = conn.execute("SELECT id FROM tokens WHERE name = ?", (token_name,)).fetchone()[0]
-    conn.execute("INSERT INTO node_machines (token_id, machine, bound_at) VALUES (?, ?, ?)",
-                 (token_id, machine, time.time()))
-    conn.execute("""INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key, approved_by,
+    n = names.machine_number(conn, machine)
+    conn.execute("INSERT INTO node_machines (token_id, machine_id, bound_at) VALUES (?, ?, ?)",
+                 (token_id, n, time.time()))
+    conn.execute("""INSERT INTO machine_keys (machine_id, public_key, token_name, updated_at, approved_key, approved_by,
                                               approved_token_name)
-                    VALUES (?, 'k', ?, ?, 'k', ?, ?)""", (machine, token_name, time.time(), approved_by, token_name))
+                    VALUES (?, 'k', ?, ?, 'k', ?, ?)""", (n, token_name, time.time(), approved_by, token_name))
 
 
 def test_a_node_keeps_the_themes_of_who_approved_its_machine(env, builtins):  # noqa: F811
@@ -223,7 +224,8 @@ def test_only_the_token_that_sent_a_machines_key_speaks_for_its_person(env, buil
     conn = db.connect(env["data"] / "board.db")
     bind(conn, "mac", "studio", "james")
     token_id = conn.execute("SELECT id FROM tokens WHERE name = 'intruder'").fetchone()[0]
-    conn.execute("INSERT INTO node_machines (token_id, machine, bound_at) VALUES (?, 'studio', ?)", (token_id, time.time()))
+    conn.execute("INSERT INTO node_machines (token_id, machine_id, bound_at) VALUES (?, ?, ?)",
+                 (token_id, names.machine_number(conn, "studio"), time.time()))
     assert put(c, james, "mine", 0, MINE).status_code == 200
     for method, path, body in (("GET", "/v1/node/themes", None),
                                ("PUT", "/v1/node/themes/ours", {"version": 1, "toml": MINE.replace('"mine"', '"ours"')}),
@@ -383,7 +385,7 @@ def test_a_key_sent_with_another_token_needs_approving_again(env, builtins):  # 
     send(mac, key)
     with db.transaction(conn):
         vault.reject(conn, "studio")
-    assert conn.execute("SELECT token_name FROM machine_keys WHERE machine = 'studio'").fetchone()[0] == "intruder"
+    assert conn.execute("SELECT token_name FROM machine_keys WHERE machine_id = (SELECT id FROM machines WHERE name = 'studio')").fetchone()[0] == "intruder"
 
 
 def test_the_old_column_goes(env, builtins):  # noqa: F811

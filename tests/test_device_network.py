@@ -456,7 +456,7 @@ def test_a_machine_registers_its_key_and_waits_and_its_owner_gets_a_push(core, m
                        "kind": "machine", "state": "waiting", "approved_by": None, "roots_on": []}]
     # on the node's own token, so core knows which node's key it is
     kept = rows(core, "SELECT token_id, kind FROM devices WHERE fingerprint = ?", (m.fp,))[0]
-    bound = rows(core, "SELECT token_id FROM node_machines WHERE machine = 'studio'")[0]["token_id"]
+    bound = rows(core, "SELECT token_id FROM node_machines WHERE machine_id = (SELECT id FROM machines WHERE name = 'studio')")[0]["token_id"]
     assert (kept["token_id"], kept["kind"]) == (bound, "machine")
     james_id = rows(core, "SELECT id FROM members WHERE handle = 'james'")[0]["id"]
     assert [(s["title"], s["data"], s["member_id"]) for s in sent] == [("Let studio in?", {"device": m.id}, james_id)]

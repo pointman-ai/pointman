@@ -432,9 +432,9 @@ def test_b_cant_approve_as_machines_key_through_api(walls, a_machine):
     c = walls["c"]
     made(c.put("/api/agent/machine-key", headers=walls["anode"],
                json={"machine": "alpha-mac", "public_key": sealing.public_key(sealing.new_key())}))
-    before = sql(walls, "SELECT approved_key FROM machine_keys WHERE machine = 'alpha-mac'")[0]["approved_key"]
+    before = sql(walls, "SELECT approved_key FROM machine_keys WHERE machine_id = (SELECT id FROM machines WHERE name = 'alpha-mac')")[0]["approved_key"]
     c.post("/api/machines/approve", headers=walls["bea"], json={"machine": "alpha-mac"})
-    assert sql(walls, "SELECT approved_key FROM machine_keys WHERE machine = 'alpha-mac'")[0]["approved_key"] == before
+    assert sql(walls, "SELECT approved_key FROM machine_keys WHERE machine_id = (SELECT id FROM machines WHERE name = 'alpha-mac')")[0]["approved_key"] == before
 
 
 @gap("writes", "POST /api/dms opens a DM with A's person (and B's posts in it reach their inbox)",
@@ -1198,8 +1198,9 @@ def a_trace(walls, a_thread):
     from tests.fake_waker import open_run
 
     for token, machine in (("anode", "alpha-mac"), ("bnode", "bravo-mac")):
-        sql(walls, "INSERT INTO node_machines (token_id, machine, bound_at) SELECT id, ?, ? FROM tokens WHERE name = ?",
-            (machine, time.time(), token))
+        sql(walls, "INSERT INTO machines (name, created_at) VALUES (?, 0) ON CONFLICT (name) DO NOTHING", (machine,))
+        sql(walls, "INSERT INTO node_machines (token_id, machine_id, bound_at) SELECT t.id, mc.id, ? FROM tokens t, "
+                   "machines mc WHERE t.name = ? AND mc.name = ?", (time.time(), token, machine))
     rid = open_run(walls["data"], "axel", a_thread["n"])
     sql(walls, "INSERT INTO machines (name, created_at) VALUES ('alpha-mac', 0) "
         "ON CONFLICT (name) DO NOTHING")   # as core makes it, the first time
