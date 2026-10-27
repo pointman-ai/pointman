@@ -48,21 +48,21 @@ def test_agents_plan_and_track_work_through_the_tools(env):
     me = member(env, "scene")
     v1 = line(call(c, scene, "list_milestones", project="MB")[0], "id")
 
-    text, err = call(c, scene, "create_epic", project="MB", title="Projects in core", owner=me)
+    text, err = call(c, scene, "create_epic", project="MB", title="Projects in core", owner_id=me)
     assert not err and line(text, "ref") == "MB-1" and line(text, "title") == "Projects in core", text
     assert line(text, "owner") == f"@scene ({me})"
     epic = line(text, "id")
-    text, err = call(c, scene, "create_task", project="MB", title="Syntax spec", owner=me,
+    text, err = call(c, scene, "create_task", project="MB", title="Syntax spec", owner_id=me,
                      milestone=v1, start="2026-10-14", deadline="2026-10-20", why="sponsor slot")
     assert not err and line(text, "ref") == "MB-2", text
     assert (line(text, "start"), line(text, "deadline"), line(text, "why")) == ("2026-10-14", "2026-10-20",
                                                                                  "sponsor slot")
     spec = line(text, "id")
-    text, err = call(c, scene, "create_task", project="MB", title="Core model", kind="bug", epic=epic,
-                     doers=[me], needs=[spec])
+    text, err = call(c, scene, "create_task", project="MB", title="Core model", kind="bug", epic_id=epic,
+                     doers_ids=[me], needs_ids=[spec])
     assert not err and line(text, "ref") == "MB-3" and line(text, "kind") == "bug", text
     assert line(text, "needs").startswith("MB-2 “Syntax spec”") and line(text, "attention") == "blocked"
-    text, err = call(c, scene, "create_task", project="MB", title="x", owner="mem_999")
+    text, err = call(c, scene, "create_task", project="MB", title="x", owner_id="mem_999")
     assert err and "no member mem_999" in text
 
     # its work: what's ready, and what waits (MB-3 needs MB-2)
@@ -156,7 +156,7 @@ def test_links_add_and_remove_change_some_of_an_items_links(env):
     them all, and the two together are refused."""
     c, james, scene = env["client"], env["james"], env["scene"]
     mb(c, env)
-    text, err = call(c, scene, "create_task", project="MB", title="Pages", owner=member(env, "scene"))
+    text, err = call(c, scene, "create_task", project="MB", title="Pages", owner_id=member(env, "scene"))
     assert not err and line(text, "ref") == "MB-1"
     links = lambda: task(c, james, "MB-1")["work"]["links"]  # noqa: E731
     patch = lambda body: c.patch(f"{BASE}/tasks/MB-1", json=body, headers=james)  # noqa: E731
@@ -180,7 +180,7 @@ def test_a_duplicate_names_its_original_as_it_closes(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     mb(c, env)
     for title in ("Archive boards", "Hide boards", "Old idea"):
-        assert not call(c, scene, "create_task", project="MB", title=title, owner=member(env, "scene"))[1]
+        assert not call(c, scene, "create_task", project="MB", title=title, owner_id=member(env, "scene"))[1]
     item = lambda ref: task(c, james, ref)  # noqa: E731
     close = lambda ref, **body: c.post(f"{BASE}/tasks/{ref}:transition", json=body, headers=james)  # noqa: E731
     # a duplicate with no original is refused, and nothing moves
@@ -193,7 +193,7 @@ def test_a_duplicate_names_its_original_as_it_closes(env):
     assert not err, text
     it = item("MB-2")
     assert (it["work"]["state"]["category"], it["work"]["outcome"], it["duplicateOf"]) == (
-        "CATEGORY_DROPPED", "OUTCOME_DUPLICATE", item("MB-1")["id"]), it
+        "CATEGORY_DROPPED", "OUTCOME_DUPLICATE", {"id": item("MB-1")["id"], "name": "MB-1"}), it
     # not needed: no original
     r = close("MB-3", to="dropped", outcome="OUTCOME_NOT_PLANNED")
     assert r.status_code == 200 and item("MB-3")["work"]["outcome"] == "OUTCOME_NOT_PLANNED"

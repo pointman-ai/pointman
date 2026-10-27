@@ -9,7 +9,7 @@ from tests.fake_ext_node import publish
 from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 from tests.test_typed_mcp import line
-from tests.test_v1 import app_token
+from tests.test_v1 import app_token, machine_ref
 
 SHA = "a" * 64
 WS = "/v1/workspaces/ws_1"
@@ -172,6 +172,7 @@ def test_what_a_split_needs(farm):
                         ({"file": "messageboard://asset/5", "frames": "1-50", "output": "/x"}, "leave out output")):
         text, err = call(c, scene, "create_job", kind="blender.render", split=True, params={"extension": params})
         assert err and why in text, text
+    machine_ref(farm, "nixos")   # (core knows a machine before a job names it: TYPES-19)
     text, err = call(c, scene, "create_job", kind="blender.render", split=True, machine="nixos",
                      params={"extension": {"file": "messageboard://asset/5", "frames": "1-50"}})
     assert err and "leave out job.machine" in text, text
