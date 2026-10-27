@@ -222,6 +222,9 @@ def test_words_are_for_the_agents_person_and_the_owners(core):
         "Bash", "Read", "Grep", "Task", "Read", "mcp__pointman__create_post"]
     view = ok(core["c"].get(f"{WS}/trace", headers=core["lee"], params={"thread": f"thr_{core['a']}"}))["trace"]["view"]
     assert not any("input" in s or "output" in s for s in view["spans"])
+    assert all(s["withheld"] for s in view["spans"])            # every span says so (traceapps, [23543])
+    mine = ok(core["c"].get(f"{WS}/trace", headers=core["rose"], params={"thread": f"thr_{core['a']}"}))["trace"]["view"]
+    assert not any(s.get("withheld") for s in mine["spans"])     # @scene's person reads its words
     assert {s["name"]: s.get("detail", "") for s in view["spans"] if s["kind"] in ("KIND_TOOL", "KIND_TASK")} == {
         "Bash": "", "Read": "", "Grep": "", "Sub-agent": ""}        # the tools, none of their inputs
 

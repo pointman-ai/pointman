@@ -475,8 +475,11 @@ class Waterfall:
         and their run keeps them."""
         runs = sorted(((t, t.span(self.thread)) for t in self.turns.values()), key=lambda x: (x[1]["start_ms"], x[0].id))
         agents: dict[str, list[dict]] = {}
+        withheld: set[str] = set()      # agents whose runs' words are kept from this reader (the same for all theirs)
         for t, run in runs:
             agents.setdefault(t.handle, []).append(run)
+            if not t.run.texts:
+                withheld.add(t.handle)
         out = []
         for handle, rs in agents.items():
             models = Counter(r["model"] for r in rs if r.get("model"))
@@ -489,9 +492,11 @@ class Waterfall:
                         "start_ms": min(r["start_ms"] for r in rs),
                         "end_ms": None if running else max(r["end_ms"] for r in rs),
                         "cost_usd": round(sum(costs), 4) if costs else None,
-                        "state": "running" if running else "ok"})
+                        "state": "running" if running else "ok", **({"withheld": True} if handle in withheld else {})})
         for t, run in runs:
             run["agent"] = t.handle
+            if not t.run.texts:
+                run["withheld"] = True
             if texts and t.run.texts and t.prompt:
                 run["input"] = t.prompt
             out.append(run)
@@ -507,6 +512,8 @@ class Waterfall:
                     s["parent"] = t.id
                 if texts and t.run.texts:
                     s["input"], s["output"] = (t.texts.get(sid) or [None, None])
+                elif not t.run.texts:
+                    s["withheld"] = True
                 out.append(s)
         return out
 

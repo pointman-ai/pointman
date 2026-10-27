@@ -350,6 +350,7 @@ def view_pb(v: dict, ids: dict[str, int]) -> waterfall_pb2.WaterfallView:
         for f in ("input", "output"):
             if s.get(f):
                 setattr(span, f, s[f][:model.CUT])
+        span.withheld = bool(s.get("withheld"))     # its run's words kept from this reader: only its shape
         if s.get("agent"):
             if s["agent"] in ids:
                 span.agent.id.value = encode("member", ids[s["agent"]])
