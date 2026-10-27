@@ -4,16 +4,20 @@
 //! values), its input and its timeout. This node:
 //!
 //! 1. opens its secrets first, from the job's own route (`GET /v1/node/jobs/{id}/secrets`), which checks again that the
-//!    robot is granted each one now and gives this machine's seals of them. One refused and the script never starts;
-//! 2. runs it with `bash` or `python3` from the node's PATH, from an empty folder made for it, with only PATH (the
+//!    robot is granted each one now and gives this machine's seals of them. One refused, or under 6 bytes (too short to
+//!    mask), and the script never starts;
+//! 2. runs it with `bash` or `python3 -I` from the node's PATH, from an empty folder made for it, with only PATH (the
 //!    node's), HOME and POINTMAN_STATE_DIR (the workflow's folder, kept between runs), LANG, TZ=UTC, POINTMAN_WORKFLOW,
-//!    POINTMAN_RUN and each secret as a variable of its name; its input as JSON on stdin;
-//! 3. in a process group of its own, ended (SIGTERM, then SIGKILL 5 s later) at its timeout, when the job is cancelled,
-//!    and once it exits, so nothing it started outlives the step;
+//!    POINTMAN_RUN and each secret as a variable of its name (never one that changes how its shell starts); its input
+//!    as JSON on stdin;
+//! 3. in a process group of its own, ended (SIGTERM, then SIGKILL 5 s later if it's still there) at its timeout, when
+//!    the job is cancelled, and once it exits, and SIGKILLed when the node stops, so nothing it started outlives the
+//!    step or the node;
 //! 4. masks each secret's value, and its JSON-escaped forms, in stdout and stderr before anything leaves the node, and
 //!    answers stdout as `answer` (a JSON object) or `text`, stderr's last 4 KB and the exit code.
 //!
-//! It isn't a sandbox (FLOW-38): the script runs as the node's user. A value is never logged.
+//! It isn't a sandbox (FLOW-38): the script has the node's power on this machine, running as the node's user, able to
+//! read the node's own files, its token included. A value is never logged.
 
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -24,7 +28,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
@@ -54,12 +58,17 @@ const STDERR_TAIL: usize = 4096;
 const MAX_SCRIPT: usize = 48 * 1024;
 const MAX_SECRETS: usize = 20;
 const MAX_MINUTES: u32 = 24 * 60;
-/// SIGTERM to the group, then SIGKILL this long after.
+/// SIGTERM to the group, then SIGKILL this long after, if it's still there.
 const KILL_AFTER: Duration = Duration::from_secs(5);
+/// How often a group told to end is looked at, until it's gone or that SIGKILL.
+const LOOK_EVERY: Duration = Duration::from_millis(50);
 /// How long its pipes may stay open once it's gone (something escaped its group): then it's what it gave.
 const GRACE: Duration = Duration::from_secs(1);
 /// What a secret's value becomes.
 const MASK: &[u8] = b"***";
+/// A shorter value is refused: masking "1" would make `{"days": 1}` into `{"days": ***}`, and tell a script that echoes
+/// its input whether a guess is right.
+const MIN_SECRET: usize = 6;
 /// `text`'s most as JSON, so the job's report fits the stream's 1 MB frame: only stdout of control characters (six
 /// bytes each in JSON) comes near it.
 const MAX_TEXT_JSON: usize = 640 * 1024;
@@ -82,11 +91,19 @@ pub fn state_root() -> PathBuf {
 
 pub struct RunSteps {
     opts: Options,
+    live: Live,
 }
+
+/// The process groups of the steps running now, and of ended ones not gone yet: SIGKILLed when the node stops
+/// ([`RunSteps::stop`]), since nothing else would end them then (the SIGKILL threads die with the node, and systemd's
+/// KillMode=process leaves a group alive).
+type Live = Arc<Mutex<HashSet<libc::pid_t>>>;
 
 /// A job checked and ready to run: nothing on disk yet.
 struct Step {
     shell: PathBuf,
+    /// Before the script's path: python3's -I (no PYTHON* variables, no user site-packages, not the script's folder).
+    flags: &'static [&'static str],
     /// The script file's extension.
     ext: &'static str,
     state: PathBuf,
@@ -112,7 +129,13 @@ type Secrets = Vec<(String, Zeroizing<String>)>;
 
 impl RunSteps {
     pub fn new(opts: Options) -> Arc<RunSteps> {
-        Arc::new(RunSteps { opts })
+        Arc::new(RunSteps { opts, live: Live::default() })
+    }
+
+    /// The node is stopping: every step's group is SIGKILLed now, so no script outlives it. How many there were.
+    pub fn stop(&self) -> usize {
+        let groups: Vec<libc::pid_t> = self.live.lock().unwrap().drain().collect();
+        groups.into_iter().filter(|&g| signal(g, libc::SIGKILL)).count()
     }
 
     pub async fn perform(&self, cmd: &Command) -> Outcome {
@@ -135,7 +158,7 @@ impl RunSteps {
         let mut env = step.env.clone();
         env.extend(secrets.iter().map(|(name, v)| (name.clone(), OsString::from(v.as_str()))));
         drop(secrets);
-        let ran = match execute(cmd.id, &p.script, &step, env, margin).await {
+        let ran = match execute(cmd.id, &p.script, &step, env, margin, &self.live).await {
             Ok(ran) => ran,
             Err(why) => return failed(why),
         };
@@ -145,16 +168,18 @@ impl RunSteps {
     /// The job's params checked (each before it's used: the workflow's id before it's a path), and what it runs with.
     fn step(&self, cmd: &Command, p: &WorkflowRunParams) -> Result<Step, String> {
         let m = &self.opts.machine;
-        if let Some(other) = cmd.machine.as_deref().filter(|x| x != m) {
-            return Err(format!("this is for machine {other}; this node is on {m}"));
+        match cmd.machine.as_deref() {
+            Some(x) if x == m => {}
+            Some(other) => return Err(format!("this is for machine {other}; this node is on {m}")),
+            None => return Err(format!("it names no machine; a run step runs only on the one it names ({m} here)")),
         }
         let workflow = p.workflow.value.as_str();
         if !numbered(workflow, "flow_") {
             return Err(format!("{workflow:?} isn't a workflow's id"));
         }
-        let (name, ext) = match p.shell.as_known() {
-            Some(Shell::SHELL_BASH) => ("bash", "sh"),
-            Some(Shell::SHELL_PYTHON3) => ("python3", "py"),
+        let (name, flags, ext): (_, &[&str], _) = match p.shell.as_known() {
+            Some(Shell::SHELL_BASH) => ("bash", &[], "sh"),
+            Some(Shell::SHELL_PYTHON3) => ("python3", &["-I"], "py"),
             _ => return Err("its shell is bash or python3".into()),
         };
         if p.script.is_empty() || p.script.len() > MAX_SCRIPT {
@@ -170,7 +195,9 @@ impl RunSteps {
         for n in &p.secrets {
             if !env_name(n) || reserved(n) {
                 return Err(format!(
-                    "{n:?} can't be a secret here: A-Z, 0-9 and _, and never PATH, HOME, LANG, TZ or POINTMAN_*"
+                    "{n:?} can't be a secret here: A-Z, 0-9 and _, and never PATH, HOME, LANG, TZ, POINTMAN_* or one \
+                     that changes how bash or python3 starts (BASH_ENV, ENV, SHELLOPTS, BASHOPTS, PS4, PYTHON*, LD_*, \
+                     DYLD_*)"
                 ));
             }
             if !seen.insert(n) {
@@ -196,7 +223,7 @@ impl RunSteps {
             _ => "{}".to_string(),
         };
         let timeout = self.opts.timeout.unwrap_or(Duration::from_secs(u64::from(p.timeout_minutes) * 60));
-        Ok(Step { shell, ext, state, env, input, timeout })
+        Ok(Step { shell, flags, ext, state, env, input, timeout })
     }
 
     /// Each secret the step names, opened here, in its order: core's route says which seal of each is this machine's,
@@ -233,8 +260,15 @@ impl RunSteps {
             let payload = Zeroizing::new(
                 pointman_vault::unseal(sealed, &key, id).map_err(|e| format!("{name} won't open on {m}: {e}"))?,
             );
-            let value = crate::mcp_records::value_of(name, &payload).map_err(|e| format!("its secret {name}: {e}"))?;
-            out.push((name.clone(), Zeroizing::new(value)));
+            let value = Zeroizing::new(
+                crate::mcp_records::value_of(name, &payload).map_err(|e| format!("its secret {name}: {e}"))?,
+            );
+            if value.len() < MIN_SECRET {
+                return Err(format!(
+                    "its secret {name}: it's under {MIN_SECRET} bytes, too short to mask in what the script prints"
+                ));
+            }
+            out.push((name.clone(), value));
         }
         Ok(out)
     }
@@ -253,9 +287,11 @@ fn env_name(n: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-/// The node's own names in a step's environment.
+/// The node's own names in a step's environment, and those that change how bash or python3 starts: a file it reads
+/// first, its options, its trace prompt (run as it expands), python3's own and the libraries the loader takes.
 fn reserved(n: &str) -> bool {
-    ["PATH", "HOME", "LANG", "TZ"].contains(&n) || n.starts_with("POINTMAN_")
+    ["PATH", "HOME", "LANG", "TZ", "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS4"].contains(&n)
+        || ["POINTMAN_", "PYTHON", "LD_", "DYLD_"].iter().any(|p| n.starts_with(p))
 }
 
 /// `program` in one of PATH's folders (only absolute ones), as a shell finds it.
@@ -307,26 +343,47 @@ impl Drop for Scratch {
 }
 
 /// The script's process group: ended once (SIGTERM to all of it, then SIGKILL [`KILL_AFTER`] later to what's left),
-/// whenever the step ends: at its timeout, after it exits, or when the job is cancelled and this is dropped.
+/// whenever the step ends: at its timeout, after it exits, or when the job is cancelled and this is dropped. In
+/// [`Live`] until it's gone.
 struct Group {
     pgid: libc::pid_t,
     ended: bool,
+    live: Live,
 }
 
 impl Group {
+    fn new(pgid: libc::pid_t, live: &Live) -> Group {
+        if pgid > 1 {
+            live.lock().unwrap().insert(pgid);
+        }
+        Group { pgid, ended: false, live: live.clone() }
+    }
+
     fn end(&mut self) {
         if std::mem::replace(&mut self.ended, true) {
             return;
         }
-        let pgid = self.pgid;
+        let (pgid, live) = (self.pgid, self.live.clone());
         if !signal(pgid, libc::SIGTERM) {
+            live.lock().unwrap().remove(&pgid);
             return; // nothing's left in it
         }
-        std::thread::spawn(move || {
-            std::thread::sleep(KILL_AFTER);
-            signal(pgid, libc::SIGKILL);
-        });
+        std::thread::spawn(move || finish(pgid, &live, KILL_AFTER));
     }
+}
+
+/// SIGKILL to a group told to end, `after` later, only if it's still there: once it's gone, its id can be another
+/// process's. Then it's out of `live`. True when it had to be killed.
+fn finish(pgid: libc::pid_t, live: &Live, after: Duration) -> bool {
+    let until = std::time::Instant::now() + after;
+    let mut there = signal(pgid, 0);
+    while there && std::time::Instant::now() < until {
+        std::thread::sleep(LOOK_EVERY.min(until.saturating_duration_since(std::time::Instant::now())));
+        there = signal(pgid, 0);
+    }
+    let killed = there && signal(pgid, libc::SIGKILL);
+    live.lock().unwrap().remove(&pgid);
+    killed
 }
 
 impl Drop for Group {
@@ -335,7 +392,7 @@ impl Drop for Group {
     }
 }
 
-/// True when the group had anyone to signal.
+/// True when the group had anyone to signal (0: only whether it's there).
 fn signal(pgid: libc::pid_t, sig: libc::c_int) -> bool {
     pgid > 1 && unsafe { libc::kill(-pgid, sig) } == 0
 }
@@ -383,11 +440,13 @@ async fn execute(
     step: &Step,
     env: Vec<(String, OsString)>,
     margin: usize,
+    live: &Live,
 ) -> Result<Ran, String> {
     private_dir(&step.state)?;
     let scratch = Scratch::new(job, script, step.ext)?;
     let mut c = std::process::Command::new(&step.shell);
-    c.arg(&scratch.script)
+    c.args(step.flags)
+        .arg(&scratch.script)
         .current_dir(&scratch.work)
         .env_clear()
         .envs(env)
@@ -398,7 +457,7 @@ async fn execute(
     let mut child =
         tokio::process::Command::from(c).spawn().map_err(|e| format!("{} didn't start: {e}", step.shell.display()))?;
     // dropped before `scratch`: the group is told to end before its folder goes
-    let mut group = Group { pgid: child.id().map_or(0, |id| id as libc::pid_t), ended: false };
+    let mut group = Group::new(child.id().map_or(0, |id| id as libc::pid_t), live);
     if let Some(mut stdin) = child.stdin.take() {
         let input = step.input.clone().into_bytes();
         // then closed; a script that never reads it ends the write when it ends
@@ -592,8 +651,6 @@ fn took(d: Duration) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
     use super::*;
 
     const USER: &str = "sa-user.7";
@@ -845,6 +902,15 @@ print(json.dumps(v), file=sys.stderr)
             out.message
         );
         assert!(!out.message.contains(USER) && !f.state().join("started").exists());
+        // nor with a value under 6 bytes: masking it would mangle what it prints, and tell a guess
+        let f = fixture("short", None);
+        f.core(200, json!({"secrets": [f.seal(41, "MIXPANEL_SA_USER", USER), f.seal(42, "MIXPANEL_DAYS", "30")]}));
+        let out = f.steps.perform(&job(1, "bash", touch, &["MIXPANEL_SA_USER", "MIXPANEL_DAYS"], json!({}))).await;
+        assert_eq!(
+            (out.status, out.message.as_str()),
+            ("failed", "its secret MIXPANEL_DAYS: it's under 6 bytes, too short to mask in what the script prints")
+        );
+        assert!(!f.state().join("started").exists());
     }
 
     /// No secrets named, no call to core: a stream that's down changes nothing.
@@ -877,10 +943,13 @@ print(json.dumps(v), file=sys.stderr)
     #[tokio::test]
     async fn python3_runs_it_too() {
         let f = fixture("python", None);
-        let script = "import json, sys\ni = json.load(sys.stdin)\nprint(json.dumps({'days': i['days'] * 2}))\n";
+        let script = "import json, sys\ni = json.load(sys.stdin)\n\
+                      print(json.dumps({'days': i['days'] * 2, 'isolated': sys.flags.isolated, 'path0': sys.path[0]}))\n";
         let out = f.steps.perform(&job(1, "python3", script, &[], json!({"days": 30}))).await;
         assert_eq!(out.status, "done", "{}", out.message);
-        assert_eq!(out.result.unwrap()["answer"], json!({"days": 60}));
+        let a = &out.result.unwrap()["answer"];
+        assert_eq!((&a["days"], &a["isolated"]), (&json!(60), &json!(1)), "run with -I");
+        assert!(!a["path0"].as_str().unwrap().ends_with("work"), "not its folder on sys.path: {a}");
     }
 
     /// Over 256 KB of stdout fails it, with its first 256 KB as text; the rest is read and dropped, so it never blocks.
@@ -912,6 +981,14 @@ print(json.dumps(v), file=sys.stderr)
         assert_eq!((r["timed_out"].clone(), r.get("code")), (json!(true), None));
         let child: libc::pid_t = r["text"].as_str().unwrap().trim().parse().unwrap();
         assert!(gone(child).await, "its child {child} is gone too");
+        // gone at the SIGTERM: no SIGKILL waits for it
+        for _ in 0..40 {
+            if f.steps.live.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(f.steps.live.lock().unwrap().is_empty());
     }
 
     /// One that ignores SIGTERM gets SIGKILL 5 s later, with its children.
@@ -949,6 +1026,53 @@ print(json.dumps(v), file=sys.stderr)
         assert!(!Path::new(cwd).exists(), "its folder is gone");
     }
 
+    /// The node stopping SIGKILLs every step's group at once, one that ignores SIGTERM too: its 5 s thread would die with
+    /// the node, and systemd's KillMode=process leaves a group alive.
+    #[tokio::test]
+    async fn nothing_outlives_a_node_stop() {
+        let f = fixture("stop", None);
+        let steps = f.steps.clone();
+        let script = r#"trap '' TERM; sleep 30 & echo "$!" > "$HOME/started"; sleep 30"#;
+        let task = tokio::spawn(async move { steps.perform(&bash(script)).await });
+        let started = f.state().join("started");
+        for _ in 0..100 {
+            if std::fs::read_to_string(&started).is_ok_and(|s| s.ends_with('\n')) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let child: libc::pid_t = std::fs::read_to_string(&started).unwrap().trim().parse().unwrap();
+        let t = Instant::now();
+        assert_eq!(f.steps.stop(), 1);
+        let out = task.await.unwrap();
+        assert_eq!((out.status, out.message.as_str()), ("failed", "exit 137"));
+        assert!(gone(child).await, "its child {child} is gone");
+        assert!(t.elapsed() < KILL_AFTER, "at once, not after {KILL_AFTER:?}: {:?}", t.elapsed());
+        assert!(f.steps.live.lock().unwrap().is_empty());
+        assert_eq!(f.steps.stop(), 0);
+    }
+
+    /// The SIGKILL after a SIGTERM goes only to a group that's still there: a gone one's id can be another's.
+    #[test]
+    fn the_later_sigkill_is_only_for_a_group_still_there() {
+        let live = Live::default();
+        let mut gone_one = std::process::Command::new("true").process_group(0).spawn().unwrap();
+        let pgid = gone_one.id() as libc::pid_t;
+        gone_one.wait().unwrap();
+        live.lock().unwrap().insert(pgid);
+        let t = std::time::Instant::now();
+        assert!(!finish(pgid, &live, Duration::from_secs(5)), "not killed");
+        assert!(t.elapsed() < Duration::from_secs(1) && live.lock().unwrap().is_empty(), "{:?}", t.elapsed());
+        // one that ignores SIGTERM is killed when its time's up
+        let mut stays =
+            std::process::Command::new("sh").args(["-c", "trap '' TERM; sleep 30"]).process_group(0).spawn().unwrap();
+        let pgid = stays.id() as libc::pid_t;
+        live.lock().unwrap().insert(pgid);
+        assert!(finish(pgid, &live, Duration::from_millis(200)));
+        assert_eq!(stays.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert!(live.lock().unwrap().is_empty());
+    }
+
     /// What isn't a step's is refused before anything is made or fetched.
     #[tokio::test]
     async fn refused_before_anything() {
@@ -960,7 +1084,26 @@ print(json.dumps(v), file=sys.stderr)
         assert_eq!(f.steps.perform(&bad).await.status, "failed");
         let elsewhere = Command { machine: Some("nixos".into()), ..bash("true") };
         assert_eq!(f.steps.perform(&elsewhere).await.message, "this is for machine nixos; this node is on studio");
-        for name in ["PATH", "POINTMAN_TOKEN", "my.key"] {
+        let anywhere = Command { machine: None, ..bash("true") };
+        assert_eq!(
+            f.steps.perform(&anywhere).await.message,
+            "it names no machine; a run step runs only on the one it names (studio here)"
+        );
+        // the node's own, and what changes how bash or python3 starts
+        for name in [
+            "PATH",
+            "POINTMAN_TOKEN",
+            "my.key",
+            "BASH_ENV",
+            "ENV",
+            "SHELLOPTS",
+            "BASHOPTS",
+            "PS4",
+            "PYTHONPATH",
+            "PYTHONSTARTUP",
+            "LD_PRELOAD",
+            "DYLD_INSERT_LIBRARIES",
+        ] {
             let out = f.steps.perform(&job(1, "bash", "true", &[name], json!({}))).await;
             assert!(out.status == "failed" && out.message.starts_with(&format!("{name:?} can't be a secret")));
         }

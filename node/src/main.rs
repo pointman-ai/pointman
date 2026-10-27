@@ -1528,6 +1528,7 @@ async fn run(a: RunArgs) -> Result<()> {
         state_root: workflow_run::state_root(),
         timeout: None,
     });
+    let steps_stop = run_steps.clone();
     let ctx = jobs::Ctx {
         name: cfg.name.into(),
         stream: stream.clone(),
@@ -1581,6 +1582,11 @@ async fn run(a: RunArgs) -> Result<()> {
 
     stopped(stop).await;
     info!("stopping");
+    // no run step's script outlives the node (FLOW-37): core fails the step once it's back, never running it again
+    let ended = steps_stop.stop();
+    if ended > 0 {
+        info!("stopping: {ended} run step(s) killed");
+    }
     if let Some(x) = &extensions {
         // core hears its calls end while the stream's still up (VOICE-16)
         x.end_calls(Duration::from_secs(2)).await;
