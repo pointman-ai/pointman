@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from messageboard.extensions import manifest
-from messageboard.server import db, spawning, unheard, waking
+from messageboard.server import db, names, spawning, unheard, waking
 from tests.conftest import put_in_catalogue
 from tests.fake_ext_node import stream_node
 from tests.fake_waker import FakeNode
@@ -314,7 +314,7 @@ def test_clients_are_in_the_catalogue_and_each_node_says_which_it_has(env):  # n
     r = c.post("/v1/workspaces/ws_1/extensions/codex:install", json={}, headers=james)
     assert r.status_code == 200 and r.json()["scope"] == {"all": True}, r.text
     installs = lambda: [r[0] for r in conn.execute(  # noqa: E731
-        f"SELECT machine FROM requests WHERE kind = 'extension.install' AND {db.json_text('params', 'id')} = 'codex'")]
+        f"SELECT {names.machine_named('machine_id')} FROM requests WHERE kind = 'extension.install' AND {db.json_text('params', 'id')} = 'codex'")]
     with stream_node(c, mac, node="studio", machine="studio", kinds=KINDS, clients=have):
         pass
     assert installs() == []

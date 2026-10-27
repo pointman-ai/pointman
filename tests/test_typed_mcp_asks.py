@@ -12,7 +12,7 @@ from tests.test_typed_secrets import access, machines, stored
 
 def thread(env) -> int:
     c, james = env["client"], env["james"]
-    db.connect(env["data"] / "board.db").execute("UPDATE members SET wake_machine = 'studio' WHERE handle = 'scene'")
+    db.connect(env["data"] / "board.db").execute("WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('studio', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) UPDATE members SET wake_machine_id = (SELECT id FROM mc) WHERE handle = 'scene'")
     return c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
                   json={"title": "Loft", "body": "@scene relight the loft"}, headers=james).json()["id"]
 

@@ -2148,6 +2148,7 @@ CREATE TABLE IF NOT EXISTS workflow_cursor (
 CREATE INDEX IF NOT EXISTS workflow_runs_by ON workflow_runs(workflow_id, id);
 -- a graph's run (docs/dev/workflow-graph.md, section 6; FLOW-10): its machine (tokens, joins, loops, counts; NULL
 -- for a run v1's step runner takes), each wire it took and each node's outcome, as the canvas draws them
+-- (`machine` is the runner's state as JSON, not a computer: it stays text, with no mb_to_machines, TYPES-19)
 ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS machine text;
 -- the newest revision a person turned down (RejectWorkflow, FLOW-11): an agent's draft that no longer waits
 ALTER TABLE workflows ADD COLUMN IF NOT EXISTS rejected_revision bigint;

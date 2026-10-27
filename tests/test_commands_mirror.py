@@ -297,7 +297,7 @@ def test_add_list_upgrade_remove_and_the_catalogue(core, monkeypatch):  # noqa: 
     assert c.post("/v1/node/agent/heartbeat", json={"info": {"hostname": "studio"}}, headers=mac).status_code == 200
     out = said(run(core, "/add blender --nodes studio"))
     assert out.startswith("Adding **Blender** 0.1.1 on studio.") and "- studio: installing (job_" in out
-    assert rows(core, "SELECT machine FROM requests WHERE kind = 'extension.install'") == [{"machine": "studio"}]
+    assert rows(core, "SELECT (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE kind = 'extension.install'") == [{"machine": "studio"}]
     assert "kept to ==0.1.1" in said(run(core, "/add blender==0.1.1 --nodes studio"))
     assert "**Blender** · extension" in said(run(core, "/list"))
     assert "- studio: upgrading blender (job_" in said(run(core, "/upgrade blender --nodes studio"))

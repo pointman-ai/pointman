@@ -11,7 +11,7 @@ import threading
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import db, vault
+from messageboard.server import db, names, vault
 from messageboard.server.app import create_app
 from tests import sealing
 from tests.fake_vault_node import Node, Pump
@@ -181,7 +181,7 @@ def test_a_new_machine_waits_for_a_person_to_approve_its_key(board):
     c.post("/api/agent/sessions", headers=linux_token, json={"machine": "linux", "sessions": []})
     conn = db.connect(board["data"] / "board.db")
     editor_id = conn.execute("SELECT id FROM members WHERE handle = 'editor'").fetchone()[0]
-    conn.execute("UPDATE members SET machine = 'linux' WHERE id = ?", (editor_id,))
+    conn.execute(f"UPDATE members SET machine_id = {names.machine_number(conn, 'linux')} WHERE id = ?", (editor_id,))
     conn.commit()
     studio = board["node"]()
     studio.files["~/a/.env"] = ENV
@@ -222,7 +222,7 @@ def test_core_says_which_sealed_formats_each_machine_opens(board):
                  headers=board["mac"]).json() == {"old": old.public}   # without formats, bare keys
     conn = db.connect(board["data"] / "board.db")
     editor_id = conn.execute("SELECT id FROM members WHERE handle = 'editor'").fetchone()[0]
-    conn.execute("UPDATE members SET machine = 'old' WHERE id = ?", (editor_id,))
+    conn.execute(f"UPDATE members SET machine_id = {names.machine_number(conn, 'old')} WHERE id = ?", (editor_id,))
     conn.commit()
     studio.files["~/a/.env"] = ENV
     timer = threading.Timer(0.5, studio.poll)
@@ -397,7 +397,7 @@ def test_a_session_cant_point_a_share_at_another_machine(board):
     call(c, lying, "share_secret", path="~/a/.env", keys=["OPENAI_API_KEY"], to=["@editor"],
          thread_id=tid, wait_seconds=0)
     machines = [r[0] for r in db.connect(board["data"] / "board.db").execute(
-        "SELECT machine FROM requests WHERE kind = 'secret_read'")]
+        "SELECT (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE kind = 'secret_read'")]
     assert machines == ["studio"]
 
 

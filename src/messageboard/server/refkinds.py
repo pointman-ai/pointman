@@ -104,8 +104,8 @@ LOAD = {
                FROM requests WHERE id IN ({{}})""",
     "approval": """SELECT id, workspace_id, person_id, kind, summary, state, expires_at, ends_at FROM approvals
                    WHERE id IN ({})""",
-    "pane": """SELECT id, workspace_id, member_id, machine, extension, pane, title, closed_at FROM panes
-               WHERE id IN ({})""",
+    "pane": f"""SELECT id, workspace_id, member_id, {names.machine_named('machine_id')}, extension, pane, title,
+                closed_at FROM panes WHERE id IN ({{}})""",
     "terminal": """SELECT t.id, t.workspace_id, t.member_id, t.token_id, t.machine, t.kind, t.handle, t.folder,
                           t.closed_at, a.id AS agent FROM terminals t
                    LEFT JOIN members a ON a.handle = t.handle WHERE t.id IN ({})""",

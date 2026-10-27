@@ -12,7 +12,7 @@ from contextlib import contextmanager
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import agent_moves, board, db, mcp_tools, sessions
+from messageboard.server import agent_moves, board, db, mcp_tools, names, sessions
 from messageboard.server.admin import hash_token
 from messageboard.server.app import create_app
 from tests.fake_waker import open_run
@@ -655,9 +655,9 @@ def test_a_node_registers_only_the_agent_its_move_job_names(core):
 
     def job(by: int, status: str = "running", handle: str = "spark-triage", dry_run: bool = False) -> int:
         t = time.time()
-        return conn.execute("""INSERT INTO requests (kind, params, status, created_by, claimed_by, member_id, machine,
+        return conn.execute(f"""INSERT INTO requests (kind, params, status, created_by, claimed_by, member_id, machine_id,
                                workspace_id, created_at, updated_at)
-                               VALUES ('agents.move', ?, ?, 'x', 'mac', ?, 'studio', 1, ?, ?) RETURNING id""",
+                               VALUES ('agents.move', ?, ?, 'x', 'mac', ?, {names.machine_number(conn, 'studio')}, 1, ?, ?) RETURNING id""",
                             (db.dumps({"handle": handle, "session_id": "S-spark", "folder": "/Users/j/spark",
                                        "dry_run": dry_run}), status, by, t, t)).fetchone()[0]
 

@@ -9,6 +9,7 @@ from pathlib import Path
 from pointman.v1 import options_pb2
 
 from messageboard.server.mcp_tools import HAND_WRITTEN
+from messageboard.server import names
 from messageboard.typed.doors import descriptors, doors, snake
 from messageboard.typed.routes import all_impls, message
 from tests.test_board import call, env, mcp  # noqa: F401  (a fixture)
@@ -247,7 +248,7 @@ def test_what_a_tool_call_leaves_behind(env):  # noqa: F811
         assert not out.get("isError"), out
         assert doing() == "posting"
         post = int(line(out["content"][0]["text"], "id").split("_")[1])
-        assert conn.execute("SELECT machine FROM messages WHERE id = ?", (post,)).fetchone()[0] == "RTX box"
+        assert conn.execute(f"SELECT {names.machine_named('machine_id')} FROM messages WHERE id = ?", (post,)).fetchone()[0] == "RTX box"
     finally:
         conn.close()
 

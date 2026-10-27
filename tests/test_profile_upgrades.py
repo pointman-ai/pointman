@@ -241,7 +241,7 @@ def test_a_new_required_dependency_is_installed_where_the_profile_is(world):
     got = allow(w, a).json()["approval"]
     assert [x["status"] for x in got["calls"]] == [200, 200]
     jobs = [(json.loads(r[0])["id"], r[1]) for r in db.connect(w.data / "board.db").execute(
-        "SELECT params, machine FROM requests WHERE kind = 'extension.install' ORDER BY machine")]
+        "SELECT params, (SELECT name FROM machines WHERE id = requests.machine_id) AS machine FROM requests WHERE kind = 'extension.install' ORDER BY machine")]
     assert jobs == [("penpot", "linbox"), ("penpot", "studio")]
     assert served(w)[0] == "0.4.0"
 

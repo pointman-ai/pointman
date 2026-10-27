@@ -10,7 +10,7 @@ from contextlib import contextmanager
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import waking
+from messageboard.server import names, waking
 from messageboard.server.app import create_app
 from tests.fake_waker import on_node, pending
 from tests.test_server import make_token
@@ -62,7 +62,7 @@ def queue(core, cmd) -> str:
 
     conn = db.connect(core["data"] / "board.db")
     try:
-        jobs = [dict(r) for r in conn.execute("SELECT id, kind, params, machine, created_by, created_at FROM requests "
+        jobs = [dict(r) for r in conn.execute(f"SELECT id, kind, params, {names.machine_named('machine_id')}, created_by, created_at FROM requests "
                                               "ORDER BY id")]
         resident = [dict(r) for r in conn.execute("SELECT * FROM resident_sessions")]
     finally:
@@ -239,7 +239,7 @@ def test_a_mention_no_agent_will_hear_is_said_in_its_thread(core):
     ch = general(c, james)
     make_token(core["data"], "rtx", "member", "agent")        # a session someone started by hand: nothing runs it
     conn = db.connect(core["data"] / "board.db")
-    conn.execute("UPDATE members SET session_id = 'abc', session_status = 'idle', machine = 'nixos', last_seen = 1791500000 "
+    conn.execute(f"UPDATE members SET session_id = 'abc', session_status = 'idle', machine_id = {names.machine_number(conn, 'nixos')}, last_seen = 1791500000 "
                  "WHERE handle = 'rtx'")
     conn.close()
 
@@ -1028,9 +1028,9 @@ def test_resident_agents_come_from_the_registry(tmp_path, monkeypatch):
     conn = db.connect(tmp_path / "board.db")
     ids = dict(conn.execute("SELECT handle, id FROM members WHERE handle IN ('scene', 'editor')").fetchall())
     for handle, resident in (("scene", 1), ("editor", 0)):
-        conn.execute("""INSERT INTO agent_settings (member_id, workspace_id, machine, folder, client, mcp, resident,
+        conn.execute(f"""INSERT INTO agent_settings (member_id, workspace_id, machine_id, folder, client, mcp, resident,
                         limits, behaviors, source, updated_at)
-                        VALUES (?, 1, 'studio', '~/x', 'claude', 'board', ?, ?, '["karpathy"]', 'core', 1)""",
+                        VALUES (?, 1, {names.machine_number(conn, 'studio')}, '~/x', 'claude', 'board', ?, ?, '["karpathy"]', 'core', 1)""",
                      (ids[handle], resident, '{"max_runs_per_hour": 4}'))
     got = waking.resident_agents(conn)
     assert [a["handle"] for a in got] == ["scene"]
@@ -1120,8 +1120,8 @@ def test_an_agent_being_moved_is_woken_nowhere(core):
     ch = general(c, james)
     conn = db.connect(core["data"] / "board.db")
     t = time.time()
-    move = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
-                           created_at, updated_at) VALUES ('agents.move', ?, 'james', 1, 'nixos', 1, ?, ?)
+    move = conn.execute(f"""INSERT INTO requests (kind, params, created_by, member_id, machine_id, workspace_id,
+                           created_at, updated_at) VALUES ('agents.move', ?, 'james', 1, {names.machine_number(conn, 'nixos')}, 1, ?, ?)
                            RETURNING id""", (db.dumps({"handle": "scene", "to": "studio"}), t, t)).fetchone()[0]
     with node(c, mac) as ws:
         post = thread(c, james, ch, "Loft", "@scene relight the loft")
@@ -1164,7 +1164,7 @@ def test_a_wake_goes_with_the_agents_settings_as_they_are_then(tmp_path, monkeyp
         conn = db.connect(tmp_path / "board.db")
         try:
             [(handle, kind, rid)] = waking.tick(conn, looked, board.pending_wakes(conn, only={"scene"}), set())
-            job = conn.execute("SELECT params, machine FROM requests WHERE id = ?", (rid,)).fetchone()
+            job = conn.execute(f"SELECT params, {names.machine_named('machine_id')} FROM requests WHERE id = ?", (rid,)).fetchone()
         finally:
             conn.close()
     params = json.loads(job["params"])

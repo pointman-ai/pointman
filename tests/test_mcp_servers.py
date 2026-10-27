@@ -7,7 +7,7 @@ nodes with an agent it changes for; the grants from before move into a server ma
 import json
 from pathlib import Path
 
-from messageboard.server import db, mcp_servers, vault
+from messageboard.server import db, mcp_servers, names, vault
 from messageboard.typed import jobparams
 from tests.fake_waker import general, post, world  # noqa: F401  (world is a fixture)
 from tests.test_server import make_token
@@ -41,7 +41,7 @@ def store(conn, name: str, seals: dict[str, str], owner: str = "james") -> int:
 
 def jobs(conn, kind: str = "mcp.changed") -> list[tuple[str, list]]:
     return [(r["machine"], db.loads(r["params"])) for r in
-            conn.execute("SELECT machine, params FROM requests WHERE kind = ? ORDER BY id", (kind,))]
+            conn.execute(f"SELECT {names.machine_named('machine_id')}, params FROM requests WHERE kind = ? ORDER BY id", (kind,))]
 
 
 def cursor(c, who) -> str:

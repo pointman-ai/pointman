@@ -6,7 +6,7 @@ agent's new posts wait, and wake it as usual once it ends (James, thread 17032 [
 
 import time
 
-from messageboard.server import board, db, spawning
+from messageboard.server import board, db, names, spawning
 from messageboard.typed import jobparams
 from tests.conftest import put_in_catalogue
 from tests.fake_waker import general, kept, on_node, post, world  # noqa: F401  (world is a fixture)
@@ -28,11 +28,11 @@ def call_pane(data, person: str = "james", machine: str = "studio", fmt: str = "
     try:
         with db.transaction(conn):
             mid = conn.execute("SELECT id FROM members WHERE handle = ?", (person,)).fetchone()[0]
-            pid = conn.execute("""INSERT INTO panes (workspace_id, member_id, opened_by, machine, extension, pane,
+            pid = conn.execute("""INSERT INTO panes (workspace_id, member_id, opened_by, machine_id, extension, pane,
                                                      target, key, format, title, opened_at, closed_at)
                                   VALUES (1, ?, ?, ?, 'voice', 'call', '', 'voice:call', ?, 'Call', ?, ?)
                                   RETURNING id""",
-                               (mid, mid, machine, fmt, time.time(), time.time() if closed else None)).fetchone()[0]
+                               (mid, mid, names.machine_number(conn, machine), fmt, time.time(), time.time() if closed else None)).fetchone()[0]
     finally:
         conn.close()
     return f"pane_{pid}"
@@ -197,14 +197,14 @@ def test_an_agent_asked_in_mid_run_joins_once_that_run_ends(world):
         with db.transaction(conn):
             mid, sid = (conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0]
                         for h in ("james", "scene"))
-            cid = conn.execute("""INSERT INTO calls (workspace_id, thread_id, channel_id, machine, state, started_by,
+            cid = conn.execute(f"""INSERT INTO calls (workspace_id, thread_id, channel_id, machine_id, state, started_by,
                                                      started_at, updated_at, agents)
-                                  VALUES (1, ?, ?, 'studio', 'live', ?, ?, ?, ?) RETURNING id""",
+                                  VALUES (1, ?, ?, {names.machine_number(conn, 'studio')}, 'live', ?, ?, ?, ?) RETURNING id""",
                                (msg["id"], int(ch.removeprefix("ch_")) if isinstance(ch, str) else ch, mid,
                                 time.time(), time.time(), f"[{sid}]")).fetchone()[0]
-            pane = conn.execute("""INSERT INTO panes (workspace_id, member_id, opened_by, machine, extension, pane,
+            pane = conn.execute(f"""INSERT INTO panes (workspace_id, member_id, opened_by, machine_id, extension, pane,
                                                       target, key, format, title, opened_at)
-                                   VALUES (1, ?, ?, 'studio', '', 'call', ?, 'call', 'call', 'Call', ?)
+                                   VALUES (1, ?, ?, {names.machine_number(conn, 'studio')}, '', 'call', ?, 'call', 'call', 'Call', ?)
                                    RETURNING id""",
                                 (mid, mid, f'{{"call": "call_{cid}"}}', time.time())).fetchone()[0]
         updated = lambda: conn.execute("SELECT count(*) FROM events WHERE kind = 'call.updated' AND subject = ?",
@@ -244,9 +244,9 @@ def test_a_forced_invite_stops_a_busy_agents_run_tells_it_and_brings_it_in(world
         with db.transaction(conn):
             mid, sid = (conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0]
                         for h in ("james", "scene"))
-            cid = conn.execute("""INSERT INTO calls (workspace_id, thread_id, channel_id, machine, state, started_by,
+            cid = conn.execute(f"""INSERT INTO calls (workspace_id, thread_id, channel_id, machine_id, state, started_by,
                                                      started_at, updated_at, agents)
-                                  VALUES (1, ?, ?, 'studio', 'live', ?, ?, ?, '[]') RETURNING id""",
+                                  VALUES (1, ?, ?, {names.machine_number(conn, 'studio')}, 'live', ?, ?, ?, '[]') RETURNING id""",
                                (msg["id"], int(ch.removeprefix("ch_")) if isinstance(ch, str) else ch, mid,
                                 time.time(), time.time())).fetchone()[0]
             conn.execute("INSERT INTO call_members (call_id, member_id, agent, joined_at, muted, hand) "

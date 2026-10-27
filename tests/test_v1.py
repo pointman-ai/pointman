@@ -5,7 +5,7 @@ import re
 import secrets
 import time
 
-from messageboard.server import db
+from messageboard.server import db, names
 from messageboard.server.admin import hash_token
 from tests import sealing
 from tests.fake_waker import on_node, open_run
@@ -1713,8 +1713,8 @@ def test_the_last_fields_the_apps_show(env):
     assert got["sync"]["id"] == s["id"]
     # an agent session's machine, folder and parent
     conn = db.connect(env["data"] / "board.db")
-    conn.execute("""UPDATE members SET session_id = 's1', session_status = 'busy', cwd = '/Users/j/loft',
-                    machine = 'studio', parent_id = (SELECT id FROM members WHERE handle = 'james')
+    conn.execute(f"""UPDATE members SET session_id = 's1', session_status = 'busy', cwd = '/Users/j/loft',
+                    machine_id = {names.machine_number(conn, 'studio')}, parent_id = (SELECT id FROM members WHERE handle = 'james')
                     WHERE handle = 'editor'""")
     members = ok(c.get("/v1/workspaces/ws_1/members", headers=james))
     ed = next(m for m in members["members"] if m["handle"] == "editor")
@@ -1743,7 +1743,7 @@ def test_signing_in_to_an_integration_on_v1(env, monkeypatch):
     got = ok(c.post("/v1/workspaces/ws_1/signIns", json=start, headers=james), 201)["signIn"]
     assert got["state"] == "STATE_STARTING" and "url" not in got
     conn = db.connect(env["data"] / "board.db")
-    job = conn.execute("SELECT kind, status, machine FROM requests WHERE id = ?",
+    job = conn.execute(f"SELECT kind, status, {names.machine_named('machine_id')} FROM requests WHERE id = ?",
                        (int(got["job"]["value"][4:]),)).fetchone()
     assert tuple(job) == ("oauth_start", "queued", "studio")       # for studio's node, which makes the link
     # a person signs in for themselves

@@ -8,7 +8,7 @@ import hashlib
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import db, deliveries, mcp_tools
+from messageboard.server import db, deliveries, mcp_tools, names
 from messageboard.server.app import create_app
 from tests.test_board import call, channel_id
 from tests.test_node_sessions import command, node
@@ -51,9 +51,9 @@ def core(tmp_path, monkeypatch):
 def register(conn, handle: str, machine: str | None) -> None:
     """An agent in the registry, on a machine (agent_settings, as v1/agents.py registers it)."""
     mid = db.ensure_member(conn, handle, handle.title(), "agent", None)
-    conn.execute("""INSERT INTO agent_settings (member_id, workspace_id, machine, folder, source, updated_at)
-                    VALUES (?, 1, ?, ?, 'test', 0) ON CONFLICT (member_id) DO UPDATE SET machine = excluded.machine""",
-                 (mid, machine, f"~/agents/{handle}"))
+    conn.execute("""INSERT INTO agent_settings (member_id, workspace_id, machine_id, folder, source, updated_at)
+                    VALUES (?, 1, ?, ?, 'test', 0) ON CONFLICT (member_id) DO UPDATE SET machine_id = excluded.machine_id""",
+                 (mid, names.machine_number(conn, machine), f"~/agents/{handle}"))
 
 
 def jobs(conn) -> list[dict]:

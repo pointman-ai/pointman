@@ -41,7 +41,7 @@ def core(tmp_path, monkeypatch):
                "cairn": make_token(tmp_path, "cairn", "member", "agent")}
         bind(out, "mac", "studio")
         bind(out, "nixos", "nixos")
-        sql(out, "UPDATE members SET machine = 'agentbox' WHERE handle = 'cairn'")
+        sql(out, "WITH mc AS (INSERT INTO machines (name, created_at) VALUES ('agentbox', 0) ON CONFLICT (name) DO UPDATE SET name = excluded.name RETURNING id) UPDATE members SET machine_id = (SELECT id FROM mc) WHERE handle = 'cairn'")
         yield out
 
 
